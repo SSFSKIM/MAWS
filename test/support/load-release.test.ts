@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
 import { INDEX_EVICT_REQUEST } from '../../src/engine-host/fs/service';
-import { evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
+import { attemptReadThrough, eventFollowFigures, followEnded, openTiming, evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, pinReading, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -101,6 +101,107 @@ describe('newestWindowReads (the transcript index, §2 and §4)', () => {
   });
 });
 
+describe('pinReading (IX-30)', () => {
+  test("the engine hosts' pins: the peak and refusals their counters reached, and the most a line found held", () => {
+    const lines = [
+      line(1_000, { pinned: 3_000, counters: { 'fs.index.pin.peak': { n: 3_000 } } }),
+      line(2_000, { pinned: 0, counters: { 'fs.index.pin.peak': { n: 9_000 }, 'fs.index.pin.refused': { n: 2 } } }),
+      { ...line(3_000, { pinned: 50_000 }), role: 'main' },
+    ];
+    expect(pinReading(lines)).toEqual({ peak: 9_000, refused: 2, heldMost: 3_000 });
+    expect(pinReading([line(1_000, {})])).toBeNull(); // a host that predates it
+  });
+});
+
+describe("an event follow's first read, head against master (IX-31 as amended)", () => {
+  const D = 'app-disk';
+  const MiB = 1_048_576;
+  const lines: ReleaseLine[] = [
+    line(1_000, { backfills: [{ session: D, quiet: true, at: 900, ms: 50, bytesRead: MiB }] }), // a quiet follow of it: not this one
+    line(2_000, { backfills: [{ session: S, quiet: false, at: 1_900, ms: 80, bytesRead: MiB }] }), // another session's
+    line(3_000, { role: 'main', backfills: [{ session: D, quiet: false, at: 2_900, ms: 5, bytesRead: MiB }] }), // another role's line
+    line(9_000, { pid: 77, backfills: [{ session: D, quiet: false, at: 4_000, ms: 3_000, bytesRead: 100 * MiB }] }),
+    line(12_000, { backfills: [{ session: D, quiet: false, at: 11_000, ms: 900, bytesRead: 100 * MiB }] }), // a later one
+  ];
+
+  test("an attempt's event-delivering read-through: the session's, on the engine host's lines only, with its pid", () => {
+    expect(attemptReadThrough(lines, D, 2_000, 5_000)).toEqual({ session: D, quiet: false, at: 4_000, ms: 3_000, bytesRead: 100 * MiB, pid: 77 });
+    expect(attemptReadThrough(lines, D, 4_100, 12_000)).toEqual({ session: D, quiet: false, at: 11_000, ms: 900, bytesRead: 100 * MiB, pid: 41 });
+    expect(attemptReadThrough(lines, D, 11_100, 20_000)).toBeNull();
+    expect(attemptReadThrough(lines, D, 2_000, 12_000)).toBeNull(); // two reads in one span: no one attempt
+  });
+
+  const state = (at: number, s: string, id = D, agentId: string | null = null) => ({ appSessionId: id, agentId, state: s, at });
+  test("an open's times: from its one click to its first backfilling and its first following", () => {
+    const clicks = [{ address: 'a-other', at: 1_900 }, { address: 'a-disk', at: 2_000 }, { address: 'a-disk', at: 9_000 }];
+    const states = [state(1_500, 'following', 'other'), state(2_100, 'backfilling', D, 'agent-1'), state(2_150, 'backfilling'), state(2_200, 'following', 'other'), state(5_150, 'following'), state(5_300, 'following')];
+    expect(openTiming(clicks, states, 'a-disk', D, 0)).toEqual({ clickAt: 2_000, clickToBackfillingMs: 150, clickToFollowingMs: 3_150, backfillingAt: 2_150, followingAt: 5_150, restarted: null });
+    expect(openTiming(clicks, states, 'a-disk', D, 6_000)).toBeNull(); // nothing since a later moment
+    expect(openTiming(clicks, states.slice(0, 3), 'a-disk', D, 0)).toBeNull(); // not following yet
+    // a read begun before any click of its row is no open's
+    expect(() => openTiming([{ address: 'a-disk', at: 3_000 }], states, 'a-disk', D, 0)).toThrow('began before its tab was opened');
+  });
+
+  // the panel's scalpel-5#3: the step clicks once, so a second click before the read leaves which one opened it unknown
+  test('two clicks of its row before its read began are no timing', () => {
+    const states = [state(2_150, 'backfilling'), state(5_150, 'following')];
+    expect(() => openTiming([{ address: 'a-disk', at: 1_000 }, { address: 'a-disk', at: 2_000 }], states, 'a-disk', D, 0)).toThrow('clicked 2 times');
+  });
+
+  // the panel's scalpel-5#2: a first read abandoned and begun again is not one attempt; its times are kept, said restarted
+  test('a first attempt that did not go straight from backfilling to following is said restarted, with what it went through', () => {
+    const clicks = [{ address: 'a-disk', at: 2_000 }];
+    const states = [state(2_150, 'backfilling'), state(2_900, 'stopped'), state(3_000, 'backfilling'), state(5_150, 'following')];
+    expect(openTiming(clicks, states, 'a-disk', D, 0)).toEqual({ clickAt: 2_000, clickToBackfillingMs: 150, clickToFollowingMs: 3_150, backfillingAt: 2_150, followingAt: 5_150, restarted: ['backfilling', 'stopped', 'backfilling', 'following'] });
+    const reloaded = [state(2_150, 'backfilling'), state(2_900, 'reloading'), state(5_150, 'following')];
+    expect(openTiming(clicks, reloaded, 'a-disk', D, 0)?.restarted).toEqual(['backfilling', 'reloading', 'following']);
+  });
+
+  test("the read-through of the accepted attempt: the session's one event read-through from its click to its following", () => {
+    const through = (at: number, ms = 500) => ({ session: D, quiet: false, at, ms, bytesRead: MiB });
+    const attempt = [line(6_000, { backfills: [through(2_100)] })];
+    expect(attemptReadThrough(attempt, D, 2_000, 5_000)).toEqual({ ...through(2_100), pid: 41 });
+    expect(attemptReadThrough(attempt, D, 2_200, 5_000)).toBeNull(); // began before the click
+    expect(attemptReadThrough(attempt, D, 1_000, 2_000)).toBeNull(); // began after the following
+    expect(attemptReadThrough([line(6_000, { backfills: [through(2_100), through(3_000)] })], D, 2_000, 5_000)).toBeNull(); // two reads: no one attempt
+    expect(attemptReadThrough([line(6_000, { backfills: [{ ...through(2_100), quiet: true }] })], D, 2_000, 5_000)).toBeNull(); // a quiet follow's
+  });
+
+  // the panel's scalpel-5#1: the next open waits until this one's follow is gone
+  test("an open's follow ended: the engine host's release of the event follow, or the page told it stopped, at or after a moment", () => {
+    const released = [line(40_000, { releases: [{ session: D, quiet: true, at: 30_000 }, { session: 'other', quiet: false, at: 31_000 }, { session: D, quiet: false, at: 35_000, cause: 'unshown' }] })];
+    expect(followEnded(released, [], D, 10_000)).toEqual({ how: 'released', at: 35_000 });
+    expect(followEnded(released, [], D, 36_000)).toBeNull();
+    const stopped = [state(5_000, 'stopped'), state(12_000, 'stopped', D, 'agent-1'), state(20_000, 'stopped')];
+    expect(followEnded([], stopped, D, 10_000)).toEqual({ how: 'stopped', at: 20_000 });
+    expect(followEnded(released, stopped, D, 10_000)).toEqual({ how: 'stopped', at: 20_000 }); // the earlier
+    expect(followEnded([], [state(20_000, 'following')], D, 10_000)).toBeNull();
+  });
+
+  test('the opens summarised: each in ms and ms per MiB of its transcript, and the median of each', () => {
+    const opens = [
+      { transcriptBytes: 100 * MiB, clickToBackfillingMs: 40, clickToFollowingMs: 3_000, backfill: { ms: 2_900, bytesRead: 100 * MiB, pid: 41 } },
+      { transcriptBytes: 100 * MiB, clickToBackfillingMs: 50, clickToFollowingMs: 2_000, backfill: null },
+      { transcriptBytes: 50 * MiB, clickToBackfillingMs: 30, clickToFollowingMs: 2_500, backfill: { ms: 2_400, bytesRead: 50 * MiB, pid: 41 } },
+    ];
+    const figures = eventFollowFigures(opens);
+    expect(figures.opens.map((o) => o.msPerMiB)).toEqual([30, 20, 50]);
+    expect(figures.opens[0]).toEqual({ ...opens[0], msPerMiB: 30 });
+    expect(figures.median).toEqual({ clickToFollowingMs: 2_500, msPerMiB: 30, backfillMs: 2_650 });
+    expect(figures.restarted).toBe(0);
+    expect(eventFollowFigures([]).median).toEqual({ clickToFollowingMs: null, msPerMiB: null, backfillMs: null });
+  });
+
+  test('a restarted open is kept and counted, and left out of the medians', () => {
+    const open = (clickToFollowingMs: number, restarted: string[] | null) => ({ transcriptBytes: 100 * MiB, clickToBackfillingMs: 40, clickToFollowingMs, backfill: restarted === null ? { ms: clickToFollowingMs - 100, bytesRead: 100 * MiB, pid: 41 } : null, restarted });
+    const figures = eventFollowFigures([open(3_000, null), open(9_000, ['backfilling', 'stopped', 'backfilling', 'following']), open(2_000, null)]);
+    expect(figures.opens).toHaveLength(3);
+    expect(figures.opens[1]).toMatchObject({ clickToFollowingMs: 9_000, msPerMiB: 90, restarted: ['backfilling', 'stopped', 'backfilling', 'following'] });
+    expect(figures.restarted).toBe(1);
+    expect(figures.median).toEqual({ clickToFollowingMs: 2_500, msPerMiB: 25, backfillMs: 2_400 });
+  });
+});
+
 describe('readyAfter (the transcript index, §10; K-13)', () => {
   const wake = (at: number, kind: 'hit' | 'caught-up' | 'rebuild' | 'absent' | 'failed', cause: 'replaced' | 'index-error' | null = null, bytesRead = 0) => ({ session: S, at, ms: 40, kind, cause, bytesRead });
   const kept = (dormant: boolean) => ({ rows: 1, occurrences: 1, lost: 0, bytes: { rows: 1, occurrences: 1, literal: 0, dictionaries: 1, resolver: 1 }, dormant });
@@ -121,6 +222,11 @@ describe('readyAfter (the transcript index, §10; K-13)', () => {
 
   test('a reload outside a wake is a rebuild with its cause', () => {
     expect(readyAfter([line(3_000, { wakes: [wake(2_000, 'rebuild', 'replaced', 9_000)] })], S, 0)).toMatchObject({ how: 'rebuild', cause: 'replaced', bytesRead: 9_000 });
+  });
+
+  test("an event or agent follow's rebuild of the same session is not its history follow's readiness (M4)", () => {
+    const lines = [line(3_000, { wakes: [{ ...wake(2_000, 'rebuild', 'replaced'), role: 'events' as const }, { ...wake(2_100, 'rebuild', 'index-error'), role: 'agent' as const }, { ...wake(2_500, 'hit'), role: 'history' as const }] })];
+    expect(readyAfter(lines, S, 0)).toMatchObject({ how: 'hit', at: 2_500 });
   });
 
   test("a fresh follow's read-through is a rebuild whose cause is what let the one before go: the eviction or a stopping release", () => {

@@ -24,7 +24,7 @@ import { createGitRunner } from '../../src/services/git/runner';
 import { trustKeyOf } from '../../src/services/sessions/trust';
 import { writeLatencyEngine } from '../../test/support/latency-engine';
 import { PROFILE_FIXTURE, toolFileOf } from '../../test/support/load-profile.mjs';
-import { followReleaseEnv, indexEvictEnv } from '../../test/support/load-release';
+import { attemptReadThrough, eventFollowFigures, followEnded, followReleaseEnv, indexEvictEnv, openTiming, type ReleaseLine, type RowClick, type StateSeen } from '../../test/support/load-release';
 import { writeLoadTranscript } from '../../test/support/load-transcript';
 import { unanswered, type LoadConfig, type StubCounts, type SurfaceFacts } from '../../test/support/load';
 import { writeSpineFixture } from '../../test/support/spine-fixture';
@@ -34,11 +34,12 @@ import { addressed } from './address';
 import { invoke, value } from './c7-replay';
 import { clickRevealed } from './hover';
 import { launchMaws, type MawsLaunch } from './launch';
+import { menu } from './menu';
 import type { LoadPages } from './load-pages';
 import { LOAD_PAGES, PLACED_PAGE } from './load-pages';
 import { pageReader, type PageReader } from './load-page';
 import { startSampler } from './load-sampler';
-import { stubCounts, stubStarts } from './load-scratch';
+import { probeLines, stubCounts, stubStarts } from './load-scratch';
 import { killScratchProcesses } from './processes';
 import { backToTabs, mainTabById, openSurface, sideColumn, surface } from './shell';
 import { sidebarOf, sidebarRow } from './sidebar';
@@ -49,6 +50,9 @@ const LONG_TRANSCRIPTS = [
   { sessionId: '10ad0000-0000-4000-8000-000000000100', bytes: 100 * 1_048_576 },
   { sessionId: '10ad0000-0000-4000-8000-000000000300', bytes: 300 * 1_048_576 },
 ];
+// The transcript index's shadow launch only (Stage 2, acceptance 13): a session read from disk and never started, so its
+// history comes from a follow that sends events, shown in a tab beside the resumed ones
+const DISK_TRANSCRIPT = { sessionId: '10ad0000-0000-4000-8000-000000000020', bytes: 20 * 1_048_576 };
 const BOARD_TASKS = 50;
 // perf-under-load M12: the release grace of the diagnostics' follow-release launch (a launch of its own, so the other
 // diagnostics keep the product's two minutes). A quiet follow is let go at the engine host's next 30 s pass after it, so
@@ -59,10 +63,10 @@ const SEC = 1_000;
 export interface SceneSession {
   id: AppSessionId;
   address: string;
-  role: 'shown' | 'background' | 'untabbed' | 'resumed' | 'idle';
+  role: 'shown' | 'background' | 'untabbed' | 'resumed' | 'idle' | 'disk';
   tab: boolean;
   directives: number; // the `load:` directives it was given
-  transcriptMiB?: number; // a resumed session's: the size of the long transcript it resumes from (100 or 300)
+  transcriptMiB?: number; // a resumed session's: the size of the long transcript it resumes from (100 or 300); a disk one's (20; IX-31's, 100)
 }
 
 export interface Scene {
@@ -70,6 +74,7 @@ export interface Scene {
   page: Page;
   app: ElectronApplication;
   reader: PageReader;
+  dir: string; // this launch's scratch (`<root>/<label>`)
   userData: string;
   configHome: string;
   checkout: string;
@@ -77,6 +82,7 @@ export interface Scene {
   countsDir: string;
   startsFile: string;
   sessions: SceneSession[];
+  disk: string | null; // the engine session id of the transcript written for a session read from disk (`diskTranscript`)
   facts: SurfaceFacts;
   label: { window: string | null };
   measured: boolean; // false in the counted scene, which takes no sampled reading (Design §1: counters only)
@@ -139,6 +145,7 @@ export interface SceneInput {
   followReleaseMs?: number; // perf-under-load M12: the release grace of the follow-release step's own launch; absent, the product's
   followShadow?: boolean; // the transcript index's shadow launch (e2e/support/load-shadow.ts): every history read compared and counted
   indexEvict?: boolean; // the transcript index's eviction seam (IX-24), armed in the follow-release step's own launch only
+  diskTranscript?: boolean; // the transcript index's shadow launch: one more transcript, shown and never started (DISK_TRANSCRIPT)
 }
 
 // The retention replay's sessions (Design §1): five discovered transcripts in each of eight folders of their own, so each
@@ -169,6 +176,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
   const projectDir = join(configHome, 'projects', slugOf(checkoutReal));
   mkdirSync(projectDir, { recursive: true });
   for (const t of LONG_TRANSCRIPTS) writeLoadTranscript(join(projectDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd: checkoutReal });
+  if (o.diskTranscript) writeLoadTranscript(join(projectDir, `${DISK_TRANSCRIPT.sessionId}.jsonl`), { bytes: DISK_TRANSCRIPT.bytes, sessionId: DISK_TRANSCRIPT.sessionId, cwd: checkoutReal });
   if (o.retention) {
     for (let f = 0; f < RETENTION.folders; f += 1) {
       const folder = join(dir, 'retention', `r-${f}`);
@@ -255,6 +263,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
     page,
     app,
     reader,
+    dir,
     userData,
     configHome,
     checkout: checkoutReal,
@@ -262,6 +271,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
     countsDir,
     startsFile,
     sessions: [],
+    disk: o.diskTranscript ? DISK_TRANSCRIPT.sessionId : null,
     facts: { expandedDirectories: 0, fileTabs: 0, reviewFiles: 0, sideThread: false, channelRows: 0, boardTasks: 0, browserTabs: 0, placedBrowserTabs: 0, placedIntended: false },
     label,
     measured,
@@ -309,6 +319,148 @@ const until = (page: Page, id: AppSessionId) =>
 async function start(page: Page, appSessionId: AppSessionId, message: { content: string; display: string } | null): Promise<void> {
   const outcome = value(await invoke(page, 'session.start', { appSessionId, message, options: { gateway: 'direct' } }));
   if (outcome.status !== 'starting') throw new Error(`session ${appSessionId} did not start: ${JSON.stringify(outcome)}`);
+}
+
+/** The app session discovery made of a transcript the scene wrote, once the session list holds it. */
+async function discovered(page: Page, t: { sessionId: string; bytes: number }): Promise<AppSessionId> {
+  const found: { id: AppSessionId | null } = { id: null };
+  await expect
+    .poll(async () => {
+      found.id = value(await invoke(page, 'session.list', {})).sessions.find((r) => r.engineSessionId === t.sessionId)?.appId ?? null;
+      return found.id;
+    }, { timeout: 120 * SEC, message: `the ${t.bytes / 1_048_576} MB transcript indexed` })
+    .not.toBeNull();
+  return found.id!;
+}
+
+// The transcript index's IX-31 (as amended: the event follow's first read, head against master in one measured span):
+// sessions read from disk and never started, added last to a built scene (load-diag.ts followRelease, after its cycles;
+// load-shadow.ts, after its counts, to prove the path on the hosted lane). Three of 100 MiB in the measured launch, each
+// opened in turn for a median of three, so a first read's fixed costs do not swamp its figure per MiB; each its own
+// engine session id, apart from the shadow launch's DISK_TRANSCRIPT
+export const EVENT_READ = { count: 3, bytes: 100 * 1_048_576 };
+const eventReadSession = (n: number) => `10ad0000-0000-4000-8000-${String(1_100 + n).padStart(12, '0')}`;
+
+interface EventReadRecorder {
+  clicks: RowClick[];
+  states: StateSeen[];
+}
+
+/**
+ * IX-31's step and its reading, the same on a head and on master. `count` transcripts of `bytes`, written up front, each
+ * into a folder of its own, as the retention sessions are, so its project's group holds it alone and its sidebar row is
+ * drawn whatever the transcript's dates (the generator dates a long one weeks back, under the checkout's fresh sessions,
+ * past the group's eight); each session discovery makes of them waited for. Then for each in turn: `quietMs` with nothing
+ * asked, its row ⌘-clicked once (sidebarRow adds the discovered project; openTabOnce), which reads it through an
+ * event-delivering follow, and its tab closed once it is following. Before the next open, this one's follow must have
+ * ended (load-release.ts followEnded: the engine host's release after the grace, or the page told it stopped), so no
+ * earlier open's follow, and the transcript it holds, is alive beside the next read on either build (the panel's
+ * scalpel-5#1). Each open is timed in the page (load-release.ts openTiming): from its one click to its first
+ * `backfilling` and its first `following`; beside it the probe's read-through of that same attempt (attemptReadThrough,
+ * null when none was written within 15 s), a diagnostic. An open whose first attempt restarted is kept and said so, with
+ * no read-through tied to it, and left out of the medians (eventFollowFigures). Throws when an open is not following
+ * within 180 s of its click, or its follow has not ended within 120 s of its tab's close, so an empty or confounded run
+ * never reads as one.
+ */
+export async function eventFollowStep(scene: Scene, o: { count: number; bytes: number; quietMs: number }) {
+  const { page } = scene;
+  const writeFrom = Date.now();
+  const written = Array.from({ length: o.count }, (_, i) => {
+    const t = { sessionId: eventReadSession(i + 1), bytes: o.bytes };
+    const folder = join(scene.dir, `event-read-${i + 1}`);
+    mkdirSync(folder, { recursive: true });
+    const cwd = realpathSync(folder);
+    const slugDir = join(scene.configHome, 'projects', slugOf(cwd));
+    mkdirSync(slugDir, { recursive: true });
+    return { t, transcriptBytes: writeLoadTranscript(join(slugDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd }).bytes };
+  });
+  const writeMs = Date.now() - writeFrom;
+  const sessions: { session: SceneSession; transcriptBytes: number }[] = [];
+  for (const { t, transcriptBytes } of written) {
+    const id = await discovered(page, t);
+    sessions.push({ session: { id, address: await addressed(page, id), role: 'disk', tab: false, directives: 0, transcriptMiB: t.bytes / 1_048_576 }, transcriptBytes });
+  }
+  // the page's record: each ⌘-click on a session row, and each `fs.followState` as the page receives it
+  await page.evaluate(() => {
+    const w = window as unknown as { __eventRead?: EventReadRecorder };
+    if (w.__eventRead !== undefined) return;
+    const record: EventReadRecorder = { clicks: [], states: [] };
+    w.__eventRead = record;
+    document.addEventListener(
+      'click',
+      (event) => {
+        const row = event.metaKey && event.target instanceof Element ? event.target.closest('[data-menu^="session:"]') : null;
+        if (row !== null) record.clicks.push({ address: row.getAttribute('data-menu')!.slice('session:'.length), at: Date.now() });
+      },
+      true,
+    );
+    window.maws.on('fs.followState', (state) => void record.states.push({ appSessionId: state.appSessionId, agentId: state.agentId, state: state.state, at: Date.now() }));
+  });
+  const recorded = () => page.evaluate(() => (window as unknown as { __eventRead: EventReadRecorder }).__eventRead);
+  const opens = [];
+  for (const [n, { session, transcriptBytes }] of sessions.entries()) {
+    await sleep(o.quietMs);
+    const since = Date.now();
+    await openTabOnce(page, session);
+    const deadline = since + 180 * SEC;
+    const following = async () => {
+      for (;;) {
+        const { clicks, states } = await recorded();
+        const timing = openTiming(clicks, states, session.address, session.id, since - SEC);
+        if (timing !== null) return timing;
+        if (Date.now() > deadline) throw new Error(`IX-31: the session read from disk (${n + 1} of ${o.count}) was not following within 180 s of its tab being opened`);
+        await sleep(100);
+      }
+    };
+    const timing = await following();
+    // the probe's read-through of the accepted attempt only: a restarted open's is no one attempt's
+    const throughOf = () => (timing.restarted !== null ? null : attemptReadThrough(probeLines(scene.probeDir) as unknown as ReleaseLine[], session.id, timing.clickAt, timing.followingAt));
+    let backfill = throughOf();
+    for (const until = Date.now() + 15 * SEC; timing.restarted === null && backfill === null && Date.now() < until; ) {
+      await sleep(SEC);
+      backfill = throughOf();
+    }
+    const closedAt = Date.now();
+    await menu(scene.app, 'tab.close');
+    await expect(mainTabById(page, `session:${session.address}`)).toHaveCount(0, { timeout: 10 * SEC });
+    session.tab = false;
+    // the next open waits until this one's follow has ended; the last one's is not waited for, as nothing is read after it
+    let ended: { how: 'released' | 'stopped'; afterCloseMs: number } | null = null;
+    if (n < sessions.length - 1) {
+      for (const until = closedAt + 120 * SEC; ; ) {
+        const found = followEnded(probeLines(scene.probeDir) as unknown as ReleaseLine[], (await recorded()).states, session.id, closedAt);
+        if (found !== null) {
+          ended = { how: found.how, afterCloseMs: found.at - closedAt };
+          break;
+        }
+        if (Date.now() > until) throw new Error(`IX-31: the follow of the session read from disk (${n + 1} of ${o.count}) was neither released nor stopped within 120 s of its tab's close, so the next open would be read beside it`);
+        await sleep(SEC);
+      }
+    }
+    opens.push({ transcriptBytes, clickToBackfillingMs: timing.clickToBackfillingMs, clickToFollowingMs: timing.clickToFollowingMs, backfill: backfill === null ? null : { ms: backfill.ms, bytesRead: backfill.bytesRead ?? null, pid: backfill.pid }, restarted: timing.restarted, ended });
+  }
+  return {
+    figure: "IX-31 as amended: sessions read from disk and never started, each opened in turn once the one before it was let go; from the one ⌘-click to the first fs.followState following, timed in the page, the same measure on a head and on master (the bar is the spec's); an open whose first attempt restarted is kept and left out of the medians",
+    count: o.count,
+    transcriptMiB: o.bytes / 1_048_576,
+    quietMs: o.quietMs,
+    writeMs, // what writing the transcripts added to the step
+    ...eventFollowFigures(opens),
+  };
+}
+
+/**
+ * IX-31: the session's row ⌘-clicked once, and only then its tab waited for as the selected one, so the click openTiming
+ * times is the one that opened it (openTab's retried click could follow a first that had opened it; the panel's
+ * scalpel-5#3). A click that opens nothing fails the step rather than being tried again.
+ */
+async function openTabOnce(page: Page, s: SceneSession): Promise<void> {
+  const row = await sidebarRow(page, { appSessionId: s.id });
+  await expect(row).toBeVisible({ timeout: 30 * SEC });
+  await row.click({ modifiers: ['Meta'], timeout: 30 * SEC });
+  await expect(mainTabById(page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 60 * SEC });
+  await page.mouse.move(700, 20); // off the sidebar: its hover card would cover what follows
+  s.tab = true;
 }
 
 /** The session's row ⌘-clicked: a new tab, made the active one. */
@@ -361,17 +513,10 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   // rows), then resumed
   const make = async (id: AppSessionId, role: SceneSession['role']): Promise<SceneSession> => ({ id, address: await addressed(page, id), role, tab: false, directives: 0 });
   const resumed: SceneSession[] = [];
-  for (const t of LONG_TRANSCRIPTS) {
-    const found: { id: AppSessionId | null } = { id: null };
-    await expect
-      .poll(async () => {
-        found.id = value(await invoke(page, 'session.list', {})).sessions.find((r) => r.engineSessionId === t.sessionId)?.appId ?? null;
-        return found.id;
-      }, { timeout: 120 * SEC, message: `the ${t.bytes / 1_048_576} MB transcript indexed` })
-      .not.toBeNull();
-    resumed.push({ ...(await make(found.id!, 'resumed')), transcriptMiB: t.bytes / 1_048_576 });
-  }
-  for (const s of resumed) await openTab(page, s);
+  for (const t of LONG_TRANSCRIPTS) resumed.push({ ...(await make(await discovered(page, t), 'resumed')), transcriptMiB: t.bytes / 1_048_576 });
+  // the shadow launch's session read from disk: opened in a tab with them, and never started
+  const disk = scene.disk === null ? [] : [{ ...(await make(await discovered(page, DISK_TRANSCRIPT), 'disk')), transcriptMiB: DISK_TRANSCRIPT.bytes / 1_048_576 }];
+  for (const s of [...disk, ...resumed]) await openTab(page, s);
   for (const s of resumed) await start(page, s.id, null);
 
   // the new sessions: the untabbed streaming one first, then the rest, all started alike; which of them get tabs is settled
@@ -391,8 +536,8 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
     s.directives = 1;
     fresh.push(s);
   }
-  scene.sessions = [...resumed, ...fresh];
-  for (const s of scene.sessions) await until(page, s.id);
+  scene.sessions = [...resumed, ...disk, ...fresh];
+  for (const s of scene.sessions) if (s.role !== 'disk') await until(page, s.id);
   // A project's group draws at most eight sessions (src/renderer/src/sidebar/derive.ts, SESSIONS_CAP; past them is the
   // Resume… picker's), ranked by its sort, not by when they were made, and a tab opened marks its session read, which
   // moves it down. With more than eight new sessions the newest are not sure to be drawn (board 951: the 20-session

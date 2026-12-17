@@ -1,6 +1,6 @@
 // The transcript index's switches (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, B-15 and Interfaces):
 // the shadow check is a test launch's, MAWS_E2E_FOLLOW_SHADOW read under MAWS_E2E=1 only and never a setting; through
-// the service it compares a history follow's pages and seam with its index's; and `followIndex: false` (a test's, the
+// the service it compares a history follow's pages and seam with its index's; and test support's oracle (a test's, the
 // bench's) builds no index at all.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as z from 'zod';
@@ -10,6 +10,7 @@ import { ClientSettingsSchema, MachineSettingsSchema, SettingsPatchSchema, Setti
 import { collectCounts } from '@shared/perf/counters';
 import { clientSettingsDefaults, machineSettingsDefaults, SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { longTranscript, LONG_DIR, LONG_SESSION } from '../../../test/support/long-transcript';
+import { oracleFollow } from '../../../test/support/oracle-follow';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import type { Follow } from './follow';
 import { registerFs } from './register';
@@ -103,10 +104,10 @@ describe('through the service', () => {
     expect(historyFollow(fs).transcriptIndex?.checking).toBe(true); // the check rides with the shadow (B-18)
   });
 
-  it('builds no index with followIndex false, shadow or not', async () => {
+  it('builds no index with test support\'s oracle, shadow or not', async () => {
     await fixture.addTranscript(LONG_DIR, LONG_SESSION, longTranscript(4));
     const counts = collectCounts();
-    const fs = await start({ followIndex: false, followShadow: 'throw' });
+    const fs = await start({ oracle: oracleFollow, followShadow: 'throw' });
     expect((await fs.eventsSnapshot(APP, null, {}, true)).events.length).toBeGreaterThan(0);
     expect(historyFollow(fs).transcriptIndex).toBeNull();
     expect(historyFollow(fs).indexReport()).toBeNull();

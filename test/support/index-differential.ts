@@ -94,7 +94,7 @@ export class TestReader implements FileReader {
   readonly inner: MemoryFileReader;
   private gated = false;
   private gatedFrom = Infinity;
-  private readonly held: Array<() => void> = [];
+  private readonly held: Array<(fail?: boolean) => void> = [];
   private reads = 0;
   private cuts = new Set<number>();
   private failing = 0;
@@ -122,7 +122,10 @@ export class TestReader implements FileReader {
       this.readFailures -= 1;
       throw Object.assign(new Error('EIO: a test reader that cannot read'), { code: 'EIO' });
     }
-    if (this.gated || offset >= this.gatedFrom) await new Promise<void>((resolve) => this.held.push(resolve));
+    if (this.gated || offset >= this.gatedFrom) {
+      const failed = await new Promise<boolean>((resolve) => this.held.push((fail) => resolve(fail === true)));
+      if (failed) throw Object.assign(new Error('EIO: a test reader that cannot read'), { code: 'EIO' });
+    }
     if (this.cuts.delete(n)) return Buffer.alloc(0); // answered by another file, as FsFileReader answers one
     return this.inner.read(offset, length);
   }
@@ -146,6 +149,17 @@ export class TestReader implements FileReader {
   release(): void {
     this.open();
     for (const resolve of this.held.splice(0)) resolve();
+  }
+
+  // and those held fail, as a file that refused them (EIO)
+  releaseFailing(): void {
+    this.open();
+    for (const resolve of this.held.splice(0)) resolve(true);
+  }
+
+  // the oldest read held goes on; the rest stay held, and reads begun from now are held still
+  releaseOne(): void {
+    this.held.shift()?.();
   }
 
   get waiting(): number {

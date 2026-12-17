@@ -9,6 +9,7 @@ import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId, TaskId } f
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { longTranscript as transcript, turnLines, LONG_SESSION as SESSION, LONG_DIR as DIR } from '../../../test/support/long-transcript';
+import { oracleFollow } from '../../../test/support/oracle-follow';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { agentSlice, QuietFollow, UNKNOWN_CURSOR } from './follow';
 import { FsService, type InterestSource } from './service';
@@ -32,7 +33,7 @@ describe('a long transcript is read in windows', () => {
   });
 
   const SMALL: WindowBudget = { soft: 6 * 1024, hard: 64 * 1024 }; // about four of the turns above
-  const start = async (options: { reconcileMs?: number; releaseMs?: number; followIndex?: false } = {}) => {
+  const start = async (options: { reconcileMs?: number; releaseMs?: number; oracle?: typeof oracleFollow } = {}) => {
     service = new FsService({
       paths: fixture.paths,
       emit: (name, payload) => {
@@ -421,7 +422,7 @@ describe('a long transcript is read in windows', () => {
 
     // M12's review: a transcript that stays mounted while it is unshown (the board covering the main area, a minimised
     // window) asks for no first page when it is shown again, so the follow comes back ahead of the reader's next page: a
-    // dormant one wakes (M2), and one let go (no index: a test's followIndex false) is followed again
+    // dormant one wakes (M2), and one let go (no index: test support's oracle) is followed again
     it('wakes a dormant quiet follow as soon as its session is shown, with no page asked', async () => {
       await fixture.addTranscript(DIR, SESSION, transcript(4));
       const fs = await start({ reconcileMs: 20, releaseMs: 150 });
@@ -437,7 +438,7 @@ describe('a long transcript is read in windows', () => {
 
     it('starts a released quiet follow that kept no index again as soon as its session is shown, with no page asked', async () => {
       await fixture.addTranscript(DIR, SESSION, transcript(4));
-      const fs = await start({ reconcileMs: 20, releaseMs: 150, followIndex: false });
+      const fs = await start({ reconcileMs: 20, releaseMs: 150, oracle: oracleFollow });
       const interest = source([APP], [APP]);
       fs.watchInterest(interest.value);
       await fs.eventsSnapshot(APP, null, {}, true);

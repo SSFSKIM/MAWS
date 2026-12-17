@@ -1091,8 +1091,9 @@ describe('survives torn tails and rewrites', () => {
     await follower.poke();
     expect(follower.readSoFar).toBe(returned());
     const before = returned();
+    expect(follower.sleep()).toBe(true);
     reader.append(Buffer.from('\n'));
-    const report = await follower.wake([]);
+    const report = await follower.wake();
     expect(report!.bytesRead).toBe(returned() - before);
     expect(report!.bytesRead).toBeGreaterThan(8 * 1024 * 1024); // the line read again whole, not the one byte that sealed it
     expect(follower.readSoFar).toBe(returned());
@@ -1577,5 +1578,26 @@ describe('a transcript a terminal and MAWS both write (W7)', () => {
     const settled = out.events().length;
     await follower.refold();
     expect(out.events().length).toBe(settled);
+  });
+
+  // the panel's scalpel-1#1: an awake holder call told before a reload owed for the same reading (a page's row failed its
+  // check) is made first, in the order told: the re-fold reconciles and retracts the held branch as W7 does, and its
+  // reload discharges the owed one, which no longer replaces the held reading ahead of it
+  it('a re-fold told, then a reload owed for the same reading before the drain: the re-fold first, W7\'s retraction and notice, one reload', async () => {
+    const pinned = { on: true };
+    const { out, follower } = await feed(pinned);
+    pinned.on = false;
+    const before = out.events().length;
+    const reloads = follower.epoch;
+    const refolding = follower.refold();
+    void follower.invalidate(follower.epoch); // owed before the drain that makes the re-fold begins
+    await refolding;
+    await follower.poke();
+    const refold = out.events().slice(before);
+    expect(refold.filter((e) => e.kind === 'boundary.retraction').map((e) => [e.reason, e.retractedMessageUuids])).toEqual([['transcript_branch', turnOf(2)]]);
+    expect(refold.filter((e) => e.kind === 'notice.posted').map((e) => e.key)).toEqual(['transcript_refold']);
+    expect(wordsOnChain(follower)).toEqual(['MAWS_ONE', 'TERMINAL_ONE', 'TERMINAL_TWO']);
+    expect(follower.epoch).toBe(reloads + 1); // the re-fold's reload, which the owed one was for
+    expectWellFormed(out.events());
   });
 });

@@ -46,7 +46,7 @@ function linesByUuid(...versions: Buffer[]): Map<string, Buffer> {
 // A follow that keeps its log beside the index (one that sends events: M2's history follow keeps none), so the table is
 // compared with it
 function follow(reader: MemoryFileReader, sessionId: SessionId): Follow {
-  return new Follow({ appSessionId: 'app-index' as AppSessionId, sessionId, agent: null, reader, emit: () => true, index: { check: true } });
+  return new Follow({ appSessionId: 'app-index' as AppSessionId, sessionId, agent: null, reader, emit: () => true, index: { check: true }, shadow: 'throw' }); // its log kept beside the index, as only the shadow keeps one (M4)
 }
 
 // Every occurrence of the table against the log: its fields, its id and the id's position, the first position of each
@@ -172,7 +172,7 @@ describe('the occurrence table, filled at delivery (M1a)', () => {
 
   it('is let go, outside a check, when it cannot take an event, and the follow goes on from its log', async () => {
     const reader = new MemoryFileReader(readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'sdk-unended.jsonl')));
-    const f = new Follow({ appSessionId: 'app-unchecked' as AppSessionId, sessionId: SESSION, agent: null, reader, emit: () => true, index: true }); // one that keeps its log
+    const f = new Follow({ appSessionId: 'app-unchecked' as AppSessionId, sessionId: SESSION, agent: null, reader, emit: () => true, index: true, shadow: 'throw' }); // one that keeps its log (the shadow's, M4)
     await f.started;
     const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const release = holdProbe();

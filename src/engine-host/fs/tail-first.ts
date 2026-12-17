@@ -31,7 +31,7 @@ export interface TailRead<T> {
   agents: TailAgents | null;
   // What the tail answers once read: a value, or null when this rung cannot tell (the next one is read)
   accept(follow: Follow): { value: T } | null | Promise<{ value: T } | null>;
-  live(): boolean; // false: nothing more is read (the service stopped)
+  live(): boolean; // false: nothing more is read, and no follow made (the service stopped, or the reader let it go)
   rungs?: readonly number[];
 }
 
@@ -44,6 +44,7 @@ export async function readTail<T>(read: TailRead<T>): Promise<{ value: T } | nul
   for (const rung of read.rungs ?? TAIL_RUNGS) {
     if (!read.live() || stat.size <= rung) return null;
     const startAt = await lineStart(reader, stat.size - rung, stat.size);
+    if (!read.live()) return null; // no follow made once the read is let go (the panel's scalpel-4#4)
     if (startAt === null) continue; // one line longer than the rung
     const follow = await mapTail(read, reader, startAt);
     try {
@@ -73,18 +74,33 @@ async function mapTail<T>(read: TailRead<T>, reader: FileReader, startAt: number
   };
   const listed = read.agents?.listed() ?? [];
   const follow = read.follow(reader, startAt, counting(listed));
-  await follow.started;
-  if (read.agents === null || asked.size === 0 || !read.live()) return follow;
-  let since = Infinity;
-  for (const event of follow.log) if (event.kind === 'tool.use' && asked.has(event.toolUseId)) since = Math.min(since, Date.parse(event.at));
-  if (!Number.isFinite(since)) return follow;
-  const recent = await read.agents.recent(since - AGENT_SLACK_MS);
-  const found = read.agents.lookup(recent);
-  if (![...asked].some((toolUseId) => found.byToolUseId(toolUseId) !== null)) return follow;
-  follow.stop();
-  const again = read.follow(reader, startAt, read.agents.lookup([...recent, ...listed]));
-  await again.started;
-  return again;
+  try {
+    await follow.started;
+    if (read.agents === null || asked.size === 0 || !read.live()) return follow;
+    let since = Infinity;
+    const placed = follow.placed(); // the transcript index's placement fields (Stage 2: the follow holds no log)
+    for (let i = 0; i < placed.length; i++) {
+      const event = placed.at(i)!;
+      if (event.kind === 'tool.use' && event.toolUseId != null && asked.has(event.toolUseId)) since = Math.min(since, Date.parse(event.at));
+    }
+    if (!Number.isFinite(since)) return follow;
+    const recent = await read.agents.recent(since - AGENT_SLACK_MS);
+    if (!read.live()) return follow; // let go meanwhile: no second follow (its caller stops this one)
+    const found = read.agents.lookup(recent);
+    if (![...asked].some((toolUseId) => found.byToolUseId(toolUseId) !== null)) return follow;
+    follow.stop();
+    const again = read.follow(reader, startAt, read.agents.lookup([...recent, ...listed]));
+    try {
+      await again.started;
+    } catch (error) {
+      again.stop();
+      throw error;
+    }
+    return again;
+  } catch (error) {
+    follow.stop(); // a mapping that failed (the agents written since could not be read) lets its follow go
+    throw error;
+  }
 }
 
 // The transcript as it stood when the tail was taken: its size held there, so the tail reads what the read from the

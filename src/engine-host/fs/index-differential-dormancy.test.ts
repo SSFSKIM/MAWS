@@ -5,10 +5,12 @@
 // its wake is index-dormancy.test.ts's, through the service. Synthetic content only.
 import { describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
-import { compared, coverIndexSources, joinLines, LONG_WINDOW, TestReader, until, withAndWithoutCache } from '../../../test/support/index-differential';
+import { changedRow, compared, coverIndexSources, joinLines, LONG_WINDOW, TestReader, until, withAndWithoutCache } from '../../../test/support/index-differential';
 import { shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
 import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
+import { oracleFollow } from '../../../test/support/oracle-follow';
 import { Follow, QuietFollow, SNAPSHOT_WAIT_MS } from './follow';
+import { FollowLog } from './follow-log';
 import { PageCache } from './page-cache';
 import { PAGE_CACHE_BYTES } from './service';
 
@@ -157,10 +159,22 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
       const { reader, follow } = await startOn(head(20), { cache });
       const newest = await follow.snapshot();
       follow.sleep();
-      const id = (follow as unknown as { cacheId: number }).cacheId;
+      const id = (follow as unknown as { indexed: { cacheId: number } }).indexed.cacheId;
       expect(cache.heldBy(id)).toBe(0); // its entries went at its release
+      // the wake's stat held, so the page is read while the follow is waking (an in-memory file otherwise wakes within a
+      // few microtasks, before the page's first row is read)
+      const stats = reader as unknown as { stat: () => Promise<{ ino: number; size: number } | null> };
+      const stat = stats.stat.bind(reader);
+      let statHeld: (() => void) | null = null;
+      stats.stat = async () => {
+        stats.stat = stat;
+        await new Promise<void>((resolve) => (statHeld = resolve));
+        return stat();
+      };
       const older = await follow.snapshot({ before: newest.earlier! }); // below the dormant end: woken by it, answered at once
       expect(older.events.length).toBeGreaterThan(0);
+      expect(follow.rest).toBe('waking');
+      statHeld!();
       await until(() => follow.rest === 'awake');
       expect(cache.heldBy(id)).toBe(0); // what a waking follow read was not kept
       await follow.snapshot({ before: newest.earlier! }); // awake: what it reads is kept
@@ -197,7 +211,8 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
       expect(follow.rest).toBe('dormant');
       expect(confirmed).toEqual(['asked']);
       expect(follow.transcriptIndex!.occurrences).toBe(follow.log.length); // the appended turn read before it slept
-      expect((follow as unknown as { owed: string[] }).owed).toEqual(['refold', 'poke']);
+      const told = (follow as unknown as { follower: { told: { t: string; call?: string }[] } }).follower.told;
+      expect(told.map((item) => item.call ?? item.t)).toEqual(['refold', 'poke']); // owed, in order; the poke let go
       await follow.wake();
       expect(follow.rest).toBe('awake');
       await walkAnswers(follow, { cursors: 20, pages: 10 });
@@ -360,6 +375,166 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
     expect(result.diffs).toBe(0);
   });
 
+  // M4a (IX-29), closing wave C's tracker row on a page invalidation queued while waking: a page whose check fails while
+  // the wake's own stat is still out asks for a reload that runs after the wake. The wake found the file unchanged and
+  // mapped nothing, so the listing was not caught up since the follow slept, and that reload waits on it before it maps
+  it('a page check that fails while the follow is waking: the reload it asks for waits on the agent listing first', async () => {
+    let listing: (() => void) | null = null;
+    let prepared = 0;
+    const wakes: string[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(20), {
+        cache: undefined,
+        prepareWake: () => {
+          prepared += 1;
+          return new Promise<void>((resolve) => (listing = resolve));
+        },
+        onWake: (wake: { kind: string }) => wakes.push(wake.kind),
+      });
+      const epoch = () => (follow as unknown as { follower: { epoch: number } }).follower.epoch;
+      const at = Math.floor(follow.log.length / 2);
+      expect(follow.sleep()).toBe(true);
+      const stats = reader as unknown as { stat: () => Promise<{ ino: number; size: number } | null> };
+      const stat = stats.stat.bind(reader);
+      let statHeld: (() => void) | null = null;
+      stats.stat = async () => {
+        stats.stat = stat; // the wake's own stat waits; every later one passes
+        await new Promise<void>((resolve) => (statHeld = resolve));
+        return stat();
+      };
+      const waking = follow.wake();
+      await until(() => statHeld !== null);
+      expect(follow.rest).toBe('waking');
+      reader.hold();
+      const asked = follow.indexSnapshot({ before: follow.log[at]!.id }); // its rows' read held
+      await until(() => reader.waiting > 0);
+      reader.inner.rewrite(Buffer.from(head(20).toString('utf8').replaceAll('reply ', 'Reply '))); // every row changed, in place
+      reader.release();
+      expect(await asked).toBeNull(); // not ready: its check failed, and a reload is asked for
+      statHeld!();
+      await waking;
+      expect(wakes).toEqual(['hit']); // the same inode and size: nothing read, nothing mapped
+      await until(() => prepared > 0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(epoch()).toBe(0); // the reload waits on the listing
+      listing!();
+      await until(() => epoch() === 1);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
+  // the panel's sweep#5: an awake follow too. A page whose check fails asks for a reload, which maps the file's rows
+  // again, a child's `Agent` result among them: it waits on the agent listing first, as a wake's reload does, so the
+  // child's meta is there when the mapping looks it up
+  it('a page check that fails while the follow is awake: the reload it asks for waits on the agent listing first', async () => {
+    let listing: (() => void) | null = null;
+    let prepared = 0;
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(20), {
+        cache: undefined,
+        prepareWake: () => {
+          prepared += 1;
+          return new Promise<void>((resolve) => (listing = resolve));
+        },
+      });
+      const epoch = () => (follow as unknown as { follower: { epoch: number } }).follower.epoch;
+      expect(follow.rest).toBe('awake');
+      reader.inner.rewrite(Buffer.from(head(20).toString('utf8').replaceAll('reply ', 'Reply '))); // every row changed, in place
+      expect(await follow.indexSnapshot({ before: follow.log[Math.floor(follow.log.length / 2)]!.id })).toBeNull(); // its check failed
+      await until(() => prepared > 0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(epoch()).toBe(0); // the reload waits on the listing
+      listing!();
+      await until(() => epoch() === 1);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
+  // M4a (IX-29), closing wave C's tracker row on a final absent drain: the outcome is the last look at the file's, so a wake
+  // that reloaded a replaced file and then, at an owed call's stat, found no file is `absent`, not a ready rebuild
+  it('a wake that reloads a replaced file and then finds no file at an owed call is absent, not a rebuild', async () => {
+    const wakes: { kind: string; cause: string | null }[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12), { onWake: (wake: { kind: string; cause: string | null }) => wakes.push({ kind: wake.kind, cause: wake.cause }) });
+      const epoch = () => (follow as unknown as { follower: { epoch: number } }).follower.epoch;
+      expect(follow.sleep()).toBe(true);
+      await follow.holderChanged(false); // an owed poke
+      reader.inner.replace(Buffer.from(head(12).toString('utf8').replace('reply 3 ', 'reply 3 changed ')));
+      const stats = reader as unknown as { stat: () => Promise<{ ino: number; size: number } | null> };
+      const stat = stats.stat.bind(reader);
+      stats.stat = async () => (epoch() > 0 ? null : stat()); // once the reload has swapped the rows, the file is gone
+      await follow.wake();
+      expect(epoch()).toBe(1);
+      expect(wakes).toEqual([{ kind: 'absent', cause: null }]);
+      stats.stat = stat;
+      await follow.poke();
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
+  // M4a's review: a sleep asked with a poke, its drain held at the poke's stat, is still pending (`sleeping`), so a second
+  // release asks no second sleep; once dormant, a holder change told then is made at the wake (IX-14), and the wake does
+  // not put the follow back to sleep
+  it('a sleep pending behind a held stat stays asked: a second release adds none, and a holder change told while dormant is made at the wake', async () => {
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12));
+      const told = () => (follow as unknown as { follower: { told: { t: string; call?: string }[] } }).follower.told;
+      const stats = reader as unknown as { stat: () => Promise<{ ino: number; size: number } | null> };
+      const stat = stats.stat.bind(reader);
+      let statHeld: (() => void) | null = null;
+      stats.stat = async () => {
+        stats.stat = stat;
+        await new Promise<void>((resolve) => (statHeld = resolve));
+        return stat();
+      };
+      const poked = follow.poke();
+      expect(follow.sleep()).toBe(true); // told with the poke, before its drain starts
+      await until(() => statHeld !== null);
+      expect(follow.sleeping).toBe(true); // still pending while the poke's stat is out
+      expect(follow.sleep()).toBe(true); // a second release
+      expect(told().filter((item) => item.t === 'sleep')).toHaveLength(1);
+      statHeld!();
+      await poked;
+      await until(() => follow.rest === 'dormant');
+      expect(follow.sleeping).toBe(false);
+      await follow.holderChanged(false); // owed
+      let statted = 0;
+      stats.stat = async () => ((statted += 1), stat());
+      await follow.wake();
+      expect(follow.rest).toBe('awake');
+      expect(told()).toEqual([]);
+      expect(statted).toBe(2); // the wake's own sync, then the owed holder call's
+      stats.stat = stat;
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
+  // M4a's review: the old wake took a rejected first stat as no stat and let its sync stat again; the drain keeps that one
+  // retry for a wake's first stat (not a null stat, not a poke's), so a passing rejection still catches the wake up
+  it('a wake whose first stat is rejected once stats again and catches up', async () => {
+    const wakes: { kind: string; cause: string | null }[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12), { onWake: (wake: { kind: string; cause: string | null }) => wakes.push({ kind: wake.kind, cause: wake.cause }) });
+      follow.sleep();
+      reader.inner.append(turns(12, 14));
+      reader.failStats(1);
+      await follow.wake();
+      expect(wakes).toEqual([{ kind: 'caught-up', cause: null }]);
+      expect(follow.log.some((event) => event.id === 'u14')).toBe(true);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
   // the panel's scalpel-5#4: a wake whose sync did not complete read nothing it could answer from, so it is no hit
   it.each([
     ['a stat that fails on every attempt', 'failed', null],
@@ -393,7 +568,7 @@ describe("what enters the cache (§5): a first read's newest window, then what i
     const cache = new PageCache(PAGE_CACHE_BYTES);
     const follow = new QuietFollow({ appSessionId: 'app-fill' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, index: true, cache, window: LONG_WINDOW, reader });
     await follow.started;
-    const id = (follow as unknown as { cacheId: number }).cacheId;
+    const id = (follow as unknown as { indexed: { cacheId: number } }).indexed.cacheId;
     const index = follow.transcriptIndex!;
     const page = await follow.snapshot(); // waits for the window's priming: answered from the cache
     const window = page.events.map((event) => index.position(event.id)!);
@@ -531,18 +706,38 @@ describe("an answer asked while the newest window's priming runs is cut when it 
     }
   });
 
-  it('a reload during the wait answers not ready, its cut being of rows the reload swapped', async () => {
+  // M4 (the review's finding 3; §6's Order as amended 2026-12-14): a reload during the wait keeps the answer's cut, which
+  // is answered against the rows the reload left under B-9's rule for the lost: the oracle's log cut at the same count,
+  // what the reload lost left out (the review wave 2: a window that lost an occurrence, as well as a shrunk file)
+  it.each([
+    ['the file shrunk below the window', () => head(16)],
+    ['a row inside the window rewritten under its own uuid', () => changedRow(head(30), 'a30', 'reply 30', 'REPLY 30')],
+  ])('a reload during the wait keeps its cut, answered against the rows the reload left: %s', async (_name, after) => {
     const { reader, follow } = await primingHeld('app-cut-reload');
+    const oracle = oracleFollow({ appSessionId: 'app-cut-reload-oracle' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, quiet: true, window: LONG_WINDOW, reader: new TestReader(head(30)) });
     try {
+      await oracle.started;
+      const index = follow.transcriptIndex!;
+      const cut = index.occurrences;
       const page = follow.snapshot();
-      reader.inner.replace(head(16)); // shrunk: the poke reloads
+      reader.inner.replace(after()); // another inode: the poke reloads
       await follow.poke();
       await until(() => !(follow as unknown as { follower: { reloading: boolean } }).follower.reloading);
       reader.release();
-      expect(await page).toMatchObject({ events: [], complete: false });
+      const answered = await page;
+      // the window the answer was placed over lost occurrences in the reload, and none of them is in it
+      const first = index.position(answered.events[0]!.id)!;
+      expect(Array.from({ length: cut - first }, (_, i) => first + i).some((p) => index.lostAt(p))).toBe(true);
+      expect(answered.events.every((event) => !index.lostAt(index.position(event.id)!))).toBe(true);
+      // the oracle's log at the same cut, under the rule for the lost
+      const log = new FollowLog(LONG_WINDOW, LONG_SESSION);
+      log.push(oracle.log.slice(0, cut));
+      expect(JSON.stringify(answered)).toBe(JSON.stringify(log.answer({}, cut, true, index)));
+      expect(answered.complete).toBe(true);
     } finally {
       reader.release();
       follow.stop();
+      oracle.stop();
     }
   });
 });
@@ -568,6 +763,30 @@ describe('a read the system refuses while answering (IX-18 is for the index, not
       expect(said).not.toHaveBeenCalled(); // nothing let go
     } finally {
       said.mockRestore();
+      follow.stop();
+    }
+  });
+});
+
+// the panel's scalpel-3#2: an answer refused because the file refused its read (IX-26) changes nothing the follow reports,
+// so its reader would hear nothing to ask again at; the follow tries the answer again itself, backing off, and once the
+// file gives it, says its state again: the reader's sign to ask
+describe('a read the system refused, then gives: the follow says so', () => {
+  it('a follow that sends events reports its state again once the refused answer can be given', async () => {
+    const reader = new TestReader(head(16));
+    const states: string[] = [];
+    const follow = new Follow({ appSessionId: 'app-eio' as AppSessionId, sessionId: LONG_SESSION, agent: null, index: true, window: LONG_WINDOW, reader, emit: (name, payload) => (name === 'fs.followState' && states.push((payload as { state: string }).state), true) });
+    try {
+      await follow.started;
+      const newest = await follow.snapshot();
+      expect(states.at(-1)).toBe('following');
+      const told = states.length;
+      reader.failReads(2); // the answer's read, and the follow's first try again
+      expect(await follow.snapshot({ before: newest.earlier! })).toMatchObject({ events: [], complete: false });
+      await vi.waitFor(() => expect(states.length).toBe(told + 1), { timeout: 4_000, interval: 20 });
+      expect(states.at(-1)).toBe('following'); // the sign
+      expect((await follow.snapshot({ before: newest.earlier! })).events.length).toBeGreaterThan(0);
+    } finally {
       follow.stop();
     }
   });

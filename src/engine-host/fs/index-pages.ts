@@ -49,6 +49,9 @@ export interface IndexSource {
 export interface ReadStats {
   bytesRead: number;
   cacheHits?: number; // occurrences the page cache answered (§10's `from: 'cache'` only when it answered some and nothing was read)
+  // the epoch of the reading whose rows failed their check (B-8) in this answer: a read of the file that failed, not one a
+  // reload under way left unread (M4: a first window's two failed readings, §5)
+  failedAt?: number;
 }
 
 /**
@@ -64,10 +67,17 @@ export class RowReadError extends Error {
 // An answer's rows moved under it (a reload swapped them): it is placed again against the new ones
 const MOVED = Symbol('moved');
 
-// The reading of the rows an answer is placed against: its epoch, and whether it has moved once already
-interface Reading {
+/**
+ * The reading of the rows an answer is placed against (§6's Order): its epoch, and whether it has moved once already, the
+ * one retry. A caller that asks the same answer again (a follow waiting out a reload begun under its read, IX-27) passes
+ * the same one, so the retry is shared and a second move is not ready.
+ */
+export interface AnswerReading {
   epoch: number;
   moved: boolean;
+}
+
+interface Reading extends AnswerReading {
   count: number; // the occurrences the answer is cut at
   wanted: number; // the bytes of the rows the answer has asked to read
   gaps: number; // and of what lay between them that its reads took too (`readRows`)
@@ -92,6 +102,7 @@ export interface IndexAnswerOptions {
   sessionId: SessionId;
   complete: boolean;
   backfilled: boolean;
+  crons?: boolean; // false: a newest window with no cron history (a first window's send, which batches never carry)
 }
 
 export class IndexPages {
@@ -103,10 +114,10 @@ export class IndexPages {
    * The answer to `request` over the first `count` occurrences, or NOT_READY. Its first placement runs before this
    * returns, so the lookups it makes answer as the index stood when the request was taken.
    */
-  answer(request: HistoryRequest, count: number, options: IndexAnswerOptions, stats: ReadStats = { bytesRead: 0 }): Promise<HistoryPage | NotReady> {
+  answer(request: HistoryRequest, count: number, options: IndexAnswerOptions, stats: ReadStats = { bytesRead: 0 }, shared?: AnswerReading): Promise<HistoryPage | NotReady> {
     if (!options.backfilled) return Promise.resolve(notThrough(request.before ?? null));
     if (this.source.reloading()) return Promise.resolve(NOT_READY);
-    const view = this.view(count);
+    const view = this.view(count, undefined, options.crons !== false);
     const memo = new Map<number, SessionEvent>();
     const place = (asked: HistoryRequest, at?: number): PlacedAnswer | SizeNeeded => {
       try {
@@ -125,7 +136,8 @@ export class IndexPages {
     // The rows' reading the answer is placed against (§6): a reload that swaps them during the answer (a read of the old
     // file that still passed B-8, or one that failed on the new rows) moves the epoch and the lost set with it, so the
     // answer is placed again at the same count against the rows as they are then, once; a second move is not ready
-    const reading: Reading = { epoch: this.source.epoch(), moved: false, count, wanted: 0, gaps: 0 };
+    const token = shared ?? { epoch: this.source.epoch(), moved: false };
+    const reading: Reading = Object.assign(token, { count, wanted: 0, gaps: 0 });
     return (async () => {
       for (let placed = first; ; placed = place(request)) {
         const page = await this.realise(request, placed, place, count, options, memo, stats, reading);
@@ -171,7 +183,7 @@ export class IndexPages {
   }
 
   // The index as a placement view of its first `count` occurrences; an unmeasured size is `unmeasured`'s answer
-  private view(count: number, unmeasured: (p: number, utf8: boolean) => number = (p) => { throw new SizeNeeded(p); }): HistoryView {
+  private view(count: number, unmeasured: (p: number, utf8: boolean) => number = (p) => { throw new SizeNeeded(p); }, crons = true): HistoryView {
     const index = this.source.index;
     const positions = new Map<EventId, number | undefined>();
     const events: PlacementList = { length: count, at: (p) => (p >= 0 && p < count ? index.fields(p) : undefined) };
@@ -209,7 +221,7 @@ export class IndexPages {
       },
       sizeOf: (p) => size(p, false),
       utf8SizeOf: (p) => size(p, true),
-      cronHistory: (start, sizeOf, bytes) => index.cronHistoryAt(count, start, sizeOf, bytes),
+      cronHistory: crons ? (start, sizeOf, bytes) => index.cronHistoryAt(count, start, sizeOf, bytes) : () => [],
       agentSlice: (agentId, hard, sizeOf) => index.agentSliceAt(count, agentId, hard, sizeOf),
     };
   }
@@ -232,7 +244,7 @@ export class IndexPages {
       return row === undefined ? Infinity : this.bound(p, row.length) + this.overshoot;
     };
     try {
-      placeAnswer(this.view(count, estimate), request, options, at);
+      placeAnswer(this.view(count, estimate, options.crons !== false), request, options, at);
     } catch (error) {
       // the real placement refuses nothing it did not refuse at its first pass (an unknown cursor); a step of `needed`
       // alone still moves it. Anything else is a defect, and goes to the caller
@@ -295,10 +307,19 @@ export class IndexPages {
       else list.push(p);
     }
     if (bySource.size === 0) return true;
-    const records = await this.readRows([...bySource.keys()], stats, reading);
+    let records: Map<MessageUuid, TranscriptRecord> | null;
+    try {
+      records = await this.readRows([...bySource.keys()], stats, reading);
+    } catch (error) {
+      // a read the file refused (IX-26) is judged by the epoch after it as any other: rows a reload swapped meanwhile
+      // have the answer placed again (the panel's scalpel-3#4); with none, it is refused, not ready to its caller
+      if (!(error instanceof RowReadError) || this.source.reloading() || this.source.epoch() === epoch) throw error;
+      return this.moved(reading);
+    }
     if (this.source.reloading()) return NOT_READY;
     if (this.source.epoch() !== epoch) return this.moved(reading); // read on the old rows, or failed on the new ones
     if (records === null) {
+      stats.failedAt = epoch;
       countProbe('fs.index.unreadable'); // a page whose rows cannot be read now is not ready (§6's stat table)
       this.source.invalidate(epoch); // the file changed below the cursor, unseen by a stat (§7), or is not there
       return NOT_READY;

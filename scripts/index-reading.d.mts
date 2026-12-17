@@ -15,6 +15,9 @@ export interface IndexReading {
   stepReady: { how: string; cause?: string | null; ms?: number; bytesRead?: number | null; pid?: number } | null; // `how: 'following'` alone when the follow needed neither
   newestWindowReads: { read: string; page: string; ms: number; outcome: string; bytesRead: number | null; from: string | null; waited: boolean | null }[] | null; // null in a file that predates them
   coldRead: { figure: string; cycle: number; readThroughMs: number; clickToLiveMs: number; how: string | null; cause: string | null; bytesRead: number | null; evictedBytes: number | null; quietMs: number | null; invalid: string | null } | null; // null in a file that predates the eviction cycle
+  // IX-31's reading as amended (e2e/support/load-scene.ts eventFollowStep, test/support/load-release.ts eventFollowFigures);
+  // null in a file that predates it
+  eventFollow: { figure: string; count: number; transcriptMiB: number; quietMs: number; writeMs: number; opens: { transcriptBytes: number; clickToBackfillingMs: number; clickToFollowingMs: number; msPerMiB: number; backfill: { ms: number; bytesRead: number | null; pid: number } | null; restarted?: string[] | null; ended?: { how: string; afterCloseMs: number } | null }[]; restarted?: number; median: { clickToFollowingMs: number | null; msPerMiB: number | null; backfillMs: number | null } } | null;
   switches: { cycle: number; kind: string; readThroughMs: number; how: string | null; cause: string | null; bytesRead: number | null; waited: boolean | null; invalid: string | null }[];
   kept: { cycle: number; kept: (IndexReportEntry & { dormant: boolean }) | null }[];
   notes: string[];

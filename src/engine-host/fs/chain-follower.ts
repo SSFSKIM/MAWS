@@ -120,9 +120,15 @@ export interface ChainFollowerOptions {
   // The transcript index (its spec, M2): `false` keeps no list of what was delivered (`materialized()` answers nothing),
   // for a follow that holds the index and no log. Absent, the list is kept, as every follow kept it before the index.
   keepDelivered?: boolean;
-  // The transcript index (its spec, §7 and §10): told after each reload that reconciled, with its cause, how long its
-  // fresh read took and how many bytes it read, so the diagnostics name it a rebuild with that cause.
+  // The transcript index (its spec, §7 and §10): told after each reload that reconciled outside a wake, with its cause,
+  // how long its fresh read took and how many bytes it read, so the diagnostics name it a rebuild with that cause. A wake's
+  // own reloads are named by its report (`woke`).
   reloaded?: (reload: ReloadReport) => void;
+  // The transcript index (its spec, §6 and §10): what each wake did, told once it is done and the follow awake
+  woke?: (report: WakeReport & { ms: number }) => void;
+  // The transcript index (its spec, §6; IX-29): the agent listing brought up to date (the service's), waited on before a
+  // drain maps a row while the follow has slept since the listing was last caught up; null when nothing waits
+  listing?: () => Promise<void> | null;
   // The transcript index (its spec, M2b): the numbering of the rows' uuids, shared with the index that records this
   // follower's deliveries (TranscriptIndexOptions.keys), so a uuid is held once. Absent, the follower's own.
   keys?: UuidKeys;
@@ -155,11 +161,20 @@ export interface WakeReport {
 
 // A sync's end (`syncHere`): `failed`, it threw (the follower reports `error`)
 type SyncOutcome = 'complete' | 'interrupted' | 'absent' | 'stopped' | 'failed';
-// A wake's wait on the agent listing (the service's), before a sync maps a row; null when none is needed
-type Prepare = () => Promise<void> | null;
 
-/** A holder change told to a follow while it slept, replayed at its wake as the call it was (IX-14). */
+/** A holder change told to a follow (K-10), made as the call it was, in the order told and never merged (IX-14). */
 export type OwedCall = 'poke' | 'refold';
+
+/**
+ * A follow with an index at rest (the transcript index's spec, Design §6): `awake` (reading, following or reloading as its
+ * state says), `dormant` (released, its index kept, poked by nothing, what it is told owed), `waking` (a request or a
+ * show took it; its wake's drain is queued or running).
+ */
+export type FollowRest = 'awake' | 'dormant' | 'waking';
+
+// What an entry point told the follower, kept in the order told until a drain takes it (IX-29): a poke (one sync, merged
+// with any other of the drain), a holder change, or a sleep, which closes the drain that takes it
+type Told = { t: 'look' } | { t: 'call'; call: OwedCall } | { t: 'sleep'; confirm: () => boolean; slept: () => void };
 
 const PAGE_BYTES = 1024 * 1024;
 const MAX_PARTIAL_BYTES = 8 * 1024 * 1024;
@@ -786,7 +801,7 @@ export function parseLine(lineBytes: Buffer): TranscriptRecord | null {
 export class ChainFollower {
   private core: FollowerCore;
   private queue: Promise<unknown> = Promise.resolve();
-  private pending = 0; // tasks queued or running (`serialized`)
+  private pending = 0; // tasks queued or running: none, and a sleep is at once (`sleep`)
   private stopped = false;
   private phase: FollowState = 'backfilling';
   private lastReported: string | null = null;
@@ -809,8 +824,21 @@ export class ChainFollower {
   // The transcript index's epoch (its spec, Terms): moved by every reload that swaps the rows, so a page read that began
   // before it knows its rows' byte ranges are another reading's
   private reloads = 0;
-  private reloadOwed = false; // a reload owed until one reconciles: an interrupted pass left records undelivered behind the read cursor (`sync`), or a wake owes a page's failed check (`wake`)
+  // A reload owed for the reading at `epoch`, until one reconciles (which moves the epoch past it): a page's failed check
+  // (`changed`), or an interrupted pass that left records undelivered behind the read cursor (`interrupted`)
+  private owedReload: { epoch: number; cause: 'changed' | 'interrupted' } | null = null;
+  // IX-29: what the entry points told, for the drain (`drain`); the follow's rest; a wake's report, for the drain that
+  // takes it; whether the follow has slept since the agent listing was last caught up, and whether this drain caught it up
+  private told: Told[] = [];
+  private resting: FollowRest = 'awake';
+  private wakeAsked: { started: number; resolve: (report: WakeReport | null) => void } | null = null;
+  private waking: Promise<WakeReport | null> | null = null;
+  private wakeDrain = false; // a wake's drain is running: its reloads are named by its report
+  private retryStat = false; // and its first stat, rejected, is made once more (`statOnce`)
+  private listingOwed = false;
+  private listingCaughtUp = false;
   private reloadRunning = false; // a reload's fresh read is under way (the state stays `reloading` after one abandoned)
+  private fileAbsent = false; // the last sync's stat found no file (`absent`)
   private readonly reloadCauses: ReloadCause[] = []; // each reconciled reload's cause, in order (a wake reads its own)
   private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead` (`counted`)
   private changes = 0; // moved by every change to what `footprint` counts (`revision`)
@@ -850,50 +878,210 @@ export class ChainFollower {
     });
   }
 
-  // `admit`, asked when the poke's turn on the queue comes: false lets it go (a follow that went dormant meanwhile)
-  poke(admit?: () => boolean): Promise<void> {
-    return this.enqueue(async () => {
-      if (admit !== undefined && !admit()) return;
-      await this.syncHere(false);
-    });
+  // IX-29: every request that may read the file records what it owes, and one drain on the queue owns what happens next
+  // and what it came to (`drain`). A dormant follow is poked by nothing (B-10): its wake reads the file.
+  poke(): Promise<void> {
+    if (this.resting === 'dormant') return Promise.resolve();
+    this.told.push({ t: 'look' });
+    return this.drained();
   }
 
-  /**
-   * Runs `task` on the follower's queue, after every read and holder change already queued: at once when nothing is
-   * (the transcript index's sleep, §6's one writer). Answers whether it ran then.
-   */
-  serialized(task: () => void): boolean {
-    if (this.pending === 0) {
-      task();
-      return true;
-    }
-    void this.enqueue(async () => {
-      if (!this.stopped) task();
-    });
-    return false;
+  // K-10: the session's holder changed, told once (`refold` when its holder went, `poke` otherwise). Owed while dormant,
+  // and made by the next drain as the call it was, in the order told, never merged (IX-14)
+  holderChanged(call: OwedCall): Promise<void> {
+    this.told.push({ t: 'call', call });
+    return this.resting === 'dormant' ? Promise.resolve() : this.drained();
+  }
+
+  // The session's foreign holder exited (the registry's holder for it went to none). W7: a follower that held a branch
+  // back reads the file again as it stands and reconciles, as a rewrite does: the chain becomes the one the transcript
+  // ends on (the branch a resume continues from, pass3/w7-collision), the records it leaves are one retraction, and a
+  // notice says why; one that held nothing back has nothing to re-fold. X-168: then, in this follower's own order, the
+  // file is read to its end and the registry asked again: with no live process left, the gone process's exit is
+  // supplied (`supplyExit`). A read still pending, or a holder back meanwhile, is decided on as it stands then, never on
+  // the callback's word. A drain that cannot read the file (absent, interrupted, failed) leaves the decision owed to the
+  // next read that completes, since the registry tells a holder's going once.
+  refold(): Promise<void> {
+    return this.holderChanged('refold');
   }
 
   // The transcript index (its spec, B-8): a row read again for a page did not match what was read of it, with no reload
-  // since, so the file changed below the read cursor in a way no stat shows (a rewrite under the same inode, no smaller).
-  // The follower syncs as a poke does, but reloads whatever the stat says: the reload, or no file.
-  // `epoch`, the epoch the failed read saw: a reload since has already read the file again, so the forced one is skipped
-  // (several page reads failing on one change queue one reload, not one each).
-  // `admit`, asked when its turn on the queue comes: false lets it go (a dormant follow owes it to its wake)
-  invalidate(epoch?: number, admit?: () => boolean): Promise<void> {
-    return this.enqueue(async () => {
-      if (this.stopped || (epoch !== undefined && epoch !== this.reloads) || (admit !== undefined && !admit())) return;
-      await this.syncHere(true);
-    });
+  // since (`epoch`, the epoch the failed read saw), so the file changed below the read cursor in a way no stat shows (a
+  // rewrite under the same inode, no smaller). A reload is owed for that reading until one reconciles: the next drain's
+  // sync reloads whatever the stat says, or finds no file. A reload since has already read the file again, so a failed
+  // read of an earlier reading owes nothing (several page reads failing on one change owe one reload, not one each).
+  // Owed while dormant, to the wake, whose own sync is then the reload (wave C's review of R4)
+  invalidate(epoch: number): Promise<void> {
+    if (this.stopped || epoch !== this.reloads) return Promise.resolve();
+    this.owedReload = { epoch, cause: 'changed' };
+    // the reload maps the file's rows again, a child's `Agent` result among them: the agent listing is caught up first,
+    // awake or not, as after a sleep (the panel's sweep#5); a drain under way that caught it up already does not settle
+    // it for this reload
+    this.listingOwed = true;
+    this.listingCaughtUp = false;
+    if (this.resting === 'dormant') return Promise.resolve();
+    this.told.push({ t: 'look' }); // in its place among the holder calls told (the panel's scalpel-1#1)
+    return this.drained();
+  }
+
+  /**
+   * The transcript index's release (its spec, §6): the follow goes dormant once the work already told is through (§6's
+   * one writer), at once when there is none. Then `confirm`, asked at that moment, says whether it is still wanted asleep;
+   * `slept`, once it is. Work told after the sleep was asked waits behind it and finds it dormant: a poke is let go,
+   * holder changes owed to the wake. A reload owed for the current reading is made by the sleep's drain while the follow
+   * is still awake.
+   * True when it is dormant now or a sleep is asked; false when it cannot (stopped, not awake) or `confirm` said no at once.
+   */
+  sleep(confirm: () => boolean = () => true, slept: () => void = () => undefined): boolean {
+    if (this.stopped || this.resting !== 'awake') return false;
+    if (this.sleeping) return true;
+    const sleep: Told = { t: 'sleep', confirm, slept };
+    if (this.pending === 0) return this.settleSleep(sleep);
+    this.told.push(sleep);
+    void this.drained();
+    return true;
+  }
+
+  // A sleep asked and waiting on the follower's queued work (`sleep`)
+  get sleeping(): boolean {
+    return this.told.some((item) => item.t === 'sleep');
+  }
+
+  get rest(): FollowRest {
+    return this.resting;
+  }
+
+  /**
+   * The transcript index's wake (its spec, §6): marked waking at the call, before any await, so the budget never drops a
+   * follow a request is waiting on; then a drain: one sync, then each holder change owed while the follow slept, in the
+   * order told, as the call it was (IX-14). Answers what it did once the follow is awake (`woke` told first), or null when
+   * the follower was stopped meanwhile; at once with null for a follow that is not dormant or waking.
+   */
+  wake(): Promise<WakeReport | null> {
+    if (this.resting === 'waking') return this.waking!;
+    if (this.stopped || this.resting !== 'dormant') return Promise.resolve(null);
+    this.resting = 'waking';
+    const started = performance.now();
+    const waking = new Promise<WakeReport | null>((resolve) => (this.wakeAsked = { started, resolve }));
+    this.waking = waking;
+    void this.drained();
+    return waking;
+  }
+
+  private drained(): Promise<void> {
+    return this.enqueue(() => this.drain());
+  }
+
+  // IX-29, the one owner of the follower's syncs: takes what was told before the first sleep asked, and does nothing
+  // while dormant but let pokes go (B-10; holder changes and a reload stay owed). Otherwise what was told, in its order: a
+  // run of pokes (and of reloads owed, `invalidate`) one sync, each holder call in its place, never merged (IX-14); a wake
+  // syncs first, and a reload owed before the drain and made by no step is made last; the agent listing is
+  // caught up before any of them maps a row while the follow has slept since it last was (`catchUp`). Its outcome is the
+  // last look at the file's (`wakeReport`), which a wake reports and is ready by. Then the sleep, which stays told (so
+  // `sleeping`, and no second one is asked) until it is settled here.
+  private async drain(): Promise<void> {
+    if (this.stopped) return;
+    if (this.resting === 'dormant') {
+      this.told = this.told.filter((item) => item.t !== 'look');
+      return;
+    }
+    const end = this.told.findIndex((item) => item.t === 'sleep');
+    const taken = this.told.splice(0, end === -1 ? this.told.length : end);
+    const sleep = end === -1 ? null : (this.told[0] as Extract<Told, { t: 'sleep' }>);
+    const wake = this.wakeAsked;
+    this.wakeAsked = null;
+    // the steps in the order told, a run of looks one sync (the panel's scalpel-1#1: an awake holder call is made in its
+    // place, so a reload owed after it is told does not replace the reading the call reconciles; a re-fold's own reload
+    // then discharges it, the epoch having moved). A wake's drain syncs first: the debt a dormant follow owes
+    const steps: Array<'look' | OwedCall> = wake !== null ? ['look'] : [];
+    const owed = this.reloadDue(); // owed before this drain began (one owed during it is told, and is the next drain's)
+    for (const item of taken) {
+      if (item.t === 'call') steps.push(item.call);
+      else if (item.t === 'look' && steps.at(-1) !== 'look') steps.push('look');
+    }
+    const reloadsBefore = this.reloadCauses.length;
+    const bytesBefore = this.bytesRead;
+    let outcome: SyncOutcome = 'complete';
+    this.wakeDrain = wake !== null;
+    this.retryStat = wake !== null;
+    this.listingCaughtUp = false;
+    try {
+      // a wake's sync delivers a page at a time: what was appended while dormant may be a long backlog, delivered as the
+      // first read delivers it, so its events and parses are never all held at once
+      for (const [i, step] of steps.entries()) {
+        if (this.stopped) break;
+        outcome = step === 'look' ? await this.syncHere(wake !== null && i === 0) : step === 'refold' ? await this.refoldHere() : await this.syncHere(false);
+      }
+      // a reload owed before this drain for the reading held now and not made by a step above (owed by an earlier drain,
+      // or told after a sleep this drain ends at): made now, while the follow is awake
+      if (owed && !this.stopped && this.reloadDue()) outcome = await this.syncHere(false);
+    } finally {
+      this.wakeDrain = false;
+      this.retryStat = false;
+      if (this.listingCaughtUp) this.listingOwed = false;
+      if (wake !== null) {
+        // a drain that failed or was cut short leaves the follow awake all the same, its next poke reading on: never
+        // waking for good, which the budget and the release both skip
+        let report: WakeReport | null = null;
+        try {
+          if (!this.stopped) {
+            this.resting = 'awake';
+            this.waking = null;
+            if (outcome !== 'stopped') report = wakeReport(outcome, this.reloadCauses.slice(reloadsBefore), this.bytesRead - bytesBefore);
+            if (report !== null) this.options.woke?.({ ...report, ms: Math.round(performance.now() - wake.started) });
+          }
+        } finally {
+          wake.resolve(report);
+        }
+      }
+    }
+    if (sleep !== null && this.told[0] === sleep) {
+      this.told.shift();
+      this.settleSleep(sleep);
+    }
+  }
+
+  // A sleep's moment: dormant if its owner still wants it, the agent listing owed to the next drain that maps a row, and
+  // the pokes told since let go (B-10)
+  private settleSleep(sleep: Extract<Told, { t: 'sleep' }>): boolean {
+    if (this.stopped || this.resting !== 'awake' || !sleep.confirm()) return false;
+    this.resting = 'dormant';
+    this.listingOwed = true;
+    this.told = this.told.filter((item) => item.t !== 'look');
+    sleep.slept();
+    return true;
+  }
+
+  // A sync attempt's stat. A wake's first is made once more when it is rejected (a null stat is an answer, and stands), as
+  // the wake did before the drain: a passing refusal does not leave the follow awake on a suffix it never read
+  private statOnce(): Promise<{ ino: number; size: number } | null> {
+    if (!this.retryStat) return this.reader.stat();
+    this.retryStat = false;
+    return this.reader.stat().catch(() => this.reader.stat());
+  }
+
+  // A reload owed for the reading the follower holds now
+  private reloadDue(): boolean {
+    return this.owedReload !== null && this.owedReload.epoch === this.reloads;
+  }
+
+  // Before a step that maps rows: the agent listing caught up, when the follow has slept since it last was (IX-29; the
+  // panel's scalpel-1#3, the confirming review's R3): the engine writes a child's meta before the parent's `Agent` tool
+  // result, and the mapping looks the child up once, when it folds that result. Each step of the drain waits on it against
+  // its own stat; an awake follow's pokes are caught up by the service (`pokeFollows`), as before the index
+  private async catchUp(): Promise<void> {
+    if (!this.listingOwed) return;
+    const wait = this.options.listing?.() ?? null;
+    if (wait !== null) await wait;
+    this.listingCaughtUp = true;
   }
 
   // One poke's work, on the queue: a sync, and once it completes the state it leaves and the holders asked again.
-  // `stat`, a stat the caller already made (a wake's), taken as the first attempt's. `flushEachPage`, a wake's: what was
-  // appended while dormant may be a long backlog, delivered a page at a time as the first read delivers it, so its events
-  // and parses are never all held at once. Answers the sync's outcome.
-  private async syncHere(force: boolean, stat?: { ino: number; size: number } | null, flushEachPage = false, prepare?: Prepare): Promise<SyncOutcome> {
+  // `flushEachPage`, a wake's (`drain`). Answers the sync's outcome.
+  private async syncHere(flushEachPage: boolean): Promise<SyncOutcome> {
     if (this.stopped) return 'stopped';
     try {
-      const outcome = await this.sync(flushEachPage, force, stat, prepare);
+      const outcome = await this.sync(flushEachPage);
       if (outcome === 'complete') {
         this.endBackfill(); // a start whose every read was interrupted ends its backfill here
         this.report('following');
@@ -907,66 +1095,8 @@ export class ChainFollower {
     }
   }
 
-  /**
-   * The transcript index's wake (its spec, §6): one poke, then each holder change owed while the follow slept, in the
-   * order told, as the call it was (IX-14). The poke stats once: the same inode at the read cursor reads nothing; larger,
-   * the appended bytes; another inode or smaller, a reload. Any of those, or an owed re-fold, waits on `prepare` first
-   * (the agent listing caught up, which a wake with nothing to map does not wait on). Answers what it did, or null when
-   * the follower was stopped meanwhile.
-   */
-  wake(owed: readonly OwedCall[], prepare?: Prepare, invalidated?: number): Promise<WakeReport | null> {
-    const reloadsBefore = this.reloadCauses.length;
-    const bytesBefore = this.bytesRead;
-    let outcome: SyncOutcome = 'stopped';
-    // one task on the queue: the wake's own sync, then each owed call as the call it was, each catching the agent listing
-    // up against the stat it uses before it maps a row (`sync`'s `prepare`; the confirming review's R3), and the outcome
-    // of the last of them is the wake's (R9): a final drain that failed, was cut short or found no file is no ready wake
-    return this.enqueue(async () => {
-      if (this.stopped) return;
-      // a stat that throws is left to the sync, which stats again and reports what fails as a poke's does: the wake
-      // answers either way, so no follow is left waking
-      const stat = await this.reader.stat().catch(() => undefined);
-      if (this.stopped) return;
-      // a page's failed check owed while dormant (`invalidate` with its epoch), unless a reload since has read the file
-      // again: the wake's own sync is the forced one, so what was appended meanwhile is read by that reload from the file as
-      // it stands, never folded as an append onto a prefix already proved changed (wave C's review of R4). The reload stays
-      // owed until one reconciles (`reloadOwed`), so a wake that finds no file leaves it to the next sync
-      const force = invalidated !== undefined && invalidated === this.reloads;
-      if (force) this.reloadOwed = true;
-      outcome = await this.syncHere(force, stat, true, prepare);
-      for (const call of owed) {
-        if (this.stopped) return;
-        outcome = call === 'refold' ? await this.refoldHere(prepare) : await this.syncHere(false, undefined, false, prepare);
-      }
-    }).then(() => {
-      if (this.stopped || outcome === 'stopped') return null;
-      const causes = this.reloadCauses.slice(reloadsBefore);
-      const bytes = this.bytesRead - bytesBefore;
-      if (outcome === 'failed' || outcome === 'interrupted') return { kind: 'failed', cause: outcome === 'interrupted' ? 'interrupted' : null, bytesRead: bytes };
-      const kind = causes.length > 0 ? 'rebuild' : outcome === 'absent' ? 'absent' : bytes > 0 ? 'caught-up' : 'hit';
-      return { kind, cause: causes[0] ?? null, bytesRead: bytes };
-    });
-  }
-
-  // The session's foreign holder exited (the registry's holder for it went to none). W7: a follower that held a branch
-  // back reads the file again as it stands and reconciles, as a rewrite does: the chain becomes the one the transcript
-  // ends on (the branch a resume continues from, pass3/w7-collision), the records it leaves are one retraction, and a
-  // notice says why; one that held nothing back has nothing to re-fold. X-168: then, in this follower's own order, the
-  // file is read to its end and the registry asked again: with no live process left, the gone process's exit is
-  // supplied (`supplyExit`). A read still pending, or a holder back meanwhile, is decided on as it stands then, never on
-  // the callback's word. A drain that cannot read the file (absent, interrupted, failed) leaves the decision owed to the
-  // next read that completes, since the registry tells a holder's going once.
-  // `admit`, asked when the re-fold's turn on the queue comes: false lets it go (a follow that went dormant meanwhile owes it)
-  refold(admit?: () => boolean): Promise<void> {
-    return this.enqueue(async () => {
-      if (this.stopped || (admit !== undefined && !admit())) return;
-      await this.refoldHere();
-    });
-  }
-
-  // A re-fold's work, on the queue; its drain's outcome. `prepare`, a wake's: waited on before the held branch's reload
-  // or the drain maps a row
-  private async refoldHere(prepare?: Prepare): Promise<SyncOutcome> {
+  // A re-fold's work, on the queue (`refold`); its drain's outcome
+  private async refoldHere(): Promise<SyncOutcome> {
     if (this.stopped) return 'stopped';
     this.exitOwed = this.agent === null;
     try {
@@ -974,12 +1104,12 @@ export class ChainFollower {
         const stat = await this.reader.stat();
         if (this.stopped) return 'stopped';
         if (stat !== null) {
-          if (prepare) await prepare();
+          await this.catchUp();
           if (this.stopped) return 'stopped';
           if (await this.reload(stat, 'refold')) this.report('following');
         }
       }
-      const outcome = await this.sync(false, false, undefined, prepare);
+      const outcome = await this.sync(false);
       if (outcome !== 'complete') return outcome;
       this.endBackfill();
       this.report('following');
@@ -995,7 +1125,10 @@ export class ChainFollower {
   // and the materialised list are discarded. `message` says why, when a reader must know (FOLLOW_RELEASED).
   stop(message: string | null = null): void {
     this.stopped = true;
-    this.reloadOwed = false;
+    this.owedReload = null;
+    this.told = [];
+    this.wakeAsked?.resolve(null);
+    this.wakeAsked = null;
     this.deliveryCounts = new Uint8Array(0);
     this.manyDeliveries.clear();
     this.core = this.freshCore();
@@ -1119,6 +1252,12 @@ export class ChainFollower {
     return this.reloadRunning;
   }
 
+  // Whether the last sync's stat found no file: a reload owed then is not made until it is there again (M4: a first window
+  // whose read failed ends its wait here, §5)
+  get absent(): boolean {
+    return this.fileAbsent;
+  }
+
   // Every event delivered so far, in order, for the snapshot command.
   materialized(): SessionEvent[] {
     return [...this.delivered];
@@ -1166,6 +1305,33 @@ export class ChainFollower {
     };
   }
 
+  /** Resolves once the work queued now is through (a read waiting out a reload: the transcript index's IX-27). */
+  settled(): Promise<void> {
+    return this.queue.then(() => undefined);
+  }
+
+  /**
+   * `task` on the queue, after the work queued now and before any queued later, so nothing the follower does falls inside
+   * it (the transcript index's IX-35 (a): a first window read and committed as one step). It must not wait on work it
+   * queues itself.
+   */
+  onQueue<T>(task: () => Promise<T>): Promise<T> {
+    let result: { value: T } | null = null;
+    return this.enqueue(async () => {
+      result = { value: await task() };
+    }).then(() => result!.value);
+  }
+
+  /**
+   * Whether the file is there now, by a stat as a sync's (IX-35: a first window's commit is preceded by one, on the queue);
+   * one that finds none is remembered as a sync's would be (`absent`).
+   */
+  async present(): Promise<boolean> {
+    const stat = await this.statOnce();
+    if (stat === null) this.fileAbsent = true;
+    return stat !== null;
+  }
+
   private enqueue(task: () => Promise<void>): Promise<void> {
     this.pending += 1;
     const run = this.queue.then(task).finally(() => void (this.pending -= 1));
@@ -1193,15 +1359,17 @@ export class ChainFollower {
   // or a shrink (`readForward` answers false) is retried from a fresh stat, up to SYNC_ATTEMPTS times: what was read
   // whole before the interruption is the old file's and is delivered; nothing of the new file is ever read under the
   // old inode's cursor. 'absent': no file (not there yet, or gone); 'interrupted': every attempt was.
-  // `prepare`, a wake's: waited on before an attempt that maps rows (a reload, or bytes past the cursor), against that
-  // attempt's own stat
-  private async sync(flushEachPage: boolean, force = false, firstStat?: { ino: number; size: number } | null, prepare?: Prepare): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
-    // an invalidated read (B-8) reloads as an interrupted one does, and so does a sync after one whose interrupted pass
-    // was never reconciled (`reloadOwed`)
-    let interrupted = force || this.reloadOwed;
+  // An attempt that maps rows (a reload, or bytes past the cursor) catches the agent listing up first, against its own
+  // stat, when that is owed (`catchUp`).
+  private async sync(flushEachPage: boolean): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
+    // a reload owed for this reading (B-8's failed check, or an interrupted pass never reconciled) is made whatever the
+    // stat says, as after an interrupted attempt
+    const owed = this.reloadDue() ? this.owedReload!.cause : null;
+    let interrupted = owed !== null;
     for (let attempt = 0; attempt < SYNC_ATTEMPTS; attempt++) {
-      const stat = attempt === 0 && firstStat !== undefined ? firstStat : await this.reader.stat();
+      const stat = await this.statOnce();
       if (this.stopped) return 'stopped';
+      this.fileAbsent = stat === null;
       if (stat === null) return 'absent';
       const core = this.core;
       // Nothing read yet (a start interrupted before its first byte): the new file is simply the file.
@@ -1211,16 +1379,15 @@ export class ChainFollower {
       // or greater size) looks unchanged to it, and the interrupted pass holds chain records it never delivered.
       let whole: boolean;
       const reloads = core.ino !== null && ((interrupted && !nothingRead) || stat.ino !== core.ino || stat.size < core.offset);
-      if (prepare && (reloads || stat.size > core.offset)) {
-        await prepare();
+      if (reloads || stat.size > core.offset) {
+        await this.catchUp();
         if (this.stopped) return 'stopped';
       }
       if (reloads) {
-        // the cause the diagnostics name (§10): what the stat shows first, else a B-8 failure (forced, first attempt), else
-        // a read cut short
-        const cause: ReloadCause = stat.ino !== core.ino ? 'replaced' : stat.size < core.offset ? 'shrunk' : force && attempt === 0 ? 'changed' : 'interrupted';
+        // the cause the diagnostics name (§10): what the stat shows first, else the owed reload's (first attempt), else a
+        // read cut short
+        const cause: ReloadCause = stat.ino !== core.ino ? 'replaced' : stat.size < core.offset ? 'shrunk' : attempt === 0 && owed !== null ? owed : 'interrupted';
         whole = await this.reload(stat, cause);
-        if (whole) this.reloadOwed = false;
       } else {
         if (core.ino === null) core.ino = stat.ino;
         whole = stat.size > core.offset ? await this.readForward(core, stat.size, flushEachPage) : true;
@@ -1228,7 +1395,7 @@ export class ChainFollower {
         // a pass interrupted after reading past records it did not deliver (a re-read that failed its check): its offset
         // has moved on, so only a reload delivers them, and one is owed until one reconciles, whatever fails meanwhile (the
         // confirming review's R2)
-        if (!whole && core.interrupted) this.reloadOwed = true;
+        if (!whole && core.interrupted && !this.reloadDue()) this.owedReload = { epoch: this.reloads, cause: 'interrupted' };
         this.flush(core);
       }
       if (this.stopped) return 'stopped';
@@ -1259,8 +1426,9 @@ export class ChainFollower {
     } finally {
       this.reloadRunning = false;
       if (reconciled && !this.stopped) {
+        this.owedReload = null; // the epoch moved past it: the file is read again as it stands
         this.reloadCauses.push(cause);
-        this.options.reloaded?.({ cause, ms: Math.round(performance.now() - started), bytesRead: this.bytesRead - bytesBefore });
+        if (!this.wakeDrain) this.options.reloaded?.({ cause, ms: Math.round(performance.now() - started), bytesRead: this.bytesRead - bytesBefore });
       }
     }
   }
@@ -1408,6 +1576,16 @@ const sameRow = (old: RowTable, fresh: RowTable, uuid: MessageUuid): boolean => 
 
 // A string of `length` one-byte characters, priced as index-footprint.ts prices a string
 const oneByteString = (length: number): number => Math.ceil((WORD + 8 + length) / 8) * 8;
+
+// What a wake's drain came to (§10), by the last look at the file (IX-29): one that failed or was cut short is `failed`,
+// and one that found no file is `absent` whatever an earlier reload in it did (wave C's review of R9); otherwise a reload
+// in it makes it a `rebuild` (with the first one's cause), and any byte read a catch-up
+function wakeReport(outcome: SyncOutcome, causes: readonly ReloadCause[], bytesRead: number): WakeReport {
+  if (outcome === 'failed' || outcome === 'interrupted') return { kind: 'failed', cause: outcome === 'interrupted' ? 'interrupted' : null, bytesRead };
+  if (outcome === 'absent') return { kind: 'absent', cause: null, bytesRead };
+  if (causes.length > 0) return { kind: 'rebuild', cause: causes[0]!, bytesRead };
+  return { kind: bytesRead > 0 ? 'caught-up' : 'hit', cause: null, bytesRead };
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

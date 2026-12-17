@@ -5,7 +5,8 @@
 //                     LOAD_COUNT_BUDGET and the git status pass (test/support/load.ts), never a time. A macOS lane only, never Linux: there
 //                     the watch tree prunes and a hidden window is not macOS's, so its git and hidden-window counts
 //                     would be another product's. After them, one more launch with the transcript index's shadow
-//                     check on (e2e/support/load-shadow.ts, its spec's acceptance 13): asserts no difference was counted,
+//                     check on (e2e/support/load-shadow.ts, its spec's acceptance 13; at Stage 2 with a session read from
+//                     disk among its tabs, shown and paged): asserts no difference was counted,
 //                     that some reads were compared (shadow.json) and that the older page after the wake and the one
 //                     after the eviction rebuild each matched, and that its eviction switch back (IX-24's seam) was a
 //                     rebuild caused by eviction that read through, its readThroughMs and bytesRead printed.
@@ -39,6 +40,7 @@ import { lines } from '../scripts/load-compare.mjs';
 import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, testMinutes, waitsForQuiet, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
+import { keepSceneLines } from './support/load-keep';
 import { shadowLaunch, type ShadowReading } from './support/load-shadow';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
@@ -105,7 +107,10 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     if (counted) {
       resetCheckout(checkout);
       shadow = await shadowLaunch({ config, root, checkout, pages, samples: join(out, 'samples-shadow.jsonl') });
-      writeFileSync(join(out, 'shadow.json'), `${JSON.stringify({ driver, ...shadow }, null, 2)}\n`);
+      const { eventFollow, ...reading } = shadow;
+      writeFileSync(join(out, 'shadow.json'), `${JSON.stringify({ driver, ...reading }, null, 2)}\n`);
+      // IX-31's step on this path, in a file of its own (load-diag's followRelease.json carries the measured one)
+      writeFileSync(join(out, 'eventFollow.json'), `${JSON.stringify({ driver, ...eventFollow }, null, 2)}\n`);
     }
   } finally {
     meter?.stop();
@@ -148,6 +153,18 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     expect.soft(evicted.back === null ? null : `${evicted.back.how} (${evicted.back.cause ?? 'no cause'})`, 'the switch back after the eviction seam was a rebuild caused by eviction').toBe('rebuild (eviction)');
     expect.soft(evicted.olderPages, 'the rebuilt follow read through and answered an older page').toBeGreaterThan(0);
     expect.soft(evicted.shadow[0], 'the older page read after the eviction rebuild was compared in shadow and matched').toBe('match');
+    // Stage 2 (M4): a session read from disk, whose follow sends events from an index, shown and paged: its newest window
+    // and its first older page compared and matched (its sends are compared too, in the launch's counts above)
+    const disk = shadow!.disk;
+    expect.soft(disk.firstReads.at(-1), 'the session read from disk: its complete newest window was compared in shadow and matched').toBe('match');
+    expect.soft(disk.olderPages, 'the session read from disk answered an older page').toBeGreaterThan(0);
+    expect.soft(disk.shadow[0], 'the session read from disk: its first older page was compared in shadow and matched').toBe('match');
+    // IX-31's step, proven here before load-diag's measured run depends on it: a session read from disk in a folder of its
+    // own, its tab opened and timed in the page to its following, then closed (timing recorded, not bounded)
+    const eventFollow = shadow!.eventFollow;
+    console.log(`load-counts: shadow eventFollow ${JSON.stringify(eventFollow)}`);
+    expect.soft('error' in eventFollow ? eventFollow.error : null, "IX-31's step opened the disk session and recorded its event follow's first read").toBeNull();
+    if (!('error' in eventFollow)) expect.soft(eventFollow.median.clickToFollowingMs, "IX-31's open was timed in the page, from its click to its following").not.toBeNull();
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);
@@ -172,6 +189,7 @@ test('the load diagnostics: replays outside every compared window', async () => 
   } finally {
     await pages.close();
     removeCheckout(checkout);
+    keepSceneLines(root, out); // each launch's probe lines and daemon logs, before the root goes (load-keep.ts)
     rmSync(root, { recursive: true, force: true });
   }
 });

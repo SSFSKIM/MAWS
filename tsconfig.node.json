@@ -128,6 +128,7 @@
     "e2e/support/processes.ts",
     "e2e/support/canonical-mawsd.ts", // O14 residue 18: the packaged daemon-shape check's watch, exercised by test/support/canonical-mawsd.test.ts
     "e2e/support/best-effort-evidence.ts", // Reload diagnostics' bounded teardown, exercised by test/support/best-effort-evidence.test.ts
+    "e2e/support/load-keep.ts", // the load diagnostics' kept probe lines, held to their allowlist by test/support/load-keep.test.ts
     "e2e/support/scratch-env.ts",
     "e2e/support/cross-build-samples.ts", // P5 O4 M2: the cross-build probe's samples, held to the registry by test/support/cross-build-samples.test.ts
     "e2e/support/tool-search.ts", // the tool-choice plan's M6: the live runs' reading of a deferred tool, held to recordings by test/support/tool-search.test.ts

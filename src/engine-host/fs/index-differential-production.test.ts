@@ -1,6 +1,6 @@
 // The transcript index's differential suite on production's path (docs/doperpowers/specs/2026-12-12-transcript-index-design.md,
 // acceptance 3): a history follow as the service builds one, which holds no log and answers every read from its index
-// (`indexAnswer`), against an oracle that builds no index and answers from its log (`followIndex: false`), over the same
+// (`indexAnswer`), against an oracle that builds no index and answers from its log (test support's `oracleFollow`, B-14), over the same
 // bytes and the same schedule: a first read, appends, a sleep with more appended, its wake. Every answer, page and seam,
 // is compared as JSON text, a refusal by its message. The shadow check compares inside one follow; this compares two
 // follows, so the path a shipped follow takes is the one compared. Synthetic content and the repository's fixtures.
@@ -13,6 +13,7 @@ import { coverIndexSources, joinLines, linesIn, LONG_WINDOW, sessionOf, withAndW
 import { SHADOW_BUDGETS, walkAnswers } from '../../../test/support/index-shadow';
 import { longTranscript } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
+import { oracleFollow } from '../../../test/support/oracle-follow';
 import { Follow, QuietFollow } from './follow';
 import type { HistoryRequest } from './history-answer';
 import { PageCache } from './page-cache';
@@ -71,7 +72,7 @@ withAndWithoutCache('production\'s index-only history follow against a follow wi
     const ours = new MemoryFileReader(part(0, cuts[0]!));
     const theirs = new MemoryFileReader(part(0, cuts[0]!));
     const subject = new QuietFollow({ appSessionId: 'app-production' as AppSessionId, agent: null, emit: () => true, index: true, cache: new PageCache(PAGE_CACHE_BYTES), reader: ours, sessionId, window: budget });
-    const oracle = new Follow({ appSessionId: 'app-oracle' as AppSessionId, agent: null, emit: () => true, quiet: true, index: false, reader: theirs, sessionId, window: budget });
+    const oracle = oracleFollow({ appSessionId: 'app-oracle' as AppSessionId, agent: null, emit: () => true, quiet: true, reader: theirs, sessionId, window: budget });
     await Promise.all([subject.started, oracle.started]);
     expect(subject.log).toEqual([]); // the path that ships: no log kept
     const { pair, diffs, checks } = paired(subject, oracle);

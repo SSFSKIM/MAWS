@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { holdProbe, probing, readProbe } from '@shared/perf/counters';
 import { longTranscript as transcript, LONG_SESSION as SESSION, LONG_DIR as DIR } from '../../../test/support/long-transcript';
+import { oracleFollow } from '../../../test/support/oracle-follow';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { FsService, type FsServiceOptions, type InterestSource } from './service';
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
@@ -84,7 +85,7 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     const after = readProbe()!;
     expect((after.fields.reads as { page: string; from: string; waited: boolean }[]).map((r) => [r.page, r.from, r.waited])).toEqual([['older', 'index', true]]); // a still-reading cursor's page, which waited for the wake
     // the seam over an empty journal needs the suffix, so it woke the dormant follow and waited: an unchanged file, a hit
-    expect(after.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
+    expect(after.fields.wakes).toEqual([{ session: APP, role: 'history', at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
     expect(after.counters['fs.index.wake.hit']?.n).toBe(1);
     expect(reading.fields.backfills).toEqual([{ session: APP, quiet: true, at: expect.any(Number), ms: expect.any(Number), bytesRead: expect.any(Number) }]);
   });
@@ -136,7 +137,7 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
 
   it('a follow that builds no index lists none, and its release keeps none', async () => {
     await fixture.addTranscript(DIR, SESSION, transcript(4));
-    service = new FsService({ paths: fixture.paths, emit: () => true, reconcileMs: 20, releaseMs: 150, log: () => {}, followIndex: false });
+    service = new FsService({ paths: fixture.paths, emit: () => true, reconcileMs: 20, releaseMs: 150, log: () => {}, oracle: oracleFollow });
     await service.start();
     await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
     service.bind([{ sessionId: SESSION, appSessionId: APP }]);

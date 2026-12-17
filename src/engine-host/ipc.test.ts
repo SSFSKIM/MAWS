@@ -39,6 +39,7 @@ import { FsFileReader } from './fs/follow'; // perf-under-load M12's review: a s
 import { SessionStream } from './session-stream'; // UX wave, ticket 777
 import { DEBOUNCE_MS, SETTLE_MS } from './fs/watcher'; // UX wave, ticket 777
 import { longTranscript, turnLines, LONG_DIR, LONG_SESSION } from '../../test/support/long-transcript'; // UX wave, ticket 777
+import { oracleFollow } from '../../test/support/oracle-follow'; // the transcript index's oracle (B-14)
 import { StoreFixture } from '../../test/support/store-fixture'; // UX wave, ticket 777
 import { MemorySessionStateStore } from './store/memory-session-state-store';
 // E1 start
@@ -834,7 +835,7 @@ describe('the live first page while the transcript is read again (perf-under-loa
       // no index, so the release stops the follow and the switch back reads the whole transcript again, the case this
       // test is about (with the transcript index a follow in interest sleeps instead, and its wake reads only what was
       // appended: src/engine-host/fs/index-dormancy.test.ts)
-      followIndex: false,
+      oracle: oracleFollow,
       openReader: (locate) => {
         const reader = new FsFileReader(locate);
         return { stat: () => reader.stat(), read: async (offset, length) => (slowMs > 0 && (await new Promise((resolve) => setTimeout(resolve, slowMs))), reader.read(offset, length)) };

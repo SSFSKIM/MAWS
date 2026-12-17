@@ -60,6 +60,11 @@
 //               cycle (`eviction`, IX-24) drops the released session's dormant index through the eviction seam (the
 //               budget's own path), waits EVICTION_QUIET_MS with nothing asked, and switches back: a rebuild caused by
 //               eviction, the head's cold read, written apart as `coldRead` and never counted as an ordinary switch.
+//               Last (IX-31 as amended, `eventFollow`): three sessions read from disk and never started, their 100 MiB
+//               transcripts written only then, each in a folder of its own, each opened in turn and timed in the page from
+//               the ⌘-click to its first `fs.followState` `following`, the figure a head and master are compared by, with
+//               the median of three (e2e:load-counts' shadow launch runs the same step once on 20 MiB, to prove the path);
+//               the file is written before that step and again after it, and a run that records no such read fails.
 //               `node scripts/index-reading.mjs followRelease.json` prints that reading
 //   memory      MAWS #1048, whether mawsd and the engine host give physical memory back (test/support/load-memory.ts):
 //               for each at once, footprint's regions by category, then the probe's memory reading (V8's statistics
@@ -89,14 +94,14 @@ import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/suppor
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { evictedAfter, FOLLOW_CLASSES, followingAfter, footprintAround, INDEX_EVICT_REQUEST_FILE, indexReports, newestWindowReads, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, writeRequest, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
+import { evictedAfter, FOLLOW_CLASSES, followingAfter, footprintAround, INDEX_EVICT_REQUEST_FILE, indexReports, newestWindowReads, ownersHostChange, ownersReading, pinReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, writeRequest, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
 import { invoke, value } from './c7-replay';
 import { REPO_ROOT } from './launch';
 import type { LoadPages } from './load-pages';
-import { DIAG_FOLLOW_RELEASE_MS, RETENTION, buildLoad, engineIdOf, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
+import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ, RETENTION, buildLoad, engineIdOf, eventFollowStep, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
 import { probeLines, resetCheckout } from './load-scratch';
 import { menu } from './menu';
 import { mainTabById } from './shell';
@@ -557,7 +562,7 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   // contended) apart from the step's own, which it waited on with nothing else asked of the host
   const throughs = readThroughs(lines, longest.id, stepFrom - SEC);
   const named = (r: ReadEntry) => ({ read: r.read, page: r.page, ms: r.ms, outcome: r.outcome, bytesRead: r.bytesRead ?? null, from: r.from ?? null, waited: r.waited ?? null });
-  write('followRelease', {
+  const body = {
     unit: 'ms; MiB; index reports in bytes',
     session: 'resumed, 300 MiB transcript, live',
     graceMs: DIAG_FOLLOW_RELEASE_MS,
@@ -565,6 +570,9 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     stepFrom,
     firstReadThrough: throughs.first,
     stepReadThrough: throughs.step, // null when the step's follow woke rather than read through
+    // IX-30: the first windows' pins over this launch: their peak together, the first reads refused a pin, and the most a
+    // probe line found held (null on a host that predates it); the spec's author revisits PIN_BUDGET_BYTES with it
+    pins: pinReading(lines),
     // the session's newest-window reads outside the seam before the step: its tab opened while it was disk-only, as the
     // launch was built (load-release.ts newestWindowReads says which of them placement over the whole index answered)
     newestWindowReads: newestWindowReads(lines, longest.id, stepFrom).map(named),
@@ -588,7 +596,15 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     })(),
     footprint: { role: 'engine-host', cycle: 1, afterMs: 30 * SEC, ...footprint! },
     owners: { cycle: 2, before: ownersSide(ownersBefore!), after: ownersSide(ownersAfter!), invalid: ownersInvalid },
-  });
+  };
+  // written before IX-31's step, every reading above taken from the lines before it, so a failed step loses none of them
+  write('followRelease', body);
+
+  // IX-31 (as amended): an event-delivering follow's first read, the figure compared head against master. Last, so it
+  // disturbs no reading above: three sessions read from disk, their 100 MiB transcripts written only now, each in a folder
+  // of its own; each opened in turn after EVICTION_QUIET_MS with nothing asked, timed in the page from the click to its
+  // `following`, and closed. A run that records no such read fails (load-scene.ts eventFollowStep)
+  write('followRelease', { ...body, eventFollow: await eventFollowStep(scene, { ...EVENT_READ, quietMs: EVICTION_QUIET_MS }) });
 }
 
 export async function runDiagnostics(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; out: string; driver: string }): Promise<void> {

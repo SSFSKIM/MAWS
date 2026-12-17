@@ -18,12 +18,11 @@ import { parseLine, type ReloadCause, type RowPlace } from './chain-follower';
 import { Follow, type AnswerInfo } from './follow';
 import { messageOf, placeAnswer, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
 import { NOT_READY, type IndexPages } from './index-pages';
-import type { TranscriptIndex } from './transcript-index';
 
 coverIndexSources('reloads');
 
 // The follow's own reads of its index: its pages, and their placement view over every occurrence
-const pagesOf = (follow: Follow): IndexPages => (follow as unknown as { pagesOf(index: TranscriptIndex): IndexPages }).pagesOf(follow.transcriptIndex!);
+const pagesOf = (follow: Follow): IndexPages => (follow as unknown as { indexed: { pagesOf(): IndexPages } }).indexed.pagesOf(); // the follow's own reads (follow-index.ts)
 const viewOf = (follow: Follow): HistoryView => (pagesOf(follow) as unknown as { view(count: number): HistoryView }).view(follow.transcriptIndex!.occurrences);
 // The occurrences whose sizes were measured
 const measured = (follow: Follow): Set<number> => {
@@ -261,6 +260,34 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     expect(result).toMatchObject({ diffs: 0, notReady: 0 });
   });
 
+  // the panel's scalpel-3#4: a row read the file refused is judged by the epoch after it, as one that failed its check
+  // is: a reload that swapped the rows meanwhile (and is through) has it placed again at the same cut, the one retry
+  it('a page read the file refuses after a reload swapped the rows is read once more against the new rows, and compared', async () => {
+    const result = await compared(async () => {
+      const reader = new TestReader(LONG);
+      const follow = await startOn(LONG, reader, 'every', true);
+      const lines = linesIn(LONG);
+      const silent = lines.findIndex((line) => line.toString('utf8').startsWith('{"type":"file-history-snapshot"'));
+      const shifted = joinLines(lines.filter((_, i) => i !== silent));
+      const before = follow.log[Math.floor(follow.log.length / 2)]!.id;
+      // a read under the shadow (both answers compared), then the index's alone; the file swapped each time
+      for (const [ask, next] of [[() => follow.snapshot({ before }), shifted], [() => follow.indexSnapshot({ before }), LONG]] as const) {
+        reader.hold();
+        const asked = ask();
+        await until(() => reader.waiting > 0);
+        reader.inner.replace(next);
+        reader.open();
+        await follow.poke(); // the reload swaps the rows and is through
+        expect(follow.state).toBe('following');
+        reader.releaseFailing(); // then the page's read, begun on the old rows, is refused
+        expect(await asked).not.toBeNull();
+      }
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+  });
+
   it('a page read across two reloads is not ready: the epoch moved again during its one retry', async () => {
     const reader = new TestReader(LONG);
     const follow = await startOn(LONG, reader, 'every', true);
@@ -294,7 +321,7 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     const cut = follow.log.length;
     follow.deliver([progress(2)]); // the same id again, past the cut
     const index = follow.transcriptIndex!;
-    const pages = (follow as unknown as { pagesOf(index: TranscriptIndex): IndexPages }).pagesOf(index); // the follow's own reads
+    const pages = pagesOf(follow); // the follow's own reads
     const seam = pages.seam([], cut);
     expect(seam).toBe(`history-seam:${follow.log[cut - 1]!.id}`);
     const page = await pages.answer({ before: seam as EventId, maxBytes: 100_000 }, cut, { budget: LONG_WINDOW, sessionId: LONG_SESSION, complete: true, backfilled: true });
@@ -303,7 +330,8 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     follow.stop();
   });
 
-  it('a read asked while a reload runs is not ready, counted apart, and compared when asked again', async () => {
+  // IX-27: a read asked while a reload runs waits for it, as long as a read waits for a first read (SNAPSHOT_WAIT_MS)
+  it('a read asked while a reload runs past the wait is not ready, counted apart, and compared when asked again', async () => {
     const reader = new TestReader(LONG);
     const follow = await startOn(LONG, reader);
     const result = await compared(async () => {
@@ -320,6 +348,53 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     }, { reloading: true });
     expect(result).toEqual({ checks: 2, diffs: 0, notReady: 2 });
     follow.stop();
+  }, 20_000);
+
+  it('a read asked while a reload runs shorter than the wait waits for it, and is compared at the cut after it', async () => {
+    const reader = new TestReader(LONG);
+    const follow = await startOn(LONG, reader);
+    const result = await compared(async () => {
+      reader.hold();
+      reader.inner.replace(withoutUuid(LONG, ['a2']));
+      const reloading = follow.poke();
+      await until(() => follow.state === 'reloading' && reader.waiting > 0);
+      const page = follow.snapshot();
+      const seam = follow.seamCursor([]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      reader.release();
+      await reloading;
+      expect((await page).complete).toBe(true);
+      await seam;
+    });
+    expect(result).toEqual({ checks: 2, diffs: 0, notReady: 0 });
+    follow.stop();
+  });
+
+  // the panel's scalpel-3#1: the launch journal is sampled again once a reload a seam waited out is through, and the seam
+  // placed over both samples against the rows it brought; a first message the launch streamed while the reload brought it
+  // onto disk is then the seam's, never history again
+  it('a seam that waits out a reload places itself over the journal sampled after it', async () => {
+    const turns = (n: number) => Buffer.from(`${longTranscript(n).join('\n')}\n`);
+    const reader = new TestReader(turns(6));
+    const follow = new Follow({ appSessionId: 'app-seam' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: LONG_SESSION, window: LONG_WINDOW });
+    try {
+      await follow.started;
+      reader.hold();
+      reader.inner.replace(turns(7)); // the launch's first message, u7, written as the file is replaced
+      const reloading = follow.poke();
+      await until(() => follow.state === 'reloading' && reader.waiting > 0);
+      let sampled = 0;
+      const seam = follow.seamCursor([], undefined, async () => ((sampled += 1), ['u7' as MessageUuid]));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      reader.release();
+      await reloading;
+      const placed = await seam;
+      expect(sampled).toBe(1);
+      expect(placed).toBe(await follow.seamCursor(['u7' as MessageUuid]));
+      expect(placed).not.toBe(await follow.seamCursor([])); // u7 left out of history
+    } finally {
+      follow.stop();
+    }
   });
 
   // the panel's scalpel-1#1: a record that rejoins the chain is re-read by its range and checked as a page's row is (B-8),

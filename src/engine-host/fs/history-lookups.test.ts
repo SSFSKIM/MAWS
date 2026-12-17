@@ -155,7 +155,7 @@ describe('an answer from the index visits what it returns, never every occurrenc
     const reader = new MemoryFileReader(longSession(3000));
     const follow = new QuietFollow({ appSessionId: 'app-lookups' as AppSessionId, sessionId: GEN_SESSION, agent: agent === null ? null : { agentId: agent, parentToolUseId: null }, reader, emit: () => true, index: true, cache: new PageCache(64 * 1024 * 1024), window: { soft: 8 * 1024, hard: 32 * 1024 } });
     await follow.started;
-    await (follow as unknown as { priming: Promise<void> | null }).priming;
+    await (follow as unknown as { indexed: { priming: Promise<unknown> | null } }).indexed.priming;
     expect(follow.transcriptIndex!.occurrences).toBeGreaterThan(12_000);
     return { follow, index: follow.transcriptIndex! };
   };

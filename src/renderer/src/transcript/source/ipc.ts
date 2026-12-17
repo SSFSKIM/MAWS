@@ -3,7 +3,7 @@
 // reads a spilled result, `ipcRewind` backs the receipt's Undo, `ipcOpenExternal` opens a markdown link. Each has an
 // `…Over(client)` form so tests drive it with a fake X2 client; the plain forms use the app's validated client.
 import type { SessionEvent } from '@shared/graph/events';
-import { FOLLOW_RELEASED } from '@shared/graph/history-window';
+import { FOLLOW_RECOVERED, FOLLOW_RELEASED } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { CommandName, CommandOutput, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { bareOf, isAddress, machineOf } from '@shared/machine/address';
@@ -77,6 +77,9 @@ interface KnownWatch {
 // an empty, incomplete page (never the oldest records), and sends the newest window as a batch once it has; the
 // snapshot asks again at that batch or the follow's next state, for the window and its `earlier` cursor.
 export const BACKFILL_WAIT_MS = 60_000;
+// A session's read still not ready once BACKFILL_WAIT_MS pass (the panel's scalpel-3#2): a failure, retried as one is
+const NOT_READ_IN_TIME_MESSAGE = 'The transcript was not read in time';
+const NOT_READ_IN_TIME: CommandResult<'session.events'> = { ok: false, error: { code: 'timeout', message: NOT_READ_IN_TIME_MESSAGE } };
 const backfilling = (page: CommandOutput<'session.events'>) => !page.complete && page.events.length === 0 && page.historyUnavailable !== true;
 
 // board 952: a snapshot's read of another machine's session that failed for a transport reason, as main words the link's
@@ -241,6 +244,7 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
     wake?.();
   };
   const ended = watch?.ended.signal ?? null;
+  const remote = machineOf(appSessionId) !== client.localMachine;
   const release = listening(ended, [
     client.on('session.status', (payload) => payload.appSessionId === appSessionId && signal()),
     client.on('session.changed', (payload) => payload.record.appId === appSessionId && signal()),
@@ -272,24 +276,32 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
       const reading = result.ok && backfilling(result.value);
       if (!reading && (result.ok || !notKnownYet(appSessionId, result.error.message) || ended?.aborted)) return result;
       const until = reading ? (backfillDeadline ??= Date.now() + BACKFILL_WAIT_MS) : deadline;
-      if (reading && (ended?.aborted || Date.now() >= until)) return result;
+      if (reading && ended?.aborted) return result;
+      // still not ready when the wait is over: no history, so no window starts over it with no cursor; the read fails, and
+      // is read again as a failed read is (Retry, or the host's next ready; the panel's scalpel-3#2)
+      if (reading && Date.now() >= until) return NOT_READ_IN_TIME;
       if (signalled) continue;
       const reask = !reading && indexedTranscript(appSessionId) ? KNOWN_REASK_MS[Math.min(reasks, KNOWN_REASK_MS.length - 1)] : undefined; // board 913
+      // The transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, IX-27): another machine's
+      // `fs.followState` does not cross its link, and a reload that delivers nothing sends no batch, so a read of its
+      // session still reading is asked again this often, while its last answer is empty and incomplete
+      const poll = reading && remote ? REMOTE_FOLLOW_POLL_MS : undefined;
+      const again = reask ?? poll;
       // true at a sign or a re-ask's time; false when the time is up or the subscription ended
       const woke = await new Promise<boolean>((resolve) => {
         const stop = (timedOut: boolean) => {
           clearTimeout(timer);
           ended?.removeEventListener('abort', aborted);
-          resolve(signalled || (timedOut && reask !== undefined && !ended?.aborted && Date.now() < until));
+          resolve(signalled || (timedOut && again !== undefined && !ended?.aborted && Date.now() < until));
         };
         const aborted = () => stop(false);
-        const timer = setTimeout(() => stop(true), Math.min(reask ?? Infinity, until - Date.now()));
+        const timer = setTimeout(() => stop(true), Math.min(again ?? Infinity, until - Date.now()));
         wake = () => stop(false);
         ended?.addEventListener('abort', aborted);
       });
       wake = null;
-      if (!woke) return result;
-      if (!signalled) reasks += 1;
+      if (!woke) return reading && !ended?.aborted && Date.now() >= until ? NOT_READ_IN_TIME : result;
+      if (!signalled && reask !== undefined) reasks += 1;
     }
   } finally {
     release();
@@ -701,7 +713,8 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
       });
       // A release, not any stop: a resume's handoff to the live stream stops the follow with no message.
       const offReleased = client.on('fs.followState', (state) => {
-        if (state.appSessionId === appSessionId && state.agentId === null && state.state === 'stopped' && state.message === FOLLOW_RELEASED && !subscription.live) stale = true;
+        // a read again (FOLLOW_RECOVERED) as a release: the host follows the session again and says so (IX-27 (b))
+        if (state.appSessionId === appSessionId && state.agentId === null && state.state === 'stopped' && (state.message === FOLLOW_RELEASED || state.message === FOLLOW_RECOVERED) && !subscription.live) stale = true;
       });
       const offLoss = onHostLoss(client, appSessionId, () => subscription.running, (exit) => { // E10
         if (subscription.held) subscription.held.push([exit]);
@@ -989,7 +1002,10 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
       for (;;) {
         signalled = false;
         const page = valueOf(await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, agentId }));
-        if (!backfilling(page) || detached() || Date.now() >= deadline) return page.events;
+        if (!backfilling(page) || detached()) return page.events;
+        // still not ready once the wait is over: the child's lifecycle is not known from it, so the hydration fails, as the
+        // child's own read does at its deadline, rather than read a finished child as working (the panel's scalpel-3#2)
+        if (Date.now() >= deadline) throw new Error(NOT_READ_IN_TIME_MESSAGE);
         if (!signalled) {
           let timer: ReturnType<typeof setTimeout> | undefined;
           await new Promise<void>((resolve) => {
@@ -1018,6 +1034,17 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
     decide('disk');
     signalReset();
   };
+  // a read again, once for every subscriber told and after the telling (the rebuild subscribes again)
+  let refreshPending = false;
+  const signalRefresh = () => {
+    if (refreshPending) return;
+    refreshPending = true;
+    queueMicrotask(() => {
+      refreshPending = false;
+      stale = false;
+      pager.refresh();
+    });
+  };
   return {
     key: `${appSessionId}:${agentId}`,
     agentId,
@@ -1029,8 +1056,11 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
         // Both resume and the index's live-status handling stop all session followers. The child's stopped event
         // comes after its entry was removed, unlike parent status (which can precede the index's queued unfollow).
         if (state.appSessionId !== appSessionId || state.agentId !== agentId || state.state !== 'stopped' || provenance !== 'disk') return;
-        // A release is no reason to follow again at once, which would only be released again two minutes later.
+        // A release is no reason to follow again at once, which would only be released again two minutes later. A read
+        // again is: the child's history is read again now, as a rebuild, since its next append may come with no change of
+        // its session's record to wait for (the panel's gap-sweep#2)
         if (state.message === FOLLOW_RELEASED) stale = true;
+        else if (state.message === FOLLOW_RECOVERED) signalRefresh();
         else toDisk();
       });
       const offChanged = client.on('session.changed', ({ record }) => {

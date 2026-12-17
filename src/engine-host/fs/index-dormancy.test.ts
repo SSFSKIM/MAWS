@@ -9,6 +9,7 @@ import { chmod, mkdir, readdir, rename, stat as statOf } from 'node:fs/promises'
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { FOLLOW_RECOVERED } from '@shared/graph/history-window';
 import { holdProbe, probing, readProbe } from '@shared/perf/counters';
 import { longTranscript, LONG_DIR as DIR, LONG_SESSION as SESSION } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
@@ -41,6 +42,8 @@ describe('a history follow at rest (the transcript index, M2)', () => {
   // reads at or past `from` wait while held: a catch-up held mid-read
   let gate: { from: number; open: Promise<void>; release: () => void } | null;
   let statGate: { open: Promise<void>; release: () => void } | null;
+  // the file gone once a read is made after this is set: a stat finds no file
+  let vanish: { reads: number } | null;
   beforeEach(async () => {
     fixture = await StoreFixture.create();
     service = null;
@@ -48,6 +51,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     ops = [];
     gate = null;
     statGate = null;
+    vanish = null;
   });
   afterEach(async () => {
     gate?.release();
@@ -72,11 +76,13 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       stat: async () => {
         if (statGate) await statGate.open;
         ops.push({ kind: 'stat', path: inner.path });
+        if (vanish !== null && vanish.reads > 0) return null;
         return inner.stat();
       },
       read: async (offset, length) => {
         if (gate && offset >= gate.from) await gate.open;
         const bytes = await inner.read(offset, length);
+        if (vanish !== null) vanish.reads += 1;
         ops.push({ kind: 'read', path: inner.path, offset, bytes: bytes.length });
         return bytes;
       },
@@ -129,7 +135,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect(await fs.historySeam(APP, async () => ['u12'] as MessageUuid[])).toMatch(/^history-seam:/);
       expect(ops.map((op) => op.kind)).toEqual(['stat']);
       const reading = readProbe()!;
-      expect(reading.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
+      expect(reading.fields.wakes).toEqual([{ session: APP, role: 'history', at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
       expect(reading.counters['fs.index.wake.hit']?.n).toBe(1);
     });
 
@@ -179,7 +185,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       await awake(fs);
       expect(readsOf(ops).reduce((sum, op) => sum + op.bytes!, 0)).toBe(k);
       expect(readsOf(ops)[0]!.offset).toBe(before);
-      expect(readProbe()!.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'caught-up', cause: null, bytesRead: k }]);
+      expect(readProbe()!.fields.wakes).toEqual([{ session: APP, role: 'history', at: expect.any(Number), ms: expect.any(Number), kind: 'caught-up', cause: null, bytesRead: k }]);
       const page = await fs.eventsSnapshot(APP, null, {}, true);
       expect(page.events.some((event) => event.id === 'u24')).toBe(true);
     });
@@ -713,7 +719,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         const reading = readProbe()!;
         expect(reading.counters['fs.index.dropped']?.n).toBe(1);
         expect(reading.counters['fs.index.wake.rebuild']?.n).toBe(1);
-        expect(reading.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'rebuild', cause: 'index-error', bytesRead: (await statOf(path)).size }]);
+        expect(reading.fields.wakes).toEqual([{ session: APP, role: 'history', at: expect.any(Number), ms: expect.any(Number), kind: 'rebuild', cause: 'index-error', bytesRead: (await statOf(path)).size }]);
         expect(said).toHaveBeenCalledWith('[fs] transcript index let go taking an event: Error'); // its class, never its text (B-17)
         const page = await fs.eventsSnapshot(APP, null, {}, true);
         expect(page.events.some((event) => event.id === 'u7')).toBe(true);
@@ -756,6 +762,165 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         add.mockRestore();
         said.mockRestore();
       }
+    });
+  });
+
+  // the panel's sweep#5: the session's own event follow is given the agent listing too, which a reload a page's failed
+  // check asks for waits on (chain-follower.ts `invalidate`)
+  it('the session\'s own event follow waits on the agent listing, as a history follow does', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+    const fs = await start();
+    await fs.eventsSnapshot(APP, null);
+    const own = follows(fs).get(`${APP}\0`)!.follow as unknown as { options: { prepareWake?: () => Promise<void> | null } };
+    expect(own.options.prepareWake).toBeTypeOf('function');
+  });
+
+  // the panel's gap-sweep#3: what IX-18 keeps (a fault, the fallback) is the transcript's, not the app session's: a `/clear`
+  // that binds the same app session to another transcript follows that one with its index
+  describe('IX-18 keyed by transcript', () => {
+    it('two faults in one transcript, then the app session bound to another: the other is followed with an index', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      await fixture.addTranscript('/work/long-other', OTHER, otherTranscript(6));
+      const fs = await start();
+      probe = holdProbe();
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const add = vi.spyOn(TranscriptIndex.prototype, 'add').mockImplementation(() => {
+        throw new Error('transcript index: a test failure for user.message u1');
+      });
+      const own = () => follows(fs).get(`${APP}\0`)?.follow;
+      try {
+        await fs.eventsSnapshot(APP, null);
+        await expect.poll(() => own() !== undefined && own()!.transcriptIndex === null && own()!.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+        expect(readProbe()!.counters['fs.index.fallback']?.n).toBe(1); // the first transcript followed with no index
+        add.mockRestore();
+        fs.bind([{ sessionId: OTHER, appSessionId: APP }]);
+        await fs.eventsSnapshot(APP, null);
+        const entry = () => follows(fs).get(`${APP}\0`) as { follow: Follow; sessionId: SessionId } | undefined;
+        await expect.poll(() => entry()?.sessionId === OTHER && entry()!.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+        expect(own()!.transcriptIndex).not.toBeNull();
+      } finally {
+        add.mockRestore();
+        said.mockRestore();
+      }
+    });
+  });
+
+  // M4: the session's own event follow and an agent's are read again as a history follow is, and their rebuilds are listed
+  // too, each with its role (the review's finding 5)
+  describe('IX-18 for a follow that sends events: its rebuilds listed', () => {
+    it('an event follow whose index throws on every reading: its read again and the follow with no index, the rebuild named index-error', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const lines: string[] = [];
+      const fs = await start({ log: (line: string) => lines.push(line) });
+      probe = holdProbe();
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const add = vi.spyOn(TranscriptIndex.prototype, 'add').mockImplementation(() => {
+        throw new Error('transcript index: a test failure for user.message u1');
+      });
+      const own = () => follows(fs).get(`${APP}\0`)?.follow;
+      try {
+        await fs.eventsSnapshot(APP, null);
+        await expect.poll(() => own() !== undefined && own()!.transcriptIndex === null && own()!.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+        await own()!.started;
+        await pause(20); // the read-through's entries written
+        const reading = readProbe()!; // once: a reading takes the period's entries
+        expect(reading.fields.wakes).toEqual([{ session: APP, role: 'events', at: expect.any(Number), ms: expect.any(Number), kind: 'rebuild', cause: 'index-error', bytesRead: expect.any(Number) }]);
+        expect(reading.counters['fs.index.fallback']?.n).toBe(1);
+        expect(reading.counters['fs.index.dropped']?.n).toBe(2);
+        expect(reading.counters['fs.index.wake.rebuild']?.n).toBe(1);
+        expect(lines.filter((line) => line.includes('no index'))).toHaveLength(1);
+      } finally {
+        add.mockRestore();
+        said.mockRestore();
+      }
+    });
+  });
+
+  // IX-35 (b): a first window that cannot be sent as the oracle sends it has its follow stopped and started afresh by the
+  // service, through the path any follow takes: a fresh entry (what it kept per follow, its workflow deliveries, started
+  // over), its readers told to read again, and no IX-18 count or fallback
+  describe('IX-35 (b): an event follow started afresh', () => {
+    it('its owner drops it (FOLLOW_RECOVERED, gap-sweep#2) and follows the session again in a fresh entry, no index fault counted', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const sent: { name: string; payload: { appSessionId?: string; state?: string; message?: string | null } }[] = [];
+      const fs = await start({ emit: (name, payload) => (sent.push({ name, payload: payload as never }), true) });
+      probe = holdProbe();
+      const own = () => follows(fs).get(`${APP}\0`) as unknown as { follow: Follow; workflows: Map<string, string> } | undefined;
+      await fs.eventsSnapshot(APP, null);
+      await expect.poll(() => own()?.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+      const before = own()!;
+      before.workflows.set('run-1', 'a delivered snapshot');
+      (before.follow as unknown as { options: { onRestart?: () => void } }).options.onRestart?.();
+      await expect.poll(() => own() !== undefined && own() !== before && own()!.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+      expect(before.follow.state).toBe('stopped');
+      expect(sent).toContainEqual(expect.objectContaining({ name: 'fs.followState', payload: expect.objectContaining({ appSessionId: APP, state: 'stopped', message: FOLLOW_RECOVERED }) }));
+      expect(own()!.workflows.size).toBe(0); // what the service kept for the follow before, started over
+      const reading = readProbe()!;
+      expect(reading.counters['fs.index.fallback']).toBeUndefined();
+      expect(reading.counters['fs.index.dropped']).toBeUndefined();
+    });
+  });
+
+  // IX-35 (b), bounded: neither exit that restarts a follow loops. A file gone restarts it once (the follow started afresh
+  // commits what it read, the oracle's end); a window that cannot be sent again and again restarts it WINDOW_RESTARTS_MAX
+  // times in a row, then IX-18 reads it again (its own bound and fallback); a first window sent starts the count over
+  describe('IX-35 (b), bounded: the restarts end', () => {
+    const optionsOf = (follow: Follow) => (follow as unknown as { options: { onRestart?: () => void; afresh?: boolean } }).options;
+    const own = (fs: FsService) => follows(fs).get(`${APP}\0`);
+
+    it('a file gone, then gone again in the follow started afresh: that follow ends as the oracle\'s does, no second restart', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const fs = await start({ pinBudgetBytes: 0 }); // the window read back from its rows, its commit preceded by a stat
+      probe = holdProbe();
+      await fs.eventsSnapshot(APP, null);
+      await expect.poll(() => own(fs)?.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+      const before = own(fs)!;
+      vanish = { reads: 0 }; // the fresh follow reads the file through, and its window's commit finds it gone
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        optionsOf(before.follow).onRestart?.(); // the first follow's file found gone (IX-35 (b))
+        await expect.poll(() => own(fs) !== undefined && own(fs) !== before && own(fs)!.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+        const fresh = own(fs)!;
+        expect(optionsOf(fresh.follow).afresh).toBe(true);
+        await pause(100);
+        expect(vanish.reads).toBeGreaterThan(0);
+        expect(own(fs)).toBe(fresh); // not restarted again
+        expect(readProbe()!.counters['fs.index.window.absent']).toBeUndefined();
+      } finally {
+        said.mockRestore();
+      }
+    });
+
+    it('restarted again and again before a first window goes out: the third restart is IX-18\'s read again; a window sent starts the count over', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const logged: string[] = [];
+      const fs = await start({ log: (line: string) => logged.push(line) });
+      probe = holdProbe();
+      // every follow the session's own key stores, restarted once its start is through and before its first window can
+      // go out (an occurrence its window needs lost each time)
+      const map = follows(fs);
+      const starting = (fs as unknown as { starting: Map<string, unknown> }).starting;
+      const set = map.set.bind(map);
+      let restarts = 3;
+      map.set = (key, entry) => {
+        set(key, entry);
+        if (key === `${APP}\0` && restarts-- > 0) {
+          void (async () => {
+            while (starting.has(key)) await Promise.resolve();
+            optionsOf(entry.follow).onRestart?.();
+          })();
+        }
+        return map;
+      };
+      await fs.eventsSnapshot(APP, null);
+      await expect.poll(() => restarts < 0 && own(fs)?.follow.backfillDone === true, { timeout: 3_000, interval: 10 }).toBe(true);
+      await own(fs)!.follow.started;
+      const reading = readProbe()!;
+      expect(reading.counters['fs.index.wake.rebuild']?.n).toBe(1); // IX-18's read again, named a rebuild
+      expect(reading.fields.wakes).toEqual([expect.objectContaining({ session: APP, role: 'events', kind: 'rebuild', cause: 'index-error' })]);
+      expect(logged).toContain(`[fs] transcript index of ${APP}: a first window not sent after 2 restarts; read again`);
+      expect(own(fs)!.follow.transcriptIndex).not.toBeNull(); // IX-18's first read again keeps its index
+      expect((fs as unknown as { restarts: Map<string, number> }).restarts.size).toBe(0); // its window went out
     });
   });
 
@@ -849,6 +1014,17 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       } finally {
         said.mockRestore();
       }
+    });
+
+    // the review's finding 6: a read that takes a provisional window, the read from the start answering it (a transcript no
+    // longer than the tail's first rung), carries its comparison too
+    it('a provisional read the follow answers: its comparison on its entry', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(12));
+      const fs = await start({ followShadow: 'count' });
+      probe = holdProbe();
+      const page = await fs.eventsSnapshot(APP, null, { provisional: true });
+      expect(page.complete).toBe(true);
+      expect((readProbe()!.fields.reads as { shadow?: string }[]).map((r) => r.shadow)).toEqual(['match']);
     });
 
     it('none outside the shadow', async () => {
