@@ -914,7 +914,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         break;
       }
       // E3 end
-      // E7 start: a message from another session, at its arrival position (its user.message draws no bubble). #1163: a
+      // E7 start: a message from another session, at its arrival position (its user.message draws no bubble). ticket 1163: a
       // delivery a later retraction names is gone; one after it (the record back on the chain) stands
       case 'peer.message':
         if (event.messageUuid !== null && (retractedAt.get(event.messageUuid) ?? -1) > at) break;

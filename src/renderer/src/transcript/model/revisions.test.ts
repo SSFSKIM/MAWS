@@ -96,7 +96,7 @@ describe('revision regressions', () => {
     expect(rowsOf(before).find((row) => row.kind === 'thinking')).toMatchObject({ live: true, durationMs: null });
   });
 
-  // #1163: a peer's record that leaves the chain and comes back is delivered again under a new id. The retraction between
+  // ticket 1163: a peer's record that leaves the chain and comes back is delivered again under a new id. The retraction between
   // reaches the turn drawing the first delivery, whatever turn runs now, and takes that delivery out; a delivery after
   // it stands, in the same turn or another.
   it('draws a peer delivered again after a retraction once, from the delivery after it', () => {

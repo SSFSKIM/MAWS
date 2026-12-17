@@ -204,7 +204,7 @@ export interface TranscriptState {
   // Interfaces §B): the delivered answer of each asynchronous question the sminos ask asked, by its call, the latest
   // delivery standing, whatever turn it reached the agent in and whether or not the call is loaded yet. `sheet` (the
   // question sheet's C3 M5, §I): which sheet call holds each question's line now, and each question's outcome. `peers`
-  // (#1163): the turn holding each peer's latest `peer.message`, which its synthetic message does not place in `messages`,
+  // (ticket 1163): the turn holding each peer's latest `peer.message`, which its synthetic message does not place in `messages`,
   // so a retraction naming the peer reaches the turn that draws it
   index: { toolUses: Map<ToolUseId, TurnId>; tasks: Map<TaskId, TurnId>; requests: Map<RequestId, TurnId>; hooks: Map<string, TurnId>; messages: Map<MessageUuid, TurnId>; pluginIssues: Set<string>; arrivals: Map<MessageUuid, { turn: TurnId | null; event: EventId }>; endArrivals: Map<TaskId, Set<MessageUuid>>; answers: Map<ToolUseId, { summary: string; dismissed: boolean }>; sheet: SheetIndex; peers: Map<MessageUuid, TurnId> };
   memo: Map<TurnId, MemoEntry>;
@@ -882,7 +882,7 @@ function apply(batch: Batch, event: SessionEvent): void {
       return; // requests to the host, C7's; nothing in the transcript
     case 'boundary.retraction': {
       // a disk hook is named after its record's uuid (C4's backfill), so a retraction may name a hook's turn; and a peer's
-      // record names the turn drawing its message (#1163)
+      // record names the turn drawing its message (ticket 1163)
       const owners = new Set<TurnId>();
       for (const uuid of event.retractedMessageUuids) {
         const owner = index.messages.get(uuid) ?? index.hooks.get(uuid);
@@ -992,7 +992,7 @@ function apply(batch: Batch, event: SessionEvent): void {
       const turn = routed(null);
       if (!turn) return batch.loose(event);
       batch.push(turn, event);
-      if (event.messageUuid !== null) index.peers.set(event.messageUuid, turn.id); // #1163
+      if (event.messageUuid !== null) index.peers.set(event.messageUuid, turn.id); // ticket 1163
       return;
     }
     // E7 end
