@@ -5,20 +5,24 @@
 // `cool` prints its readings with no entries and no verdict, and why.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
-import { BAR_MIB, baselineEntries, baselineLines } from './load-baseline.mjs';
+import { BAR_MIB, EXPECTED_COLLECTED, baselineEntries, baselineLines } from './load-baseline.mjs';
 
 const TREE = 't'.repeat(40);
 const window = (metrics, extra = {}) => ({ valid: true, void: [], metrics: Object.fromEntries(Object.entries(metrics).map(([k, [value, unit]]) => [k, { value, unit }])), ...extra });
 const arm = (build, order, windows, extra = {}) => ({ build, product: build === 'base' ? 'a'.repeat(40) : 'f'.repeat(40), tree: TREE, driver: 'f'.repeat(40), order, probe: false, validity: [], windows, ...extra });
 const summaryOf = (arms) => ({ variant: { sessions: 10, tabs: 5, profile: 1, build: 'harness' }, arms, host: [], baseline: null });
+// every other row LOAD_BASELINE expects, alike in every arm, so the bar sees its whole set
+const NAMED = ['mem.engine-host.collected', 'mem.maws.collected', 'heap.renderer.collected'];
+const OTHERS = EXPECTED_COLLECTED.map((key) => key.slice('cool/'.length)).filter((metric) => !NAMED.includes(metric));
+const EXTRA = Object.fromEntries(OTHERS.map((metric) => [metric, [40, 'MiB']]));
 const cool = (host, maws, heap, extra = {}) => ({
   stream: window({ 'mem.engine-host.collected': [999, 'MiB'] }), // not a key the default reads: `cool`'s alone
-  cool: window({ 'cpu.main': [0.4, 's/min'], 'mem.engine-host': [host + 200, 'MiB'], 'mem.engine-host.collected': [host, 'MiB'], 'mem.maws.collected': [maws, 'MiB'], 'heap.renderer.collected': [heap, 'MiB'], ...extra }),
+  cool: window({ ...EXTRA, 'cpu.main': [0.4, 's/min'], 'mem.engine-host': [host + 200, 'MiB'], 'mem.engine-host.collected': [host, 'MiB'], 'mem.maws.collected': [maws, 'MiB'], 'heap.renderer.collected': [heap, 'MiB'], ...extra }),
 });
 // DL-67's run: the head's product is the gate's own commit over the tested one, its tree the same
 const selfAba = (over = {}) => summaryOf([arm('base', 0, cool(150.25, 700, 117), over[0]), arm('head', 1, cool(162.5, 712, 118), over[1]), arm('base', 2, cool(155, 690, 117.5), over[2])]);
@@ -27,15 +31,17 @@ test('DL-67’s run gives each .collected row of cool its entry from the three a
   const { reasons, from, entries, bar } = baselineEntries(selfAba(), { run: 'abc123-20261217T010000Z' });
   assert.deepEqual(reasons, []);
   assert.deepEqual(from, { commit: 'a'.repeat(40), runs: ['abc123-20261217T010000Z#arm0', 'abc123-20261217T010000Z#arm1', 'abc123-20261217T010000Z#arm2'] }); // the base arms' product
+  const alike = OTHERS.map((metric) => ({ key: `cool/${metric}`, entry: { median: 40, min: 40, max: 40, unit: 'MiB' }, spread: 0 }));
   assert.deepEqual(entries, [
     { key: 'cool/heap.renderer.collected', entry: { median: 117.5, min: 117, max: 118, unit: 'MiB' }, spread: 1 },
     { key: 'cool/mem.engine-host.collected', entry: { median: 155, min: 150.25, max: 162.5, unit: 'MiB' }, spread: 12.25 },
     { key: 'cool/mem.maws.collected', entry: { median: 700, min: 690, max: 712, unit: 'MiB' }, spread: 22 },
-  ]);
-  assert.deepEqual(bar, { rows: 2, over: [] });
+    ...alike,
+  ].sort((x, y) => (x.key < y.key ? -1 : 1)));
+  assert.deepEqual(bar, { rows: 11, over: [] });
   const { status, lines } = baselineLines(selfAba(), { run: 'abc123-20261217T010000Z' });
   assert.equal(status, 0);
-  assert.deepEqual(lines, [
+  for (const line of [
     '// readings by arm in run order, no verdict:',
     '//   cool/heap.renderer.collected: 117, 118, 117.5 MiB (spread 1)',
     '//   cool/mem.engine-host.collected: 150.25, 162.5, 155 MiB (spread 12.25)',
@@ -45,8 +51,9 @@ test('DL-67’s run gives each .collected row of cool its entry from the three a
     "    'cool/heap.renderer.collected': { median: 117.5, min: 117, max: 118, unit: 'MiB', from: COLLECTED_FROM }, // spread 1",
     "    'cool/mem.engine-host.collected': { median: 155, min: 150.25, max: 162.5, unit: 'MiB', from: COLLECTED_FROM }, // spread 12.25",
     "    'cool/mem.maws.collected': { median: 700, min: 690, max: 712, unit: 'MiB', from: COLLECTED_FROM }, // spread 22",
-    `// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: met on all 2`,
-  ]);
+  ]) assert.ok(lines.includes(line), line);
+  assert.equal(lines.filter((line) => line.includes('from: COLLECTED_FROM')).length, EXPECTED_COLLECTED.length);
+  assert.equal(lines.at(-1), `// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: met on all 11`);
 });
 
 test('a row over the bar, and one an arm read none of, miss it; the unread one is pending, never a spread of the rest', () => {
@@ -54,7 +61,7 @@ test('a row over the bar, and one an arm read none of, miss it; the unread one i
   const { lines } = baselineLines(summary, { run: 'r' });
   assert.ok(lines.includes('//   cool/mem.mawsd.collected: 60, none, 61 MiB'));
   assert.ok(lines.includes("    'cool/mem.mawsd.collected': { pending: 'arm 1 read none (DL-67)' },"));
-  assert.equal(lines.at(-1), `// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: missed on 2 of 3: cool/mem.engine-host.collected 40 MiB, cool/mem.mawsd.collected pending`);
+  assert.equal(lines.at(-1), `// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: missed on 2 of 11: cool/mem.engine-host.collected 40 MiB, cool/mem.mawsd.collected pending`);
 });
 
 test('--metrics narrows only the readings explored: the entries and the bar still cover every .collected row', () => {
@@ -63,7 +70,23 @@ test('--metrics narrows only the readings explored: the entries and the bar stil
   assert.equal(status, 0);
   assert.deepEqual(lines.slice(0, 2), ['// readings by arm in run order, no verdict:', '//   cool/mem.maws.collected: 700, 712, 690 MiB (spread 22)']);
   assert.ok(lines.some((line) => line.startsWith("    'cool/mem.engine-host.collected': ")));
-  assert.equal(lines.at(-1), `// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: missed on 1 of 2: cool/mem.engine-host.collected 40 MiB`);
+  assert.equal(lines.at(-1), `// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: missed on 1 of 11: cool/mem.engine-host.collected 40 MiB`);
+});
+
+test('a row LOAD_BASELINE expects that no arm read is pending and misses the bar, never left out of it', () => {
+  const without = (arm) => ({ ...arm, windows: { ...arm.windows, cool: { ...arm.windows.cool, metrics: Object.fromEntries(Object.entries(arm.windows.cool.metrics).filter(([metric]) => metric !== 'mem.pty-host.collected')) } } });
+  const summary = selfAba();
+  summary.arms = summary.arms.map(without);
+  const { status, lines } = baselineLines(summary, { run: 'r' });
+  assert.equal(status, 0);
+  assert.ok(lines.includes("    'cool/mem.pty-host.collected': { pending: 'no arm read it (DL-67)' },"));
+  assert.equal(lines.at(-1), `// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: missed on 1 of 11: cool/mem.pty-host.collected pending`);
+});
+
+test('EXPECTED_COLLECTED names the .collected rows LOAD_BASELINE holds', () => {
+  const source = readFileSync(join(import.meta.dirname, '../test/support/load.ts'), 'utf8');
+  const held = [...new Set([...source.matchAll(/^\s+'(cool\/[^']+\.collected)':/gm)].map((m) => m[1]))].sort();
+  assert.deepEqual(held, EXPECTED_COLLECTED);
 });
 
 test('any other summary prints its readings with no entries and no verdict, and why it is not DL-67’s run', () => {
@@ -95,7 +118,7 @@ test('the command prints the entries for DL-67’s run, exits 1 for any other su
     writeFileSync(file, JSON.stringify(selfAba()));
     const out = execFileSync(process.execPath, [script, file, '--run', 'r1'], { encoding: 'utf8' });
     assert.match(out, /^const COLLECTED_FROM = \{ commit: 'a{40}', runs: \['r1#arm0', 'r1#arm1', 'r1#arm2'\] \};$/m);
-    assert.match(out, /met on all 2\n$/);
+    assert.match(out, /met on all 11\n$/);
     assert.throws(() => execFileSync(process.execPath, [script, file], { stdio: 'pipe' }), (error) => error.status === 2);
     assert.throws(() => execFileSync(process.execPath, [script, join(dir, 'missing.json'), '--run', 'r1'], { stdio: 'pipe' }), (error) => error.status === 2);
     writeFileSync(file, JSON.stringify(summaryOf([arm('head', 0, cool(150, 700, 117), { probe: true })])));

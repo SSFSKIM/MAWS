@@ -10,7 +10,8 @@
 // min and max over the arms, the unit, and `from`, the run), ready to paste, and the bar: identical arms agree within
 // BAR_MIB on every `cool/mem.*.collected` row the arms read, whatever `--metrics` names. Any other summary prints why it
 // is not that run, no entries and no verdict, and exits 1. A key an arm read none of is pending, never a spread of the
-// rest. An unreadable summary or a missing `--run` is a usage error (exit 2).
+// rest, and so is a row LOAD_BASELINE holds that no arm read at all (EXPECTED_COLLECTED): the bar counts both as missed.
+// An unreadable summary or a missing `--run` is a usage error (exit 2).
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import process from 'node:process';
@@ -19,6 +20,9 @@ import { parseArgs } from 'node:util';
 export const COLLECTED_KEYS = /^cool\/(mem\..+|heap\.renderer)\.collected$/;
 export const BAR_KEYS = /^cool\/mem\..+\.collected$/;
 export const BAR_MIB = 30;
+// The `.collected` rows LOAD_BASELINE holds (test/support/load.ts; load-baseline.test.mjs keeps the two alike): a role the
+// collection's last listing missed in every arm emits no row, so the bar would otherwise pass without it
+export const EXPECTED_COLLECTED = ['cool/heap.renderer.collected', ...['engine-host', 'gpu', 'main', 'maws', 'mawsd', 'pty-host', 'renderer', 'session-host', 'tab', 'tabs', 'utility'].map((role) => `cool/mem.${role}.collected`)].sort();
 
 const round = (value) => Math.round(value * 1e4) / 1e4;
 const medianOf = (values) => {
@@ -71,12 +75,17 @@ export function baselineEntries(summary, { run, pattern = COLLECTED_KEYS }) {
   if (reasons.length > 0) return { explored, reasons, from: null, entries: [], bar: null };
   const arms = armsOf(summary);
   const from = { commit: arms[0].product, runs: arms.map((arm) => `${run}#arm${arm.order}`) }; // a base arm's: the head's may be the gate's commit over it
-  const entries = readingsOf(summary, COLLECTED_KEYS).map(({ key, values, unit }) => {
-    const none = values.indexOf(null);
-    if (none !== -1) return { key, pending: `arm ${arms[none].order} read none (DL-67)` };
-    const entry = { median: round(medianOf(values)), min: round(Math.min(...values)), max: round(Math.max(...values)), unit };
-    return { key, entry, spread: round(entry.max - entry.min) };
-  });
+  const read = readingsOf(summary, COLLECTED_KEYS);
+  const unread = EXPECTED_COLLECTED.filter((key) => !read.some((r) => r.key === key)).map((key) => ({ key, pending: 'no arm read it (DL-67)' }));
+  const entries = [
+    ...read.map(({ key, values, unit }) => {
+      const none = values.indexOf(null);
+      if (none !== -1) return { key, pending: `arm ${arms[none].order} read none (DL-67)` };
+      const entry = { median: round(medianOf(values)), min: round(Math.min(...values)), max: round(Math.max(...values)), unit };
+      return { key, entry, spread: round(entry.max - entry.min) };
+    }),
+    ...unread,
+  ].sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
   const barred = entries.filter((e) => BAR_KEYS.test(e.key));
   return { explored, reasons, from, entries, bar: { rows: barred.length, over: barred.filter((e) => 'pending' in e || e.spread > BAR_MIB) } };
 }
@@ -117,5 +126,5 @@ if (process.argv[1] !== undefined && basename(process.argv[1]) === 'load-baselin
   }
   const { status, lines } = baselineLines(summary, options);
   for (const line of lines) process.stdout.write(`${line}\n`);
-  process.exit(status);
+  process.exitCode = status; // not process.exit: a pipe's reader would lose what is still queued, the refusal line last
 }
