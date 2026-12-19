@@ -7,7 +7,8 @@
 // first write, which it reports as `fs.foreignWrite` (main yields MAWS's process), and re-folds a follower that held a
 // branch back once the foreign holder exits. X-168: the same exit, with no live process left, has the follower supply
 // the `process.exited` the terminal's transcript never holds.
-// Read-only: it never writes under the config home.
+// Read-only: it never writes under the config home. Its one write path is the stored index's checkpoints, through the
+// index store under userData (src/engine-host/store/index-store.ts; SB-11), never beside a transcript.
 import { createHash } from 'node:crypto';
 import { open, stat } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';

@@ -236,3 +236,87 @@ function listSources(dir: string): string[] {
     return /\.ts$/.test(entry.name) && !/\.test(-d)?\.ts$/.test(entry.name) ? [path] : [];
   });
 }
+
+// Stored index (docs/doperpowers/specs/2026-12-19-stored-index-design.md, SB-11): the service may reach one writer, the
+// index store under userData (src/engine-host/store/index-store.ts), never beside a transcript. Every project module a
+// service source imports (relative, `@shared/`, `@artifacts/`; type-only imports aside) is write-capable when it, or a
+// project module it imports in turn, reaches a write or spawn API as `findWriteApis` reads one. A service source may
+// import no write-capable module but the index store.
+const PROJECT = join(__dirname, '../..');
+export const WRITER_ALLOWED: ReadonlySet<string> = new Set([
+  'src/engine-host/store/index-store.ts',
+  // perf-under-load M12's Mac diagnostic, which predates this rule: it writes only its own probe files, in the probe
+  // directory a run names, and only while a probe is switched on
+  'src/shared/perf/load-probe.ts',
+]);
+const ALIASES: readonly [string, string][] = [['@shared/', 'src/shared/'], ['@artifacts/', 'src/artifacts/']];
+
+export interface WriterImportViolation {
+  file: string;
+  imported: string; // the write-capable module, relative to the project
+}
+
+// The value imports a source makes, by specifier: static imports and re-exports that are not type-only, and dynamic
+// imports of a literal
+export function valueImports(source: string): string[] {
+  const code = stripComments(source);
+  const specifiers: string[] = [];
+  for (const match of code.matchAll(/(?:^|[\s;])(?:import|export)\s+(type\s+)?([^'";]*?)\s*from\s+['"]([^'"]+)['"]/g)) {
+    const [, typeOnly, clause, specifier] = match;
+    if (typeOnly !== undefined) continue;
+    const named = /^\{([\s\S]*)\}$/.exec(clause!.trim());
+    if (named !== null && named[1]!.split(',').map((part) => part.trim()).filter(Boolean).every((part) => part.startsWith('type '))) continue;
+    specifiers.push(specifier!);
+  }
+  for (const match of code.matchAll(/(?:^|[\s;])import\s+['"]([^'"]+)['"]/g)) specifiers.push(match[1]!);
+  for (const match of code.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)) specifiers.push(match[1]!);
+  return specifiers;
+}
+
+function resolveProject(from: string, specifier: string, project: string): string | null {
+  const alias = ALIASES.find(([prefix]) => specifier.startsWith(prefix));
+  const base = alias !== undefined ? join(project, alias[1], specifier.slice(alias[0].length)) : specifier.startsWith('.') ? join(from, '..', specifier) : null;
+  if (base === null) return null;
+  const stem = base.replace(/\.(?:js|mjs|cjs)$/, '');
+  for (const candidate of [base, `${stem}.ts`, `${stem}.tsx`, join(stem, 'index.ts')]) {
+    try {
+      if (readdirSync(join(candidate, '..')).includes(candidate.slice(candidate.lastIndexOf(sep) + 1)) && !/\.(?:json|css|md)$/.test(candidate) && /\.(?:ts|tsx|js|mjs)$/.test(candidate)) return candidate;
+    } catch {
+      // no such directory
+    }
+  }
+  return null;
+}
+
+export function scanWriterImports(root = FILESYSTEM_SERVICE_DIR, project = PROJECT, allowed: ReadonlySet<string> = WRITER_ALLOWED): WriterImportViolation[] {
+  const capable = new Map<string, boolean>();
+  const writes = (file: string, visiting: Set<string>): boolean => {
+    const known = capable.get(file);
+    if (known !== undefined) return known;
+    if (visiting.has(file)) return false;
+    visiting.add(file);
+    // `typeof import('node:fs')` and `type T = import('node:fs').X` name a type, not a load
+    const source = readFileSync(file, 'utf8').replace(/\btypeof\s+import\(/g, 'typeof typeImport(').replace(/(\btype\s+\w+\s*=\s*)import\(/g, '$1typeImport(');
+    let result = findWriteApis(source, file).length > 0;
+    for (const specifier of result ? [] : valueImports(source)) {
+      const target = resolveProject(file, specifier, project);
+      if (target !== null && !target.startsWith(root + sep) && writes(target, visiting)) {
+        result = true;
+        break;
+      }
+    }
+    visiting.delete(file);
+    capable.set(file, result);
+    return result;
+  };
+  const violations: WriterImportViolation[] = [];
+  for (const path of listSources(root)) {
+    for (const specifier of valueImports(readFileSync(path, 'utf8'))) {
+      const target = resolveProject(path, specifier, project);
+      if (target === null || target.startsWith(root + sep)) continue;
+      const imported = relative(project, target).split(sep).join('/');
+      if (!allowed.has(imported) && writes(target, new Set())) violations.push({ file: relative(root, path).split(sep).join('/'), imported });
+    }
+  }
+  return violations;
+}

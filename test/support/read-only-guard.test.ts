@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { findWriteApis, scanFilesystemService } from './read-only-guard';
+import { findWriteApis, scanFilesystemService, scanWriterImports, valueImports } from './read-only-guard';
 
 const apis = (source: string) => findWriteApis(source).map((v) => v.api);
 
@@ -104,3 +104,47 @@ describe('filesystem service never imports a write API', () => {
     expect(violations).toEqual([]);
   });
 });
+
+// Stored index (SB-11): the service's one write-capable import is the index store under userData
+describe('filesystem service imports no write-capable module but the index store', () => {
+  const project = (files: Record<string, string>) => {
+    const root = mkdtempSync(join(tmpdir(), 'maws-guard-writers-'));
+    for (const [name, source] of Object.entries(files)) {
+      mkdirSync(join(root, name, '..'), { recursive: true });
+      writeFileSync(join(root, name), source);
+    }
+    try {
+      return scanWriterImports(join(root, 'src/engine-host/fs'), root, new Set(['src/engine-host/store/index-store.ts'])).map((v) => `${v.file}:${v.imported}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const writer = `import { writeFile } from 'node:fs/promises';\nexport const save = () => writeFile('x', '');\n`;
+
+  it('reads value imports, not type-only ones', () => {
+    expect(valueImports(`import { a } from './a';\nimport type { B } from './b';\nimport { type C } from './c';\nexport { d } from './d';\nconst e = await import('./e');`)).toEqual(['./a', './d', './e']);
+  });
+
+  it('passes on the index store and on modules that only read', () => {
+    expect(project({
+      'src/engine-host/store/index-store.ts': writer,
+      'src/shared/read.ts': `import { readFile } from 'node:fs/promises';\nexport type Fs = typeof import('node:fs');\n`,
+      'src/engine-host/fs/service.ts': `import { IndexStore } from '../store/index-store';\nimport { read } from '@shared/read';\nimport type { W } from '../writer';\n`,
+      'src/engine-host/writer.ts': writer,
+    })).toEqual([]);
+  });
+
+  it('fails on another writer, imported directly, through an alias, or reached through a module it imports', () => {
+    expect(project({
+      'src/engine-host/writer.ts': writer,
+      'src/shared/relay.ts': `export { save } from '../engine-host/writer';\n`,
+      'src/engine-host/fs/a.ts': `import { save } from '../writer';\n`,
+      'src/engine-host/fs/b.ts': `import { save } from '@shared/relay';\n`,
+    }).sort()).toEqual(['a.ts:src/engine-host/writer.ts', 'b.ts:src/shared/relay.ts']);
+  });
+
+  it('passes on the sources under src/engine-host/fs', () => {
+    expect(scanWriterImports()).toEqual([]);
+  });
+});
+

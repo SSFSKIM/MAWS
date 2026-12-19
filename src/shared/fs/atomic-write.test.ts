@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { atomicWriteFile, atomicWriteFileSync } from './atomic-write';
+import { atomicWriteChunks, atomicWriteFile, atomicWriteFileSync } from './atomic-write';
 
 const disk = vi.hoisted(() => ({ syncFails: false }));
 vi.mock('node:fs', async (original) => {
@@ -53,4 +53,39 @@ it.each(['async', 'sync'])('%s creates and replaces files with 229–255-byte ba
     expect(readFileSync(file, 'utf8')).toBe('replacement');
   }
   expect(readdirSync(dir)).toHaveLength(27);
+});
+
+// The stored index's binary variant (docs/doperpowers/specs/2026-12-19-stored-index-design.md, SB-13, SB-17): chunks
+// written in order, fsynced, and renamed only if the commit check still answers yes at the rename.
+it('writes binary chunks in order as one 0600 file and answers the inode it renamed into place', async () => {
+  const file = join(dir, 'checkpoint.bin');
+  const stats = await atomicWriteChunks(file, [Buffer.from([1, 2]), new Uint8Array([3]), Buffer.alloc(0), Buffer.from('end')]);
+  expect([...readFileSync(file)]).toEqual([1, 2, 3, ...Buffer.from('end')]);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(stats?.ino).toBe(statSync(file).ino);
+  expect(readdirSync(dir)).toEqual(['checkpoint.bin']);
+});
+
+it('asks the commit check after the data is synced, and on a refusal leaves the old file and no temporary file', async () => {
+  const file = join(dir, 'checkpoint.bin');
+  writeFileSync(file, 'old');
+  let asked = 0;
+  const refused = await atomicWriteChunks(file, [Buffer.from('new')], () => {
+    asked += 1;
+    expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toHaveLength(1);
+    return false;
+  });
+  expect(refused).toBeNull();
+  expect(asked).toBe(1);
+  expect(readFileSync(file, 'utf8')).toBe('old');
+  expect(readdirSync(dir)).toEqual(['checkpoint.bin']);
+});
+
+it('removes its temporary file when the sync fails, and never asks the commit check', async () => {
+  const file = join(dir, 'checkpoint.bin');
+  disk.syncFails = true;
+  const commit = vi.fn(() => true);
+  await expect(atomicWriteChunks(file, [Buffer.from('new')], commit)).rejects.toThrow('sync failed');
+  expect(commit).not.toHaveBeenCalled();
+  expect(readdirSync(dir)).toEqual([]);
 });
