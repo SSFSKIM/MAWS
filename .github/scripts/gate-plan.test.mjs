@@ -1596,7 +1596,7 @@ test("a test file's rename or delete keeps the selection, the renamed file relat
     related: [
       'src/shared/b.test.ts', 'src/shared/d.ts',
       // the readers of src/renderer (the deleted suite) and of src/shared, in SOURCE_READERS' order
-      'test/support/tokens-guard.test.ts', 'test/support/compiled-suites.test.ts', 'test/artifacts/one-schema.test.ts', 'src/engine-host/bundle-guard.test.ts', 'src/preload/bundle.test.ts',
+      'test/support/tokens-guard.test.ts', 'test/support/compiled-suites.test.ts', 'test/support/read-only-guard.test.ts', 'test/artifacts/one-schema.test.ts', 'src/engine-host/bundle-guard.test.ts', 'src/preload/bundle.test.ts',
       'src/preload/bridge.test.ts', 'src/engine-host/documents/sigkill.test.ts', 'src/engine-host/documents/retention-crash.test.ts',
     ],
   });
