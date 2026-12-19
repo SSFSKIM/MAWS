@@ -165,7 +165,10 @@ export function SidebarHoverCard({ label, children, content, open, onOpenChange,
           if (restoring.current) event.preventDefault();
           else guardPointerFocus(event);
         }}
-        onBlur={() => setKeyboardOnRow(false)}
+        onBlur={() => {
+          setKeyboardOnRow(false);
+          stopPointing(); // as Radix's own blur drops its pending open: focus left, and no card follows it there
+        }}
         // Radix's own open on entering is skipped while the card is closed (it skips a prevented event); one closing as
         // the pointer comes back takes it, which keeps the card. The delay starts on the stay's first movement instead.
         onPointerEnter={(event) => {
@@ -173,6 +176,7 @@ export function SidebarHoverCard({ label, children, content, open, onOpenChange,
           if (!shown) event.preventDefault();
         }}
         onPointerMove={(event) => {
+          if (event.pointerType === 'touch') return; // Radix opens nothing for touch either
           if (shown || pointed.current || !pointerMoved(event.nativeEvent)) return;
           pointed.current = true;
           actedAway.current = false;
@@ -368,8 +372,9 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
 }
 
 // P5 O8 M2: another machine's listed session. Controlled, so a click on its row with no opener for its lane shows it.
-export function ListedHoverCard({ appId, title, open, onOpenChange, children }: { appId: AppSessionId; title: string; open: boolean; onOpenChange(open: boolean): void; children: ReactNode }) {
-  return <SidebarHoverCard label={title} open={open} onOpenChange={onOpenChange} content={<ListedBody appId={appId} />}>{children}</SidebarHoverCard>;
+// `closesOnActivate`: a Needs you row's, whose Enter or Space opens the session; a tree row's Enter opens its card itself.
+export function ListedHoverCard({ appId, title, open, onOpenChange, closesOnActivate = false, children }: { appId: AppSessionId; title: string; open: boolean; onOpenChange(open: boolean): void; closesOnActivate?: boolean; children: ReactNode }) {
+  return <SidebarHoverCard label={title} open={open} onOpenChange={onOpenChange} content={<ListedBody appId={appId} />} closesOnActivate={closesOnActivate}>{children}</SidebarHoverCard>;
 }
 
 function ListedBody({ appId }: { appId: AppSessionId }) {

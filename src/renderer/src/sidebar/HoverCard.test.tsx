@@ -436,6 +436,23 @@ describe('a session row’s hover card', () => {
     await screen.findByRole('dialog', { name: 'Charter + research' });
   });
 
+  // A Needs you row of another machine's session with no record here draws the listed card; its Enter or Space opens the
+  // session as a record's row does, so its card closes the same way
+  it('closes a listed Needs you row’s card on Enter and on Space', async () => {
+    const b1 = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
+    useSessions.setState({ listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { state: 'idle', title: 'Studio build' }), appId: b1 }]]) });
+    act(() => useAttention.getState().applyChanged({ appSessionId: b1, items: [item(b1, 'permission', '2026-09-01T00:00:00.000Z', { id: addressOf(OTHER_MACHINE, 'att-b1') as never })] }, OTHER_MACHINE));
+    render(<Sidebar />);
+    const button = within(screen.getByRole('list', { name: 'Needs you' })).getAllByRole('button').find((b) => b.dataset.needsYou === b1)!;
+    for (const key of ['Enter', ' ']) {
+      act(() => button.blur());
+      act(() => button.focus());
+      await screen.findByRole('dialog', { name: 'Studio build' });
+      fireEvent.keyDown(button, { key });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Studio build' }), `closed on ${JSON.stringify(key)}`).toBeNull());
+    }
+  });
+
   it('a card opened by the pointer leaves the state word to the glyph', async () => {
     withMain();
     render(<Sidebar />);
@@ -914,6 +931,55 @@ describe('a card the pointer crosses as it opens or closes', () => {
   // Board 939's rule, on the cards: a row that comes under a pointer at rest (a Needs you row arriving above it moves the
   // tree down) is entered with no movement and opens nothing, where its card would stand over the main area unasked; the
   // pointer's first movement on it arms the delay
+  // Radix's blur dropped its own pending open; the movement's delay is dropped the same way. A row the pointer moved onto
+  // and clicked, then Tab out before the delay with the pointer still on it: no card over what took the focus
+  it('drops the delay a movement armed when its row loses focus', async () => {
+    vi.useFakeTimers();
+    render(
+      <>
+        <SidebarHoverCard label="Row card" content={<p>card body</p>}>
+          <a href="#row">row</a>
+        </SidebarHoverCard>
+        <button type="button">next</button>
+      </>,
+    );
+    const row = screen.getByText('row');
+    fireEvent.pointerEnter(row, { pointerType: 'mouse' });
+    fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 60, clientY: 1 });
+    const matches = HTMLElement.prototype.matches; // the click's focus is the pointer's, not :focus-visible
+    const pointer = vi.spyOn(HTMLElement.prototype, 'matches').mockImplementation(function (this: HTMLElement, selector: string) {
+      return selector === ':focus-visible' ? false : matches.call(this, selector);
+    });
+    try {
+      fireEvent.pointerDown(row, { pointerType: 'mouse', clientX: 60, clientY: 1 });
+      act(() => row.focus());
+      act(() => screen.getByRole('button', { name: 'next' }).focus()); // Tab, the pointer still on the row
+    } finally {
+      pointer.mockRestore();
+    }
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Row card' })).toBeNull();
+  });
+
+  // Radix opens nothing for touch; nor does a touch's move
+  it('opens nothing for a touch moving on its row', async () => {
+    vi.useFakeTimers();
+    render(
+      <SidebarHoverCard label="Row card" content={<p>card body</p>}>
+        <a href="#row">row</a>
+      </SidebarHoverCard>,
+    );
+    const row = screen.getByText('row');
+    fireEvent.pointerEnter(row, { pointerType: 'touch' });
+    fireEvent.pointerMove(row, { pointerType: 'touch', clientX: 70, clientY: 1 });
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Row card' })).toBeNull();
+  });
+
   it('opens nothing for a row that comes under a pointer at rest, and opens on the pointer’s first movement on it', async () => {
     vi.useFakeTimers();
     render(
