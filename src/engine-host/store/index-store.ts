@@ -252,6 +252,11 @@ export class IndexStore {
     return this.ownership(key, owner) === true;
   }
 
+  /** SB-6: without a build identity, there is no reason to resolve a read or write key. */
+  get eraseOnly(): boolean {
+    return this.own === null;
+  }
+
   /** Every build's files, as the queue last saw them (SI-3's cap counts them all). */
   get totalBytes(): number {
     let total = 0;

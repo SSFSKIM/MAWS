@@ -717,7 +717,7 @@ export class FsService {
     const path = this.listed.get(sessionId)?.path;
     let producer: Producer | undefined;
     let fast: boolean | undefined;
-    if (path && this.stored && this.canLoad(appSessionId, sessionId)) {
+    if (path && this.stored && this.storeRefusal(appSessionId, sessionId) === null) {
       // IX-36: a resume keeps the same binding. Its unfollow must cancel even a decision waiting on the
       // header or a stat, before ensureFollow has a start of its own to stop.
       const decision = { owner: appSessionId };
@@ -1416,8 +1416,14 @@ export class FsService {
     return started;
   }
 
-  private canLoad(owner: AppSessionId, session: SessionId): boolean {
-    return !this.oracle && !this.followShadow && !this.indexless.has(faultKey(owner, null, session));
+  // SB-2: a follow that can neither load nor write must not wait for a store key. Use this same decision
+  // at admission and construction: the other role can exhaust IX-18's bound in between.
+  private storeRefusal(owner: AppSessionId, session: SessionId, agent = false): 'agent' | 'off' | 'oracle' | 'shadow' | 'indexless' | null {
+    if (agent) return 'agent';
+    if (!this.stored?.active) return 'off';
+    if (this.oracle) return 'oracle';
+    if (this.followShadow) return 'shadow';
+    return this.indexless.has(faultKey(owner, null, session)) ? 'indexless' : null;
   }
 
   private followSession(appSessionId: AppSessionId, sessionId: SessionId, after: TailStart | null = null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
@@ -1432,9 +1438,13 @@ export class FsService {
   // A replaced follow is cold even if a checkpoint appeared while it was starting (SB-10).
   private async startFollow(owner: AppSessionId, session: SessionId, quiet: boolean, after: TailStart | null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
     const path = this.listed.get(session)?.path;
-    if (!producer && !recovery && path && this.stored) producer = await this.stored.begin(path, session, owner, quiet ? 'history' : 'events');
+    // A provisional open (after !== null) already decided its store key in historyPage. A timeout
+    // there is final, not an invitation to wait on the same name again behind the tail.
+    if (after === null && !producer && !recovery && path && this.stored && this.storeRefusal(owner, session) === null) {
+      producer = await this.stored.begin(path, session, owner, quiet ? 'history' : 'events');
+    }
     if (typeof after !== 'function') await after;
-    const resume = producer && !recovery && this.canLoad(owner, session) ? await this.stored?.load(producer) : undefined;
+    const resume = producer && !recovery && this.storeRefusal(owner, session) === null ? await this.stored?.load(producer) : undefined;
     if (!resume && typeof after === 'function') await headStart(after());
     // Agents caught up before the first row maps. A quiet follow can use the listing it already has.
     await (quiet && this.folderChain(session).every((id) => this.agents.has(id)) ? this.agentsCaughtUp(session) : this.listAgents(session));
@@ -1477,7 +1487,8 @@ export class FsService {
     const index = !this.indexless.has(faultKey(appSessionId, agent?.agentId ?? null, sessionId)) && (this.followShadow === undefined ? true : { check: true });
     // IX-18's fault bound is shared by the two roles. It can be exhausted by the other follow while the
     // store or the agent listing was being read. Never pass the checkpoint to an indexless fallback.
-    const resume = index === true && !this.oracle ? candidate : undefined;
+    const refusal = this.storeRefusal(appSessionId, sessionId, agent !== null);
+    const resume = refusal === null ? candidate : undefined;
     // Only whether it loaded outlives construction: no callback the follow keeps may close over the decoded checkpoint,
     // which would keep a restored reading's resolver state reachable after a reload replaced it
     const loaded = resume !== undefined;
@@ -1487,10 +1498,10 @@ export class FsService {
       load = undefined;
       this.usable.delete(follow);
     };
-    if (agent) count('fs.store.refused.agent');
+    if (refusal !== null && refusal !== 'off') count('fs.store.refused.' + refusal);
     const indexed: Partial<FollowOptions> = {
       resume,
-      ...(producer && {
+      ...(producer && refusal === null && {
         checkpoint: { minBytes: this.stored?.minBytes, report: (result) => this.stored?.checkpoint(producer, result) },
         storeFailed: (cause) => this.readAgain(key, follow, cause),
         onLoad: (report) => {
@@ -1525,7 +1536,6 @@ export class FsService {
       if (producer) this.stored?.remove(producer, 'refusal'); // SB-10: the reconciled fold is not the stored reading
       this.noteWake(tag, role, Date.now() - reload.ms, reload.ms, 'rebuild', reload.cause, reload.bytesRead);
     };
-    if (oracle && producer) count('fs.store.refused.oracle');
     const follow: Follow = oracle !== undefined
       ? oracle({ ...options, quiet })
       : quiet

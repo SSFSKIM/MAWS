@@ -52,16 +52,26 @@ export class StoredIndex {
 
   constructor(readonly store: IndexStore, private readonly log: (line: string) => void, readonly minBytes?: number) {}
 
+  get active(): boolean {
+    return this.enabled && !this.store.eraseOnly;
+  }
+
   // SB-5, SB-17: before even the tail decision, which may itself wait for a stat. The snapshot is
   // read later, never here: no restored fold is held during the head start.
   async begin(path: string, sessionId: SessionId, owner: AppSessionId, role: StoreRole): Promise<Producer | undefined> {
-    if (!this.enabled) return;
+    if (!this.active) return;
     const at = Date.now();
     const started = performance.now();
     const generation = this.store.beginRead();
     // A name lost since the listing can still have a checkpoint. Let the queued check see it gone
     // and take SB-18's missing path, rather than silently orphaning the last copy.
-    const resolved = await realpath(path).catch(() => this.lastPath(path));
+    // One deadline covers both the file and its parent fallback. A stalled lookup leaves the ordinary
+    // lexical-path follow alone: neither load nor write under an unverified alias (SB-5).
+    const resolved = await bounded(realpath(path).catch(() => this.lastPath(path)));
+    if (resolved === undefined) {
+      count('fs.store.realpathTimeout');
+      return;
+    }
     this.paths.set(path, resolved);
     const key = { path: resolved, sessionId, role, agentId: null, parentToolUseId: null };
     return { at, started, key, owner, generation };
