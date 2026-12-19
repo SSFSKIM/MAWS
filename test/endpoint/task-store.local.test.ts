@@ -724,7 +724,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
         .map((note) => note.capabilities);
     await until(() => hellos().length > 0, 'the daemon’s hello');
     await sleep(5_000);
-    expect(hellos()).toEqual([['audience']]); // the hello of an endpoint that keeps nothing in the store
+    expect(hellos()).toEqual([['audience', 'peers']]); // the hello of an endpoint that keeps nothing in the store
     expect(t.machine.proxy.bodies).toEqual([]);
     expect(t.wholeReads()).toBe(0);
     expect(existsSync(join(t.machine.profile, 'store-tasks-was-on'))).toBe(false);

@@ -169,7 +169,7 @@ export const ERROR_CODES: ReadonlySet<string> = new Set([
   'not-head', 'not-key-holder', 'not-listed', 'not-on-rl1', 'not-org-admin', 'not-renewed', 'not-retired', 'not-yours', 'prefix-mismatch', 'ref-taken', 'removed',
   'retired', 'rollback', 'stale-attestation', 'stale-endpoint', 'stale-generation', 'stale-listing', 'stale-projects', 'state-unavailable', 'token-used',
   'too-long', 'too-many', 'unknown-device', 'unknown-enrollment', 'unknown-key', 'unknown-machine', 'unknown-project', 'unknown-token',
-  'upgrade-required', 'wrong-use',
+  'upgrade-required', 'wrong-machine', 'wrong-use',
   // The hosted store's refusals of a machine's calls (STORE_REFUSALS, apps/org-protocol/src/store-sync.ts).
   'hash-mismatch', 'list-reused', 'not-wanted', 'stale-link', 'stale-list', 'too-large',
   // A member's routes (STORE_MEMBER_REFUSALS, apps/org-protocol/src/store-member.ts).
