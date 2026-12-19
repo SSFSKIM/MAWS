@@ -1,0 +1,400 @@
+// Stored transcript index (2026-12-19-stored-index-design.md, Acceptance 2–4). Real files and real follows;
+// only a read's return is held, to land the other side of a race exactly while the first read is in flight.
+import { EventEmitter } from 'node:events';
+import { mkdir, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import { FOLLOW_RECOVERED } from '@shared/graph/history-window';
+import type { EventName, EventPayload } from '@shared/ipc/schema';
+import { holdProbe, readProbe } from '@shared/perf/counters';
+import { StoreFixture } from '../../../test/support/store-fixture';
+import { IndexStore, indexStoreDir, type StoreKey } from '../store/index-store';
+import { FsFileReader, type Follow } from './follow';
+import { FsService } from './service';
+import { reportStore } from './stored-index';
+import { TranscriptIndex } from './transcript-index';
+
+const ID = '11111111-1111-4111-8111-111111111111' as SessionId;
+const APP = 'app-one' as AppSessionId;
+const OTHER = 'app-two' as AppSessionId;
+const row = (uuid: string, parentUuid: string | null, content = uuid, own = false) => JSON.stringify({
+  type: 'user', uuid, parentUuid, cwd: '/work', timestamp: '2026-11-01T00:00:00.000Z',
+  ...(own && { pid: process.pid, entrypoint: 'sdk-ts' }), message: { role: 'user', content },
+});
+const first = row('u1', null, 'private words');
+type Emitted = { [N in EventName]: { name: N; payload: EventPayload<N> } }[EventName];
+
+describe('the stored index through the service', () => {
+  let fixture: StoreFixture;
+  let service: FsService;
+  let store: IndexStore;
+  let path: string;
+  let real: string;
+  let said: Emitted[];
+  let logs: string[];
+  let probe: () => void;
+  let reads: [number, number][];
+  let release: (() => void) | undefined;
+  let hold: ((offset: number) => Promise<void>) | undefined;
+  let beforeStat: (() => Promise<void>) | undefined;
+  const afterSuffix = () => {
+    let stats = 0;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    return new Promise<void>((resolve) => {
+      beforeStat = async () => {
+        if (++stats !== 3) return; // S₀, the cut, then the stat after the suffix page was flushed
+        beforeStat = undefined;
+        resolve();
+        await gate;
+      };
+    });
+  };
+  const key = (quiet = false): StoreKey => ({ path: real, sessionId: ID, role: quiet ? 'history' : 'events', agentId: null, parentToolUseId: null });
+  const files = () => readdir(join(indexStoreDir(fixture.configHome), 'build'));
+  const events = <N extends EventName>(name: N) => said.filter((event) => event.name === name).map((e) => e.payload as EventPayload<N>);
+  const delivered = () => events('session.eventBatch').flatMap((batch) => batch.events);
+  const follows = () => (service as unknown as { follows: Map<string, { follow: Follow }> }).follows;
+  const loaded = () => readProbe()!.fields.wakes;
+  const waitForRead = (from = 0) => {
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    return new Promise<void>((resolve) => {
+      hold = async (offset) => {
+        if (offset < from) return;
+        hold = undefined;
+        resolve();
+        await gate;
+      };
+    });
+  };
+  const start = async (owner = APP, shadow = false) => {
+    service?.stop();
+    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'linux', floorBytes: 0, report: reportStore });
+    service = new FsService({
+      paths: fixture.paths, indexStore: store, storeMinBytes: 1, followShadow: shadow ? 'throw' : undefined,
+      log: (line) => void logs.push(line), watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }),
+      emit: (name, payload) => { said.push({ name, payload } as Emitted); return true; },
+      holders: { ownPids: () => new Set([process.pid]) }, reconcileMs: 60_000, followStatMs: 60_000,
+      openReader: (locate) => {
+        const reader = new FsFileReader(locate);
+        return {
+          get path() { return reader.path; },
+          stat: async () => {
+            await beforeStat?.();
+            return reader.stat();
+          },
+          read: async (offset, length) => {
+            const bytes = await reader.read(offset, length);
+            reads.push([offset, bytes.length]);
+            await hold?.(offset);
+            return bytes;
+          },
+        };
+      },
+    });
+    await service.start();
+    await service.bind([{ appSessionId: owner, sessionId: ID }]);
+    await store.settled();
+  };
+  beforeEach(async () => {
+    fixture = await StoreFixture.create();
+    path = await fixture.addTranscript('/work', ID, [first]);
+    real = await realpath(path);
+    said = [];
+    logs = [];
+    reads = [];
+    probe = holdProbe('ordinal');
+    await start();
+  });
+  afterEach(async () => {
+    release?.();
+    release = hold = beforeStat = undefined;
+    service.stop();
+    await store.settled();
+    probe();
+    vi.restoreAllMocks();
+    await fixture.dispose();
+  });
+  const seed = async (quiet = false) => {
+    const page = await service.eventsSnapshot(APP, null, {}, quiet);
+    await store.settled();
+    expect(store.lookup(key(quiet))?.appSessionId).toBe(APP);
+    await service.unfollow(APP, null);
+    said.length = reads.length = 0;
+    return page;
+  };
+
+  it('loads an unchanged event follow without a tail or prefix pass, reporting at the window commit', async () => {
+    const page = await seed();
+    const writes = readProbe()!.fields.storeWrites;
+    expect(writes).toEqual([expect.objectContaining({ role: 'events', bytes: expect.any(Number), encodeMs: expect.any(Number), writeMs: expect.any(Number) })]);
+    const waiting = waitForRead();
+    const pending = service.eventsSnapshot(APP, null, { provisional: true });
+    await waiting; // the first window's row, after the fast check
+    expect(loaded()).toBeUndefined();
+    expect(delivered()).toEqual([]);
+    release!();
+    await pending;
+    await expect.poll(() => events('fs.followState').at(-1)?.state).toBe('following');
+    expect(await service.eventsSnapshot(APP, null)).toEqual(page);
+    const report = readProbe()!;
+    expect(report.fields.wakes).toEqual([expect.objectContaining({ role: 'events', kind: 'load', cause: 'fast', usable: 'window', checkBytes: 0, suffixBytes: 0, prefixRowBytes: expect.any(Number), ms: expect.any(Number) })]);
+    expect(report.counters['fs.store.tail']).toBeUndefined();
+    expect(reads).not.toContainEqual([0, (await stat(path)).size]);
+    expect(JSON.stringify([report.fields, writes])).not.toMatch(/private words|app-one|11111111|jsonl/);
+  });
+
+  it('checks a grown prefix, folds only the suffix and writes its extended digest; no load is also a backfill', async () => {
+    await seed(true);
+    const end = (await stat(path)).size;
+    const suffix = row('u2', 'u1');
+    await fixture.appendLines(path, [suffix]);
+    readProbe();
+    const page = await service.eventsSnapshot(APP, null, {}, true);
+    expect(page.events.map((event) => event.id)).toContain('u2');
+    const report = readProbe()!;
+    expect(report.fields.wakes).toEqual([expect.objectContaining({ role: 'history', kind: 'load', cause: 'checked', usable: 'answer', checkBytes: end, suffixBytes: suffix.length + 1 })]);
+    expect(report.fields.backfills).toBeUndefined();
+    await store.settled();
+    expect(store.lookup(key(true))!.digest.segments.map((s) => s.start)).toEqual([0, end]);
+  });
+
+  it('ends a proactive show at the first successful prime, without waiting for a client page', async () => {
+    const shown = new Set([APP]);
+    let changed!: () => void;
+    service.watchInterest({ set: () => new Set([APP]), shown: () => shown, onChange: (listener) => { changed = listener; return () => {}; } });
+    await service.eventsSnapshot(APP, null, {}, true);
+    await store.settled();
+    shown.clear();
+    changed();
+    (service as unknown as { releaseUnwanted(now: number): void }).releaseUnwanted(Date.now() + 1_000_000);
+    await expect.poll(() => service.evictDormant(APP)).toBe(1);
+    const waiting = waitForRead();
+    shown.add(APP);
+    changed();
+    await waiting;
+    expect(loaded()).toBeUndefined();
+    release!();
+    await expect.poll(() => loaded()).toMatchObject([{ kind: 'load', cause: 'fast', usable: 'prime' }]);
+  });
+
+  it('the runtime switch skips reads and writes until turned back on', async () => {
+    await seed();
+    service.switchStore(false);
+    await store.settled();
+    await fixture.appendLines(path, [row('next', 'u1')]);
+    await service.eventsSnapshot(APP, null);
+    await store.settled();
+    expect(loaded()).toBeUndefined();
+    await service.unfollow(APP, null);
+    service.switchStore(true);
+    await store.settled();
+    await service.eventsSnapshot(APP, null, { provisional: true });
+    await expect.poll(() => loaded()).toMatchObject([{ kind: 'load', cause: 'checked', suffixBytes: row('next', 'u1').length + 1 }]);
+  });
+
+  it('a reload after a load invalidates the old checkpoint', async () => {
+    await seed(true);
+    await service.eventsSnapshot(APP, null, {}, true);
+    await fixture.rewriteFile(path, [row('new', null)]);
+    await [...follows().values()][0]!.follow.poke();
+    await store.settled();
+    expect(await files()).toEqual([]);
+    expect(readProbe()!.counters['fs.store.deleted.refusal']?.n).toBe(1);
+  });
+
+  it('a holder gone during the absence gets the exit that was never in the checkpoint', async () => {
+    await fixture.addRegistryRecord(process.pid, { sessionId: ID, kind: 'interactive' });
+    const refresh = () => service.holdersNow({ sessionIds: [ID], directories: null });
+    await refresh();
+    expect((await seed()).events.some((e) => e.kind === 'process.exited')).toBe(false);
+    await fixture.removeRegistryRecord(process.pid);
+    await refresh();
+    await service.eventsSnapshot(APP, null, { provisional: true });
+    await expect.poll(() => delivered().filter((e) => e.kind === 'process.exited')).toHaveLength(1);
+    expect(loaded()).toMatchObject([{ kind: 'load', cause: 'fast' }]);
+  });
+
+  it.each(['bind', 'scan'] as const)('loses both roles on a %s rebind before the new owner opens either, then forgets its new role', async (via) => {
+    await seed();
+    await seed(true);
+    const binding = { appSessionId: OTHER, sessionId: ID };
+    if (via === 'bind') await service.bind([binding]);
+    else await service.scan([{ ...binding, size: 0, mtimeMs: 0 }]);
+    await store.settled();
+    expect(await files()).toEqual([]);
+    await service.eventsSnapshot(OTHER, null);
+    await store.settled();
+    expect(store.lookup(key())?.appSessionId).toBe(OTHER);
+    await service.purgeAppSession(OTHER);
+    expect(await files()).toEqual([]);
+  });
+
+  it.each(['before', 'after'])('a rebind %s the first listing also purges checkpoints this host never opened', async (when) => {
+    await seed();
+    await seed(true);
+    service.stop();
+    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'linux', floorBytes: 0, report: reportStore });
+    service = new FsService({ paths: fixture.paths, indexStore: store, emit: () => true, watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }) });
+    const started = service.start();
+    if (when === 'after') await started;
+    await service.bind([{ appSessionId: APP, sessionId: ID }]);
+    if (when === 'before') await service.scan([{ appSessionId: OTHER, sessionId: ID, size: 0, mtimeMs: 0 }]);
+    else await service.bind([{ appSessionId: OTHER, sessionId: ID }]);
+    await started;
+    await store.settled();
+    expect(await files()).toEqual([]);
+  });
+
+  it('rejects another owner on a fresh host and does not load under shadow', async () => {
+    await seed();
+    await start(OTHER);
+    await service.eventsSnapshot(OTHER, null);
+    await store.settled();
+    expect(readProbe()!.counters['fs.store.miss.owner']?.n).toBe(1);
+    expect(store.lookup(key())?.appSessionId).toBe(OTHER);
+    await start(OTHER, true);
+    await service.eventsSnapshot(OTHER, null);
+    expect(loaded()).toBeUndefined();
+    expect(readProbe()!.counters['fs.store.refused.shadow']?.n).toBe(1);
+  });
+
+  it.each(['forget', 'listing'])('a %s during the read fences its late write, including the temp file', async (via) => {
+    const waiting = waitForRead();
+    const pending = service.eventsSnapshot(APP, null);
+    await waiting;
+    if (via === 'listing') {
+      await rm(path);
+      await service.scan([]);
+      expect(events('fs.sessionRemoved')).toHaveLength(1);
+    } else await service.purgeAppSession(APP);
+    release!();
+    await pending;
+    await store.settled();
+    expect(await files()).toEqual([]);
+    expect(readProbe()!.counters['fs.store.put.fence']?.n).toBe(1);
+  });
+
+  it('reads a drifted load again with one tail, fresh workflow state and no index fault or restart charged', async () => {
+    await seed();
+    await fixture.addSidecar(ID, 'workflows/wf-one.json', { runId: 'wf-one', status: 'running', workflowProgress: [] });
+    await writeFile(path, first.replace('private words', 'current words') + '\n');
+    logs.length = 0;
+    const waiting = waitForRead();
+    const pending = service.eventsSnapshot(APP, null, { provisional: true });
+    await waiting;
+    expect(events('fs.followState')).toMatchObject([{ state: 'backfilling', chainLength: 0, leafUuid: null, gap: null, skippedLines: 0 }]);
+    const current = [...follows().values()][0]!;
+    await (service as unknown as { syncWorkflows(entry: unknown, run: null): Promise<void> }).syncWorkflows(current, null);
+    expect(delivered()).toEqual([]);
+    release!();
+    await pending;
+    await expect.poll(() => delivered().filter((event) => event.kind === 'workflow.progress')).toHaveLength(1);
+    expect(events('fs.followState')).toContainEqual(expect.objectContaining({ state: 'stopped', message: FOLLOW_RECOVERED }));
+    expect(delivered().filter((event) => event.kind === 'user.message')).toMatchObject([{ content: 'current words' }]);
+    const report = readProbe()!;
+    expect(report.counters['fs.store.tail']?.n).toBe(1);
+    expect(report.counters['fs.store.readAgain.mismatch']?.n).toBe(1);
+    expect(report.fields.wakes).toMatchObject([{ kind: 'rebuild', cause: 'store' }]);
+    expect(report.counters['fs.index.fallback']).toBeUndefined();
+    expect(logs.some((line) => line.includes('mismatch'))).toBe(true);
+    expect(logs.join(' ')).not.toMatch(/app-one|private words|11111111|jsonl/);
+  });
+
+  it('carries the producer fence through a quiet read-again after a forget', async () => {
+    await seed(true);
+    await writeFile(path, first.replace('private words', 'current words') + '\n');
+    const waiting = waitForRead();
+    const pending = service.eventsSnapshot(APP, null, {}, true);
+    await waiting;
+    await service.purgeAppSession(APP);
+    release!();
+    await pending;
+    await expect.poll(() => readProbe()!.counters['fs.store.put.fence']?.n).toBe(1);
+    expect((await service.eventsSnapshot(APP, null, {}, true)).events.some((e) => e.kind === 'user.message' && e.content === 'current words')).toBe(true);
+    expect(await files()).toEqual([]);
+    expect(events('fs.followState')).toEqual([]);
+  });
+
+  it('an index fault in a loaded suffix takes IX-18 once with no second load', async () => {
+    await seed(true);
+    await fixture.appendLines(path, [row('u2', 'u1')]);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(TranscriptIndex.prototype, 'add').mockImplementationOnce(() => { throw new Error('test'); });
+    await service.eventsSnapshot(APP, null, {}, true);
+    await expect.poll(() => [...follows().values()][0]?.follow.backfillDone).toBe(true);
+    expect((await service.eventsSnapshot(APP, null, {}, true)).events.map((e) => e.id)).toContain('u2');
+    expect(loaded()).toMatchObject([{ kind: 'rebuild', cause: 'index-error' }]);
+    expect(readProbe()!.counters['fs.index.fallback']).toBeUndefined();
+  });
+
+  it('discards the entire failed load, even after a suffix page was flushed', async () => {
+    await seed();
+    await fixture.appendLines(path, [row('suffix', 'u1')]);
+    const waiting = afterSuffix();
+    const pending = service.eventsSnapshot(APP, null);
+    await waiting;
+    expect(delivered()).toEqual([]);
+    expect(events('fs.followState')).toMatchObject([{ state: 'backfilling', chainLength: 0, leafUuid: null }]);
+    await fixture.rewriteFile(path, [row('now', null)]);
+    release!();
+    await pending;
+    await expect.poll(() => delivered().filter((e) => e.kind === 'user.message')).toMatchObject([{ content: 'now' }]);
+    expect(readProbe()!.counters['fs.store.readAgain.replaced']?.n).toBe(1);
+  });
+
+  it('a file gone after the listing still invalidates the candidate and reports a missing load', async () => {
+    await seed(true);
+    await rm(path);
+    await service.eventsSnapshot(APP, null, {}, true);
+    await store.settled();
+    expect(readProbe()!.counters['fs.store.readAgain.missing']?.n).toBe(1);
+    expect(await files()).toEqual([]);
+  });
+
+  it('sweeps a gone transcript after the first listing, without opening it again', async () => {
+    await seed(true);
+    await rm(path);
+    await start();
+    expect(await files()).toEqual([]);
+    expect(readProbe()!.counters['fs.store.deleted.gone']?.n).toBe(1);
+  });
+
+  it('a move during the check reaches the mapped load, including bytes at its new path', async () => {
+    await seed(true);
+    await fixture.appendLines(path, [row('u2', 'u1')]);
+    const waiting = waitForRead();
+    const pending = service.eventsSnapshot(APP, null, {}, true);
+    await waiting;
+    const dir = join(fixture.paths.projects, 'moved');
+    await mkdir(dir);
+    const moved = join(dir, ID + '.jsonl');
+    await rename(path, moved);
+    await fixture.appendLines(moved, [row('u3', 'u2')]);
+    await service.scan([]);
+    release!();
+    expect((await pending).events.map((e) => e.id)).toContain('u3');
+    expect(loaded()).toMatchObject([{ kind: 'load', cause: 'checked' }]);
+    await store.settled();
+    expect(store.lookup(key(true))).toBeNull(); // no late write under the transcript's old path
+  });
+
+  it('a holder exit during a checked load resolves a branch held in the suffix', async () => {
+    await fixture.appendLines(path, [row('ours', 'u1', 'ours', true)]);
+    await fixture.addRegistryRecord(process.pid, { sessionId: ID, kind: 'interactive' });
+    await service.holdersNow({ sessionIds: [ID], directories: null });
+    await seed();
+    await fixture.appendLines(path, [row('other', 'u1')]);
+    const waiting = afterSuffix();
+    const pending = service.eventsSnapshot(APP, null);
+    await waiting;
+    await fixture.removeRegistryRecord(process.pid);
+    await service.holdersNow({ sessionIds: [ID], directories: null });
+    release!();
+    await pending;
+    await expect.poll(() => delivered().some((e) => e.kind === 'user.message' && e.content === 'other')).toBe(true);
+    expect(delivered().some((event) => event.kind === 'notice.posted' && event.key === 'transcript_branch_held')).toBe(true);
+    expect(delivered().some((event) => event.kind === 'notice.posted' && event.key === 'transcript_refold')).toBe(true);
+    expect(loaded()).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'load' })]));
+  });
+});

@@ -444,6 +444,7 @@ describe('stop (SB-13)', () => {
     expect(await putOne(store)).toMatchObject({ kind: 'written' });
     await store.stop();
     expect(checkpoints()).toHaveLength(1);
+    expect(await store.read(key())).not.toBeNull(); // a draining host can still load
   });
 });
 
@@ -553,6 +554,50 @@ describe('a purge leaves no fragment (SB-15, SB-17)', () => {
     expect(checkpoints()).toHaveLength(1);
     await store.purgeAppSession('app-A', []);
     expect(checkpoints()).toEqual([]);
+  });
+
+  it('rejects if the root lists build directories but denies looking into them', async () => {
+    const { store, reports } = await opened();
+    await putOne(store);
+    chmodSync(dir, 0o400);
+    try {
+      await expect(store.purgeAppSession('app-A', [])).rejects.toBeInstanceOf(IndexStoreEraseError);
+      expect(reports).toContainEqual({ kind: 'tombstone-failed' });
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    await store.sweep(async () => header().stat);
+    expect(checkpoints()).toEqual([]); // even a marker the disk refused survives in memory
+  });
+
+  it('does not trust a different owner in a damaged header on an owner-only purge', async () => {
+    const { store } = await opened();
+    await putOne(store);
+    const file = join(own(), storeFileName(key()));
+    const bytes = readFileSync(file);
+    bytes.write('app-Z', bytes.indexOf('app-A'));
+    writeFileSync(file, bytes);
+    const next = await opened({ buildId: 'build-2' }); // no matching catalog hint
+    await next.store.purgeAppSession('app-A', []);
+    expect(checkpoints()).toEqual([]);
+  });
+
+  it.each(['open', 'sweep'])('retries an incomplete forget on %s even while both transcripts still exist', async (retry) => {
+    const { store } = await opened();
+    await putOne(store);
+    await putOne(store, key({ path: '/bound' }), header({ appSessionId: 'app-Z' }));
+    const keep = key({ path: '/other' });
+    await putOne(store, keep, header({ appSessionId: 'app-Z' }));
+    chmodSync(own(), 0o500);
+    try {
+      await expect(store.purgeAppSession('app-A', ['/bound'])).rejects.toBeInstanceOf(IndexStoreEraseError);
+    } finally {
+      chmodSync(own(), 0o700);
+    }
+    if (retry === 'open') await opened();
+    else await store.sweep(async () => header().stat);
+    expect(checkpoints()).toEqual([storeFileName(keep)]);
+    expect(readdirSync(dir)).toEqual(['build-1']); // the retry record is gone too
   });
 
   it('a file that vanished is a miss, not an error', async () => {

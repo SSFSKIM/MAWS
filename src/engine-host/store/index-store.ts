@@ -8,12 +8,15 @@
 // OpenSSL runs it on the CPU's SHA instructions where there are any (ARMv8 and recent x86), so a ~30 MiB checkpoint
 // costs a small part of the read that loads it, and it is far past what a torn write or a bad sector needs.
 //
-// One serial queue is the only place the catalog and the queued writes change (SB-17). A forget, a rebind, a remove or a
-// stop has one immediate effect, a move of the generations it covers (and for a remove, of the key's name), which hides
+// One serial queue is the only place the catalog and the queued writes change (SB-17). A purge or remove
+// has one immediate effect, a move of the generations it covers (and for a remove, of the key's name), which hides
 // what it covers from `lookup` and `read` at once and fences every write produced before it; its deletions then run on
 // the queue after every task queued before it, so a write that passed its check renames before a purge removes it, and
 // none of them runs while a write of this store has a temp file in the directory. Reads run off the queue: each answers
 // from one open handle, so a rename during it cannot mix two files (SB-19).
+//
+// Cross-build purges and sweeps rely on one writing host: the handover freeze stops writes before detach (SB-17).
+// A draining host may still load. Failed erases leave digest-only tombstones in the root for the next open or sweep.
 //
 // Nothing here logs: every outcome M3 counts goes to `report` (§8), and no report or error names a path or an id (B-17).
 import { execFile } from 'node:child_process';
@@ -108,8 +111,8 @@ export type StoreReport =
   | { kind: 'refused'; reason: PutRefusal }
   | { kind: 'deleted'; cause: StoreDeleteCause; bytes: number }
   | { kind: 'temp-removed' }
-  | { kind: 'exclusion-failed' }
-  | { kind: 'miss'; reason: 'replaced' | 'vanished' }; // SB-19: the file changed or went after the catalog saw it
+  | { kind: 'exclusion-failed' | 'tombstone-failed' | 'retry-failed' }
+  | { kind: 'miss'; reason: 'replaced' | 'vanished' | 'owner' | 'bad' }; // SB-19: the file changed or went after the catalog saw it
 
 export interface BackupExclusion {
   /** Whether the mark is on `dir`. */
@@ -140,6 +143,8 @@ export interface IndexStoreOptions {
 
 
 export const indexStoreDir = (userData: string): string => join(userData, 'engine-host', 'index');
+const digestOf = (value: string) => createHash('sha256').update(value).digest('hex');
+const marker = (kind: 'owner' | 'path', value: string) => `.forget-${kind}-${digestOf(value)}`;
 const keyDigest = (key: StoreKey) => createHash('sha256').update(JSON.stringify([key.path, key.sessionId, key.agentId, key.parentToolUseId, key.role])).digest('hex').slice(0, 32);
 /** The file name of a key's checkpoint: a digest, never a path or id (SB-5, SB-11). */
 export const storeFileName = (key: StoreKey): string => `${keyDigest(key)}${SUFFIX}`;
@@ -189,6 +194,7 @@ export class IndexStore {
   private readonly pathMoves = new Map<string, number>();
   private readonly appMoves = new Map<string, number>();
   private readonly removals = new Map<string, number>(); // a key's file name → the tick of its last remove
+  private readonly tombstones = new Set<string>();
   private stopped = false;
   private opening: Promise<void> | null = null;
   private opened = false;
@@ -217,8 +223,8 @@ export class IndexStore {
 
   /**
    * Makes the root and this build's directory (0700), confirms the root's Time Machine exclusion before anything is
-   * written (SB-20), and catalogs this build's files from their headers alone. Another build's directory is never touched
-   * here: its host may be live (a handover, SB-11a). With no build identity it reads and makes nothing (SB-6).
+   * written (SB-20), retries incomplete purges across builds and catalogs this build's files from their headers
+   * alone. With no build identity it reads and makes nothing (SB-6).
    */
   open(): Promise<void> {
     this.opening ??= this.enqueue(async () => {
@@ -231,6 +237,7 @@ export class IndexStore {
         }
         this.confirmed = await this.confirmExclusion();
         if (!this.confirmed) this.report({ kind: 'exclusion-failed' });
+        await this.retryErases();
         await this.scan(null);
       }
       this.opened = true;
@@ -268,18 +275,22 @@ export class IndexStore {
     try {
       handle = await open(join(this.own, name), 'r');
     } catch (error) {
-      return isGone(error) ? forget('vanished') : null;
+      if (isGone(error)) return forget('vanished');
+      this.report({ kind: 'miss', reason: 'bad' });
+      return null;
     }
     try {
       if ((await handle.stat()).ino !== entry.ino) return forget('replaced');
       raw = await handle.readFile();
     } catch {
+      this.report({ kind: 'miss', reason: 'bad' });
       return null;
     } finally {
       await handle.close().catch(() => {});
     }
     const parsed = verify(raw, name);
     const fail = (cause: StoreDeleteCause) => {
+      this.report({ kind: 'miss', reason: cause === 'owner' ? 'owner' : 'bad' });
       void this.enqueue(() => this.dropFailed(name, entry, cause, raw.length));
       return null;
     };
@@ -295,6 +306,12 @@ export class IndexStore {
   /** Resolves once everything queued so far has run (a read's deletion and recency touch are queued, not awaited). */
   settled(): Promise<void> {
     return this.tail.then(() => {});
+  }
+
+  // A cold open may still be resolving the real path (SB-5). Capture the clock before that first await;
+  // only a later move of this owner or its resolved path can fence the producer (SB-17).
+  beginRead(): number {
+    return this.tick;
   }
 
   /** The generation of `key` for `appSessionId`, read when the read that will produce a checkpoint begins (SB-17). */
@@ -343,7 +360,7 @@ export class IndexStore {
   /** The transcript left the listing (`FsService.forget`): its generations move, then every checkpoint of it goes, under every build. */
   purgeTranscript(path: string): Promise<void> {
     this.move(this.pathMoves, path);
-    return this.purge((header) => header.key.path === path, 'left-listing');
+    return this.purge([marker('path', path)], 'left-listing');
   }
 
   /**
@@ -354,14 +371,13 @@ export class IndexStore {
   purgeAppSession(appSessionId: string, paths: readonly string[]): Promise<void> {
     this.move(this.appMoves, appSessionId);
     for (const path of paths) this.move(this.pathMoves, path);
-    const bound = new Set(paths);
-    return this.purge((header) => header.appSessionId === appSessionId || bound.has(header.key.path), 'forgotten');
+    return this.purge([marker('owner', appSessionId), ...paths.map((path) => marker('path', path))], 'forgotten');
   }
 
   /** The transcript was bound to another app session (SB-17): its generations move and every checkpoint of it, in every role and build, goes. */
   rebound(path: string): Promise<void> {
     this.move(this.pathMoves, path);
-    return this.purge((header) => header.key.path === path, 'rebound');
+    return this.purge([marker('path', path)], 'rebound');
   }
 
   /**
@@ -373,6 +389,7 @@ export class IndexStore {
   sweep(identity: (path: string) => Promise<TranscriptIdentity | null> = statIdentity): Promise<void> {
     return this.enqueue(async () => {
       if (!this.opened || this.own === null) return;
+      await this.retryErases();
       await this.scan(identity);
       await this.enforceCap(null);
     });
@@ -401,13 +418,13 @@ export class IndexStore {
   private visible(name: string): Entry | null {
     if (this.own === null) return null;
     const entry = this.catalog.get(name);
-    if (entry === undefined) return null;
+    if (entry === undefined || this.marked(entry.header)) return null;
     if ((this.removals.get(name) ?? 0) > entry.stamp || this.fenced(entry.header.key.path, entry.header.appSessionId, entry.gen)) return null;
     return entry;
   }
 
   private fenced(path: string, appSessionId: string, generation: number): boolean {
-    return this.stopped || (this.pathMoves.get(path) ?? 0) > generation || (this.appMoves.get(appSessionId) ?? 0) > generation;
+    return (this.pathMoves.get(path) ?? 0) > generation || (this.appMoves.get(appSessionId) ?? 0) > generation;
   }
 
   private move(moves: Map<string, number>, id: string): void {
@@ -436,7 +453,7 @@ export class IndexStore {
   private async writeOne(name: string, { key, input, sections, generation }: Job): Promise<PutOutcome> {
     const own = this.own!;
     const buildId = this.buildId!;
-    const fenced = () => this.fenced(key.path, input.appSessionId, generation);
+    const fenced = () => this.stopped || this.fenced(key.path, input.appSessionId, generation);
     if (this.stopped) return this.refused('stopped');
     if (!this.confirmed) return this.refused('unconfirmed');
     if (fenced()) return this.refused('fence');
@@ -445,7 +462,9 @@ export class IndexStore {
     try {
       if ((await (this.options.freeBytes ?? freeBytesOf)(own)) < this.floorBytes) return this.refused('floor');
       const header: StoreHeader = { format: STORE_FORMAT_VERSION, buildId, key, ...input, sections: sections.map((section) => ({ name: section.name, length: section.bytes.byteLength })) };
-      const json = Buffer.from(JSON.stringify(header), 'utf8');
+      // A purge decides from headers alone. Protect the owner separately, as the filename already protects the key,
+      // so a damaged owner cannot hide a forgotten session without reading every other session's sections (SB-15).
+      const json = Buffer.from(JSON.stringify({ ...header, ownerDigest: digestOf(input.appSessionId) }), 'utf8');
       const prefix = Buffer.alloc(PREFIX_BYTES);
       MAGIC.copy(prefix, 0);
       prefix.writeUInt32LE(STORE_FORMAT_VERSION, MAGIC.length);
@@ -493,44 +512,91 @@ export class IndexStore {
   // catalog knows to match (whatever its file now holds), every file whose header cannot be read (it could be anyone's),
   // and every temp file (a write fenced or abandoned). What could not be erased is counted and the purge rejects once it
   // has tried everything (SB-15, SB-17).
-  private purge(matches: (header: StoreHeader) => boolean, cause: StoreDeleteCause): Promise<void> {
+  private purge(names: string[], cause: StoreDeleteCause): Promise<void> {
     return this.enqueue(async () => {
-      const failures: Failures = { count: 0, codes: [] };
-      const known = new Set<string>();
-      for (const [name, entry] of this.catalog) {
-        if (!matches(entry.header)) continue;
-        this.catalog.delete(name);
-        known.add(name);
-      }
-      let foreign = 0;
-      for (const dir of await this.buildDirs(failures)) {
-        const mine = dir === this.own;
-        for (const name of await this.listed(dir, failures)) {
-          const file = join(dir, name);
-          if (name.endsWith('.tmp')) {
-            if (await this.erase(file, null, undefined, failures)) this.report({ kind: 'temp-removed' });
+      const targets = new Set(names);
+      try {
+        await this.purgeHere((header) => this.marked(header, targets), cause);
+      } catch (error) {
+        // One empty 0600 marker per target. No path or id, no shared list to tear, and an in-memory retry even
+        // when the disk refuses the marker too. SB-20 still forbids all writes before exclusion is confirmed.
+        for (const name of targets) {
+          this.tombstones.add(name);
+          if (!this.confirmed || this.stopped) {
+            this.report({ kind: 'tombstone-failed' });
             continue;
           }
-          if (!name.endsWith(SUFFIX)) continue;
-          if (mine && known.has(name)) {
-            await this.erase(file, cause, undefined, failures);
-            continue;
-          }
-          let prefix: Prefix | null;
           try {
-            prefix = await readPrefix(file, name);
-          } catch {
-            prefix = 'unreadable'; // could not be read: erased all the same, since it could hold the session
+            await (await open(join(this.root, name), 'wx', 0o600)).close();
+          } catch (failure) {
+            if (codeOf(failure) !== 'EEXIST') this.report({ kind: 'tombstone-failed' });
           }
-          if (prefix === null) continue;
-          if (prefix === 'unreadable') await this.erase(file, 'unreadable', undefined, failures);
-          else if (matches(prefix.header)) await this.erase(file, cause, prefix.bytes, failures);
-          else if (!mine) foreign += prefix.bytes;
         }
+        throw error;
       }
-      this.foreignBytes = foreign;
-      throwIfFailed(failures);
     });
+  }
+
+  private marked(header: StoreHeader, targets = this.tombstones): boolean {
+    return targets.size > 0 && (targets.has(marker('owner', header.appSessionId)) || targets.has(marker('path', header.key.path)));
+  }
+
+  private async retryErases(): Promise<void> {
+    for (const name of await this.listed(this.root, null)) {
+      if (/^\.forget-(owner|path)-[a-f0-9]{64}$/.test(name)) this.tombstones.add(name);
+    }
+    if (this.tombstones.size === 0) return;
+    try {
+      await this.purgeHere((header) => this.marked(header), 'forgotten');
+      for (const name of this.tombstones) {
+        try {
+          await unlink(join(this.root, name));
+        } catch (error) {
+          if (!isGone(error)) throw error;
+        }
+        this.tombstones.delete(name);
+      }
+    } catch {
+      this.report({ kind: 'retry-failed' });
+    }
+  }
+
+  private async purgeHere(matches: (header: StoreHeader) => boolean, cause: StoreDeleteCause): Promise<void> {
+    const failures: Failures = { count: 0, codes: [] };
+    const known = new Set<string>();
+    for (const [name, entry] of this.catalog) {
+      if (!matches(entry.header)) continue;
+      this.catalog.delete(name);
+      known.add(name);
+    }
+    let foreign = 0;
+    for (const dir of await this.buildDirs(failures)) {
+      const mine = dir === this.own;
+      for (const name of await this.listed(dir, failures)) {
+        const file = join(dir, name);
+        if (name.endsWith('.tmp')) {
+          if (await this.erase(file, null, undefined, failures)) this.report({ kind: 'temp-removed' });
+          continue;
+        }
+        if (!name.endsWith(SUFFIX)) continue;
+        if (mine && known.has(name)) {
+          await this.erase(file, cause, undefined, failures);
+          continue;
+        }
+        let prefix: Prefix | null;
+        try {
+          prefix = await readPrefix(file, name);
+        } catch {
+          prefix = 'unreadable'; // could not be read: erased all the same, since it could hold the session
+        }
+        if (prefix === null) continue;
+        if (prefix === 'unreadable') await this.erase(file, 'unreadable', undefined, failures);
+        else if (matches(prefix.header)) await this.erase(file, cause, prefix.bytes, failures);
+        else if (!mine) foreign += prefix.bytes;
+      }
+    }
+    this.foreignBytes = foreign;
+    throwIfFailed(failures);
   }
 
   // This build's directory read again: its unreadable and stale-format files deleted, and with `identity` (the sweep)
@@ -629,8 +695,14 @@ export class IndexStore {
     const dirs: string[] = [];
     for (const name of await this.listed(this.root, failures)) {
       const dir = join(this.root, name);
-      const info = await lstat(dir).catch(() => null);
-      if (info?.isDirectory()) dirs.push(dir);
+      try {
+        if ((await lstat(dir)).isDirectory()) dirs.push(dir);
+      } catch (error) {
+        if (!isGone(error) && failures !== null) {
+          failures.count += 1;
+          failures.codes.push(codeOf(error));
+        }
+      }
     }
     return dirs;
   }
@@ -777,7 +849,7 @@ function parseHeader(json: Buffer, name: string, space: number): StoreHeader | n
   const shaped =
     header.format === STORE_FORMAT_VERSION &&
     isStr(header.buildId) &&
-    isStr(header.appSessionId) &&
+    isStr(header.appSessionId) && (header as StoreHeader & { ownerDigest?: unknown }).ownerDigest === digestOf(header.appSessionId) &&
     isInt(header.end) &&
     typeof key === 'object' && key !== null &&
     isStr(key.path) && isStr(key.sessionId) && isNullableStr(key.agentId) && isNullableStr(key.parentToolUseId) && (key.role === 'history' || key.role === 'events') &&

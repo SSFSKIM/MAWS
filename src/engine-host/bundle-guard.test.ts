@@ -66,7 +66,11 @@ describe.skipIf(chunk === null)('the built engine-host chunk', () => {
 // code from), so a module the store or the checkpoint adds is held here as soon as something wires it, unchanged.
 const ROOT = resolve(__dirname, '../..');
 const FOLD_TREES = /^src\/engine-host\/(fs\/[^/]+|store\/index-store)\.ts$/;
-const FOLD_CORE = ['service', 'follow', 'chain-follower', 'backfill', 'transcript-index', 'index-form', 'row-columns', 'history-lookups'].map((name) => `src/engine-host/fs/${name}.ts`);
+const FOLD_CORE = [
+  ...['service', 'follow', 'chain-follower', 'backfill', 'transcript-index', 'index-form', 'row-columns', 'history-lookups',
+    'fold-checkpoint', 'prefix-digest', 'checkpoint-bytes', 'stored-index'].map((name) => `src/engine-host/fs/${name}.ts`),
+  'src/engine-host/store/index-store.ts',
+];
 
 async function foldModules(): Promise<string[]> {
   const { build } = await import('esbuild');
