@@ -18,7 +18,8 @@
 //   the event follow's first read (`eventFollow`, IX-31 as amended, the figure a head and master are compared by): sessions
 //   read from disk and never started, each opened in turn and timed in the page from the click to its first `following`;
 //   the median and its ms per MiB, and each open with its time to `backfilling` and the probe's `backfills.ms`; an open
-//   whose first attempt restarted is said so, with the states it went through, and is out of the medians
+//   whose first attempt restarted is said so, with the states it went through, and is out of the medians; from the stored
+//   index's M4 (a file with the `store` section), each open's checkpoint encode beside it, or `encode: absent`
 //   each release's kept index report (releases[].kept)
 //   the stored index's Acceptance 5 (docs/doperpowers/specs/2026-12-19-stored-index-design.md, M4; the file's `store`
 //   section, which only e2e:load-diag's follow-release launch writes, under load-diag.ts `storeReadings`), each reading
@@ -92,7 +93,14 @@ export function indexReading(followRelease) {
   // a file written before the eviction cycle carries no coldRead: null, said as unread
   const coldRead = followRelease.coldRead ?? null;
   // a file written before IX-31 carries no eventFollow: null, said as unread
-  const eventFollow = followRelease.eventFollow ?? null;
+  const opened = followRelease.eventFollow ?? null;
+  // the stored index's M4: IX-31's opens run with the store on, so each first read encodes its checkpoint. Beside each
+  // open, its events checkpoint's encode (the first `store.writes` entry of `disk-<n>`, the label load-scene.ts gives the
+  // n-th open's session); null, printed `encode: absent`, when there is none. Never a refusal: these are the parent's
+  // readings. A file without the store section carries no such field, and prints as before
+  const writes = followRelease.store?.writes ?? null;
+  const encodeOf = (i) => writes.find((w) => w.session === `disk-${i + 1}` && w.role === 'events')?.encodeMs ?? null;
+  const eventFollow = opened === null || writes === null ? opened : { ...opened, opens: opened.opens.map((o, i) => ({ ...o, encodeMs: encodeOf(i) })) };
   const switches = (followRelease.switchBack?.perSwitch ?? []).map((s) => ({ cycle: s.cycle, kind: s.kind, readThroughMs: s.readThroughMs, how: s.how ?? null, cause: s.cause ?? null, bytesRead: s.bytesRead ?? null, waited: s.waited ?? null, invalid: s.invalid ?? null }));
   return {
     Q,
@@ -165,7 +173,7 @@ export function readingLines(reading) {
     const perMiB = (v) => (v === null ? 'unread per MiB' : `${v.toFixed(3)} ms per MiB`);
     const { median } = event;
     out.push(`eventFollow (IX-31, ${event.count} sessions read from disk, ${event.transcriptMiB} MiB each): from the click to following, median ${ms(median.clickToFollowingMs)}, ${perMiB(median.msPerMiB)} (backfills.ms median ${median.backfillMs ?? 'unread'})${event.restarted ? `; ${event.restarted} restarted open${event.restarted === 1 ? '' : 's'} left out of the medians` : ''}`);
-    event.opens.forEach((o, i) => out.push(`  open ${i + 1}: ${o.clickToFollowingMs} ms to following, ${perMiB(o.msPerMiB)}; ${o.clickToBackfillingMs} ms to backfilling; backfills.ms ${o.backfill === null ? 'unread' : `${o.backfill.ms} (pid ${o.backfill.pid})`}${o.restarted ? `; restarted: ${o.restarted.join(', ')}` : ''}`));
+    event.opens.forEach((o, i) => out.push(`  open ${i + 1}: ${o.clickToFollowingMs} ms to following, ${perMiB(o.msPerMiB)}; ${o.clickToBackfillingMs} ms to backfilling; backfills.ms ${o.backfill === null ? 'unread' : `${o.backfill.ms} (pid ${o.backfill.pid})`}${o.restarted ? `; restarted: ${o.restarted.join(', ')}` : ''}${!('encodeMs' in o) ? '' : o.encodeMs === null ? '; encode: absent' : `; encode ${(Math.round(o.encodeMs * 10) / 10).toFixed(1)} ms`}`));
   }
   for (const { cycle, kept } of reading.kept) out.push(`  release, cycle ${cycle}: ${kept === null ? 'no index' : `kept ${size(indexBytes(kept.bytes))} (${kept.rows} rows, ${kept.occurrences} occurrences, ${kept.lost} lost), ${kept.dormant ? 'dormant' : 'stopped'}`}`);
   for (const note of reading.notes) out.push(`note: ${note}`);
