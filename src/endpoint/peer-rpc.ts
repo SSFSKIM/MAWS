@@ -10,14 +10,15 @@
 // sminos uplink), checks initiator-side owner-subset + session-owner eligibility, dials `GET /machine/peer/:ref` on the
 // hub with this machine's Access service token, negotiates a mutually authenticated `connectPeerChannel`, and executes
 // `peer-act`, `peer-query`, or `peer-tombstone`.
-import { WebSocket } from 'ws';
+import { randomBytes } from 'node:crypto';
+import { PeerCallError, PeerRelayPool } from './peer-relay';
 import {
   acceptPeerChannel,
   ChannelError,
-  connectPeerChannel,
-  decodeChannelFrame,
   directoryMachines,
-  encodeChannelFrame,
+  FRESH_MS,
+  OP_HORIZON_S,
+  isIsoMillis,
   machineKeys,
   machineNameKey,
   machineOwners,
@@ -38,7 +39,6 @@ import {
   type PeerMachineIdentity,
   type PeerMessage,
   type PeerReadyMessage,
-  type PeerRpcName,
   type PeerStatusFrame,
   type Signed,
   type MachineCert,
@@ -48,7 +48,6 @@ import { aboveCeiling, allowsPeerRpc, type Policy } from './policy';
 import { OP_ID, type QueryAnswer, type RpcResult } from './rl10/link';
 import { RL10_PROTOCOL, type Frame, type Rl10Connection } from './rl10/server';
 
-const PEER_OPEN_MS = 10_000;
 const PEER_RPC_TIMEOUT_MS = 120_000;
 const PEER_QUERY_TIMEOUT_MS = 15_000;
 const SYNC_COOLDOWN_MS = 10_000;
@@ -115,12 +114,18 @@ export async function sessionOwnersSubset(
 /** Tracks live machine presence from RL1 `machines-all` / `machines` frames with monotonic `rev` fencing. */
 export class PeerPresenceTracker {
   #hubConnected = false;
+  #snapshotReady = false;
+  #snapshotRev = -1;
   #peersSupported = false;
   readonly #machines = new Map<string, { rev: number; presence: MachinePresence }>();
   #lastStatusJson: string | null = null;
 
   get hubConnected(): boolean {
     return this.#hubConnected;
+  }
+
+  get ready(): boolean {
+    return this.#hubConnected && this.#peersSupported && this.#snapshotReady;
   }
 
   get peersSupported(): boolean {
@@ -131,6 +136,8 @@ export class PeerPresenceTracker {
     this.#hubConnected = true;
     this.#peersSupported = peersSupported;
     this.#machines.clear();
+    this.#snapshotReady = false;
+    this.#snapshotRev = -1;
     this.#lastStatusJson = null;
   }
 
@@ -138,18 +145,25 @@ export class PeerPresenceTracker {
     this.#hubConnected = false;
     this.#peersSupported = false;
     this.#machines.clear();
+    this.#snapshotReady = false;
+    this.#snapshotRev = -1;
     this.#lastStatusJson = null;
   }
 
   /** Applies a `machines-all` snapshot or monotonic-`rev` `machines` delta; returns true when state moved. */
   apply(frame: MachinesAllFrame | MachinesDeltaFrame): boolean {
+    if (!this.#hubConnected || !this.#peersSupported) return false;
     if (frame.t === 'machines-all') {
+      if (this.#snapshotReady) return false;
+      this.#snapshotReady = true;
+      this.#snapshotRev = frame.rev;
       this.#machines.clear();
       for (const m of frame.machines) {
         this.#machines.set(m.ref, { rev: frame.rev, presence: m });
       }
       return true;
     }
+    if (!this.#snapshotReady || frame.rev <= this.#snapshotRev) return false;
     const existing = this.#machines.get(frame.machine.ref);
     if (existing !== undefined && frame.rev <= existing.rev) return false;
     this.#machines.set(frame.machine.ref, { rev: frame.rev, presence: frame.machine });
@@ -185,7 +199,7 @@ export type PeerRpcContext = {
   /** Sends a text frame up RL1 (for `peer-status`). */
   sendHub(frame: PeerStatusFrame): boolean;
   /** Triggers a bounded sync from the hub when discovering a newly delegated peer. */
-  syncNow(): Promise<unknown>;
+  syncAfter(): Promise<unknown>;
   /** Local RL10 bridge for peer-scoped RPC/query/tombstone execution and session-owner lookup. */
   rl10: {
     readonly peerRpcSupported: boolean;
@@ -197,7 +211,7 @@ export type PeerRpcContext = {
     ): { ok: true } | { ok: false; code: string; message: string };
     peerQuery(peerRef: string, opId: string, opCreated?: string): Promise<QueryAnswer>;
     peerTombstone(peerRef: string, opId: string, opCreated?: string): Promise<QueryAnswer>;
-    onResult(listener: (result: RpcResult) => void): () => void;
+    onPeerResult(listener: (result: RpcResult) => void): () => void;
     restate(): void;
   };
   now(): number;
@@ -205,12 +219,10 @@ export type PeerRpcContext = {
 };
 
 type ActivePeer = {
-  readonly key: string;
   readonly peerRef: string;
   readonly peerPub: string;
   readonly peerCert?: Signed<MachineCert>;
   readonly channel: Channel;
-  readonly pendingOps: Set<string>;
 };
 
 class PeerCarrierDuplex implements ByteDuplex {
@@ -266,12 +278,23 @@ export class PeerRpc {
   readonly #ctx: PeerRpcContext;
   readonly #carriers = new Map<number, PeerCarrierDuplex>();
   readonly #active = new Set<ActivePeer>();
+  // The ledger id survives retries; the nonce selects just one channel and attempt.
+  readonly #pendingOps = new Map<string, Map<string, { active: ActivePeer; opId: string }>>();
   readonly #unsubscribeResult: () => void;
-  #lastSyncAt = 0;
+  #lastSyncAt = -Infinity;
+  #discovering?: Promise<unknown>;
+  #standingEpoch = 0;
+  #stopped = false;
+  readonly #pool = new PeerRelayPool();
+  readonly #settingsTimer: ReturnType<typeof setInterval>;
 
   constructor(ctx: PeerRpcContext) {
     this.#ctx = ctx;
-    this.#unsubscribeResult = ctx.rl10.onResult((result) => this.#onRpcResult(result));
+    this.#unsubscribeResult = ctx.rl10.onPeerResult((result) => this.#onRpcResult(result));
+    this.#settingsTimer = setInterval(() => {
+      if (this.presence.peersSupported && this.#ctx.policy().ceiling === 'settings') this.publishStatus();
+    }, 15_000);
+    this.#settingsTimer.unref();
   }
 
   /** Effective resolved ceiling (`settings` resolved to settings.json `defaultMode`). */
@@ -304,7 +327,34 @@ export class PeerRpc {
   }
 
   hubMachines(frame: MachinesAllFrame | MachinesDeltaFrame): void {
-    if (this.presence.apply(frame)) this.#ctx.rl10.restate();
+    if (!this.presence.apply(frame)) return;
+    this.#ctx.rl10.restate();
+    const entries = frame.t === 'machines-all' ? frame.machines : [frame.machine];
+    void this.#discover(entries).catch((error) => this.#ctx.log(`endpoint: peer discovery failed: ${String(error)}`));
+  }
+
+  async #discover(entries: MachinePresence[]): Promise<void> {
+    const org = this.#ctx.org();
+    if (!org || !entries.length || this.#ctx.now() - this.#lastSyncAt < SYNC_COOLDOWN_MS) return;
+    const { machines } = await directoryMachines(org.head().state, org.certificates(), new Date(this.#ctx.now()));
+    const known = new Set(machines.map((m) => m.ref));
+    if (entries.some((entry) => !known.has(entry.ref))) await this.#syncUnknown();
+  }
+
+  async #syncUnknown(): Promise<void> {
+    if (this.#discovering) {
+      await this.#discovering;
+      return;
+    }
+    const now = this.#ctx.now();
+    if (this.#stopped || now - this.#lastSyncAt < SYNC_COOLDOWN_MS) return;
+    this.#lastSyncAt = now;
+    this.#discovering = this.#ctx.syncAfter();
+    try {
+      await this.#discovering;
+    } finally {
+      this.#discovering = undefined;
+    }
   }
 
   sminosMoved(): void {
@@ -313,16 +363,21 @@ export class PeerRpc {
   }
 
   policyMoved(): void {
+    this.#standingEpoch++;
     this.publishStatus();
     this.#ctx.rl10.restate();
     void this.recheckActive();
   }
 
   adopted(): void {
+    this.#standingEpoch++;
     void this.recheckActive();
   }
 
   closeAll(reason: string): void {
+    this.#standingEpoch++;
+    this.#pool.closeAll(reason);
+    this.#pendingOps.clear();
     for (const active of [...this.#active]) {
       this.#active.delete(active);
       active.channel.close(reason);
@@ -332,6 +387,8 @@ export class PeerRpc {
   }
 
   stop(): void {
+    this.#stopped = true;
+    clearInterval(this.#settingsTimer);
     this.#unsubscribeResult();
     this.closeAll('stopping');
   }
@@ -351,6 +408,7 @@ export class PeerRpc {
             if (!link.sendChannel(number, bytes)) carrier.end('endpoint-gone');
           },
           () => {
+            if (this.#carriers.get(number) !== carrier) return;
             this.#carriers.delete(number);
             link.closeChannel(number);
           },
@@ -391,23 +449,29 @@ export class PeerRpc {
       return;
     }
     const { channel, peer } = accepted;
-    const refusal = await this.#authorizeTarget(peer.peer);
-    if (refusal !== null) {
-      this.#ctx.log(`endpoint: peer channel ${number} from ${peer.peer} refused: ${refusal}`);
-      channel.close(refusal);
-      return;
-    }
     const active: ActivePeer = {
-      key: `peer:${number}`,
       peerRef: peer.peer,
       peerPub: peer.pub,
       ...(peer.cert === undefined ? {} : { peerCert: peer.cert }),
       channel,
-      pendingOps: new Set(),
     };
+    const epoch = this.#standingEpoch;
+    const refusal = await this.#authorizeTarget(active).catch(() => 'unavailable');
+    if (refusal || epoch !== this.#standingEpoch || this.#carriers.get(number) !== io || channel.closed) {
+      channel.close(refusal ?? 'removed');
+      return;
+    }
     this.#active.add(active);
-    channel.onClose(() => this.#active.delete(active));
-    channel.onMessage((raw) => void this.#handlePeerMessage(active, raw));
+    channel.onClose(() => {
+      this.#active.delete(active);
+      const pending = this.#pendingOps.get(active.peerRef);
+      if (!pending) return;
+      for (const [nonce, attempt] of pending) if (attempt.active === active) pending.delete(nonce);
+      if (!pending.size) this.#pendingOps.delete(active.peerRef);
+    });
+    channel.onMessage((raw) => {
+      void this.#handlePeerMessage(active, raw).catch(() => this.#closeActive(active, 'unavailable'));
+    });
 
     const ready: PeerReadyMessage = {
       t: 'peer-ready',
@@ -415,41 +479,38 @@ export class PeerRpc {
       stateVersion: org.head().state.version,
       capabilities: this.#ctx.rl10.peerRpcSupported ? ['peer-rpc'] : [],
     };
-    channel.send(ready);
+    await channel.send(ready).catch(() => this.#closeActive(active, 'unavailable'));
   }
 
-  async #authorizeTarget(peerRef: string): Promise<string | null> {
+  async #authorizeTarget(active: ActivePeer): Promise<string | null> {
     const identity = this.#ctx.identity();
     const org = this.#ctx.org();
-    if (identity === null || org === null) return 'not-ready';
+    if (identity === null || org === null || this.#stopped) return 'not-ready';
+    const head = org.head().state;
+    const certs = org.certificates();
+    const { peerCert, peerRef, peerPub } = active;
+    const extraCerts = peerCert ? { ...certs, certs: [...certs.certs, peerCert] } : certs;
+    const now = new Date(this.#ctx.now());
+    const keys = await machineKeys(head, peerRef, extraCerts, now);
+    if (keys.contested || !keys.keys.includes(peerPub)) return 'removed';
     const stale = org.actionsRefusal();
     if (stale !== null) return stale;
     const policy = this.#ctx.policy();
     if (policy.read_only) return 'read-only';
     if (!allowsPeerRpc(policy)) return 'peer-rpc-disabled';
-    const ok = await ownersSubset(org.head().state, org.certificates(), new Date(this.#ctx.now()), peerRef, identity.ref);
-    if (!ok) return 'not-owner-subset';
-    return null;
+    return (await ownersSubset(head, extraCerts, now, peerRef, identity.ref)) ? null : 'not-owner-subset';
+  }
+
+  /** No yield between this fence and the RL10 send: policy/head changes invalidate even pending verifications. */
+  #canDispatch(active: ActivePeer, epoch: number): boolean {
+    const policy = this.#ctx.policy();
+    return this.#active.has(active) && !active.channel.closed && this.#standingEpoch === epoch &&
+      this.#ctx.org()?.actionsRefusal() === null && !policy.read_only && allowsPeerRpc(policy);
   }
 
   async recheckActive(): Promise<void> {
-    const identity = this.#ctx.identity();
-    const org = this.#ctx.org();
-    const now = new Date(this.#ctx.now());
     for (const active of [...this.#active]) {
-      if (identity === null || org === null) {
-        this.#closeActive(active, 'removed');
-        continue;
-      }
-      const head = org.head().state;
-      const certs = org.certificates();
-      const extraCerts = active.peerCert === undefined ? certs : { ...certs, certs: [...certs.certs, active.peerCert] };
-      const keys = await machineKeys(head, active.peerRef, extraCerts, now);
-      if (keys.contested || !keys.keys.includes(active.peerPub)) {
-        this.#closeActive(active, 'removed');
-        continue;
-      }
-      const refusal = await this.#authorizeTarget(active.peerRef);
+      const refusal = await this.#authorizeTarget(active).catch(() => 'unavailable');
       if (refusal !== null) this.#closeActive(active, refusal);
     }
   }
@@ -469,7 +530,7 @@ export class PeerRpc {
     const msg: PeerMessage = parsed.message;
     switch (msg.t) {
       case 'ping':
-        active.channel.send({ t: 'pong' });
+        await active.channel.send({ t: 'pong' });
         return;
       case 'pong':
       case 'peer-ready':
@@ -486,30 +547,20 @@ export class PeerRpc {
       case 'peer-act':
         await this.#handlePeerAct(active, msg);
         return;
-      case 'peer-query': {
-        if (!OP_ID.test(msg.opId)) {
-          active.channel.send({ t: 'peer-queried', opId: msg.opId, state: 'unavailable' });
-          return;
-        }
-        const answer = await this.#ctx.rl10.peerQuery(active.peerRef, msg.opId, msg.opCreated);
-        active.channel.send({
-          t: 'peer-queried',
-          opId: msg.opId,
-          state: answer.state,
-          ...(answer.outcome !== undefined ? { outcome: answer.outcome } : {}),
-        });
-        return;
-      }
+      case 'peer-query':
       case 'peer-tombstone': {
-        if (!OP_ID.test(msg.opId)) {
-          active.channel.send({ t: 'peer-tombstoned', opId: msg.opId, ok: false, state: 'unavailable' });
-          return;
-        }
-        const answer = await this.#ctx.rl10.peerTombstone(active.peerRef, msg.opId, msg.opCreated);
-        active.channel.send({
-          t: 'peer-tombstoned',
+        const epoch = this.#standingEpoch;
+        const query = msg.t === 'peer-query';
+        const refusal = await this.#authorizeTarget(active);
+        if (refusal) return this.#closeActive(active, refusal);
+        if (!this.#canDispatch(active, epoch)) return this.#closeActive(active, 'removed');
+        const answer = query
+          ? await this.#ctx.rl10.peerQuery(active.peerRef, msg.opId, msg.opCreated)
+          : await this.#ctx.rl10.peerTombstone(active.peerRef, msg.opId, msg.opCreated);
+        await active.channel.send({
+          t: query ? 'peer-queried' : 'peer-tombstoned',
           opId: msg.opId,
-          ok: answer.ok === true,
+          ...(!query ? { ok: answer.ok === true } : {}),
           state: answer.state,
           ...(answer.outcome !== undefined ? { outcome: answer.outcome } : {}),
         });
@@ -519,41 +570,47 @@ export class PeerRpc {
   }
 
   async #handlePeerAct(active: ActivePeer, msg: PeerActMessage): Promise<void> {
-    const refuse = (code: string, message: string) => {
+    const refuse = (code: string, message: string) =>
       active.channel.send({ t: 'peer-ack', opId: msg.opId, state: 'refused', code, message });
-    };
+    const epoch = this.#standingEpoch;
     const identity = this.#ctx.identity();
     if (identity === null) return refuse('unavailable', 'endpoint identity unavailable');
-    if (!OP_ID.test(msg.opId)) return refuse('malformed', 'invalid opId');
-    const authRefusal = await this.#authorizeTarget(active.peerRef);
+    const invalid = validateAction(msg, this.#ctx.now());
+    if (invalid) return refuse(invalid.code, invalid.message);
+    const authRefusal = await this.#authorizeTarget(active);
     if (authRefusal !== null) return refuse(authRefusal, `target refused peer RPC: ${authRefusal}`);
     if (!this.#ctx.rl10.peerRpcSupported) {
       return refuse('sminos-no-peer-rpc', 'target sminos daemon is not connected or lacks peer-rpc support');
     }
     if (msg.rpc === 'peer.spawn') {
-      const policy = this.#ctx.policy();
-      if (aboveCeiling(msg.args.permission_mode, policy, () => this.#ctx.settingsMode())) {
-        return refuse('ceiling', `requested permission mode exceeds target ceiling (${this.effectiveCeiling()})`);
-      }
+      const effectiveMode = msg.args.permission_mode ?? 'auto';
+      msg = { ...msg, args: { ...msg.args, permission_mode: effectiveMode } };
     }
     const fingerprint = await peerActionFingerprint({ rpc: msg.rpc, project: msg.project, peer: active.peerRef, target: identity.ref, args: msg.args });
-    active.pendingOps.add(msg.opId);
-    const dispatched = this.#ctx.rl10.peerRpc(active.peerRef, msg, fingerprint);
-    if (!dispatched.ok) {
-      active.pendingOps.delete(msg.opId);
-      return refuse(dispatched.code, dispatched.message);
+    if (msg.rpc === 'peer.spawn' && aboveCeiling(msg.args.permission_mode, this.#ctx.policy(), () => this.#ctx.settingsMode())) {
+      return refuse('ceiling', `requested permission mode exceeds target ceiling (${this.effectiveCeiling()})`);
     }
-    active.channel.send({ t: 'peer-ack', opId: msg.opId, state: 'accepted' });
+    const pending = this.#pendingOps.get(active.peerRef) ?? new Map<string, { active: ActivePeer; opId: string }>();
+    if (pending.has(msg.nonce)) return refuse('malformed', 'duplicate attempt nonce');
+    if (!this.#canDispatch(active, epoch)) return this.#closeActive(active, 'removed');
+    const dispatched = this.#ctx.rl10.peerRpc(active.peerRef, msg, fingerprint);
+    if (!dispatched.ok) return refuse(dispatched.code, dispatched.message);
+    pending.set(msg.nonce, { active, opId: msg.opId });
+    this.#pendingOps.set(active.peerRef, pending);
+    await active.channel.send({ t: 'peer-ack', opId: msg.opId, state: 'accepted' });
   }
 
   #onRpcResult(result: RpcResult): void {
     if (result.peer === undefined || result.opId === undefined) return;
-    for (const active of this.#active) {
-      if (active.peerRef === result.peer && active.pendingOps.has(result.opId)) {
-        active.pendingOps.delete(result.opId);
-        active.channel.send({ t: 'peer-done', opId: result.opId, outcome: result.outcome });
-      }
-    }
+    const pending = this.#pendingOps.get(result.peer);
+    const attempt = pending?.get(result.nonce);
+    if (!pending || !attempt || attempt.opId !== result.opId) return;
+    pending.delete(result.nonce);
+    if (!pending.size) this.#pendingOps.delete(result.peer);
+    const { active } = attempt;
+    if (!this.#active.has(active) || active.channel.closed) return;
+    void active.channel.send({ t: 'peer-done', opId: result.opId, outcome: result.outcome })
+      .catch(() => this.#closeActive(active, 'unavailable'));
   }
 
   // ---- Local RL10 peer-hello door (initiator side) --------------------------------------------------------------
@@ -565,373 +622,172 @@ export class PeerRpc {
       protocol: RL10_PROTOCOL,
       ref: identity?.ref ?? null,
       name: identity?.name ?? null,
-      hub_connected: this.presence.hubConnected,
+      hub_connected: this.presence.ready,
       peers_supported: this.presence.peersSupported,
     });
   }
 
   async handleDoorFrame(connection: Rl10Connection, frame: Frame): Promise<void> {
-    const reqId = typeof frame.id === 'string' ? frame.id : undefined;
-    const replyErr = (code: string, message: string) =>
-      connection.send({ t: 'peer-error', ...(reqId !== undefined ? { id: reqId } : {}), code, message });
-    if (frame.t !== 'peer-rpc' && frame.t !== 'peer-query' && frame.t !== 'peer-tombstone') {
-      return replyErr('unknown-frame', `unsupported peer-door frame: ${frame.t}`);
-    }
-    const rawTarget = typeof frame.target === 'string' ? frame.target.trim() : '';
-    if (rawTarget === '') return replyErr('malformed', 'missing target ref or machine name');
+    const id = typeof frame.id === 'string' ? frame.id : undefined;
     const opId = typeof frame.opId === 'string' ? frame.opId : '';
-    const opCreated = typeof frame.opCreated === 'string' ? frame.opCreated : '';
-    if (!OP_ID.test(opId)) return replyErr('malformed', 'invalid opId');
-
+    const action = frame.t === 'peer-rpc';
+    const tombstone = frame.t === 'peer-tombstone';
+    const recovery = tombstone || frame.t === 'peer-query';
+    let targetRef: string | null = null;
+    let dispatched = false;
+    const result = (state: string, fields: Record<string, unknown> = {}) => connection.send({
+      t: 'peer-result', id, opId, ...(targetRef ? { targetRef } : {}),
+      ...(tombstone ? { ok: false } : {}), state, ...fields,
+    });
+    const refuse = (code: string, message: string) => result('refused', { code, message });
+    if (!opId) return connection.send({ t: 'peer-error', id, code: 'malformed', message: 'missing opId' });
+    if (!action && !recovery) return refuse('unknown-frame', 'unsupported peer door frame');
+    if (!OP_ID.test(opId) || !isIsoMillis(frame.opCreated)) return refuse('malformed', 'invalid opId or opCreated');
+    const opCreated = frame.opCreated;
+    const target = action ? frame.target : frame.targetRef;
+    if (typeof target !== 'string' || !target.trim()) return refuse('malformed', action ? 'missing target' : 'missing targetRef');
     const identity = this.#ctx.identity();
-    const hubTarget = this.#ctx.target();
+    const hub = this.#ctx.target();
     const org = this.#ctx.org();
-    if (identity === null || hubTarget === null || org === null) {
-      return replyErr('not-enrolled', 'local endpoint is not enrolled or org state is not ready');
-    }
-    if (!this.presence.hubConnected) {
-      return replyErr('hub-disconnected', 'local endpoint is disconnected from the hub');
-    }
-    if (!this.presence.peersSupported) {
-      return replyErr('hub-no-peers', 'connected hub does not advertise peer relay capability');
-    }
-
-    const targetRef = await this.#resolveTargetRef(rawTarget);
-    if (targetRef === null) return replyErr('unknown-machine', `unknown target machine: ${rawTarget}`);
-    if (targetRef === identity.ref) return replyErr('wrong-machine', 'cannot peer-RPC self');
-
-    const now = new Date(this.#ctx.now());
-    const head = org.head().state;
-    const certs = org.certificates();
-    if (!(await ownersSubset(head, certs, now, identity.ref, targetRef))) {
-      return replyErr('not-owner-subset', `machine ${identity.name} is not owner-eligible for target ${rawTarget}`);
-    }
-    if (frame.t === 'peer-rpc' && typeof frame.session === 'string' && frame.session !== '') {
-      const sessOwners = this.#ctx.rl10.sessionOwners(frame.session);
-      if (sessOwners !== null && !(await sessionOwnersSubset(head, certs, now, identity.ref, sessOwners, targetRef))) {
-        return replyErr('not-owner-subset', `calling session ${frame.session} has an owner outside target ${rawTarget}'s owners`);
-      }
-    }
-
-    const timeoutMs =
-      typeof frame.timeoutMs === 'number' && Number.isFinite(frame.timeoutMs) && frame.timeoutMs > 0
-        ? Math.min(300_000, frame.timeoutMs)
-        : frame.t === 'peer-rpc'
-          ? PEER_RPC_TIMEOUT_MS
-          : PEER_QUERY_TIMEOUT_MS;
-
+    if (this.#stopped || !identity || !hub || !org) return refuse('not-enrolled', 'endpoint is not enrolled or ready');
     try {
-      const result = await this.#runPeerCall(hubTarget, identity, org, targetRef, frame, opId, opCreated, timeoutMs);
-      connection.send({ ...(reqId !== undefined ? { id: reqId } : {}), ...result });
+      targetRef = await this.#resolveTargetRef(action ? target.trim() : target, recovery);
+      if (!targetRef) return refuse(recovery ? 'malformed' : 'unknown-machine', 'unknown target machine');
+      if (targetRef === identity.ref) return refuse('wrong-machine', 'cannot peer-RPC self');
+      if (!this.presence.hubConnected) throw new PeerCallError('hub-disconnected', 'endpoint is disconnected from the hub');
+      if (!this.presence.peersSupported) throw new PeerCallError('hub-no-peers', 'hub does not advertise peer relay capability');
+      // Resolution may itself adopt a fresh head. Authorize against that head, not the pre-sync epoch.
+      const epoch = this.#standingEpoch;
+      if (this.#ctx.org() !== org || this.#ctx.identity()?.ref !== identity.ref) return refuse('removed', 'local identity changed');
+      const now = new Date(this.#ctx.now());
+      const head = org.head().state;
+      const certs = org.certificates();
+      if (!(await ownersSubset(head, certs, now, identity.ref, targetRef))) {
+        return refuse('not-owner-subset', 'machine is not owner-eligible for target');
+      }
+      const caller = frame.caller;
+      let session: { id: string; owners: readonly string[] } | undefined;
+      if (action && caller !== undefined) {
+        if (!record(caller) || (caller.session !== undefined && typeof caller.session !== 'string')) return refuse('malformed', 'invalid caller');
+        if (caller.session) {
+          const owners = this.#ctx.rl10.sessionOwners(caller.session);
+          if (!owners) return refuse('session-unknown', 'calling session is not a current local member');
+          session = { id: caller.session, owners };
+          if (!(await sessionOwnersSubset(head, certs, now, identity.ref, owners, targetRef))) {
+            return refuse('not-owner-subset', 'calling session has an owner outside target owners');
+          }
+        }
+      }
+      if (this.#stopped || epoch !== this.#standingEpoch) return refuse('removed', 'local standing changed');
+      const timeout = typeof frame.timeoutMs === 'number' && Number.isFinite(frame.timeoutMs) && frame.timeoutMs > 0
+        ? Math.min(300_000, frame.timeoutMs) : action ? PEER_RPC_TIMEOUT_MS : PEER_QUERY_TIMEOUT_MS;
+      await this.#pool.use({ ref: targetRef, hub, identity, org, now: () => new Date(this.#ctx.now()) }, timeout, async ({ channel, capabilities, next }) => {
+        if (channel.closed || this.#stopped || epoch !== this.#standingEpoch) throw new PeerCallError('removed', 'local standing changed');
+        if (!capabilities.includes('peer-rpc')) throw new PeerCallError('sminos-no-peer-rpc', 'target lacks peer-rpc support');
+        if (action) {
+          // A queued call may have waited through a local restatement or a change of session owners.
+          if (session) {
+            const current = this.#ctx.rl10.sessionOwners(session.id);
+            if (!current || current.length !== session.owners.length || current.some((owner, i) => owner !== session!.owners[i])) {
+              return refuse('session-unknown', 'calling session changed before dispatch');
+            }
+          }
+          if ((frame.rpc !== 'peer.spawn' && frame.rpc !== 'peer.stop') || !record(frame.args) ||
+              (frame.project !== undefined && typeof frame.project !== 'string') ||
+              (frame.created !== undefined && !isIsoMillis(frame.created))) return refuse('malformed', 'invalid action');
+          const act: PeerActMessage = {
+            t: 'peer-act', opId, opCreated,
+            created: typeof frame.created === 'string' ? frame.created : new Date(this.#ctx.now()).toISOString(),
+            nonce: randomBytes(16).toString('base64url'),
+            rpc: frame.rpc,
+            ...(typeof frame.project === 'string' ? { project: frame.project } : {}),
+            args: frame.args,
+          };
+          dispatched = true;
+          await channel.send(act);
+          const ack = await next(Math.min(timeout, PEER_QUERY_TIMEOUT_MS));
+          if (ack.t !== 'peer-ack' || ack.opId !== opId) throw new PeerCallError('protocol', 'expected peer-ack');
+          if (ack.state === 'refused') return refuse(ack.code, ack.message);
+          const done = await next(timeout);
+          if (done.t !== 'peer-done' || done.opId !== opId) throw new PeerCallError('protocol', 'expected peer-done');
+          return result('done', { outcome: done.outcome });
+        }
+        await channel.send({ t: frame.t, opId, opCreated });
+        const answer = await next(timeout);
+        if ((answer.t !== 'peer-queried' && answer.t !== 'peer-tombstoned') || answer.opId !== opId ||
+            (answer.t === 'peer-tombstoned') !== tombstone) throw new PeerCallError('protocol', 'unexpected ledger reply');
+        if (answer.t === 'peer-tombstoned' && !['tombstoned', 'done', 'in-progress', 'refused', 'expired', 'unavailable'].includes(answer.state)) {
+          throw new PeerCallError('protocol', 'invalid tombstone state');
+        }
+        return result(answer.state, {
+          ...(answer.t === 'peer-tombstoned' ? { ok: answer.ok } : {}),
+          ...(answer.outcome !== undefined ? { outcome: answer.outcome } : {}),
+        });
+      });
     } catch (error) {
-      if (error instanceof PeerCallError) {
-        return replyErr(error.code, error.message);
-      }
-      if (error instanceof ChannelError) {
-        return replyErr(error.reason, error.message);
-      }
-      return replyErr('peer-failed', error instanceof Error ? error.message : String(error));
+      const code = error instanceof PeerCallError ? error.code : error instanceof ChannelError ? error.reason : 'peer-failed';
+      const message = error instanceof Error ? error.message : String(error);
+      result(dispatched ? 'unknown' : recovery ? 'unavailable' : 'refused', { code, message });
     }
   }
 
-  async #resolveTargetRef(rawTarget: string): Promise<string | null> {
-    const find = async (): Promise<string | null> => {
+  async #resolveTargetRef(target: string, pinned: boolean): Promise<string | null> {
+    const find = async () => {
       const org = this.#ctx.org();
-      if (org === null) return null;
+      if (!org) return null;
       const { machines } = await directoryMachines(org.head().state, org.certificates(), new Date(this.#ctx.now()));
-      const byRef = machines.find((m) => m.ref === rawTarget);
-      if (byRef) return byRef.ref;
-      const key = machineNameKey(rawTarget);
-      const byName = machines.find((m) => machineNameKey(m.name) === key);
-      return byName?.ref ?? null;
+      if (machines.some((m) => m.ref === target)) return target;
+      if (pinned) return null;
+      const key = machineNameKey(target);
+      return machines.find((m) => machineNameKey(m.name) === key)?.ref ?? null;
     };
     const first = await find();
-    if (first !== null) return first;
-    // Bounded immediate sync on unknown target (freshly enrolled devcloud VM bootstrap, Spec C1).
-    const nowMs = this.#ctx.now();
-    if (nowMs - this.#lastSyncAt >= SYNC_COOLDOWN_MS) {
-      this.#lastSyncAt = nowMs;
-      try {
-        await this.#ctx.syncNow();
-      } catch {
-        // ignore transient sync failure; fall through to unknown-machine
-      }
-      return await find();
-    }
-    return null;
-  }
-
-  async #runPeerCall(
-    hubTarget: HubTarget,
-    identity: PeerMachineIdentity & { name: string },
-    org: OrgView,
-    targetRef: string,
-    frame: Frame,
-    opId: string,
-    opCreated: string,
-    timeoutMs: number,
-  ): Promise<Record<string, unknown>> {
-    const wsUrl = hubTarget.hub.replace(/^http/i, (m) => (m.toLowerCase() === 'https' ? 'wss' : 'ws')).replace(/\/$/, '') + `/machine/peer/${encodeURIComponent(targetRef)}`;
-    const ws = new WebSocket(wsUrl, {
-      headers: {
-        'CF-Access-Client-Id': hubTarget.credentials.clientId,
-        'CF-Access-Client-Secret': hubTarget.credentials.clientSecret,
-      },
-      handshakeTimeout: PEER_OPEN_MS,
-    });
-    const textFrames: Array<Record<string, unknown>> = [];
-    const textWaiters: Array<(f: Record<string, unknown>) => void> = [];
-    const binListeners = new Set<(raw: Uint8Array) => void>();
-    const closeListeners = new Set<(why: string) => void>();
-    let wsClosed = false;
-
-    const notifyClose = (why: string) => {
-      if (wsClosed) return;
-      wsClosed = true;
-      for (const fn of closeListeners) fn(why);
-      closeListeners.clear();
-    };
-
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const t = setTimeout(() => {
-          ws.terminate();
-          reject(new PeerCallError('hub-timeout', 'timed out opening peer relay socket'));
-        }, PEER_OPEN_MS);
-        t.unref?.();
-        ws.once('open', () => {
-          clearTimeout(t);
-          resolve();
-        });
-        ws.once('unexpected-response', (_req, res) => {
-          clearTimeout(t);
-          const status = res.statusCode ?? 0;
-          reject(new PeerCallError(status === 404 ? 'unknown-machine' : `hub-http-${status}`, `hub refused peer relay (${status})`));
-        });
-        ws.once('error', (err) => {
-          clearTimeout(t);
-          reject(new PeerCallError('hub-unreachable', err.message));
-        });
-      });
-
-      ws.on('message', (data, isBinary) => {
-        if (isBinary) {
-          const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
-          const u8 = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-          for (const fn of binListeners) fn(u8);
-        } else {
-          try {
-            const parsed = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
-            const waiter = textWaiters.shift();
-            if (waiter) waiter(parsed);
-            else textFrames.push(parsed);
-          } catch {
-            // ignore non-json
-          }
-        }
-      });
-      ws.on('close', () => notifyClose('hub-closed'));
-      ws.on('error', () => notifyClose('hub-error'));
-
-      // Wait for initial {t: 'presence', online} from target's Relay DO
-      const presence = await new Promise<Record<string, unknown>>((resolve, reject) => {
-        if (textFrames.length > 0) return resolve(textFrames.shift()!);
-        const t = setTimeout(() => reject(new PeerCallError('hub-timeout', 'no presence frame on peer socket')), PEER_OPEN_MS);
-        t.unref?.();
-        textWaiters.push((f) => {
-          clearTimeout(t);
-          resolve(f);
-        });
-        closeListeners.add(() => {
-          clearTimeout(t);
-          reject(new PeerCallError('hub-closed', 'peer socket closed before presence'));
-        });
-      });
-      if (presence.t !== 'presence' || presence.online !== true) {
-        throw new PeerCallError('target-offline', `target machine ${targetRef} is offline`);
-      }
-
-      let nextTag = 1;
-      const dial = (): ByteDuplex => {
-        const tag = nextTag++;
-        let assignedId: number | null = null;
-        let opened = false;
-        const pendingSend: Uint8Array[] = [];
-        let onFrame: ((bytes: Uint8Array) => void) | null = null;
-        let onClose: ((reason: string) => void) | null = null;
-        let closed = false;
-        const finish = (reason: string) => {
-          if (closed) return;
-          closed = true;
-          binListeners.delete(onBin);
-          closeListeners.delete(finish);
-          onClose?.(reason);
-        };
-        const onBin = (raw: Uint8Array) => {
-          const decoded = decodeChannelFrame(raw);
-          if (decoded === null) return;
-          if (decoded.type === 'open' && decoded.payload.byteLength === 4) {
-            const replyTag = new DataView(decoded.payload.buffer, decoded.payload.byteOffset, 4).getUint32(0);
-            if (replyTag === tag) {
-              assignedId = decoded.channel;
-              while (pendingSend.length > 0 && !closed && ws.readyState === WebSocket.OPEN) {
-                ws.send(encodeChannelFrame('data', assignedId, pendingSend.shift()!));
-              }
-            }
-            return;
-          }
-          if (assignedId === null || decoded.channel !== assignedId) return;
-          if (decoded.type === 'data') onFrame?.(decoded.payload);
-          else if (decoded.type === 'close') finish('channel-closed');
-        };
-        binListeners.add(onBin);
-        closeListeners.add(finish);
-        return {
-          send(bytes: Uint8Array) {
-            if (closed || ws.readyState !== WebSocket.OPEN) return;
-            if (!opened) {
-              opened = true;
-              ws.send(encodeChannelFrame('open', tag, bytes));
-            } else if (assignedId === null) {
-              pendingSend.push(bytes);
-            } else {
-              ws.send(encodeChannelFrame('data', assignedId, bytes));
-            }
-          },
-          close() {
-            if (!closed && assignedId !== null && ws.readyState === WebSocket.OPEN) {
-              ws.send(encodeChannelFrame('close', assignedId, new Uint8Array()));
-            }
-            finish('closed');
-          },
-          onBytes(fn) {
-            onFrame = fn;
-          },
-          onClose(fn) {
-            onClose = fn;
-          },
-        };
-      };
-
-      const channel = await connectPeerChannel(dial, identity, org, {
-        machine: targetRef,
-        timeoutMs: Math.min(timeoutMs, PEER_OPEN_MS),
-        now: () => new Date(this.#ctx.now()),
-      });
-
-      const queuedMsgs: PeerMessage[] = [];
-      let closedReason: string | null = null;
-      let waiter: { resolve(m: PeerMessage): void; reject(e: Error): void } | null = null;
-      channel.onMessage((raw) => {
-        const parsed = readPeerMessage(raw);
-        if (parsed.ok !== true) return;
-        if (waiter !== null) {
-          const w = waiter;
-          waiter = null;
-          w.resolve(parsed.message);
-        } else {
-          queuedMsgs.push(parsed.message);
-        }
-      });
-      channel.onClose((reason) => {
-        closedReason = reason || 'closed';
-        if (waiter !== null) {
-          const w = waiter;
-          waiter = null;
-          w.reject(new PeerCallError(closedReason, `peer channel closed: ${closedReason}`));
-        }
-      });
-      const nextMsg = (waitMs: number): Promise<PeerMessage> => {
-        if (queuedMsgs.length > 0) return Promise.resolve(queuedMsgs.shift()!);
-        if (closedReason !== null) return Promise.reject(new PeerCallError(closedReason, `peer channel closed: ${closedReason}`));
-        return new Promise((resolve, reject) => {
-          const t = setTimeout(() => {
-            if (waiter?.resolve === resolve) waiter = null;
-            reject(new PeerCallError('timeout', 'timed out waiting for peer reply'));
-          }, waitMs);
-          t.unref?.();
-          waiter = {
-            resolve: (m) => {
-              clearTimeout(t);
-              resolve(m);
-            },
-            reject: (e) => {
-              clearTimeout(t);
-              reject(e);
-            },
-          };
-        });
-      };
-
-      try {
-        // First sealed message must be peer-ready (a target close rejects nextMsg with PeerCallError(reason))
-        const first = await nextMsg(Math.min(timeoutMs, PEER_OPEN_MS));
-        if (first.t !== 'peer-ready') {
-          throw new PeerCallError('protocol', `expected peer-ready, got ${first.t}`);
-        }
-        if (frame.t === 'peer-rpc') {
-          if (!first.capabilities.includes('peer-rpc')) {
-            throw new PeerCallError('sminos-no-peer-rpc', 'target sminos does not advertise peer-rpc');
-          }
-          const rpc = frame.rpc;
-          if (rpc !== 'peer.spawn' && rpc !== 'peer.stop') {
-            throw new PeerCallError('malformed', `unsupported peer rpc: ${String(rpc)}`);
-          }
-          const args = typeof frame.args === 'object' && frame.args !== null && !Array.isArray(frame.args) ? (frame.args as Record<string, unknown>) : {};
-          const nowIso = new Date(this.#ctx.now()).toISOString();
-          const act: PeerActMessage = {
-            t: 'peer-act',
-            opId,
-            opCreated: opCreated || nowIso,
-            created: typeof frame.created === 'string' && frame.created !== '' ? frame.created : nowIso,
-            nonce: typeof frame.nonce === 'string' && frame.nonce !== '' ? frame.nonce : opId,
-            rpc: rpc as PeerRpcName,
-            ...(typeof frame.project === 'string' && frame.project !== '' ? { project: frame.project } : {}),
-            args,
-          };
-          channel.send(act);
-          const ack = await nextMsg(Math.min(timeoutMs, PEER_QUERY_TIMEOUT_MS));
-          if (ack.t !== 'peer-ack' || ack.opId !== opId) {
-            throw new PeerCallError('protocol', `expected peer-ack for ${opId}, got ${ack.t}`);
-          }
-          if (ack.state === 'refused') {
-            return { t: 'peer-result', targetRef, opId, refused: true, code: ack.code, message: ack.message };
-          }
-          const done = await nextMsg(timeoutMs);
-          if (done.t !== 'peer-done' || done.opId !== opId) {
-            throw new PeerCallError('protocol', `expected peer-done for ${opId}, got ${done.t}`);
-          }
-          return { t: 'peer-result', targetRef, opId, outcome: done.outcome };
-        }
-        if (frame.t === 'peer-query') {
-          channel.send({ t: 'peer-query', opId, opCreated: opCreated || new Date(this.#ctx.now()).toISOString() });
-          const ans = await nextMsg(timeoutMs);
-          if (ans.t !== 'peer-queried' || ans.opId !== opId) throw new PeerCallError('protocol', `expected peer-queried, got ${ans.t}`);
-          return { t: 'peer-queried', targetRef, opId, state: ans.state, ...(ans.outcome !== undefined ? { outcome: ans.outcome } : {}) };
-        }
-        // peer-tombstone
-        channel.send({ t: 'peer-tombstone', opId, opCreated: opCreated || new Date(this.#ctx.now()).toISOString() });
-        const ans = await nextMsg(timeoutMs);
-        if (ans.t !== 'peer-tombstoned' || ans.opId !== opId) throw new PeerCallError('protocol', `expected peer-tombstoned, got ${ans.t}`);
-        return { t: 'peer-tombstoned', targetRef, opId, ok: ans.ok, state: ans.state, ...(ans.outcome !== undefined ? { outcome: ans.outcome } : {}) };
-      } finally {
-        channel.close('done');
-      }
-    } finally {
-      try {
-        ws.close();
-      } catch {
-        // ignore
-      }
-    }
+    if (first) return first;
+    await this.#syncUnknown();
+    return find();
   }
 }
 
-class PeerCallError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
+const PROJECT = /^[A-Za-z0-9._-]{1,64}$/;
+const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const SPAWN = new Set(['alias', 'task', 'cwd', 'origin', 'worktree', 'brief', 'model', 'effort', 'permission_mode', 'channels', 'no_channel', 'agent', 'by', 'thread', 'org']);
+const STOP = new Set(['mode', 'session', 'thread', 'project', 'force', 'purge']);
+const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const nonempty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
+
+function validateAction(msg: PeerActMessage, now: number): { code: string; message: string } | null {
+  // readPeerMessage already requires a plain args object, ISO millisecond timestamps and an OP_ID.
+  const created = Date.parse(msg.created);
+  const opCreated = Date.parse(msg.opCreated);
+  if (Math.abs(now - created) > FRESH_MS) return { code: 'stale', message: 'peer action is not fresh' };
+  if (now - opCreated > OP_HORIZON_S * 1000) return { code: 'expired', message: 'operation is outside the ledger horizon' };
+  const malformed = (message: string) => ({ code: 'malformed', message });
+  if (opCreated > created + FRESH_MS) return malformed('opCreated is later than created');
+  const { args, project } = msg;
+  const spawn = msg.rpc === 'peer.spawn';
+  const allowed = spawn ? SPAWN : STOP;
+  for (const key of Object.keys(args)) {
+    if (!allowed.has(key)) return { code: 'spec-field', message: 'unsupported ' + msg.rpc + ' field: ' + key };
   }
+  if (project ? !PROJECT.test(project) : !(spawn && nonempty(args.cwd))) return malformed('invalid or missing project');
+  if (spawn) {
+    if (!nonempty(args.task) || Buffer.byteLength(args.task) > 256 * 1024) return malformed('invalid task');
+    for (const key of ['alias', 'cwd', 'origin', 'model', 'effort', 'permission_mode', 'agent', 'thread', 'org']) {
+      if (args[key] !== undefined && typeof args[key] !== 'string') return malformed('invalid ' + key);
+    }
+    if (args.no_channel !== undefined && typeof args.no_channel !== 'boolean') return malformed('invalid no_channel');
+    if (args.channels !== undefined && (!Array.isArray(args.channels) || !args.channels.every(nonempty))) return malformed('invalid channels');
+    if (args.by !== undefined && !record(args.by)) return malformed('invalid by');
+    for (const key of ['brief', 'worktree']) {
+      if (args[key] !== undefined && typeof args[key] !== 'boolean' && typeof args[key] !== 'string') return malformed('invalid ' + key);
+    }
+  } else {
+    if (args.mode !== 'halt' && args.mode !== 'retire') return malformed('invalid stop mode');
+    if (!nonempty(args.session) || !UUID.test(args.session) || !nonempty(args.thread)) return malformed('invalid session or thread');
+    if (args.project !== undefined && args.project !== project) return malformed('invalid stop project');
+    for (const key of ['force', 'purge']) {
+      if (args[key] !== undefined && typeof args[key] !== 'boolean') return malformed('invalid ' + key);
+    }
+  }
+  return null;
 }

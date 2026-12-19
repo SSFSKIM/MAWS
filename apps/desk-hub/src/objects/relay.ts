@@ -132,6 +132,11 @@ type Current = {
   storeWaits?: boolean;
   peers?: boolean;
   endpointPeers?: boolean;
+  sminosPeerRpc?: boolean;
+  readOnly?: boolean | null;
+  allowPeerRpc?: boolean | null;
+  ceiling?: string | null;
+  presenceDirty?: boolean;
   presenceSeq?: number;
   presenceExpires?: number;
 };
@@ -411,6 +416,11 @@ export class Relay {
       welcomed: true,
       capabilities: endpointCaps,
       endpointPeers,
+      sminosPeerRpc: false,
+      readOnly: null,
+      allowPeerRpc: null,
+      ceiling: null,
+      presenceDirty: true,
       presenceSeq: 1,
       presenceExpires,
     };
@@ -430,21 +440,7 @@ export class Relay {
     this.broadcastPresence();
     if (current.peers === true) {
       await this.schedulePresenceLease(presenceExpires);
-      await this.inOrder('presence', () =>
-        this.registry(current.org)
-          .setRelayPresence(this.ref, {
-            generation: current.generation,
-            seq: 1,
-            online: true,
-            expires: presenceExpires,
-            endpointPeerRpc: endpointPeers,
-            sminosPeerRpc: false,
-            readOnly: null,
-            allowPeerRpc: null,
-            ceiling: null,
-          })
-          .catch(() => {}),
-      );
+      await this.publishPresence(welcomedCurrent);
     }
     let version: number | null = null;
     try {
@@ -493,12 +489,13 @@ export class Relay {
     try {
       snap = await this.registry(current.org).machinesPresence();
     } catch {
-      // Registry unavailable: leave connection alive; reconnect heals snapshot.
+      if (this.current()?.conn === current.conn) this.retire(this.current()!, CLOSE.failed, 'presence-unavailable');
+      return;
     }
     const held = this.presenceSnap;
     if (held?.conn !== current.conn) return;
     this.presenceSnap = undefined;
-    if (snap === null || this.current()?.conn !== current.conn) return;
+    if (this.current()?.conn !== current.conn) return;
     if (!this.toEndpointFrame({ t: 'machines-all', rev: snap.rev, machines: snap.machines } satisfies MachinesAllFrame)) return;
     for (const delta of held.deltas) {
       if (delta.rev > snap.rev && !this.toEndpointFrame(delta)) return;
@@ -509,28 +506,69 @@ export class Relay {
     if (!isPeerStatus(frame)) {
       return this.refuse(ws, { frame: 'peer-status', status: 400, error: 'bad-shape', message: 'peer-status is {sminosPeerRpc, readOnly, allowPeerRpc, ceiling}' });
     }
-    if (current.peers !== true) return;
+    if (!current.peers || !current.endpointPeers) return;
     const latest = this.current();
     if (latest?.conn !== current.conn) return;
     const seq = (latest.presenceSeq ?? 1) + 1;
     const expires = Date.now() + this.timing().leaseMs;
-    this.kv.put('endpoint', { ...latest, presenceSeq: seq, presenceExpires: expires } satisfies Current);
+    const updated: Current = {
+      ...latest,
+      presenceSeq: seq,
+      presenceExpires: expires,
+      presenceDirty: true,
+      sminosPeerRpc: frame.sminosPeerRpc,
+      readOnly: frame.readOnly,
+      allowPeerRpc: frame.allowPeerRpc,
+      ceiling: frame.ceiling,
+    };
+    this.kv.put('endpoint', updated);
     await this.schedulePresenceLease(expires);
-    await this.inOrder('presence', () =>
-      this.registry(current.org)
-        .setRelayPresence(this.ref, {
-          generation: current.generation,
-          seq,
-          online: true,
-          expires,
-          endpointPeerRpc: latest.endpointPeers === true,
-          sminosPeerRpc: frame.sminosPeerRpc,
-          readOnly: frame.readOnly,
-          allowPeerRpc: frame.allowPeerRpc,
-          ceiling: frame.ceiling,
-        })
-        .catch(() => {}),
-    );
+    await this.publishPresence(updated);
+  }
+
+  /** Registry generations are ref-local: a new name's RL1 generation can start over at one.
+   * Only clear dirty for the exact readiness write that succeeded, never a concurrent status. */
+  private publishPresence(current: Current, renewOnly = false): Promise<void> {
+    return this.inOrder('presence', async () => {
+      const generation = current.conn;
+      const expires = current.endpointPeers ? current.presenceExpires! + this.timing().graceMs : 0;
+      let seq = current.presenceSeq ?? 1;
+      const matching = () => {
+        const latest = this.current();
+        return latest?.conn === generation && (latest.presenceSeq ?? 1) === seq ? latest : null;
+      };
+      let ok = false;
+      try {
+        const registry = this.registry(current.org);
+        if (renewOnly && !current.presenceDirty) {
+          const renewed = await registry.setRelayPresence(this.ref, { generation, seq, renewOnly: true, expires });
+          if (renewed?.ok !== false) {
+            ok = true;
+            return;
+          }
+        }
+        if (renewOnly) {
+          // Failed readiness write or Registry sweep: renewals cannot revive an offline row.
+          const latest = matching();
+          if (!latest) return;
+          this.kv.put('endpoint', { ...latest, presenceSeq: ++seq, presenceDirty: true } satisfies Current);
+        }
+        const result = await registry.setRelayPresence(this.ref, {
+          generation, seq, online: true, expires,
+          endpointPeerRpc: current.endpointPeers === true,
+          sminosPeerRpc: current.sminosPeerRpc ?? false,
+          readOnly: current.readOnly ?? null,
+          allowPeerRpc: current.allowPeerRpc ?? null,
+          ceiling: current.ceiling ?? null,
+        });
+        ok = result?.ok !== false; // older Registries returned void
+      } catch {
+        // Heartbeats retry the latest persisted readiness.
+      } finally {
+        const latest = matching();
+        if (latest && latest.presenceDirty !== !ok) this.kv.put('endpoint', { ...latest, presenceDirty: !ok } satisfies Current);
+      }
+    });
   }
 
   private async schedulePresenceLease(expires: number): Promise<void> {
@@ -655,15 +693,11 @@ export class Relay {
       const latest = this.current();
       const now = Date.now();
       const leaseMs = this.timing().leaseMs;
-      if (latest?.conn === current.conn && (latest.presenceExpires === undefined || now + leaseMs / 2 >= latest.presenceExpires)) {
+      if (latest?.conn === current.conn && (latest.presenceDirty || latest.presenceExpires === undefined || now + leaseMs / 2 >= latest.presenceExpires)) {
         const expires = now + leaseMs;
         this.kv.put('endpoint', { ...latest, presenceExpires: expires } satisfies Current);
         void this.schedulePresenceLease(expires);
-        void this.inOrder('presence', () =>
-          this.registry(current.org)
-            .setRelayPresence(this.ref, { generation: current.generation, seq: latest.presenceSeq ?? 1, renewOnly: true, expires })
-            .catch(() => {}),
-        );
+        void this.publishPresence({ ...latest, presenceExpires: expires }, true);
       }
     }
     this.sendTo(ws, JSON.stringify({ t: 'hb-ack', generation: current.generation }));
@@ -942,7 +976,7 @@ export class Relay {
       void this.inOrder('presence', () =>
         this.registry(current.org)
           .setRelayPresence(this.ref, {
-            generation: current.generation,
+            generation: current.conn,
             seq,
             online: false,
             expires: 0,

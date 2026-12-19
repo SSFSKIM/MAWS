@@ -224,8 +224,13 @@ export class Rl10Server {
       const frame = connection.assemble(line);
       if (frame === null) return;
       if (mode === 'peer') {
-        bumpPeerIdle();
-        await this.#peerDoor?.frame(connection, frame);
+        if (idleTimer !== null) clearTimeout(idleTimer);
+        idleTimer = null;
+        try {
+          await this.#peerDoor?.frame(connection, frame);
+        } finally {
+          if (!connection.closed) bumpPeerIdle();
+        }
       } else {
         await this.#handlers.frame(connection, frame);
       }

@@ -20,8 +20,6 @@ import {
   H1_MAX_BYTES,
   handshakeMac,
   MAX_CATCH_UP_CONNECTIONS,
-  MESSAGE_MAX_BYTES,
-  PART_CHUNK_BYTES,
   sharedSecret,
   type ByteDuplex,
   type Channel,
@@ -31,7 +29,8 @@ import {
   type MachineIdentity,
   type PeerInfo,
 } from './channel.ts';
-import { FRAME_PLAINTEXT_MAX, FrameOpener, FrameSealer, hkdfExpand, hkdfExtract, type DirectionKeys } from './frames.ts';
+import { closeQuietly, Inbox, isCount, isObject, SealedChannel, STRICT_UTF8 } from './sealed-channel.ts';
+import { FrameOpener, FrameSealer, hkdfExpand, hkdfExtract, type DirectionKeys } from './frames.ts';
 import { isPublicKey, isSig, keyId, signBody, signingInput, utf8, verifyInput, type B64, type Sig } from './keys.ts';
 import { isIsoMillis, isMachineRef } from './names.ts';
 import type { OrgView } from './org-view.ts';
@@ -40,10 +39,7 @@ import { isMachineCert, isSigned } from './shapes.ts';
 import { SIGNING_DOMAINS, type Certificates, type MachineCert, type OrgState, type RootTransition, type Signed, type SignedOrgState } from './types.ts';
 
 export const RL2_PEER_PROTOCOL = { major: 1, minor: 0 } as const;
-const MAX_PARTS = Math.ceil(MESSAGE_MAX_BYTES / PART_CHUNK_BYTES);
-const KIND_JSON = 0;
 const NONCE_BYTES = 32;
-const STRICT_UTF8 = { fatal: true, ignoreBOM: true };
 const OP_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const PEER_RPCS = new Set(['peer.spawn', 'peer.stop']);
 
@@ -91,14 +87,12 @@ type P1 = { t: 'p1'; protocol: Protocol; build: string; capabilities: string[]; 
 type P2 = Page & { t: 'p2'; protocol: Protocol; build: string; capabilities: string[]; stateVersion: number; keyId: string; e: B64; n: B64; cert?: Signed<MachineCert>; sig: Sig; mac: B64 };
 type P3 = Page & { t: 'p3'; keyId: string; sig: Sig; mac: B64 };
 
-const isObject = (v: unknown): v is Fields => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isPlainObject = (v: unknown): v is Fields => {
   if (!isObject(v)) return false;
   const proto: unknown = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;
 };
 const isText = (v: unknown, max = 256): v is string => typeof v === 'string' && v !== '' && v.length <= max;
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const isProtocol = (v: unknown): v is Protocol => isObject(v) && isCount(v.major) && isCount(v.minor);
 const isCapabilities = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 64 && v.every((c) => isText(c, 64));
 const isPage = (v: Fields) => (v.states === undefined || Array.isArray(v.states)) && (v.transitions === undefined || Array.isArray(v.transitions));
@@ -196,309 +190,6 @@ function certsWithInline(state: OrgState, certs: Certificates, ref: string, inli
   return { certs: [...certs.certs, inline], retirements: certs.retirements };
 }
 
-class PeerInbox {
-  private queue: Uint8Array[] = [];
-  private waiter: { resolve: (bytes: Uint8Array) => void; reject: (error: ChannelError) => void } | null = null;
-  private ended: string | null = null;
-  private overflow = false;
-  private sink: ((bytes: Uint8Array) => void) | null = null;
-  private endSink: ((reason: string) => void) | null = null;
-
-  constructor(io: ByteDuplex) {
-    io.onBytes((bytes) => this.push(bytes));
-    io.onClose?.((reason) => this.end(reason));
-  }
-
-  private push(bytes: Uint8Array): void {
-    if (this.sink !== null) return this.sink(bytes);
-    if (this.waiter !== null) {
-      const { resolve } = this.waiter;
-      this.waiter = null;
-      return resolve(bytes);
-    }
-    if (this.queue.length >= 1) this.overflow = true;
-    else this.queue.push(bytes);
-  }
-
-  private end(reason: string): void {
-    if (this.ended !== null) return;
-    this.ended = reason;
-    if (this.endSink !== null) return this.endSink(reason);
-    if (this.waiter !== null) {
-      const { reject } = this.waiter;
-      this.waiter = null;
-      reject(new ChannelError('closed'));
-    }
-  }
-
-  next(timeoutMs: number): Promise<Uint8Array> {
-    if (this.overflow) return Promise.reject(new ChannelError('malformed'));
-    const queued = this.queue.shift();
-    if (queued !== undefined) return Promise.resolve(queued);
-    if (this.ended !== null) return Promise.reject(new ChannelError('closed'));
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.waiter = null;
-        reject(new ChannelError('timeout'));
-      }, timeoutMs);
-      this.waiter = {
-        resolve: (bytes) => {
-          clearTimeout(timer);
-          resolve(bytes);
-        },
-        reject: (error) => {
-          clearTimeout(timer);
-          reject(error);
-        },
-      };
-    });
-  }
-
-  handOff(sink: (bytes: Uint8Array) => void, endSink: (reason: string) => void): void {
-    this.sink = sink;
-    this.endSink = endSink;
-    for (const bytes of this.queue.splice(0)) sink(bytes);
-    if (this.ended !== null) endSink(this.ended);
-  }
-}
-
-function closeQuietly(io: ByteDuplex, reason: string): void {
-  try {
-    io.close(reason);
-  } catch {
-    // already closed
-  }
-}
-
-type Assembly = { id: number; count: number; next: number; chunks: Uint8Array[]; bytes: number };
-
-function messageOf(bytes: Uint8Array): ChannelMessage | null {
-  try {
-    const value = JSON.parse(new TextDecoder('utf-8', STRICT_UTF8).decode(Uint8Array.from(bytes))) as unknown;
-    return isObject(value) && typeof value.t === 'string' ? (value as ChannelMessage) : null;
-  } catch {
-    return null;
-  }
-}
-
-function framed(json: Uint8Array): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(json.length + 1);
-  out[0] = KIND_JSON;
-  out.set(json, 1);
-  return out;
-}
-
-class SealedPeerChannel implements Channel {
-  closed = false;
-  private readonly listeners = new Set<(message: ChannelMessage) => void>();
-  private readonly closeListeners = new Set<(reason: string, stateVersion?: number) => void>();
-  private readonly buffered: ChannelMessage[] = [];
-  private flushing = false;
-  private ending: { reason: string; stateVersion?: number } | null = null;
-  private sending: Promise<void> = Promise.resolve();
-  private receiving: Promise<void> = Promise.resolve();
-  private assembly: Assembly | null = null;
-  private partId = 0;
-  private firstSeen = false;
-  private readonly firstWaiters: Array<{ ok: () => void; fail: (reason: string, stateVersion?: number) => void }> = [];
-
-  private readonly io: ByteDuplex;
-  private readonly sealer: FrameSealer;
-  private readonly opener: FrameOpener;
-  readonly id: string;
-  readonly peer: PeerInfo;
-
-  constructor(io: ByteDuplex, inbox: PeerInbox, sealer: FrameSealer, opener: FrameOpener, id: string, peer: PeerInfo) {
-    this.io = io;
-    this.sealer = sealer;
-    this.opener = opener;
-    this.id = id;
-    this.peer = peer;
-    inbox.handOff(
-      (bytes) => {
-        this.receiving = this.receiving.then(() => this.receive(bytes));
-      },
-      (reason) => {
-        this.receiving = this.receiving.then(() => this.ended(reason));
-      },
-    );
-  }
-
-  send(message: ChannelMessage): Promise<void> {
-    if (this.closed) return Promise.reject(new ChannelError('closed'));
-    let json: Uint8Array<ArrayBuffer>;
-    try {
-      json = utf8(JSON.stringify(message));
-    } catch {
-      return Promise.reject(new ChannelError('malformed'));
-    }
-    if (json.length > MESSAGE_MAX_BYTES) return Promise.reject(new ChannelError('too-large'));
-    return this.write(json.length + 1 <= FRAME_PLAINTEXT_MAX ? [framed(json)] : this.parts(json));
-  }
-
-  onMessage(listener: (message: ChannelMessage) => void): () => void {
-    this.listeners.add(listener);
-    this.scheduleFlush();
-    return () => this.listeners.delete(listener);
-  }
-
-  onClose(listener: (reason: string, stateVersion?: number) => void): () => void {
-    if (this.ending !== null) {
-      const { reason, stateVersion } = this.ending;
-      void Promise.resolve().then(() => listener(reason, stateVersion));
-      return () => {};
-    }
-    this.closeListeners.add(listener);
-    return () => this.closeListeners.delete(listener);
-  }
-
-  close(reason: string, stateVersion?: number): void {
-    void this.closeWith(reason, stateVersion);
-  }
-
-  async closeWith(reason: string, stateVersion?: number): Promise<void> {
-    if (this.closed) return;
-    this.closed = true;
-    const message: ChannelMessage = stateVersion === undefined ? { t: 'close', reason } : { t: 'close', reason, stateVersion };
-    await this.write([framed(utf8(JSON.stringify(message)))], true).catch(() => {});
-    closeQuietly(this.io, reason);
-    this.finish(reason, stateVersion);
-  }
-
-  whenFirst(timeoutMs: number): Promise<void> {
-    if (this.firstSeen) return Promise.resolve();
-    if (this.ending !== null) return Promise.reject(new ChannelError(this.ending.reason, { stateVersion: this.ending.stateVersion }));
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        void this.closeWith('timeout');
-      }, timeoutMs);
-      this.firstWaiters.push({
-        ok: () => {
-          clearTimeout(timer);
-          resolve();
-        },
-        fail: (reason, stateVersion) => {
-          clearTimeout(timer);
-          reject(new ChannelError(reason, { stateVersion }));
-        },
-      });
-    });
-  }
-
-  private write(plaintexts: Uint8Array<ArrayBuffer>[], closing = false): Promise<void> {
-    const run = this.sending.then(async () => {
-      for (const plaintext of plaintexts) {
-        if (this.closed && !closing) throw new ChannelError('closed');
-        this.io.send(await this.sealer.seal(plaintext));
-      }
-    });
-    this.sending = run.catch(() => {});
-    return run;
-  }
-
-  private parts(json: Uint8Array): Uint8Array<ArrayBuffer>[] {
-    const id = this.partId++;
-    const count = Math.ceil(json.length / PART_CHUNK_BYTES);
-    const out: Uint8Array<ArrayBuffer>[] = [];
-    for (let index = 0; index < count; index++) {
-      const data = base64urlEncode(json.subarray(index * PART_CHUNK_BYTES, (index + 1) * PART_CHUNK_BYTES));
-      out.push(framed(utf8(JSON.stringify({ t: 'part', id, index, count, data }))));
-    }
-    return out;
-  }
-
-  private async receive(bytes: Uint8Array): Promise<void> {
-    if (this.closed) return;
-    const opened = await this.opener.open(bytes);
-    if (!opened.ok) return this.fail(opened.reason);
-    const { plaintext } = opened;
-    if (plaintext.length === 0 || plaintext[0] !== KIND_JSON) return this.fail('kind');
-    const message = messageOf(plaintext.subarray(1));
-    if (message === null) return this.fail('malformed');
-    if (message.t === 'part') return this.part(message);
-    if (this.assembly !== null) return this.fail('malformed');
-    this.deliver(message);
-  }
-
-  private part(message: ChannelMessage): void {
-    const { id, index, count, data } = message;
-    if (!isCount(id) || !isCount(index) || !isCount(count) || count < 2 || count > MAX_PARTS || typeof data !== 'string') return this.fail('malformed');
-    if (this.assembly === null) {
-      if (index !== 0) return this.fail('malformed');
-      this.assembly = { id, count, next: 0, chunks: [], bytes: 0 };
-    }
-    const a = this.assembly;
-    if (id !== a.id || count !== a.count || index !== a.next) return this.fail('malformed');
-    let chunk: Uint8Array;
-    try {
-      chunk = base64urlDecode(data);
-    } catch {
-      return this.fail('malformed');
-    }
-    a.chunks.push(chunk);
-    a.bytes += chunk.length;
-    a.next++;
-    if (a.bytes > MESSAGE_MAX_BYTES) return this.fail('too-large');
-    if (a.next < a.count) return;
-    this.assembly = null;
-    const whole = new Uint8Array(a.bytes);
-    let at = 0;
-    for (const c of a.chunks) {
-      whole.set(c, at);
-      at += c.length;
-    }
-    const joined = messageOf(whole);
-    if (joined === null || joined.t === 'part') return this.fail('malformed');
-    this.deliver(joined);
-  }
-
-  private deliver(message: ChannelMessage): void {
-    if (message.t === 'close') {
-      const reason = typeof message.reason === 'string' && message.reason !== '' ? message.reason : 'closed';
-      const stateVersion = isCount(message.stateVersion) ? message.stateVersion : undefined;
-      this.closed = true;
-      closeQuietly(this.io, reason);
-      return this.finish(reason, stateVersion);
-    }
-    if (!this.firstSeen) {
-      this.firstSeen = true;
-      for (const w of this.firstWaiters.splice(0)) w.ok();
-    }
-    this.buffered.push(message);
-    this.scheduleFlush();
-  }
-
-  private scheduleFlush(): void {
-    if (this.flushing || this.buffered.length === 0 || this.listeners.size === 0) return;
-    this.flushing = true;
-    void Promise.resolve().then(() => {
-      this.flushing = false;
-      while (this.buffered.length > 0 && this.listeners.size > 0) {
-        const message = this.buffered.shift() as ChannelMessage;
-        for (const listener of [...this.listeners]) listener(message);
-      }
-    });
-  }
-
-  private fail(reason: string): void {
-    void this.closeWith(reason);
-  }
-
-  private ended(reason: string): void {
-    if (this.ending !== null) return;
-    this.closed = true;
-    this.finish(reason || 'closed');
-  }
-
-  private finish(reason: string, stateVersion?: number): void {
-    if (this.ending !== null) return;
-    this.ending = { reason, stateVersion };
-    for (const w of this.firstWaiters.splice(0)) w.fail(reason, stateVersion);
-    for (const listener of [...this.closeListeners]) listener(reason, stateVersion);
-    this.closeListeners.clear();
-  }
-}
-
 function refused(io: ByteDuplex, error: unknown): ChannelError {
   const failure = error instanceof ChannelError ? error : new ChannelError('malformed');
   closeQuietly(io, failure.reason);
@@ -515,7 +206,7 @@ export async function openPeerChannel(
   org: OrgView,
   options: HandshakeOptions & { machine: string },
 ): Promise<Channel> {
-  const inbox = new PeerInbox(io);
+  const inbox = new Inbox(io);
   const timeoutMs = options.timeoutMs ?? HANDSHAKE_TIMEOUT_MS;
   const pageBytes = options.pageBytes ?? HANDSHAKE_PAGE_BYTES;
   const now = options.now ?? (() => new Date());
@@ -574,7 +265,7 @@ export async function openPeerChannel(
 
     const clock = () => now().getTime();
     const peer: PeerInfo = { protocol: p2.protocol, build: p2.build, capabilities: p2.capabilities, stateVersion: p2.stateVersion };
-    const channel = new SealedPeerChannel(io, inbox, new FrameSealer(secrets.i2r, { now: clock }), new FrameOpener(secrets.r2i), secrets.channelId, peer);
+    const channel = new SealedChannel(io, inbox, new FrameSealer(secrets.i2r, { now: clock }), new FrameOpener(secrets.r2i), secrets.channelId, peer);
     try {
       await channel.whenFirst(timeoutMs);
     } catch (error) {
@@ -599,7 +290,7 @@ export async function acceptPeerChannel(
   org: OrgView,
   options: HandshakeOptions = {},
 ): Promise<{ channel: Channel; peer: PeerMachinePeer }> {
-  const inbox = new PeerInbox(io);
+  const inbox = new Inbox(io);
   const timeoutMs = options.timeoutMs ?? HANDSHAKE_TIMEOUT_MS;
   const pageBytes = options.pageBytes ?? HANDSHAKE_PAGE_BYTES;
   const now = options.now ?? (() => new Date());
@@ -643,7 +334,7 @@ export async function acceptPeerChannel(
     await org.advance(p3.states ?? [], p3.transitions ?? []);
     const head = org.head().state;
     const makeChannel = () =>
-      new SealedPeerChannel(io, inbox, new FrameSealer(secrets.r2i, { now: clock }), new FrameOpener(secrets.i2r), secrets.channelId, {
+      new SealedChannel(io, inbox, new FrameSealer(secrets.r2i, { now: clock }), new FrameOpener(secrets.i2r), secrets.channelId, {
         protocol: p1.protocol,
         build: p1.build,
         capabilities: p1.capabilities,

@@ -214,6 +214,7 @@ export class Rl10 {
   readonly #server: Rl10Server;
   readonly #ledger: SignatureLedger;
   readonly #index: InboundIndex;
+  readonly #peerResults = new Set<(result: RpcResult) => void>();
   readonly #results = new Set<(result: RpcResult) => void>();
   readonly #sessions = new Set<(message: SessionLaneMessage) => void>();
   readonly #pendings = new Set<(project: string, raised: readonly unknown[]) => void>();
@@ -511,6 +512,11 @@ export class Rl10 {
     return () => this.#results.delete(listener);
   }
 
+  onPeerResult(listener: (result: RpcResult) => void): () => void {
+    this.#peerResults.add(listener);
+    return () => this.#peerResults.delete(listener);
+  }
+
   /** Each session-lane message (M8's subscriptions read them). */
   onSession(listener: (message: SessionLaneMessage) => void): () => void {
     this.#sessions.add(listener);
@@ -726,11 +732,13 @@ export class Rl10 {
 
   /** Phase 3: peer-scoped ledger query (`peer:<peerRef>:<opId>`). */
   peerQuery(peerRef: string, opId: string, opCreated?: string): Promise<QueryAnswer> {
+    if (!this.peerRpcSupported) return Promise.resolve({ state: 'unavailable' });
     return this.#ask(this.#queries, opId, { t: 'query', peer: peerRef, opId, ...(opCreated === undefined ? {} : { opCreated }) }, peerRef);
   }
 
   /** Phase 3: peer-scoped atomic ledger tombstone (`peer:<peerRef>:<opId>`). */
   peerTombstone(peerRef: string, opId: string, opCreated?: string): Promise<QueryAnswer> {
+    if (!this.peerRpcSupported) return Promise.resolve({ state: 'unavailable' });
     return this.#ask(this.#tombstones, opId, { t: 'tombstone', peer: peerRef, opId, ...(opCreated === undefined ? {} : { opCreated }) }, peerRef);
   }
 
@@ -1152,10 +1160,11 @@ export class Rl10 {
   }
 
   #result(frame: Frame): void {
+    if (frame.peer !== undefined && (typeof frame.peer !== 'string' || !frame.peer)) return this.#ctx.log('endpoint: invalid rpc-result peer');
     if (typeof frame.project !== 'string' || typeof frame.nonce !== 'string') return this.#ctx.log('endpoint: an RL10 rpc-result that is not one was ignored');
     const peer = typeof frame.peer === 'string' && frame.peer !== '' ? frame.peer : undefined;
     const result: RpcResult = { project: frame.project, ...(peer === undefined ? {} : { peer }), ...(typeof frame.opId === 'string' ? { opId: frame.opId } : {}), nonce: frame.nonce, outcome: frame.outcome };
-    for (const listener of this.#results) {
+    for (const listener of result.peer === undefined ? this.#results : this.#peerResults) {
       try {
         listener(result);
       } catch (error) {

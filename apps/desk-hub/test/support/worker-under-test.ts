@@ -286,6 +286,21 @@ export class Registry extends DeployedRegistry {
     return super.keepsStore();
   }
 
+  async setRelayPresence(...args: Parameters<DeployedRegistry['setRelayPresence']>): ReturnType<DeployedRegistry['setRelayPresence']> {
+    const fault = this.ctx.storage.kv.get<string>('lacks');
+    const update = args[1];
+    if (!update.renewOnly) {
+      if ((fault === 'presence-offline' && !update.online) || (fault === 'presence-status' && update.sminosPeerRpc)) throw new Error('injected presence failure');
+      if (fault === 'presence-short' && update.sminosPeerRpc) update.expires = Date.now() + 300;
+    }
+    return super.setRelayPresence(...args);
+  }
+
+  machinesPresence(): ReturnType<DeployedRegistry['machinesPresence']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'presence-snapshot') throw new Error('injected snapshot failure');
+    return super.machinesPresence();
+  }
+
   /** Armed `peers`, refused as a Registry on the code before Phase 3 peer presence would refuse it. */
   keepsPeers(): ReturnType<DeployedRegistry['keepsPeers']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'peers') throw new TypeError('The RPC receiver does not implement the method "keepsPeers".');

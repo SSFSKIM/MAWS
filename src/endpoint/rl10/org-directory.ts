@@ -21,7 +21,7 @@
 import { machineProjectId } from 'desk-hub/protocol';
 import { directoryMachines, isMachineCert, isSigned, keyId, directoryMachineNames, machineNameKey, machineOwners, ownerMembers, standingCertNames, type Certificates, type MachinePresence, type OrgState, type ProjectsRecord } from 'org-protocol';
 
-export type MachineCheckoutInfo = { project: string; name: string; path: string };
+export type MachineCheckoutInfo = { id: string; name: string; path: string };
 
 export type OrgDirectoryMachine = {
   name: string;
@@ -112,7 +112,7 @@ export async function orgDirectory(
           ? []
           : rec.locations
               .filter((loc) => loc.state === undefined)
-              .map((loc) => ({ project: loc.id, name: loc.name, path: loc.path }));
+              .map((loc) => ({ id: loc.id, name: loc.name, path: loc.path }));
       return {
         name,
         online: isSelf ? peers.hubConnected : (live?.online ?? false),

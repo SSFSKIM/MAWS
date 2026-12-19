@@ -1399,6 +1399,8 @@ export class Registry extends DurableObject<Env> {
     const owed = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM projects_owed').one().due;
     if (owed !== null) next.push(owed);
 
+    const presence = this.sql.exec<{ due: number | null }>('SELECT MIN(expires) AS due FROM relay_presence WHERE online = 1 AND expires > 0').one().due;
+    if (presence !== null) next.push(presence);
     const purge = this.storeGate.nextDue(now);
     if (purge !== null) next.push(purge);
     if (next.length === 0) return;
@@ -1722,18 +1724,19 @@ export class Registry extends DurableObject<Env> {
   }
 
   /** Connection-fenced `(generation, seq)` presence update from a machine's Relay DO. */
-  async setRelayPresence(ref: string, update: RelayPresenceUpdate): Promise<void> {
+  async setRelayPresence(ref: string, update: RelayPresenceUpdate): Promise<{ ok: boolean }> {
     this.relayed(ref);
     const nowMs = Date.now();
     const nowIso = iso(nowMs);
     let delta: MachinesDeltaFrame | null = null;
-    let schedule = false;
+    let ok = false;
     this.ctx.storage.transactionSync(() => {
       const existing = this.sql.exec<RelayPresenceRow>('SELECT * FROM relay_presence WHERE ref = ?', ref).toArray()[0];
       if (update.renewOnly === true) {
-        if (existing && existing.online === 1 && existing.generation === update.generation && update.expires > existing.expires) {
+        if (!existing || !existing.online || existing.generation !== update.generation || existing.seq !== update.seq) return;
+        ok = true;
+        if (update.expires > existing.expires) {
           this.sql.exec('UPDATE relay_presence SET expires = ? WHERE ref = ?', update.expires, ref);
-          schedule = true;
         }
         return;
       }
@@ -1774,10 +1777,11 @@ export class Registry extends DurableObject<Env> {
         row.ceiling,
       );
       delta = { t: 'machines', rev, machine: toMachinePresence(row) };
-      schedule = update.online && expires > 0;
+      ok = true;
     });
-    void schedule;
     if (delta !== null) this.broadcastPresenceDelta(delta);
+    if (ok && update.expires > 0) await this.scheduleAlarm();
+    return { ok };
   }
 
   /** Whole live presence snapshot for a `peers`-capable endpoint after its welcome. */

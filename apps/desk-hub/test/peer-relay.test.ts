@@ -46,7 +46,7 @@ async function accept(edit: Parameters<typeof next>[1]): Promise<void> {
   chain.push(s);
 }
 
-async function listed(name: string): Promise<V2Machine> {
+async function listed(name: string, keep?: V2Machine): Promise<V2Machine> {
   const response = await hub.fetchAs(ADMIN, '/api/enrollments', { body: {} });
   const { token } = (await response.json()) as { token: string };
   const code = encodeEnrollmentCodeV2({
@@ -56,7 +56,8 @@ async function listed(name: string): Promise<V2Machine> {
     recoveryPub: recovery.pub,
     k: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))),
   });
-  const machine = await enrollV2(code, name);
+  const machine = await enrollV2(code, name, keep);
+  if (keep) return machine;
   await accept((s) => {
     s.machines.push({ name, ref: machine.ref, pub: machine.key.pub, owners: [A] });
     s.machineNames.push({ name, ref: machine.ref });
@@ -74,17 +75,18 @@ async function openPeerSocket(caller: V2Machine, targetRef: string): Promise<{ w
   });
   const frames: unknown[] = [];
   const binaries: Uint8Array[] = [];
-  await new Promise<void>((resolve, reject) => {
-    ws.once('open', () => resolve());
-    ws.once('error', reject);
-    ws.once('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)));
-  });
   ws.on('message', (data, isBinary) => {
     if (isBinary) {
       binaries.push(new Uint8Array(data as Buffer));
     } else {
       frames.push(JSON.parse((data as Buffer).toString('utf8')));
     }
+  });
+  ws.on('close', () => frames.push({ t: 'closed' }));
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', () => resolve());
+    ws.once('error', reject);
+    ws.once('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)));
   });
   return { ws, frames, binaries };
 }
@@ -208,6 +210,76 @@ describe('desk-hub Phase 3 peer presence, certs push, rollout negotiation, and b
     await epB.close();
     await epA.close();
   }, 20_000);
+
+  const endpoint = (m: V2Machine) => new FakeEndpoint({ hub: hub.url, credentials: m.credentials, ref: m.ref, capabilities: ['peers'], heartbeats: false });
+  const status = { t: 'peer-status', sminosPeerRpc: true, readOnly: false, allowPeerRpc: true, ceiling: 'auto' };
+
+  it('keeps publishing under a new name whose generation starts over', async () => {
+    const old = await listed('before-rename');
+    const first = endpoint(old);
+    await first.connect();
+    await first.next((f) => f.t === 'machines-all', 'first snapshot');
+    await first.close();
+    const second = endpoint(old);
+    expect((await second.connect()).generation).toBe(2);
+    await second.next((f) => f.t === 'machines-all', 'second snapshot');
+    await accept((s) => {
+      s.machines.find((m) => m.ref === old.ref)!.name = 'after-rename';
+      s.machineNames.push({ name: 'after-rename', ref: old.ref });
+    });
+    const renamed = endpoint(await listed('after-rename', old));
+    expect((await renamed.connect()).generation).toBe(1);
+    await renamed.next((f) => f.t === 'machines-all', 'renamed snapshot');
+    renamed.sendText(status);
+    await renamed.next((f) => f.t === 'machines' && (f.machine as MachinePresence).sminosPeerRpc, 'renamed readiness');
+    await renamed.close();
+    await second.close();
+  }, 15_000);
+
+  it.each(['presence-offline', 'presence-status', 'presence-short'])('Registry expiry and heartbeat recovery after %s', async (fault) => {
+    const observer = endpoint(macA);
+    const target = endpoint(macB);
+    const offline = fault === 'presence-offline';
+    await hub.timing(`ref:${macB.ref}`, { heartbeatMs: 150, leaseMs: offline ? 600 : 4000, graceMs: 200 });
+    try {
+      await observer.connect();
+      await observer.next((f) => f.t === 'machines-all', 'observer snapshot');
+      await target.connect();
+      await target.next((f) => f.t === 'machines-all', 'target snapshot');
+      await hub.registryLacks(fault);
+      const start = observer.frames.length;
+      if (offline) await target.close();
+      else target.sendText(status);
+      if (fault !== 'presence-status') {
+        await observer.next((f) => f.t === 'machines' && (f.machine as MachinePresence).ref === macB.ref && !(f.machine as MachinePresence).online, 'independent Registry expiry', start, 5000);
+      }
+      if (!offline) {
+        await sleep(2100);
+        await hub.registryLacks(null);
+        const from = observer.frames.length;
+        target.sendText({ t: 'hb', generation: target.generation });
+        const delta = await observer.next((f) => f.t === 'machines' && (f.machine as MachinePresence).ref === macB.ref, 'heartbeat readiness', from);
+        expect(delta.machine).toMatchObject({ online: true, sminosPeerRpc: true, readOnly: false, allowPeerRpc: true, ceiling: 'auto' });
+      }
+    } finally {
+      await hub.registryLacks(null);
+      await hub.timing(`ref:${macB.ref}`, { heartbeatMs: 15_000, leaseMs: 60_000, graceMs: 60_000 });
+      await observer.close();
+      await target.close();
+    }
+  }, 12_000);
+
+  it('forces reconnect rather than leaving discovery without a snapshot', async () => {
+    const ep = endpoint(macA);
+    await hub.registryLacks('presence-snapshot');
+    try {
+      await ep.connect();
+      expect(await waitFor(() => ep.ends[0], 2500)).toMatchObject({ reason: 'presence-unavailable' });
+    } finally {
+      await hub.registryLacks(null);
+      await ep.close();
+    }
+  });
 
   it('pushes {t: "certs"} immediately when a delegated certificate is stored or retired', async () => {
     const key = await provisioningKey(hub, ADMIN, { label: 'devcloud', prefix: 'vm-', max_uses: null, offline_revoke_s: null });

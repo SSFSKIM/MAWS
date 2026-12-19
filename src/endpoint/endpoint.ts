@@ -624,7 +624,7 @@ export class Endpoint implements EndpointModule {
         },
         projects: (frame) => this.registry.hubFrame(frame),
         machines: (frame) => this.peerRpc.hubMachines(frame),
-        certs: () => void this.syncNow(),
+        certs: () => void this.#syncAfter(),
         ...(this.store === null ? {} : { storeAsk: (frame: StoreAskFrame) => this.store?.asked(frame) }),
         confirmed: (upTo) => this.notifier.confirmed(upTo), // C6.3 (V16): the hub's relay took the frames up to `upTo`
         state: (version) => void this.#syncTo(version),
@@ -721,7 +721,7 @@ export class Endpoint implements EndpointModule {
         if (!ref) return undefined;
         const pol = this.policy.current();
         return {
-          hubConnected: this.peerRpc.presence.hubConnected,
+          hubConnected: this.peerRpc.presence.ready,
           selfRef: ref,
           selfStatus: {
             sminosPeerRpc: this.rl10.peerRpcSupported,
@@ -801,19 +801,20 @@ export class Endpoint implements EndpointModule {
       policy: () => this.policy.current(),
       settingsMode: () => this.#settingsMode(),
       sendHub: (frame) => this.hub.send(frame),
-      syncNow: () => this.syncNow(),
+      syncAfter: () => this.#syncAfter(),
       rl10: {
         get peerRpcSupported() {
           return selfRl10.peerRpcSupported;
         },
         sessionOwners: (sessionId) => {
+          if (!selfRl10.connected || !selfRl10.members.linked() || selfRl10.members.restating) return null;
           const m = selfRl10.members.get(sessionId);
           return m?.owners ?? null;
         },
         peerRpc: (peerRef, msg, fp) => selfRl10.peerRpc(peerRef, msg, fp),
         peerQuery: (peerRef, opId, opCreated) => selfRl10.peerQuery(peerRef, opId, opCreated),
         peerTombstone: (peerRef, opId, opCreated) => selfRl10.peerTombstone(peerRef, opId, opCreated),
-        onResult: (listener) => selfRl10.onResult(listener),
+        onPeerResult: (listener) => selfRl10.onPeerResult(listener),
         restate: () => void selfRl10.restate(),
       },
       now: this.deps.now,
