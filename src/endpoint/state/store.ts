@@ -98,7 +98,7 @@ const OrgSchema = z.strictObject({
   acceptedTransitions: z.array(custom<RootTransition>(isRootTransition)),
   highWater: z.number().int().nonnegative(),
 });
-const PolicySchema = z.strictObject({ read_only: z.boolean(), ceiling: z.enum([...PERMISSION_MODES, 'settings']) });
+const PolicySchema = z.strictObject({ read_only: z.boolean(), ceiling: z.enum([...PERMISSION_MODES, 'settings']), allow_peer_rpc: z.boolean().optional() });
 /**
  * Each listed session's last listing (listings.ts): its revision, when it was issued, the hash of its fields, and the
  * signed record itself, which each welcome sends again byte for byte (the hub takes a resend of what it holds, and
@@ -480,7 +480,12 @@ export class EndpointState {
       const ledger = read(FILES.ledger, LedgerSchema);
       const enrollment = read(FILES.enrollment, EnrollmentSchema);
       const org = read(FILES.org, OrgSchema);
-      const policy = read(FILES.policy, PolicySchema);
+      const policy = read(FILES.policy, z.preprocess((value) => {
+        if (typeof value === 'object' && value !== null && 'allow_peer_rpc' in value && typeof value.allow_peer_rpc !== 'boolean') {
+          return { ...value, read_only: true, allow_peer_rpc: false };
+        }
+        return value;
+      }, PolicySchema));
       const listings = read(FILES.listings, ListingsSchema);
       const notified = read(FILES.notified, NotifiedSchema);
       // C6.3: kept by this module alone; one that does not hold its shape is nothing kept, never a refusal

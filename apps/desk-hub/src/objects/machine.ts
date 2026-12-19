@@ -13,7 +13,7 @@
 // one the Worker admitted before the revocation and delivered after it opens nothing, and the name enrolled again (a
 // new credential) is served.
 import { DurableObject } from 'cloudflare:workers';
-import type { ProjectsRecord, Signed } from 'org-protocol';
+import type { MachinesDeltaFrame, ProjectsRecord, Signed } from 'org-protocol';
 import { CLIENT_HEADER, heartbeatMs, type Env } from '../env';
 import { LEASE_PERIODS, type DownFrame } from '../protocol/machine';
 import { described } from './project';
@@ -65,6 +65,7 @@ export class Machine extends DurableObject<Env> {
     const url = new URL(request.url);
     if (url.pathname === '/socket' && request.method === 'GET') return this.relay.endpoint(request);
     if (url.pathname === '/app' && request.method === 'GET') return this.relay.app(request);
+    if (url.pathname === '/peer' && request.method === 'GET') return this.relay.peer(request);
     return new Response('not found', { status: 404 });
   }
 
@@ -184,6 +185,7 @@ export class Machine extends DurableObject<Env> {
     this.ctx.storage.kv.put(OWED_KEY, this.owed().map((o) => (o.due <= now ? { ...o, due: now + RETRY_CAP_MS } : o)));
     await this.scheduleOwed();
     await Promise.all(due.map((o) => this.deliver({ ...o, due: now + RETRY_CAP_MS })));
+    await this.relay.alarm();
   }
 
   // ---- RL1: the ref's object's own calls, from the object above, and from the Registry ---------------------------
@@ -221,6 +223,16 @@ export class Machine extends DurableObject<Env> {
   /** A projects record the Registry stored, for this ref's endpoint (the project registry, Interfaces §C). */
   relayProjects(record: Signed<ProjectsRecord>): void {
     this.relay.relayProjects(record);
+  }
+
+  /** A live machine presence delta from the Registry for this ref's `peers`-capable endpoint (Phase 3). */
+  relayPresence(frame: MachinesDeltaFrame): void {
+    this.relay.relayPresence(frame);
+  }
+
+  /** A delegation certificate change notice from the Registry for this ref's `peers`-capable endpoint (Phase 3). */
+  relayCerts(): void {
+    this.relay.relayCerts();
   }
 
   /** Ends the RL1 connection of this generation, if it is still the current one (a project could not deliver to it). */

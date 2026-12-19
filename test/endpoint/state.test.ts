@@ -47,6 +47,16 @@ describe('the state directory', () => {
     expect(state.machineKey).toBeNull();
   });
 
+  it('opens a corrupt peer toggle closed and allows a subsequent policy repair', () => {
+    open();
+    fs.writeFileSync(join(dir, 'policy.json'), '{"read_only":false,"ceiling":"plan","allow_peer_rpc":"yes"}', { mode: 0o600 });
+    const state = open();
+    expect(state.refusing).toBeNull();
+    expect(state.policy).toEqual({ read_only: true, ceiling: 'plan', allow_peer_rpc: false });
+    state.setPolicy({ read_only: false, ceiling: 'plan', allow_peer_rpc: true });
+    expect(open().policy?.allow_peer_rpc).toBe(true);
+  });
+
   it('writes every file 0600 and reads back what it wrote', async () => {
     const state = open();
     const key = await machineKey();

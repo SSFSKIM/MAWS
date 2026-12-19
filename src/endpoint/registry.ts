@@ -171,6 +171,16 @@ export class Registry implements RegistrySeam, RegistryRead {
     return assembleProjects(records, machineProjects);
   }
 
+  /** Verified `ProjectsRecord`s keyed by machine ref (held peers plus this machine's own record). */
+  recordsByMachine(): Map<string, ProjectsRecord> {
+    const out = new Map<string, ProjectsRecord>();
+    for (const r of this.held.records()) out.set(r.machine, r);
+    const own = this.own.record();
+    const head = this.#ctx.head();
+    if (own !== null && head !== null && own.body.org === head.state.org) out.set(own.body.machine, own.body);
+    return out;
+  }
+
   /** What RL10's org frame carries of the registry (§D, §8's directory). */
   directory(): DirectoryPart {
     return { hub: this.projects().flatMap((p) => (p.hub ? [{ id: p.id, name: p.name }] : [])), complete: this.held.complete(), locations: this.own.locations() };
