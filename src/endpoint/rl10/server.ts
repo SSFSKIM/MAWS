@@ -52,6 +52,7 @@ export interface Rl10Connection {
   send(frame: object): void;
   close(): void;
   readonly closed: boolean;
+  readonly signal?: AbortSignal;
 }
 
 export type ServerHandlers = {
@@ -257,6 +258,8 @@ class Connection implements Rl10Connection {
   readonly #log: (line: string) => void;
   readonly #parts = new PartAssembler();
   readonly #closers: Array<() => void> = [];
+  readonly #lifetime = new AbortController();
+  readonly signal = this.#lifetime.signal;
   #buffer = Buffer.alloc(0);
   #closed = false;
 
@@ -354,6 +357,7 @@ class Connection implements Rl10Connection {
   #end(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#lifetime.abort();
     for (const run of this.#closers) run();
   }
 }

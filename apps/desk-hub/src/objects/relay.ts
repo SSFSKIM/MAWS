@@ -485,7 +485,7 @@ export class Relay {
 
   /** Sends `machines-all` snapshot to a `peers`-capable endpoint, then flushes buffered deltas newer than snapshot rev. */
   private async presenceSnapshot(current: Current): Promise<void> {
-    let snap: { rev: number; machines: MachinesAllFrame['machines'] } | null = null;
+    let snap: { rev: number; machines: MachinesAllFrame['machines'] };
     try {
       snap = await this.registry(current.org).machinesPresence();
     } catch {
@@ -531,7 +531,7 @@ export class Relay {
   private publishPresence(current: Current, renewOnly = false): Promise<void> {
     return this.inOrder('presence', async () => {
       const generation = current.conn;
-      const expires = current.endpointPeers ? current.presenceExpires! + this.timing().graceMs : 0;
+      const expires = current.presenceExpires!;
       let seq = current.presenceSeq ?? 1;
       const matching = () => {
         const latest = this.current();

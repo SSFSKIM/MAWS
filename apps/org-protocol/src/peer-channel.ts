@@ -44,6 +44,8 @@ const OP_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const PEER_RPCS = new Set(['peer.spawn', 'peer.stop']);
 
 export type PeerMachineIdentity = MachineIdentity & { org: string; cert?: Signed<MachineCert> };
+/** The exact responder key verified in p2, retained locally for standing checks on a pooled channel. */
+export type OutboundPeerChannel = Channel & { readonly responderPub: B64 };
 export type PeerMachinePeer = PeerInfo & { peer: string; keyId: string; pub: B64; cert?: Signed<MachineCert> };
 
 export type PeerHandshakeSecrets = {
@@ -205,7 +207,7 @@ export async function openPeerChannel(
   me: PeerMachineIdentity,
   org: OrgView,
   options: HandshakeOptions & { machine: string },
-): Promise<Channel> {
+): Promise<OutboundPeerChannel> {
   const inbox = new Inbox(io);
   const timeoutMs = options.timeoutMs ?? HANDSHAKE_TIMEOUT_MS;
   const pageBytes = options.pageBytes ?? HANDSHAKE_PAGE_BYTES;
@@ -273,7 +275,7 @@ export async function openPeerChannel(
       const reason = error instanceof ChannelError ? error.reason : 'closed';
       throw new ChannelError(reason, { stateVersion, advanced: reason === 'behind' && stateVersion !== undefined && stateVersion > p2.stateVersion });
     }
-    return channel;
+    return Object.assign(channel, { responderPub });
   } catch (error) {
     throw refused(io, error);
   }
@@ -370,7 +372,7 @@ export async function connectPeerChannel(
   me: PeerMachineIdentity,
   org: OrgView,
   options: HandshakeOptions & { machine: string; maxConnections?: number },
-): Promise<Channel> {
+): Promise<OutboundPeerChannel> {
   const limit = options.maxConnections ?? MAX_CATCH_UP_CONNECTIONS;
   for (let attempt = 0; attempt < limit; attempt++) {
     const io = await dial();

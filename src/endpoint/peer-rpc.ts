@@ -11,7 +11,7 @@
 // hub with this machine's Access service token, negotiates a mutually authenticated `connectPeerChannel`, and executes
 // `peer-act`, `peer-query`, or `peer-tombstone`.
 import { randomBytes } from 'node:crypto';
-import { PeerCallError, PeerRelayPool } from './peer-relay';
+import { bounded, PeerCallError, PeerRelayPool, remaining } from './peer-relay';
 import {
   acceptPeerChannel,
   ChannelError,
@@ -19,6 +19,7 @@ import {
   FRESH_MS,
   OP_HORIZON_S,
   isIsoMillis,
+  isMachineRef,
   machineKeys,
   machineNameKey,
   machineOwners,
@@ -223,6 +224,7 @@ type ActivePeer = {
   readonly peerPub: string;
   readonly peerCert?: Signed<MachineCert>;
   readonly channel: Channel;
+  verifiedEpoch: number;
 };
 
 class PeerCarrierDuplex implements ByteDuplex {
@@ -357,11 +359,6 @@ export class PeerRpc {
     }
   }
 
-  sminosMoved(): void {
-    this.publishStatus();
-    this.#ctx.rl10.restate();
-  }
-
   policyMoved(): void {
     this.#standingEpoch++;
     this.publishStatus();
@@ -371,6 +368,7 @@ export class PeerRpc {
 
   adopted(): void {
     this.#standingEpoch++;
+    this.#pool.recheck((ref, identity, pub) => this.#authorizeInitiator(identity, ref, pub));
     void this.recheckActive();
   }
 
@@ -450,6 +448,7 @@ export class PeerRpc {
     }
     const { channel, peer } = accepted;
     const active: ActivePeer = {
+      verifiedEpoch: this.#standingEpoch,
       peerRef: peer.peer,
       peerPub: peer.pub,
       ...(peer.cert === undefined ? {} : { peerCert: peer.cert }),
@@ -509,9 +508,22 @@ export class PeerRpc {
   }
 
   async recheckActive(): Promise<void> {
-    for (const active of [...this.#active]) {
-      const refusal = await this.#authorizeTarget(active).catch(() => 'unavailable');
-      if (refusal !== null) this.#closeActive(active, refusal);
+    await Promise.all([...this.#active].map((active) => this.#verifyStanding(active)));
+  }
+
+  async #verifyStanding(active: ActivePeer): Promise<void> {
+    const epoch = this.#standingEpoch;
+    const refusal = await this.#authorizeTarget(active).catch(() => 'unavailable');
+    if (epoch !== this.#standingEpoch) return;
+    if (refusal !== null) this.#closeActive(active, refusal);
+    else active.verifiedEpoch = epoch;
+  }
+
+  // An adoption invalidates every pending reply synchronously, before its async standing check can finish.
+  async #reply(active: ActivePeer, message: ChannelMessage): Promise<void> {
+    while (this.#active.has(active) && !active.channel.closed) {
+      if (active.verifiedEpoch === this.#standingEpoch) return active.channel.send(message);
+      await this.#verifyStanding(active);
     }
   }
 
@@ -530,7 +542,7 @@ export class PeerRpc {
     const msg: PeerMessage = parsed.message;
     switch (msg.t) {
       case 'ping':
-        await active.channel.send({ t: 'pong' });
+        await this.#reply(active, { t: 'pong' });
         return;
       case 'pong':
       case 'peer-ready':
@@ -554,10 +566,19 @@ export class PeerRpc {
         const refusal = await this.#authorizeTarget(active);
         if (refusal) return this.#closeActive(active, refusal);
         if (!this.#canDispatch(active, epoch)) return this.#closeActive(active, 'removed');
-        const answer = query
-          ? await this.#ctx.rl10.peerQuery(active.peerRef, msg.opId, msg.opCreated)
-          : await this.#ctx.rl10.peerTombstone(active.peerRef, msg.opId, msg.opCreated);
-        await active.channel.send({
+        const lookup = () => this.#ctx.rl10.peerQuery(active.peerRef, msg.opId, msg.opCreated);
+        let answer = query ? await lookup() : await this.#ctx.rl10.peerTombstone(active.peerRef, msg.opId, msg.opCreated);
+        if (!query && answer.ok === true) {
+          answer = { ok: true, state: 'tombstoned' };
+        } else if (terminalLedger(answer.state) && !record(answer.outcome)) {
+          // Older sminos versions report only the winning state and binding on a lost tombstone race.
+          if (!this.#canDispatch(active, epoch)) return this.#closeActive(active, 'removed');
+          const winner = query ? null : await lookup().catch(() => null);
+          answer = winner && winner.state === answer.state && record(winner.outcome)
+            ? { state: winner.state, outcome: winner.outcome }
+            : { state: 'unavailable' };
+        }
+        await this.#reply(active, {
           t: query ? 'peer-queried' : 'peer-tombstoned',
           opId: msg.opId,
           ...(!query ? { ok: answer.ok === true } : {}),
@@ -571,7 +592,7 @@ export class PeerRpc {
 
   async #handlePeerAct(active: ActivePeer, msg: PeerActMessage): Promise<void> {
     const refuse = (code: string, message: string) =>
-      active.channel.send({ t: 'peer-ack', opId: msg.opId, state: 'refused', code, message });
+      this.#reply(active, { t: 'peer-ack', opId: msg.opId, state: 'refused', code, message });
     const epoch = this.#standingEpoch;
     const identity = this.#ctx.identity();
     if (identity === null) return refuse('unavailable', 'endpoint identity unavailable');
@@ -597,7 +618,7 @@ export class PeerRpc {
     if (!dispatched.ok) return refuse(dispatched.code, dispatched.message);
     pending.set(msg.nonce, { active, opId: msg.opId });
     this.#pendingOps.set(active.peerRef, pending);
-    await active.channel.send({ t: 'peer-ack', opId: msg.opId, state: 'accepted' });
+    await this.#reply(active, { t: 'peer-ack', opId: msg.opId, state: 'accepted' });
   }
 
   #onRpcResult(result: RpcResult): void {
@@ -609,7 +630,7 @@ export class PeerRpc {
     if (!pending.size) this.#pendingOps.delete(result.peer);
     const { active } = attempt;
     if (!this.#active.has(active) || active.channel.closed) return;
-    void active.channel.send({ t: 'peer-done', opId: result.opId, outcome: result.outcome })
+    void this.#reply(active, { t: 'peer-done', opId: result.opId, outcome: result.outcome })
       .catch(() => this.#closeActive(active, 'unavailable'));
   }
 
@@ -627,71 +648,95 @@ export class PeerRpc {
     });
   }
 
+  /** Check both ends of the authenticated session against one current head, including the key, not just its ref. */
+  async #authorizeInitiator(identity: PeerMachineIdentity, ref: string, pub?: string, session?: string): Promise<number> {
+    const epoch = this.#standingEpoch;
+    const org = this.#ctx.org();
+    const local = this.#ctx.identity();
+    if (this.#stopped || !org || !local || local.ref !== identity.ref || local.org !== identity.org || local.key.pub !== identity.key.pub) {
+      throw new PeerCallError('removed', 'local identity changed');
+    }
+    const head = org.head().state;
+    const certs = org.certificates();
+    const now = new Date(this.#ctx.now());
+    const [self, target, eligible] = await Promise.all([
+      machineKeys(head, identity.ref, certs, now),
+      machineKeys(head, ref, certs, now),
+      ownersSubset(head, certs, now, identity.ref, ref),
+    ]);
+    if (self.contested || !self.keys.includes(identity.key.pub) || target.contested ||
+        !target.keys.length || (pub !== undefined && !target.keys.includes(pub))) {
+      throw new PeerCallError('removed', 'machine key no longer stands');
+    }
+    if (!eligible) throw new PeerCallError('not-owner-subset', 'machine is not owner-eligible for target');
+    if (session) {
+      const owners = this.#ctx.rl10.sessionOwners(session);
+      if (!owners) throw new PeerCallError('session-unknown', 'calling session is not a current local member');
+      if (!(await sessionOwnersSubset(head, certs, now, identity.ref, owners, ref))) {
+        throw new PeerCallError('not-owner-subset', 'calling session has an owner outside target owners');
+      }
+      const current = this.#ctx.rl10.sessionOwners(session);
+      if (!current || current.length !== owners.length || current.some((owner, i) => owner !== owners[i])) {
+        throw new PeerCallError('session-unknown', 'calling session changed before dispatch');
+      }
+    }
+    if (epoch !== this.#standingEpoch || this.#ctx.org() !== org) throw new PeerCallError('removed', 'local standing changed');
+    return epoch;
+  }
+
   async handleDoorFrame(connection: Rl10Connection, frame: Frame): Promise<void> {
     const id = typeof frame.id === 'string' ? frame.id : undefined;
     const opId = typeof frame.opId === 'string' ? frame.opId : '';
     const action = frame.t === 'peer-rpc';
     const tombstone = frame.t === 'peer-tombstone';
     const recovery = tombstone || frame.t === 'peer-query';
-    let targetRef: string | null = null;
+    let targetRef = recovery && isMachineRef(frame.targetRef) ? frame.targetRef : null;
     let dispatched = false;
-    const result = (state: string, fields: Record<string, unknown> = {}) => connection.send({
-      t: 'peer-result', id, opId, ...(targetRef ? { targetRef } : {}),
-      ...(tombstone ? { ok: false } : {}), state, ...fields,
-    });
+    let answered = false;
+    const result = (state: string, fields: Record<string, unknown> = {}) => {
+      if (answered || connection.closed) return;
+      answered = true;
+      connection.send({
+        t: 'peer-result', id, opId, ...(targetRef ? { targetRef } : {}),
+        ...(tombstone ? { ok: false } : {}), state, ...fields,
+      });
+    };
     const refuse = (code: string, message: string) => result('refused', { code, message });
-    if (!opId) return connection.send({ t: 'peer-error', id, code: 'malformed', message: 'missing opId' });
     if (!action && !recovery) return refuse('unknown-frame', 'unsupported peer door frame');
     if (!OP_ID.test(opId) || !isIsoMillis(frame.opCreated)) return refuse('malformed', 'invalid opId or opCreated');
     const opCreated = frame.opCreated;
-    const target = action ? frame.target : frame.targetRef;
-    if (typeof target !== 'string' || !target.trim()) return refuse('malformed', action ? 'missing target' : 'missing targetRef');
-    const identity = this.#ctx.identity();
-    const hub = this.#ctx.target();
-    const org = this.#ctx.org();
-    if (this.#stopped || !identity || !hub || !org) return refuse('not-enrolled', 'endpoint is not enrolled or ready');
+    const target = action ? frame.target : targetRef;
+    if (typeof target !== 'string' || !target.trim()) return refuse('malformed', action ? 'missing target' : 'invalid targetRef');
+    const timeout = typeof frame.timeoutMs === 'number' && Number.isFinite(frame.timeoutMs) && frame.timeoutMs > 0
+      ? Math.min(300_000, frame.timeoutMs) : action ? PEER_RPC_TIMEOUT_MS : PEER_QUERY_TIMEOUT_MS;
+    const controller = new AbortController();
+    const signal = connection.signal ? AbortSignal.any([connection.signal, controller.signal]) : controller.signal;
+    const budget = { deadlineMs: Date.now() + timeout, signal };
+    const timer = setTimeout(() => controller.abort(new PeerCallError('timeout', 'peer request timed out')), timeout);
+    timer.unref();
     try {
-      targetRef = await this.#resolveTargetRef(action ? target.trim() : target, recovery);
-      if (!targetRef) return refuse(recovery ? 'malformed' : 'unknown-machine', 'unknown target machine');
-      if (targetRef === identity.ref) return refuse('wrong-machine', 'cannot peer-RPC self');
+      const identity = this.#ctx.identity();
+      const hub = this.#ctx.target();
+      const org = this.#ctx.org();
+      if (this.#stopped || !identity || !hub || !org) throw new PeerCallError('not-enrolled', 'endpoint is not enrolled or ready');
+      const ref = await bounded(this.#resolveTargetRef(action ? target.trim() : target, recovery), budget);
+      if (!ref) throw new PeerCallError('unknown-machine', 'unknown target machine');
+      targetRef = ref;
+      if (ref === identity.ref) throw new PeerCallError('wrong-machine', 'cannot peer-RPC self');
       if (!this.presence.hubConnected) throw new PeerCallError('hub-disconnected', 'endpoint is disconnected from the hub');
-      if (!this.presence.peersSupported) throw new PeerCallError('hub-no-peers', 'hub does not advertise peer relay capability');
-      // Resolution may itself adopt a fresh head. Authorize against that head, not the pre-sync epoch.
-      const epoch = this.#standingEpoch;
-      if (this.#ctx.org() !== org || this.#ctx.identity()?.ref !== identity.ref) return refuse('removed', 'local identity changed');
-      const now = new Date(this.#ctx.now());
-      const head = org.head().state;
-      const certs = org.certificates();
-      if (!(await ownersSubset(head, certs, now, identity.ref, targetRef))) {
-        return refuse('not-owner-subset', 'machine is not owner-eligible for target');
+      if (!this.presence.peersSupported) throw new PeerCallError('hub-updating', 'hub does not advertise peer relay capability');
+      const caller = action ? frame.caller : undefined;
+      if (caller !== undefined && (!record(caller) || (caller.session !== undefined && !nonempty(caller.session)))) {
+        return refuse('malformed', 'invalid caller');
       }
-      const caller = frame.caller;
-      let session: { id: string; owners: readonly string[] } | undefined;
-      if (action && caller !== undefined) {
-        if (!record(caller) || (caller.session !== undefined && typeof caller.session !== 'string')) return refuse('malformed', 'invalid caller');
-        if (caller.session) {
-          const owners = this.#ctx.rl10.sessionOwners(caller.session);
-          if (!owners) return refuse('session-unknown', 'calling session is not a current local member');
-          session = { id: caller.session, owners };
-          if (!(await sessionOwnersSubset(head, certs, now, identity.ref, owners, targetRef))) {
-            return refuse('not-owner-subset', 'calling session has an owner outside target owners');
-          }
-        }
-      }
-      if (this.#stopped || epoch !== this.#standingEpoch) return refuse('removed', 'local standing changed');
-      const timeout = typeof frame.timeoutMs === 'number' && Number.isFinite(frame.timeoutMs) && frame.timeoutMs > 0
-        ? Math.min(300_000, frame.timeoutMs) : action ? PEER_RPC_TIMEOUT_MS : PEER_QUERY_TIMEOUT_MS;
-      await this.#pool.use({ ref: targetRef, hub, identity, org, now: () => new Date(this.#ctx.now()) }, timeout, async ({ channel, capabilities, next }) => {
+      const session = record(caller) && typeof caller.session === 'string' ? caller.session : undefined;
+      await bounded(this.#authorizeInitiator(identity, ref, undefined, session), budget);
+      await this.#pool.use({ ref, hub, identity, org, now: () => new Date(this.#ctx.now()) }, budget, async ({ channel, capabilities, next, identity: authenticated }) => {
+        // A queued call or p2 catch-up may have moved the head. Reauthorize the actual channel before sending.
+        const epoch = await this.#authorizeInitiator(authenticated, ref, channel.responderPub, session);
         if (channel.closed || this.#stopped || epoch !== this.#standingEpoch) throw new PeerCallError('removed', 'local standing changed');
         if (!capabilities.includes('peer-rpc')) throw new PeerCallError('sminos-no-peer-rpc', 'target lacks peer-rpc support');
         if (action) {
-          // A queued call may have waited through a local restatement or a change of session owners.
-          if (session) {
-            const current = this.#ctx.rl10.sessionOwners(session.id);
-            if (!current || current.length !== session.owners.length || current.some((owner, i) => owner !== session!.owners[i])) {
-              return refuse('session-unknown', 'calling session changed before dispatch');
-            }
-          }
           if ((frame.rpc !== 'peer.spawn' && frame.rpc !== 'peer.stop') || !record(frame.args) ||
               (frame.project !== undefined && typeof frame.project !== 'string') ||
               (frame.created !== undefined && !isIsoMillis(frame.created))) return refuse('malformed', 'invalid action');
@@ -703,20 +748,44 @@ export class PeerRpc {
             ...(typeof frame.project === 'string' ? { project: frame.project } : {}),
             args: frame.args,
           };
+          remaining(budget);
           dispatched = true;
           await channel.send(act);
-          const ack = await next(Math.min(timeout, PEER_QUERY_TIMEOUT_MS));
+          const ack = await next(Math.min(remaining(budget), PEER_QUERY_TIMEOUT_MS));
           if (ack.t !== 'peer-ack' || ack.opId !== opId) throw new PeerCallError('protocol', 'expected peer-ack');
           if (ack.state === 'refused') return refuse(ack.code, ack.message);
-          const done = await next(timeout);
+          const done = await next(remaining(budget));
           if (done.t !== 'peer-done' || done.opId !== opId) throw new PeerCallError('protocol', 'expected peer-done');
-          return result('done', { outcome: done.outcome });
+          const outcome = done.outcome;
+          if (record(outcome)) {
+            if (outcome.state === 'done' && 'result' in outcome) return result('done', { outcome });
+            const error = outcome.state === 'refused' && outcome.error === undefined ? outcome : outcome.error;
+            if ((outcome.state === 'failed' || outcome.state === 'refused') && record(error) &&
+                nonempty(error.code) && typeof error.message === 'string') {
+              return result(outcome.state, { outcome, code: error.code, message: error.message });
+            }
+          }
+          throw new PeerCallError('protocol', 'invalid peer-done outcome');
         }
+        remaining(budget);
         await channel.send({ t: frame.t, opId, opCreated });
-        const answer = await next(timeout);
+        const answer = await next(remaining(budget));
         if ((answer.t !== 'peer-queried' && answer.t !== 'peer-tombstoned') || answer.opId !== opId ||
             (answer.t === 'peer-tombstoned') !== tombstone) throw new PeerCallError('protocol', 'unexpected ledger reply');
-        if (answer.t === 'peer-tombstoned' && !['tombstoned', 'done', 'in-progress', 'refused', 'expired', 'unavailable'].includes(answer.state)) {
+        if (answer.t === 'peer-tombstoned' && answer.ok) return result('tombstoned', { ok: true });
+        if (terminalLedger(answer.state) && !record(answer.outcome)) {
+          if (!tombstone) return result('unavailable');
+          // A pre-upgrade endpoint may itself have forwarded a lost race without looking up its winner.
+          if (epoch !== this.#standingEpoch) return result('unavailable');
+          remaining(budget);
+          await channel.send({ t: 'peer-query', opId, opCreated });
+          const winner = await next(remaining(budget));
+          if (winner.t !== 'peer-queried' || winner.opId !== opId || winner.state !== answer.state || !record(winner.outcome)) {
+            throw new PeerCallError('protocol', 'missing durable ledger verdict');
+          }
+          return result(winner.state, { outcome: winner.outcome });
+        }
+        if (answer.t === 'peer-tombstoned' && !['done', 'in-progress', 'refused', 'expired', 'unavailable'].includes(answer.state)) {
           throw new PeerCallError('protocol', 'invalid tombstone state');
         }
         return result(answer.state, {
@@ -727,7 +796,9 @@ export class PeerRpc {
     } catch (error) {
       const code = error instanceof PeerCallError ? error.code : error instanceof ChannelError ? error.reason : 'peer-failed';
       const message = error instanceof Error ? error.message : String(error);
-      result(dispatched ? 'unknown' : recovery ? 'unavailable' : 'refused', { code, message });
+      result(dispatched ? 'unknown' : recovery || code === 'hub-updating' ? 'unavailable' : 'refused', { code, message });
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -748,9 +819,10 @@ export class PeerRpc {
   }
 }
 
+const terminalLedger = (state: string) => state === 'done' || state === 'refused';
 const PROJECT = /^[A-Za-z0-9._-]{1,64}$/;
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-const SPAWN = new Set(['alias', 'task', 'cwd', 'origin', 'worktree', 'brief', 'model', 'effort', 'permission_mode', 'channels', 'no_channel', 'agent', 'by', 'thread', 'org']);
+const SPAWN = new Set(['alias', 'task', 'cwd', 'origin', 'remote', 'channel', 'worktree', 'brief', 'model', 'effort', 'permission_mode', 'channels', 'no_channel', 'agent', 'by', 'thread', 'org']);
 const STOP = new Set(['mode', 'session', 'thread', 'project', 'force', 'purge']);
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const nonempty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
@@ -769,21 +841,30 @@ function validateAction(msg: PeerActMessage, now: number): { code: string; messa
   for (const key of Object.keys(args)) {
     if (!allowed.has(key)) return { code: 'spec-field', message: 'unsupported ' + msg.rpc + ' field: ' + key };
   }
-  if (project ? !PROJECT.test(project) : !(spawn && nonempty(args.cwd))) return malformed('invalid or missing project');
+  if (project && !PROJECT.test(project)) return malformed('invalid project');
+  if (!project && (spawn ? ![args.cwd, args.origin, args.remote].some(nonempty) : project !== '')) return malformed('missing project');
   if (spawn) {
     if (!nonempty(args.task) || Buffer.byteLength(args.task) > 256 * 1024) return malformed('invalid task');
-    for (const key of ['alias', 'cwd', 'origin', 'model', 'effort', 'permission_mode', 'agent', 'thread', 'org']) {
+    for (const key of ['alias', 'cwd', 'model', 'effort', 'permission_mode', 'agent', 'org']) {
       if (args[key] !== undefined && typeof args[key] !== 'string') return malformed('invalid ' + key);
     }
     if (args.no_channel !== undefined && typeof args.no_channel !== 'boolean') return malformed('invalid no_channel');
-    if (args.channels !== undefined && (!Array.isArray(args.channels) || !args.channels.every(nonempty))) return malformed('invalid channels');
-    if (args.by !== undefined && !record(args.by)) return malformed('invalid by');
+    for (const key of ['origin', 'remote', 'channel']) {
+      if (args[key] != null && typeof args[key] !== 'string') return malformed('invalid ' + key);
+    }
+    const { channels, thread } = args;
+    if (channels != null && (!Array.isArray(channels) || !channels.every((entry) =>
+      nonempty(entry) || (record(entry) && nonempty(entry.id) && (entry.name === undefined || typeof entry.name === 'string') &&
+        Object.keys(entry).every((key) => key === 'id' || key === 'name'))))) return malformed('invalid channels');
+    if (thread != null && typeof thread !== 'string' && (!record(thread) ||
+      !Object.entries(thread).every(([k, v]) => (k === 'report_to' || k === 'by_agent') && typeof v === 'string'))) return malformed('invalid thread');
+    if (args.by != null && !record(args.by)) return malformed('invalid by');
     for (const key of ['brief', 'worktree']) {
       if (args[key] !== undefined && typeof args[key] !== 'boolean' && typeof args[key] !== 'string') return malformed('invalid ' + key);
     }
   } else {
     if (args.mode !== 'halt' && args.mode !== 'retire') return malformed('invalid stop mode');
-    if (!nonempty(args.session) || !UUID.test(args.session) || !nonempty(args.thread)) return malformed('invalid session or thread');
+    if (!nonempty(args.session) || !UUID.test(args.session) || (args.thread !== undefined && typeof args.thread !== 'string')) return malformed('invalid session or thread');
     if (args.project !== undefined && args.project !== project) return malformed('invalid stop project');
     for (const key of ['force', 'purge']) {
       if (args[key] !== undefined && typeof args[key] !== 'boolean') return malformed('invalid ' + key);

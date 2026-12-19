@@ -9,6 +9,7 @@ import {
   type ByteDuplex,
   type Channel,
   type OrgView,
+  type OutboundPeerChannel,
   type PeerMachineIdentity,
   type PeerMessage,
 } from 'org-protocol';
@@ -23,10 +24,35 @@ export class PeerCallError extends Error {
   }
 }
 
+export type PeerDeadline = { deadlineMs: number; signal: AbortSignal };
+
+export function remaining({ deadlineMs, signal }: PeerDeadline): number {
+  if (signal.aborted) throw signal.reason;
+  const ms = deadlineMs - Date.now();
+  if (ms <= 0) throw new PeerCallError('timeout', 'peer request timed out');
+  return ms;
+}
+
+/** Abort the wait, not a shared operation (directory sync, or the previous exchange on the socket). */
+export async function bounded<T>(work: Promise<T>, { signal }: PeerDeadline): Promise<T> {
+  let cancel!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    cancel = () => reject(signal.reason);
+    if (signal.aborted) cancel();
+    else signal.addEventListener('abort', cancel, { once: true });
+  });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
 type Target = { ref: string; hub: HubTarget; identity: PeerMachineIdentity; org: OrgView; now: () => Date };
-type Session = { channel: Channel; next(ms: number): Promise<PeerMessage>; capabilities: string[] };
+type Session = { identity: PeerMachineIdentity; channel: OutboundPeerChannel; next(ms: number): Promise<PeerMessage>; capabilities: string[] };
 type Slot = {
-  tail: Promise<void>;
+  busy: boolean;
+  waiting: Set<() => void>;
   idle?: ReturnType<typeof setTimeout>;
   socket?: WebSocket;
   session?: Session;
@@ -40,42 +66,74 @@ export class PeerRelayPool {
     for (const slot of this.#slots.values()) {
       clearTimeout(slot.idle);
       slot.session?.channel.close(reason);
+      for (const wake of slot.waiting) wake();
     }
     this.#slots.clear();
     for (const socket of this.#sockets) socket.terminate();
   }
 
-  async use<T>(target: Target, timeoutMs: number, exchange: (session: Session) => Promise<T>): Promise<T> {
+  recheck(authorize: (ref: string, identity: PeerMachineIdentity, pub: string) => Promise<unknown>): void {
+    for (const [ref, { session }] of this.#slots) {
+      if (!session) continue; // A pending handshake is authorized against its resulting head before dispatch.
+      void authorize(ref, session.identity, session.channel.responderPub).catch(() => session.channel.close('removed'));
+    }
+  }
+
+  async use<T>(target: Target, budget: PeerDeadline, exchange: (session: Session) => Promise<T>): Promise<T> {
+    remaining(budget);
     const { ref } = target;
-    const slot: Slot = this.#slots.get(ref) ?? { tail: Promise.resolve() };
+    const slot: Slot = this.#slots.get(ref) ?? { busy: false, waiting: new Set() };
     this.#slots.set(ref, slot);
     clearTimeout(slot.idle);
     slot.idle = undefined;
-    const previous = slot.tail;
-    let release!: () => void;
-    const turn = (slot.tail = new Promise<void>((resolve) => { release = resolve; }));
-    await previous;
-    try {
-      if (this.#slots.get(ref) !== slot) throw new PeerCallError('removed', 'peer relay cancelled');
-      if (!slot.session || slot.session.channel.closed || slot.socket?.readyState !== WebSocket.OPEN) {
-        slot.socket?.terminate();
-        const session = await this.#open(slot, target, Math.min(OPEN_MS, timeoutMs));
-        if (this.#slots.get(ref) !== slot || session.channel.closed) throw new PeerCallError('closed', 'peer relay closed');
-        slot.session = session;
-      }
-      return await exchange(slot.session);
-    } catch (error) {
+    const { signal } = budget;
+    if (slot.busy) {
+      // Unlink abandoned requests immediately: they may each hold a full RL10 frame behind a slow call.
+      await new Promise<void>((resolve, reject) => {
+        const cancel = () => {
+          slot.waiting.delete(wake);
+          reject(signal.reason);
+        };
+        const wake = () => {
+          slot.waiting.delete(wake);
+          signal.removeEventListener('abort', cancel);
+          resolve();
+        };
+        slot.waiting.add(wake);
+        signal.addEventListener('abort', cancel, { once: true });
+      });
+    }
+    slot.busy = true;
+    const retire = () => {
       slot.session?.channel.close('closed');
       slot.socket?.terminate();
       slot.session = undefined;
+    };
+    try {
+      if (this.#slots.get(ref) !== slot) throw new PeerCallError('removed', 'peer relay cancelled');
+      remaining(budget);
+      signal.addEventListener('abort', retire, { once: true });
+      if (!slot.session || slot.session.channel.closed || slot.socket?.readyState !== WebSocket.OPEN) {
+        slot.socket?.terminate();
+        const session = await bounded(this.#open(slot, target, budget), budget);
+        if (this.#slots.get(ref) !== slot || session.channel.closed) throw new PeerCallError('closed', 'peer relay closed');
+        slot.session = session;
+      }
+      remaining(budget);
+      return await bounded(exchange(slot.session), budget);
+    } catch (error) {
+      retire();
       throw error;
     } finally {
-      release();
-      if (slot.tail === turn && this.#slots.get(ref) === slot) {
+      signal.removeEventListener('abort', retire);
+      const next = slot.waiting.values().next().value;
+      if (next) next();
+      else if (this.#slots.get(ref) === slot) {
+        slot.busy = false;
         if (!slot.session || slot.session.channel.closed) this.#slots.delete(ref);
         else {
           slot.idle = setTimeout(() => {
-            if (this.#slots.get(ref) !== slot || slot.tail !== turn) return;
+            if (this.#slots.get(ref) !== slot || slot.busy) return;
             this.#slots.delete(ref);
             slot.session?.channel.close('idle');
             slot.socket?.close();
@@ -86,7 +144,8 @@ export class PeerRelayPool {
     }
   }
 
-  async #open(slot: Slot, target: Target, timeout: number): Promise<Session> {
+  async #open(slot: Slot, target: Target, budget: PeerDeadline): Promise<Session> {
+    const timeout = Math.min(OPEN_MS, remaining(budget));
     const { hub, ref, identity, org, now } = target;
     const url = new URL('/machine/peer/' + encodeURIComponent(ref), hub.hub);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -106,10 +165,27 @@ export class PeerRelayPool {
       const timer = setTimeout(() => reject(new PeerCallError('hub-timeout', 'no presence on peer socket')), timeout);
       timer.unref();
       ws.once('unexpected-response', (_req, res) => {
-        clearTimeout(timer);
-        res.destroy();
         const status = res.statusCode ?? 0;
-        reject(new PeerCallError(status === 404 ? 'unknown-machine' : 'hub-http-' + status, 'hub refused peer relay (' + status + ')'));
+        const fail = (code: string) => {
+          clearTimeout(timer);
+          reject(new PeerCallError(code, 'hub refused peer relay (' + status + ')'));
+          res.destroy();
+        };
+        if (status !== 404) return fail(status === 503 ? 'hub-updating' : 'hub-http-' + status);
+        // An old Worker also returns 404. Only an explicit directory verdict proves the ref unknown.
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          body += chunk;
+          if (body.length > 4096) fail('hub-updating');
+        });
+        res.on('error', () => fail('hub-updating'));
+        res.on('end', () => {
+          try {
+            if (JSON.parse(body)?.error === 'unknown-machine') return fail('unknown-machine');
+          } catch { /* A pre-peer Worker can return text or HTML. */ }
+          fail('hub-updating');
+        });
       });
       ws.on('error', (error) => {
         clearTimeout(timer);
@@ -145,6 +221,7 @@ export class PeerRelayPool {
     // connectPeerChannel may dial another tag on the same carrier during paged catch-up.
     let nextTag = 1;
     const dial = (): ByteDuplex => {
+      remaining(budget);
       if (ws.readyState !== WebSocket.OPEN) throw new PeerCallError('hub-closed', 'peer socket closed');
       const tag = nextTag++;
       let assigned: number | undefined;
@@ -187,7 +264,7 @@ export class PeerRelayPool {
         onClose(fn) { onClose = fn; },
       };
     };
-    const channel = await connectPeerChannel(dial, identity, org, { machine: ref, timeoutMs: timeout, now });
+    const channel = await connectPeerChannel(dial, identity, org, { machine: ref, timeoutMs: Math.min(OPEN_MS, remaining(budget)), now });
     channel.onClose(() => {
       ws.close();
       if (slot.session?.channel === channel) {
@@ -199,9 +276,9 @@ export class PeerRelayPool {
       }
     });
     const next = replies(channel);
-    const ready = await next(timeout);
+    const ready = await next(Math.min(OPEN_MS, remaining(budget)));
     if (ready.t !== 'peer-ready' || ready.ref !== ref) throw new PeerCallError('protocol', 'expected peer-ready for target');
-    return { channel, next, capabilities: ready.capabilities };
+    return { identity, channel, next, capabilities: ready.capabilities };
   }
 }
 

@@ -758,6 +758,11 @@ export class Machine extends DeployedMachine {
     throw new Error(`a failure the suite injected into ${method}`);
   }
 
+  relayPresence(...args: Parameters<DeployedMachine['relayPresence']>): ReturnType<DeployedMachine['relayPresence']> {
+    this.relayFault('relayPresence');
+    return super.relayPresence(...args);
+  }
+
   relayRevoke(...args: Parameters<DeployedMachine['relayRevoke']>): ReturnType<DeployedMachine['relayRevoke']> {
     this.relayFault('relayRevoke');
     return super.relayRevoke(...args);

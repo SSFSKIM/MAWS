@@ -269,6 +269,47 @@ describe('desk-hub Phase 3 peer presence, certs push, rollout negotiation, and b
     }
   }, 12_000);
 
+  it('sweeps a legacy endpoint after its offline publication fails, even with a long grace period', async () => {
+    const observer = endpoint(macA);
+    const legacy = new FakeEndpoint({ hub: hub.url, credentials: macOld.credentials, ref: macOld.ref, heartbeats: false });
+    await hub.timing(`ref:${macOld.ref}`, { heartbeatMs: 150, leaseMs: 600, graceMs: 60_000 });
+    try {
+      await observer.connect();
+      await observer.next((f) => f.t === 'machines-all', 'snapshot');
+      await legacy.connect();
+      await observer.next((f) => f.t === 'machines' && (f.machine as MachinePresence).ref === macOld.ref && (f.machine as MachinePresence).online, 'legacy online');
+      await hub.registryLacks('presence-offline');
+      const from = observer.frames.length;
+      await legacy.close();
+      await observer.next((f) => f.t === 'machines' && (f.machine as MachinePresence).ref === macOld.ref && !(f.machine as MachinePresence).online, 'legacy lease expiry', from, 2500);
+    } finally {
+      await hub.registryLacks(null);
+      await hub.timing(`ref:${macOld.ref}`, { heartbeatMs: 15_000, leaseMs: 60_000, graceMs: 60_000 });
+      await observer.close();
+      await legacy.close();
+    }
+  });
+
+  it('redelivers a lost readiness delta without a reconnect or a new status change', async () => {
+    const observer = endpoint(macA);
+    const target = endpoint(macB);
+    try {
+      await observer.connect();
+      await observer.next((f) => f.t === 'machines-all', 'snapshot');
+      await target.connect();
+      await target.next((f) => f.t === 'machines-all', 'target snapshot');
+      await observer.next((f) => f.t === 'machines' && (f.machine as MachinePresence).ref === macB.ref, 'initial target delta');
+      await hub.relayFault(macA.ref, 'relayPresence', 1);
+      const from = observer.frames.length;
+      target.sendText(status);
+      await observer.next((f) => f.t === 'machines' && (f.machine as MachinePresence).ref === macB.ref && (f.machine as MachinePresence).sminosPeerRpc, 'recovered readiness', from, 4000);
+      expect(observer.ends).toEqual([]);
+    } finally {
+      await observer.close();
+      await target.close();
+    }
+  }, 8000);
+
   it('forces reconnect rather than leaving discovery without a snapshot', async () => {
     const ep = endpoint(macA);
     await hub.registryLacks('presence-snapshot');
@@ -311,10 +352,19 @@ describe('desk-hub Phase 3 peer presence, certs push, rollout negotiation, and b
     expect(selfRes.status).toBe(400);
     expect((await selfRes.json()) as { error: string }).toMatchObject({ error: 'wrong-machine' });
 
-    const unkRes = await fetch(`${hub.url}/machine/peer/nonexistent-ref`, {
+    for (const name of ['mac-b', 'long-machine-name-as-a-ref']) {
+      if (name !== 'mac-b') await listed(name);
+      const byName = await fetch(`${hub.url}/machine/peer/${name}`, {
+        headers: { 'CF-Access-Client-Id': macA.credentials.clientId, 'CF-Access-Client-Secret': macA.credentials.clientSecret },
+      });
+      expect([400, 404]).toContain(byName.status);
+      expect(await byName.json()).toMatchObject({ error: 'unknown-machine' });
+    }
+    const unkRes = await fetch(`${hub.url}/machine/peer/nonexistent-ref-0000`, {
       headers: { 'CF-Access-Client-Id': macA.credentials.clientId, 'CF-Access-Client-Secret': macA.credentials.clientSecret },
     });
     expect(unkRes.status).toBe(404);
+    expect(await unkRes.json()).toEqual({ error: 'unknown-machine' });
 
     const orgView = memoryOrgView({ chain });
     const idA: PeerMachineIdentity = { org: ORG, ref: macA.ref, key: macA.key, build: 'test-a', capabilities: ['peer-rpc'] };

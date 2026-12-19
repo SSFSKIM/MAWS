@@ -1,14 +1,15 @@
 // Phase 3 Step A3: end-to-end live host presence, RL10 peer-hello door, confidential peer RL2 RPC,
 // owner-subset + session-owner + policy + ceiling authorization, and composite peer ledger scoping
 // across real Endpoint instances and a real Miniflare desk-hub.
+import { createServer } from 'node:http';
 import * as fs from 'node:fs';
 import { WebSocket } from 'ws';
 import { join } from 'node:path';
 import { base64urlEncode, generateSigningKey, keyId, memoryOrgView, openPeerChannel, signRecord, SIGNING_DOMAINS, type ByteDuplex, type Channel, type PeerStatusFrame } from 'org-protocol';
-import { encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey } from 'desk-hub/protocol';
+import { delegationFor, type ProvisioningKeyIssued, encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey } from 'desk-hub/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createEndpoint, type Endpoint } from '../../src/endpoint';
-import { fakeServices, type FakeServices } from './fake-services';
+import { createEndpoint, enrollDelegated, type Endpoint } from '../../src/endpoint';
+import { fakeServices, mintRef, type FakeServices } from './fake-services';
 import { ADMIN, startHubScene, sleep, until, type Frame, type HubScene } from './hub-scene';
 import { successor } from './org-fixtures';
 import { PeerPresenceTracker, PeerRpc } from '../../src/endpoint/peer-rpc';
@@ -279,6 +280,66 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
     }
   }, 15_000);
 
+  it.each(['peer-query', 'peer-tombstone'])('preserves the pinned ref when %s cannot establish standing', async (t) => {
+    const door = await openPeerDoor(svcA);
+    try {
+      for (const targetRef of [mintRef(), svcOther.machine.ref]) {
+        const opId = 'pinned-recovery-01';
+        door.send({ t, opId, targetRef, opCreated: new Date().toISOString() });
+        expect(await door.next((f) => f.opId === opId, 'unavailable recovery')).toMatchObject({ state: 'unavailable', targetRef });
+      }
+    } finally {
+      door.close();
+    }
+  });
+
+  it.each(['done', 'refused'])('queries for durable evidence when a %s operation wins a tombstone race', async (state) => {
+    const door = await openPeerDoor(svcA);
+    const opId = 'tombstone-loses-' + state;
+    const peer = svcA.machine.ref;
+    const opCreated = new Date().toISOString();
+    const outcome = state === 'done' ? { state, result: { thread: 'winner' } } : { state, code: 'denied', message: 'declined' };
+    try {
+      door.send({ t: 'peer-tombstone', opId, targetRef: svcB.machine.ref, opCreated });
+      await smB.next((f) => f.t === 'tombstone' && f.opId === opId, 'tombstone');
+      smB.send({ t: 'tombstoned', peer, opId, ok: false, state, binding: { project: 'repo' } });
+      const query = await smB.next((f) => f.t === 'query' && f.opId === opId, 'winner query', 1500);
+      expect(query).toMatchObject({ opCreated, peer });
+      smB.send({ t: 'queried', peer, opId, state, outcome });
+      expect(await door.next((f) => f.opId === opId, 'winner')).toMatchObject({ state, ok: false, outcome });
+    } finally {
+      door.close();
+    }
+  });
+
+  it('does not dispatch an expired or disconnected call queued behind a live action', async () => {
+    const first = await openPeerDoor(svcA);
+    const timed = await openPeerDoor(svcA);
+    const gone = await openPeerDoor(svcA);
+    const frame = { t: 'peer-rpc', target: 'mac-b', opCreated: new Date().toISOString(), rpc: 'peer.spawn', args: { task: 'test', cwd: '/repo' } };
+    const opId = 'queue-first-00001';
+    try {
+      first.send({ ...frame, opId });
+      const { nonce } = (await smB.next((f) => (f.rpc as Frame)?.opId === opId, 'blocking action')).rpc as Frame;
+      gone.send({ ...frame, opId: 'queue-gone-000001' });
+      await gone.next((f) => f.t === 'peer-welcome', 'second door ready');
+      gone.close();
+      timed.send({ ...frame, timeoutMs: 150, opId: 'queue-timed-00001' });
+      expect(await timed.next((f) => f.t === 'peer-result', 'queue timeout', 1200)).toMatchObject({ state: 'refused', code: 'timeout' });
+      smB.send({ t: 'rpc-result', peer: svcA.machine.ref, project: 'repo', opId, nonce, outcome: { state: 'done', result: {} } });
+      expect(await first.next((f) => f.opId === opId, 'first completed')).toMatchObject({ state: 'done' });
+      const barrier = 'queue-barrier-001';
+      first.send({ t: 'peer-query', opId: barrier, opCreated: frame.opCreated, targetRef: svcB.machine.ref });
+      await smB.next((f) => f.opId === barrier, 'queue drained', 1500);
+      expect(smB.received.filter((f) => String((f.rpc as Frame)?.opId).startsWith('queue-'))).toHaveLength(1);
+    } finally {
+      first.close();
+      timed.close();
+      gone.close();
+      epA.peerRpc.closeAll('removed');
+    }
+  });
+
   it('pins unknown results after dispatch and ignores completions from a different attempt', async () => {
     const door = await openPeerDoor(svcA);
     const opId = 'peer-uncertain-00001';
@@ -293,8 +354,8 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
       expect(first.nonce).not.toBe(second.nonce);
       const done = { t: 'rpc-result', peer: svcA.machine.ref, project: 'repo', opId };
       smB.send({ ...done, nonce: first.nonce, outcome: { ok: false, code: 'op-conflict' } });
-      smB.send({ ...done, nonce: second.nonce, outcome: { ok: true } });
-      expect(await door.next((f) => f.id === 'second', 'second result')).toMatchObject({ state: 'done', outcome: { ok: true } });
+      smB.send({ ...done, nonce: second.nonce, outcome: { state: 'done', result: {} } });
+      expect(await door.next((f) => f.id === 'second', 'second result')).toMatchObject({ state: 'done', outcome: { state: 'done', result: {} } });
     } finally {
       door.close();
     }
@@ -395,7 +456,7 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
         project: 'proj-remote',
         opId,
         nonce: rpc.nonce,
-        outcome: { ok: true, thread: 'remote-thread-1' },
+        outcome: { state: 'done', result: { thread: 'remote-thread-1' } },
       });
       const ack = await smB.next((f) => f.t === 'rpc-ack' && f.opId === opId, 'sminosB rpc-ack');
       expect(ack.peer).toBe(svcA.machine.ref);
@@ -420,14 +481,14 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
       targetRef: svcB.machine.ref,
       opId,
       state: 'done',
-      outcome: { ok: true, thread: 'remote-thread-1' },
+      outcome: { state: 'done', result: { thread: 'remote-thread-1' } },
     });
 
     // peer-query scoped by peer:<refA>:<opId>
     const qHandled = (async () => {
       const q = await smB.next((f) => f.t === 'query' && f.opId === opId, 'sminosB peer query');
       expect(q.peer).toBe(svcA.machine.ref);
-      smB.send({ t: 'queried', peer: svcA.machine.ref, opId, state: 'done', outcome: { ok: true, thread: 'remote-thread-1' } });
+      smB.send({ t: 'queried', peer: svcA.machine.ref, opId, state: 'done', outcome: { state: 'done', result: { thread: 'remote-thread-1' } } });
     })();
     door.send({ t: 'peer-query', id: 'req-q', targetRef: svcB.machine.ref, opId, opCreated });
     const qRes = await door.next((f) => f.id === 'req-q', 'peer-queried');
@@ -438,7 +499,7 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
       targetRef: svcB.machine.ref,
       opId,
       state: 'done',
-      outcome: { ok: true, thread: 'remote-thread-1' },
+      outcome: { state: 'done', result: { thread: 'remote-thread-1' } },
     });
 
     // peer-tombstone scoped by peer:<refA>:<opId>
@@ -446,7 +507,7 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
     const tHandled = (async () => {
       const t = await smB.next((f) => f.t === 'tombstone' && f.opId === op2, 'sminosB peer tombstone');
       expect(t.peer).toBe(svcA.machine.ref);
-      smB.send({ t: 'tombstoned', peer: svcA.machine.ref, opId: op2, ok: true, state: 'tombstoned' });
+      smB.send({ t: 'tombstoned', peer: svcA.machine.ref, opId: op2, ok: true });
     })();
     door.send({ t: 'peer-tombstone', id: 'req-t', targetRef: svcB.machine.ref, opId: op2, opCreated });
     const tRes = await door.next((f) => f.id === 'req-t', 'peer-tombstoned');
@@ -462,6 +523,27 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
 
     door.close();
   }, 20_000);
+
+  it.each([
+    { state: 'done', result: { stopped: true } },
+    { state: 'failed', error: { code: 'interrupted', message: 'not confirmed' } },
+    { state: 'refused', error: { code: 'unsupported', message: 'not a seat' } },
+    { state: 'refused', code: 'stale-session', message: 'session moved' },
+  ])('passes through the $state peer.stop outcome with an empty thread stamp', async (outcome) => {
+    const door = await openPeerDoor(svcA);
+    const opId = crypto.randomUUID();
+    try {
+      const args = { mode: 'halt', session: crypto.randomUUID(), thread: '', project: '', force: false, purge: false };
+      door.send({ t: 'peer-rpc', target: 'mac-b', opId, opCreated: new Date().toISOString(), rpc: 'peer.stop', project: '', args });
+      const { nonce } = (await smB.next((f) => (f.rpc as Frame)?.opId === opId, 'peer.stop', 1200)).rpc as Frame;
+      smB.send({ t: 'rpc-result', project: '', opId, peer: svcA.machine.ref, nonce, outcome });
+      const reply = await door.next((f) => f.opId === opId, 'terminal verdict');
+      expect(reply).toMatchObject({ state: outcome.state, outcome });
+      if (outcome.state !== 'done') expect(reply).toMatchObject(outcome.error ?? outcome);
+    } finally {
+      door.close();
+    }
+  });
 
   it('enforces self-dial, owner-subset, session-owner, allow_peer_rpc, read_only, and permission ceiling gates', async () => {
     const door = await openPeerDoor(svcA);
@@ -572,8 +654,116 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
   }, 20_000);
 });
 
+describe('live peer discovery and key changes', () => {
+  const dispatch = async (target: string, sm: FakeSminos, args: Record<string, unknown>, caller?: { session: string }) => {
+    const door = await openPeerDoor(svcA);
+    const opId = 'peer-' + crypto.randomUUID().replaceAll('-', '');
+    try {
+      door.send({ t: 'peer-rpc', target, opId, opCreated: new Date().toISOString(), rpc: 'peer.spawn', args, caller, timeoutMs: 5000 });
+      const rpc = await until(() => {
+        const early = door.received.find((f) => f.opId === opId);
+        if (early) throw new Error(JSON.stringify(early));
+        return sm.received.map((f) => f.rpc as Frame).find((r) => r?.opId === opId);
+      }, 'target dispatcher', 3500);
+      expect(rpc).toMatchObject({ peer: svcA.machine.ref, args });
+      sm.send({ t: 'rpc-result', opId, peer: svcA.machine.ref, nonce: rpc.nonce, project: '', outcome: { state: 'done', result: { thread: 'started' } } });
+      return await door.next((f) => f.opId === opId, 'completed spawn');
+    } finally {
+      door.close();
+    }
+  };
+
+  it('delivers the SpawnThread wire shape, including canonical channels and thread metadata', async () => {
+    const session = crypto.randomUUID();
+    smA.send({
+      t: 'member', project: 'proj', session, alias: 'lead', lane: 'A', state: 'idle', cwd: '/tmp/proj', owners: ['@machine'],
+      ownersProof: [], origin: { kind: 'terminal' }, principal: '@machine', inference: { kind: 'slot', configDir: '/tmp/claude' },
+      access: 'listed', shares: [], policyRev: 1,
+    });
+    smA.send({ t: 'restated' });
+    await until(() => epA.rl10.members.get(session) && !epA.rl10.members.restating, 'local caller');
+    const args = {
+      alias: 'worker', task: 'build', cwd: '/checkouts/other', origin: null, worktree: '', brief: '', model: '', effort: '',
+      permission_mode: 'auto', channels: [{ id: crypto.randomUUID(), name: 'eng' }], no_channel: false, agent: '',
+      by: { session, alias: 'lead', short: session.slice(0, 8), project: 'proj', project_name: 'Project', machine: 'mac-a' },
+      thread: { report_to: '@proj/deadbeef', by_agent: 'a1' }, org: scene.chain.at(-1)!.state.org,
+    };
+    expect(await dispatch('mac-b', smB, args, { session })).toMatchObject({ state: 'done', targetRef: svcB.machine.ref });
+    expect(await dispatch('mac-b', smB, { task: 'remote', remote: 'host/project', by: null, channel: null, thread: null })).toMatchObject({ state: 'done' });
+  });
+
+  it('reauthorizes after the initiator catches up one signed head in p2', async () => {
+    epA.peerRpc.closeAll('removed');
+    const next = await successor(scene.chain.at(-1)!, [scene.a1], () => {});
+    await epB.parts!.org.advance([next], []);
+    expect(epA.parts!.org.head().state.version).toBe(next.state.version - 1);
+    try {
+      expect(await dispatch('mac-b', smB, { task: 'catch up', cwd: '/repo' })).toMatchObject({ state: 'done' });
+      expect(epA.parts!.org.head().state.version).toBe(next.state.version);
+    } finally {
+      expect((await scene.hub.fetchAs(ADMIN, '/api/org/state', { body: next })).status).toBe(201);
+      scene.chain.push(next);
+    }
+  });
+
+  it('retires a pooled socket when the same target ref acquires a different key', async () => {
+    epA.peerRpc.closeAll('removed');
+    const send = vi.spyOn(WebSocket.prototype, 'send');
+    const org = epA.parts!.org;
+    const head = structuredClone(org.head());
+    const replacement = await generateSigningKey();
+    try {
+      await dispatch('mac-b', smB, { task: 'open', cwd: '/repo' });
+      const socket = send.mock.contexts.find((ws) => (ws as WebSocket).url.includes('/machine/peer/')) as WebSocket;
+      expect(socket.readyState).toBe(WebSocket.OPEN);
+      head.state.machines.find((m) => m.ref === svcB.machine.ref)!.pub = replacement.pub;
+      const read = vi.spyOn(org, 'head').mockReturnValue(head);
+      try {
+        epA.peerRpc.adopted();
+        await until(() => socket.readyState !== WebSocket.OPEN, 'obsolete pooled session closed', 1500);
+      } finally {
+        read.mockRestore();
+      }
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  it('discovers a delegated VM enrolled after A connected and sends its first name-addressed RPC', async () => {
+    const issued = await (await scene.hub.fetchAs(ADMIN, '/api/provisioning-keys', {
+      body: { label: 'devcloud', prefix: 'vm-', max_uses: null, offline_revoke_s: null },
+    })).json() as ProvisioningKeyIssued;
+    const key = await generateSigningKey(true);
+    const next = await successor(scene.chain.at(-1)!, [scene.a1], (s) => {
+      s.delegations.push(delegationFor(issued.key, key.pub, [scene.A]));
+    });
+    expect((await scene.hub.fetchAs(ADMIN, '/api/org/state', { body: next })).status).toBe(201);
+    scene.chain.push(next);
+    await until(() => epA.parts!.org.head().state.version === next.state.version, 'A sees delegation');
+    const ref = mintRef(issued.key.id);
+    const services = fakeServices({ ref });
+    const vm = createEndpoint({ build: 'test', authorization: { settingsMode: () => 'auto' } });
+    let sm: FakeSminos | undefined;
+    try {
+      expect(epA.parts!.org.certificates().certs.some((c) => c.body.machine === ref)).toBe(false);
+      await vm.start(services);
+      await enrollDelegated({
+        hub: scene.hub.url, org: next.state.org, roots: next.state.root.keys, recoveryPub: next.state.root.recoveryPub, token: issued.token,
+        delegation: { id: issued.key.id, prefix: issued.key.prefix, privateJwk: await crypto.subtle.exportKey('jwk', key.privateKey) }, name: 'vm-new',
+      }, vm);
+      sm = await connectSminos(services, PEER_CAPS);
+      await smA.next((f) => f.t === 'org' && Array.isArray(f.machines) && f.machines.some((m) => m.ref === ref && m.sminos_peer_rpc), 'fresh VM in A directory');
+      expect(await dispatch('vm-new', sm, { task: 'build', cwd: '/repo' })).toMatchObject({ state: 'done', targetRef: ref });
+    } finally {
+      sm?.close();
+      await vm.stop();
+      services.cleanup();
+    }
+  }, 20_000);
+});
+
 describe('peer target standing and discovery', () => {
-  const setup = async () => {
+  const setup = async (hub?: string) => {
     const key = await generateSigningKey();
     const authority = await generateSigningKey();
     const vmKey = await generateSigningKey();
@@ -594,13 +784,14 @@ describe('peer target standing and discovery', () => {
       { org, machine: vm, name: 'vm-new', pub: vmKey.pub, delegation: id, use: 1, issued: new Date().toISOString() },
       authority.privateKey, authority.pub);
     const view = { ...memoryOrgView({ chain }), actionsRefusal: vi.fn((): string | null => null) };
+    let complete!: Parameters<import('../../src/endpoint/peer-rpc').PeerRpcContext['rl10']['onPeerResult']>[0];
     const calls: string[] = [];
     const statuses: PeerStatusFrame[] = [];
     const sync = vi.fn(async () => {});
     let mode = 'auto';
     const peer = new PeerRpc({
       identity: () => ({ ref, org, name: 'target', key, capabilities: ['peer-rpc'], build: 'test' }),
-      target: () => null, org: () => view, adopt: async () => {},
+      target: () => hub ? { hub, ref, credentials: { clientId: 'fake', clientSecret: 'fake' } } : null, org: () => view, adopt: async () => {},
       policy: () => ({ read_only: false, ceiling: 'settings' }), settingsMode: () => mode,
       sendHub: (frame) => { statuses.push(frame); return true; },
       syncAfter: sync,
@@ -609,7 +800,7 @@ describe('peer target standing and discovery', () => {
         peerRpc: () => { calls.push('act'); return { ok: true }; },
         peerQuery: async () => { calls.push('query'); return { state: 'not-received' }; },
         peerTombstone: async () => { calls.push('tombstone'); return { state: 'tombstoned', ok: true }; },
-        onPeerResult: () => () => {}, restate: () => {},
+        onPeerResult: (listener) => { complete = listener; return () => {}; }, restate: () => {},
       },
       now: Date.now, log: () => {},
     });
@@ -634,7 +825,7 @@ describe('peer target standing and discovery', () => {
       return openPeerChannel(io, { ref: vm, org, key: vmKey, cert, capabilities: ['peer-rpc'], build: 'test' },
         memoryOrgView({ chain, certificates: { certs: [cert], retirements: [] } }), { machine: ref, timeoutMs: 1500 });
     };
-    return { peer, view, calls, dial, sync, statuses, vm, change: () => { mode = 'plan'; } };
+    return { peer, view, complete, calls, dial, sync, statuses, vm, change: () => { mode = 'plan'; } };
   };
 
   it.each(['peer-act', 'peer-query', 'peer-tombstone'])('uses the inline cert through rechecks and fences %s against a standing change', async (t) => {
@@ -656,6 +847,50 @@ describe('peer target standing and discovery', () => {
       expect(calls).toEqual(['query']);
     } finally {
       peer.stop();
+    }
+  });
+
+  it('withholds a pending completion during a standing recheck that removes the caller', async () => {
+    const { peer, dial, calls, view, vm, complete } = await setup();
+    try {
+      const ch = await dial();
+      const opId = 'standing-reply-01';
+      const opCreated = new Date().toISOString();
+      const replies: string[] = [];
+      ch.onMessage((m) => replies.push(m.t));
+      await ch.send({ t: 'peer-act', opId, opCreated, created: opCreated, nonce: 'attempt', rpc: 'peer.spawn', args: { task: 'test', cwd: '/repo' } });
+      await until(() => calls.length && replies.includes('peer-ack'), 'action accepted', 1500);
+      view.actionsRefusal.mockReturnValue('state-too-old');
+      peer.adopted();
+      complete({ opId, nonce: 'attempt', peer: vm, project: 'repo', outcome: { state: 'done', result: {} } });
+      await until(() => ch.closed, 'removed caller closed', 1500);
+      expect(replies).not.toContain('peer-done');
+    } finally {
+      peer.stop();
+    }
+  });
+
+  it.each([
+    [404, '{"error":"unknown-machine"}', 'refused', 'unknown-machine'],
+    [404, 'not found', 'unavailable', 'hub-updating'],
+    [503, 'updating', 'unavailable', 'hub-updating'],
+  ] as const)('classifies a %s %s peer upgrade response', async (status, body, state, code) => {
+    const server = createServer((_req, res) => res.writeHead(status).end(body));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('no hub address');
+    const { peer } = await setup('http://127.0.0.1:' + address.port);
+    const send = vi.fn();
+    try {
+      peer.hubWelcomed(['peers']);
+      await peer.handleDoorFrame({ id: 1, send, close() {}, closed: false }, {
+        t: 'peer-rpc', opId: 'upgrade-check-001', opCreated: new Date().toISOString(), target: 'mac-b', rpc: 'peer.spawn', args: { task: 'test', cwd: '/repo' },
+      });
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ state, code }));
+    } finally {
+      peer.stop();
+      server.close();
+      server.closeAllConnections();
     }
   });
 

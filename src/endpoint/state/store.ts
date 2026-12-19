@@ -480,7 +480,12 @@ export class EndpointState {
       const ledger = read(FILES.ledger, LedgerSchema);
       const enrollment = read(FILES.enrollment, EnrollmentSchema);
       const org = read(FILES.org, OrgSchema);
-      const policy = read(FILES.policy, PolicySchema);
+      const policy = read(FILES.policy, z.preprocess((value) => {
+        if (typeof value === 'object' && value !== null && 'allow_peer_rpc' in value && typeof value.allow_peer_rpc !== 'boolean') {
+          return { ...value, read_only: true, allow_peer_rpc: false };
+        }
+        return value;
+      }, PolicySchema));
       const listings = read(FILES.listings, ListingsSchema);
       const notified = read(FILES.notified, NotifiedSchema);
       // C6.3: kept by this module alone; one that does not hold its shape is nothing kept, never a refusal

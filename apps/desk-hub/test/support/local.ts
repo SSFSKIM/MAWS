@@ -672,7 +672,7 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     },
     /** Makes a machine's ref object throw from its next `times` calls of `method` (`relayRevoke`, `relayState`,
      * `relayProjects`). */
-    async relayFault(ref: string, method: 'relayRevoke' | 'relayState' | 'relayProjects', times: number) {
+    async relayFault(ref: string, method: 'relayRevoke' | 'relayState' | 'relayProjects' | 'relayPresence', times: number) {
       await seam('MACHINE', `ref:${ref}`, RELAY_FAULT_PATH, { method, times });
     },
     /** Makes a machine's ref object refuse `relayProjects` as one of the build before projects records (`'projects'`),

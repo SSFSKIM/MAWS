@@ -758,7 +758,8 @@ export class Endpoint implements EndpointModule {
     this.rl10.onLink((connected) => {
       if (connected) this.registry.sminosLinked();
       this.registry.knownMoved();
-      this.peerRpc.sminosMoved();
+      // The RL10 hello already restates the directory and revocations immediately after these listeners.
+      this.peerRpc.publishStatus();
     });
     this.rl10.onProjects(() => this.registry.knownMoved());
     this.channels = new Channels({
@@ -1359,6 +1360,7 @@ export class Endpoint implements EndpointModule {
         this.#judgments++;
         this.#speaks = false;
         this.#syncRl10();
+        this.peerRpc.closeAll('removed');
         this.channels.keyReplaced(key.pub);
         void this.#judge();
         // New credentials: the link under the old ones ends, and a stop it came to is cleared; it opens again once the
@@ -1424,6 +1426,7 @@ export class Endpoint implements EndpointModule {
     this.#reach?.judge(); // C6.4 (R6): the enrolment is gone in this step, before its link is closed
     if (this.#timer !== null) clearInterval(this.#timer);
     this.#timer = null;
+    this.peerRpc.closeAll('removed');
     await this.rl10.unserve();
     await this.channels.closeAll('removed');
     await this.#direct?.stop();

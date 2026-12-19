@@ -120,7 +120,7 @@ async function refFrom<T>(lookup: () => Promise<T>): Promise<T | Response> {
   try {
     return await lookup();
   } catch (error) {
-    if (lacksMethod(error, 'machineRefOf') || lacksMethod(error, 'machineRefNamed')) return json(503, { error: 'hub-updating', message: 'connect again' });
+    if (lacksMethod(error, 'machineRefOf') || lacksMethod(error, 'machineRefNamed') || lacksMethod(error, 'peerMachineRef')) return json(503, { error: 'hub-updating', message: 'connect again' });
     throw error;
   }
 }
@@ -384,7 +384,14 @@ async function machine(request: Request, url: URL, env: Env, registry: DurableOb
             : 'the org state lists no machine of this name',
       });
     }
-    const targetRef = await refFrom(() => registry.machineRefNamed(decodeURIComponent(peerSocket[1])));
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(peerSocket[1]);
+    } catch {
+      return json(400, { error: 'unknown-machine' });
+    }
+    if (!isMachineRef(decoded)) return json(404, { error: 'unknown-machine' });
+    const targetRef = await refFrom(() => registry.peerMachineRef(decoded));
     if (targetRef instanceof Response) return targetRef;
     if (targetRef === null) return json(404, { error: 'unknown-machine' });
     if (targetRef === caller.ref) return json(400, { error: 'wrong-machine', message: 'a machine cannot open a peer relay to itself' });
