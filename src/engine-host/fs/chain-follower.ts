@@ -16,6 +16,7 @@ import { branchName } from '@shared/sessions/branch';
 import type { TranscriptSummary } from '@shared/wire/store';
 import { TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
 import { crc32 } from 'node:zlib';
+import type { PrefixHasher } from './prefix-digest';
 import { continuedSuccessor } from './summarize';
 import { arrayBytes, bufferBytes, mapBytes, objectBytes, roughBytes, setBytes, WORD } from './index-footprint';
 import { NO_KEY, ROW_DIAGNOSTIC, ROW_ENDS_TURN, ROW_HUMAN_PROMPT, ROW_LOCAL_CAVEAT, ROW_LOCAL_COMMAND, ROW_NO_RESPONSE, ROW_OPENS_TURN, ROW_OWN, ROW_PROGRESS, ROW_SIDECHAIN, ROW_STARTS_TURN, ROW_TOOL_RESULT, RowTable, TYPE_ASSISTANT, TYPE_ATTACHMENT, TYPE_USER, UuidKeys, type Skeleton } from './row-columns';
@@ -109,6 +110,7 @@ export interface FileReader {
 }
 
 export interface ChainFollowerOptions {
+  digest?: PrefixHasher; // SB-7: only the sealed bytes of the first pass
   subagents?: SubagentLookup; // the sidecar metas the backfill consults for `Agent` tool uses
   // The live holders of this transcript's session now (the registry's live records naming it). Absent: none, so the
   // terminal-rewind reading is decided by the transcript's shape alone.
@@ -282,10 +284,11 @@ class FollowerCore {
   }
 
   // One chunk read at the cursor: dispatch every complete line, keep the remainder, advance the cursor.
-  async consume(chunk: Buffer): Promise<void> {
+  async consume(chunk: Buffer, digest?: PrefixHasher): Promise<void> {
     const buf = this.partial.length === 0 ? chunk : Buffer.concat([this.partial, chunk]);
     const base = this.offset - this.partial.length;
     let lineStart = 0;
+    let hashFrom = 0;
     for (;;) {
       const newline = buf.indexOf(NEWLINE, lineStart);
       if (newline === -1) break;
@@ -299,6 +302,10 @@ class FollowerCore {
           return;
         }
         await this.dispatchLine(line, this.deferredLine);
+        // The parser already re-read the sealed oversized line. Hash that copy, then its newline and
+        // the remaining sealed lines from this page. The open line never enters the digest (SB-7).
+        digest?.update(line);
+        hashFrom = newline;
         this.deferredLine = null;
       } else {
         await this.dispatchLine(buf.subarray(lineStart, newline), base + lineStart);
@@ -307,6 +314,7 @@ class FollowerCore {
     }
     this.offset += chunk.length;
     if (this.deferredLine !== null) return;
+    if (lineStart > hashFrom) digest?.update(buf.subarray(hashFrom, lineStart));
     this.partial = Buffer.from(buf.subarray(lineStart));
     if (this.partial.length > MAX_PARTIAL_BYTES) {
       this.deferredLine = this.offset - this.partial.length;
@@ -1357,7 +1365,7 @@ export class ChainFollower {
     while (core.offset < toSize) {
       const chunk = await this.reader.read(core.offset, Math.min(PAGE_BYTES, toSize - core.offset));
       if (this.stopped || chunk.length === 0) return false;
-      await core.consume(chunk);
+      await core.consume(chunk, this.backfillEnded ? undefined : this.options.digest);
       this.changes += 1;
       if (this.stopped || core.interrupted) return false;
       if (flushEachPage) this.flush(core);
