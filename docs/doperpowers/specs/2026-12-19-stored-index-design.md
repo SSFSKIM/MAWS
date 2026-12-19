@@ -70,12 +70,21 @@ Five invariants close them, and the sections below apply them.
 
 **SB-18. Private candidate.** A load is built and checked out of sight, then committed in one step:
 1. **Restore.** The candidate is restored from the checkpoint. It is in no service map: no request, poke, watcher, reconciler or workflow writer can find it. A request for the session waits on its start as on any starting follow (`ensureFollow`'s `starting`). It gets B-12's not-ready answer once `SNAPSHOT_WAIT_MS` has passed in all, as during any first read.
-2. **Capture.** A stat S₀ is taken. The candidate checks the prefix (§4) and reads [E, S₀.size) through the restored resolver, delivering to its own index. Then a stat S₁ is taken.
-3. **Check for drift.** The capture is stable when S₀ and S₁ agree on device, inode, birth time, size, modification time and change time, and every read in between returned its full length. On drift, the candidate is checked once more over [0, E′), where E′ is the end of the capture's last sealed line. That check runs against the digest the capture extended to E′, between a new pair of stats that must agree with each other. A second drift, a mismatch, or a short read falls back cold.
+2. **Capture.**
+   - A stat S₀ is taken, and the candidate checks the prefix [0, E) (§4).
+   - It reads [E, S₀.size) through the restored resolver, delivering to its own index.
+   - A stat S₁ is taken, and the candidate reads on to S₁.size, the last size it saw.
+3. **Drift.** The capture has drifted when any stat during it shows another device, inode or birth time, or a size smaller than any size seen before, or when any read comes back short. Growth on the same file is not drift: it is an append, and the capture reads it. A drifted candidate falls back cold, and so does a mismatched check.
 4. **Fall back cold.** The candidate is discarded and the same start reads the file from nothing, exactly as today. A candidate is never reconciled against the file.
-5. **Commit.** Only a stable candidate is committed: it enters the service map in one synchronous step, and from then on it is an ordinary follow in `backfilling`. Bytes appended after S₁ are read by its ordinary syncs. Its end-of-read step runs after the commit (SB-4). Workflow writers see the entry only after the commit, so a fallback loses nothing, because nothing was shown.
+5. **Commit.** Only a candidate that matched its check and did not drift is committed. It enters the service map in one synchronous step, and from then on it is an ordinary follow in `backfilling`. Bytes appended after the capture are read by its ordinary syncs. Its end-of-read step runs after the commit (SB-4). Workflow writers see the entry only after the commit, so a fallback loses nothing, because nothing was shown.
 
-*Why:* the check of a long prefix takes time. During it, a rewrite under the same inode can change a line the check has already hashed, or replace the unread suffix, and `FsFileReader.read` guards only the inode. Requiring the stats to stay stable across the whole capture makes the digest describe the bytes the suffix was read against. Keeping the candidate private is what makes a fallback free: the watcher and the reconciler sync and deliver workflow progress to entries in the map, outside the follower's queue, so a candidate in the map would have taken progress it then lost.
+*Why growth is not drift:* mawsd keeps sessions running across a relaunch, so a transcript that is still being written while its candidate checks it is the common case the store exists for. A rule that read such a transcript cold would defeat the store.
+
+*What the exact check covers:* the check the owner ruled (SI-1) binds the stored prefix [0, E) against the file as it is read now. Across the capture's short window, a file that only grew under the same inode and birth time is taken to be appended to. This is the same assumption the live follow makes between any two of its reads (the parent's §7, K-3). A replacement (`FsFileReader.read` answers no bytes for another inode) and a shrink both count as drift.
+
+*The residual, accepted:* a rewrite in place under the same inode, landing during the check window, is not detected. That is the same exposure a live follow carries between any two reads, accepted there and accepted here for the same reason.
+
+*Why private:* keeping the candidate private is what makes a fallback free. the watcher and the reconciler sync and deliver workflow progress to entries in the map, outside the follower's queue, so a candidate in the map would have taken progress it then lost.
 
 **SB-19. One snapshot per read.** The store answers a read with one file's bytes: its header and its sections, verified together by its trailing checksum. If the file was replaced since the catalog saw it, the store answers a miss. The catalog's header (`lookup`) is a hint for SI-2's decision only, never what a load uses. *Why:* a rename can land between reading a header and reading sections, and a header from one generation with sections from another would load a checkpoint that never existed.
 
@@ -112,7 +121,7 @@ It holds no closure, timer, promise, pin, page-cache entry, client hold, log lin
 ### 2. A load is the rest of a first read
 
 **SB-4.** A load goes on from its commit (SB-18) as a first read does:
-1. **Read what was appended.** Bytes appended after S₁ are read by the committed follow's ordinary syncs, through the same resolver. They use this run's outside answers: the holders, ownership, and the subagent sidecars, with the agent listing caught up first. Pending agents are asked again where the mapping asks them, at their result and notification rows. Nothing polls them eagerly.
+1. **Read what was appended.** Bytes appended after the capture are read by the committed follow's ordinary syncs, through the same resolver. They use this run's outside answers: the holders, ownership, and the subagent sidecars, with the agent listing caught up first. Pending agents are asked again where the mapping asks them, at their result and notification rows. Nothing polls them eagerly.
 2. **End the read.** The end-of-read step runs as for any first read: SB-16 and SB-2 decide a fresh checkpoint inside its guard (written only when E moved, SB-13), and the exit is decided now. The newest window is placed and sent once before `following` (K-19, B-13). Then the workflows are synced, as after any first read. The capture's reads count toward the clean pass: a short read there has already fallen back cold.
 
 A restored prefix holds no first-window pin. When an event-delivering follow places its window, the window's rows that lie in the prefix are read by the path an unpinned first read already takes (the parent's §5, IX-30). Those row reads are reported apart from the check and the suffix (§8).
@@ -229,7 +238,7 @@ Each committed load is counted and listed under the parent's `wakes` line field 
 - the time from the request to the first usable result, which is the window's commit for a follow that sends one, and the first complete answer for a quiet follow.
 
 These are also counted:
-- each fallback, by its cause (drift, a second drift, a mismatch, a short read, an owner mismatch, a bad file);
+- each fallback, by its cause (drift to another file, a shrink, a short read, a mismatch, an owner mismatch, a bad file);
 - each refusal and disqualification, by its SB-16 or SB-2 reason;
 - each write, with its encode milliseconds on the queue, its write milliseconds off the queue, and its bytes;
 - each write refused by the fence;
@@ -259,7 +268,7 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
 - **The service's per-follow workflow state** (`FollowEntry.workflows`, `workflowIds`) is empty at the checkpoint point, since `syncWorkflows` waits on `started`. For that reason SB-2 refuses any service-appended occurrence instead of storing those maps. If that ordering ever changes, the refusal catches it.
 - **`FileReader.stat` answers the inode and size only** (`FsFileReader`, from `fstat` on the opened handle). The fast path and the drift check need the device, the birth time, and the modification and change times from that same `fstat`. So the reader's stat is widened, rather than paired with a second stat that could see another file.
 - **The shadow switch** compares a follow's index with its own log. A loaded follow has no log for its prefix, so it never runs under the switch, and the shadow's eviction cycle stays a rebuild. Tests compare a load with a separate, fresh oracle follow.
-- **A transcript being written during the capture drifts.** For example, a session mid-turn at a relaunch. Such a candidate falls back cold, which costs what a cold open costs today. The fallback counts (§8) show how often this happens.
+- **A transcript being written during the capture is the common case.** mawsd keeps sessions running across a relaunch. The capture reads its growth as an append, and the committed follow's syncs read the rest (SB-18). Only a replacement, a shrink, a short read or a mismatch reads it cold.
 - **One queue for the store.** Writes, purges and the sweep all touch files that a pending write may still rename into place, so they are serialised on the store's one queue (SB-17).
 
 ### Empirical unknowns
@@ -291,13 +300,13 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
    - a grown file: the check, then the suffix;
    - a replaced file, a shrunk file, and a reused inode with a new birth time;
    - an equal-length edit of a line without a uuid, and an equal-length edit of a line whose uuid repeats;
-   - a same-inode rewrite of a line already hashed, landing during the check;
-   - the unread suffix replaced during the check;
+   - a file that grows during the capture: it commits, and every appended byte is read once;
+   - the file replaced, or shrunk, during the check: it falls back cold;
    - workflow progress arriving while a candidate is pending, which reaches the committed follow once or, after a fallback, the cold follow once;
    - a store file replaced between the catalog's lookup and the read (SB-19);
    - a torn or truncated store file, and a wrong magic, format version or build identity.
 
-   In each case the start either falls back cold or commits only a stable candidate whose digest matched. Every answer then equals a fresh read of the file as it stands, and nothing about the candidate was visible before its commit.
+   In each case the start either falls back cold, or commits only a candidate that matched its check and did not drift. Every answer then equals a fresh read of the file as it stands, and nothing about the candidate was visible before its commit.
 4. **The store keeps its bounds.** Unit tests show these behaviours:
    - files are 0600 in a 0700 directory;
    - only used bytes are written: a section allocated larger carries none of its unused tail;
@@ -359,7 +368,7 @@ This proves Acceptance 1, and Acceptance 2's clean-pass and refusal cases, all i
 - `FileReader.stat`, widened to SB-8's six fields from one `fstat`;
 - `ChainFollowerOptions.resume`, and the matching option for the index: restore from a `FoldCheckpoint`;
 - `encodeCheckpoint` / `decodeCheckpoint`: SB-12's sections, without the file's header and trailer;
-- `PrefixDigest`: the chosen function, which can be extended past E over a capture's suffix (SB-18).
+- `PrefixDigest`: the chosen function, extended past E over what a load reads, for its next checkpoint (SB-4).
 
 **Scope:** no file, and no service wiring.
 
