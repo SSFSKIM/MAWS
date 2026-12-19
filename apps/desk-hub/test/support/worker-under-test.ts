@@ -286,6 +286,12 @@ export class Registry extends DeployedRegistry {
     return super.keepsStore();
   }
 
+  /** Armed `peers`, refused as a Registry on the code before Phase 3 peer presence would refuse it. */
+  keepsPeers(): ReturnType<DeployedRegistry['keepsPeers']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'peers') throw new TypeError('The RPC receiver does not implement the method "keepsPeers".');
+    return super.keepsPeers();
+  }
+
   /** Armed, a read throws while the fault has throws left; every read is counted. */
   async projectPage(after: string | null): ReturnType<DeployedRegistry['projectPage']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'projects') throw new TypeError('The RPC receiver does not implement the method "projectPage".');

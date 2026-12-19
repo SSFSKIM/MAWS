@@ -191,6 +191,8 @@ export type UpFrame =
 export const MACHINE_SOCKET_PATH = '/machine/socket';
 /** A member's (or device's) WebSocket to a machine's object, for channels; `<machine>` is its ref or its name. */
 export const APP_SOCKET_PATH = /^\/api\/machines\/([^/]+)\/socket$/;
+/** A machine's WebSocket to another machine's Relay DO for E2E peer-machine RL2 channels (Phase 3). */
+export const MACHINE_PEER_SOCKET_PATH = /^\/machine\/peer\/([^/]+)$/;
 
 /**
  * The DX2 frames RL1 carries up, beside its own: the log plane alone. RL1 machines send no DX4/DX6 session-plane frame
