@@ -283,6 +283,21 @@ describe("the stored index's readings from followRelease.json", () => {
     expect(refusal(loaded, 'store off')).toBe('the switch back was load (cause fast), not a rebuild caused by eviction');
   });
 
+  // IX-31's opens run with the store on: each open's first read encodes its checkpoint, a share a head-against-master
+  // comparison must see. Never a refusal: the opens are the parent's readings
+  test("each IX-31 open prints its checkpoint's encode beside its time to following, or encode: absent", () => {
+    const f = file();
+    f.store.writes = storeWritesFigure([line(30_000, { storeWrites: [{ session: 'app-disk-1', role: 'events', at: 29_000, encodeMs: 81.25, writeMs: 40, bytes: MIB }, { session: 'app-disk-1', role: 'events', at: 45_000, encodeMs: 7, writeMs: 1, bytes: MIB }, { session: 'app-disk-3', role: 'history', at: 31_000, encodeMs: 9, writeMs: 1, bytes: MIB }] })], new Map([['app-disk-1', 'disk-1'], ['app-disk-3', 'disk-3']]));
+    const lines = readingLines(indexReading(f));
+    expect(lines).toContain('  open 1: 3000 ms to following, 30.000 ms per MiB; 40 ms to backfilling; backfills.ms 2900 (pid 41); encode 81.3 ms');
+    expect(lines).toContain('  open 2: 2000 ms to following, 20.000 ms per MiB; 55 ms to backfilling; backfills.ms unread; encode: absent');
+    expect(lines).toContain('  open 3: 2500.5 ms to following, 25.005 ms per MiB; 35 ms to backfilling; backfills.ms 2400 (pid 41); encode: absent'); // a history write is not the open's
+    expect(indexReading(f).eventFollow!.opens.map((o) => o.encodeMs ?? null)).toEqual([81.25, null, null]);
+    expect(indexReading(f).notes).toEqual([]);
+    // without the store section the opens print as they did before
+    expect(readingLines(indexReading(followRelease()))).toContain('  open 1: 3000 ms to following, 30.000 ms per MiB; 40 ms to backfilling; backfills.ms 2900 (pid 41)');
+  });
+
   test('a file without the store section has no store reading, and the command prints it as before', () => {
     expect(storeReading(followRelease())).toBeNull();
     expect(storeLines(null)).toEqual(['stored index (Acceptance 5): unread, the file has no store section']);
