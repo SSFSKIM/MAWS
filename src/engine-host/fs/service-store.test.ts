@@ -9,6 +9,7 @@ import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { FOLLOW_RECOVERED } from '@shared/graph/history-window';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { holdProbe, readProbe } from '@shared/perf/counters';
+import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { IndexStore, indexStoreDir, type StoreKey } from '../store/index-store';
 import { Discovery } from './discovery';
@@ -144,6 +145,22 @@ describe('the stored index through the service', () => {
     expect(report.counters['fs.store.tail']).toBeUndefined();
     expect(reads).not.toContainEqual([0, (await stat(path)).size]);
     expect(JSON.stringify([report.fields, writes])).not.toMatch(/private words|app-one|11111111|jsonl/);
+  });
+
+  it('a fast hint whose snapshot times out still answers provisionally from the tail before the cold read', async () => {
+    await fixture.rewriteFile(path, longTranscript(40).map((line) => line.replaceAll(LONG_SESSION, ID)));
+    service.stop();
+    service = new FsService({ paths: fixture.paths, indexStore: store, storeMinBytes: 1, window: { soft: 16384, hard: 65536 }, tailRungs: [24576],
+      emit: () => true, log: () => {}, watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }) });
+    await service.start();
+    await service.bind([{ sessionId: ID, appSessionId: APP }]);
+    const full = await seed();
+    vi.spyOn(store, 'read').mockImplementationOnce(() => new Promise(() => {}));
+    const page = await service.eventsSnapshot(APP, null, { provisional: true });
+    expect(page.provisional).toBe(true);
+    expect(page.events).toEqual(full.events);
+    expect(readProbe()!.counters['fs.store.tail']?.n).toBe(1);
+    expect((await service.eventsSnapshot(APP, null)).complete).toBe(true);
   });
 
   it('checks a grown prefix, folds only the suffix and writes its extended digest; no load is also a backfill', async () => {

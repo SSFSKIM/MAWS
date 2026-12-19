@@ -198,6 +198,8 @@ type ScanMode =
 // first fs.scan (and the fallback) a refresh only lists
 
 type Recovery = 'store' | 'index-error' | 'restart';
+// A provisional tail is already reading, or it starts only if a promising SI-2 hint misses before restore.
+type TailStart = Promise<unknown> | (() => Promise<unknown>);
 
 // One followed transcript: the session's own (`agentId` null) or one of its agents'.
 interface FollowEntry {
@@ -714,12 +716,12 @@ export class FsService {
     const sessionId = this.sessionOf(appSessionId);
     const path = this.listed.get(sessionId)?.path;
     let producer: Producer | undefined;
+    let fast: boolean | undefined;
     if (path && this.stored && this.canLoad(appSessionId, sessionId)) {
       // IX-36: a resume keeps the same binding. Its unfollow must cancel even a decision waiting on the
-      // catalog or a stat, before ensureFollow has a start of its own to stop.
+      // header or a stat, before ensureFollow has a start of its own to stop.
       const decision = { owner: appSessionId };
       this.tailDecisions.add(decision);
-      let fast: boolean | undefined;
       try {
         producer = await this.stored.begin(path, sessionId, appSessionId, 'events');
         fast = producer && await this.stored.fast(producer, this.openReader(() => path));
@@ -729,21 +731,27 @@ export class FsService {
       }
       // SI-2 is only a hint. Recheck admission after the stat: another request may have started the follow.
       if (this.bindings.sessionIdOf(appSessionId) !== sessionId || !this.takesTail(appSessionId)) return snapshotOf(await this.historyFollow(appSessionId, false), request, info);
-      if (fast) {
-        const pending = this.historyFollow(appSessionId, false, undefined, producer);
-        return tailOrFull<HistoryPage>(pending, Promise.resolve(null), (follow) => follow.snapshot(request, info), () => {});
-      }
     }
-    count('fs.store.tail');
-    let wanted = true; // the read still waits on the tail: one it has answered without is let go at its next rung
-    const reading = this.readTail(appSessionId, () => wanted, async (follow) => {
-      const page = await follow.tailWindow();
-      return page === null ? null : { value: page };
-    });
-    const tail = reading.read.then((taken) => (taken !== null && this.bindings.sessionIdOf(appSessionId) === sessionId ? taken : null)); // a rebind meanwhile: another transcript's
-    const pending = this.historyFollow(appSessionId, false, tail, producer);
+
+    // SI-2: a fast hint skips the head start, but only a verified snapshot skips the tail itself. Start
+    // the fallback inside the one reserved follow, never a second snapshot read or a tail on SB-18 recovery.
+    let wanted = true;
+    let cancel: (() => void) | undefined;
+    const tail = deferred<{ value: HistoryPage } | null>();
+    const startTail = () => {
+      if (!wanted || this.stopped || this.bindings.sessionIdOf(appSessionId) !== sessionId || this.holders.contestedBy(sessionId) !== null) return Promise.resolve(null);
+      count('fs.store.tail');
+      const reading = this.readTail(appSessionId, () => wanted, async (follow) => {
+        const page = await follow.tailWindow();
+        return page === null ? null : { value: page };
+      });
+      cancel = reading.cancel;
+      void reading.read.then((taken) => tail.resolve(this.bindings.sessionIdOf(appSessionId) === sessionId ? taken : null), tail.reject);
+      return tail.promise;
+    };
+    const pending = this.historyFollow(appSessionId, false, fast ? startTail : startTail(), producer);
     try {
-      return await tailOrFull(pending, tail, (follow) => follow.snapshot(request, info), (failure) => {
+      return await tailOrFull(pending, tail.promise, (follow) => follow.snapshot(request, info), (failure) => {
         // the follow failed to start after the tail answered: the provisional reader is told, as a follow that failed
         // reading is (`fs.followState` `error`), so it reads again rather than wait for a `following` that never comes
         this.send('fs.followState', { appSessionId, agentId: null, state: 'error', chainLength: 0, leafUuid: null, gap: null, skippedLines: 0, message: failure instanceof Error ? failure.message : String(failure) });
@@ -752,7 +760,7 @@ export class FsService {
       // answered: the tail is let go now, its follow stopped (its pin given back) though a read or a lookup of it is still
       // out (the panel's scalpel-4#4)
       wanted = false;
-      reading.cancel();
+      cancel?.();
     }
   }
 
@@ -799,16 +807,16 @@ export class FsService {
   }
 
   // The session's own follow, started if none follows it (quiet: a live process writes the transcript, and only its
-  // older pages are read). `tail`: a tail-first read running for it, given a head start before the follow's agent
+  // older pages are read). `tail`: a tail-first read running or deferred until a miss, given a head start before the agent
   // listing and its read begin (TAIL_HEAD_START_MS), so neither takes the host's one thread from the tail.
-  private async historyFollow(appSessionId: AppSessionId, quiet: boolean, tail?: Promise<unknown>, producer?: Producer, recovery?: Recovery): Promise<Follow> {
+  private async historyFollow(appSessionId: AppSessionId, quiet: boolean, tail?: TailStart, producer?: Producer, recovery?: Recovery): Promise<Follow> {
     const sessionId = this.sessionOf(appSessionId);
     const followed = this.follows.get(followKey(appSessionId, null));
     // The transcript index (§6, B-11): a dormant history follow is marked waking when a request it answers is taken,
     // before any await, so no budget pass can drop it between the request and its wake. A request the session's own
     // event follow answers (one that sends events, or any request while that follow exists) wakes nothing.
     if (quiet && followed === undefined) void this.follows.get(historyKey(appSessionId))?.follow.wake();
-    const after = tail === undefined ? null : headStart(tail);
+    const after = tail === undefined ? null : typeof tail === 'function' ? tail : headStart(tail);
     const entry = followed ?? (quiet
       ? await this.ensureFollow(appSessionId, null, () => this.quietFollow(appSessionId, sessionId, after, producer, recovery), historyKey(appSessionId))
       : await this.ensureFollow(appSessionId, null, () => this.followSession(appSessionId, sessionId, after, producer, recovery)));
@@ -1412,21 +1420,22 @@ export class FsService {
     return !this.oracle && !this.followShadow && !this.indexless.has(faultKey(owner, null, session));
   }
 
-  private followSession(appSessionId: AppSessionId, sessionId: SessionId, after: Promise<unknown> | null = null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
+  private followSession(appSessionId: AppSessionId, sessionId: SessionId, after: TailStart | null = null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
     return this.startFollow(appSessionId, sessionId, false, after, producer, recovery);
   }
 
-  private quietFollow(appSessionId: AppSessionId, sessionId: SessionId, after: Promise<unknown> | null = null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
+  private quietFollow(appSessionId: AppSessionId, sessionId: SessionId, after: TailStart | null = null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
     return this.startFollow(appSessionId, sessionId, true, after, producer, recovery);
   }
 
   // SB-17, SB-18: both roles start under the same producer fence, before the tail wait and the listing.
   // A replaced follow is cold even if a checkpoint appeared while it was starting (SB-10).
-  private async startFollow(owner: AppSessionId, session: SessionId, quiet: boolean, after: Promise<unknown> | null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
+  private async startFollow(owner: AppSessionId, session: SessionId, quiet: boolean, after: TailStart | null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
     const path = this.listed.get(session)?.path;
     if (!producer && !recovery && path && this.stored) producer = await this.stored.begin(path, session, owner, quiet ? 'history' : 'events');
-    await after;
+    if (typeof after !== 'function') await after;
     const resume = producer && !recovery && this.canLoad(owner, session) ? await this.stored?.load(producer) : undefined;
+    if (!resume && typeof after === 'function') await headStart(after());
     // Agents caught up before the first row maps. A quiet follow can use the listing it already has.
     await (quiet && this.folderChain(session).every((id) => this.agents.has(id)) ? this.agentsCaughtUp(session) : this.listAgents(session));
     const current = this.listed.get(session)?.path ?? null;
