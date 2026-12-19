@@ -1,6 +1,5 @@
 // Stored transcript index, Acceptance 2 and 3. No service or store: the same bytes and outside
 // answers feed a Follow and the log oracle. Only a successful read may announce a window.
-import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { AgentMetaSchema } from '@shared/wire/transcript';
@@ -9,6 +8,7 @@ import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { Follow, type FollowOptions } from './follow';
 import { decodeCheckpoint, encodeCheckpoint, type CheckpointResult, type LoadReport, type StoreFailure } from './fold-checkpoint';
 import type { FileReader } from './chain-follower';
+import { hashOf, type DigestFunction } from './prefix-digest';
 import { workflowProgressEvent } from './workflows';
 
 const first = joinLines(['non-json', userRow('one', 'missing', 1, 'first')]);
@@ -46,7 +46,7 @@ it('copies exactly [0,E), not a partial tail, with each section independently bo
   const saved = await save(reader);
   expect(saved.end).toBe(first.length);
   expect(saved.stat).toEqual(await reader.stat());
-  expect(saved.digest.segments).toEqual([{ start: 0, end: first.length, hash: createHash(saved.digest.fn).update(first).digest('hex') }]);
+  expect(saved.digest.segments).toEqual([{ start: 0, end: first.length, hash: hashOf(first, saved.digest.fn as DigestFunction) }]);
   expect(saved.counts.rows).toBe(1);
   const decoded = resume(saved);
   expect(decoded.index.occurrences).toBe(saved.counts.occurrences);

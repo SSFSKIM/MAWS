@@ -6,22 +6,32 @@ import type { FileReader, FileStat } from './chain-follower';
 import { CheckpointFormatError } from './checkpoint-bytes';
 
 export type DigestFunction = 'sha256' | 'sha1' | 'md5' | 'crc32';
-export const PREFIX_FUNCTION: DigestFunction = 'sha256'; // SU-1; crc32 is a bench reference only
+// SU-1 (2026-12-19): CRC-32. The digest guards against accidental change, not an adversary; it catches every burst of
+// 32 bits or fewer, and the rows' fingerprints (B-8) and the segment bounds sit beside it. The other functions stay for
+// the bench's comparison
+export const PREFIX_FUNCTION: DigestFunction = 'crc32';
 
 export interface PrefixDigest {
   fn: string;
   segments: { start: number; end: number; hash: string }[];
 }
 
-const HEX: Record<DigestFunction, RegExp> = { sha256: /^[a-f0-9]{64}$/, sha1: /^[a-f0-9]{40}$/, md5: /^[a-f0-9]{32}$/, crc32: /^[a-f0-9]{1,8}$/ };
+const HEX: Record<DigestFunction, RegExp> = { sha256: /^[a-f0-9]{64}$/, sha1: /^[a-f0-9]{40}$/, md5: /^[a-f0-9]{32}$/, crc32: /^[a-f0-9]{8}$/ };
 
 function hasher(fn: DigestFunction): { update(bytes: Buffer): void; finish(): string } {
   if (fn === 'crc32') {
     let value = 0;
-    return { update: (bytes) => { value = crc32(bytes, value); }, finish: () => value.toString(16) };
+    return { update: (bytes) => { value = crc32(bytes, value); }, finish: () => value.toString(16).padStart(8, '0') };
   }
   const hash = createHash(fn);
   return { update: (bytes) => hash.update(bytes), finish: () => hash.digest('hex') };
+}
+
+// One whole buffer's hash under `fn`, as a sealed segment of it would read
+export function hashOf(bytes: Buffer, fn: DigestFunction = PREFIX_FUNCTION): string {
+  const h = hasher(fn);
+  h.update(bytes);
+  return h.finish();
 }
 
 export function prefixEnd(digest: PrefixDigest, fn: DigestFunction = PREFIX_FUNCTION): number {

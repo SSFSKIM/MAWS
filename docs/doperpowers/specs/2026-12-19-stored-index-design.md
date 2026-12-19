@@ -156,7 +156,13 @@ The file's name is a digest of the key, so no path or id appears in a name. A lo
 
 The owner's ruling (SI-1) is that the check is exact: a loaded follow shows what a fresh read of the file would show, apart from §2's first-fold answers. Every check runs on the follower's queue before any byte past E is folded (SB-18).
 
-**SB-7. The prefix digest is a list of segments.** The digest is a list of (start, end, hash) tuples over consumed bytes, contiguous from 0 to E, covering every line, lines without a uuid and the line ends included. A first read from nothing records one segment, [0, E), hashed as its lines are sealed. A load that reads a suffix appends that suffix's segment [E, E′), hashed as it is folded, and its next checkpoint carries the stored list plus that segment. The exact check reads and hashes each stored segment. *Why a list:* no Node hash resumes from a finished digest's value, so a suffix cannot extend a stored digest. The list gains one entry per load that moves E, which keeps it short, so nothing is merged. *Why every byte:* the rows' fingerprints (B-8) cover only rows. An edit of equal length to a line without a uuid (a rewind marker, a `continued-in` row), or to a line whose uuid repeats an earlier one, changes the fold without changing any row. Each segment's hash is computed incrementally as its lines are sealed, so no byte is read twice to make it. Each is at least 64 bits, and SU-1 chooses the function.
+**SB-7. The prefix digest is a list of segments.** The digest is a list of (start, end, hash) tuples over consumed bytes, contiguous from 0 to E, covering every line, lines without a uuid and the line ends included. A first read from nothing records one segment, [0, E), hashed as its lines are sealed. A load that reads a suffix appends that suffix's segment [E, E′), hashed as it is folded, and its next checkpoint carries the stored list plus that segment. The exact check reads and hashes each stored segment. *Why a list:* no Node hash resumes from a finished digest's value, so a suffix cannot extend a stored digest. The list gains one entry per load that moves E, which keeps it short, so nothing is merged. *Why every byte:* the rows' fingerprints (B-8) cover only rows. An edit of equal length to a line without a uuid (a rewind marker, a `continued-in` row), or to a line whose uuid repeats an earlier one, changes the fold without changing any row. Each segment's hash is computed incrementally as its lines are sealed, so no byte is read twice to make it. The function is CRC-32, chosen at SU-1's reading (2026-12-19). The spec's author lowered the earlier 64-bit bar, for these reasons:
+- the digest guards against accidental change, not an adversary;
+- a miss needs both a rewrite in place under the same inode, already rare (U-6), and a 2⁻³² collision; CRC-32 also catches every burst of 32 bits or fewer, so a short equal-length edit of a line is always caught;
+- the rows' CRC-32 fingerprints (B-8) and the segment bounds sit beside it;
+- the cost counts twice: on every first read (0.7% against sha1's 5.4%), and on every checked load of a grown file (about 25 ms against 180 ms of hashing for 300 MiB), where a stronger hash would be the largest part of the load.
+
+The owner's exact check (SI-1) stands: every stored byte is read again and verified. Only the detector's strength is a technical choice.
 
 **SB-8. The fast path.** The checkpoint records the file's device, inode, birth time, size, modification time and change time, as the stat on the read's last pass saw them. If S₀ matches all six, the file has not been written since. The load then skips the check, and its first read goes on from E. *Why these six:* the inode together with the birth time guards against inode reuse after a delete. The change time moves on any write, and no user-level tool can set it back. The modification time and the size catch an ordinary append.
 
@@ -284,6 +290,16 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
 - **SU-1. Which digest, and what it adds to a first read.**
   - *Move (M1):* a bench on unit:darwin, in the pattern of `tail-first-bench.test.ts`. In one job, it runs the first read of the generated 300 MiB transcript with the digest off and with each option, and prints each ratio of medians without asserting on it. The options are the incremental `node:crypto` hashes (sha256, sha1, md5), plus `zlib.crc32` for reference only, since it is 32 bits.
   - *Bar, read by the spec's author at M1:* the digest adds at most 3% to the first read's median. The strongest function under the bar is chosen, with at least 64 bits. If none is under it, the author decides from the figures: for example, an option at its measured cost, or hashing sealed lines on a worker thread.
+  - *Reading (2026-12-19, unit:darwin, run 50521568757 at `ae94abe31`, load 16.9, five interleaved rounds).* The whole-read figures (median of the first read with each digest, against off at 3391 ms) were inside the shared Mac's noise, so a digest-only arm was added: the same sealed-range hash calls over the same 300 MiB, without the fold, as a share of off's median.
+
+    | Function | Bits | Hash median | Share | Whole-read ratio |
+    |---|---|---|---|---|
+    | crc32 | 32 | 24.5 ms | 0.7% | 1.12 |
+    | sha1 | 160 | 182 ms | 5.4% | 1.06 |
+    | sha256 | 256 | 219 ms | 6.4% | 1.06 |
+    | md5 | 128 | 534 ms | 15.7% | 1.20 |
+
+    No function of 64 bits or more was under 3%. The author chose CRC-32 and lowered the bit bar (SB-7 gives the reasons). Hashing on a worker thread was dropped, since it adds parts for nothing measurable.
 - **SU-2. What a load and a write cost.**
   - *Estimate:* loading the 300 MiB session's index, about 30 MiB, takes 50 to 100 ms. That is a hypothesis about hydration alone. An uncached first window's rows took 32 to 81 ms in IX-25, and launch contention multiplied the tail's read in IX-32.
   - *Move:* a bench at M1 for hydration and encode, on unit:darwin, printed without a verdict. Then M4's measured readings, each part taken separately (Acceptance 5).

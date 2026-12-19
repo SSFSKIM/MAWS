@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import type { SessionId } from '@shared/graph/ids';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { ChainFollower } from './chain-follower';
-import { PREFIX_FUNCTION, PrefixHasher, checkPrefix, sameStat } from './prefix-digest';
+import { PREFIX_FUNCTION, PrefixHasher, checkPrefix, hashOf, sameStat } from './prefix-digest';
 
 // A page straddles a line in the middle; the last one is still open. Neither that split nor skipped records
 // (including the empty line) may change the digest of [0, E), and no second read is owed to make it (SB-7).
@@ -14,7 +14,7 @@ it.each(['sha256', 'sha1', 'md5', 'crc32'] as const)('hashes sealed bytes once w
   const digest = new PrefixHasher(fn);
   await new ChainFollower(reader, 's' as SessionId, null, () => undefined, { digest }).start();
   reader.assertContiguous(reader.size);
-  const hash = fn === 'crc32' ? crc32(sealed).toString(16) : createHash(fn).update(sealed).digest('hex');
+  const hash = fn === 'crc32' ? crc32(sealed).toString(16).padStart(8, '0') : createHash(fn).update(sealed).digest('hex');
   expect(digest.finish(sealed.length)).toEqual({ fn, segments: [{ start: 0, end: sealed.length, hash }] });
 });
 
@@ -46,6 +46,6 @@ it('a deferred line sealed by a later page is hashed once through the parser’s
   const reader = new MemoryFileReader(sealed);
   const digest = new PrefixHasher();
   await new ChainFollower(reader, 's' as SessionId, null, () => undefined, { digest }).start();
-  expect(digest.finish(sealed.length).segments[0]!.hash).toBe(createHash(PREFIX_FUNCTION).update(sealed).digest('hex'));
+  expect(digest.finish(sealed.length).segments[0]!.hash).toBe(hashOf(sealed));
   expect(reader.ranges.filter((range) => range.offset === 4)).toHaveLength(1);
 });
