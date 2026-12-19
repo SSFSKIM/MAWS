@@ -310,6 +310,10 @@ export class Follow {
   }
 
   private stateChanged(event: Extract<FollowerEvent, { t: 'state' }>): void {
+    // IX-18: losing the only index on the supplied exit queues recovery, but the first
+    // 'following' arrives synchronously. Keep deliveries behind the backfill gate and
+    // announce no chain without its window. Only the owner's stop may still go out.
+    if (!this.backfilled && this.indexed === null && this.logged === null && event.state !== 'stopped') return;
     this.phase = event.state;
     // The backfill is done: its newest window goes out, once, before the state that says so (K-19)
     if (event.state === 'following' && !this.backfilled) {
