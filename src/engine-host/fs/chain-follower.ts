@@ -92,9 +92,19 @@ export type FollowerEvent =
   | { t: 'facts'; facts: FollowerFacts }
   | { t: 'state'; state: FollowState; chainLength: number; leafUuid: MessageUuid | null; gap: FollowerState['gap']; skippedLines: number; message: string | null };
 
+// SB-8: one fstat, with the timestamps at the filesystem's precision (not rounded through a JS number).
+export interface FileStat {
+  dev: number;
+  ino: number;
+  size: number;
+  birthtimeNs: string;
+  mtimeNs: string;
+  ctimeNs: string;
+}
+
 export interface FileReader {
   readonly path?: string;
-  stat(): Promise<{ ino: number; size: number } | null>; // null: the file does not exist (yet)
+  stat(): Promise<FileStat | null>; // null: the file does not exist (yet)
   read(offset: number, length: number): Promise<Buffer>;
 }
 
@@ -1054,7 +1064,7 @@ export class ChainFollower {
 
   // A sync attempt's stat. A wake's first is made once more when it is rejected (a null stat is an answer, and stands), as
   // the wake did before the drain: a passing refusal does not leave the follow awake on a suffix it never read
-  private statOnce(): Promise<{ ino: number; size: number } | null> {
+  private statOnce(): Promise<FileStat | null> {
     if (!this.retryStat) return this.reader.stat();
     this.retryStat = false;
     return this.reader.stat().catch(() => this.reader.stat());

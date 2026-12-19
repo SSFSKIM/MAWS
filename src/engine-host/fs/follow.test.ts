@@ -40,7 +40,11 @@ describe('the fs FileReader opens the file per read', () => {
     const path = await fixture.addTranscript('/work/a', S1, ['{"a":1}', '{"b":2}']);
     expect(path).toBe(located);
     const first = await reader.stat();
-    expect(first).toEqual({ ino: expect.any(Number), size: 16 });
+    const stat = statSync(path, { bigint: true });
+    expect(first).toEqual({
+      dev: Number(stat.dev), ino: Number(stat.ino), size: 16,
+      birthtimeNs: String(stat.birthtimeNs), mtimeNs: String(stat.mtimeNs), ctimeNs: String(stat.ctimeNs),
+    });
     expect((await reader.read(8, 8)).toString()).toBe('{"b":2}\n');
     expect((await reader.read(13, 100)).toString()).toBe('2}\n'); // a read past the end returns what there is
 

@@ -21,7 +21,7 @@ import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, Sess
 import { HostCommandError, type HostEmit } from '@shared/host/runtime';
 import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
-import { ChainFollower, type ChainFollowerOptions, type FileReader, type FollowerEvent, type FollowRest, type FollowState, type LastWord, type ReloadReport, type WakeReport } from './chain-follower';
+import { ChainFollower, type ChainFollowerOptions, type FileReader, type FileStat, type FollowerEvent, type FollowRest, type FollowState, type LastWord, type ReloadReport, type WakeReport } from './chain-follower';
 import { errorClass } from './error-class';
 import { FollowIndex, jsonFloor, type IndexedFollow, type PinBudget } from './follow-index';
 import { FollowLog } from './follow-log';
@@ -64,13 +64,16 @@ export class FsFileReader implements FileReader {
     return this.locate() ?? '';
   }
 
-  async stat(): Promise<{ ino: number; size: number } | null> {
+  async stat(): Promise<FileStat | null> {
     const file = await this.open();
     if (file === null) return null;
     try {
-      const info = await file.stat();
-      this.expectedIno = info.ino;
-      return { ino: info.ino, size: info.size };
+      const info = await file.stat({ bigint: true });
+      this.expectedIno = Number(info.ino);
+      return {
+        dev: Number(info.dev), ino: this.expectedIno, size: Number(info.size),
+        birthtimeNs: String(info.birthtimeNs), mtimeNs: String(info.mtimeNs), ctimeNs: String(info.ctimeNs),
+      };
     } finally {
       await file.close();
     }
