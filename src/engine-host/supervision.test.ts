@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { IndexStore } from './store/index-store';
+import { PrefixHasher } from './fs/prefix-digest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CommandInput, CommandName, CommandOutput } from '@shared/ipc/schema';
 import type { SupervisorStatus } from '@shared/ipc/schema/host';
@@ -889,7 +890,9 @@ describe('the handover', () => {
     try {
       await store.open();
       const key = { path: '/projects/session.jsonl', sessionId: 's', role: 'events' as const, agentId: null, parentToolUseId: null };
-      const header = { appSessionId: 'app', stat: { dev: 1, ino: 1, size: 1, birthtimeNs: '1', mtimeNs: '1', ctimeNs: '1' }, end: 1, digest: { fn: 'sha256', segments: [] }, counts: {} };
+      const hash = new PrefixHasher();
+      hash.update(Buffer.from('\n'));
+      const header = { appSessionId: 'app', stat: { dev: 1, ino: 1, size: 1, birthtimeNs: '1', mtimeNs: '1', ctimeNs: '1' }, end: 1, digest: hash.finish(1), counts: {} };
       const put = store.put(key, header, [], store.generation(key, 'app'));
       await writing;
       const h = harness('detached', 'laptop', { stopIndexStore: () => store.stop() });

@@ -230,6 +230,22 @@ describe('the stored index through the service', () => {
     expect(await files()).toEqual([]);
   });
 
+  it.each(['before', 'after'])('a rebind %s the first listing also purges checkpoints this host never opened', async (when) => {
+    await seed();
+    await seed(true);
+    service.stop();
+    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'linux', floorBytes: 0, report: reportStore });
+    service = new FsService({ paths: fixture.paths, indexStore: store, emit: () => true, watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }) });
+    const started = service.start();
+    if (when === 'after') await started;
+    await service.bind([{ appSessionId: APP, sessionId: ID }]);
+    if (when === 'before') await service.scan([{ appSessionId: OTHER, sessionId: ID, size: 0, mtimeMs: 0 }]);
+    else await service.bind([{ appSessionId: OTHER, sessionId: ID }]);
+    await started;
+    await store.settled();
+    expect(await files()).toEqual([]);
+  });
+
   it('rejects another owner on a fresh host and does not load under shadow', async () => {
     await seed();
     await start(OTHER);
@@ -263,6 +279,7 @@ describe('the stored index through the service', () => {
     await seed();
     await fixture.addSidecar(ID, 'workflows/wf-one.json', { runId: 'wf-one', status: 'running', workflowProgress: [] });
     await writeFile(path, first.replace('private words', 'current words') + '\n');
+    logs.length = 0;
     const waiting = waitForRead();
     const pending = service.eventsSnapshot(APP, null, { provisional: true });
     await waiting;
@@ -280,7 +297,8 @@ describe('the stored index through the service', () => {
     expect(report.counters['fs.store.readAgain.mismatch']?.n).toBe(1);
     expect(report.fields.wakes).toMatchObject([{ kind: 'rebuild', cause: 'store' }]);
     expect(report.counters['fs.index.fallback']).toBeUndefined();
-    expect(logs.some((line) => line.includes('mismatch') && !line.includes(APP))).toBe(true);
+    expect(logs.some((line) => line.includes('mismatch'))).toBe(true);
+    expect(logs.join(' ')).not.toMatch(/app-one|private words|11111111|jsonl/);
   });
 
   it('carries the producer fence through a quiet read-again after a forget', async () => {

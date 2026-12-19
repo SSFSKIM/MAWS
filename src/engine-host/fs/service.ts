@@ -296,6 +296,7 @@ export class FsService {
   private readonly releaseMs: number;
   private readonly oracle: ((options: FollowOptions) => Follow) | undefined;
   private readonly stored?: StoredIndex;
+  private readonly reboundBeforeListing = new Set<SessionId>();
   private readonly proactive = new WeakSet<Follow>();
   private readonly usable = new WeakMap<Follow, () => void>(); // §8: quiet follows, first complete answer
   private readonly followShadow: ShadowMode | undefined;
@@ -512,7 +513,10 @@ export class FsService {
   private bindPair(sessionId: SessionId, appSessionId: AppSessionId): void {
     const displaced = this.bindings.appIdOf(sessionId);
     const path = this.listed.get(sessionId)?.path;
-    if (path && displaced !== null && displaced !== appSessionId) void this.stored?.purge(path, true);
+    if (this.stored && displaced !== null && displaced !== appSessionId) {
+      if (path) this.stored.purge(path, true);
+      else this.reboundBeforeListing.add(sessionId); // #913: both binds can precede the first listing
+    }
     this.bindings.bind(sessionId, appSessionId);
   }
 
@@ -566,7 +570,7 @@ export class FsService {
         const followed = this.dropStaleFollows(appSessionId) || starts.some(([key]) => key === followKey(appSessionId, null));
         return this.refollow(appSessionId, followed, starts.map(([, starting]) => starting));
       }),
-    ).then(() => undefined);
+    ).then(() => this.stored?.fenced());
   }
 
   // Stops the followers of an app id that follow a transcript other than the one it is bound to now; answers whether
@@ -1095,7 +1099,7 @@ export class FsService {
     if (reason === undefined) entry.follow.stop();
     else entry.follow.stop(reason);
     // the host's own stop drops every follow at once: only a drop while it runs is told
-    if (!this.stopped) this.log(`[fs] follow ${followName(entry)}: dropped${reason === undefined ? '' : reason === FOLLOW_RELEASED ? ' (its session no longer open anywhere)' : ' (read again)'}`);
+    if (!this.stopped) this.log(`[fs] follow ${entry.producer?.key.role ?? followName(entry)}: dropped${reason === undefined ? '' : reason === FOLLOW_RELEASED ? ' (its session no longer open anywhere)' : ' (read again)'}`);
   }
 
   // `fs.unfollow`: stops the follower, and with agentId null every follower of the session (the session's own lifecycle:
@@ -1966,7 +1970,9 @@ export class FsService {
   // or asked for (one in flight included) is walked again at the new folder, so main is told the agents' new paths.
   private listingMoved(sessionId: SessionId, previous: string | undefined): void {
     // The follow moves with the file, the SB-5 key does not. Fence any checkpoint still owed at the old path.
-    if (previous) void this.stored?.purge(previous, false);
+    if (previous) this.stored?.purge(previous, false);
+    const current = this.listed.get(sessionId)?.path;
+    if (current && this.reboundBeforeListing.delete(sessionId)) this.stored?.purge(current, true);
     this.locateFollows(sessionId);
     if (this.agentSyncs.has(sessionId)) this.listAgents(sessionId).catch(logAgentListFailure);
   }
@@ -2037,6 +2043,7 @@ export class FsService {
     }
     // a transcript the listing held and its summary then found missing is decided by a look too, before the answer
     await Promise.all([...looked, ...visited.flatMap((sessionId) => this.settling.get(sessionId)?.promise ?? [])]);
+    if (this.stored) await this.stored.fenced();
     const result = { projects: countSlugs(this.listed.values()), sessions: this.listed.size, changed: todo.length, durationMs: Math.round(performance.now() - started) };
     if (!summarising) return result;
     this.send('fs.scanProgress', { scanned, total: todo.length });
@@ -2154,7 +2161,7 @@ export class FsService {
 
   private forget(sessionId: SessionId): void {
     const path = this.listed.get(sessionId)?.path;
-    if (path) void this.stored?.purge(path, false);
+    if (path) this.stored?.purge(path, false);
     this.listed.delete(sessionId);
     this.known.delete(sessionId);
     this.summaries.delete(sessionId);

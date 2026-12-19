@@ -33,6 +33,7 @@ export interface Producer {
 
 export class StoredIndex {
   private readonly paths = new Map<string, string>(); // last real path, even after the file went
+  private readonly pending = new Map<string, Promise<void>>(); // deletions still resolving the listing's lexical path
   private enabled = true;
 
   constructor(readonly store: IndexStore, private readonly log: (line: string) => void, readonly minBytes?: number) {}
@@ -44,6 +45,8 @@ export class StoredIndex {
     const at = Date.now();
     const started = performance.now();
     const generation = this.store.beginRead();
+    const change = this.pending.get(path);
+    if (change) await change; // a displacement this host had never read may still be resolving its real name
     // A name lost since the listing can still have a checkpoint. Let the queued check see it gone
     // and take SB-18's missing path, rather than silently orphaning the last copy.
     const resolved = await realpath(path).catch(() => this.lastPath(path));
@@ -112,14 +115,28 @@ export class StoredIndex {
     return this.paths.get(path) ?? realpath(path).catch(() => this.lastPath(path));
   }
 
-  async purge(path: string, rebound: boolean): Promise<void> {
-    const resolved = this.paths.get(path) ?? await this.erasedPath(path);
+  purge(path: string, rebound: boolean): void {
+    const resolved = this.erasedPath(path);
     if (!rebound) this.paths.delete(path);
-    await (rebound ? this.store.rebound(resolved) : this.store.purgeTranscript(resolved)).catch(() => this.eraseFailed());
+    const fence = (name: string) => {
+      void (rebound ? this.store.rebound(name) : this.store.purgeTranscript(name)).catch(() => this.eraseFailed());
+    };
+    if (typeof resolved === 'string') return fence(resolved); // a producer exists: move the generation synchronously
+    const before = this.pending.get(path);
+    const change = Promise.all([before, resolved]).then(([, name]) => fence(name)).finally(() => {
+      if (this.pending.get(path) === change) this.pending.delete(path);
+    });
+    this.pending.set(path, change);
+  }
+
+  // A bind or scan waits for its path resolutions, not for disk erases queued behind the fences.
+  async fenced(): Promise<void> {
+    if (this.pending.size > 0) await Promise.all(this.pending.values());
   }
 
   async forget(owner: AppSessionId, paths: string[]): Promise<void> {
-    const resolved = await Promise.all(paths.map((path) => this.erasedPath(path)));
+    const names = paths.map((path) => this.erasedPath(path));
+    const resolved = names.every((name) => typeof name === 'string') ? names : await Promise.all(names);
     await this.store.purgeAppSession(owner, resolved);
   }
 

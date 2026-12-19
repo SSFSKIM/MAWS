@@ -8,8 +8,8 @@
 // OpenSSL runs it on the CPU's SHA instructions where there are any (ARMv8 and recent x86), so a ~30 MiB checkpoint
 // costs a small part of the read that loads it, and it is far past what a torn write or a bad sector needs.
 //
-// One serial queue is the only place the catalog and the queued writes change (SB-17). A forget, a rebind, a remove or a
-// purge has one immediate effect, a move of the generations it covers (and for a remove, of the key's name), which hides
+// One serial queue is the only place the catalog and the queued writes change (SB-17). A purge or remove
+// has one immediate effect, a move of the generations it covers (and for a remove, of the key's name), which hides
 // what it covers from `lookup` and `read` at once and fences every write produced before it; its deletions then run on
 // the queue after every task queued before it, so a write that passed its check renames before a purge removes it, and
 // none of them runs while a write of this store has a temp file in the directory. Reads run off the queue: each answers
@@ -223,8 +223,8 @@ export class IndexStore {
 
   /**
    * Makes the root and this build's directory (0700), confirms the root's Time Machine exclusion before anything is
-   * written (SB-20), and catalogs this build's files from their headers alone. Another build's directory is never touched
-   * here: its host may be live (a handover, SB-11a). With no build identity it reads and makes nothing (SB-6).
+   * written (SB-20), retries incomplete purges across builds and catalogs this build's files from their headers
+   * alone. With no build identity it reads and makes nothing (SB-6).
    */
   open(): Promise<void> {
     this.opening ??= this.enqueue(async () => {
