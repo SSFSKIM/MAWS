@@ -109,7 +109,7 @@ function classOf(row: Row, context: Context): ViewClass {
     case 'sheet': return 'stays';
     case 'request_slot': return 'stays';
     // `promptRow`: a row with `from` is `record`; a sent message is a tool call (`recordRow`).
-    case 'agent_message': return 'folds';
+    case 'agent_message': return isSpawnFailure(row) ? 'stays' : 'folds';
     case 'notice': return noticeClass(row, context);
     // `isApiError` (616): an API error is `marked`; a retry line and a plugin's notice have no site, and a row the mod is
     // never asked about stays. Decided here (card 3): every error stays, at every severity.
@@ -137,15 +137,34 @@ function classOf(row: Row, context: Context): ViewClass {
   }
 }
 
+// `failureOf` (to-human 0.15.0): how the engine's notice of a subagent, a workflow or a remote agent opens; a shell's
+// opens `Background command "…"`, a monitor's `Monitor`. The words say whose notice it is where no spawn the rows hold
+// does (a spawn before the history MAWS has).
+const AGENT_NOTICE = /^(?:Background agent|Agent|Dynamic workflow|Workflow|Remote agent) "/;
+const LOST_AT_EXIT = /didn't finish before the previous session ended/;
+// sminos' outcome of a `SpawnThread` it could not start, or cannot say it started (`outcome_text` in
+// sminos_agent_threads.py): the whole body of the message that carries it, so a session quoting it is not one.
+const SPAWN_FAILED = /^sminos: (?:the thread "[^"\n]*" you asked for with SpawnThread was not started|whether the thread "[^"\n]*" you asked for with SpawnThread started is not known): [^\n]*\[sminos: thread request [^\]\n]+\]$/;
+
 // `promptRow`: an answer's notice is the ask mod's delivery (`ASK_DELIVERY`, 378), the person's, unless its question's
 // row carries the receipt, where the mod leaves the question's call in view (`isRead`, 605) and row and notice would
-// state one answer twice (R13): it folds. A failed task of a spawn the transcript shows is `marked` (the first clause);
-// every other notice (a task's end, a scheduled trigger, the bridge's wake) is `record`, a `task` or `DELIVERED` row.
+// state one answer twice (R13): it folds. A failure of delegated work is `marked` (`failureOf`): a subagent's or
+// workflow's task that failed or was lost when the session before ended, known by its spawn or by its words; every
+// other notice (a task's end, a scheduled trigger, the bridge's wake) is `record`, a `task` or `DELIVERED` row.
 function noticeClass(row: Extract<Row, { kind: 'notice' }>, context: Context): ViewClass {
   if (row.class === 'answer') return row.toolUseId !== null && context.receipted.has(row.toolUseId) ? 'folds' : 'stays';
-  if (row.class === 'task' && row.outcome === 'failed' && row.toolUseId !== null && context.spawns.has(row.toolUseId)) return 'stays';
+  if (row.class === 'task') {
+    const isAgent = (row.toolUseId !== null && context.spawns.has(row.toolUseId)) || AGENT_NOTICE.test(row.text);
+    if (isAgent && (row.outcome === 'failed' || LOST_AT_EXIT.test(row.text))) return 'stays';
+  }
   return 'folds';
 }
+
+// `failureOf`'s second clause: a message this session received (a peer message with its sender, not one it sent) from
+// a sender other than the person, whose whole body is sminos' word a thread asked for was not started, or may not have
+// been.
+const isSpawnFailure = (row: Extract<Row, { kind: 'agent_message' }>) =>
+  row.direction === 'between' && row.peer?.sender != null && row.peer.sender.name !== 'human' && SPAWN_FAILED.test(row.peer.body.trim());
 
 /**
  * Whether the rows hold a message to the person: a row that stays or is mixed and is an assistant text or a message

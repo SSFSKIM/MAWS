@@ -348,6 +348,34 @@ function oneLine(text: string): string {
 
 const baseName = (path: string) => path.split(/[/\\]/).filter((part) => part !== '').at(-1) ?? path;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// `recipientName`: a MessageAgent recipient by the name its @ address ends in (its log, project or channel left out),
+// a cross-session subagent (`@<log>/<session uuid>.<agent id>`) as `subagent <agent id>`, quotes dropped; a local name
+// as written.
+function recipientName(raw: string): string {
+  const to = raw.trim();
+  if (!to.startsWith('@')) return to;
+  const path = to.slice(1).replace(/"/g, '');
+  const last = path.slice(path.lastIndexOf('/') + 1);
+  const dot = last.indexOf('.');
+  if (dot > 0 && UUID.test(last.slice(0, dot))) return `subagent ${last.slice(dot + 1)}`;
+  return last === '' ? to : last;
+}
+
+// `messageLine`: a broadcast and a note in a log say so, each a single address; a message names its recipients.
+function messageLine(to: string | undefined): string | undefined {
+  if (to === undefined) return undefined;
+  const one = to.trim();
+  if (one === '@all') return 'Broadcast to the project';
+  if (one === '@org') return 'Broadcast to the org';
+  if (one === '@here') return 'Broadcast to this machine';
+  if (one === '@log') return 'Note in the project log';
+  const scoped = /^@"?([^/"]+)"?\/(all|log)$/.exec(one);
+  if (scoped !== null) return scoped[2] === 'all' ? `Broadcast to ${scoped[1]}` : `Note in ${scoped[1]}'s log`;
+  return `Message to ${to.split(', ').map(recipientName).join(', ')}`;
+}
+
 // `lineFor`: the call's line by its tool, or undefined where the input lacks what the line is made of.
 function lineFor(tool: string, field: (name: string) => string | undefined, listField: (name: string) => string | undefined): string | undefined {
   switch (tool) {
@@ -372,10 +400,8 @@ function lineFor(tool: string, field: (name: string) => string | undefined, list
       const [to, summary] = [field('to'), field('summary')];
       return to === undefined ? undefined : summary === undefined ? `Message to ${to}` : `Message to ${to}: ${summary}`;
     }
-    case 'MessageAgent': {
-      const to = listField('to');
-      return to === undefined ? undefined : `Message to ${to}`;
-    }
+    case 'MessageAgent':
+      return messageLine(listField('to'));
     case 'SpawnThread': {
       const [name, host, prompt] = [field('name'), field('host'), field('prompt')];
       if (name !== undefined && host !== undefined) return `Spawn ${name} on ${host}`;
