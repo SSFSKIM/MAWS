@@ -16,8 +16,8 @@ import { branchName } from '@shared/sessions/branch';
 import type { TranscriptSummary } from '@shared/wire/store';
 import { TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
 import { crc32 } from 'node:zlib';
-import { PrefixHasher } from './prefix-digest';
-import { CheckpointPass, STORE_MIN_BYTES, type CheckpointOptions } from './fold-checkpoint';
+import { checkPrefix, PrefixHasher, sameFile, sameStat } from './prefix-digest';
+import { CheckpointPass, encodeCheckpoint, STORE_MIN_BYTES, type CheckpointOptions, type CheckpointResult, type FoldCheckpoint, type LoadReport, type StoreFailure } from './fold-checkpoint';
 import type { TranscriptIndex } from './transcript-index';
 import { continuedSuccessor } from './summarize';
 import { arrayBytes, bufferBytes, mapBytes, objectBytes, roughBytes, setBytes, WORD } from './index-footprint';
@@ -114,6 +114,9 @@ export interface FileReader {
 export interface ChainFollowerOptions {
   digest?: PrefixHasher; // SB-7: only the sealed bytes of the first pass
   checkpoint?: CheckpointOptions & { index(): TranscriptIndex | null; shadow: boolean; service(): boolean };
+  resume?: FoldCheckpoint;
+  storeFailed?: (cause: StoreFailure) => void;
+  onLoad?: (report: LoadReport) => void;
   subagents?: SubagentLookup; // the sidecar metas the backfill consults for `Agent` tool uses
   // The live holders of this transcript's session now (the registry's live records naming it). Absent: none, so the
   // terminal-rewind reading is decided by the transcript's shape alone.
@@ -235,7 +238,7 @@ class FollowerCore {
   gap: FollowerState['gap'] = null;
   out: Produced[] = [];
   facts: FollowerFacts = {};
-  private groups = 0;
+  groups = 0;
   // 2026-11-24, tail-first: the byte position of the last record the read could not root (its branch walk met a parent
   // it never read, or an anchor named a leaf it never read): -1 when none. A read from the file's start roots everything
   // its file holds; a tail's first record is always one.
@@ -259,9 +262,26 @@ class FollowerCore {
     private readonly pinned: () => boolean = () => false,
     private readonly isOwnRecord: (record: TranscriptRecord) => boolean = () => false,
     readonly startAt = 0,
+    resume?: FoldCheckpoint,
   ) {
-    this.offset = startAt;
-    this.rows = new RowTable(keys);
+    this.offset = resume?.end ?? startAt;
+    this.rows = resume?.rows ?? new RowTable(keys);
+    if (resume) {
+      this.ino = resume.stat.ino;
+      const state = resume.core;
+      this.chain = state.chain;
+      this.onChain = state.onChain;
+      this.setLeaf(state.leaf, this.row(state.leaf));
+      this.emitted = state.emitted;
+      this.rewind = state.rewind;
+      this.groups = state.groups;
+      this.facts = state.facts;
+      this.continued = state.continued;
+      this.diverged = state.diverged;
+      this.skippedLines = state.skippedLines;
+      this.gap = state.gap;
+      this.unrootedAt = state.unrootedAt;
+    }
   }
 
   // The row's key number when this reading holds a row for `uuid`, else NO_KEY
@@ -825,6 +845,9 @@ export function parseLine(lineBytes: Buffer): TranscriptRecord | null {
 }
 
 export class ChainFollower {
+  private readonly options: ChainFollowerOptions;
+  private resume?: FoldCheckpoint;
+  private loadedEnd?: number;
   private pass?: CheckpointPass;
   private digest?: PrefixHasher;
   private core: FollowerCore;
@@ -843,8 +866,8 @@ export class ChainFollower {
   // delivered carries `<base>@<g>`, so the delivery log never holds an id twice and a consumer deduplicates by id alone.
   // A record's count by its key number, a byte each (the rare count past 255 beside it); a base id's in a map
   private deliveryCounts = new Uint8Array(0);
-  private readonly manyDeliveries = new Map<number, number>();
-  private readonly deliveries = new Map<string, number>();
+  private manyDeliveries = new Map<number, number>();
+  private deliveries = new Map<string, number>();
   private startedDelivered = false; // `session.started` goes out at most once per follow
   private backfillEnded = false; // the first complete read of this follow has happened
   private exitArmed = true; // X-168: no exit was supplied since the last record delivered or the last live process seen
@@ -881,12 +904,14 @@ export class ChainFollower {
     private readonly sessionId: SessionId,
     private readonly agent: { agentId: AgentId; parentToolUseId: ParentToolUseId | null } | null,
     private readonly sink: (e: FollowerEvent) => void,
-    private readonly options: ChainFollowerOptions = {},
+    { resume, ...options }: ChainFollowerOptions = {},
   ) {
+    this.options = options;
+    this.resume = resume;
     if (options.checkpoint) this.pass = new CheckpointPass();
-    this.digest = options.digest ?? (this.pass && new PrefixHasher());
+    this.digest = options.digest ?? (this.pass && new PrefixHasher(undefined, resume?.digest));
     this.reader = this.counted(reader);
-    this.keys = options.keys ?? new UuidKeys();
+    this.keys = resume?.keys ?? options.keys ?? new UuidKeys();
     this.core = this.freshCore();
   }
 
@@ -896,6 +921,24 @@ export class ChainFollower {
     return this.enqueue(async () => {
       if (this.stopped) return;
       this.report('backfilling');
+      if (this.resume) {
+        // SB-18: the first state came from a fresh, empty core. A failed load never enters sync's
+        // reconcile-and-continue path, even if work has already queued behind this task.
+        const resume = this.resume;
+        this.resume = undefined;
+        const result = await this.load(resume).catch(() => 'error' as const);
+        if (this.stopped) return;
+        if (typeof result === 'string') {
+          this.stopped = true;
+          this.core = this.freshCore();
+          this.options.storeFailed?.(result);
+          return;
+        }
+        this.options.onLoad?.(result);
+        this.endBackfill();
+        this.report('following');
+        return;
+      }
       try {
         const outcome = await this.sync(true);
         if (outcome === 'complete' || outcome === 'absent') {
@@ -906,6 +949,49 @@ export class ChainFollower {
         this.report('error', messageOf(error));
       }
     });
+  }
+
+  private async load(fold: FoldCheckpoint): Promise<LoadReport | StoreFailure> {
+    const started = performance.now();
+    const before = this.bytesRead;
+    const s0 = await this.reader.stat();
+    if (!s0 || this.stopped) return 'missing';
+    if (!sameFile(fold.stat, s0)) return 'replaced';
+    if (s0.size < fold.end) return 'shrunk';
+    const fast = sameStat(fold.stat, s0);
+    if (!fast) {
+      const failed = await checkPrefix(this.reader, fold.digest, () => this.stopped);
+      if (failed) return failed;
+    }
+    const cut = await this.reader.stat(); // SB-18 step 3: a new open on both paths
+    if (!cut || this.stopped) return 'missing';
+    if (!sameFile(s0, cut)) return 'replaced';
+    if (cut.size < s0.size) return 'shrunk';
+    const checked = performance.now();
+    const checkBytes = this.bytesRead - before;
+    this.loadedEnd = fold.end;
+    if (this.pass) this.pass.stat = cut;
+    this.core = this.freshCore(fold);
+    this.lastFactsLeaf = this.core.leaf;
+    this.deliveryCounts = fold.delivery.deliveryCounts;
+    this.manyDeliveries = fold.delivery.manyDeliveries;
+    this.deliveries = fold.delivery.deliveries;
+    this.startedDelivered = fold.delivery.startedDelivered;
+    this.changes += 1;
+    if (cut.size > fold.end) {
+      await this.catchUp();
+      if (this.stopped || !(await this.readForward(this.core, cut.size, true, true))) return 'short';
+      // Beyond SB-18 step 3: a replacement can hide behind the final suffix read's already open
+      // handle too. Check the path, without moving the cut; any growth belongs to the next poke.
+      const after = await this.reader.stat();
+      if (!after) return 'missing';
+      if (!sameFile(cut, after)) return 'replaced';
+      if (after.size < cut.size) return 'shrunk';
+    }
+    return {
+      cause: fast ? 'fast' : 'checked', checkMs: checked - started, checkBytes,
+      suffixMs: performance.now() - checked, suffixBytes: cut.size - fold.end, prefixRowBytes: 0,
+    };
   }
 
   // IX-29: every request that may read the file records what it owes, and one drain on the queue owns what happens next
@@ -1158,6 +1244,9 @@ export class ChainFollower {
   // and the materialised list are discarded. `message` says why, when a reader must know (FOLLOW_RELEASED).
   stop(message: string | null = null): void {
     this.stopped = true;
+    this.resume = undefined;
+    this.pass = undefined;
+    this.digest = undefined;
     this.owedReload = null;
     this.told = [];
     this.wakeAsked?.resolve(null);
@@ -1198,7 +1287,32 @@ export class ChainFollower {
     if (this.core.startAt > 0) pass.refuse('tail');
     if (this.agent !== null) pass.refuse('agent');
     if (this.core.held) pass.refuse('held');
-    if (pass.reasons.size > 0) option.report({ kind: 'refused', reasons: [...pass.reasons] });
+    if (pass.reasons.size > 0 || end === null || index === null || pass.stat === null) {
+      option.report({ kind: 'refused', reasons: [...pass.reasons] });
+      return;
+    }
+    if (this.loadedEnd === end) {
+      option.report({ kind: 'unchanged' }); // SB-13: no copy for a checkpoint we would not write
+      return;
+    }
+    const started = performance.now();
+    let result: CheckpointResult;
+    try {
+      const header = {
+        end, stat: pass.stat, digest: this.digest!.finish(end),
+        counts: { rows: this.core.rows.size, occurrences: index.occurrences },
+      };
+      const { subagents: _lookup, ...context } = this.core.ctx;
+      void _lookup; // SB-3: the next run supplies this lookup, never the checkpoint
+      const delivery = { deliveryCounts: this.deliveryCounts, manyDeliveries: this.manyDeliveries, deliveries: this.deliveries, startedDelivered: this.startedDelivered };
+      const sections = encodeCheckpoint({ ...header, keys: this.keys, rows: this.core.rows, index, core: this.core, context, delivery });
+      result = { ...header, kind: 'checkpoint', sections, encodeMs: performance.now() - started };
+    } catch {
+      // A cache that could not be made must not take down the first read or suppress its exit.
+      pass.refuse('encode');
+      result = { kind: 'refused', reasons: [...pass.reasons] };
+    }
+    option.report(result);
   }
 
   // X-168: the exit a gone process leaves, which no transcript holds, made at most once for each stretch of the
@@ -1337,8 +1451,11 @@ export class ChainFollower {
     this.changes += 1;
   }
 
-  private freshCore(): FollowerCore {
-    const core = new FollowerCore(this.reader, createBackfillContext({ sessionId: this.sessionId, agent: this.agent, subagents: this.options.subagents }), this.keys, this.options.holders, this.options.pinned, this.options.isOwnRecord, this.options.startAt);
+  private freshCore(resume?: FoldCheckpoint): FollowerCore {
+    const ctx = resume
+      ? { ...resume.context, subagents: this.options.subagents ?? null }
+      : createBackfillContext({ sessionId: this.sessionId, agent: this.agent, subagents: this.options.subagents });
+    const core = new FollowerCore(this.reader, ctx, this.keys, this.options.holders, this.options.pinned, this.options.isOwnRecord, this.options.startAt, resume);
     if (this.options.index) core.keepRecord = () => true;
     return core;
   }
@@ -1395,11 +1512,12 @@ export class ChainFollower {
   // Read [core.offset, toSize) in pages through the line dispatch; the ranges stay contiguous and no byte is read twice.
   // Answers whether the whole range was read: a read that returns no bytes (the file was replaced or shrank since the
   // stat) ends it early, and the caller's next stat sees the new file.
-  private async readForward(core: FollowerCore, toSize: number, flushEachPage: boolean): Promise<boolean> {
+  private async readForward(core: FollowerCore, toSize: number, flushEachPage: boolean, loading = false): Promise<boolean> {
     core.interrupted = false;
     while (core.offset < toSize) {
-      const chunk = await this.reader.read(core.offset, Math.min(PAGE_BYTES, toSize - core.offset));
-      if (this.stopped || chunk.length === 0) return false;
+      const length = Math.min(PAGE_BYTES, toSize - core.offset);
+      const chunk = await this.reader.read(core.offset, length);
+      if (this.stopped || chunk.length === 0 || (loading && chunk.length !== length)) return false;
       await core.consume(chunk, this.digest);
       if (core.held) this.pass?.refuse('held');
       if (core.interrupted) this.pass?.refuse('interrupted');

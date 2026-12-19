@@ -114,6 +114,9 @@ export class FsFileReader implements FileReader {
 
 export interface FollowOptions {
   checkpoint?: CheckpointOptions;
+  resume?: ChainFollowerOptions['resume'];
+  storeFailed?: ChainFollowerOptions['storeFailed'];
+  onLoad?: ChainFollowerOptions['onLoad'];
   appSessionId: AppSessionId;
   sessionId: SessionId;
   agent: { agentId: AgentId; parentToolUseId: ParentToolUseId | null } | null;
@@ -180,6 +183,9 @@ export function agentSlice(events: readonly SessionEvent[], agentId: AgentId, ha
 }
 
 export class Follow {
+  private readonly options: FollowOptions;
+  private loading = false;
+  private prefix?: ReadStats['prefix'];
   private serviceAppended = false;
   readonly appSessionId: AppSessionId;
   readonly agentId: AgentId | null;
@@ -209,13 +215,21 @@ export class Follow {
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
   private stopped = false;
 
-  constructor(private readonly options: FollowOptions) {
+  constructor({ resume, ...options }: FollowOptions) {
+    this.options = options;
+    this.loading = resume !== undefined;
+    if (resume && (!options.index || options.shadow !== undefined || options.agent !== null || options.startAt !== undefined)) {
+      throw new Error('only an indexed session follow can load a checkpoint');
+    }
     this.appSessionId = options.appSessionId;
     this.agentId = options.agent?.agentId ?? null;
     this.budget = options.window ?? HISTORY_WINDOW_BUDGET;
     // M2b: the index numbers its source rows by the follower's own keys for their uuids, so each uuid is held once
-    const keys = options.index ? new UuidKeys() : undefined;
-    const index = options.index ? new TranscriptIndex({ ...(options.index === true ? {} : options.index), keys }) : null;
+    // The prepared index accepts K-17 deliveries at the call, but stays behind the first-read gate
+    // until the resolver has checked the file. No prefix event enters the pin (SB-4).
+    const keys = resume?.keys ?? (options.index ? new UuidKeys() : undefined);
+    const index = resume?.index ?? (options.index ? new TranscriptIndex({ ...(options.index === true ? {} : options.index), keys }) : null);
+    const prefixEnd = resume?.end;
     const host: IndexedFollow = {
       follower: () => this.follower,
       reader: options.reader,
@@ -258,6 +272,13 @@ export class Follow {
         runs: options.runs,
         isOwnRecord: options.isOwnRecord,
         ...(options.startAt !== undefined && { startAt: options.startAt }),
+        resume,
+        storeFailed: options.storeFailed,
+        onLoad: (report) => {
+          this.loading = false;
+          this.prefix = { end: prefixEnd!, report };
+          options.onLoad?.(report);
+        },
         ...(options.checkpoint && { checkpoint: {
           ...options.checkpoint, index: () => this.transcriptIndex, shadow: options.shadow !== undefined, service: () => this.serviceAppended,
         } }),
@@ -348,7 +369,7 @@ export class Follow {
   // every send waits behind it until it is out (`readWindow`). Then the newest window enters the cache (`prime`).
   private firstFollowing(indexed: FollowIndex): void {
     if (!this.indexSends) {
-      indexed.prime((run) => this.answering(indexed, run));
+      indexed.prime((run) => this.answering(indexed, run), this.prefix);
       return;
     }
     const cut = indexed.index.occurrences;
@@ -375,6 +396,7 @@ export class Follow {
     }
     this.held = null;
     this.windowOut();
+    this.prefix = undefined;
     for (const events of batches(window)) this.indexSend(this.batch(events));
     indexed.prime((run) => this.answering(indexed, run));
     this.options.onWindowSent?.();
@@ -406,7 +428,7 @@ export class Follow {
     let failedAt: number | null = null; // the epoch of the reading whose rows first failed their check
     let told = false;
     for (;;) {
-      const stats: ReadStats = { bytesRead: 0 };
+      const stats: ReadStats = { bytesRead: 0, prefix: this.prefix };
       const outcome = await this.follower.onQueue(async (): Promise<'gone' | 'retry' | 'absent' | 'lost' | 'sent'> => {
         if (!waiting()) return 'gone';
         // asked on every attempt: a reload since the last (a row rewritten under its uuid while the window was read back)
@@ -421,6 +443,7 @@ export class Follow {
         if (!there && this.options.afresh !== true) return 'absent';
         if (!waiting()) return 'gone';
         this.clearWindowTimer();
+        this.prefix = undefined;
         this.flushHeld(page.events);
         indexed.prime((run) => this.answering(indexed, run));
         this.options.onWindowSent?.();
@@ -704,12 +727,12 @@ export class Follow {
 
   // The transcript index (its spec, M1a), or null when this follow builds none or was stopped
   get transcriptIndex(): TranscriptIndex | null {
-    return this.indexed?.index ?? null;
+    return this.loading ? null : this.indexed?.index ?? null;
   }
 
   // The index's report (B-16), with the rows and state of the follower it reads through; null without an index
   indexReport(): IndexReport | null {
-    return this.indexed?.report() ?? null;
+    return this.loading ? null : this.indexed?.report() ?? null;
   }
 
   // A read: from the index (M2, M4), or from the log a follow with no index keeps (history-answer.ts). Until the backfill
@@ -757,7 +780,7 @@ export class Follow {
     // the follow is replaced) its index is not ready, as a first read not through is not
     if (this.held !== null) return notThrough(request.before ?? null);
     const until = performance.now() + SNAPSHOT_WAIT_MS;
-    const stats: ReadStats = { bytesRead: 0 };
+    const stats: ReadStats = { bytesRead: 0, prefix: this.prefix };
     if (this.follower.reloading) await this.reloadEnded(until);
     const indexed = this.indexed;
     // and again after the wait: the reload waited out may have been the first read's, its window held since (the
@@ -786,6 +809,7 @@ export class Follow {
         info.from = stats.bytesRead === 0 && (stats.cacheHits ?? 0) > 0 ? 'cache' : 'index'; // `cache` only when the cache answered
       }
       if (page === NOT_READY && refused) this.refusedAnswer(indexed, request, count, complete);
+      if (page !== NOT_READY) this.prefix = undefined;
       return page === NOT_READY ? notThrough(request.before ?? null) : page;
     }
   }
@@ -965,6 +989,7 @@ export class Follow {
 
   /** Every occurrence's placement fields, in order: from the log a follow keeps, or its index's (`mapTail`'s scan). */
   placed(): PlacementList {
+    if (this.loading) return { length: 0, at: () => undefined };
     return this.logged?.events ?? this.indexed?.fields() ?? { length: 0, at: () => undefined };
   }
 
