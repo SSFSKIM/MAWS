@@ -26,6 +26,7 @@ export * from './org-state.ts';
 export * from './org-view.ts';
 export * from './pairing.ts';
 export * from './passkeys.ts';
+export * from './peer-channel.ts';
 export * from './printable.ts';
 export * from './projects.ts';
 export * from './provisioning.ts';
