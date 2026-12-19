@@ -112,7 +112,7 @@ export type StoreReport =
   | { kind: 'deleted'; cause: StoreDeleteCause; bytes: number }
   | { kind: 'temp-removed' }
   | { kind: 'exclusion-failed' | 'tombstone-failed' | 'retry-failed' }
-  | { kind: 'miss'; reason: 'replaced' | 'vanished' }; // SB-19: the file changed or went after the catalog saw it
+  | { kind: 'miss'; reason: 'replaced' | 'vanished' | 'owner' | 'bad' }; // SB-19: the file changed or went after the catalog saw it
 
 export interface BackupExclusion {
   /** Whether the mark is on `dir`. */
@@ -275,18 +275,22 @@ export class IndexStore {
     try {
       handle = await open(join(this.own, name), 'r');
     } catch (error) {
-      return isGone(error) ? forget('vanished') : null;
+      if (isGone(error)) return forget('vanished');
+      this.report({ kind: 'miss', reason: 'bad' });
+      return null;
     }
     try {
       if ((await handle.stat()).ino !== entry.ino) return forget('replaced');
       raw = await handle.readFile();
     } catch {
+      this.report({ kind: 'miss', reason: 'bad' });
       return null;
     } finally {
       await handle.close().catch(() => {});
     }
     const parsed = verify(raw, name);
     const fail = (cause: StoreDeleteCause) => {
+      this.report({ kind: 'miss', reason: cause === 'owner' ? 'owner' : 'bad' });
       void this.enqueue(() => this.dropFailed(name, entry, cause, raw.length));
       return null;
     };
@@ -302,6 +306,12 @@ export class IndexStore {
   /** Resolves once everything queued so far has run (a read's deletion and recency touch are queued, not awaited). */
   settled(): Promise<void> {
     return this.tail.then(() => {});
+  }
+
+  // A cold open may still be resolving the real path (SB-5). Capture the clock before that first await;
+  // only a later move of this owner or its resolved path can fence the producer (SB-17).
+  beginRead(): number {
+    return this.tick;
   }
 
   /** The generation of `key` for `appSessionId`, read when the read that will produce a checkpoint begins (SB-17). */

@@ -160,6 +160,7 @@ export interface FollowOptions {
   afresh?: boolean;
   // IX-35: the first window went out (from the pin, or read and committed): the owner's count of restarts starts over
   onWindowSent?: () => void;
+  onPrimed?: () => void; // stored index §8: a proactive show can have no client read to time
 }
 
 /** What one read of a follow did (§10's `reads`): the bytes read from the file to answer, whence, and whether it waited for a wake. */
@@ -369,7 +370,13 @@ export class Follow {
   // every send waits behind it until it is out (`readWindow`). Then the newest window enters the cache (`prime`).
   private firstFollowing(indexed: FollowIndex): void {
     if (!this.indexSends) {
-      indexed.prime((run) => this.answering(indexed, run), this.prefix);
+      indexed.prime((run) => {
+        const answer = this.answering(indexed, run);
+        if (this.options.onPrimed) void answer.then((page) => {
+          if (!this.stopped && page !== NOT_READY && page.complete) this.options.onPrimed?.();
+        }, () => {});
+        return answer;
+      }, this.prefix);
       return;
     }
     const cut = indexed.index.occurrences;

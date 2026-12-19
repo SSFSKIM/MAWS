@@ -4,6 +4,8 @@ import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { createHostRuntime, type HostPort } from '@shared/host/runtime';
 import { FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
 import { StoreFixture } from '../../../test/support/store-fixture';
+import * as probe from '@shared/perf/load-probe';
+import { IndexStore, indexStoreDir } from '../store/index-store';
 import { registerFs } from './register';
 import type { FsService } from './service';
 
@@ -30,6 +32,33 @@ describe('the engine host serves fs.* through the host protocol', () => {
   afterEach(async () => {
     service?.stop();
     await fixture.dispose();
+  });
+
+  it.each([['1', '1', true], ['0', '1', false], ['1', '0', false]] as const)('serves the store seam only in the opted-in test launch (%s/%s)', async (e2e, option, enabled) => {
+    const requests = vi.spyOn(probe, 'onProbeRequest');
+    const stop = probe.holdProbe();
+    const store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'linux' });
+    try {
+      const fake = fakePort();
+      createHostRuntime((on, emit) => {
+        service = registerFs(on, emit, { CLAUDE_CONFIG_DIR: fixture.configHome, MAWS_E2E: e2e, MAWS_E2E_INDEX_STORE: option }, { indexStore: store });
+      }).serve(fake.port);
+      const serve = requests.mock.calls.find(([name]) => name === 'index-store')?.[1];
+      expect(Boolean(serve)).toBe(enabled);
+      if (serve) {
+        serve('');
+        serve('off');
+        await store.settled();
+        expect(probe.readProbe()!.fields.storeSwitches).toMatchObject([{ enabled: false }]);
+        serve('on');
+        await store.settled();
+        expect(probe.readProbe()!.fields.storeSwitches).toMatchObject([{ enabled: true }]);
+      }
+    } finally {
+      requests.mockRestore();
+      stop();
+      await store.settled();
+    }
   });
 
   it('answers fs.state, fs.scan and fs.bind, and posts validated fs.* events, reading the config home from the environment', async () => {

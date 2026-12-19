@@ -10,6 +10,8 @@ import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
 import { HostCommandError, type HostEmit, type HostOn } from '@shared/host/runtime';
 import { type CommandInput, type CommandName, type CommandOutput, type EventName } from '@shared/ipc/schema';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
+import { holdProbe, readProbe } from '@shared/perf/counters';
+import { IndexStoreEraseError } from './store/index-store';
 import { registerEngineIpc, type EngineIpcDeps } from './ipc';
 import { TESTED_ENGINE_VERSION } from './engine-compat'; // W13
 import { RELAY_URL } from './launch'; // P5 O7 M9
@@ -162,6 +164,33 @@ describe('engine.models on the machine route', () => {
 });
 
 describe('session.forget', () => {
+  it('awaits the transcript purge before session.forgotten, even on an incomplete erase (SB-15)', async () => {
+    const release = holdProbe();
+    try {
+      const id = 'app-private' as AppSessionId;
+      const lines: string[] = [];
+      let began = false;
+      let finish!: () => void;
+      const waiting = new Promise<void>((resolve) => (finish = resolve));
+      const host = engineHost({ log: (line) => void lines.push(line), purgeAppSession: async (owner) => {
+        expect(owner).toBe(id);
+        began = true;
+        await waiting;
+        throw new IndexStoreEraseError(1, ['EACCES']);
+      } });
+      const result = host.call('session.forget', { appSessionId: id });
+      await until(() => began || host.emitted.some((e) => e.name === 'session.forgotten'), 'erase');
+      expect(host.emitted.some((e) => e.name === 'session.forgotten')).toBe(false);
+      finish();
+      await result;
+      expect(host.emitted.filter((e) => e.name === 'session.forgotten')).toHaveLength(1);
+      expect(readProbe()!.counters['fs.store.eraseFailed']?.n).toBe(1);
+      expect(lines.some((line) => line.includes('incomplete erase') && !line.includes(id))).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
   it('removes the state file and the journal directory, emits session.forgotten, and refuses already_live', async () => {
     const host = engineHost();
     const id = 'app-forget' as AppSessionId;
