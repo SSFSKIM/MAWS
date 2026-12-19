@@ -21,6 +21,9 @@ import {
 } from '@shared/wire/store';
 import type { CommandSpec } from './common';
 
+// Ticket 1176: the wire minor from which an engine host reads `fs.unfollow`'s keep
+export const UNFOLLOW_KEEP_MINOR = 86;
+
 export const FsScanResultSchema = z.strictObject({
   projects: z.number().int(),
   sessions: z.number().int(),
@@ -135,8 +138,10 @@ export const commands = {
   // cwd (NFC-normalised realpath) is one of `directories`; both null answers every live holder. C10's ask.
   'fs.holders': { input: FsHoldersQuerySchema, output: FsHoldersAnswerSchema, owner: 'engine-host' },
   // Stops the follower (and, with agentId null, the session's agent followers); following starts through
-  // `session.events` and `fs.agentEvents`.
-  'fs.unfollow': { input: z.strictObject({ appSessionId: AppSessionIdSchema, agentId: AgentIdSchema.nullable() }), output: z.void(), owner: 'engine-host' },
+  // `session.events` and `fs.agentEvents`. Ticket 1176: `keep: 'history'`, with agentId null, keeps the session's history
+  // follow (the live session's seam and older pages); only the index's unfollow at a launch's first status sends it
+  // (UNFOLLOW_KEEP_MINOR), and an engine host ignores it with an agent named
+  'fs.unfollow': { input: z.strictObject({ appSessionId: AppSessionIdSchema, agentId: AgentIdSchema.nullable(), keep: z.literal('history').optional() }), output: z.void(), owner: 'engine-host' },
   'fs.subagents': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ agents: z.array(SubagentEntrySchema) }), owner: 'engine-host' },
   // C6's name: the child's transcript as X1 events; starts following it, and later events arrive on
   // `session.eventBatch` with `agentId` set. `complete` is true once its backfill has finished. One bounded window at a

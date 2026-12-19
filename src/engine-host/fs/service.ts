@@ -296,8 +296,9 @@ export class FsService {
   private readonly indexErrors = new Set<string>();
   // IX-18 as amended (2026-12-14): the follows whose index has thrown once (read again with an index), and those whose
   // read again threw too, followed from then on with no index (answering from a log, as before M2). Each of these is
-  // kept by the follow's key and the engine transcript bound to it (`transcriptKey`, the panel's gap-sweep#3): a fault is
-  // the transcript's input, so another transcript bound to the same app session starts with none
+  // kept by the transcript (`faultKey`, the panel's gap-sweep#3): a fault is the transcript's input, so another
+  // transcript bound to the same app session starts with none, and (ticket 1176) the session's event follow and its
+  // history follow, which read the one transcript, share it
   private readonly indexThrew = new Set<string>();
   private readonly indexless = new Set<string>();
   // IX-35 (b), bounded: the restarts in a row of a follow (by key and the engine transcript bound to it,
@@ -527,13 +528,15 @@ export class FsService {
   }
 
   // Stops the followers of an app id that follow a transcript other than the one it is bound to now; answers whether
-  // the session's own follower was among them.
+  // the session's own follower was among them. Ticket 1176: its history follow is not that one: it sends nothing, so a
+  // live session rebound (a `/clear`) is not followed again with events beside its process; its history is read anew
+  // when it is asked for
   private dropStaleFollows(appSessionId: AppSessionId): boolean {
     const current = this.bindings.sessionIdOf(appSessionId);
     let followed = false;
     for (const [key, entry] of this.follows) {
       if (!key.startsWith(`${appSessionId}\0`) || entry.sessionId === current) continue;
-      followed ||= entry.agentId === null;
+      followed ||= entry.agentId === null && !entry.quiet;
       this.drop(key, entry);
     }
     return followed;
@@ -1034,13 +1037,21 @@ export class FsService {
   // its record's engine id cleared, the transcript handed to a live process). Following no one is a no-op. P5 O7 M8: an
   // agent's follow that `client` asks to stop is only let go by it: stopped when nobody holds it then (`release`), never
   // by a client that holds none of it.
-  async unfollow(appSessionId: AppSessionId, agentId: AgentId | null, client?: ClientRef): Promise<void> {
+  // Ticket 1176 (S-21, IX-36): `keep: 'history'` keeps the session's history follow (`historyKey`). Only the index's
+  // unfollow at a launch's first status sends it: a history follow there was started after the resume's own handoff
+  // (which stops every follow, a read from before the launch with it), so it read the transcript its earlier writer had
+  // left, and the seam's ask may have started it. Not one whose index ends in the exit its follower supplied for a
+  // process gone (`suppliedExit`): a seam would be placed on that synthesised event, which no read made with the process
+  // live holds.
+  async unfollow(appSessionId: AppSessionId, agentId: AgentId | null, client?: ClientRef, keep?: 'history'): Promise<void> {
     this.sessionOf(appSessionId);
     const matches = (key: string) => (agentId === null ? key.startsWith(`${appSessionId}\0`) : key === followKey(appSessionId, agentId));
     await Promise.allSettled([...this.starting].filter(([key]) => matches(key)).map(([, starting]) => starting));
-    for (const [key, entry] of this.follows) {
-      if (!matches(key)) continue;
+    const kept = agentId === null && keep === 'history' ? historyKey(appSessionId) : null;
+    for (const [key, entry] of [...this.follows]) {
+      if (!matches(key) || this.follows.get(key) !== entry) continue;
       if (agentId !== null && client !== undefined) this.release(key, entry, client.id);
+      else if (key === kept && !suppliedExit(entry.follow)) continue;
       else this.drop(key, entry);
     }
   }
@@ -1326,7 +1337,7 @@ export class FsService {
     // (B-18). The history follow goes dormant at its release and says what each wake and each reload did (§10)
     const key = agent !== null ? followKey(appSessionId, agent.agentId) : quiet ? historyKey(appSessionId) : followKey(appSessionId, null);
     const transcript = transcriptKey(key, sessionId);
-    const index = !this.indexless.has(transcript) && (this.followShadow === undefined ? true : { check: true });
+    const index = !this.indexless.has(faultKey(appSessionId, agent?.agentId ?? null, sessionId)) && (this.followShadow === undefined ? true : { check: true });
     const indexed: Partial<FollowOptions> = {
       index,
       ...(this.followShadow && { shadow: this.followShadow }),
@@ -1394,14 +1405,14 @@ export class FsService {
     this.drop(key, entry, history ? undefined : FOLLOW_RECOVERED);
     if (this.stopped) return;
     const appSessionId = follow.appSessionId;
-    const transcript = transcriptKey(key, entry.sessionId);
-    if (this.indexThrew.has(transcript)) {
-      this.indexless.add(transcript);
+    const fault = faultKey(appSessionId, entry.agentId, entry.sessionId);
+    if (this.indexThrew.has(fault)) {
+      this.indexless.add(fault);
       count('fs.index.fallback');
       this.log(`[fs] transcript index of ${sessionTag(appSessionId)} threw again on its read again: followed with no index, from its log`);
     }
-    this.indexThrew.add(transcript);
-    if (probing()) this.indexErrors.add(transcript);
+    this.indexThrew.add(fault);
+    if (probing()) this.indexErrors.add(transcriptKey(key, entry.sessionId));
     if (entry.agentId === null) this.historyFollow(appSessionId, history).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${errorClass(error)}`));
   }
 
@@ -2182,6 +2193,15 @@ function followKey(appSessionId: AppSessionId, agentId: AgentId | null): string 
 // What IX-18 and IX-35 keep per transcript: a follow's key and the engine transcript bound to it, so a `/clear` that
 // binds the same app session to another transcript starts that one with no fault, fallback or restart count
 const transcriptKey = (key: string, sessionId: SessionId): string => `${key}\0${sessionId}`;
+// IX-18's fault state (ticket 1176): the transcript's, so the session's event follow and its history follow share it, and an
+// agent's transcript has its own
+const faultKey = (appSessionId: AppSessionId, agentId: AgentId | null, sessionId: SessionId): string => transcriptKey(followKey(appSessionId, agentId), sessionId);
+// Ticket 1176: whether the follow's index ends in the exit its follower supplied for a process gone (X-168), which no
+// transcript holds
+const suppliedExit = (follow: Follow): boolean => {
+  const placed = follow.placed();
+  return placed.length > 0 && placed.at(placed.length - 1)!.kind === 'process.exited';
+};
 const followName = (entry: FollowEntry): string => `${entry.follow.appSessionId}/${entry.agentId ?? 'session'}`;
 
 // The quiet follow of a session a live process writes (eventsSnapshot), under the session's prefix so `fs.unfollow` of
