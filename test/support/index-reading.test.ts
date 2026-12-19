@@ -315,6 +315,10 @@ describe("the stored index's readings from followRelease.json", () => {
     expect(refusal(edit((f) => delete (f.store.fastLoad.open as Record<string, unknown>).followingAt), 'fast load')).toMatch(gap('store.fastLoad.open.followingAt'));
     expect(refusal(edit((f) => (f.store.fastLoad.loads = 0)), 'fast load')).toBe('the reopen has 0 load entries in its span, not exactly one');
     expect(refusal(edit((f) => delete f.store.fastLoad.backfills), 'fast load')).toMatch(gap('store.fastLoad.backfills'));
+    // a read-through entry beside a count of none contradicts itself: refused, for the fast load and the CPU pair alike
+    const contradicted = edit((f) => (f.store.fastLoad.backfill = structuredClone(f.store.storeOffOpen.backfill)));
+    expect(refusal(contradicted, 'fast load')).toBe('the reopen carries a read-through entry beside a count of none');
+    expect(refusal(contradicted, 'CPU per open')).toBe('the store-on reopen carries a read-through entry beside a count of none');
     expect(refusal(edit((f) => delete f.store.storeOffOpen.cpus), 'CPU per open')).toMatch(gap('store.storeOffOpen.cpus'));
     expect(refusal(edit((f) => (f.store.storeOffOpen.loads = 1)), 'CPU per open')).toBe('the store-off reopen has 1 load entry in its span, not none');
   });

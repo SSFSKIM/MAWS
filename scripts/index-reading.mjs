@@ -313,6 +313,8 @@ function attempts(o, name, expected) {
   const why = [];
   if (o.loads !== expected.loads) why.push(`the ${name} has ${o.loads} load entr${o.loads === 1 ? 'y' : 'ies'} in its span, not ${expected.loads === 1 ? 'exactly one' : 'none'}`);
   if (o.backfills !== expected.backfills) why.push(expected.backfills === 0 ? `the ${name} also read from nothing (${o.backfills} read-through${o.backfills === 1 ? '' : 's'} in its span)` : `the ${name} has ${o.backfills} read-throughs in its span, not exactly one`);
+  // the entry and the count come from the same list, so an entry beside a count of none contradicts itself
+  if (expected.backfills === 0 && o.backfill != null) why.push(`the ${name} carries a read-through entry beside a count of none`);
   if (expected.cpus !== undefined && o.cpus !== expected.cpus) why.push(`the ${name} has ${o.cpus} CPU entries in its span, not exactly one`);
   return why;
 }
