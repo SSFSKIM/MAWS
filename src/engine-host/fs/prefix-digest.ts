@@ -13,6 +13,8 @@ export interface PrefixDigest {
   segments: { start: number; end: number; hash: string }[];
 }
 
+const HEX: Record<DigestFunction, RegExp> = { sha256: /^[a-f0-9]{64}$/, sha1: /^[a-f0-9]{40}$/, md5: /^[a-f0-9]{32}$/, crc32: /^[a-f0-9]{1,8}$/ };
+
 function hasher(fn: DigestFunction): { update(bytes: Buffer): void; finish(): string } {
   if (fn === 'crc32') {
     let value = 0;
@@ -27,6 +29,7 @@ export function prefixEnd(digest: PrefixDigest, fn: DigestFunction = PREFIX_FUNC
   let end = 0;
   for (const segment of digest.segments) {
     if (segment.start !== end || !Number.isSafeInteger(segment.end) || segment.end <= end) throw new CheckpointFormatError('digest bounds');
+    if (typeof segment.hash !== 'string' || !HEX[fn].test(segment.hash)) throw new CheckpointFormatError('digest hash');
     end = segment.end;
   }
   return end;
