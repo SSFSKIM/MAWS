@@ -22,10 +22,30 @@ const arms: Arm[] = ['off', 'sha256', 'sha1', 'md5', 'crc32'];
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 const report = (name: string, value: unknown) => console.log('[stored index bench] ' + name + ': ' + JSON.stringify(value) + ' (load ' + loadavg()[0]!.toFixed(1) + ')');
 
-// Isolate just the digest: every arm does the same indexed first read and none copies a checkpoint.
-async function through(path: string, arm: Arm, size: number): Promise<number> {
+// Keep the warm read's actual sealed ranges (including page seams), not a second approximation
+// of how the resolver splits the file. The buffers it reads are never written to again.
+class SealedRanges extends PrefixHasher {
+  readonly ranges: Buffer[] = [];
+
+  override update(bytes: Buffer): void {
+    this.ranges.push(bytes);
+    super.update(bytes);
+  }
+}
+
+// SU-1: the same calls on the same bytes, with no I/O, line splitting or folding in the timer.
+function hashOnly(arm: DigestFunction, ranges: readonly Buffer[], size: number): number {
   const start = performance.now();
-  const digest = arm === 'off' ? undefined : new PrefixHasher(arm);
+  const digest = new PrefixHasher(arm);
+  for (const range of ranges) digest.update(range);
+  digest.finish(size);
+  return performance.now() - start;
+}
+
+// Every timed first-read arm builds the same index and none copies a checkpoint.
+async function through(path: string, arm: Arm | SealedRanges, size: number): Promise<number> {
+  const start = performance.now();
+  const digest = arm instanceof SealedRanges ? arm : arm === 'off' ? undefined : new PrefixHasher(arm);
   const keys = new UuidKeys();
   const index = new TranscriptIndex({ keys });
   let through = false;
@@ -48,16 +68,31 @@ describe.skipIf(process.platform !== 'darwin')('the stored transcript index', ()
     try {
       const path = join(dir, sessionId + '.jsonl');
       const written = writeLoadTranscript(path, { sessionId, cwd: '/work/bench', bytes: 300 * 1024 * 1024 });
-      await through(path, 'off', written.bytes); // warm the paths and page cache
+      const sealed = new SealedRanges();
+      await through(path, sealed, written.bytes); // warm the paths and page cache
       const times = new Map(arms.map((arm) => [arm, [] as number[]]));
+      const hashes = new Map(arms.map((arm) => [arm, [] as number[]]));
       for (let round = 0; round < arms.length; round++) {
         for (const arm of [...arms.slice(round), ...arms.slice(0, round)]) {
           gc();
           times.get(arm)!.push(await through(path, arm, written.bytes));
+          if (arm !== 'off') {
+            gc();
+            hashes.get(arm)!.push(hashOnly(arm, sealed.ranges, written.bytes));
+          }
         }
       }
       const baseline = median(times.get('off')!);
-      for (const [arm, ms] of times) report('SU-1 ' + arm, { ms, medianMs: median(ms), ratio: median(ms) / baseline });
+      for (const [arm, ms] of times) {
+        const hashMs = hashes.get(arm)!;
+        const hashMedianMs = arm === 'off' ? null : median(hashMs);
+        report('SU-1 ' + arm, {
+          ms, medianMs: median(ms), ratio: median(ms) / baseline,
+          ...(hashMedianMs !== null && { hashMs, hashMedianMs, share: hashMedianMs / baseline }),
+        });
+      }
+      sealed.ranges.length = 0;
+      gc();
 
       const options = { appSessionId, sessionId, agent: null, index: true, reader: new FsFileReader(() => path), emit: () => true };
       const results: CheckpointResult[] = [];
