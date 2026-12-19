@@ -23,12 +23,22 @@ export function reportStore(report: StoreReport): void {
   }
 }
 
-// SI-2 and the load share one short wait. An exclusion probe or a busy catalog must not consume
-// session.events' deadline before either read has even started. Puts still queue behind open (SB-20).
-const CATALOG_WAIT_MS = 100;
+// A launch reads only the requested file. Neither the catalog nor exclusion blocks a read; safety
+// bounds apply to that file's own directory checks and I/O, not to the tail's head start (SI-2).
+const STORE_READ_WAIT_MS = 500;
+
+async function bounded<T>(read: Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([read, new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), STORE_READ_WAIT_MS)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface Producer {
-  available: boolean;
+  hintIno?: number;
+  unavailable?: boolean;
   key: StoreKey;
   owner: AppSessionId;
   generation: number;
@@ -54,28 +64,23 @@ export class StoredIndex {
     const resolved = await realpath(path).catch(() => this.lastPath(path));
     this.paths.set(path, resolved);
     const key = { path: resolved, sessionId, role, agentId: null, parentToolUseId: null };
-    let timer: NodeJS.Timeout | undefined;
-    const available = await Promise.race([
-      this.store.open().then(() => true),
-      new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), CATALOG_WAIT_MS))),
-    ]);
-    clearTimeout(timer);
-    return { at, started, key, owner, generation, available };
+    return { at, started, key, owner, generation };
   }
 
   async fast(producer: Producer, reader: FileReader): Promise<boolean> {
-    if (!producer.available) return false;
-    const hint = this.store.lookup(producer.key);
-    if (hint === null || hint.appSessionId !== producer.owner) return false;
-    const stat = await reader.stat().catch(() => null);
-    return stat !== null && sameStat(stat, hint.stat);
+    const hint = await bounded(this.store.hint(producer.key, producer.owner));
+    if (hint === undefined) producer.unavailable = true;
+    if (!hint) return false;
+    producer.hintIno = hint.ino;
+    const stat = await bounded(reader.stat().catch(() => null));
+    return !!stat && sameStat(stat, hint.stat);
   }
 
   async load(producer: Producer): Promise<FoldCheckpoint | undefined> {
     const { key, owner, generation } = producer;
-    if (!producer.available || !this.enabled || this.store.generation(key, owner) > generation) return;
-    const snapshot = await this.store.read(key, { owner });
-    if (snapshot === null) return;
+    if (producer.unavailable || !this.enabled || this.store.generation(key, owner) > generation) return;
+    const snapshot = await bounded(this.store.read(key, { owner, ino: producer.hintIno }));
+    if (!snapshot) return;
     try {
       return decodeCheckpoint(snapshot.header, snapshot.sections);
     } catch {

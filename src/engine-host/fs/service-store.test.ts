@@ -545,6 +545,25 @@ describe('the stored index through the service', () => {
     expect(await files()).toEqual([]);
   });
 
+  it('a relaunch serves a fast load without waiting for exclusion or the catalog walk', async () => {
+    await seed();
+    service.stop();
+    const gate = new Promise<boolean>((resolve) => (release = () => resolve(true)));
+    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'darwin', floorBytes: 0,
+      exclusion: { isExcluded: () => gate, exclude: async () => true } });
+    service = new FsService({ paths: fixture.paths, indexStore: store, storeMinBytes: 1, emit: () => true, watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }) });
+    await service.start();
+    await service.bind([{ sessionId: ID, appSessionId: APP }]);
+    const pending = service.eventsSnapshot(APP, null, { provisional: true });
+    try {
+      await expect.poll(() => loaded()).toMatchObject([{ kind: 'load', cause: 'fast' }]);
+      expect(readProbe()!.counters['fs.store.tail']).toBeUndefined();
+    } finally {
+      release!();
+      await pending;
+    }
+  });
+
   it.each([false, true])('a pending exclusion check does not hold the first read or the tail (provisional %s)', async (provisional) => {
     service.stop();
     const gate = new Promise<boolean>((resolve) => (release = () => resolve(true)));

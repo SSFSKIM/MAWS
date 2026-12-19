@@ -1,13 +1,26 @@
 // The stored index's store (docs/doperpowers/specs/2026-12-19-stored-index-design.md, M2; Acceptance 4): files, modes,
 // the exclusion confirmed before any write (SB-20), the format and its fail-closed read (SB-12, SB-19), the producer fence
 // on one queue (SB-17), the lifetime rules (SB-14, SB-15), the cap, the floor and a bounded stop (SB-13, SI-3).
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { buildDirName, IndexStore, IndexStoreEraseError, indexStoreDir, storeFileName, type IndexStoreOptions, type StoreHeaderInput, type StoreKey, type StoreReport } from './index-store';
+
+const ioFault = vi.hoisted(() => ({ op: '', path: '', failed: false }));
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  const intercept = (op: 'lstat' | 'readdir') => async (path: string, ...args: unknown[]) => {
+    if (ioFault.op === op && ioFault.path === path && !ioFault.failed) {
+      ioFault.failed = true;
+      throw Object.assign(new Error('temporary'), { code: 'EIO' });
+    }
+    return Reflect.apply(fs[op], fs, [path, ...args]);
+  };
+  return { ...fs, lstat: intercept('lstat'), readdir: intercept('readdir') };
+});
 
 let root: string;
 let dir: string;
@@ -433,7 +446,100 @@ describe('the producer fence (SB-17)', () => {
   });
 });
 
+describe('erasures stay inside checked store directories (SB-11)', () => {
+  it.each(['root', 'build', 'unknown'])('refuses a linked %s even on an erase-only host', async (which) => {
+    const outside = join(root, 'outside');
+    const target = which === 'build' ? outside : join(outside, 'build-1');
+    mkdirSync(target, { recursive: true });
+    const file = join(target, storeFileName(key()));
+    writeFileSync(file, 'outside');
+    writeFileSync(join(target, 'left.tmp'), 'outside');
+    const link = which === 'build' ? own() : dir;
+    mkdirSync(join(link, '..'), { recursive: true });
+    symlinkSync(outside, link);
+    const { store } = await opened({ buildId: which === 'unknown' ? null : 'build-1' });
+    const removal = which === 'unknown' ? undefined : await store.remove(key(), 'check').catch((error: unknown) => error);
+    const purge = await store.purgeAppSession('app-A', []).catch((error: unknown) => error);
+    expect(readdirSync(target).sort()).toEqual([storeFileName(key()), 'left.tmp'].sort());
+    if (which !== 'unknown') expect(removal).toBeInstanceOf(IndexStoreEraseError);
+    expect(purge).toBeInstanceOf(IndexStoreEraseError);
+  });
+
+  it('revalidates the checked build when it changes while the transcript stat is pending', async () => {
+    const { store } = await opened();
+    await putOne(store);
+    const outside = join(root, 'outside');
+    mkdirSync(outside);
+    const file = join(outside, storeFileName(key()));
+    writeFileSync(file, 'outside');
+    await store.sweep(async () => {
+      renameSync(own(), join(root, 'original'));
+      symlinkSync(outside, own());
+      return null;
+    });
+    expect(readFileSync(file, 'utf8')).toBe('outside');
+  });
+
+  it.each(['checkpoint', 'temp'])('refuses a linked %s even when its name matches a purge', async (kind) => {
+    const { store } = await opened();
+    const outside = join(root, 'outside');
+    writeFileSync(outside, 'outside');
+    const file = join(own(), kind === 'temp' ? 'left.tmp' : storeFileName(key()));
+    symlinkSync(outside, file);
+    await expect(store.purgeAppSession('app-A', [])).rejects.toBeInstanceOf(IndexStoreEraseError);
+    await store.sweep();
+    expect(lstatSync(file).isSymbolicLink()).toBe(true);
+    expect(readFileSync(outside, 'utf8')).toBe('outside');
+    if (kind === 'checkpoint') expect(await putOne(store)).toMatchObject({ kind: 'refused' });
+  });
+});
+
 describe('the sweep (SB-14a)', () => {
+  it('deletes an unreadable file rather than just forgetting it', async () => {
+    const { store } = await opened();
+    await putOne(store);
+    chmodSync(join(own(), storeFileName(key())), 0o000);
+    await store.sweep(async () => header().stat);
+    expect(files()).toEqual([]);
+  });
+
+  it.each(['cap', 'stat', 'unlink'])('keeps physical bytes after a failed %s pass until a deletion succeeds', async (why) => {
+    const writer = await opened();
+    await putOne(writer.store);
+    const size = writer.store.totalBytes;
+    const { store } = await opened({ capBytes: why === 'cap' ? 1 : size });
+    chmodSync(own(), 0o500);
+    try {
+      await store.sweep(async () => {
+        if (why === 'stat') throw new Error('temporary stat error');
+        return why === 'cap' ? header().stat : null;
+      });
+      expect(checkpoints()).toHaveLength(1);
+      expect(store.totalBytes).toBe(size);
+    } finally {
+      chmodSync(own(), 0o700);
+    }
+    await store.sweep(async () => null);
+    expect(store.totalBytes).toBe(0);
+    expect(checkpoints()).toEqual([]);
+  });
+
+  it.each(['readdir', 'lstat'] as const)('does not retire an active build after an incomplete %s', async (op) => {
+    const other = await opened({ buildId: 'other' });
+    await putOne(other.store);
+    const { store } = await opened();
+    const failAt = op === 'readdir' ? own('other') : join(own('other'), storeFileName(key()));
+    Object.assign(ioFault, { op, path: failAt, failed: false });
+    try {
+      await store.sweep();
+      expect(ioFault.failed).toBe(true);
+      expect(checkpoints('other')).toHaveLength(1);
+      expect(store.totalBytes).toBe(other.store.totalBytes);
+    } finally {
+      ioFault.op = '';
+    }
+  });
+
   it('removes checkpoints whose transcript is gone or replaced, unreadable or stale files, and orphan temp files', async () => {
     const { store, reports } = await opened();
     const identity = { dev: 16777230, ino: 4242, birthtimeNs: '1734567890123456789' };
@@ -696,7 +802,7 @@ describe('queued work and the catalog change only on the queue (SB-17)', () => {
     const { store } = await opened({ write });
     await putOne(store);
     expect(store.lookup(key())).toBeNull();
-    expect(store.totalBytes).toBe(0); // never cataloged, even before the purge runs
+    expect(store.totalBytes).toBeGreaterThan(0); // on disk until the purge unlinks it, even if never cataloged
     await purge;
     expect(store.lookup(key())).toBeNull();
     expect(store.totalBytes).toBe(0);

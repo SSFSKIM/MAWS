@@ -22,8 +22,9 @@
 // Nothing here logs: every outcome M3 counts goes to `report` (§8), and no report or error names a path or an id (B-17).
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdir, open, readdir, rm, statfs, stat, unlink, utimes, type FileHandle } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { constants, type Stats } from 'node:fs';
+import { chmod, lstat, mkdir, open, readdir, rmdir, statfs, stat, unlink, utimes, type FileHandle } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { excludeFromBackup } from '@shared/fs/backup-exclusion';
 
@@ -144,7 +145,7 @@ export interface IndexStoreOptions {
 
 export const indexStoreDir = (userData: string): string => join(userData, 'engine-host', 'index');
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex');
-const marker = (kind: 'owner' | 'path' | 'binding' | 'session', value: string) => `.forget-${kind}-${digestOf(value)}`;
+const marker = (kind: 'owner' | 'path' | 'binding' | 'session' | 'file', value: string) => `.forget-${kind}-${digestOf(value)}`;
 const bindingMarker = (header: StoreHeader) => marker('binding', JSON.stringify([header.key.path, header.appSessionId]));
 const keyDigest = (key: StoreKey) => createHash('sha256').update(JSON.stringify([key.path, key.sessionId, key.agentId, key.parentToolUseId, key.role])).digest('hex').slice(0, 32);
 /** The file name of a key's checkpoint: a digest, never a path or id (SB-5, SB-11). */
@@ -170,9 +171,31 @@ type Job = { key: StoreKey; input: StoreHeaderInput; sections: readonly StoreSec
 type Slot = { job: Job; barrier: number; done: boolean };
 type Prefix = { header: StoreHeader; bytes: number; ino: number; mtimeMs: number } | 'unreadable';
 type Failures = { count: number; codes: string[] };
+type CheckedFile = { file: string; name: string; info: Stats };
+const fileMarker = ({ file, info }: CheckedFile) => marker('file', JSON.stringify([file, info.dev, info.ino]));
+const failuresOf = (): Failures => ({ count: 0, codes: [] });
+const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code ?? 'EUNKNOWN';
 const isGone = (error: unknown) => codeOf(error) === 'ENOENT' || codeOf(error) === 'ENOTDIR';
+
+// Only absence means an item is gone. A refusal or transient failure never proves an erase, an empty
+// directory or an expired handover window. The queue reports incomplete purges and retries failed sweeps.
+function failed(failures: Failures, code: string): undefined {
+  failures.count += 1;
+  failures.codes.push(code);
+  return undefined;
+}
+
+async function checked<T>(failures: Failures, operation: () => Promise<T>): Promise<T | null | undefined> {
+  try {
+    return await operation();
+  } catch (error) {
+    return isGone(error) ? null : failed(failures, codeOf(error));
+  }
+}
+
+const mine = (info: Stats) => process.getuid === undefined || info.uid === process.getuid();
 
 export class IndexStore {
   private readonly root: string;
@@ -187,7 +210,9 @@ export class IndexStore {
   private readonly write: typeof atomicWriteChunks;
   private readonly catalog = new Map<string, Entry>(); // this build's files; changed only on the queue
   private readonly slots = new Map<string, Slot>(); // the write task each key may still coalesce into
-  private foreignBytes = 0; // other builds' files, as the last scan or purge measured them
+  // Physical occupancy survives loss of load eligibility. Only a successful deletion, a replacement or
+  // confirmed absence lowers it; an error listing a directory leaves its previous charges intact.
+  private readonly disk = new Map<string, number>();
   // SB-17's generations: every move takes the next tick; a generation is the last move of its transcript or its app
   // session when its read began, and is stale once either moves again. A stop fences all of them.
   private tick = 0;
@@ -229,8 +254,8 @@ export class IndexStore {
 
   /** Every build's files, as the queue last saw them (SI-3's cap counts them all). */
   get totalBytes(): number {
-    let total = this.foreignBytes;
-    for (const entry of this.catalog.values()) total += entry.bytes;
+    let total = 0;
+    for (const bytes of this.disk.values()) total += bytes;
     return total;
   }
 
@@ -245,13 +270,17 @@ export class IndexStore {
         for (const dir of [this.root, this.own]) {
           await mkdir(dir, { recursive: true, mode: 0o700 });
           const info = await lstat(dir);
-          if (!info.isDirectory()) return; // never follow a link or write into a file; the store stays closed
+          if (!info.isDirectory() || !mine(info)) return; // never follow a link or write into a file; the store stays closed
           if ((info.mode & 0o777) !== 0o700) await chmod(dir, 0o700);
         }
-        this.confirmed = await this.confirmExclusion();
-        if (!this.confirmed) this.report({ kind: 'exclusion-failed' });
+        // SB-20 gates writes, not the catalog or a read. Writes are queued behind both.
+        const confirming = this.confirmExclusion().then((confirmed) => {
+          this.confirmed = confirmed;
+          if (!confirmed) this.report({ kind: 'exclusion-failed' });
+        });
         await this.retryErases();
         await this.scan(null);
+        await confirming;
       }
       this.opened = true;
     }).catch(() => {});
@@ -264,58 +293,67 @@ export class IndexStore {
     return entry?.header ?? null;
   }
 
-  /**
-   * One verified snapshot from one file read (SB-19), or a miss. A file that fails its magic, format, checksum, bounds
-   * or key is deleted (SB-12); a file replaced or gone since the catalog saw it is a miss, and its entry dropped. With
-   * `owner`, a header naming another app session is deleted and a miss (SB-17).
-   */
-  async read(key: StoreKey, options: { owner?: string } = {}): Promise<StoreSnapshot | null> {
-    if (this.own === null || !this.opened) return null;
-    // A start superseded while waiting for its turn must not delete the new owner's valid checkpoint.
+  // SI-2 needs only this file's header. Neither it nor the load waits for a catalog walk or the backup
+  // exclusion probe. The inode in the hint binds the later snapshot to the same file (SB-19).
+  async hint(key: StoreKey, owner: string): Promise<{ stat: StoreStat; ino: number } | null> {
+    if (!this.own || !this.owns(key, owner)) return null;
+    const item = await this.find(this.own, storeFileName(key), failuresOf(), false);
+    if (!item) return null;
+    const prefix = await readPrefix(item);
+    if (!prefix || prefix === 'unreadable' || prefix.header.appSessionId !== owner || prefix.header.buildId !== this.buildId) return null;
+    return { stat: prefix.header.stat, ino: prefix.ino };
+  }
+
+  /** SB-19: one verified file, read through one handle. A miss on replacement, never mixed with a hint. */
+  async read(key: StoreKey, options: { owner?: string; ino?: number } = {}): Promise<StoreSnapshot | null> {
+    if (this.own === null || this.opening === null) return null;
+    // A superseded start must not delete the new owner's valid checkpoint.
     if (options.owner !== undefined && !this.owns(key, options.owner)) return null;
     const name = storeFileName(key);
     const entry = this.visible(name);
-    if (entry === null) return null;
+    if (!entry && (this.catalog.has(name) || this.removals.has(name))) return null;
     const began = this.tick;
-    const generation = this.generation(key, entry.header.appSessionId);
     const forget = (reason: 'replaced' | 'vanished') => {
-      this.report({ kind: 'miss', reason });
+      if (entry || options.ino !== undefined) this.report({ kind: 'miss', reason });
       void this.enqueue(async () => {
-        if (this.catalog.get(name) === entry) this.catalog.delete(name);
+        if (entry && this.catalog.get(name) === entry) {
+          this.catalog.delete(name);
+          if (reason === 'vanished') this.disk.delete(join(this.own!, name));
+        }
       });
       return null;
     };
-    let raw: Buffer;
-    let handle: FileHandle;
-    try {
-      handle = await open(join(this.own, name), 'r');
-    } catch (error) {
-      if (isGone(error)) return forget('vanished');
+    const failures = failuresOf();
+    const item = await this.find(this.own, name, failures, false);
+    if (failures.count) {
       this.report({ kind: 'miss', reason: 'bad' });
       return null;
     }
-    try {
-      if ((await handle.stat()).ino !== entry.ino) return forget('replaced');
-      raw = await handle.readFile();
-    } catch {
-      this.report({ kind: 'miss', reason: 'bad' });
+    if (!item) return forget('vanished');
+    if ((entry && item.info.ino !== entry.ino) || (options.ino !== undefined && item.info.ino !== options.ino)) return forget('replaced');
+    const fail = (cause: StoreDeleteCause) => {
+      this.report({ kind: 'miss', reason: cause === 'owner' ? 'owner' : 'bad' });
+      void this.enqueue(() => this.dropFailed(item, cause));
       return null;
+    };
+    let raw: Buffer;
+    let handle: FileHandle | undefined;
+    try {
+      handle = await open(item.file, readFlags);
+      if ((await handle.stat()).ino !== item.info.ino) return forget('replaced');
+      raw = await handle.readFile();
+    } catch (error) {
+      return isGone(error) ? forget('vanished') : fail('unreadable');
     } finally {
-      await handle.close().catch(() => {});
+      await handle?.close().catch(() => {});
     }
     if (options.owner !== undefined && !this.owns(key, options.owner)) return null;
     const parsed = verify(raw, name);
-    const fail = (cause: StoreDeleteCause) => {
-      this.report({ kind: 'miss', reason: cause === 'owner' ? 'owner' : 'bad' });
-      void this.enqueue(() => this.dropFailed(name, entry, cause, raw.length));
-      return null;
-    };
     if (parsed === null) return fail('unreadable');
     if (parsed.header.buildId !== this.buildId) return fail('stale');
     if (options.owner !== undefined && parsed.header.appSessionId !== options.owner) return fail('owner');
-    // a forget, rebind or remove that landed during the read answers for it (SB-17)
-    if (this.fenced(key, parsed.header.appSessionId, generation) || (this.removals.get(name) ?? 0) > began) return null;
-    this.touch(name, entry);
+    if (this.marked(parsed.header) || this.fenced(key, parsed.header.appSessionId, began) || (this.removals.get(name) ?? 0) > began) return null;
+    this.touch(item);
     return parsed;
   }
 
@@ -368,7 +406,8 @@ export class IndexStore {
       if (this.own === null) return;
       const failures: Failures = { count: 0, codes: [] };
       this.catalog.delete(name);
-      await this.erase(join(this.own, name), cause, undefined, failures);
+      const item = await this.find(this.own, name, failures);
+      if (item) await this.erase(item, cause, failures);
       throwIfFailed(failures);
     });
   }
@@ -416,21 +455,18 @@ export class IndexStore {
       if (this.own === null) return;
       const failures: Failures = { count: 0, codes: [] };
       const failed = new Set<string>();
-      for (const [name, { header, bytes }] of this.catalog) {
+      for (const [name, { header }] of this.catalog) {
         const owner = owners.get(header.key.sessionId);
         if (owner === undefined || owner === header.appSessionId) continue;
-        await this.eraseRebound(name, header, bytes, failures, failed);
+        this.catalog.delete(name);
+        const before = failures.count;
+        const item = await this.find(this.own, name, failures);
+        if (item) await this.erase(item, 'rebound', failures);
+        if (failures.count > before) failed.add(bindingMarker(header));
       }
       await this.remember(failed);
       throwIfFailed(failures);
     });
-  }
-
-  private async eraseRebound(name: string, header: StoreHeader, bytes: number, failures: Failures, failed: Set<string>): Promise<void> {
-    this.catalog.delete(name);
-    const before = failures.count;
-    await this.erase(join(this.own!, name), 'rebound', bytes, failures);
-    if (failures.count > before) failed.add(bindingMarker(header));
   }
 
   /**
@@ -514,6 +550,9 @@ export class IndexStore {
     if (stored !== undefined && stored.end === input.end && stored.appSessionId === input.appSessionId && sameIdentity(stored.stat, input.stat)) return this.refused('unchanged');
     try {
       if ((await (this.options.freeBytes ?? freeBytesOf)(own)) < this.floorBytes) return this.refused('floor');
+      const failures = failuresOf();
+      await this.find(own, name, failures);
+      if (failures.count) return this.refused('failed');
       const header: StoreHeader = { format: STORE_FORMAT_VERSION, buildId, key, ...input, sections: sections.map((section) => ({ name: section.name, length: section.bytes.byteLength })) };
       // A purge decides from headers alone. Protect the owner separately, as the filename already protects the key,
       // so a damaged owner cannot hide a forgotten session without reading every other session's sections (SB-15).
@@ -535,12 +574,13 @@ export class IndexStore {
       const written = await this.write(file, chunks, permitted);
       const writeMs = performance.now() - started;
       if (written === null) return this.refused('fence');
+      this.disk.set(file, bytes);
       this.report({ kind: 'written', bytes, writeMs });
       // A forget queued after the check erases by path/owner even without the catalog. A rebind instead
       // needs this catalog entry: do not recheck owns here and hide the file from the queued cleanup.
       if (this.fenced(key, input.appSessionId, generation)) return { kind: 'written', bytes, writeMs };
       const usedMs = this.now();
-      if (!this.stopped) await utimes(file, usedMs / 1000, usedMs / 1000).catch(() => {}); // recency in the file itself, so the cap survives a restart
+      if (!this.stopped && (await this.find(own, name, failures))?.info.ino === written.ino) await utimes(file, usedMs / 1000, usedMs / 1000).catch(() => {}); // recency in the file itself, so the cap survives a restart
       this.catalog.set(name, { header, bytes, ino: written.ino, usedMs, gen: generation, stamp: this.tick });
       await this.enforceCap(name);
       return { kind: 'written', bytes, writeMs };
@@ -550,20 +590,25 @@ export class IndexStore {
   }
 
   // A load or a write is a use (SI-3); a load's is persisted on the queue as the file's modification time
-  private touch(name: string, entry: Entry): void {
-    entry.usedMs = this.now();
-    if (!this.confirmed || this.stopped) return;
-    const usedMs = entry.usedMs;
+  private touch(item: CheckedFile): void {
+    const usedMs = this.now();
     void this.enqueue(async () => {
-      if (this.catalog.get(name) === entry) await utimes(join(this.own!, name), usedMs / 1000, usedMs / 1000).catch(() => {});
+      const entry = this.catalog.get(item.name);
+      if (entry?.ino !== item.info.ino) return;
+      entry.usedMs = usedMs;
+      if (!this.confirmed || this.stopped) return;
+      const current = await this.find(this.own!, item.name, failuresOf());
+      if (current?.info.ino === entry.ino) await utimes(current.file, usedMs / 1000, usedMs / 1000).catch(() => {});
     });
   }
 
-  // A file a read found bad: deleted only if it is still the file that failed, never one a later write renamed into place
-  private async dropFailed(name: string, entry: Entry, cause: StoreDeleteCause, bytes: number): Promise<void> {
-    if (this.catalog.get(name) === entry) this.catalog.delete(name);
-    const now = await lstat(join(this.own!, name)).catch(() => null);
-    if (now?.ino === entry.ino) await this.erase(join(this.own!, name), cause, bytes, null);
+  // A queued cleanup must never erase a replacement that won the race with the read.
+  private async dropFailed(item: CheckedFile, cause: StoreDeleteCause): Promise<void> {
+    const failures = failuresOf();
+    if (this.catalog.get(item.name)?.ino === item.info.ino) this.catalog.delete(item.name);
+    const current = await this.find(this.own!, item.name, failures);
+    if (current?.info.ino === item.info.ino) await this.erase(current, cause, failures);
+    if (failures.count) await this.remember(new Set([fileMarker(item)]));
   }
 
   // On the queue, under every build's directory: every checkpoint whose header matches, every checkpoint this build's
@@ -574,7 +619,7 @@ export class IndexStore {
     return this.enqueue(async () => {
       const targets = new Set(await Promise.all(names));
       try {
-        await this.purgeHere((header) => this.marked(header, targets), cause);
+        await this.purgeHere(targets, cause);
       } catch (error) {
         await this.remember(targets);
         throw error;
@@ -583,39 +628,38 @@ export class IndexStore {
   }
 
   private async remember(targets: ReadonlySet<string>): Promise<void> {
-    // One empty 0600 marker per target. No path or id, no shared list to tear, and an in-memory retry even
-    // when the disk refuses the marker too. SB-20 still forbids all writes before exclusion is confirmed.
+    // A memory retry even when the disk refuses the marker. Never write through a rejected root.
     for (const name of targets) {
       this.tombstones.add(name);
-      if (!this.confirmed || this.stopped) {
+      const failures = failuresOf();
+      if (!this.confirmed || this.stopped || !(await this.directory(this.root, failures))) {
         this.report({ kind: 'tombstone-failed' });
         continue;
       }
       try {
         await (await open(join(this.root, name), 'wx', 0o600)).close();
       } catch (failure) {
-        if (codeOf(failure) !== 'EEXIST') this.report({ kind: 'tombstone-failed' });
+        if (codeOf(failure) !== 'EEXIST' || !(await this.find(this.root, name, failures))) this.report({ kind: 'tombstone-failed' });
       }
     }
   }
 
-  private marked(header: StoreHeader, targets = this.tombstones): boolean {
+  private marked(header: StoreHeader, targets: ReadonlySet<string> = this.tombstones): boolean {
     return targets.size > 0 && (targets.has(marker('owner', header.appSessionId)) || targets.has(marker('path', header.key.path)) || targets.has(marker('session', header.key.sessionId)) || targets.has(bindingMarker(header)));
   }
 
   private async retryErases(): Promise<void> {
-    for (const name of await this.listed(this.root, null)) {
-      if (/^\.forget-(owner|path|binding|session)-[a-f0-9]{64}$/.test(name)) this.tombstones.add(name);
+    const failures = failuresOf();
+    for (const name of await this.names(this.root, failures) ?? []) {
+      if (/^\.forget-(owner|path|binding|session|file)-[a-f0-9]{64}$/.test(name) && await this.find(this.root, name, failures)) this.tombstones.add(name);
     }
     if (this.tombstones.size === 0) return;
     try {
-      await this.purgeHere((header) => this.marked(header), 'forgotten');
+      await this.purgeHere(this.tombstones, 'forgotten');
       for (const name of this.tombstones) {
-        try {
-          await unlink(join(this.root, name));
-        } catch (error) {
-          if (!isGone(error)) throw error;
-        }
+        const item = await this.find(this.root, name, failures);
+        if (item) await this.erase(item, null, failures);
+        throwIfFailed(failures);
         this.tombstones.delete(name);
       }
     } catch {
@@ -623,175 +667,202 @@ export class IndexStore {
     }
   }
 
-  private async purgeHere(matches: (header: StoreHeader) => boolean, cause: StoreDeleteCause): Promise<void> {
-    const failures: Failures = { count: 0, codes: [] };
+  private async purgeHere(targets: ReadonlySet<string>, cause: StoreDeleteCause): Promise<void> {
+    const failures = failuresOf();
     const known = new Set<string>();
     for (const [name, entry] of this.catalog) {
-      if (!matches(entry.header)) continue;
+      if (!this.marked(entry.header, targets)) continue;
       this.catalog.delete(name);
       known.add(name);
     }
-    let foreign = 0;
     for (const dir of await this.buildDirs(failures)) {
       const mine = dir === this.own;
-      for (const name of await this.listed(dir, failures)) {
-        const file = join(dir, name);
-        if (name.endsWith('.tmp')) {
-          if (await this.erase(file, null, undefined, failures)) this.report({ kind: 'temp-removed' });
+      for (const item of await this.files(dir, failures)) {
+        if (item.name.endsWith('.tmp')) {
+          if (await this.erase(item, null, failures)) this.report({ kind: 'temp-removed' });
           continue;
         }
-        if (!name.endsWith(SUFFIX)) continue;
-        if (mine && known.has(name)) {
-          await this.erase(file, cause, undefined, failures);
+        if (!item.name.endsWith(SUFFIX)) continue;
+        if ((mine && known.has(item.name)) || targets.has(fileMarker(item))) {
+          await this.erase(item, cause, failures);
           continue;
         }
-        let prefix: Prefix | null;
-        try {
-          prefix = await readPrefix(file, name);
-        } catch {
-          prefix = 'unreadable'; // could not be read: erased all the same, since it could hold the session
-        }
-        if (prefix === null) continue;
-        if (prefix === 'unreadable') await this.erase(file, 'unreadable', undefined, failures);
-        else if (matches(prefix.header)) await this.erase(file, cause, prefix.bytes, failures);
-        else if (!mine) foreign += prefix.bytes;
+        const prefix = await readPrefix(item);
+        if (prefix === null) this.disk.delete(item.file);
+        else if (prefix === 'unreadable') await this.erase(item, 'unreadable', failures);
+        else if (this.marked(prefix.header, targets)) await this.erase(item, cause, failures);
       }
     }
-    this.foreignBytes = foreign;
     throwIfFailed(failures);
   }
 
-  // This build's directory read again: its unreadable and stale-format files deleted, and with `identity` (the sweep)
-  // its gone and replaced checkpoints and temp files too; the catalog rebuilt from what remains, keeping the recency it
-  // had. Other builds' directories are measured for the cap, and with `identity` removed once past the handover window.
+  // Only the load catalog is rebuilt from successful reads. Occupancy is updated by checked
+  // listings and successful erases, so an unreadable file or an incomplete pass still counts.
   private async scan(identity: ((path: string) => Promise<TranscriptIdentity | null>) | null): Promise<void> {
     const own = this.own!;
     const at = this.tick;
     const seen = new Set<string>();
-    const failures: Failures = { count: 0, codes: [] };
-    const failed = new Set<string>();
-    for (const name of await this.listed(own, null)) {
-      const file = join(own, name);
+    const failures = failuresOf();
+    const retry = new Set<string>();
+    for (const item of await this.files(own, failures)) {
+      const { name, file } = item;
       if (name.endsWith('.tmp')) {
-        if (identity !== null && (await this.erase(file, null, undefined, null))) this.report({ kind: 'temp-removed' });
+        if (identity !== null && await this.erase(item, null, failures)) this.report({ kind: 'temp-removed' });
         continue;
       }
       if (!name.endsWith(SUFFIX)) continue;
-      const prefix = await readPrefix(file, name).catch(() => null);
-      if (prefix === null) continue;
-      if (prefix === 'unreadable') {
-        await this.erase(file, 'unreadable', undefined, null);
+      const prefix = await readPrefix(item);
+      if (prefix === null) {
+        this.disk.delete(file);
         continue;
       }
-      if (prefix.header.format !== STORE_FORMAT_VERSION || prefix.header.buildId !== this.buildId) {
-        await this.erase(file, 'stale', prefix.bytes, null);
-        continue;
-      }
-      if (identity !== null) {
-        const now = await identity(prefix.header.key.path).catch(() => undefined);
-        if (now === undefined) continue; // could not tell: judged again by the next sweep
-        if (now === null || !sameIdentity(now, prefix.header.stat)) {
-          await this.erase(file, now === null ? 'gone' : 'replaced', prefix.bytes, null);
+      let cause: StoreDeleteCause | null = null;
+      if (prefix === 'unreadable') cause = 'unreadable';
+      else if (prefix.header.format !== STORE_FORMAT_VERSION || prefix.header.buildId !== this.buildId) cause = 'stale';
+      else {
+        if (identity !== null) {
+          const now = await identity(prefix.header.key.path).catch(() => undefined);
+          if (now === undefined) continue; // transcript stat inconclusive: retry, never infer deletion
+          if (now === null || !sameIdentity(now, prefix.header.stat)) cause = now === null ? 'gone' : 'replaced';
+        }
+        // A previous incomplete pass could have hidden this file from a bind. Unbound is not a mismatch.
+        if (cause === null && this.ownership(prefix.header.key, prefix.header.appSessionId) === false) cause = 'rebound';
+        if (cause === null) {
+          seen.add(name);
+          const known = this.catalog.get(name);
+          const usedMs = known?.ino === prefix.ino ? Math.max(known.usedMs, prefix.mtimeMs) : prefix.mtimeMs;
+          this.catalog.set(name, { header: prefix.header, bytes: prefix.bytes, ino: prefix.ino, usedMs, gen: known?.ino === prefix.ino ? known.gen : at, stamp: known?.ino === prefix.ino ? known.stamp : at });
           continue;
         }
       }
-      // A transient stat failure can leave a file off the catalog through a rebind. Check again
-      // at the point of cataloging; an unbound transcript is not evidence of an owner change.
-      if (this.ownership(prefix.header.key, prefix.header.appSessionId) === false) {
-        await this.eraseRebound(name, prefix.header, prefix.bytes, failures, failed);
-        continue;
-      }
-      seen.add(name);
-      const known = this.catalog.get(name);
-      const usedMs = known?.ino === prefix.ino ? Math.max(known.usedMs, prefix.mtimeMs) : prefix.mtimeMs;
-      this.catalog.set(name, { header: prefix.header, bytes: prefix.bytes, ino: prefix.ino, usedMs, gen: known?.ino === prefix.ino ? known.gen : at, stamp: known?.ino === prefix.ino ? known.stamp : at });
-    }
-    if (failed.size > 0) {
-      await this.remember(failed);
-      this.report({ kind: 'retry-failed' });
+      const before = failures.count;
+      await this.erase(item, cause, failures);
+      if (failures.count > before) retry.add(fileMarker(item));
     }
     for (const name of [...this.catalog.keys()]) if (!seen.has(name)) this.catalog.delete(name);
-    let foreign = 0;
-    for (const dir of await this.buildDirs(null)) {
+    await this.remember(retry);
+    for (const dir of await this.buildDirs(failures)) {
       if (dir === own) continue;
-      let newest = 0;
-      let bytes = 0;
-      const files: { name: string; size: number }[] = [];
-      for (const name of await this.listed(dir, null)) {
-        const info = await lstat(join(dir, name)).catch(() => null);
-        if (info === null) continue;
-        newest = Math.max(newest, info.mtimeMs);
-        bytes += info.size;
-        files.push({ name, size: info.size });
+      const before = failures.count;
+      const files = await this.files(dir, failures);
+      // SB-11a: a failed listing or even one missing timestamp isn't evidence that this build is old.
+      if (identity === null || before !== failures.count || files.some(({ info }) => info.mtimeMs >= this.now() - this.handoverWindowMs)) continue;
+      for (const item of files) {
+        if (item.name.endsWith(SUFFIX)) await this.erase(item, 'stale', failures);
+        else if (item.name.endsWith('.tmp')) await this.erase(item, null, failures);
       }
-      if (identity !== null && newest < this.now() - this.handoverWindowMs) {
-        if (await rm(dir, { recursive: true, force: true }).then(() => true, () => false)) {
-          for (const file of files) if (file.name.endsWith(SUFFIX)) this.report({ kind: 'deleted', cause: 'stale', bytes: file.size });
-          continue;
-        }
-      }
-      foreign += bytes;
+      // Never recurse into new, unlisted contents. A build that became busy meanwhile keeps its directory.
+      if (before === failures.count && await this.directory(dir, failures)) await checked(failures, () => rmdir(dir));
     }
-    this.foreignBytes = foreign;
+    if (failures.count) this.report({ kind: 'retry-failed' });
   }
 
-  // SI-3's cap over every build's files: this build's least recently used out first, the file just written last; another
-  // build's files are never evicted here, since their host may be live (SB-11a)
   private async enforceCap(justWritten: string | null): Promise<void> {
-    while (this.totalBytes > this.capBytes && this.catalog.size > 0) {
-      let oldest: [string, Entry] | null = null;
-      for (const pair of this.catalog) if (pair[0] !== justWritten && (oldest === null || pair[1].usedMs < oldest[1].usedMs)) oldest = pair;
-      oldest ??= [justWritten!, this.catalog.get(justWritten!)!];
-      this.catalog.delete(oldest[0]);
-      await this.erase(join(this.own!, oldest[0]), 'cap', oldest[1].bytes, null);
+    if (this.totalBytes <= this.capBytes) return;
+    const failures = failuresOf();
+    // One pass, oldest first, the new file last. A failed unlink frees no space and can't spin the loop.
+    const candidates = [...this.catalog].sort(([a, left], [b, right]) => a === justWritten ? 1 : b === justWritten ? -1 : left.usedMs - right.usedMs);
+    for (const [name] of candidates) {
+      if (this.totalBytes <= this.capBytes) break;
+      const item = await this.find(this.own!, name, failures);
+      if (item) await this.erase(item, 'cap', failures);
+      if (!this.disk.has(join(this.own!, name))) this.catalog.delete(name);
     }
+    if (failures.count) this.report({ kind: 'retry-failed' });
   }
 
-  // Removes `file`; a file already gone is erased. A deletion is reported under `cause` (none for a temp file). Another
-  // failure is counted into `failures`, or ignored when there is none to count into (the sweep tries again).
-  private async erase(file: string, cause: StoreDeleteCause | null, bytes: number | undefined, failures: Failures | null): Promise<boolean> {
-    const size = bytes ?? (await lstat(file).then((info) => info.size, () => 0));
-    try {
-      await unlink(file);
-    } catch (error) {
-      if (!isGone(error) && failures !== null) {
-        failures.count += 1;
-        failures.codes.push(codeOf(error));
-      }
+  // SB-11: the only unlink takes a regular file obtained from our own checked listing, never a key,
+  // header or caller-supplied path. A failed unlink retains the charge; disappearance is evidence too.
+  private async erase(item: CheckedFile, cause: StoreDeleteCause | null, failures: Failures): Promise<boolean> {
+    // A purge may have waited for a header, or a sweep for a transcript stat, since the listing.
+    // Revalidate the directory chain and the exact listed file before asking for the unlink.
+    const dir = dirname(item.file);
+    const folder = await this.directory(dir, failures);
+    const current = folder && await this.regular(dir, item.name, failures);
+    if (!current) {
+      if (current === null) this.disk.delete(item.file);
       return false;
     }
-    if (cause !== null) this.report({ kind: 'deleted', cause, bytes: size });
-    return true;
+    if (current.info.dev !== item.info.dev || current.info.ino !== item.info.ino) {
+      failed(failures, 'ESTALE');
+      return false;
+    }
+    const removed = await checked(failures, async () => { await unlink(item.file); return true; });
+    if (removed !== undefined) this.disk.delete(item.file);
+    if (removed && cause !== null) this.report({ kind: 'deleted', cause, bytes: item.info.size });
+    return removed === true;
   }
 
-  // Every build's directory under the root (this build's included, if it exists)
-  private async buildDirs(failures: Failures | null): Promise<string[]> {
+  // Validate each component before descending, including on an erase-only host with no open or build id.
+  // null means absent; undefined means refusal, which must never be counted as a successful empty listing.
+  private async directory(dir: string, failures: Failures): Promise<Stats | null | undefined> {
+    if (dir !== this.root) {
+      const root = await this.directory(this.root, failures);
+      if (!root) return root;
+      if (dirname(dir) !== this.root) return failed(failures, 'EINVAL');
+    }
+    const info = await checked(failures, () => lstat(dir));
+    if (!info) return info;
+    return info.isDirectory() && mine(info) ? info : failed(failures, 'EPERM');
+  }
+
+  private async names(dir: string, failures: Failures): Promise<string[] | undefined> {
+    const folder = await this.directory(dir, failures);
+    if (!folder) return folder === null ? [] : undefined;
+    const names = await checked(failures, () => readdir(dir));
+    return names === null ? [] : names;
+  }
+
+  private async buildDirs(failures: Failures): Promise<string[]> {
+    const names = await this.names(this.root, failures);
+    if (names === undefined) return [];
+    const present = new Set(names);
+    for (const file of this.disk.keys()) if (!present.has(basename(dirname(file)))) this.disk.delete(file);
     const dirs: string[] = [];
-    for (const name of await this.listed(this.root, failures)) {
+    for (const name of names) {
       const dir = join(this.root, name);
-      try {
-        if ((await lstat(dir)).isDirectory()) dirs.push(dir);
-      } catch (error) {
-        if (!isGone(error) && failures !== null) {
-          failures.count += 1;
-          failures.codes.push(codeOf(error));
-        }
-      }
+      const info = await checked(failures, () => lstat(dir));
+      if (!info || info.isFile()) continue; // root files are retry markers, not builds
+      if (!info.isDirectory() || !mine(info)) failed(failures, 'EPERM');
+      else dirs.push(dir);
     }
     return dirs;
   }
 
-  // A directory's names; one that is not there has none, and another failure is counted
-  private async listed(dir: string, failures: Failures | null): Promise<string[]> {
-    try {
-      return await readdir(dir);
-    } catch (error) {
-      if (!isGone(error) && failures !== null) {
-        failures.count += 1;
-        failures.codes.push(codeOf(error));
-      }
-      return [];
+  private async regular(dir: string, name: string, failures: Failures): Promise<CheckedFile | null | undefined> {
+    const file = join(dir, name);
+    const info = await checked(failures, () => lstat(file));
+    if (!info) return info;
+    return info.isFile() && mine(info) ? { name, file, info } : failed(failures, 'EPERM');
+  }
+
+  // A direct lookup still requires the directory's own name, but stats only that file. Reads off
+  // the queue do not maintain the physical ledger; the next sweep reconciles them.
+  private async find(dir: string, name: string, failures: Failures, account = true): Promise<CheckedFile | null | undefined> {
+    const names = await this.names(dir, failures);
+    if (names === undefined) return;
+    const item = names.includes(name) ? await this.regular(dir, name, failures) : null;
+    if (account && dir !== this.root) {
+      if (item) this.disk.set(item.file, item.info.size);
+      else if (item === null) this.disk.delete(join(dir, name));
     }
+    return item;
+  }
+
+  private async files(dir: string, failures: Failures): Promise<CheckedFile[]> {
+    const names = await this.names(dir, failures);
+    if (names === undefined) return [];
+    const present = new Set(names);
+    for (const file of this.disk.keys()) if (dirname(file) === dir && !present.has(basename(file))) this.disk.delete(file);
+    const items: CheckedFile[] = [];
+    for (const name of names) {
+      const item = await this.regular(dir, name, failures);
+      if (item) {
+        this.disk.set(item.file, item.info.size);
+        items.push(item);
+      } else if (item === null) this.disk.delete(join(dir, name));
+    }
+    return items;
   }
 
   // SB-20: the root's mark read back, set if absent and read again, all under one bound; on a platform without Time
@@ -847,20 +918,13 @@ const darwinExclusion: BackupExclusion = {
   exclude: (dir) => excludeFromBackup(dir),
 };
 
-// The fixed prefix and the header of a file, for the catalog, the sweep and purges: null when it is no longer there,
-// 'unreadable' when it is not a regular file or its prefix, header or size fail; rejects when it cannot be opened
-async function readPrefix(file: string, name: string): Promise<Prefix | null> {
-  let handle: FileHandle;
+// Only absence is a miss. A file we found but cannot open or stat is unreadable and due for erase.
+async function readPrefix({ file, name, info: listed }: CheckedFile): Promise<Prefix | null> {
+  let handle: FileHandle | undefined;
   try {
-    const info = await lstat(file);
-    if (!info.isFile()) return 'unreadable';
-    handle = await open(file, 'r');
-  } catch (error) {
-    if (isGone(error)) return null; // a file that vanished is a miss (SB-11a)
-    throw error;
-  }
-  try {
+    handle = await open(file, readFlags);
     const info = await handle.stat();
+    if (info.dev !== listed.dev || info.ino !== listed.ino) return 'unreadable'; // erase rechecks the listed inode
     if (info.size < PREFIX_BYTES + CHECKSUM_BYTES) return 'unreadable';
     const prefix = Buffer.alloc(PREFIX_BYTES);
     await handle.read(prefix, 0, PREFIX_BYTES, 0);
@@ -871,10 +935,10 @@ async function readPrefix(file: string, name: string): Promise<Prefix | null> {
     if (bytesRead !== length) return 'unreadable';
     const header = parseHeader(json, name, info.size - PREFIX_BYTES - length - CHECKSUM_BYTES);
     return header === null ? 'unreadable' : { header, bytes: info.size, ino: info.ino, mtimeMs: info.mtimeMs };
-  } catch {
-    return 'unreadable';
+  } catch (error) {
+    return isGone(error) ? null : 'unreadable';
   } finally {
-    await handle.close().catch(() => {});
+    await handle?.close().catch(() => {});
   }
 }
 
