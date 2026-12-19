@@ -25,7 +25,7 @@ import { Sidebar } from './Sidebar';
 import { ListedHoverCard, SidebarHoverCard } from './HoverCard';
 import { useState } from 'react';
 import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
-import { hover } from '../test-support/pointing'; // board 939
+import { hover, unhover } from '../test-support/pointing'; // board 939
 import { formatAgo } from '@shared/app/date-format';
 import { registerSlot, resetSlots } from '../app/slots';
 import { RequestCard } from '../request-card/RequestCard';
@@ -79,7 +79,7 @@ describe.each(['tree', 'Needs you'] as const)('%s hover card approves read-only 
     withMain();
     const user = userEvent.setup();
     render(<Sidebar />);
-    await user.hover(needsRow('Fix sidebar drag'));
+    await hover(user, needsRow('Fix sidebar drag'));
     const card = await screen.findByRole('dialog', { name: 'Fix sidebar drag' });
     expect(await within(card).findByText('git log --oneline')).toBeTruthy();
     expect(within(card).getByText('Bash')).toBeTruthy();
@@ -94,7 +94,7 @@ describe.each(['tree', 'Needs you'] as const)('%s hover card approves read-only 
     withMain();
     const user = userEvent.setup();
     render(<Sidebar />);
-    await user.hover(needsRow('Charter + research'));
+    await hover(user, needsRow('Charter + research'));
     const card = await screen.findByRole('dialog', { name: 'Charter + research' });
     const approve = await within(card).findByRole('button', { name: 'Approve' });
     expect(within(card).getByRole('button', { name: 'Deny' })).toBeTruthy();
@@ -110,7 +110,7 @@ describe.each(['tree', 'Needs you'] as const)('%s hover card approves read-only 
     withMain();
     const user = userEvent.setup();
     render(<Sidebar />);
-    await user.hover(needsRow('Charter + research'));
+    await hover(user, needsRow('Charter + research'));
     const card = await screen.findByRole('dialog', { name: 'Charter + research' });
     const approve = await within(card).findByRole('button', { name: 'Approve' });
     const deny = within(card).getByRole('button', { name: 'Deny' });
@@ -148,7 +148,7 @@ describe.each(['tree', 'Needs you'] as const)('%s hover card approves read-only 
     withMain('not_pending');
     const user = userEvent.setup();
     render(<Sidebar />);
-    await user.hover(needsRow('Charter + research'));
+    await hover(user, needsRow('Charter + research'));
     const card = await screen.findByRole('dialog', { name: 'Charter + research' });
     await user.click(await within(card).findByRole('button', { name: 'Approve' }));
     expect(await within(card).findByText('Not delivered')).toBeTruthy();
@@ -159,7 +159,7 @@ describe.each(['tree', 'Needs you'] as const)('%s hover card approves read-only 
 // the activity, the last answer.
 describe('a session row’s hover card', () => {
   const open = async (title: string) => {
-    await userEvent.setup().hover(needsRow(title));
+    await hover(userEvent.setup(), needsRow(title));
     return screen.findByRole('dialog', { name: title });
   };
 
@@ -275,7 +275,7 @@ describe('a session row’s hover card', () => {
     render(<Sidebar />);
     const card = await open('Fix sidebar drag');
     expect(within(card).getByTestId('hover-lineage').textContent).toBe('Fork of Charter + research');
-    await userEvent.setup().unhover(needsRow('Fix sidebar drag'));
+    await unhover(userEvent.setup(), needsRow('Fix sidebar drag'));
     const plain = await open('Charter + research');
     expect(within(plain).queryByTestId('hover-lineage')).toBeNull();
   });
@@ -304,7 +304,7 @@ describe('a session row’s hover card', () => {
     expect(place.hasAttribute('title')).toBe(false);
     expect(accessibleDescription(place)).toBe('/work/MAWS-sibling');
     expect(within(sibling).queryByTestId('hover-place-path')).toBeNull(); // under the pointer, the folder is the tooltip's
-    await userEvent.setup().unhover(needsRow('Charter + research'));
+    await unhover(userEvent.setup(), needsRow('Charter + research'));
     const main = await open('Fix sidebar drag');
     expect(within(main).getByTestId('hover-place').textContent).toBe('⎇ master');
   });
@@ -408,10 +408,32 @@ describe('a session row’s hover card', () => {
     render(<Sidebar />);
     act(() => needsRow('Charter + research').focus());
     await screen.findByRole('dialog', { name: 'Charter + research' });
-    await userEvent.setup().hover(needsRow('Fix sidebar drag'));
+    await hover(userEvent.setup(), needsRow('Fix sidebar drag'));
     await screen.findByRole('dialog', { name: 'Fix sidebar drag' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Charter + research' })).toBeNull());
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  // A card the row's keyboard holds is never closed by the pointer, so one left standing after Enter opened its session
+  // stood over the main area and took the next click there: Enter closes it, and an open its focus had scheduled never
+  // comes; a focus of the row opens it again
+  it('closes the card its row’s keyboard holds when Enter opens the session, and opens none its focus scheduled', async () => {
+    withMain();
+    render(<Sidebar />);
+    const row = needsRow('Charter + research');
+    act(() => row.focus());
+    await screen.findByRole('dialog', { name: 'Charter + research' });
+    const before = useLayout.getState().main;
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(useLayout.getState().main, 'Enter opened the session').not.toBe(before);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Charter + research' })).toBeNull());
+    const next = needsRow('Fix sidebar drag');
+    act(() => next.focus());
+    fireEvent.keyDown(next, { key: 'Enter' }); // before the card's delay
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(screen.queryByRole('dialog'), 'no card after the delay').toBeNull();
+    act(() => row.focus());
+    await screen.findByRole('dialog', { name: 'Charter + research' });
   });
 
   it('a card opened by the pointer leaves the state word to the glyph', async () => {
@@ -461,7 +483,7 @@ describe('a session row’s hover card', () => {
     cleanup();
     act(() => roster('down'));
     render(<Sidebar />);
-    await userEvent.setup().hover(needsRow('Fix sidebar drag, machine offline'));
+    await hover(userEvent.setup(), needsRow('Fix sidebar drag, machine offline'));
     const card = await screen.findByRole('dialog', { name: 'Fix sidebar drag' });
     expect(within(card).getByTestId('hover-machine').textContent).toBe(`Studio · offline · last seen ${formatAgo(5 * 60_000, { narrow: true })}`);
   });
@@ -489,7 +511,7 @@ describe('a session row’s hover card', () => {
     }
     act(() => roster({ state: 'down', refusal: 'removed' }));
     render(<Sidebar />);
-    await userEvent.setup().hover(needsRow('Fix sidebar drag, This Mac is no longer allowed on Studio'));
+    await hover(userEvent.setup(), needsRow('Fix sidebar drag, This Mac is no longer allowed on Studio'));
     const card = await screen.findByRole('dialog', { name: 'Fix sidebar drag' });
     expect(within(card).getByTestId('hover-machine').textContent).toBe('This Mac is no longer allowed on Studio');
   });
@@ -513,7 +535,7 @@ describe('a project’s hover card', () => {
     useLayout.getState().setSidebar({ expandedProjects: [] });
     render(<Sidebar />);
     expect(fake.invoked('git.worktree.list')).toEqual([]); // nothing read while closed
-    await userEvent.setup().hover(projectLine('MAWS'));
+    await hover(userEvent.setup(), projectLine('MAWS'));
     const card = await screen.findByRole('dialog', { name: 'MAWS' });
     const maws = nine.projects.find((p) => p.id === 'proj-maws')!;
     expect(within(card).getByRole('heading', { name: 'MAWS' })).toBeTruthy();
@@ -687,7 +709,7 @@ describe('answering a waiting question from the hover card', () => {
 
   const open = async () => {
     render(<Sidebar />);
-    await userEvent.hover(needsRow(title));
+    await hover(userEvent.setup(), needsRow(title));
     return screen.findByRole('dialog', { name: title });
   };
 
@@ -730,7 +752,7 @@ describe('answering a waiting question from the hover card', () => {
     await userEvent.type(within(card).getByRole('textbox', { name: 'What title?' }), 'Keep this answer');
     await userEvent.click(screen.getByRole('searchbox'));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).toBeNull());
-    await userEvent.hover(needsRow(title));
+    await hover(userEvent.setup(), needsRow(title));
     card = await screen.findByRole('dialog', { name: title });
     expect(within(card).getByRole('radio', { name: 'Blue' }).getAttribute('aria-checked')).toBe('true');
     expect((within(card).getByRole('textbox', { name: 'What title?' }) as HTMLTextAreaElement).value).toBe('Keep this answer');
@@ -760,7 +782,7 @@ describe('hover quick reply', () => {
     window.maws = fake.client as unknown as PreloadBridge;
     useSessions.getState().applyStatus({ appSessionId: id, status: status(id, { turn: busy ? humanTurn : null }) }, TEST_MACHINE);
     render(<Sidebar />);
-    await userEvent.hover(needsRow('Charter + research'));
+    await hover(userEvent.setup(), needsRow('Charter + research'));
     const card = await screen.findByRole('dialog', { name: 'Charter + research' });
     const reply = within(card).getByRole('textbox', { name: 'Reply to Charter + research' });
     await userEvent.type(reply, 'Please use the smaller layout');
@@ -779,7 +801,7 @@ it('keeps a refused hover reply for correction and retry, including across closi
   window.maws = fake.client as unknown as PreloadBridge;
   useSessions.getState().applyStatus({ appSessionId: id, status: status(id) }, TEST_MACHINE);
   render(<Sidebar />);
-  await userEvent.hover(needsRow('Charter + research'));
+  await hover(userEvent.setup(), needsRow('Charter + research'));
   let card = await screen.findByRole('dialog', { name: 'Charter + research' });
   await userEvent.type(within(card).getByRole('textbox'), 'Keep this reply');
   await userEvent.click(within(card).getByRole('button', { name: 'Send reply' }));
@@ -788,7 +810,7 @@ it('keeps a refused hover reply for correction and retry, including across closi
   expect((await within(card).findByRole('alert')).textContent).toBe('Connection lost');
   await userEvent.click(screen.getByRole('searchbox'));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Charter + research' })).toBeNull());
-  await userEvent.hover(needsRow('Charter + research'));
+  await hover(userEvent.setup(), needsRow('Charter + research'));
   card = await screen.findByRole('dialog', { name: 'Charter + research' });
   expect((within(card).getByRole('textbox') as HTMLInputElement).value).toBe('Keep this reply');
 });
@@ -800,14 +822,14 @@ it('a reply still sending when the card closes is still sending when it reopens:
   window.maws = fake.client as unknown as PreloadBridge;
   useSessions.getState().applyStatus({ appSessionId: id, status: status(id) }, TEST_MACHINE);
   render(<Sidebar />);
-  await userEvent.hover(needsRow('Charter + research'));
+  await hover(userEvent.setup(), needsRow('Charter + research'));
   let card = await screen.findByRole('dialog', { name: 'Charter + research' });
   await userEvent.type(within(card).getByRole('textbox'), 'Only once');
   await userEvent.click(within(card).getByRole('button', { name: 'Send reply' }));
   await waitFor(() => expect(fake.pending('session.send')).toBe(1));
   await userEvent.click(screen.getByRole('searchbox'));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Charter + research' })).toBeNull());
-  await userEvent.hover(needsRow('Charter + research'));
+  await hover(userEvent.setup(), needsRow('Charter + research'));
   card = await screen.findByRole('dialog', { name: 'Charter + research' });
   const input = within(card).getByRole('textbox') as HTMLInputElement;
   expect(input.value).toBe('Only once');
@@ -831,7 +853,7 @@ describe('a hover card with its reply focused', () => {
     useSessions.getState().applyStatus({ appSessionId: id, status: status(id) }, TEST_MACHINE);
     render(<Sidebar />);
     const user = userEvent.setup();
-    await user.hover(needsRow('Charter + research'));
+    await hover(user, needsRow('Charter + research'));
     const card = await screen.findByRole('dialog', { name: 'Charter + research' });
     await user.click(within(card).getByRole('textbox'));
     await user.keyboard('draft');
@@ -841,8 +863,8 @@ describe('a hover card with its reply focused', () => {
 
   it('stays open when the pointer leaves', async () => {
     const { user, card } = await openWithReplyFocused();
-    await user.unhover(card);
-    await user.unhover(needsRow('Charter + research'));
+    await unhover(user, card);
+    await unhover(user, needsRow('Charter + research'));
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(screen.getByRole('dialog', { name: 'Charter + research' })).toBeTruthy();
     expect(document.activeElement).toBe(within(card).getByRole('textbox'));
@@ -880,12 +902,38 @@ describe('a card the pointer crosses as it opens or closes', () => {
     );
     const row = screen.getByText('row');
     fireEvent.pointerEnter(row, { pointerType: 'mouse' });
+    fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 1, clientY: 1 }); // a movement on the row arms the delay (board 939)
     vi.advanceTimersByTime(300); // the open delay runs out, outside React's act: nothing renders the open yet
     fireEvent.pointerLeave(row, { pointerType: 'mouse' }); // the pointer leaves in that frame
     await act(async () => {
       vi.advanceTimersByTime(200); // past the close delay
     });
     expect(screen.queryByRole('dialog', { name: 'Row card' })).toBeNull();
+  });
+
+  // Board 939's rule, on the cards: a row that comes under a pointer at rest (a Needs you row arriving above it moves the
+  // tree down) is entered with no movement and opens nothing, where its card would stand over the main area unasked; the
+  // pointer's first movement on it arms the delay
+  it('opens nothing for a row that comes under a pointer at rest, and opens on the pointer’s first movement on it', async () => {
+    vi.useFakeTimers();
+    render(
+      <SidebarHoverCard label="Row card" content={<p>card body</p>}>
+        <a href="#row">row</a>
+      </SidebarHoverCard>,
+    );
+    const row = screen.getByText('row');
+    fireEvent.pointerMove(document.body, { pointerType: 'mouse', clientX: 40, clientY: 40 }); // the pointer at rest here
+    fireEvent.pointerEnter(row, { pointerType: 'mouse', clientX: 40, clientY: 40 }); // the row comes under it
+    fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 40, clientY: 40 }); // a move to where it was is none
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Row card' })).toBeNull();
+    fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 41, clientY: 40 });
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(screen.getByRole('dialog', { name: 'Row card' })).toBeTruthy();
   });
 
   it('opens again for a pointer back on its row as it closes', async () => {
@@ -897,6 +945,7 @@ describe('a card the pointer crosses as it opens or closes', () => {
     );
     const row = screen.getByText('row');
     fireEvent.pointerEnter(row, { pointerType: 'mouse' });
+    fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 2, clientY: 1 }); // a movement on the row arms the delay (board 939)
     await act(async () => {
       vi.advanceTimersByTime(300);
     });
@@ -904,6 +953,7 @@ describe('a card the pointer crosses as it opens or closes', () => {
     fireEvent.pointerLeave(row, { pointerType: 'mouse' });
     vi.advanceTimersByTime(150); // the close delay runs out, its render not done yet
     fireEvent.pointerEnter(row, { pointerType: 'mouse' }); // and the pointer is back
+    fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 3, clientY: 1 }); // a movement on the row arms the delay (board 939)
     await act(async () => {
       vi.advanceTimersByTime(300);
     });

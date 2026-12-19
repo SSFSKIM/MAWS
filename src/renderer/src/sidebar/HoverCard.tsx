@@ -20,9 +20,14 @@
 // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, "What the frames do not show"; Q12):
 // a session whose shown item is a task shows the mark, "Task for you" and the task's title in the request's place, and a
 // button that opens this machine's board at the task; another machine's task has no board here, and no button.
+// The hover's 300 ms are armed by the pointer's first movement on the row, as a tip's are (board 939, ui/tip.tsx): a row
+// that comes under a pointer at rest (a Needs you row arriving above it moves the tree down) gets the boundary events at
+// the pointer's unchanged position and no pointermove, and a card opened then stood over the main area unasked, taking
+// the next click there (the hosted Macs' requests.spec Show all, 2026-12).
 import { HoverCard as Radix } from 'radix-ui';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
+import { pointerMoved } from '../ui/pointer-movement'; // board 939's movement rule
 import { QuickReply, useQuickReply, type QuickReplyState } from './QuickReply';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -63,6 +68,7 @@ export interface SidebarHoverCardProps {
   open?: boolean; // controlled, for a trigger whose keyboard focus sits elsewhere (a project row's line, its treeitem focused)
   onOpenChange?(open: boolean): void;
   keyboardElsewhere?: boolean; // that focus is the keyboard's now, so the card draws its facts at rest (board ticket 815)
+  closesOnActivate?: boolean; // activating the row by key acts in the main area (a session row opens its session): the card closes
 }
 
 // Whether the card open now is held by its row's keyboard focus. Nothing in a Radix hover card takes focus (Radix sets
@@ -76,7 +82,7 @@ export const OpenedByKeyboard = createContext(false);
 // open (its text selected), is never closed by the pointer leaving its row, so the next card to open closes it.
 let showingCard: { close(): void } | null = null;
 
-export function SidebarHoverCard({ label, children, content, open, onOpenChange, keyboardElsewhere = false }: SidebarHoverCardProps) {
+export function SidebarHoverCard({ label, children, content, open, onOpenChange, keyboardElsewhere = false, closesOnActivate = false }: SidebarHoverCardProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const [byKeyboard, setByKeyboard] = useState(false); // opened while the row held the keyboard
   const [keyboardOnRow, setKeyboardOnRow] = useState(false); // the row holds the keyboard's focus now
@@ -90,6 +96,23 @@ export function SidebarHoverCard({ label, children, content, open, onOpenChange,
   const triggerRef = useRef<HTMLAnchorElement>(null); // the row (asChild), typed as Radix types its default element
   const dismissing = useRef(false); // Escape or a press outside: the owner's close, which a focused field does not hold off
   const restoring = useRef(false); // focus handed back to the trigger, which opens nothing
+  // A key activating the row (Enter; Space on a button, a Needs you row) sent the person to the main area: the card closes,
+  // and an open its focus scheduled (Radix's delay) does not come after, so the card the keyboard holds does not stand
+  // over the session just opened and take the next click there. A focus of the row, or the pointer onto it, opens again.
+  const actedAway = useRef(false);
+  // The pointer's stay on the row: whether a movement on it has armed the delay yet, and the delay running
+  const pointed = useRef(false);
+  const pointing = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopPointing = () => {
+    if (pointing.current !== null) clearTimeout(pointing.current);
+    pointing.current = null;
+  };
+  useEffect(
+    () => () => {
+      if (pointing.current !== null) clearTimeout(pointing.current);
+    },
+    [],
+  );
   // The pointer leaving (and the trigger's blur as focus moves into the card) closes the card after its delay; a field
   // in the card that holds focus (the quick reply being typed) keeps it open through that. An explicit dismissal closes.
   // The change renders at once: Radix's controlled HoverCard checks each change against the `open` it last rendered, so
@@ -98,6 +121,7 @@ export function SidebarHoverCard({ label, children, content, open, onOpenChange,
   const changeOpen = (next: boolean) => {
     const explicit = dismissing.current;
     dismissing.current = false;
+    if (next && actedAway.current) return;
     if (!next && !explicit && contentRef.current?.contains(document.activeElement)) return;
     const trigger = triggerRef.current;
     flushSync(() => {
@@ -131,17 +155,46 @@ export function SidebarHoverCard({ label, children, content, open, onOpenChange,
     queueMicrotask(() => (dismissing.current = false)); // a dismissal Radix does not carry out holds nothing later
   };
   return (
-    <Radix.Root openDelay={300} closeDelay={150} open={shown} onOpenChange={changeOpen}>
+    <Radix.Root openDelay={OPEN_DELAY_MS} closeDelay={150} open={shown} onOpenChange={changeOpen}>
       <Radix.Trigger
         asChild
         ref={triggerRef}
         onFocus={(event) => {
+          actedAway.current = false;
           setKeyboardOnRow(focusVisible(event.currentTarget));
           if (restoring.current) event.preventDefault();
           else guardPointerFocus(event);
         }}
         onBlur={() => setKeyboardOnRow(false)}
-        onKeyDown={() => setKeyboardOnRow(true)} // a key on a row the pointer focused: the keyboard holds it from now
+        // Radix's own open on entering is skipped while the card is closed (it skips a prevented event); one closing as
+        // the pointer comes back takes it, which keeps the card. The delay starts on the stay's first movement instead.
+        onPointerEnter={(event) => {
+          pointed.current = false;
+          if (!shown) event.preventDefault();
+        }}
+        onPointerMove={(event) => {
+          if (shown || pointed.current || !pointerMoved(event.nativeEvent)) return;
+          pointed.current = true;
+          actedAway.current = false;
+          stopPointing();
+          pointing.current = setTimeout(() => {
+            pointing.current = null;
+            changeOpen(true);
+          }, OPEN_DELAY_MS);
+        }}
+        onPointerLeave={() => {
+          pointed.current = false;
+          stopPointing();
+        }}
+        onKeyDown={(event) => {
+          setKeyboardOnRow(true); // a key on a row the pointer focused: the keyboard holds it from now
+          const activates = event.key === 'Enter' || (event.key === ' ' && event.currentTarget instanceof HTMLButtonElement);
+          if (!closesOnActivate || !activates || event.target !== event.currentTarget) return;
+          actedAway.current = true;
+          setByKeyboard(false);
+          setInternalOpen(false);
+          onOpenChange?.(false);
+        }}
       >
         {children}
       </Radix.Trigger>
@@ -183,6 +236,8 @@ export function SidebarHoverCard({ label, children, content, open, onOpenChange,
   );
 }
 
+const OPEN_DELAY_MS = 300; // the pointer's stay before the card opens (Radix's for its content and keyboard focus)
+
 // The keyboard's focus is on the row now.
 function keyboardHeld(trigger: HTMLElement | null): boolean {
   return trigger !== null && trigger === document.activeElement && focusVisible(trigger);
@@ -204,7 +259,7 @@ export function focusVisible(element: HTMLElement): boolean {
 
 export function SessionHoverCard({ record, children }: { record: SessionRecord; children: ReactNode }) {
   const reply = useQuickReply(record.appId);
-  return <SidebarHoverCard label={displayTitle(record)} content={<Body appSessionId={record.appId} reply={reply} />}>{children}</SidebarHoverCard>;
+  return <SidebarHoverCard label={displayTitle(record)} content={<Body appSessionId={record.appId} reply={reply} />} closesOnActivate>{children}</SidebarHoverCard>;
 }
 
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
