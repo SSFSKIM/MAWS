@@ -14,6 +14,7 @@ import { decodeCheckpoint, type CheckpointResult } from './fold-checkpoint';
 const transcripts: [string, () => Buffer][] = [
   ...[...new Set([...RECORDED, ...SYNTHETIC, ...PROBE_SAMPLE])].map((file): [string, () => Buffer] => [basename(file), () => readFileSync(file)]),
   ['a cron before the window, compaction and rewind', () => LONG],
+  ['a short user message with a lone surrogate', () => joinLines([userRow('u1', null, 1, 'a\ud800b'), userRow('u2', 'u1', 2, 'c\udfffd')])],
   ['a fork and rejoin', () => joinLines([
     userRow('u1', null, 1, 'one'), userRow('u2', 'u1', 2, 'two'), userRow('u3', 'u1', 3, 'three'),
     userRow('u4', 'u2', 4, 'four'), userRow('u5', 'u3', 5, 'five'), userRow('u6', 'u4', 6, 'six'),

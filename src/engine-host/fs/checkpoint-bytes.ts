@@ -70,11 +70,14 @@ export class CheckpointWriter {
     this.at += 8;
   }
 
+  // B-4: JSON can carry unpaired surrogates, which UTF-8 replaces. A nonnegative length
+  // counts UTF-8 bytes; a negative one names that many UTF-16LE code units instead.
   str(value: string): void {
-    const bytes = Buffer.byteLength(value, 'utf8');
-    this.varint(bytes);
+    const wide = /\p{Surrogate}/u.test(value);
+    const bytes = wide ? value.length * 2 : Buffer.byteLength(value, 'utf8');
+    this.svarint(wide ? -value.length : bytes);
     this.ensure(bytes);
-    this.at += this.buf.write(value, this.at, bytes, 'utf8');
+    this.at += this.buf.write(value, this.at, bytes, wide ? 'utf16le' : 'utf8');
   }
 
   // A string or null (one flag byte, then the string)
@@ -190,9 +193,10 @@ export class CheckpointReader {
   }
 
   str(): string {
-    const bytes = this.varint();
+    const length = this.svarint();
+    const bytes = length < 0 ? -length * 2 : length;
     this.need(bytes);
-    const value = this.buf.toString('utf8', this.at, this.at + bytes);
+    const value = this.buf.toString(length < 0 ? 'utf16le' : 'utf8', this.at, this.at + bytes);
     this.at += bytes;
     return value;
   }

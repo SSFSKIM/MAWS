@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { CheckpointFormatError, CheckpointReader, CheckpointWriter } from './checkpoint-bytes';
 
 describe('checkpoint bytes', () => {
+  it('preserves JSON string code units, even an unpaired surrogate beside a valid pair', () => {
+    const strings = ['', '\ud800', '\udfff', 'a\udfff😀\ud800b', '�', 'é漢字'];
+    const w = new CheckpointWriter();
+    for (const value of strings) w.str(value);
+    const r = new CheckpointReader(w.finish());
+    expect(strings.map(() => r.str())).toEqual(strings);
+    r.end();
+  });
+
   it('round-trips every kind of value, and reads to the end', () => {
     const w = new CheckpointWriter(64);
     w.u8(7);
