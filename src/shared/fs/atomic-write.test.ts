@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { atomicWriteChunks, atomicWriteFile, atomicWriteFileSync } from './atomic-write';
 
-const disk = vi.hoisted(() => ({ syncFails: false }));
+const disk = vi.hoisted(() => ({ syncFails: false, opens: 0 }));
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
   return { ...fs, fsyncSync: (fd: number) => {
@@ -15,6 +15,7 @@ vi.mock('node:fs', async (original) => {
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
   const open: typeof fs.open = async (...args) => {
+    disk.opens += 1;
     const handle = await fs.open(...args);
     const sync = handle.sync.bind(handle);
     handle.sync = async () => {
@@ -66,26 +67,37 @@ it('writes binary chunks in order as one 0600 file and answers the inode it rena
   expect(readdirSync(dir)).toEqual(['checkpoint.bin']);
 });
 
-it('asks the commit check after the data is synced, and on a refusal leaves the old file and no temporary file', async () => {
+it('a forget during the parent stat refuses before even opening a temp file', async () => {
+  const before = disk.opens;
+  let owns = true;
+  const pending = atomicWriteChunks(join(dir, 'checkpoint.bin'), [Buffer.from('private')], () => owns);
+  owns = false;
+  expect(await pending).toBeNull();
+  expect(disk.opens).toBe(before);
+  expect(readdirSync(dir)).toEqual([]);
+});
+
+it('asks the commit check again after the data is synced, and on a refusal leaves the old file and no temporary file', async () => {
   const file = join(dir, 'checkpoint.bin');
   writeFileSync(file, 'old');
   let asked = 0;
   const refused = await atomicWriteChunks(file, [Buffer.from('new')], () => {
     asked += 1;
+    if (asked === 1) return true;
     expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toHaveLength(1);
     return false;
   });
   expect(refused).toBeNull();
-  expect(asked).toBe(1);
+  expect(asked).toBe(2);
   expect(readFileSync(file, 'utf8')).toBe('old');
   expect(readdirSync(dir)).toEqual(['checkpoint.bin']);
 });
 
-it('removes its temporary file when the sync fails, and never asks the commit check', async () => {
+it('removes its temporary file when the sync fails, without asking for rename', async () => {
   const file = join(dir, 'checkpoint.bin');
   disk.syncFails = true;
   const commit = vi.fn(() => true);
   await expect(atomicWriteChunks(file, [Buffer.from('new')], commit)).rejects.toThrow('sync failed');
-  expect(commit).not.toHaveBeenCalled();
+  expect(commit).toHaveBeenCalledTimes(1); // the admission before open only
   expect(readdirSync(dir)).toEqual([]);
 });

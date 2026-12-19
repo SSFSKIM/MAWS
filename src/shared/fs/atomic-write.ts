@@ -32,13 +32,14 @@ export async function atomicWriteFile(file: string, text: string): Promise<void>
 }
 
 // The binary variant, for the stored index (docs/doperpowers/specs/2026-12-19-stored-index-design.md, SB-13): `chunks`
-// go to the temporary file in order and are synced; only then is `commit` asked, synchronously just before the rename,
-// so a producer fence (SB-17) moved during the write refuses it. Answers the written file's stats (its inode is the one
+// go to the temporary file in order and are synced. Ask `commit` synchronously before opening the temp file
+// and again before rename: a fence moved during the parent stat must not leave even a temp file (SB-17). Answers the written file's stats (its inode is the one
 // the rename puts in place), or null when `commit` refused; a temporary file that does not land is removed.
 export async function atomicWriteChunks(file: string, chunks: readonly Uint8Array[], commit: () => boolean = () => true): Promise<Stats | null> {
   const parent = dirname(file);
   requireDirectory(parent, (await stat(parent)).isDirectory());
   const temporary = temporaryFor(file);
+  if (!commit()) return null;
   const handle = await open(temporary, FLAGS, 0o600);
   try {
     let stats: Stats;

@@ -149,6 +149,14 @@ describe('the exclusion, confirmed at each open before any write (SB-20)', () =>
     expect(calls).toEqual(['read 1']);
   });
 
+  it('does not write into a replaced root under the previous directory’s exclusion', async () => {
+    const { store } = await opened({ platform: 'darwin', exclusion: { isExcluded: async () => true, exclude: async () => true } });
+    renameSync(dir, join(root, 'previous'));
+    mkdirSync(own(), { recursive: true, mode: 0o700 });
+    expect(await putOne(store)).toEqual({ kind: 'refused', reason: 'unconfirmed' });
+    expect(files()).toEqual([]);
+  });
+
   it('when confirming fails, writes nothing for its life, reports it once, and still reads and deletes', async () => {
     const good = await opened();
     await putOne(good.store);
@@ -820,6 +828,17 @@ describe('queued work and the catalog change only on the queue (SB-17)', () => {
     await removed;
     expect(store.totalBytes).toBe(0);
     expect(await putOne(store)).toMatchObject({ kind: 'written' });
+  });
+
+  it('a stale SI-2 hint misses without removing a newer matching catalog entry', async () => {
+    const { store } = await opened();
+    await putOne(store);
+    const hint = await store.hint(key(), 'app-A');
+    await putOne(store, key(), header({ end: 9900 }));
+    expect(await store.read(key(), { owner: 'app-A', ino: hint!.ino })).toBeNull();
+    await store.settled();
+    expect(store.lookup(key())?.end).toBe(9900);
+    expect((await store.read(key(), { owner: 'app-A' }))?.header.end).toBe(9900);
   });
 
   it('a read that finds the file replaced drops its entry, so the replacement’s E is not refused as unchanged', async () => {

@@ -22,7 +22,7 @@
 // Nothing here logs: every outcome M3 counts goes to `report` (§8), and no report or error names a path or an id (B-17).
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, type Stats } from 'node:fs';
+import { constants, lstatSync, type Stats } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, rmdir, statfs, stat, unlink, utimes, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { atomicWriteChunks } from '@shared/fs/atomic-write';
@@ -226,7 +226,7 @@ export class IndexStore {
   private stopped = false;
   private opening: Promise<void> | null = null;
   private opened = false;
-  private confirmed = false;
+  private confirmedRoot?: Pick<Stats, 'dev' | 'ino'>;
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: IndexStoreOptions) {
@@ -274,9 +274,14 @@ export class IndexStore {
           if ((info.mode & 0o777) !== 0o700) await chmod(dir, 0o700);
         }
         // SB-20 gates writes, not the catalog or a read. Writes are queued behind both.
+        const root = await this.directory(this.root, failuresOf());
+        if (!root) return;
         const confirming = this.confirmExclusion().then((confirmed) => {
-          this.confirmed = confirmed;
-          if (!confirmed) this.report({ kind: 'exclusion-failed' });
+          if (confirmed) this.confirmedRoot = { dev: root.dev, ino: root.ino };
+          if (!confirmed || !this.writableRoot()) {
+            this.confirmedRoot = undefined;
+            this.report({ kind: 'exclusion-failed' });
+          }
         });
         await this.retryErases();
         await this.scan(null);
@@ -330,7 +335,12 @@ export class IndexStore {
       return null;
     }
     if (!item) return forget('vanished');
-    if ((entry && item.info.ino !== entry.ino) || (options.ino !== undefined && item.info.ino !== options.ino)) return forget('replaced');
+    if (entry && item.info.ino !== entry.ino) return forget('replaced');
+    if (options.ino !== undefined && item.info.ino !== options.ino) {
+      // Only the SI-2 hint is stale. A newer catalog entry still names the file we found (SB-19).
+      this.report({ kind: 'miss', reason: 'replaced' });
+      return null;
+    }
     const fail = (cause: StoreDeleteCause) => {
       this.report({ kind: 'miss', reason: cause === 'owner' ? 'owner' : 'bad' });
       void this.enqueue(() => this.dropFailed(item, cause));
@@ -539,12 +549,24 @@ export class IndexStore {
     slot.job.resolve(await this.writeOne(name, slot.job));
   }
 
+  // The exclusion belongs to the directory, not the name (SB-20). Check inside the synchronous
+  // write predicate too, after the helper's parent stat and again at rename.
+  private writableRoot(): boolean {
+    if (!this.confirmedRoot) return false;
+    try {
+      const info = lstatSync(this.root);
+      return info.isDirectory() && mine(info) && info.dev === this.confirmedRoot.dev && info.ino === this.confirmedRoot.ino;
+    } catch {
+      return false;
+    }
+  }
+
   private async writeOne(name: string, { key, input, sections, generation }: Job): Promise<PutOutcome> {
     const own = this.own!;
     const buildId = this.buildId!;
     const fenced = () => this.stopped || this.fenced(key, input.appSessionId, generation);
     if (this.stopped) return this.refused('stopped');
-    if (!this.confirmed) return this.refused('unconfirmed');
+    if (!this.confirmedRoot) return this.refused('unconfirmed');
     if (fenced()) return this.refused('fence');
     const stored = this.catalog.get(name)?.header;
     if (stored !== undefined && stored.end === input.end && stored.appSessionId === input.appSessionId && sameIdentity(stored.stat, input.stat)) return this.refused('unchanged');
@@ -568,9 +590,10 @@ export class IndexStore {
       const file = join(own, name);
       const started = performance.now();
       // SB-17: no await after this live ownership check and before requesting the rename.
-      const permitted = () => !fenced() && this.owns(key, input.appSessionId);
+      const permitted = () => !fenced() && this.owns(key, input.appSessionId) && this.writableRoot();
       // A late producer cannot even leave a temporary file behind if the host dies before the rename.
-      if (!permitted()) return this.refused('fence');
+      if (fenced() || !this.owns(key, input.appSessionId)) return this.refused('fence');
+      if (!this.writableRoot()) return this.refused('unconfirmed');
       const written = await this.write(file, chunks, permitted);
       const writeMs = performance.now() - started;
       if (written === null) return this.refused('fence');
@@ -580,7 +603,7 @@ export class IndexStore {
       // needs this catalog entry: do not recheck owns here and hide the file from the queued cleanup.
       if (this.fenced(key, input.appSessionId, generation)) return { kind: 'written', bytes, writeMs };
       const usedMs = this.now();
-      if (!this.stopped && (await this.find(own, name, failures))?.info.ino === written.ino) await utimes(file, usedMs / 1000, usedMs / 1000).catch(() => {}); // recency in the file itself, so the cap survives a restart
+      if (!this.stopped && (await this.find(own, name, failures))?.info.ino === written.ino && this.writableRoot()) await utimes(file, usedMs / 1000, usedMs / 1000).catch(() => {}); // recency in the file itself, so the cap survives a restart
       this.catalog.set(name, { header, bytes, ino: written.ino, usedMs, gen: generation, stamp: this.tick });
       await this.enforceCap(name);
       return { kind: 'written', bytes, writeMs };
@@ -596,9 +619,9 @@ export class IndexStore {
       const entry = this.catalog.get(item.name);
       if (entry?.ino !== item.info.ino) return;
       entry.usedMs = usedMs;
-      if (!this.confirmed || this.stopped) return;
+      if (!this.confirmedRoot || this.stopped) return;
       const current = await this.find(this.own!, item.name, failuresOf());
-      if (current?.info.ino === entry.ino) await utimes(current.file, usedMs / 1000, usedMs / 1000).catch(() => {});
+      if (current?.info.ino === entry.ino && this.writableRoot()) await utimes(current.file, usedMs / 1000, usedMs / 1000).catch(() => {});
     });
   }
 
@@ -631,15 +654,14 @@ export class IndexStore {
     // A memory retry even when the disk refuses the marker. Never write through a rejected root.
     for (const name of targets) {
       this.tombstones.add(name);
-      const failures = failuresOf();
-      if (!this.confirmed || this.stopped || !(await this.directory(this.root, failures))) {
+      if (this.stopped || !this.writableRoot()) {
         this.report({ kind: 'tombstone-failed' });
         continue;
       }
       try {
         await (await open(join(this.root, name), 'wx', 0o600)).close();
       } catch (failure) {
-        if (codeOf(failure) !== 'EEXIST' || !(await this.find(this.root, name, failures))) this.report({ kind: 'tombstone-failed' });
+        if (codeOf(failure) !== 'EEXIST' || !(await this.find(this.root, name, failuresOf()))) this.report({ kind: 'tombstone-failed' });
       }
     }
   }
