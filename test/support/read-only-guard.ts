@@ -101,6 +101,15 @@ export function findWriteApis(source: string, file = '<inline>'): WriteApiViolat
   }
 
   for (const [module, label] of [[FS_MODULE, 'fs'], [CHILD_PROCESS_MODULE, 'child_process']] as const) {
+    // A relay can hand a writer (or a whole namespace) to another module without calling it here.
+    for (const match of code.matchAll(new RegExp(`\\bexport\\s+(\\*(?:\\s+as\\s+[\\w$]+)?|\\{[^}]*\\})\\s*from\\s*['"]${module}['"]`, 'g'))) {
+      const clause = match[1];
+      if (clause.startsWith('*')) flag(match.index, `${label}.*`);
+      else for (const specifier of clause.slice(1, -1).split(',')) {
+        const api = specifier.trim().split(/\s+/)[0];
+        if (api === 'default' || (label === 'fs' ? WRITE_APIS.has(api) || OPENERS.has(api) || api === 'promises' : SPAWN_APIS.has(api))) flag(match.index, api);
+      }
+    }
     for (const match of code.matchAll(new RegExp(`(?<![\\w$.])require\\(\\s*['"]${module}['"]\\s*\\)`, 'g'))) flag(match.index, `require(${label})`);
     for (const match of code.matchAll(new RegExp(`(?<![\\w$.])import\\(\\s*['"]${module}['"]`, 'g'))) flag(match.index, `import(${label})`);
   }

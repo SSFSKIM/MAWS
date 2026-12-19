@@ -134,6 +134,13 @@ describe('filesystem service imports no write-capable module but the index store
     })).toEqual([]);
   });
 
+  it.each(["export { writeFile as save } from 'node:fs/promises'", "export * from 'node:fs'", "export * as child from 'child_process'", "export { exec } from 'node:child_process'"])('fails on a direct Node relay: %s', (relay) => {
+    expect(project({
+      'src/shared/relay.ts': relay,
+      'src/engine-host/fs/a.ts': "import * as relay from '@shared/relay';",
+    })).toEqual(['a.ts:src/shared/relay.ts']);
+  });
+
   it('fails on another writer, imported directly, through an alias, or reached through a module it imports', () => {
     expect(project({
       'src/engine-host/writer.ts': writer,
