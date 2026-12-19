@@ -160,9 +160,11 @@ function noticeClass(row: Extract<Row, { kind: 'notice' }>, context: Context): V
   return 'folds';
 }
 
-// `failureOf`'s second clause: a message that is sminos' word a thread asked for was not started, or may not have been.
+// `failureOf`'s second clause: a message this session received (a peer message with its sender, not one it sent) from
+// a sender other than the person, whose whole body is sminos' word a thread asked for was not started, or may not have
+// been.
 const isSpawnFailure = (row: Extract<Row, { kind: 'agent_message' }>) =>
-  row.direction === 'between' && SPAWN_FAILED.test((row.peer?.body ?? row.body ?? row.text).trim());
+  row.direction === 'between' && row.peer?.sender != null && row.peer.sender.name !== 'human' && SPAWN_FAILED.test(row.peer.body.trim());
 
 /**
  * Whether the rows hold a message to the person: a row that stays or is mixed and is an assistant text or a message

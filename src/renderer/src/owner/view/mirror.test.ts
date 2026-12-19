@@ -24,6 +24,9 @@ const T2 = 'turn:u2' as TurnId;
 const AT = '2026-09-28T10:00:00.000Z';
 let n = 0;
 const row = (kind: Row['kind'], fields: Record<string, unknown> = {}, turnId: TurnId | null = T1): Row => ({ id: `${kind}:${++n}`, turnId, at: AT, kind, ...fields }) as unknown as Row;
+const inbound = (body: string, name: string | null = 'agent-thread-spawn') => ({ direction: 'between', text: body, peer: { sender: { name, address: '@x', session: null, owners: null }, recipient: null, body, preview: body, replyTo: null, toolUseId: null, messageUuid: null, result: null, resultText: null, summary: null } });
+const outbound = (body: string) => ({ direction: 'between', text: body, peer: { sender: null, recipient: { name: null, address: '@x' }, body, preview: body, replyTo: null, toolUseId: 'toolu_s', messageUuid: null, result: 'sent', resultText: null, summary: null } });
+const NOT_STARTED = 'sminos: the thread "auth-fix" you asked for with SpawnThread was not started: the machine mini is read-only [sminos: thread request r-5f2a]';
 const prompt = (turnId: TurnId = T1) => row('user', { text: 'Go on.', steer: false }, turnId);
 const text = (markdown: string, fields: Record<string, unknown> = {}) => row('assistant_text', { markdown, live: false, phase: 'commentary', blockIndex: 0, messageUuid: null, model: null, ...fields });
 const cell = (toolUseId: string | null = `toolu_${++n}`, turnId: TurnId = T1) => row('cell', { toolUseId, toolName: 'Bash' }, turnId);
@@ -54,6 +57,13 @@ describe('§B: what stays in sight and what folds, row by row', () => {
     ['thinking: a thought, even one with nothing around it (card 5)', row('thinking', { text: 'Weighing it.', live: false }), 'folds'],
     ['subagent: an agent or a workflow spawned', row('subagent', { agents: [], status: 'finished' }), 'stays'],
     ['agent_message: to or from a subagent, between sessions, one the agent sent', row('agent_message', { direction: 'between', text: 'Ping.' }), 'folds'],
+    ['agent_message: sminos’ word that a thread asked for was not started', row('agent_message', inbound(NOT_STARTED)), 'stays'],
+    ['agent_message: sminos’ word that a thread may not have started', row('agent_message', inbound('sminos: whether the thread "auth-fix" you asked for with SpawnThread started is not known: the worker died. [sminos: thread request r-5f2a]')), 'stays'],
+    ['agent_message: sminos’ word that a thread started', row('agent_message', inbound('sminos: the thread you started with SpawnThread runs: @auth-fix (session 1a2b3c4d). [sminos: thread request r-5f2a]')), 'folds'],
+    ['agent_message: another session quoting sminos’ word', row('agent_message', inbound(`I saw this earlier:\n${NOT_STARTED}`)), 'folds'],
+    ['agent_message: the same words this session sent on', row('agent_message', outbound(NOT_STARTED)), 'folds'],
+    ['agent_message: the same words from the person', row('agent_message', inbound(NOT_STARTED, 'human')), 'folds'],
+    ['agent_message: the same words with no peer envelope', row('agent_message', { direction: 'between', text: NOT_STARTED }), 'folds'],
     ['notice: a task’s end', row('notice', { class: 'task', outcome: 'completed', toolUseId: null }), 'folds'],
     ['notice: a scheduled trigger', row('notice', { class: 'schedule', outcome: null, toolUseId: null }), 'folds'],
     ['notice: the bridge’s wake', row('notice', { class: 'wake', outcome: null, toolUseId: null }), 'folds'],
@@ -61,10 +71,6 @@ describe('§B: what stays in sight and what folds, row by row', () => {
     ['notice: a subagent’s failure whose spawn the rows do not hold, known by its words', row('notice', { class: 'task', outcome: 'failed', toolUseId: 'toolu_elsewhere', text: 'Agent "Review" failed: Agent terminated early due to an API error: 529 Overloaded' }), 'stays'],
     ['notice: a background agent lost when the session before ended', row('notice', { class: 'task', outcome: 'stopped', toolUseId: 'toolu_elsewhere', text: "Background agent \"Review\" didn't finish before the previous session ended" }), 'stays'],
     ['notice: an agent someone stopped', row('notice', { class: 'task', outcome: 'stopped', toolUseId: 'toolu_elsewhere', text: 'Agent "Review" was stopped by user' }), 'folds'],
-    ['agent_message: sminos’ word that a thread asked for was not started', row('agent_message', { direction: 'between', text: 'sminos: the thread "auth-fix" you asked for with SpawnThread was not started: the machine mini is read-only [sminos: thread request r-5f2a]' }), 'stays'],
-    ['agent_message: sminos’ word that a thread may not have started', row('agent_message', { direction: 'between', text: 'sminos: whether the thread "auth-fix" you asked for with SpawnThread started is not known: the worker died. [sminos: thread request r-5f2a]' }), 'stays'],
-    ['agent_message: sminos’ word that a thread started', row('agent_message', { direction: 'between', text: 'sminos: the thread you started with SpawnThread runs: @auth-fix (session 1a2b3c4d). [sminos: thread request r-5f2a]' }), 'folds'],
-    ['agent_message: another session quoting sminos’ word that a thread was not started', row('agent_message', { direction: 'between', text: 'I saw this earlier:\nsminos: the thread "auth-fix" you asked for with SpawnThread was not started: why [sminos: thread request r-5f2a]' }), 'folds'],
     ['error: an API error', row('error', { severity: 'error', scope: 'api' }), 'stays'],
     ['error: a retry line (decided here, card 3)', row('error', { severity: 'transient', scope: 'api' }), 'stays'],
     ['error: a plugin’s notice (decided here, card 3)', row('error', { severity: 'notice', scope: 'plugin' }), 'stays'],
