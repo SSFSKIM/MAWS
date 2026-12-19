@@ -745,7 +745,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     };
     await restart({ MAWS_STORE_TASKS: '1' });
     await on();
-    expect(hellos().at(-1)).toEqual(['audience', 'store']);
+    expect(hellos().at(-1)).toEqual(['audience', 'peers', 'store']);
     expect(existsSync(join(t.machine.profile, 'store-tasks-was-on'))).toBe(true);
     await restart({ MAWS_STORE_TASKS: '0' });
     await off('0');
