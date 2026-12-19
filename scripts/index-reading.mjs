@@ -20,6 +20,20 @@
 //   the median and its ms per MiB, and each open with its time to `backfilling` and the probe's `backfills.ms`; an open
 //   whose first attempt restarted is said so, with the states it went through, and is out of the medians
 //   each release's kept index report (releases[].kept)
+//   the stored index's Acceptance 5 (docs/doperpowers/specs/2026-12-19-stored-index-design.md, M4; the file's `store`
+//   section, which only e2e:load-diag's follow-release launch writes, under load-diag.ts `storeReadings`), each reading
+//   with the evidence it rests on, or REFUSED with why when that evidence is absent or does not hold (storeReading):
+//     checked load      the eviction cycle after a controlled append: a `load` caused `checked` whose suffix is exactly
+//                       the bytes appended and whose check read the whole stored prefix; the check, the suffix, the
+//                       prefix row reads and the first usable result each apart
+//     store off         the same eviction cycle with the store switched off: still a rebuild caused by eviction
+//     fast load         a disk session reopened after its follow was let go: a `load` caused `fast` that read no check
+//                       bytes, no forward bytes and began no tail-first read, timed to its window's commit
+//     CPU per open      the engine host's CPU over that reopen (a load, by its entry) and over the same reopen with the
+//                       store switched off (a read from nothing), each from its request to its window's commit
+//     write cost        each checkpoint written: its encode on the queue and its write off it
+//   A refused reading is never a figure. When any is refused the command exits 1, after printing everything; a file
+//   without the section prints exactly what it printed before M4.
 //   the session's newest-window reads outside the seam before the step (`newestWindowReads[]`: its tab opened while it was
 //   disk-only, as the launch was built), each with its time; one `complete` from the index or the cache is placement over
 //   the whole index, the newest window with the cron history before it
@@ -158,6 +172,147 @@ export function readingLines(reading) {
   return out;
 }
 
+// ---- the stored index's Acceptance 5 ---------------------------------------------------------------------------------
+
+const SLACK_MS = 50; // two processes' clocks, as load-release.ts reads them
+const ms1 = (v) => `${(Math.round(v * 10) / 10).toFixed(1)} ms`;
+const reading = (name, refusals, figures, evidence) => ({ name, refused: refusals.length === 0 ? null : refusals[0], figures: refusals.length === 0 ? figures : null, evidence });
+const within = (at, open) => at >= open.clickAt - SLACK_MS && at <= open.followingAt;
+
+function checkedLoad(c) {
+  const why = [];
+  if (c === undefined || c === null) return reading('checked load', ['the file holds no checked-load cycle'], null, []);
+  const { write, settled, append, eviction, back } = c;
+  const load = back?.load ?? null;
+  if (c.invalid) why.push(`the cycle is invalid: ${c.invalid}`);
+  if (write === null) why.push('no history checkpoint of the session was reported written before the append');
+  else if (settled === null || append === null || settled.at > append.at) why.push("the store's writes were not confirmed settled after the checkpoint and before the append");
+  if (append === null) why.push('no controlled append was made');
+  else if (!(append.bytes > 0)) why.push('the append was empty');
+  else if (append.sizeAfter - append.sizeBefore !== append.bytes) why.push(`the file grew by ${append.sizeAfter - append.sizeBefore} bytes, not the ${append.bytes} appended`);
+  if (eviction === null) why.push('the eviction seam dropped nothing, so the switch back had no stored checkpoint to load in its place');
+  if (back === null) why.push('the switch back was never ready');
+  else if (back.how !== 'load') why.push(`the switch back was ${back.how} (cause ${back.cause ?? 'none named'}), not a load`);
+  else if (back.cause !== 'checked') why.push(`the switch back was a load caused ${back.cause}, not checked: the prefix was not checked against the grown file`);
+  else if (load === null) why.push('the load entry carries none of its figures');
+  else {
+    if (load.usable !== 'answer' && load.usable !== 'prime') why.push(`the history follow's first usable result was a ${load.usable}, not its first complete answer`);
+    if (append !== null && load.suffixBytes !== append.bytes) why.push(`the load parsed ${load.suffixBytes} bytes past its checkpoint, not exactly the ${append.bytes} appended`);
+    if (append !== null && load.checkBytes !== append.sizeBefore) why.push(`the check read ${load.checkBytes} bytes, not the whole stored prefix (${append.sizeBefore} before the append)`);
+    if (c.releasedPid !== null && back.pid !== c.releasedPid) why.push(`the engine host that loaded (pid ${back.pid}) is not the one that released (pid ${c.releasedPid})`);
+  }
+  const evidence = [
+    write === null ? 'checkpoint: none written' : `checkpoint: history, written (encode ${ms1(write.encodeMs)}, write ${ms1(write.writeMs)}, ${size(write.bytes)})${settled === null ? ', writes never confirmed settled' : `, writes settled ${((settled.at - write.at) / 1_000).toFixed(1)} s after`}`,
+    append === null ? 'append: none' : `append: ${size(append.bytes)} onto ${size(append.sizeBefore)}${settled !== null ? `, ${((append.at - settled.at) / 1_000).toFixed(1)} s after the writes settled` : ''}`,
+    eviction === null ? 'eviction: none' : `eviction: ${size(eviction.bytes)} freed, then ${(eviction.quietMs / 1_000).toFixed(1)} s of quiet`,
+    back === null ? 'switch back: never ready' : `switch back: ${back.how}${back.cause === null ? '' : ` (${back.cause})`}, ${back.bytesRead === null ? 'bytes read unread' : `${size(back.bytesRead)} read`}, pid ${back.pid}${load === null ? '' : `, usable as its first ${load.usable}`}`,
+  ];
+  const figures = load === null ? null : { checkMs: load.checkMs, checkBytes: load.checkBytes, suffixMs: load.suffixMs, suffixBytes: load.suffixBytes, prefixRowBytes: load.prefixRowBytes, usableMs: back.ms, usable: load.usable, clickToLiveMs: c.clickToLiveMs };
+  return { ...reading(`checked load (cycle ${c.cycle})`, why, figures, evidence) };
+}
+
+function storeOff(c) {
+  if (c === undefined || c === null) return reading('store off', ['the file holds no store-off eviction cycle'], null, []);
+  const why = [];
+  if (c.switched === null) why.push('the store was never confirmed switched off');
+  else if (c.clickAt !== null && c.switched.at > c.clickAt) why.push('the store was confirmed off only after the switch back began');
+  if (c.back === null) why.push('the switch back was never ready');
+  else if (c.back.how !== 'rebuild' || c.back.cause !== 'eviction') why.push(`the switch back was ${c.back.how} (cause ${c.back.cause ?? 'none named'}), not a rebuild caused by eviction`);
+  const evidence = [c.switched === null ? 'switch: never acknowledged off' : 'switch: acknowledged off before the click', c.back === null ? 'switch back: never ready' : `switch back: ${c.back.how}${c.back.cause === null ? '' : ` (${c.back.cause})`}, ${c.back.bytesRead === null ? 'bytes read unread' : `${size(c.back.bytesRead)} read`}`];
+  return reading(`store off (cycle ${c.cycle})`, why, c.back === null ? null : { readThroughMs: c.back.ms, bytesRead: c.back.bytesRead }, evidence);
+}
+
+const openLine = (o) => (o.open === null ? 'open: none' : `open: ${o.open.clickToFollowingMs} ms from the click to following${o.open.restarted ? `, restarted (${o.open.restarted.join(', ')})` : ''}`);
+const wakeLine = (w) => (w === null ? 'load entry: none' : `load entry: ${w.cause}, usable as its ${w.usable}, check ${size(w.checkBytes)}, suffix ${size(w.suffixBytes)}, ${size(w.bytesRead)} read by the follower`);
+const tailsLine = (t) => `tail-first reads begun: ${t === null ? 'unread' : t}`;
+
+function fastLoad(f) {
+  if (f === undefined || f === null) return reading('fast load', ['the file holds no reopen of a disk session'], null, []);
+  const why = [];
+  const { write, settled, open, wake } = f;
+  if (open === null) why.push('the session was never reopened');
+  else if (open.restarted) why.push(`the reopen's first attempt restarted (${open.restarted.join(', ')})`);
+  if (write === null) why.push("no events checkpoint of the session was reported written before the reopen");
+  else if (settled === null || (open !== null && settled.at > open.clickAt)) why.push("the store's writes were not confirmed settled before the reopen");
+  if (wake === null) why.push('the reopen wrote no load entry: it was no load');
+  else {
+    if (open !== null && !within(wake.at, open)) why.push("the load entry falls outside the reopen's span");
+    if (wake.cause !== 'fast') why.push(`the reopen was a load caused ${wake.cause}, not fast`);
+    if (wake.usable !== 'window') why.push(`the load was timed to its ${wake.usable}, not its window's commit`);
+    if (wake.checkBytes !== 0) why.push(`the load read ${wake.checkBytes} bytes to check its prefix`);
+    if (wake.bytesRead !== wake.checkBytes + wake.suffixBytes) why.push(`the follower read ${wake.bytesRead - wake.checkBytes - wake.suffixBytes} bytes beyond its check and suffix: a forward read of the prefix`);
+  }
+  if (f.tails === null) why.push('whether a tail-first read began is unread (no engine host line on each side of the reopen)');
+  else if (f.tails !== 0) why.push(`${f.tails} tail-first read${f.tails === 1 ? '' : 's'} began over the reopen`);
+  const evidence = [write === null ? 'checkpoint: none written' : `checkpoint: events, written (encode ${ms1(write.encodeMs)}, write ${ms1(write.writeMs)}, ${size(write.bytes)})${settled === null ? ', writes never confirmed settled' : ', writes settled before the reopen'}`, openLine(f), wakeLine(wake), tailsLine(f.tails)];
+  return reading('fast load', why, wake === null ? null : { usableMs: wake.ms, prefixRowBytes: wake.prefixRowBytes, checkBytes: wake.checkBytes, suffixBytes: wake.suffixBytes, clickToFollowingMs: open?.clickToFollowingMs ?? null }, evidence);
+}
+
+function cpuPerOpen(on, off) {
+  if (on === undefined || on === null || off === undefined || off === null) return reading('CPU per open', ['the file holds no pair of reopens'], null, []);
+  const why = [];
+  const side = (o, name) => {
+    if (o.open === null) why.push(`the store-${name} reopen was never made`);
+    else if (o.open.restarted) why.push(`the store-${name} reopen restarted`);
+    if (o.cpu === null) why.push(`the store-${name} reopen has no CPU entry`);
+    else if (o.open !== null && !within(o.cpu.at, o.open)) why.push(`the store-${name} CPU entry falls outside its reopen's span`);
+  };
+  side(on, 'on');
+  if (on.write === null || on.settled === null || (on.open !== null && on.settled.at > on.open.clickAt)) why.push("the store's writes were not confirmed settled before the store-on reopen");
+  if (on.wake === null) why.push('the store-on reopen wrote no load entry: it is no load');
+  else if (on.cpu !== null && on.cpu.load !== true) why.push('the store-on CPU entry is not a load');
+  side(off, 'off');
+  if (off.switched === null) why.push('the store was never confirmed switched off');
+  else if (off.open !== null && off.switched.at > off.open.clickAt) why.push('the store was confirmed off only after the store-off reopen began');
+  if (off.wake !== null) why.push('the store-off reopen loaded a checkpoint');
+  if (off.cpu !== null && off.cpu.load !== false) why.push('the store-off CPU entry is a load');
+  if (off.backfill === null) why.push('the store-off reopen wrote no read-through: it read nothing from the start');
+  const cpuMs = (c) => Math.round((c.userMs + c.systemMs) * 10) / 10;
+  const evidence = [`store on: ${openLine(on)}; ${wakeLine(on.wake)}; CPU ${on.cpu === null ? 'none' : `user ${ms1(on.cpu.userMs)}, system ${ms1(on.cpu.systemMs)} over ${ms1(on.cpu.ms)}, a ${on.cpu.load ? 'load' : 'read from nothing'}`}`, `store off: ${openLine(off)}; ${off.wake === null ? 'no load entry' : 'a load entry'}; read-through ${off.backfill === null ? 'none' : `${off.backfill.ms} ms`}; CPU ${off.cpu === null ? 'none' : `user ${ms1(off.cpu.userMs)}, system ${ms1(off.cpu.systemMs)} over ${ms1(off.cpu.ms)}, a ${off.cpu.load ? 'load' : 'read from nothing'}`}`];
+  const figures = on.cpu === null || off.cpu === null ? null : { onCpuMs: cpuMs(on.cpu), offCpuMs: cpuMs(off.cpu), ratio: cpuMs(on.cpu) > 0 ? Math.round((cpuMs(off.cpu) / cpuMs(on.cpu)) * 1_000) / 1_000 : null, onMs: on.cpu.ms, offMs: off.cpu.ms };
+  return reading('CPU per open', why, figures, evidence);
+}
+
+function writeCost(writes) {
+  const list = writes ?? [];
+  const evidence = list.map((w) => `${w.session} ${w.role}: encode ${ms1(w.encodeMs)} on the queue, write ${ms1(w.writeMs)} off it, ${size(w.bytes)}`);
+  return reading('write cost', list.length === 0 ? ['no checkpoint was reported written'] : [], { writes: list.length }, evidence);
+}
+
+/**
+ * Acceptance 5's readings from a parsed followRelease.json, or null for a file with no `store` section (one written before
+ * M4, or by a launch without the option). Each is `{ name, refused, figures, evidence }`: `refused` the first reason its
+ * evidence does not hold, and then no figures; `evidence` the lines it rests on, printed either way.
+ */
+export function storeReading(followRelease) {
+  const store = followRelease.store;
+  if (store === undefined || store === null) return null;
+  const readings = [checkedLoad(store.checkedLoad), storeOff(store.storeOff), fastLoad(store.fastLoad), cpuPerOpen(store.fastLoad, store.storeOffOpen), writeCost(store.writes)];
+  return { error: store.error ?? null, readings, refused: readings.filter((r) => r.refused !== null).length };
+}
+
+const figureText = (r) => {
+  const f = r.figures;
+  if (r.name.startsWith('checked load')) return `check ${ms1(f.checkMs)} over ${size(f.checkBytes)}; suffix ${ms1(f.suffixMs)} over ${size(f.suffixBytes)}, exactly the bytes appended; prefix row reads ${size(f.prefixRowBytes)}; first usable result ${ms1(f.usableMs)} (its first ${f.usable}); click to live ${f.clickToLiveMs === null ? 'unread' : ms1(f.clickToLiveMs)}`;
+  if (r.name.startsWith('store off')) return `a rebuild caused by eviction, ${f.readThroughMs} ms to read through, ${f.bytesRead === null ? 'bytes read unread' : `${size(f.bytesRead)} read`}`;
+  if (r.name === 'fast load') return `no check, no forward read, no tail; prefix row reads ${size(f.prefixRowBytes)}; ${ms1(f.usableMs)} to its window's commit; ${f.clickToFollowingMs} ms from the click to following`;
+  if (r.name === 'CPU per open') return `store on (a load) ${ms1(f.onCpuMs)} of CPU over ${ms1(f.onMs)}; store off (a read from nothing) ${ms1(f.offCpuMs)} over ${ms1(f.offMs)}; off ÷ on ${f.ratio === null ? 'unread' : f.ratio.toFixed(3)}`;
+  return `${f.writes} checkpoint${f.writes === 1 ? '' : 's'} written`;
+};
+
+/** Acceptance 5's readings as the lines the CLI prints. */
+export function storeLines(store) {
+  if (store === null) return ['stored index (Acceptance 5): unread, the file has no store section'];
+  const out = [];
+  if (store.error !== null) out.push(`stored index (Acceptance 5): the step failed: ${store.error}`);
+  for (const r of store.readings) {
+    out.push(`stored index, ${r.name}: ${r.refused === null ? figureText(r) : `REFUSED: ${r.refused}`}`);
+    for (const e of r.evidence) out.push(`  evidence: ${e}`);
+  }
+  out.push(`stored index (Acceptance 5): ${store.refused} of ${store.readings.length} readings refused`);
+  return out;
+}
+
 // The e2e spec imports nothing here; the guard keeps an import from running the CLI, as scripts/load-compare.mjs's does.
 if (process.argv[1] !== undefined && basename(process.argv[1]) === 'index-reading.mjs') {
   const file = process.argv[2];
@@ -170,4 +325,8 @@ if (process.argv[1] !== undefined && basename(process.argv[1]) === 'index-readin
     process.exit(2);
   }
   for (const line of readingLines(reading)) process.stdout.write(`${line}\n`);
+  // a file without the store section (written without the option, or before M4) prints as it did before
+  const stored = storeReading(JSON.parse(readFileSync(file, 'utf8')));
+  if (stored !== null) for (const line of storeLines(stored)) process.stdout.write(`${line}\n`);
+  if (stored !== null && stored.refused > 0) process.exitCode = 1; // a refused reading is never a pass
 }

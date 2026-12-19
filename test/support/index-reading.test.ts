@@ -6,8 +6,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { indexBytes, indexReading, readingLines, size } from '../../scripts/index-reading.mjs';
-import { eventFollowFigures, indexReports, newestWindowReads, ownersReading, readThroughs, releasedAfter, type IndexEntry, type ReadEntry, type ReleaseLine } from './load-release';
+import { indexBytes, indexReading, readingLines, size, storeLines, storeReading } from '../../scripts/index-reading.mjs';
+import { checkedLoadEvidence, eventFollowFigures, indexReports, newestWindowReads, ownersReading, readThroughs, readyAfter, releasedAfter, reopensEvidence, storeOffCycleEvidence, storeWritesFigure, type IndexEntry, type ReadEntry, type ReleaseLine } from './load-release';
 
 const S300 = 'app-300';
 const MIB = 1_048_576;
@@ -158,6 +158,148 @@ describe("the index reading from followRelease.json", () => {
       writeFileSync(file, '{}');
       const refused = spawnSync(process.execPath, [script, file], { encoding: 'utf8' });
       expect([refused.status, refused.stdout, refused.stderr]).toEqual([2, '', 'index-reading: no owners reading: not a followRelease.json\n']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// The stored index's Acceptance 5 (2026-12-19-stored-index-design.md, M4): followRelease.json's `store` section, built as
+// load-diag.ts builds it from the engine host's lines through load-release.ts, judged and printed by the reader
+describe("the stored index's readings from followRelease.json", () => {
+  const DISK = 'app-disk-1';
+  const PREFIX = 300 * MIB;
+  const APPENDED = 70_000;
+  const load = (at: number, role: 'history' | 'events', o: Record<string, unknown>) => ({ session: role === 'history' ? S300 : DISK, role, at, ms: 140, kind: 'load', bytesRead: 0, checkMs: 0, checkBytes: 0, suffixMs: 0, suffixBytes: 0, prefixRowBytes: 0, ...o }) as never;
+  const write = (session: string, role: 'history' | 'events', at: number) => ({ session, role, at, encodeMs: 80, writeMs: 40, bytes: 30 * MIB });
+  const counted = (at: number, tails: number, more: Partial<ReleaseLine> = {}) => line(at, { counters: { 'fs.store.tail': { n: tails } }, ...more });
+  // the release launch's lines: the history checkpoint, the store off and on, the checked load, the events checkpoint,
+  // the store-on reopen (a fast load), the store off, the store-off reopen (a read from nothing)
+  function lines(o: { checked?: Record<string, unknown>; fast?: Record<string, unknown>; tailsOn?: number; noWrite?: boolean; rebuilt?: boolean } = {}): ReleaseLine[] {
+    return [
+      counted(1_000, 3, o.noWrite ? {} : { storeWrites: [write(S300, 'history', 900)] }),
+      counted(2_000, 3, { storeSwitches: [{ at: 1_500, enabled: false }] }), // cycle 6 off
+      counted(9_000, 3, { evictions: [{ session: S300, at: 7_700, bytes: 30 * MIB }], backfills: [{ session: S300, quiet: true, at: 8_000, ms: 1_900, bytesRead: PREFIX }], storeSwitches: [{ at: 8_500, enabled: true }] }),
+      counted(10_000, 3, { evictions: [{ session: S300, at: 9_500, bytes: 30 * MIB }] }),
+      counted(21_000, 3, o.rebuilt ? { backfills: [{ session: S300, quiet: true, at: 20_100, ms: 1_900, bytesRead: PREFIX + APPENDED }] } : { wakes: [load(20_100, 'history', { cause: 'checked', usable: 'answer', bytesRead: PREFIX + APPENDED, checkMs: 25, checkBytes: PREFIX, suffixMs: 3, suffixBytes: APPENDED, ...o.checked })] }),
+      counted(30_000, 3, { storeWrites: [write(DISK, 'events', 29_000)] }),
+      counted(31_000, 3, { storeSwitches: [{ at: 30_500, enabled: true }] }),
+      counted(39_000, 3), // before the store-on reopen
+      counted(41_000, 3 + (o.tailsOn ?? 0), { wakes: [load(40_010, 'events', { cause: 'fast', usable: 'window', ms: 160, prefixRowBytes: 900 * 1_024, ...o.fast })], openCpu: [{ session: DISK, role: 'events', at: 40_005, ms: 165, userMs: 90, systemMs: 10, load: true }] }),
+      counted(50_000, 3, { storeSwitches: [{ at: 49_000, enabled: false }] }),
+      counted(52_000, 4, { backfills: [{ session: DISK, quiet: false, at: 51_020, ms: 900, bytesRead: 100 * MIB }], openCpu: [{ session: DISK, role: 'events', at: 51_010, ms: 980, userMs: 1_100, systemMs: 100, load: false }] }),
+    ];
+  }
+  const open = (clickAt: number, followingAt: number) => ({ clickAt, followingAt, clickToFollowingMs: followingAt - clickAt, restarted: null });
+  function file(o: Parameters<typeof lines>[0] & { append?: { at: number; bytes: number; sizeBefore: number; sizeAfter: number } | null; on?: ReturnType<typeof open> | null } = {}) {
+    const l = lines(o);
+    const append = o.append === undefined ? { at: 9_600, bytes: APPENDED, sizeBefore: PREFIX, sizeAfter: PREFIX + APPENDED } : o.append;
+    const store = {
+      checkedLoad: checkedLoadEvidence(l, S300, { cycle: 8, append, eviction: { at: 9_500, bytes: 30 * MIB, quietMs: 10_050 }, clickAt: 20_000, clickToLiveMs: 310.5, back: readyAfter(l, S300, 19_000), releasedPid: 41, invalid: null }),
+      storeOff: storeOffCycleEvidence(l, { cycle: 6, askedAt: 1_400, clickAt: 7_900, back: readyAfter(l, S300, 7_000) }),
+      ...reopensEvidence(l, DISK, { on: o.on === undefined ? open(40_000, 40_400) : o.on, off: open(51_000, 51_950), offAskedAt: 48_900 }),
+      writes: storeWritesFigure(l, new Map([[S300, 'resumed-300'], [DISK, 'disk-1']])),
+      error: null,
+    };
+    return { ...followRelease(), store };
+  }
+  const refusal = (f: ReturnType<typeof file>, name: string) => storeReading(f)!.readings.find((r) => r.name.startsWith(name))!.refused;
+
+  test('every reading prints its figures with the evidence it rests on', () => {
+    const reading = storeReading(file())!;
+    expect(reading.readings.map((r) => r.refused)).toEqual([null, null, null, null, null]);
+    expect(storeLines(reading)).toEqual([
+      'stored index, checked load (cycle 8): check 25.0 ms over 300.00 MiB; suffix 3.0 ms over 68.4 KiB, exactly the bytes appended; prefix row reads 0.0 KiB; first usable result 140.0 ms (its first answer); click to live 310.5 ms',
+      '  evidence: checkpoint: history, written (encode 80.0 ms, write 40.0 ms, 30.00 MiB), writes settled 7.6 s after',
+      '  evidence: append: 68.4 KiB onto 300.00 MiB, 1.1 s after the writes settled',
+      '  evidence: eviction: 30.00 MiB freed, then 10.1 s of quiet',
+      '  evidence: switch back: load (checked), 300.07 MiB read, pid 41, usable as its first answer',
+      'stored index, store off (cycle 6): a rebuild caused by eviction, 1900 ms to read through, 300.00 MiB read',
+      '  evidence: switch: acknowledged off before the click',
+      '  evidence: switch back: rebuild (eviction), 300.00 MiB read',
+      "stored index, fast load: no check, no forward read, no tail; prefix row reads 900.0 KiB; 160.0 ms to its window's commit; 400 ms from the click to following",
+      '  evidence: checkpoint: events, written (encode 80.0 ms, write 40.0 ms, 30.00 MiB), writes settled before the reopen',
+      '  evidence: open: 400 ms from the click to following',
+      '  evidence: load entry: fast, usable as its window, check 0.0 KiB, suffix 0.0 KiB, 0.0 KiB read by the follower',
+      '  evidence: tail-first reads begun: 0',
+      'stored index, CPU per open: store on (a load) 100.0 ms of CPU over 165.0 ms; store off (a read from nothing) 1200.0 ms over 980.0 ms; off ÷ on 12.000',
+      '  evidence: store on: open: 400 ms from the click to following; load entry: fast, usable as its window, check 0.0 KiB, suffix 0.0 KiB, 0.0 KiB read by the follower; CPU user 90.0 ms, system 10.0 ms over 165.0 ms, a load',
+      '  evidence: store off: open: 950 ms from the click to following; no load entry; read-through 900 ms; CPU user 1100.0 ms, system 100.0 ms over 980.0 ms, a read from nothing',
+      'stored index, write cost: 2 checkpoints written',
+      '  evidence: resumed-300 history: encode 80.0 ms on the queue, write 40.0 ms off it, 30.00 MiB',
+      '  evidence: disk-1 events: encode 80.0 ms on the queue, write 40.0 ms off it, 30.00 MiB',
+      'stored index (Acceptance 5): 0 of 5 readings refused',
+    ]);
+  });
+
+  test('a checked load is refused unless it loaded, checked the whole prefix and parsed exactly the bytes appended', () => {
+    expect(refusal(file({ noWrite: true }), 'checked load')).toBe('no history checkpoint of the session was reported written before the append');
+    expect(refusal(file({ append: null }), 'checked load')).toBe("the store's writes were not confirmed settled after the checkpoint and before the append");
+    expect(refusal(file({ append: { at: 9_600, bytes: 0, sizeBefore: PREFIX, sizeAfter: PREFIX } }), 'checked load')).toBe('the append was empty');
+    expect(refusal(file({ checked: { suffixBytes: APPENDED + 4_096 } }), 'checked load')).toBe(`the load parsed ${APPENDED + 4_096} bytes past its checkpoint, not exactly the ${APPENDED} appended`);
+    expect(refusal(file({ checked: { checkBytes: PREFIX - 4_096 } }), 'checked load')).toBe(`the check read ${PREFIX - 4_096} bytes, not the whole stored prefix (${PREFIX} before the append)`);
+    expect(refusal(file({ checked: { cause: 'fast' } }), 'checked load')).toBe('the switch back was a load caused fast, not checked: the prefix was not checked against the grown file');
+    expect(refusal(file({ checked: { usable: 'window' } }), 'checked load')).toBe("the history follow's first usable result was a window, not its first complete answer");
+    // no load at all: the eviction's rebuild is a backfill, never taken for a load
+    const rebuilt = file({ rebuilt: true });
+    expect(rebuilt.store.checkedLoad.back).toMatchObject({ how: 'rebuild', cause: 'eviction' });
+    expect(refusal(rebuilt, 'checked load')).toBe('the switch back was rebuild (cause eviction), not a load');
+    expect(storeLines(storeReading(rebuilt)!)).toContain('stored index, checked load (cycle 8): REFUSED: the switch back was rebuild (cause eviction), not a load');
+  });
+
+  test('a fast load is refused when it checked, read forward, began a tail, or was timed short of its window', () => {
+    expect(refusal(file({ fast: { checkBytes: 4_096, bytesRead: 4_096 } }), 'fast load')).toBe('the load read 4096 bytes to check its prefix');
+    expect(refusal(file({ fast: { bytesRead: 8_192 } }), 'fast load')).toBe('the follower read 8192 bytes beyond its check and suffix: a forward read of the prefix');
+    expect(refusal(file({ tailsOn: 1 }), 'fast load')).toBe('1 tail-first read began over the reopen');
+    expect(refusal(file({ fast: { usable: 'answer' } }), 'fast load')).toBe("the load was timed to its answer, not its window's commit");
+    expect(refusal(file({ fast: { cause: 'checked' } }), 'fast load')).toBe('the reopen was a load caused checked, not fast');
+    expect(refusal(file({ fast: { session: 'other' } }), 'fast load')).toBe('the reopen wrote no load entry: it was no load');
+    expect(refusal(file({ on: null }), 'fast load')).toBe('the session was never reopened');
+    // no engine host line after the reopen: whether a tail began is unread, never zero
+    const f = file();
+    f.store.fastLoad.tails = null;
+    expect(refusal(f, 'fast load')).toBe('whether a tail-first read began is unread (no engine host line on each side of the reopen)');
+  });
+
+  test('the CPU per open is refused unless the store-on open was a load and the store-off one a read from nothing, the store confirmed off', () => {
+    expect(refusal(file({ fast: { session: 'other' } }), 'CPU per open')).toBe('the store-on reopen wrote no load entry: it is no load');
+    const off = file();
+    off.store.storeOffOpen.switched = null;
+    expect(refusal(off, 'CPU per open')).toBe('the store was never confirmed switched off');
+    const noCpu = file();
+    noCpu.store.storeOffOpen.cpu = null;
+    expect(refusal(noCpu, 'CPU per open')).toBe('the store-off reopen has no CPU entry');
+    const noRead = file();
+    noRead.store.storeOffOpen.backfill = null;
+    expect(refusal(noRead, 'CPU per open')).toBe('the store-off reopen wrote no read-through: it read nothing from the start');
+  });
+
+  test('the store-off cycle is refused unless the store was confirmed off and its switch back stayed a rebuild caused by eviction', () => {
+    const f = file();
+    f.store.storeOff.switched = null;
+    expect(refusal(f, 'store off')).toBe('the store was never confirmed switched off');
+    const loaded = file();
+    loaded.store.storeOff.back = { how: 'load', cause: 'fast', ms: 100, bytesRead: 0 };
+    expect(refusal(loaded, 'store off')).toBe('the switch back was load (cause fast), not a rebuild caused by eviction');
+  });
+
+  test('a file without the store section has no store reading, and the command prints it as before', () => {
+    expect(storeReading(followRelease())).toBeNull();
+    expect(storeLines(null)).toEqual(['stored index (Acceptance 5): unread, the file has no store section']);
+  });
+
+  test('the command prints the store readings after the rest, and exits 1 when any is refused', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'index-reading-'));
+    try {
+      const path = join(dir, 'followRelease.json');
+      const script = join(__dirname, '../../scripts/index-reading.mjs');
+      writeFileSync(path, JSON.stringify(file()));
+      const read = spawnSync(process.execPath, [script, path], { encoding: 'utf8' });
+      expect([read.status, read.stdout]).toEqual([0, `${[...readingLines(indexReading(file())), ...storeLines(storeReading(file()))].join('\n')}\n`]);
+      writeFileSync(path, JSON.stringify(file({ tailsOn: 2 })));
+      const refused = spawnSync(process.execPath, [script, path], { encoding: 'utf8' });
+      expect(refused.status).toBe(1);
+      expect(refused.stdout).toContain('stored index, fast load: REFUSED: 2 tail-first reads began over the reopen');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

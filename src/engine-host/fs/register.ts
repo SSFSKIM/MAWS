@@ -11,18 +11,18 @@ import { resolveStorePaths } from './paths';
 import { ReplayHost } from './replay/host';
 import { engineNormalizer } from './replay/normalizer';
 import { onProbeRequest } from '@shared/perf/load-probe';
-import { followReleaseMsOf, followShadowOf, FsService, INDEX_EVICT_REQUEST, indexEvictSeamOf } from './service';
+import { followReleaseMsOf, followShadowOf, FsService, INDEX_EVICT_REQUEST, INDEX_STORE_REQUEST, indexEvictSeamOf, openCpuSeamOf } from './service';
 
 // W7: `ownPids` names MAWS's own live engine processes (C3's process table), whose registry records are never holders.
 export function registerFs(on: HostOn, emit: HostEmit, env: NodeJS.ProcessEnv = process.env, options: { indexStore?: IndexStore; ownPids?: () => ReadonlySet<number>; activity?: () => void /* P5 Decision Log 273 */ } = {}): FsService {
   const releaseMs = followReleaseMsOf(env); // perf-under-load M12: a test launch's shorter grace, never a setting
   // the transcript index's shadow switch (B-15): a test launch's, counted, never a setting
-  const service = new FsService({ paths: resolveStorePaths(env), indexStore: options.indexStore, emit, holders: { ownPids: options.ownPids }, activity: options.activity, ...(releaseMs !== undefined && { releaseMs }), ...(followShadowOf(env) && { followShadow: 'count' as const }) });
+  const service = new FsService({ paths: resolveStorePaths(env), indexStore: options.indexStore, emit, holders: { ownPids: options.ownPids }, activity: options.activity, ...(releaseMs !== undefined && { releaseMs }), ...(followShadowOf(env) && { followShadow: 'count' as const }), ...(openCpuSeamOf(env) && { openCpu: true }) });
   // the transcript index's eviction seam (IX-24): a test launch's, served by the load probe, never a setting; a request
   // naming no session (empty, as a file read between its writer's open and write is) drops nothing
   if (indexEvictSeamOf(env)) service.onStop(onProbeRequest(INDEX_EVICT_REQUEST, (text) => void (text === '' ? 0 : service.evictDormant(text))));
   // Stored index §8: only the load diagnostic may switch it. Ignore an empty or partial request.
-  if (env.MAWS_E2E === '1' && env.MAWS_E2E_INDEX_STORE === '1') service.onStop(onProbeRequest('index-store', (text) => {
+  if (env.MAWS_E2E === '1' && env.MAWS_E2E_INDEX_STORE === '1') service.onStop(onProbeRequest(INDEX_STORE_REQUEST, (text) => {
     if (text === 'on' || text === 'off') service.switchStore(text === 'on');
   }));
   // The runtime hands a handler the schema's parsed value, typed as its input; the ids in it passed the branded

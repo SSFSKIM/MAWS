@@ -24,3 +24,17 @@ export interface IndexReading {
 }
 export function indexReading(followRelease: unknown): IndexReading;
 export function readingLines(reading: IndexReading): string[];
+// The stored index's Acceptance 5 (2026-12-19-stored-index-design.md, M4): the `store` section's readings
+export interface StoreReadingEntry {
+  name: string;
+  refused: string | null; // the first reason its evidence does not hold; then no figures
+  figures: Record<string, number | string | null> | null;
+  evidence: string[];
+}
+export interface StoreReading {
+  error: string | null;
+  readings: StoreReadingEntry[];
+  refused: number;
+}
+export function storeReading(followRelease: unknown): StoreReading | null;
+export function storeLines(store: StoreReading | null): string[];

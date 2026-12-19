@@ -115,6 +115,16 @@ export function followShadowOf(env: Record<string, string | undefined>): boolean
 // request itself is a file in the load probe's directory (`index-evict-request-engine-host`, holding the app session
 // id), served by the probe (onProbeRequest), so it adds no IPC name.
 export const INDEX_EVICT_REQUEST = 'index-evict';
+// The stored index's runtime seam (its spec, Acceptance 5): `on` or `off` in `index-store-request-engine-host`, served under
+// MAWS_E2E=1 and MAWS_E2E_INDEX_STORE=1 only (register.ts)
+export const INDEX_STORE_REQUEST = 'index-store';
+// The stored index's per-open CPU hook (its spec, Acceptance 5's CPU per open): a test launch's engine host lists, under
+// `openCpu`, its own CPU (process.cpuUsage) from the request that opened a session's own event follow to that follow's
+// first window commit, and whether the follow loaded a checkpoint. MAWS_E2E_OPEN_CPU=1 read under MAWS_E2E=1 only, by
+// B-15's rule; never a setting. Only e2e:load-diag's follow-release launch sets it.
+export function openCpuSeamOf(env: Record<string, string | undefined>): boolean {
+  return env.MAWS_E2E === '1' && env.MAWS_E2E_OPEN_CPU === '1';
+}
 export function indexEvictSeamOf(env: Record<string, string | undefined>): boolean {
   return env.MAWS_E2E === '1' && env.MAWS_E2E_INDEX_EVICT === '1';
 }
@@ -161,6 +171,7 @@ export interface FsServiceOptions {
   followShadow?: ShadowMode;
   indexStore?: IndexStore;
   storeMinBytes?: number; // small real files in the service's store tests
+  openCpu?: boolean; // the per-open CPU hook (openCpuSeamOf), a test launch's
   indexBudgetBytes?: number; // tests' INDEX_BUDGET_BYTES
   pageCacheBytes?: number; // tests' PAGE_CACHE_BYTES (0: no entry is kept)
   pinBudgetBytes?: number; // tests' PIN_BUDGET_BYTES (0: every first read refused a pin)
@@ -300,6 +311,8 @@ export class FsService {
   private readonly tailDecisions = new Set<{ owner: AppSessionId }>(); // SI-2: before a start owns the key
   private readonly proactive = new WeakSet<Follow>();
   private readonly usable = new WeakMap<Follow, () => void>(); // §8: quiet follows, first complete answer
+  // openCpuSeamOf: each session's open under way, from its opening request, while the hook is armed
+  private readonly opening: Map<AppSessionId, { at: number; started: number; cpu: NodeJS.CpuUsage }> | null;
   private readonly followShadow: ShadowMode | undefined;
   // The transcript index, M2: the service's page cache (§5) and the budget dormant indexes are dropped for (§8, B-11)
   private readonly pageCache: PageCache;
@@ -379,6 +392,7 @@ export class FsService {
     this.releaseMs = options.releaseMs ?? FOLLOW_RELEASE_MS;
     this.oracle = options.oracle;
     this.followShadow = this.oracle === undefined ? options.followShadow : undefined;
+    this.opening = options.openCpu === true ? new Map() : null;
     this.pageCache = new PageCache(options.pageCacheBytes ?? PAGE_CACHE_BYTES);
     this.pins = new PinBudget(options.pinBudgetBytes ?? PIN_BUDGET_BYTES);
     this.indexBudget = options.indexBudgetBytes ?? INDEX_BUDGET_BYTES;
@@ -688,6 +702,8 @@ export class FsService {
     const replay = this.replays?.snapshot(appSessionId);
     if (replay) return replay;
     this.locatedOrListed(appSessionId); // #913
+    // openCpuSeamOf: a request for a session nothing follows opens it; the first such request is the open's start
+    if (this.opening && !quiet && !this.opening.has(appSessionId) && this.takesTail(appSessionId)) this.opening.set(appSessionId, { at: Date.now(), started: performance.now(), cpu: process.cpuUsage() });
     if (quiet || !takesProvisional(request) || !this.takesTail(appSessionId)) {
       const follow = await this.historyFollow(appSessionId, quiet);
       const page = await snapshotOf(follow, request, info);
@@ -1482,6 +1498,7 @@ export class FsService {
       onWindowSent: () => {
         this.restarts.delete(transcript);
         usable('window');
+        if (agent === null && !quiet) this.opened(appSessionId, resume !== undefined);
       },
       // the agent listing a drain waits on before it maps rows after a sleep, or for a reload a page's failed check asked
       // for, awake or not (IX-29; the panel's sweep#5)
@@ -1525,6 +1542,16 @@ export class FsService {
       });
     }
     return { follow, producer, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), workflowReads: { owed: 1, done: 0 }, usedAt: Date.now(), quiet, holds: new Map() };
+  }
+
+  // openCpuSeamOf: the open's CPU, listed once at its follow's first window commit
+  private opened(appSessionId: AppSessionId, load: boolean): void {
+    const open = this.opening?.get(appSessionId);
+    if (open === undefined) return;
+    this.opening!.delete(appSessionId);
+    const cpu = process.cpuUsage(open.cpu);
+    const ms = (us: number) => Math.round(us / 100) / 10;
+    lineEntry('openCpu', { session: sessionTag(appSessionId), role: 'events', at: open.at, ms: Math.round((performance.now() - open.started) * 10) / 10, userMs: ms(cpu.user), systemMs: ms(cpu.system), load });
   }
 
   // The transcript index (§10): a wake, a reload or a read again, counted by kind and listed under `wakes` with the role
