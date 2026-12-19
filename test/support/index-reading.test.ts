@@ -204,6 +204,8 @@ describe("the stored index's readings from followRelease.json", () => {
     return { ...followRelease(), store };
   }
   const refusal = (f: ReturnType<typeof file>, name: string) => storeReading(f)!.readings.find((r) => r.name.startsWith(name))!.refused;
+  // a schema refusal names the path that failed (and the rule never ran on it)
+  const gap = (path: string) => new RegExp(`^incomplete evidence at ${path.replace(/\./g, '\\.')}: `);
 
   test('every reading prints its figures with the evidence it rests on', () => {
     const reading = storeReading(file())!;
@@ -233,8 +235,8 @@ describe("the stored index's readings from followRelease.json", () => {
   });
 
   test('a checked load is refused unless it loaded, checked the whole prefix and parsed exactly the bytes appended', () => {
-    expect(refusal(file({ noWrite: true }), 'checked load')).toBe('no history checkpoint of the session was reported written before the append');
-    expect(refusal(file({ append: null }), 'checked load')).toBe("the store's writes were not confirmed settled after the checkpoint and before the append");
+    expect(refusal(file({ noWrite: true }), 'checked load')).toMatch(gap('store.checkedLoad.write'));
+    expect(refusal(file({ append: null }), 'checked load')).toMatch(gap('store.checkedLoad.append'));
     expect(refusal(file({ append: { at: 9_600, bytes: 0, sizeBefore: PREFIX, sizeAfter: PREFIX } }), 'checked load')).toBe('the append was empty');
     expect(refusal(file({ checked: { suffixBytes: APPENDED + 4_096 } }), 'checked load')).toBe(`the load parsed ${APPENDED + 4_096} bytes past its checkpoint, not exactly the ${APPENDED} appended`);
     expect(refusal(file({ checked: { checkBytes: PREFIX - 4_096 } }), 'checked load')).toBe(`the check read ${PREFIX - 4_096} bytes, not the whole stored prefix (${PREFIX} before the append)`);
@@ -253,34 +255,82 @@ describe("the stored index's readings from followRelease.json", () => {
     expect(refusal(file({ tailsOn: 1 }), 'fast load')).toBe('1 tail-first read began over the reopen');
     expect(refusal(file({ fast: { usable: 'answer' } }), 'fast load')).toBe("the load was timed to its answer, not its window's commit");
     expect(refusal(file({ fast: { cause: 'checked' } }), 'fast load')).toBe('the reopen was a load caused checked, not fast');
-    expect(refusal(file({ fast: { session: 'other' } }), 'fast load')).toBe('the reopen wrote no load entry: it was no load');
-    expect(refusal(file({ on: null }), 'fast load')).toBe('the session was never reopened');
+    expect(refusal(file({ fast: { session: 'other' } }), 'fast load')).toMatch(gap('store.fastLoad.wake'));
+    expect(refusal(file({ on: null }), 'fast load')).toMatch(gap('store.fastLoad.open'));
     // no engine host line after the reopen: whether a tail began is unread, never zero
     const f = file();
     f.store.fastLoad.tails = null;
-    expect(refusal(f, 'fast load')).toBe('whether a tail-first read began is unread (no engine host line on each side of the reopen)');
+    expect(refusal(f, 'fast load')).toMatch(gap('store.fastLoad.tails'));
   });
 
   test('the CPU per open is refused unless the store-on open was a load and the store-off one a read from nothing, the store confirmed off', () => {
-    expect(refusal(file({ fast: { session: 'other' } }), 'CPU per open')).toBe('the store-on reopen wrote no load entry: it is no load');
+    expect(refusal(file({ fast: { session: 'other' } }), 'CPU per open')).toMatch(gap('store.fastLoad.wake'));
     const off = file();
     off.store.storeOffOpen.switched = null;
-    expect(refusal(off, 'CPU per open')).toBe('the store was never confirmed switched off');
+    expect(refusal(off, 'CPU per open')).toMatch(gap('store.storeOffOpen.switched'));
     const noCpu = file();
     noCpu.store.storeOffOpen.cpu = null;
-    expect(refusal(noCpu, 'CPU per open')).toBe('the store-off reopen has no CPU entry');
+    expect(refusal(noCpu, 'CPU per open')).toMatch(gap('store.storeOffOpen.cpu'));
     const noRead = file();
     noRead.store.storeOffOpen.backfill = null;
-    expect(refusal(noRead, 'CPU per open')).toBe('the store-off reopen wrote no read-through: it read nothing from the start');
+    expect(refusal(noRead, 'CPU per open')).toMatch(gap('store.storeOffOpen.backfill'));
   });
 
   test('the store-off cycle is refused unless the store was confirmed off and its switch back stayed a rebuild caused by eviction', () => {
     const f = file();
     f.store.storeOff.switched = null;
-    expect(refusal(f, 'store off')).toBe('the store was never confirmed switched off');
+    expect(refusal(f, 'store off')).toMatch(gap('store.storeOff.switched'));
     const loaded = file();
     loaded.store.storeOff.back = { how: 'load', cause: 'fast', ms: 100, bytesRead: 0, pid: 41 };
     expect(refusal(loaded, 'store off')).toBe('the switch back was load (cause fast), not a rebuild caused by eviction');
+  });
+
+  // the high review's third round: one strict schema over the whole store section before any rule runs
+  test('every witness is required: an eviction, a released pid or a tail counter host that is missing refuses its reading by path', () => {
+    const edit = (mutate: (f: Record<string, Record<string, Record<string, unknown>>>) => void) => {
+      const f = file();
+      mutate(f as unknown as Record<string, Record<string, Record<string, unknown>>>);
+      return f;
+    };
+    expect(refusal(edit((f) => (f.store.storeOff.eviction = null)), 'store off')).toMatch(gap('store.storeOff.eviction'));
+    expect(refusal(edit((f) => delete f.store.storeOff.releasedPid), 'store off')).toMatch(gap('store.storeOff.releasedPid'));
+    expect(refusal(edit((f) => (f.store.checkedLoad.releasedPid = null)), 'checked load')).toMatch(gap('store.checkedLoad.releasedPid'));
+    expect(refusal(edit((f) => (f.store.fastLoad.tailsPid = null)), 'fast load')).toMatch(gap('store.fastLoad.tailsPid'));
+    expect(refusal(edit((f) => ((f.store.checkedLoad.back as Record<string, unknown>).pid = 0)), 'checked load')).toMatch(gap('store.checkedLoad.back.pid'));
+    expect(refusal(edit((f) => (f.store.storeOff.switched = { at: 1_500, pid: 41.5 })), 'store off')).toMatch(gap('store.storeOff.switched.pid'));
+    // the CPU pair's checkpoint is one of its witnesses: one written by another host refuses it
+    expect(refusal(edit((f) => ((f.store.fastLoad.write as Record<string, unknown>).pid = 52)), 'CPU per open')).toBe('its entries come from more than one engine host (pids 52, 41)');
+  });
+
+  test('every moment is a finite timestamp in the order the step makes them, and every attempt count explicit', () => {
+    const edit = (mutate: (f: Record<string, Record<string, Record<string, unknown>>>) => void) => {
+      const f = file();
+      mutate(f as unknown as Record<string, Record<string, Record<string, unknown>>>);
+      return f;
+    };
+    expect(refusal(edit((f) => delete (f.store.checkedLoad.settled as Record<string, unknown>).at), 'checked load')).toMatch(gap('store.checkedLoad.settled.at'));
+    expect(refusal(edit((f) => ((f.store.checkedLoad.settled as Record<string, unknown>).at = 800)), 'checked load')).toBe('the settle acknowledgement (at 800) comes before the checkpoint write (at 900)');
+    expect(refusal(edit((f) => ((f.store.fastLoad.settled as Record<string, unknown>).at = 28_000)), 'fast load')).toBe('the settle acknowledgement (at 28000) comes before the checkpoint write (at 29000)');
+    expect(refusal(edit((f) => ((f.store.storeOffOpen.switched as Record<string, unknown>).at = Number.NaN)), 'CPU per open')).toMatch(gap('store.storeOffOpen.switched.at'));
+    expect(refusal(edit((f) => delete (f.store.fastLoad.open as Record<string, unknown>).followingAt), 'fast load')).toMatch(gap('store.fastLoad.open.followingAt'));
+    expect(refusal(edit((f) => (f.store.fastLoad.loads = 0)), 'fast load')).toBe('the reopen has 0 load entries in its span, not exactly one');
+    expect(refusal(edit((f) => delete f.store.fastLoad.backfills), 'fast load')).toMatch(gap('store.fastLoad.backfills'));
+    expect(refusal(edit((f) => delete f.store.storeOffOpen.cpus), 'CPU per open')).toMatch(gap('store.storeOffOpen.cpus'));
+    expect(refusal(edit((f) => (f.store.storeOffOpen.loads = 1)), 'CPU per open')).toBe('the store-off reopen has 1 load entry in its span, not none');
+  });
+
+  test('a write list with any invalid record refuses the write cost, and an IX-31 encode it leaves unread prints absent, never a throw', () => {
+    const f = file();
+    (f.store.writes as unknown[]).splice(1, 0, null);
+    expect(refusal(f, 'write cost')).toMatch(gap('store.writes.1'));
+    expect(() => readingLines(indexReading(f))).not.toThrow();
+    expect(readingLines(indexReading(f))).toContain('  open 2: 2000 ms to following, 20.000 ms per MiB; 55 ms to backfilling; backfills.ms unread; encode: absent');
+    const broken = { ...file(), store: { ...file().store, writes: 'none' } };
+    expect(refusal(broken as never, 'write cost')).toMatch(gap('store.writes'));
+    expect(readingLines(indexReading(broken))).toContain('  open 1: 3000 ms to following, 30.000 ms per MiB; 40 ms to backfilling; backfills.ms 2900 (pid 41); encode: absent');
+    const empty = file();
+    empty.store.writes = [];
+    expect(refusal(empty, 'write cost')).toMatch(gap('store.writes'));
   });
 
   // IX-31's opens run with the store on: each open's first read encodes its checkpoint, a share a head-against-master
@@ -325,22 +375,22 @@ describe("the stored index's readings from followRelease.json", () => {
       return f;
     };
     const back = (f: ReturnType<typeof file>) => f.store.checkedLoad.back as unknown as { load: Record<string, unknown>; bytesRead: unknown };
-    expect(refusal(drop((f) => delete back(f).load.checkMs), 'checked load')).toBe('the load entry has no valid checkMs');
-    expect(refusal(drop((f) => delete back(f).load.prefixRowBytes), 'checked load')).toBe('the load entry has no valid prefixRowBytes');
-    expect(refusal(drop((f) => (back(f).load.suffixBytes = APPENDED + 0.5)), 'checked load')).toBe('the load entry has no valid suffixBytes');
+    expect(refusal(drop((f) => delete back(f).load.checkMs), 'checked load')).toMatch(gap('store.checkedLoad.back.load.checkMs'));
+    expect(refusal(drop((f) => delete back(f).load.prefixRowBytes), 'checked load')).toMatch(gap('store.checkedLoad.back.load.prefixRowBytes'));
+    expect(refusal(drop((f) => (back(f).load.suffixBytes = APPENDED + 0.5)), 'checked load')).toMatch(gap('store.checkedLoad.back.load.suffixBytes'));
     expect(refusal(drop((f) => (back(f).bytesRead = 0)), 'checked load')).toBe(`the follower read 0 bytes, not its check and suffix (${PREFIX + APPENDED})`);
-    expect(refusal(drop((f) => delete (f.store.storeOffOpen.cpu as Record<string, unknown> | null)!.userMs), 'CPU per open')).toBe('the store-off CPU entry has no valid userMs');
-    expect(refusal(drop((f) => delete (f.store.writes[0] as Record<string, unknown>).writeMs), 'write cost')).toBe('a write entry has no valid writeMs');
-    expect(refusal(drop((f) => ((f.store.fastLoad.wake as Record<string, unknown> | null)!.ms = -1)), 'fast load')).toBe('the load entry has no valid ms');
+    expect(refusal(drop((f) => delete (f.store.storeOffOpen.cpu as Record<string, unknown> | null)!.userMs), 'CPU per open')).toMatch(gap('store.storeOffOpen.cpu.userMs'));
+    expect(refusal(drop((f) => delete (f.store.writes[0] as Record<string, unknown>).writeMs), 'write cost')).toMatch(gap('store.writes.0.writeMs'));
+    expect(refusal(drop((f) => ((f.store.fastLoad.wake as Record<string, unknown> | null)!.ms = -1)), 'fast load')).toMatch(gap('store.fastLoad.wake.ms'));
     // an omitted object is an explicit refusal, never a throw
     const omitted = drop((f) => {
       delete (f.store.fastLoad as Record<string, unknown>).write;
       delete (f.store.checkedLoad as Record<string, unknown>).back;
       delete (f.store.storeOffOpen as Record<string, unknown>).open;
     });
-    expect(refusal(omitted, 'fast load')).toBe("no events checkpoint of the session was reported written before the reopen");
-    expect(refusal(omitted, 'checked load')).toBe('the switch back was never ready');
-    expect(refusal(omitted, 'CPU per open')).toBe("the store's writes were not confirmed settled before the store-on reopen");
+    expect(refusal(omitted, 'fast load')).toMatch(gap('store.fastLoad.write'));
+    expect(refusal(omitted, 'checked load')).toMatch(gap('store.checkedLoad.back'));
+    expect(refusal(omitted, 'CPU per open')).toMatch(gap('store.fastLoad.write'));
     const lines = storeLines(storeReading(omitted)!);
     expect(lines.join('\n')).not.toMatch(/NaN|undefined/);
   });
