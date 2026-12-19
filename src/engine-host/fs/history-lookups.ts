@@ -9,9 +9,25 @@
 // takes them, and each says where it was taken, so a prefix reads only those taken before its end: a turn a rewind
 // hid is hidden from the rewind's position on, a message a retraction or supersession dropped from that position on,
 // and a call's result is the last one before the end (the walk keeps the last, by tool use id).
+//
+// A checkpoint stores the notes themselves (docs/doperpowers/specs/2026-12-19-stored-index-design.md, SB-3), not a replay
+// of the occurrences' fields: each note was taken against the table as it stood at its delivery (whether a uuid was a
+// row yet, which pool numbered it), and a replay over the whole table would ask the table as it stands at the end.
 import { CRON_HISTORY_BYTES, CRON_HISTORY_TOOLS } from '@shared/graph/history-window';
+import { CheckpointFormatError, type CheckpointReader, type CheckpointWriter } from './checkpoint-bytes';
 import { arrayBytes, bufferBytes, mapBytes, objectBytes, stringBytes } from './index-footprint';
+import { expectState, inRange } from './row-columns';
 import type { PlacementFields } from './transcript-index';
+
+const LOOKUPS_STATE = 0x4c; // L: the first byte of the lookups' state
+
+/** What a restore checks the lookups' numbers against: the table they were noted beside, restored before them. */
+export interface LookupBounds {
+  count: number; // the occurrences
+  rows: number; // the source rows' span
+  keys: number; // the key pool's size
+  names: number; // the name pool's size
+}
 
 /** What the lookups read of the table they are kept beside. */
 export interface LookupSource {
@@ -54,6 +70,24 @@ class Positions {
   bytes(): number {
     return objectBytes(2) + bufferBytes(this.buf.byteLength);
   }
+
+  // Its positions to their count (SB-3a)
+  writeState(w: CheckpointWriter): void {
+    w.i32s(this.buf, this.length);
+  }
+
+  // Positions ascending and in the table, with room to grow by doubling as before
+  static readState(r: CheckpointReader, count: number): Positions {
+    const read = r.i32s();
+    const list = new Positions();
+    for (let i = 0; i < read.length; i++) {
+      inRange(read[i]!, i === 0 ? 0 : read[i - 1]! + 1, count, 'a position');
+    }
+    list.buf = new Int32Array(Math.max(4, read.length));
+    list.buf.set(read);
+    list.length = read.length;
+    return list;
+  }
 }
 
 // A turn as a message names it, encoded in one number: 0 none; v > 0 the turn at v - 1, set by an event of the message
@@ -93,7 +127,7 @@ export class HistoryLookups {
   // whose agent id it is that are not (its own, capped); and the top-level exits, which every slice carries
   private readonly lifecycle = new Map<number, Positions>();
   private readonly own = new Map<number, Positions>();
-  private readonly exits = new Positions();
+  private exits = new Positions();
 
   constructor(private readonly source: LookupSource) {}
 
@@ -194,6 +228,112 @@ export class HistoryLookups {
     for (const list of this.lifecycle.values()) list.trim();
     for (const list of this.own.values()) list.trim();
     this.exits.trim();
+  }
+
+  /**
+   * The notes as plain data (SB-3): the walk's state, every map in its order, the calls, the lists to their counts and the
+   * message turns to `rows`, the table's source span (SB-3a),
+   * and the results as their positions ascending (the open-addressing table is rebuilt over them: where a result sits in
+   * it changes no answer, so the state is the same whatever order the table was filled in).
+   */
+  writeState(w: CheckpointWriter, rows: number): void {
+    w.u8(LOOKUPS_STATE);
+    w.svarint(this.turn);
+    w.varint(this.order.length);
+    for (const p of this.order) w.varint(p);
+    w.i32s(this.messageTurns, Math.min(rows, this.messageTurns.length)); // a turn is set only at a source row's number
+    w.varint(this.pooledTurns.size);
+    for (const [key, v] of this.pooledTurns) {
+      w.varint(key);
+      w.svarint(v);
+    }
+    w.varint(this.idTurns.size);
+    for (const [key, turn] of this.idTurns) {
+      w.str(key);
+      w.varint(turn);
+    }
+    for (const notes of [this.hiddenAt, this.droppedAt]) {
+      w.varint(notes.size);
+      for (const [key, p] of notes) {
+        w.varint(key);
+        w.varint(p);
+      }
+    }
+    w.varint(this.calls.length);
+    for (const call of this.calls) {
+      w.varint(call.p);
+      w.svarint(call.turn);
+      w.strOrNull(call.message);
+      w.strOrNull(call.toolUseId);
+    }
+    const results: number[] = [];
+    for (const q of this.results) if (q >= 0) results.push(q);
+    results.sort((a, b) => a - b);
+    w.varint(results.length);
+    for (const q of results) w.varint(q);
+    for (const lists of [this.lifecycle, this.own]) {
+      w.varint(lists.size);
+      for (const [name, list] of lists) {
+        w.varint(name);
+        list.writeState(w);
+      }
+    }
+    this.exits.writeState(w);
+  }
+
+  /** The notes `writeState` wrote, beside `source`, the table restored before them (its callbacks made again: no closure is state). */
+  static readState(r: CheckpointReader, source: LookupSource, bounds: LookupBounds): HistoryLookups {
+    expectState(r, LOOKUPS_STATE, 'the history lookups');
+    const lookups = new HistoryLookups(source);
+    const { count } = bounds;
+    const position = (value: number) => inRange(value, 0, count, 'a position');
+    const turnValue = (v: number) => (v === 0 ? v : (position(turnOf(v)), v));
+    lookups.turn = inRange(r.svarint(), -1, count, 'a turn');
+    const order = r.varint();
+    for (let i = 0; i < order; i++) lookups.order.push(position(r.varint()));
+    const turns = r.i32s();
+    if (turns.length > bounds.rows) throw new CheckpointFormatError('turns past the rows');
+    for (const v of turns) turnValue(v);
+    lookups.messageTurns = turns;
+    const pooled = r.varint();
+    for (let i = 0; i < pooled; i++) lookups.pooledTurns.set(inRange(r.varint(), 0, bounds.keys, 'a key'), turnValue(r.svarint()));
+    const ids = r.varint();
+    for (let i = 0; i < ids; i++) {
+      const key = r.str();
+      lookups.idTurns.set(key, position(r.varint()));
+      lookups.idKeyBytes += stringBytes(key);
+    }
+    const hidden = r.varint();
+    for (let i = 0; i < hidden; i++) lookups.hiddenAt.set(position(r.varint()), position(r.varint()));
+    const dropped = r.varint();
+    for (let i = 0; i < dropped; i++) lookups.droppedAt.set(inRange(r.varint(), 0, bounds.keys, 'a key'), position(r.varint()));
+    const calls = r.varint();
+    for (let i = 0; i < calls; i++) {
+      const p = inRange(r.varint(), i === 0 ? 0 : lookups.calls[i - 1]!.p + 1, count, 'a call');
+      lookups.calls.push({ p, turn: inRange(r.svarint(), -1, count, 'a turn'), message: r.strOrNull(), toolUseId: r.strOrNull() });
+    }
+    // the results' table at the size the same number of puts grows it to, each placed by its tool use id
+    const results = r.varint();
+    let capacity = lookups.results.length;
+    while (results * 2 > capacity) capacity *= 2;
+    lookups.results = new Int32Array(capacity).fill(-1);
+    for (let i = 0; i < results; i++) {
+      const q = position(r.varint());
+      const toolUseId = source.toolUseIdAt(q);
+      if (toolUseId === null) throw new CheckpointFormatError('a result with no tool use id');
+      lookups.place(q, toolUseId);
+    }
+    lookups.resultCount = results;
+    for (const lists of [lookups.lifecycle, lookups.own]) {
+      const size = r.varint();
+      for (let i = 0; i < size; i++) {
+        const name = inRange(r.varint(), 0, bounds.names, 'a name');
+        if (lists.has(name)) throw new CheckpointFormatError('an agent listed twice');
+        lists.set(name, Positions.readState(r, count));
+      }
+    }
+    lookups.exits = Positions.readState(r, count);
+    return lookups;
   }
 
   /** What the lookups hold, in bytes (B-16; the uuid and name strings are the pools', counted there). */

@@ -202,7 +202,7 @@ export class CheckpointReader {
   }
 
   // A copy, never a view into the checkpoint's buffer
-  bytes(): Buffer {
+  bytes(): Buffer<ArrayBuffer> {
     const count = this.varint();
     this.need(count);
     const out = Buffer.alloc(count);
@@ -232,19 +232,19 @@ export class CheckpointReader {
     return raw;
   }
 
-  i32s(): Int32Array {
+  i32s(): Int32Array<ArrayBuffer> {
     return new Int32Array(this.typed(4));
   }
 
-  u32s(): Uint32Array {
+  u32s(): Uint32Array<ArrayBuffer> {
     return new Uint32Array(this.typed(4));
   }
 
-  u16s(): Uint16Array {
+  u16s(): Uint16Array<ArrayBuffer> {
     return new Uint16Array(this.typed(2));
   }
 
-  f64s(): Float64Array {
+  f64s(): Float64Array<ArrayBuffer> {
     return new Float64Array(this.typed(8));
   }
 }
