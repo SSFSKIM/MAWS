@@ -225,8 +225,10 @@ it('a pending agent is asked again at its result, through this run’s lookup an
   const saved = await save(file, { subagents: { byToolUseId: () => null } });
   const meta = AgentMetaSchema.parse({ agentType: 'general-purpose', description: 'count the files', toolUseId: 'toolu_fg', spawnDepth: 1, requestShape: 'sync' });
   const asked: string[] = [];
+  let listed = false;
   const subagents = { byToolUseId: (id: string) => {
     asked.push(id);
+    if (!listed) return null;
     return { agentId: 'afg0001' as AgentId, meta, prompt: 'count them' };
   } };
   const staticLoad = run(file, { quiet: true, resume: resume(saved), subagents });
@@ -234,10 +236,28 @@ it('a pending agent is asked again at its result, through this run’s lookup an
   expect(asked).toEqual([]);
   staticLoad.follow.stop();
   file.append(joinLines([userRow('r', 'a', 3, [{ type: 'tool_result', tool_use_id: 'toolu_fg', content: 'three' }], { sourceToolAssistantUUID: 'a' })]));
-  const loaded = run(file, { quiet: true, resume: resume(saved), subagents });
+  // SB-4: meta and result arrived after the original listing. The listing is still pending
+  // after the cut; the one opportunity to map this result must wait for it.
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const stat = file.stat.bind(file);
+  let stats = 0;
+  file.stat = async () => { stats++; return stat(); };
+  let listingAt = 0;
+  const loaded = run(file, { quiet: true, resume: resume(saved), subagents, prepareWake: () => {
+    listingAt = stats;
+    return pending;
+  } });
+  await until(() => listingAt > 0 || loaded.follow.backfillDone);
+  expect(listingAt).toBe(2);
+  expect(asked).toEqual([]);
+  expect(loaded.follow.backfillDone).toBe(false);
+  listed = true;
+  release();
   await loaded.follow.answerable;
   expect(asked).toEqual(['toolu_fg']);
   const page = await loaded.follow.snapshot({ agentId: 'afg0001' as AgentId });
   expect(page.events.map((event) => event.kind)).toContain('subagent.started');
+  expect(page.events.map((event) => event.kind)).toContain('subagent.finished');
   loaded.follow.stop();
 });

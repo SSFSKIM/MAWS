@@ -145,7 +145,7 @@ export interface ChainFollowerOptions {
   // The transcript index (its spec, §6 and §10): what each wake did, told once it is done and the follow awake
   woke?: (report: WakeReport & { ms: number }) => void;
   // The transcript index (its spec, §6; IX-29): the agent listing brought up to date (the service's), waited on before a
-  // drain maps a row while the follow has slept since the listing was last caught up; null when nothing waits
+  // drain maps a row after a sleep, and before a load maps its suffix (SB-4); null when nothing waits
   listing?: () => Promise<void> | null;
   // The transcript index (its spec, M2b): the numbering of the rows' uuids, shared with the index that records this
   // follower's deliveries (TranscriptIndexOptions.keys), so a uuid is held once. Absent, the follower's own.
@@ -979,7 +979,9 @@ export class ChainFollower {
     this.startedDelivered = fold.delivery.startedDelivered;
     this.changes += 1;
     if (cut.size > fold.end) {
-      await this.catchUp();
+      // SB-4: a child's meta and its parent's result may both have arrived during the check.
+      // Even a new follow (no wake's listing debt) needs a listing current at this cut.
+      await this.options.listing?.();
       if (this.stopped || !(await this.readForward(this.core, cut.size, true, true))) return 'short';
       // Beyond SB-18 step 3: a replacement can hide behind the final suffix read's already open
       // handle too. Check the path, without moving the cut; any growth belongs to the next poke.
