@@ -10,6 +10,7 @@ import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { holdProbe, readProbe } from '@shared/perf/counters';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { IndexStore, indexStoreDir, type StoreKey } from '../store/index-store';
+import { Discovery } from './discovery';
 import { FsFileReader, type Follow } from './follow';
 import { FsService } from './service';
 import { reportStore } from './stored-index';
@@ -191,6 +192,79 @@ describe('the stored index through the service', () => {
     await store.settled();
     await service.eventsSnapshot(APP, null, { provisional: true });
     await expect.poll(() => loaded()).toMatchObject([{ kind: 'load', cause: 'checked', suffixBytes: row('next', 'u1').length + 1 }]);
+  });
+
+  it.each(['repoint', 'displace'])('a reconnect scan stops the previous sender during the prefix check (%s)', async (via) => {
+    const next = '22222222-2222-4222-8222-222222222222' as SessionId;
+    await fixture.addTranscript('/work', next, [row('fresh', null)]);
+    await service.scan([]);
+    await seed();
+    await fixture.appendLines(path, [row('old', 'u1')]);
+    const waiting = waitForRead();
+    const pending = service.eventsSnapshot(APP, null);
+    await waiting;
+    const binding = via === 'repoint' ? { appSessionId: APP, sessionId: next } : { appSessionId: OTHER, sessionId: ID };
+    const scan = service.scan([{ ...binding, size: 0, mtimeMs: 0 }]);
+    const stopped = events('fs.followState').at(-1)?.state;
+    release!();
+    const [page] = await Promise.all([pending, scan]);
+    expect(stopped).toBe('stopped');
+    expect(page.events).toEqual([]);
+    if (via === 'repoint') {
+      await expect.poll(() => delivered().filter((e) => e.kind === 'user.message')).toMatchObject([{ content: 'fresh' }]);
+      expect((await service.eventsSnapshot(APP, null)).events.map((e) => e.id)).toContain('fresh');
+    } else {
+      expect(delivered()).toEqual([]);
+      expect(service.state().followed).toEqual([]);
+    }
+  });
+
+  it('a resume unfollow during the SI-2 stat invalidates the old request even with the same binding', async () => {
+    await seed();
+    let reached!: () => void;
+    const waiting = new Promise<void>((resolve) => (reached = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    beforeStat = async () => { beforeStat = undefined; reached(); await gate; };
+    const pending = service.eventsSnapshot(APP, null, { provisional: true });
+    await waiting;
+    await service.unfollow(APP, null);
+    release!();
+    expect(await pending).toMatchObject({ complete: false, events: [] });
+    expect(service.state().followed).toEqual([]);
+    expect(delivered()).toEqual([]);
+  });
+
+  it('sweeps even after the initial listing failed and still reports that failure', async () => {
+    await seed();
+    await rm(path);
+    const failure = new Error('listing failed');
+    vi.spyOn(Discovery.prototype, 'list').mockRejectedValueOnce(failure);
+    await expect(start()).rejects.toBe(failure);
+    await store.settled();
+    expect(await files()).toEqual([]);
+  });
+
+  it('uses the log if a history fault exhausted the shared IX-18 bound during the event store read', async () => {
+    await seed();
+    const read = store.read.bind(store);
+    let reached!: () => void;
+    const waiting = new Promise<void>((resolve) => (reached = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.spyOn(store, 'read').mockImplementation(async (key, opts) => {
+      const snapshot = await read(key, opts);
+      if (key.role === 'events') { reached(); await gate; }
+      return snapshot;
+    });
+    const event = service.eventsSnapshot(APP, null);
+    await waiting;
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const add = vi.spyOn(TranscriptIndex.prototype, 'add').mockImplementation(() => { throw new Error('fault'); });
+    await service.eventsSnapshot(APP, null, {}, true);
+    await expect.poll(() => readProbe()!.counters['fs.index.fallback']?.n).toBe(1);
+    add.mockRestore();
+    release!();
+    expect((await event).events.map((e) => e.id)).toContain('u1');
+    expect([...follows().values()].every(({ follow }) => follow.transcriptIndex === null)).toBe(true);
   });
 
   it('a reload after a load invalidates the old checkpoint', async () => {

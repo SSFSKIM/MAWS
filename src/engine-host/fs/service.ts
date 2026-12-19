@@ -297,6 +297,7 @@ export class FsService {
   private readonly oracle: ((options: FollowOptions) => Follow) | undefined;
   private readonly stored?: StoredIndex;
   private readonly reboundBeforeListing = new Set<SessionId>();
+  private readonly tailDecisions = new Set<{ owner: AppSessionId }>(); // SI-2: before a start owns the key
   private readonly proactive = new WeakSet<Follow>();
   private readonly usable = new WeakMap<Follow, () => void>(); // §8: quiet follows, first complete answer
   private readonly followShadow: ShadowMode | undefined;
@@ -425,7 +426,12 @@ export class FsService {
     }, this.startScanFallbackMs);
     this.registryRead = this.holders.start();
     // #913: settled however the first listing ends, so a failed one leaves reads as they were before (locatedOrListed)
-    await Promise.all([this.registryRead, this.enqueueScan(null, 'refresh').finally(() => void (this.listedOnce = true))]);
+    await Promise.all([this.registryRead, this.enqueueScan(null, 'refresh').finally(() => this.firstListingEnded())]);
+  }
+
+  // SB-14a: even a failed first listing leaves a host serving and the daily erase deadline running.
+  private firstListingEnded(): void {
+    this.listedOnce = true;
     if (this.stored && !this.stopped) {
       const store = this.stored.store;
       const sweep = () => void store.sweep().catch(() => this.log('[fs] transcript index: sweep failed'));
@@ -532,14 +538,14 @@ export class FsService {
     this.summarising = true;
     if (this.fallback) clearTimeout(this.fallback);
     this.fallback = null;
-    for (const { sessionId, appSessionId, size, mtimeMs } of known) {
-      this.bindPair(sessionId, appSessionId);
-      this.known.set(sessionId, { size, mtimeMs });
-    }
-    for (const entry of known) this.bindings.setChain(entry.appSessionId, entry); // board 940: a cold start holds what a bind gives
+    // A reconnect can displace a mapped sender or a start mid-read. The same synchronous handoff as fs.bind
+    // must precede the scan, including stopping a load that has not published its first window yet (SB-18).
+    const bound = this.bind(known);
+    for (const { sessionId, size, mtimeMs } of known) this.known.set(sessionId, { size, mtimeMs });
     this.mainScanned = true; // #913
     this.commandsQueued += 1;
-    return this.enqueueScan(new Map(known.map((entry) => [entry.sessionId, entry])), 'command');
+    const scan = this.enqueueScan(new Map(known.map((entry) => [entry.sessionId, entry])), 'command');
+    return Promise.all([scan, bound]).then(([result]) => result);
   }
 
   // `fs.bind`: each pair replaces whatever pair either id held. The pairs are in place when this returns (a replay's
@@ -565,6 +571,7 @@ export class FsService {
     // its key is released at once, and when it resolves `ensureFollow` stops it instead of storing it.
     return Promise.all(
       [...moved].map((appSessionId) => {
+        this.invalidateTailDecisions(appSessionId);
         const starts = [...this.starting].filter(([key]) => key.startsWith(`${appSessionId}\0`));
         for (const [key] of starts) this.starting.delete(key);
         const followed = this.dropStaleFollows(appSessionId) || starts.some(([key]) => key === followKey(appSessionId, null));
@@ -686,8 +693,18 @@ export class FsService {
     const path = this.listed.get(sessionId)?.path;
     let producer: Producer | undefined;
     if (path && this.stored && this.canLoad(appSessionId, sessionId)) {
-      producer = await this.stored.begin(path, sessionId, appSessionId, 'events');
-      const fast = producer && await this.stored.fast(producer, this.openReader(() => path));
+      // IX-36: a resume keeps the same binding. Its unfollow must cancel even a decision waiting on the
+      // catalog or a stat, before ensureFollow has a start of its own to stop.
+      const decision = { owner: appSessionId };
+      this.tailDecisions.add(decision);
+      let fast: boolean | undefined;
+      try {
+        producer = await this.stored.begin(path, sessionId, appSessionId, 'events');
+        fast = producer && await this.stored.fast(producer, this.openReader(() => path));
+        if (this.stopped || !this.tailDecisions.has(decision)) return { complete: false, events: [] };
+      } finally {
+        this.tailDecisions.delete(decision);
+      }
       // SI-2 is only a hint. Recheck admission after the stat: another request may have started the follow.
       if (this.bindings.sessionIdOf(appSessionId) !== sessionId || !this.takesTail(appSessionId)) return snapshotOf(await this.historyFollow(appSessionId, false), request, info);
       if (fast) {
@@ -715,6 +732,10 @@ export class FsService {
       wanted = false;
       reading.cancel();
     }
+  }
+
+  private invalidateTailDecisions(owner: AppSessionId): void {
+    for (const decision of this.tailDecisions) if (decision.owner === owner) this.tailDecisions.delete(decision);
   }
 
   // 2026-11-24, tail-first: whether a newest window may be read from the transcript's end: only for a session nothing
@@ -1092,14 +1113,16 @@ export class FsService {
   }
 
   // A follow stopped and forgotten, its holders' subscriptions with it.
-  private drop(key: string, entry: FollowEntry, reason?: typeof FOLLOW_RELEASED | typeof FOLLOW_RECOVERED): void {
+  private drop(key: string, entry: FollowEntry, reason?: typeof FOLLOW_RELEASED | typeof FOLLOW_RECOVERED, storeRecovery = false): void {
     this.follows.delete(key);
     for (const off of entry.holds.values()) off();
     entry.holds.clear();
     if (reason === undefined) entry.follow.stop();
     else entry.follow.stop(reason);
     // the host's own stop drops every follow at once: only a drop while it runs is told
-    if (!this.stopped) this.log(`[fs] follow ${entry.producer?.key.role ?? followName(entry)}: dropped${reason === undefined ? '' : reason === FOLLOW_RELEASED ? ' (its session no longer open anywhere)' : ' (read again)'}`);
+    // B-17: a store recovery names only the role, even when the store no longer has a producer.
+    const role = entry.agentId !== null ? 'agent' : entry.quiet ? 'history' : 'events';
+    if (!this.stopped) this.log(`[fs] follow ${storeRecovery ? role : followName(entry)}: dropped${reason === undefined ? '' : reason === FOLLOW_RELEASED ? ' (its session no longer open anywhere)' : ' (read again)'}`);
   }
 
   // `fs.unfollow`: stops the follower, and with agentId null every follower of the session (the session's own lifecycle:
@@ -1114,6 +1137,7 @@ export class FsService {
   // live holds.
   async unfollow(appSessionId: AppSessionId, agentId: AgentId | null, client?: ClientRef, keep?: 'history'): Promise<void> {
     this.sessionOf(appSessionId);
+    if (agentId === null) this.invalidateTailDecisions(appSessionId);
     const matches = (key: string) => (agentId === null ? key.startsWith(`${appSessionId}\0`) : key === followKey(appSessionId, agentId));
     await Promise.allSettled([...this.starting].filter(([key]) => matches(key)).map(([, starting]) => starting));
     const kept = agentId === null && keep === 'history' ? historyKey(appSessionId) : null;
@@ -1394,7 +1418,7 @@ export class FsService {
     agent: { agentId: AgentId; parentToolUseId: ParentToolUseId | null } | null,
     quiet = false,
     producer?: Producer,
-    resume?: FoldCheckpoint,
+    candidate?: FoldCheckpoint,
     recovery?: Recovery,
   ): FollowEntry {
     const location = { path };
@@ -1418,6 +1442,9 @@ export class FsService {
     const key = agent !== null ? followKey(appSessionId, agent.agentId) : quiet ? historyKey(appSessionId) : followKey(appSessionId, null);
     const transcript = transcriptKey(key, sessionId);
     const index = !this.indexless.has(faultKey(appSessionId, agent?.agentId ?? null, sessionId)) && (this.followShadow === undefined ? true : { check: true });
+    // IX-18's fault bound is shared by the two roles. It can be exhausted by the other follow while the
+    // store or the agent listing was being read. Never pass the checkpoint to an indexless fallback.
+    const resume = index === true && !this.oracle ? candidate : undefined;
     let load: LoadReport | undefined;
     const usable = (end: 'prime' | 'window' | 'answer' = 'answer') => {
       if (load && producer) this.stored?.usable(producer, load, follow.bytesRead, end);
@@ -1511,7 +1538,7 @@ export class FsService {
     if (entry === undefined || entry.follow !== follow) return;
     const history = entry.quiet && entry.agentId === null;
     if (entry.producer) this.stored?.remove(entry.producer, storeFailure ? 'check' : 'refusal');
-    this.drop(key, entry, history ? undefined : FOLLOW_RECOVERED);
+    this.drop(key, entry, history ? undefined : FOLLOW_RECOVERED, storeFailure !== undefined);
     if (this.stopped) return;
     const appSessionId = follow.appSessionId;
     if (storeFailure) {
