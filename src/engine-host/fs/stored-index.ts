@@ -44,8 +44,9 @@ export class StoredIndex {
     const at = Date.now();
     const started = performance.now();
     const generation = this.store.beginRead();
-    const resolved = await realpath(path).catch(() => null);
-    if (resolved === null) return;
+    // A name lost since the listing can still have a checkpoint. Let the queued check see it gone
+    // and take SB-18's missing path, rather than silently orphaning the last copy.
+    const resolved = await realpath(path).catch(() => this.lastPath(path));
     this.paths.set(path, resolved);
     const key = { path: resolved, sessionId, role, agentId: null, parentToolUseId: null };
     return { at, started, key, owner, generation };
@@ -103,8 +104,12 @@ export class StoredIndex {
 
   // The listing names paths lexically. If a file we never opened has vanished, its parent can still
   // resolve a symlink in the config home. A prior read's name wins even when that too has gone.
-  private async erasedPath(path: string): Promise<string> {
-    return this.paths.get(path) ?? await realpath(path).catch(async () => join(await realpath(dirname(path)).catch(() => dirname(path)), basename(path)));
+  private async lastPath(path: string): Promise<string> {
+    return this.paths.get(path) ?? join(await realpath(dirname(path)).catch(() => dirname(path)), basename(path));
+  }
+
+  private erasedPath(path: string): string | Promise<string> {
+    return this.paths.get(path) ?? realpath(path).catch(() => this.lastPath(path));
   }
 
   async purge(path: string, rebound: boolean): Promise<void> {

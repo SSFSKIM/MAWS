@@ -37,6 +37,19 @@ describe('the stored index through the service', () => {
   let reads: [number, number][];
   let release: (() => void) | undefined;
   let hold: ((offset: number) => Promise<void>) | undefined;
+  let beforeStat: (() => Promise<void>) | undefined;
+  const afterSuffix = () => {
+    let stats = 0;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    return new Promise<void>((resolve) => {
+      beforeStat = async () => {
+        if (++stats !== 3) return; // S₀, the cut, then the stat after the suffix page was flushed
+        beforeStat = undefined;
+        resolve();
+        await gate;
+      };
+    });
+  };
   const key = (quiet = false): StoreKey => ({ path: real, sessionId: ID, role: quiet ? 'history' : 'events', agentId: null, parentToolUseId: null });
   const files = () => readdir(join(indexStoreDir(fixture.configHome), 'build'));
   const events = <N extends EventName>(name: N) => said.filter((event) => event.name === name).map((e) => e.payload as EventPayload<N>);
@@ -66,7 +79,10 @@ describe('the stored index through the service', () => {
         const reader = new FsFileReader(locate);
         return {
           get path() { return reader.path; },
-          stat: () => reader.stat(),
+          stat: async () => {
+            await beforeStat?.();
+            return reader.stat();
+          },
           read: async (offset, length) => {
             const bytes = await reader.read(offset, length);
             reads.push([offset, bytes.length]);
@@ -92,7 +108,7 @@ describe('the stored index through the service', () => {
   });
   afterEach(async () => {
     release?.();
-    release = hold = undefined;
+    release = hold = beforeStat = undefined;
     service.stop();
     await store.settled();
     probe();
@@ -294,6 +310,38 @@ describe('the stored index through the service', () => {
     expect(readProbe()!.counters['fs.index.fallback']).toBeUndefined();
   });
 
+  it('discards the entire failed load, even after a suffix page was flushed', async () => {
+    await seed();
+    await fixture.appendLines(path, [row('suffix', 'u1')]);
+    const waiting = afterSuffix();
+    const pending = service.eventsSnapshot(APP, null);
+    await waiting;
+    expect(delivered()).toEqual([]);
+    expect(events('fs.followState')).toMatchObject([{ state: 'backfilling', chainLength: 0, leafUuid: null }]);
+    await fixture.rewriteFile(path, [row('now', null)]);
+    release!();
+    await pending;
+    await expect.poll(() => delivered().filter((e) => e.kind === 'user.message')).toMatchObject([{ content: 'now' }]);
+    expect(readProbe()!.counters['fs.store.readAgain.replaced']?.n).toBe(1);
+  });
+
+  it('a file gone after the listing still invalidates the candidate and reports a missing load', async () => {
+    await seed(true);
+    await rm(path);
+    await service.eventsSnapshot(APP, null, {}, true);
+    await store.settled();
+    expect(readProbe()!.counters['fs.store.readAgain.missing']?.n).toBe(1);
+    expect(await files()).toEqual([]);
+  });
+
+  it('sweeps a gone transcript after the first listing, without opening it again', async () => {
+    await seed(true);
+    await rm(path);
+    await start();
+    expect(await files()).toEqual([]);
+    expect(readProbe()!.counters['fs.store.deleted.gone']?.n).toBe(1);
+  });
+
   it('a move during the check reaches the mapped load, including bytes at its new path', async () => {
     await seed(true);
     await fixture.appendLines(path, [row('u2', 'u1')]);
@@ -309,6 +357,8 @@ describe('the stored index through the service', () => {
     release!();
     expect((await pending).events.map((e) => e.id)).toContain('u3');
     expect(loaded()).toMatchObject([{ kind: 'load', cause: 'checked' }]);
+    await store.settled();
+    expect(store.lookup(key(true))).toBeNull(); // no late write under the transcript's old path
   });
 
   it('a holder exit during a checked load resolves a branch held in the suffix', async () => {
@@ -317,7 +367,7 @@ describe('the stored index through the service', () => {
     await service.holdersNow({ sessionIds: [ID], directories: null });
     await seed();
     await fixture.appendLines(path, [row('other', 'u1')]);
-    const waiting = waitForRead((await stat(path)).size - row('other', 'u1').length - 1);
+    const waiting = afterSuffix();
     const pending = service.eventsSnapshot(APP, null);
     await waiting;
     await fixture.removeRegistryRecord(process.pid);
@@ -325,6 +375,8 @@ describe('the stored index through the service', () => {
     release!();
     await pending;
     await expect.poll(() => delivered().some((e) => e.kind === 'user.message' && e.content === 'other')).toBe(true);
+    expect(delivered().some((event) => event.kind === 'notice.posted' && event.key === 'transcript_branch_held')).toBe(true);
+    expect(delivered().some((event) => event.kind === 'notice.posted' && event.key === 'transcript_refold')).toBe(true);
     expect(loaded()).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'load' })]));
   });
 });

@@ -1964,7 +1964,9 @@ export class FsService {
   // U8c-1 (M1 decision 3): the listing holds a session at another path than it did (or at one for the first time): the
   // engine moved its transcript and its folder. Its follows are re-pointed and poked, and an agent listing that was read
   // or asked for (one in flight included) is walked again at the new folder, so main is told the agents' new paths.
-  private listingMoved(sessionId: SessionId): void {
+  private listingMoved(sessionId: SessionId, previous: string | undefined): void {
+    // The follow moves with the file, the SB-5 key does not. Fence any checkpoint still owed at the old path.
+    if (previous) void this.stored?.purge(previous, false);
     this.locateFollows(sessionId);
     if (this.agentSyncs.has(sessionId)) this.listAgents(sessionId).catch(logAgentListFailure);
   }
@@ -1973,7 +1975,7 @@ export class FsService {
   private setListed(file: ListedTranscript): void {
     const previous = this.listed.get(file.sessionId)?.path;
     this.listed.set(file.sessionId, file);
-    if (previous !== file.path) this.listingMoved(file.sessionId);
+    if (previous !== file.path) this.listingMoved(file.sessionId, previous);
   }
 
   private enqueueScan(known: Map<SessionId, FsScanKnown> | null, mode: ScanMode): Promise<FsScanResult> {
@@ -2071,7 +2073,7 @@ export class FsService {
       const listedAt = this.listed.get(sessionId)?.path;
       this.listed.set(sessionId, { sessionId, slug: summary.slug, path, size: summary.size, mtimeMs: summary.mtimeMs });
       if (emit === 'always' || before === undefined || !sameSummary(before, summary)) this.sendSummary(summary);
-      if (listedAt !== path) this.listingMoved(sessionId);
+      if (listedAt !== path) this.listingMoved(sessionId, listedAt);
       return 'listed';
     });
     this.perPath.set(path, run);
