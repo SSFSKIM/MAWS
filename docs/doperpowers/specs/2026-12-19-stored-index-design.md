@@ -21,10 +21,10 @@ Since the parent landed, a follow holds an index of its transcript (about a tent
 ## Progress
 
 - [x] (2026-12-19) The owner's ruling on ticket 1176's three questions: stage 1 approved, the exact check, and the privacy posture as proposed (SI-1).
-- [ ] Spec review: the architecture, and the buildability of the execution section.
-- [ ] M1: the checkpoint, its codec and the restore; the digest; the round trip.
-- [ ] M2: the store on disk: format, writes, the fence, versions, lifetime.
-- [ ] M3: the load path in the service; the absence, race and change proofs.
+- [x] Spec review: the architecture, and the buildability of the execution section (three rounds, to `0f4f760c1`).
+- [x] (2026-12-19) M1: the checkpoint, its codec and the restore; the digest; the round trip. SU-1 read and ruled (CRC-32); SU-2 printed. Reviewed at high; its findings fixed.
+- [x] (2026-12-19) M2: the store on disk: format, writes, the fence, versions, lifetime; one directory per build (SB-11a). Two review rounds; findings fixed or closed by the handover stop.
+- [ ] M3: the load path in the service; the absence, race and change proofs. Built and merged (2026-12-19); its review and gate are under way.
 - [ ] M4: the measured readings, the author's bars, and the landing (review at high).
 
 ## Terms
@@ -80,7 +80,7 @@ A load runs in this order, on the follower's queue:
 3. **The cut.** On both paths, a fresh stat S₁ of the path is taken after the check, through a new open (`FsFileReader` opens per stat). A missing file, a changed device, inode or birth time, or a shrink is drift. A shrink is a size below E, or below a size seen earlier in this load (S₀, then S₁). The checkpoint's recorded size is not one of them: it can count an unsealed line past E that was never folded. Otherwise the load reads on from E to S₁.size through the restored resolver, and the follow's ordinary syncs read anything appended after. After a nonempty suffix, one more stat of the path is taken once the suffix is read. The same drift rule applies to it, and growth there is never drift. The next checkpoint's stat stays S₁, the one that matches its E. *Why a second stat:* a checkpoint of complete lines has a recorded size equal to E, so a fast S₀ alone can never move E. And a file replaced during the check's last read can still return every old byte, from the handle that read already had open. *Why the stat after the suffix:* the suffix is read through a handle opened before its reads ran, so a replacement during them would otherwise go unseen until the next sync.
 4. **The rest of the first read**, from here on as SB-4 says.
 
-**On drift or a failed check, the load ends through IX-18's read-again path**, with its own cause, `store`. The checkpoint is deleted, and the follow is dropped and followed again from nothing (`readAgain`): a history follow quietly, an event-delivering follow with `FOLLOW_RECOVERED`. This holds after a suffix page has already been flushed, too. The follow's place in the map and the producer fence carry over, as read-again already carries them. Read-again makes a new `FollowEntry`, so the entry's workflow dedup state (`workflows`, `workflowIds`) starts empty, and the new follow's first workflow sync delivers the current progress the way a fresh follow's does. A `store` read-again is counted and logged. It is not charged against IX-18's bound (the index-fault count that turns a second throw indexless) or IX-35's restart bound. It launches no second tail-first read when a tail already served this open. The restored state is never reconciled against the file, and nothing is retracted, since nothing from it was published. *Why read-again, not a reset in place:* `sync` reloads after partial progress, and `freshCore` keeps the shared keys, the delivery counts and the suffix pin. A restart in place would need new mechanism across several layers. Read-again already starts a follow over from nothing, and every service path already handles it.
+**On drift or a failed check, the load ends through IX-18's read-again path**, with its own cause, `store`. The checkpoint is deleted, and the follow is dropped and followed again from nothing (`readAgain`): a history follow quietly, an event-delivering follow with `FOLLOW_RECOVERED`. This holds after a suffix page has already been flushed, too. The follow's place in the map carries over, as read-again already carries it, and the read's producer fence is carried through the recovery too (M3 threads it there; read-again did not carry a fence before). Read-again makes a new `FollowEntry`, so the entry's workflow dedup state (`workflows`, `workflowIds`) starts empty, and the new follow's first workflow sync delivers the current progress the way a fresh follow's does. A `store` read-again is counted and logged. It is not charged against IX-18's bound (the index-fault count that turns a second throw indexless) or IX-35's restart bound. It launches no second tail-first read when a tail already served this open. The restored state is never reconciled against the file, and nothing is retracted, since nothing from it was published. *Why read-again, not a reset in place:* `sync` reloads after partial progress, and `freshCore` keeps the shared keys, the delivery counts and the suffix pin. A restart in place would need new mechanism across several layers. Read-again already starts a follow over from nothing, and every service path already handles it.
 
 *Why a first read in the map:* every path that keeps a follow right reaches only the follows in the map: the holder registry's re-folds, relocation, IX-18's recovery, the forget and bind fences, and workflow delivery. A load in the map is reached by all of them with no path taught about loads. A load held outside the map would need each such path to learn about it, and a missed path would leave a branch held for good, a lost index committed, or an old path polled.
 
@@ -141,7 +141,7 @@ A restored prefix holds no first-window pin. When an event-delivering follow pla
 ### 3. Identity and version
 
 **SB-5. Key and owner.** A checkpoint is keyed by:
-- the transcript's real path;
+- the transcript's real path. Discovery lists a lexical path, so the service resolves the real path at each cold open and remembers the last one it resolved, so that a purge can still name the checkpoint after the transcript is gone. A bind or rebind seen before the first listing is remembered and fences the path once the listing finds it;
 - the session id;
 - the agent id and the parent tool-use id (null in stage 1, but kept in the key's form, since events embed them);
 - the role.
@@ -189,7 +189,7 @@ B-8 keeps checking every row a page reads, as for any follow.
 **SB-12. Format.** One file per key:
 - a fixed magic;
 - the format version;
-- a header: the key, the owning app session, the build identity, the six stat fields, E, the digest, counts, and a section table;
+- a header: the key, the owning app session and a digest of it (so a purge by owner that reads only headers can tell a damaged owner from another session's, and deletes what it cannot verify), the build identity, the six stat fields, E, the digest, counts, and a section table;
 - the sections, each only its used bytes (SB-3a);
 - a trailing checksum over everything before it.
 
@@ -222,7 +222,7 @@ A file the cap pushes out is deleted, and the deletion is counted.
 
 **SB-14a. The sweep.** It runs in the engine host's fs service, once after the service's first listing at start, then every 24 h on an unref'd timer while the engine host runs. It also removes temp files left by a crash or an abandoned write. A parked or stopped engine host sweeps at its next start. This bounds how long a checkpoint outlives its transcript, as the owner ruled: deleted as soon as the service notices, and within a day while MAWS runs.
 
-**SB-15. Purge on forget.** `session.forget` is the engine host's erase behind "delete conversation" (`engine-host/ipc.ts`). It purges every checkpoint whose header names that app session (SB-17: the generation first, then the files and temp files). The purge happens before `session.forgotten` is emitted, beside the erase of the state file and the journal that `session.forget` already does. An erase that fails is logged and counted, and `session.forgotten` is still emitted, as the state file's erase is (2026-12-19). It is not left behind for good: the store records what it failed to erase in a small tombstone list in its directory, and retries it on every open and every sweep until the erase succeeds. A failed tombstone write is logged and counted too. *Why:* a forgotten session's transcript usually still exists, so the sweep's transcript-gone rule would never reach its checkpoints.
+**SB-15. Purge on forget.** `session.forget` is the engine host's erase behind "delete conversation" (`engine-host/ipc.ts`). It purges every checkpoint whose header names that app session (SB-17: the generation first, then the files and temp files). The purge happens before `session.forgotten` is emitted, beside the erase of the state file and the journal that `session.forget` already does. An erase that fails is logged and counted, and `session.forgotten` is still emitted, as the state file's erase is (2026-12-19). It is not left behind for good: the store records what it failed to erase as small 0600 tombstones in its directory, holding only digests of the owner and paths, never a path or an id, and retries it on every open and every sweep until the erase succeeds. A failed tombstone write is logged and counted too. *Why:* a forgotten session's transcript usually still exists, so the sweep's transcript-gone rule would never reach its checkpoints.
 
 ### 7. Privacy: what the store holds (the owner's ruling, 2026-12-19, SI-1)
 
