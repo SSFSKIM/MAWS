@@ -149,7 +149,7 @@ A restored prefix holds no first-window pin. When an event-delivering follow pla
 ### 3. Identity and version
 
 **SB-5. Key and owner.** A checkpoint is keyed by:
-- the transcript's real path. Discovery lists a lexical path, so the service resolves the real path at each cold open and remembers the last one it resolved, so that a purge can still name the checkpoint after the transcript is gone. A bind or rebind seen before the first listing is remembered and fences the path once the listing finds it;
+- the transcript's real path. Discovery lists a lexical path, so the service resolves the real path at each cold open and remembers the last one it resolved, so that a purge can still name the checkpoint after the transcript is gone.;
 - the session id;
 - the agent id and the parent tool-use id (null in stage 1, but kept in the key's form, since events embed them);
 - the role.
@@ -435,7 +435,7 @@ It proves that the build identity covers the checkpoint's code, and widens the i
   - `put(key, header, sections, generation)` is refused under a stale generation;
   - `remove(key, cause)`;
   - `purgeTranscript(path)` and `purgeAppSession(appSessionId, paths)` move the generation first; the second purges by the header owner and by the given transcripts;
-  - `rebound(path)` moves the transcript's generations and deletes every checkpoint of the transcript, in every role;
+  - `rebound(batch)` takes a batch of transcript ids and their current owners and, on the queue, deletes every role of each transcript whose header owner differs (SB-17; as built, the catalog supplies each checkpoint's real path, so a bind before the first listing needs no path);
   - `sweep(exists)`;
   - `stop()` is bounded.
 - `StoreHeader`: SB-12's header fields.
