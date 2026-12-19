@@ -1,5 +1,6 @@
 // C10's engine-host commands (C10 execution document, X2 additions): `engine.models` over the catalogue cache and
 // `session.forget`, the whole erase behind delete conversation.
+import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -169,7 +170,11 @@ describe('engine.models on the machine route', () => {
 describe('session.forget', () => {
   it('a session.events falling through to disk during an accepted erase cannot recreate its checkpoint (SB-17)', async () => {
     const fixture = await StoreFixture.create();
-    const index = new IndexStore({ dir: indexStoreDir(userData), buildId: 'build', platform: 'linux', floorBytes: 0 });
+    let writes = 0;
+    const index = new IndexStore({ dir: indexStoreDir(userData), buildId: 'build', platform: 'linux', floorBytes: 0, write: (...args) => {
+      writes++;
+      return atomicWriteChunks(...args);
+    } });
     const fs = new FsService({ paths: fixture.paths, emit: () => true, indexStore: index, storeMinBytes: 1, log: () => {} });
     const appSessionId = 'app-disk' as AppSessionId;
     const sessionId = '11111111-1111-4111-8111-111111111111' as SessionId;
@@ -194,6 +199,7 @@ describe('session.forget', () => {
       expect(host.emitted.some((e) => e.name === 'session.forgotten')).toBe(true);
       await index.settled();
       expect(await readdir(join(indexStoreDir(userData), 'build'))).toEqual([]);
+      expect(writes).toBe(0); // even a crash before rename must leave no private temp file
     } finally {
       release();
       fs.stop();

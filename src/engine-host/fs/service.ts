@@ -533,11 +533,12 @@ export class FsService {
   async purgeAppSession(appSessionId: AppSessionId): Promise<void> {
     if (!this.stored) return;
     const chain = this.bindings.chainOf(appSessionId);
-    const paths = [this.bindings.sessionIdOf(appSessionId), ...chain.earlier, chain.runsAs].flatMap((id) => id === null ? [] : this.listed.get(id)?.path ?? []);
+    const sessions = [this.bindings.sessionIdOf(appSessionId), ...chain.earlier, chain.runsAs].filter((id) => id !== null);
+    const paths = sessions.flatMap((id) => this.listed.get(id)?.path ?? []);
     // Called only once IPC has accepted the forget. No await between retirement and enqueueing the purge:
     // even a new session.events falling through to disk during the erase can no longer commit (SB-17).
     this.retiring.add(appSessionId);
-    return this.stored.forget(appSessionId, paths);
+    return this.stored.forget(appSessionId, paths, sessions);
   }
 
   switchStore(enabled: boolean): void {
@@ -596,7 +597,7 @@ export class FsService {
         const followed = this.dropStaleFollows(appSessionId) || deciding || starts.some(([key]) => key === followKey(appSessionId, null));
         return this.refollow(appSessionId, followed, starts.map(([, starting]) => starting));
       }),
-    ).then(() => this.stored?.fenced());
+    ).then(() => undefined);
   }
 
   // Stops the followers of an app id that follow a transcript other than the one it is bound to now; answers whether
@@ -2105,7 +2106,6 @@ export class FsService {
     }
     // a transcript the listing held and its summary then found missing is decided by a look too, before the answer
     await Promise.all([...looked, ...visited.flatMap((sessionId) => this.settling.get(sessionId)?.promise ?? [])]);
-    if (this.stored) await this.stored.fenced();
     const result = { projects: countSlugs(this.listed.values()), sessions: this.listed.size, changed: todo.length, durationMs: Math.round(performance.now() - started) };
     if (!summarising) return result;
     this.send('fs.scanProgress', { scanned, total: todo.length });
@@ -2223,7 +2223,7 @@ export class FsService {
 
   private forget(sessionId: SessionId): void {
     const path = this.listed.get(sessionId)?.path;
-    if (path) this.stored?.purge(path);
+    this.stored?.purge(path, sessionId);
     this.listed.delete(sessionId);
     this.known.delete(sessionId);
     this.summaries.delete(sessionId);

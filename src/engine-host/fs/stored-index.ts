@@ -23,7 +23,12 @@ export function reportStore(report: StoreReport): void {
   }
 }
 
+// SI-2 and the load share one short wait. An exclusion probe or a busy catalog must not consume
+// session.events' deadline before either read has even started. Puts still queue behind open (SB-20).
+const CATALOG_WAIT_MS = 100;
+
 export interface Producer {
+  available: boolean;
   key: StoreKey;
   owner: AppSessionId;
   generation: number;
@@ -33,7 +38,6 @@ export interface Producer {
 
 export class StoredIndex {
   private readonly paths = new Map<string, string>(); // last real path, even after the file went
-  private readonly pending = new Map<string, Promise<void>>(); // deletions still resolving the listing's lexical path
   private enabled = true;
 
   constructor(readonly store: IndexStore, private readonly log: (line: string) => void, readonly minBytes?: number) {}
@@ -45,18 +49,22 @@ export class StoredIndex {
     const at = Date.now();
     const started = performance.now();
     const generation = this.store.beginRead();
-    const change = this.pending.get(path);
-    if (change) await change; // a removal may still be resolving the old name
     // A name lost since the listing can still have a checkpoint. Let the queued check see it gone
     // and take SB-18's missing path, rather than silently orphaning the last copy.
     const resolved = await realpath(path).catch(() => this.lastPath(path));
     this.paths.set(path, resolved);
     const key = { path: resolved, sessionId, role, agentId: null, parentToolUseId: null };
-    return { at, started, key, owner, generation };
+    let timer: NodeJS.Timeout | undefined;
+    const available = await Promise.race([
+      this.store.open().then(() => true),
+      new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), CATALOG_WAIT_MS))),
+    ]);
+    clearTimeout(timer);
+    return { at, started, key, owner, generation, available };
   }
 
   async fast(producer: Producer, reader: FileReader): Promise<boolean> {
-    await this.store.open();
+    if (!producer.available) return false;
     const hint = this.store.lookup(producer.key);
     if (hint === null || hint.appSessionId !== producer.owner) return false;
     const stat = await reader.stat().catch(() => null);
@@ -65,8 +73,7 @@ export class StoredIndex {
 
   async load(producer: Producer): Promise<FoldCheckpoint | undefined> {
     const { key, owner, generation } = producer;
-    await this.store.open();
-    if (!this.enabled || this.store.generation(key, owner) > generation) return;
+    if (!producer.available || !this.enabled || this.store.generation(key, owner) > generation) return;
     const snapshot = await this.store.read(key, { owner });
     if (snapshot === null) return;
     try {
@@ -120,27 +127,14 @@ export class StoredIndex {
     void this.store.rebound(owners).catch(() => this.eraseFailed());
   }
 
-  purge(path: string): void {
-    const resolved = this.erasedPath(path);
-    this.paths.delete(path);
-    const fence = (name: string) => {
-      void this.store.purgeTranscript(name).catch(() => this.eraseFailed());
-    };
-    if (typeof resolved === 'string') return fence(resolved); // a producer exists: move the generation synchronously
-    const before = this.pending.get(path);
-    const change = Promise.all([before, resolved]).then(([, name]) => fence(name)).finally(() => {
-      if (this.pending.get(path) === change) this.pending.delete(path);
-    });
-    this.pending.set(path, change);
+  purge(path: string | undefined, sessionId?: SessionId): void {
+    const resolved = path === undefined ? undefined : this.erasedPath(path);
+    if (path !== undefined) this.paths.delete(path);
+    void this.store.purgeTranscript(resolved, sessionId).catch(() => this.eraseFailed());
   }
 
-  // A bind or scan waits for its path resolutions, not for disk erases queued behind the fences.
-  async fenced(): Promise<void> {
-    if (this.pending.size > 0) await Promise.all(this.pending.values());
-  }
-
-  forget(owner: AppSessionId, paths: string[]): Promise<void> {
-    return this.store.purgeAppSession(owner, paths.map((path) => this.erasedPath(path)));
+  forget(owner: AppSessionId, paths: string[], sessions: SessionId[]): Promise<void> {
+    return this.store.purgeAppSession(owner, paths.map((path) => this.erasedPath(path)), sessions);
   }
 
   private eraseFailed(): void {

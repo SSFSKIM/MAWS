@@ -2,7 +2,7 @@
 // only a read's return is held, to land the other side of a race exactly while the first read is in flight.
 import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { EventEmitter } from 'node:events';
-import { mkdir, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
@@ -521,6 +521,49 @@ describe('the stored index through the service', () => {
     await store.settled();
     expect(readProbe()!.counters['fs.store.readAgain.missing']?.n).toBe(1);
     expect(await files()).toEqual([]);
+  });
+
+  it.each(['listed', 'never listed', 'other build'])('purges an unlinked transcript alias by engine id when this host never followed it (%s)', async (which) => {
+    const target = join(fixture.configHome, 'target');
+    await rename(path, target);
+    await symlink(target, path);
+    real = await realpath(path);
+    await seed(true);
+    service.stop();
+    if (which !== 'listed') await rm(path);
+    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: which === 'other build' ? 'new' : 'build', platform: 'linux', floorBytes: 0 });
+    service = new FsService({ paths: fixture.paths, indexStore: store, emit: () => true, watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }) });
+    await service.start();
+    if (which === 'other build') {
+      await service.bind([{ sessionId: ID, appSessionId: OTHER }]);
+      await service.purgeAppSession(OTHER);
+    } else {
+      if (which === 'listed') await rm(path);
+      await service.scan([{ sessionId: ID, appSessionId: APP, size: 0, mtimeMs: 0 }]);
+    }
+    await store.settled();
+    expect(await files()).toEqual([]);
+  });
+
+  it.each([false, true])('a pending exclusion check does not hold the first read or the tail (provisional %s)', async (provisional) => {
+    service.stop();
+    const gate = new Promise<boolean>((resolve) => (release = () => resolve(true)));
+    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'darwin', floorBytes: 0,
+      exclusion: { isExcluded: () => gate, exclude: async () => true } });
+    service = new FsService({ paths: fixture.paths, indexStore: store, storeMinBytes: 1, emit: () => true, watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }) });
+    await service.start();
+    await service.bind([{ sessionId: ID, appSessionId: APP }]);
+    let answered = false;
+    const pending = service.eventsSnapshot(APP, null, { provisional }).then((page) => { answered = page.complete; });
+    try {
+      await expect.poll(() => answered).toBe(true);
+      expect(await files()).toEqual([]);
+    } finally {
+      release!();
+      await pending;
+      await store.settled();
+    }
+    expect(await files()).toHaveLength(1);
   });
 
   it('sweeps a gone transcript after the first listing, without opening it again', async () => {

@@ -28,7 +28,6 @@ import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { excludeFromBackup } from '@shared/fs/backup-exclusion';
 
 export const STORE_FORMAT_VERSION = 1;
-export const STORE_MIN_BYTES = 4 * 2 ** 20; // SI-3: an E below this stores nothing, since such a read takes milliseconds (M1's checkpoint options apply it)
 export const STORE_CAP_BYTES = 2 * 2 ** 30; // SI-3: every build's directory together, least recently used out first
 export const STORE_FREE_FLOOR_BYTES = 5 * 2 ** 30; // SI-3: no write while the volume has less free
 export const STORE_STOP_BOUND_MS = 500; // SI-3: what stop gives a write under way to finish its rename
@@ -145,7 +144,7 @@ export interface IndexStoreOptions {
 
 export const indexStoreDir = (userData: string): string => join(userData, 'engine-host', 'index');
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex');
-const marker = (kind: 'owner' | 'path' | 'binding', value: string) => `.forget-${kind}-${digestOf(value)}`;
+const marker = (kind: 'owner' | 'path' | 'binding' | 'session', value: string) => `.forget-${kind}-${digestOf(value)}`;
 const bindingMarker = (header: StoreHeader) => marker('binding', JSON.stringify([header.key.path, header.appSessionId]));
 const keyDigest = (key: StoreKey) => createHash('sha256').update(JSON.stringify([key.path, key.sessionId, key.agentId, key.parentToolUseId, key.role])).digest('hex').slice(0, 32);
 /** The file name of a key's checkpoint: a digest, never a path or id (SB-5, SB-11). */
@@ -193,6 +192,7 @@ export class IndexStore {
   // session when its read began, and is stale once either moves again. A stop fences all of them.
   private tick = 0;
   private barrier = 0;
+  private readonly sessionMoves = new Map<string, number>();
   private readonly pathMoves = new Map<string, number>();
   private readonly appMoves = new Map<string, number>();
   private readonly removals = new Map<string, number>(); // a key's file name → the tick of its last remove
@@ -314,7 +314,7 @@ export class IndexStore {
     if (parsed.header.buildId !== this.buildId) return fail('stale');
     if (options.owner !== undefined && parsed.header.appSessionId !== options.owner) return fail('owner');
     // a forget, rebind or remove that landed during the read answers for it (SB-17)
-    if (this.fenced(key.path, parsed.header.appSessionId, generation) || (this.removals.get(name) ?? 0) > began) return null;
+    if (this.fenced(key, parsed.header.appSessionId, generation) || (this.removals.get(name) ?? 0) > began) return null;
     this.touch(name, entry);
     return parsed;
   }
@@ -333,7 +333,7 @@ export class IndexStore {
   /** The generation of `key` for `appSessionId`, read when the read that will produce a checkpoint begins (SB-17). */
   generation(key: StoreKey, appSessionId: string): number {
     // the latest move of either; any later move takes a larger tick, so it fences this generation
-    return Math.max(this.pathMoves.get(key.path) ?? 0, this.appMoves.get(appSessionId) ?? 0);
+    return Math.max(this.pathMoves.get(key.path) ?? 0, this.appMoves.get(appSessionId) ?? 0, this.sessionMoves.get(key.sessionId) ?? 0);
   }
 
   /**
@@ -341,7 +341,7 @@ export class IndexStore {
    * (SB-13, SB-17). A newer put for the key replaces one still waiting; an equal E is not written again.
    */
   put(key: StoreKey, input: StoreHeaderInput, sections: readonly StoreSection[], generation: number): Promise<PutOutcome> {
-    const early = this.own === null ? 'disabled' : this.stopped ? 'stopped' : this.opening === null ? 'unconfirmed' : this.fenced(key.path, input.appSessionId, generation) ? 'fence' : null;
+    const early = this.own === null ? 'disabled' : this.stopped ? 'stopped' : this.opening === null ? 'unconfirmed' : this.fenced(key, input.appSessionId, generation) ? 'fence' : null;
     if (early !== null) return Promise.resolve(this.refused(early));
     const name = storeFileName(key);
     return new Promise<PutOutcome>((resolve) => {
@@ -374,9 +374,26 @@ export class IndexStore {
   }
 
   /** The transcript left the listing (`FsService.forget`): its generations move, then every checkpoint of it goes, under every build. */
-  purgeTranscript(path: string): Promise<void> {
-    this.move(this.pathMoves, path);
-    return this.purge([marker('path', path)], 'left-listing');
+  purgeTranscript(path: string | Promise<string> | undefined, sessionId?: string): Promise<void> {
+    // A listing can lose the only alias to the real path before this host follows it. The header's engine
+    // id still names every role of it, even across builds. Fence that id before resolving any remaining name.
+    const targets: (string | Promise<string>)[] = [];
+    if (sessionId !== undefined) {
+      this.move(this.sessionMoves, sessionId);
+      targets.push(marker('session', sessionId));
+    }
+    if (path !== undefined) targets.push(this.markPath(path));
+    return this.purge(targets, 'left-listing');
+  }
+
+  private markPath(path: string | Promise<string>): string | Promise<string> {
+    const tick = ++this.tick;
+    this.barrier += 1;
+    const mark = (resolved: string) => {
+      if ((this.pathMoves.get(resolved) ?? 0) < tick) this.pathMoves.set(resolved, tick);
+      return marker('path', resolved);
+    };
+    return typeof path === 'string' ? mark(path) : path.then(mark);
   }
 
   /**
@@ -384,19 +401,10 @@ export class IndexStore {
    * under every build, whose header names the app session or whose transcript is one of `paths` goes. Rejects with an
    * IndexStoreEraseError, after trying everything, when anything could not be erased.
    */
-  purgeAppSession(appSessionId: string, paths: readonly (string | Promise<string>)[]): Promise<void> {
+  purgeAppSession(appSessionId: string, paths: readonly (string | Promise<string>)[], sessionIds: readonly string[] = []): Promise<void> {
     this.move(this.appMoves, appSessionId);
-    // Enqueue synchronously, even when a never-opened transcript's canonical path is still resolving.
-    // Assign it this purge's tick, not that of a later read or rebind.
-    const tick = this.tick;
-    const targets = paths.map((path) => {
-      const mark = (resolved: string) => {
-        if ((this.pathMoves.get(resolved) ?? 0) < tick) this.pathMoves.set(resolved, tick);
-        return marker('path', resolved);
-      };
-      return typeof path === 'string' ? mark(path) : path.then(mark);
-    });
-    return this.purge([marker('owner', appSessionId), ...targets], 'forgotten');
+    for (const id of sessionIds) this.move(this.sessionMoves, id);
+    return this.purge([marker('owner', appSessionId), ...sessionIds.map((id) => marker('session', id)), ...paths.map((path) => this.markPath(path))], 'forgotten');
   }
 
   // SB-17: a bind is a statement of ownership, not a report of a displaced pair. The catalog knows the
@@ -464,12 +472,12 @@ export class IndexStore {
     if (this.own === null) return null;
     const entry = this.catalog.get(name);
     if (entry === undefined || this.marked(entry.header)) return null;
-    if ((this.removals.get(name) ?? 0) > entry.stamp || this.fenced(entry.header.key.path, entry.header.appSessionId, entry.gen)) return null;
+    if ((this.removals.get(name) ?? 0) > entry.stamp || this.fenced(entry.header.key, entry.header.appSessionId, entry.gen)) return null;
     return entry;
   }
 
-  private fenced(path: string, appSessionId: string, generation: number): boolean {
-    return (this.pathMoves.get(path) ?? 0) > generation || (this.appMoves.get(appSessionId) ?? 0) > generation;
+  private fenced(key: StoreKey, appSessionId: string, generation: number): boolean {
+    return this.generation(key, appSessionId) > generation;
   }
 
   private move(moves: Map<string, number>, id: string): void {
@@ -498,7 +506,7 @@ export class IndexStore {
   private async writeOne(name: string, { key, input, sections, generation }: Job): Promise<PutOutcome> {
     const own = this.own!;
     const buildId = this.buildId!;
-    const fenced = () => this.stopped || this.fenced(key.path, input.appSessionId, generation);
+    const fenced = () => this.stopped || this.fenced(key, input.appSessionId, generation);
     if (this.stopped) return this.refused('stopped');
     if (!this.confirmed) return this.refused('unconfirmed');
     if (fenced()) return this.refused('fence');
@@ -521,13 +529,16 @@ export class IndexStore {
       const file = join(own, name);
       const started = performance.now();
       // SB-17: no await after this live ownership check and before requesting the rename.
-      const written = await this.write(file, chunks, () => !fenced() && this.owns(key, input.appSessionId));
+      const permitted = () => !fenced() && this.owns(key, input.appSessionId);
+      // A late producer cannot even leave a temporary file behind if the host dies before the rename.
+      if (!permitted()) return this.refused('fence');
+      const written = await this.write(file, chunks, permitted);
       const writeMs = performance.now() - started;
       if (written === null) return this.refused('fence');
       this.report({ kind: 'written', bytes, writeMs });
       // A forget queued after the check erases by path/owner even without the catalog. A rebind instead
       // needs this catalog entry: do not recheck owns here and hide the file from the queued cleanup.
-      if (this.fenced(key.path, input.appSessionId, generation)) return { kind: 'written', bytes, writeMs };
+      if (this.fenced(key, input.appSessionId, generation)) return { kind: 'written', bytes, writeMs };
       const usedMs = this.now();
       if (!this.stopped) await utimes(file, usedMs / 1000, usedMs / 1000).catch(() => {}); // recency in the file itself, so the cap survives a restart
       this.catalog.set(name, { header, bytes, ino: written.ino, usedMs, gen: generation, stamp: this.tick });
@@ -589,12 +600,12 @@ export class IndexStore {
   }
 
   private marked(header: StoreHeader, targets = this.tombstones): boolean {
-    return targets.size > 0 && (targets.has(marker('owner', header.appSessionId)) || targets.has(marker('path', header.key.path)) || targets.has(bindingMarker(header)));
+    return targets.size > 0 && (targets.has(marker('owner', header.appSessionId)) || targets.has(marker('path', header.key.path)) || targets.has(marker('session', header.key.sessionId)) || targets.has(bindingMarker(header)));
   }
 
   private async retryErases(): Promise<void> {
     for (const name of await this.listed(this.root, null)) {
-      if (/^\.forget-(owner|path|binding)-[a-f0-9]{64}$/.test(name)) this.tombstones.add(name);
+      if (/^\.forget-(owner|path|binding|session)-[a-f0-9]{64}$/.test(name)) this.tombstones.add(name);
     }
     if (this.tombstones.size === 0) return;
     try {
