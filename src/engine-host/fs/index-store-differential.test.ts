@@ -3,13 +3,16 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { expect, it } from 'vitest';
-import type { AgentId, AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
-import { joinLines, LONG, sessionOf, SWEEP, userRow } from '../../../test/support/index-differential';
+import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
+import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { SHEET_RING } from '@shared/maws/sheet-ring';
+import { GEN_SESSION, joinLines, LONG, sessionOf, SWEEP, userRow } from '../../../test/support/index-differential';
+import { chained, MAPPING_INPUTS, type MappingAnswers } from '../../../test/support/index-mapping';
 import { generated, PROBE_SAMPLE, RECORDED, SYNTHETIC } from '../../../test/support/index-transcripts';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { oracleFollow } from '../../../test/support/oracle-follow';
 import { Follow, messageOf, QuietFollow, type FollowOptions, type HistoryRequest } from './follow';
-import { decodeCheckpoint, type CheckpointResult } from './fold-checkpoint';
+import { decodeCheckpoint, type CheckpointResult, type FoldCheckpoint } from './fold-checkpoint';
 
 const transcripts: [string, () => Buffer][] = [
   ...[...new Set([...RECORDED, ...SYNTHETIC, ...PROBE_SAMPLE])].map((file): [string, () => Buffer] => [basename(file), () => readFileSync(file)]),
@@ -24,11 +27,11 @@ const transcripts: [string, () => Buffer][] = [
 
 // At a newline, in the middle of a line (including in multi-byte text), with no suffix, and before
 // the first sealed line (a deliberate refusal). The wider sweep takes every sealed line.
-function cuts(bytes: Buffer): Set<number> {
+function cuts(bytes: Buffer, everyLine = SWEEP): Set<number> {
   const ends: number[] = [];
   for (let n = bytes.indexOf(10); n >= 0; n = bytes.indexOf(10, n + 1)) ends.push(n + 1);
   const result = new Set([0, bytes.length, Math.floor(bytes.length * 0.6), Math.max(0, bytes.length - 1)]);
-  for (let i = 0; i < ends.length; i += SWEEP ? 1 : Math.max(1, Math.ceil(ends.length / 4))) result.add(ends[i]!);
+  for (let i = 0; i < ends.length; i += everyLine ? 1 : Math.max(1, Math.ceil(ends.length / 4))) result.add(ends[i]!);
   const split = bytes.findIndex((b, i) => i > (ends[0] ?? 0) && (b & 0xc0) === 0x80);
   if (split > 0) result.add(split);
   return result;
@@ -70,20 +73,19 @@ async function compareAnswers(subject: Follow, oracle: Follow, where: string) {
     same(await subject.snapshot({ before: cursor }), page, where);
     cursor = page.earlier;
   }
-  same(subject.lastWord(), oracle.lastWord(), where);
+  expect(subject.lastWord(), where).toEqual(oracle.lastWord()); // diverged is a set, invisible to JSON
 }
 
-it.each(transcripts)('%s: cut, store, append and load in both roles', { timeout: 60_000 }, async (name, make) => {
-  const all = make();
+async function compareTranscript(name: string, all: Buffer, answers: MappingAnswers, points: Set<number>, covered?: Set<string>) {
   const sessionId = sessionOf(all);
   const restored = { history: 0, events: 0 };
   let refused = 0;
-  const points = cuts(all);
   for (const quiet of [true, false]) {
     const role = quiet ? 'history' : 'events';
     const FollowClass = quiet ? QuietFollow : Follow;
     const expected: unknown[] = [];
     const options: FollowOptions = {
+      ...answers,
       sessionId, appSessionId: 'round-trip' as AppSessionId, agent: null, quiet, reader: new MemoryFileReader(all),
       window: { soft: 4000, hard: 32_000 },
       emit: (event, payload) => { expected.push([event, payload]); return true; },
@@ -108,6 +110,7 @@ it.each(transcripts)('%s: cut, store, append and load in both roles', { timeout:
       }
       if (saved.kind !== 'checkpoint') throw new Error(where + ': no checkpoint');
       const resume = decodeCheckpoint(saved, saved.sections);
+      if (covered && saved.end < all.length) recordCoverage(covered, resume);
       reader.append(all.subarray(cut));
       const sent: unknown[] = [];
       const before = restored[role];
@@ -128,4 +131,72 @@ it.each(transcripts)('%s: cut, store, append and load in both roles', { timeout:
   expect(restored.events).toBeGreaterThan(0);
   expect(refused).toBeGreaterThan(0);
   expect(refused + restored.history + restored.events).toBe(2 * points.size);
+}
+
+it.each(transcripts)('%s: cut, store, append and load in both roles', { timeout: 60_000 }, async (name, make) => {
+  const all = make();
+  await compareTranscript(name, all, {}, cuts(all));
+});
+
+// SB-3: inspect actual decoded folds, before consuming a nonempty suffix. An end-only cut can
+// restore a field without ever testing that it still affects the rest of the mapping.
+function recordCoverage(covered: Set<string>, { core, context, delivery }: FoldCheckpoint) {
+  const { ring, arrivals, round, ...plain } = context;
+  for (const [name, value] of Object.entries({ ...core, ...plain, ...delivery, ...arrivals, ...round, parents: ring?.parents })) {
+    const present = value instanceof Map || value instanceof Set ? value.size > 0
+      : Array.isArray(value) || value instanceof Uint8Array ? value.length > 0
+      : typeof value === 'number' ? value > 0 : Boolean(value);
+    if (present) covered.add(name);
+  }
+  if (core.rewind) covered.add(core.rewind.phase);
+}
+
+it('exercises nonempty resolver, delivery and mapping context at every inline boundary', { timeout: 60_000 }, async () => {
+  const covered = new Set<string>();
+  const every = (name: string, bytes: Buffer, answers: MappingAnswers = {}) => compareTranscript(name, bytes, answers, cuts(bytes, true), covered);
+  for (const [name, bytes, answers] of MAPPING_INPUTS) {
+    await every(name, bytes, answers);
+    if (answers.subagents) await every('a pending agent, no sidecar yet', bytes, { subagents: { byToolUseId: () => null } });
+  }
+  const successor = '44444444-4444-4444-8444-444444444444' as SessionId;
+  await every('a conversation that diverged from its successor', joinLines([
+    'malformed', userRow('u1', 'absent', 1, 'before'),
+    JSON.stringify({ type: 'last-prompt', leafUuid: 'missing', rewound: true, lastPrompt: '' }),
+    JSON.stringify({ type: 'continued-in', continuedInSessionId: successor, sessionId: GEN_SESSION }),
+    userRow('u2', 'u1', 2, 'after'), userRow('u3', 'u2', 3, 'still here'),
+  ]), { runs: (word) => word.successor === successor || !word.diverged.has(successor) });
+
+  const notification = '<task-notification><task-id>task</task-id><tool-use-id>tool</tool-use-id><status>completed</status><summary>Done</summary></task-notification>';
+  const queued = { type: 'queued_command', commandMode: 'task-notification', source_uuid: 'source', prompt: notification };
+  await every('a task, its hand-back, the two notification carriers and a scheduled fire', chained([
+    { type: 'system', subtype: 'task_started', uuid: 'start', task_id: 'task', task_type: 'agent' },
+    { type: 'system', subtype: 'task_notification', uuid: 'done', task_id: 'task', run_id: 'run', handback: 'send' },
+    { type: 'user', uuid: 'peer', origin: { kind: 'peer', senderTaskId: 'task' }, message: { role: 'user', content: '<agent-message from="agent">\n[Subagent hand-back] The report follows:\nDone\n</agent-message>' } },
+    { type: 'attachment', uuid: 'attachment', attachment: { ...queued, runId: 'run' } },
+    { type: 'attachment', uuid: 'repeat', attachment: queued },
+    { type: 'user', uuid: 'again', message: { role: 'user', content: notification } },
+    { type: 'system', subtype: 'scheduled_task_fire', uuid: 'fire', prompt: 'Check.' },
+    { type: 'user', uuid: 'meta', isMeta: true, turnOrigin: 'scheduled', scheduledFireId: 'fire', message: { role: 'user', content: 'Check.' } },
+  ]));
+  await every('a ring held across attachments, and the end of an API error turn', chained([
+    { type: 'user', uuid: 'ring', origin: { kind: 'human' }, entrypoint: OWN_ENTRYPOINT, message: { role: 'user', content: SHEET_RING } },
+    { type: 'attachment', uuid: 'between', attachment: { type: 'budget_usd' } },
+    { type: 'assistant', uuid: 'a', isApiErrorMessage: true, message: { id: 'msg', role: 'assistant', content: [{ type: 'text', text: 'API error' }] } },
+    { type: 'system', subtype: 'turn_duration', uuid: 'end', durationMs: 2 },
+  ]));
+  // Alternate two short branches; the same ancestor is delivered again on each rejoin. Cross
+  // deliveryCounts' byte sentinel before the cut and require the suffix to continue its numbering.
+  const flips = [userRow('root', null, 1, 'root'), userRow('again', 'root', 2, 'again')];
+  for (let n = 0; n < 255; n++) flips.push(userRow('fork' + n, 'root', 3 + n * 2, 'fork'), userRow('back' + n, 'again', 4 + n * 2, 'back'));
+  const bytes = joinLines(flips);
+  await compareTranscript('a 256th delivery', bytes, {}, new Set([0, joinLines(flips.slice(0, -2)).length]), covered);
+  // Facts are already flushed here. Session checkpoints have no agent or parent tool-use id.
+  const required = [
+    'chain', 'onChain', 'leaf', 'emitted', 'announced', 'unanchored', 'groups', 'continued', 'diverged', 'skippedLines', 'gap', 'unrootedAt',
+    'deliveryCounts', 'manyDeliveries', 'deliveries', 'startedDelivered',
+    'seenToolUses', 'pendingAgents', 'notificationSources', 'notificationTools', 'lastAt', 'started', 'lastTurnUserUuid', 'inToolLoop',
+    'lastAssistantWasApiError', 'bridgeRows', 'running', 'idle', 'unanswered', 'waitingWords', 'heldApprovals', 'localCaveat', 'appendedLast',
+    'commandLast', 'parents', 'message', 'open', 'tasks', 'handedBack', 'handbacks', 'fire',
+  ];
+  expect(required.filter((key) => !covered.has(key))).toEqual([]);
 });
