@@ -89,8 +89,29 @@ describe('parsePeerMessage', () => {
       `Rebase on main. ${reply('MAWS/maws-fe')}`, // mid-line
     ])
       expect(parsePeerMessage(ENVELOPE('from-name="maws-fe"', body)), body).toMatchObject({ body });
+    // Phase 3 MessageAgent reply line: stripped for @project/short, @project/uuid.agentId, and @short,
+    // and ignored anywhere else or when malformed.
+    const modReply = (address: string) => `[To reply, use MessageAgent with to: "@${address}"]`;
+    for (const address of [
+      '0b9e3a52-5d1e-4c55-9c3f-2f0e6c1a7d44/maws-fe',
+      'MAWS/5e0c1f2a',
+      '0b9e3a52-5d1e-4c55-9c3f-2f0e6c1a7d44/5e0c1f2a-1111-2222-3333-444444444444.a1b2c3',
+      '5e0c1f2a',
+    ]) {
+      expect(parsePeerMessage(ENVELOPE('from-name="maws-fe"', `Rebase on main.\n${modReply(address)}`)), address).toMatchObject({ body: 'Rebase on main.' });
+    }
+    expect(parsePeerMessage(ENVELOPE('from-name="maws-fe"', modReply('MAWS/5e0c1f2a')))).toMatchObject({ body: '' });
+    for (const body of [
+      `${modReply('MAWS/5e0c1f2a')}\nRebase on main.`, // not the last line
+      `Rebase on main.\n${modReply('MAWS/5e0c1f2a')} thanks`, // trailing text
+      `Rebase on main.\n[To reply, use MessageAgent with to: "main"]`, // not an @address
+      `Rebase on main.\n[To reply, use MessageAgent with to: "@MAWS/5e0c1f2a extra"]`, // space in address
+      `Rebase on main. ${modReply('MAWS/5e0c1f2a')}`, // mid-line
+    ])
+      expect(parsePeerMessage(ENVELOPE('from-name="maws-fe"', body)), body).toMatchObject({ body });
     // An in-process agent's message is not sminos's: its body is left whole.
     expect(parsePeerMessage(`<agent-message from="a1b2">\nhi\n${reply('MAWS/maws-fe')}\n</agent-message>`)).toMatchObject({ body: `hi\n${reply('MAWS/maws-fe')}` });
+    expect(parsePeerMessage(`<agent-message from="a1b2">\nhi\n${modReply('MAWS/maws-fe')}\n</agent-message>`)).toMatchObject({ body: `hi\n${modReply('MAWS/maws-fe')}` });
   });
 
   it("cuts sminos's frame line, the body's whole first line with the text after it, and keeps it as the message's frame", () => {
