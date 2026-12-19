@@ -690,6 +690,7 @@ describe('live peer discovery and key changes', () => {
     };
     expect(await dispatch('mac-b', smB, args, { session })).toMatchObject({ state: 'done', targetRef: svcB.machine.ref });
     expect(await dispatch('mac-b', smB, { task: 'remote', remote: 'host/project', by: null, channel: null, thread: null })).toMatchObject({ state: 'done' });
+    expect(await dispatch('mac-b', smB, { task: 'remote', remote: 'host/project', channel: [crypto.randomUUID()] })).toMatchObject({ state: 'done' });
   });
 
   it('reauthorizes after the initiator catches up one signed head in p2', async () => {

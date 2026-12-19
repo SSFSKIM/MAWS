@@ -851,13 +851,17 @@ function validateAction(msg: PeerActMessage, now: number): { code: string; messa
       if (args[key] !== undefined && typeof args[key] !== 'string') return malformed('invalid ' + key);
     }
     if (args.no_channel !== undefined && typeof args.no_channel !== 'boolean') return malformed('invalid no_channel');
-    for (const key of ['origin', 'remote', 'channel']) {
+    for (const key of ['origin', 'remote']) {
       if (args[key] != null && typeof args[key] !== 'string') return malformed('invalid ' + key);
     }
-    const { channels, thread } = args;
-    if (channels != null && (!Array.isArray(channels) || !channels.every((entry) =>
+    const validChannelItem = (entry: unknown) =>
       nonempty(entry) || (record(entry) && nonempty(entry.id) && (entry.name === undefined || typeof entry.name === 'string') &&
-        Object.keys(entry).every((key) => key === 'id' || key === 'name'))))) return malformed('invalid channels');
+        Object.keys(entry).every((key) => key === 'id' || key === 'name'));
+    if (args.channel != null && typeof args.channel !== 'string' && (!Array.isArray(args.channel) || !args.channel.every(validChannelItem))) {
+      return malformed('invalid channel');
+    }
+    const { channels, thread } = args;
+    if (channels != null && (!Array.isArray(channels) || !channels.every(validChannelItem))) return malformed('invalid channels');
     if (thread != null && typeof thread !== 'string' && (!record(thread) ||
       !Object.entries(thread).every(([k, v]) => (k === 'report_to' || k === 'by_agent') && typeof v === 'string'))) return malformed('invalid thread');
     if (args.by != null && !record(args.by)) return malformed('invalid by');
