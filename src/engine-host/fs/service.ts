@@ -1468,6 +1468,9 @@ export class FsService {
     // IX-18's fault bound is shared by the two roles. It can be exhausted by the other follow while the
     // store or the agent listing was being read. Never pass the checkpoint to an indexless fallback.
     const resume = index === true && !this.oracle ? candidate : undefined;
+    // Only whether it loaded outlives construction: no callback the follow keeps may close over the decoded checkpoint,
+    // which would keep a restored reading's resolver state reachable after a reload replaced it
+    const loaded = resume !== undefined;
     let load: LoadReport | undefined;
     const usable = (end: 'prime' | 'window' | 'answer' = 'answer') => {
       if (load && producer) this.stored?.usable(producer, load, follow.bytesRead, end);
@@ -1492,13 +1495,13 @@ export class FsService {
       onIndexLost: () => this.readAgain(key, follow),
       onRestart: () => this.followAfresh(key, follow),
       ...(this.restarts.has(transcript) && { afresh: true }),
-      ...(quiet && resume && { onPrimed: () => {
+      ...(quiet && loaded && { onPrimed: () => {
         if (this.proactive.has(follow)) usable('prime');
       } }),
       onWindowSent: () => {
         this.restarts.delete(transcript);
         usable('window');
-        if (agent === null && !quiet) this.opened(appSessionId, resume !== undefined);
+        if (agent === null && !quiet) this.opened(appSessionId, loaded);
       },
       // the agent listing a drain waits on before it maps rows after a sleep, or for a reload a page's failed check asked
       // for, awake or not (IX-29; the panel's sweep#5)
