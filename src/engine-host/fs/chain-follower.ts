@@ -16,7 +16,9 @@ import { branchName } from '@shared/sessions/branch';
 import type { TranscriptSummary } from '@shared/wire/store';
 import { TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
 import { crc32 } from 'node:zlib';
-import type { PrefixHasher } from './prefix-digest';
+import { PrefixHasher } from './prefix-digest';
+import { CheckpointPass, STORE_MIN_BYTES, type CheckpointOptions } from './fold-checkpoint';
+import type { TranscriptIndex } from './transcript-index';
 import { continuedSuccessor } from './summarize';
 import { arrayBytes, bufferBytes, mapBytes, objectBytes, roughBytes, setBytes, WORD } from './index-footprint';
 import { NO_KEY, ROW_DIAGNOSTIC, ROW_ENDS_TURN, ROW_HUMAN_PROMPT, ROW_LOCAL_CAVEAT, ROW_LOCAL_COMMAND, ROW_NO_RESPONSE, ROW_OPENS_TURN, ROW_OWN, ROW_PROGRESS, ROW_SIDECHAIN, ROW_STARTS_TURN, ROW_TOOL_RESULT, RowTable, TYPE_ASSISTANT, TYPE_ATTACHMENT, TYPE_USER, UuidKeys, type Skeleton } from './row-columns';
@@ -111,6 +113,7 @@ export interface FileReader {
 
 export interface ChainFollowerOptions {
   digest?: PrefixHasher; // SB-7: only the sealed bytes of the first pass
+  checkpoint?: CheckpointOptions & { index(): TranscriptIndex | null; shadow: boolean; service(): boolean };
   subagents?: SubagentLookup; // the sidecar metas the backfill consults for `Agent` tool uses
   // The live holders of this transcript's session now (the registry's live records naming it). Absent: none, so the
   // terminal-rewind reading is decided by the transcript's shape alone.
@@ -264,6 +267,11 @@ class FollowerCore {
   // The row's key number when this reading holds a row for `uuid`, else NO_KEY
   row(uuid: MessageUuid | null): number {
     return this.rows.find(uuid);
+  }
+
+  // SB-7: the open line is not part of the fold; a deferred line is refused (SB-2).
+  get sealedEnd(): number | null {
+    return this.deferredLine === null ? this.offset - this.partial.length : null;
   }
 
   // Whether this reading holds a row for `uuid` with the ROW_ flag `flag` (a missing row has none)
@@ -817,6 +825,8 @@ export function parseLine(lineBytes: Buffer): TranscriptRecord | null {
 }
 
 export class ChainFollower {
+  private pass?: CheckpointPass;
+  private digest?: PrefixHasher;
   private core: FollowerCore;
   private queue: Promise<unknown> = Promise.resolve();
   private pending = 0; // tasks queued or running: none, and a sleep is at once (`sleep`)
@@ -873,6 +883,8 @@ export class ChainFollower {
     private readonly sink: (e: FollowerEvent) => void,
     private readonly options: ChainFollowerOptions = {},
   ) {
+    if (options.checkpoint) this.pass = new CheckpointPass();
+    this.digest = options.digest ?? (this.pass && new PrefixHasher());
     this.reader = this.counted(reader);
     this.keys = options.keys ?? new UuidKeys();
     this.core = this.freshCore();
@@ -907,6 +919,7 @@ export class ChainFollower {
   // K-10: the session's holder changed, told once (`refold` when its holder went, `poke` otherwise). Owed while dormant,
   // and made by the next drain as the call it was, in the order told, never merged (IX-14)
   holderChanged(call: OwedCall): Promise<void> {
+    this.pass?.refuse('holder');
     this.told.push({ t: 'call', call });
     return this.resting === 'dormant' ? Promise.resolve() : this.drained();
   }
@@ -932,6 +945,7 @@ export class ChainFollower {
   invalidate(epoch: number): Promise<void> {
     if (this.stopped || epoch !== this.reloads) return Promise.resolve();
     this.owedReload = { epoch, cause: 'changed' };
+    this.pass?.refuse('owedReload');
     // the reload maps the file's rows again, a child's `Agent` result among them: the agent listing is caught up first,
     // awake or not, as after a sleep (the panel's sweep#5); a drain under way that caught it up already does not settle
     // it for this reload
@@ -1116,6 +1130,7 @@ export class ChainFollower {
   // A re-fold's work, on the queue (`refold`); its drain's outcome
   private async refoldHere(): Promise<SyncOutcome> {
     if (this.stopped) return 'stopped';
+    this.pass?.refuse('refold');
     this.exitOwed = this.agent === null;
     try {
       if (this.core.held) {
@@ -1164,7 +1179,26 @@ export class ChainFollower {
   private endBackfill(): void {
     if (this.backfillEnded || this.stopped) return;
     this.backfillEnded = true;
+    if (this.pass && this.options.checkpoint) this.takeCheckpoint(this.pass, this.options.checkpoint);
+    this.pass = undefined;
+    this.digest = undefined;
     this.supplyExit();
+  }
+
+  // SB-1: on the queue, after the last flush and before any decision this run makes about an exit.
+  private takeCheckpoint(pass: CheckpointPass, option: NonNullable<ChainFollowerOptions['checkpoint']>): void {
+    const end = this.core.sealedEnd;
+    const index = option.index();
+    if (end === null) pass.refuse('deferred');
+    else if (end < (option.minBytes ?? STORE_MIN_BYTES)) pass.refuse('small');
+    if (index === null) pass.refuse(option.oracle ? 'oracle' : 'indexless');
+    else if (index.lost > 0) pass.refuse('lost');
+    if (option.shadow) pass.refuse('shadow');
+    if (option.service()) pass.refuse('service');
+    if (this.core.startAt > 0) pass.refuse('tail');
+    if (this.agent !== null) pass.refuse('agent');
+    if (this.core.held) pass.refuse('held');
+    if (pass.reasons.size > 0) option.report({ kind: 'refused', reasons: [...pass.reasons] });
   }
 
   // X-168: the exit a gone process leaves, which no transcript holds, made at most once for each stretch of the
@@ -1317,6 +1351,7 @@ export class ChainFollower {
       stat: () => reader.stat(),
       read: async (offset, length) => {
         const bytes = await reader.read(offset, length);
+        if (bytes.length !== length) this.pass?.refuse('short');
         this.bytesRead += bytes.length;
         return bytes;
       },
@@ -1353,7 +1388,7 @@ export class ChainFollower {
   private enqueue(task: () => Promise<void>): Promise<void> {
     this.pending += 1;
     const run = this.queue.then(task).finally(() => void (this.pending -= 1));
-    this.queue = run.catch(() => undefined);
+    this.queue = run.catch(() => this.pass?.refuse('task'));
     return run;
   }
 
@@ -1365,7 +1400,9 @@ export class ChainFollower {
     while (core.offset < toSize) {
       const chunk = await this.reader.read(core.offset, Math.min(PAGE_BYTES, toSize - core.offset));
       if (this.stopped || chunk.length === 0) return false;
-      await core.consume(chunk, this.backfillEnded ? undefined : this.options.digest);
+      await core.consume(chunk, this.digest);
+      if (core.held) this.pass?.refuse('held');
+      if (core.interrupted) this.pass?.refuse('interrupted');
       this.changes += 1;
       if (this.stopped || core.interrupted) return false;
       if (flushEachPage) this.flush(core);
@@ -1388,6 +1425,10 @@ export class ChainFollower {
       const stat = await this.statOnce();
       if (this.stopped) return 'stopped';
       this.fileAbsent = stat === null;
+      if (this.pass) {
+        this.pass.stat = stat;
+        if (stat === null) this.pass.refuse('absent');
+      }
       if (stat === null) return 'absent';
       const core = this.core;
       // Nothing read yet (a start interrupted before its first byte): the new file is simply the file.
@@ -1413,11 +1454,15 @@ export class ChainFollower {
         // a pass interrupted after reading past records it did not deliver (a re-read that failed its check): its offset
         // has moved on, so only a reload delivers them, and one is owed until one reconciles, whatever fails meanwhile (the
         // confirming review's R2)
-        if (!whole && core.interrupted && !this.reloadDue()) this.owedReload = { epoch: this.reloads, cause: 'interrupted' };
+        if (!whole && core.interrupted && !this.reloadDue()) {
+          this.owedReload = { epoch: this.reloads, cause: 'interrupted' };
+          this.pass?.refuse('owedReload');
+        }
         this.flush(core);
       }
       if (this.stopped) return 'stopped';
       if (whole) return 'complete';
+      this.pass?.refuse('interrupted');
       interrupted = true;
     }
     return 'interrupted';
@@ -1489,6 +1534,7 @@ export class ChainFollower {
     this.options.index?.reloaded?.((uuid) => sameRow(old.rows, fresh.rows, uuid));
     this.core = fresh;
     this.reloads += 1;
+    this.pass?.refuse('reload');
     this.changes += 1;
     this.deliver(produced);
     // Past the reconcile every record may be delivered again (a rewind's continuation, a branch flip back), and the old
@@ -1574,6 +1620,7 @@ export class ChainFollower {
   // State is reported on every transition and whenever the chain's shape changed since the last report; nothing
   // after `stopped`.
   private report(state: FollowState, message: string | null = null): void {
+    if (state === 'error') this.pass?.refuse('task');
     if (this.stopped && state !== 'stopped') return;
     const core = this.core;
     const payload: FollowerEvent = { t: 'state', state, chainLength: core.chain.length, leafUuid: core.leaf, gap: core.gap, skippedLines: core.skippedLines, message };

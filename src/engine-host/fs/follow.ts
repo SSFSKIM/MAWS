@@ -21,6 +21,7 @@ import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, Sess
 import { HostCommandError, type HostEmit } from '@shared/host/runtime';
 import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
+import type { CheckpointOptions } from './fold-checkpoint';
 import { ChainFollower, type ChainFollowerOptions, type FileReader, type FileStat, type FollowerEvent, type FollowRest, type FollowState, type LastWord, type ReloadReport, type WakeReport } from './chain-follower';
 import { errorClass } from './error-class';
 import { FollowIndex, jsonFloor, type IndexedFollow, type PinBudget } from './follow-index';
@@ -112,6 +113,7 @@ export class FsFileReader implements FileReader {
 }
 
 export interface FollowOptions {
+  checkpoint?: CheckpointOptions;
   appSessionId: AppSessionId;
   sessionId: SessionId;
   agent: { agentId: AgentId; parentToolUseId: ParentToolUseId | null } | null;
@@ -178,6 +180,7 @@ export function agentSlice(events: readonly SessionEvent[], agentId: AgentId, ha
 }
 
 export class Follow {
+  private serviceAppended = false;
   readonly appSessionId: AppSessionId;
   readonly agentId: AgentId | null;
   readonly started: Promise<void>; // the backfill: resolves once the follower first reports following (or an error)
@@ -255,6 +258,9 @@ export class Follow {
         runs: options.runs,
         isOwnRecord: options.isOwnRecord,
         ...(options.startAt !== undefined && { startAt: options.startAt }),
+        ...(options.checkpoint && { checkpoint: {
+          ...options.checkpoint, index: () => this.transcriptIndex, shadow: options.shadow !== undefined, service: () => this.serviceAppended,
+        } }),
         // through this follow, so a stop lets the index go
         ...(index !== null && { index: { add: (event, origin) => this.guarded((indexed) => indexed.record(event, origin)), endBatch: () => this.guarded((indexed) => indexed.index.endBatch()), reloaded: (same) => this.guarded((indexed) => indexed.repointed(same)) } }),
         ...(this.logged === null && { keepDelivered: false }), // M2: no second list of every event (K-2) beside an index
@@ -630,6 +636,7 @@ export class Follow {
   // the follower's, at the call (K-17): into the index with no row (K-4), and behind anything the index holds back
   deliver(events: SessionEvent[]): void {
     if (this.stopped || events.length === 0) return;
+    this.serviceAppended = true; // SB-2: what the service delivered cannot be folded from the file
     for (const event of events) this.guarded((indexed) => indexed.record(event, null));
     this.guarded((indexed) => indexed.index.endBatch());
     this.delivered(events);
