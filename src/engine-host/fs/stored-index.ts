@@ -46,7 +46,7 @@ export class StoredIndex {
     const started = performance.now();
     const generation = this.store.beginRead();
     const change = this.pending.get(path);
-    if (change) await change; // a displacement this host had never read may still be resolving its real name
+    if (change) await change; // a removal may still be resolving the old name
     // A name lost since the listing can still have a checkpoint. Let the queued check see it gone
     // and take SB-18's missing path, rather than silently orphaning the last copy.
     const resolved = await realpath(path).catch(() => this.lastPath(path));
@@ -115,11 +115,16 @@ export class StoredIndex {
     return this.paths.get(path) ?? realpath(path).catch(() => this.lastPath(path));
   }
 
-  purge(path: string, rebound: boolean): void {
+  bound(owners: ReadonlyMap<string, string>): void {
+    void this.store.open(); // even a bind before the first listing must look through the catalog
+    void this.store.rebound(owners).catch(() => this.eraseFailed());
+  }
+
+  purge(path: string): void {
     const resolved = this.erasedPath(path);
-    if (!rebound) this.paths.delete(path);
+    this.paths.delete(path);
     const fence = (name: string) => {
-      void (rebound ? this.store.rebound(name) : this.store.purgeTranscript(name)).catch(() => this.eraseFailed());
+      void this.store.purgeTranscript(name).catch(() => this.eraseFailed());
     };
     if (typeof resolved === 'string') return fence(resolved); // a producer exists: move the generation synchronously
     const before = this.pending.get(path);
@@ -134,10 +139,8 @@ export class StoredIndex {
     if (this.pending.size > 0) await Promise.all(this.pending.values());
   }
 
-  async forget(owner: AppSessionId, paths: string[]): Promise<void> {
-    const names = paths.map((path) => this.erasedPath(path));
-    const resolved = names.every((name) => typeof name === 'string') ? names : await Promise.all(names);
-    await this.store.purgeAppSession(owner, resolved);
+  forget(owner: AppSessionId, paths: string[]): Promise<void> {
+    return this.store.purgeAppSession(owner, paths.map((path) => this.erasedPath(path)));
   }
 
   private eraseFailed(): void {

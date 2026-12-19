@@ -1037,7 +1037,8 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     modelKeys.delete(id);
     // P2-A: the observed facts go with the conversation (an archive keeps them); no recovery from the journal can
     // commit while the erase runs, and the facts file goes after the journal it could be recovered from
-    // SB-15, SB-17: fence the producer beside the other erases, before anyone hears session.forgotten.
+    // SB-15, SB-17: retirement is permanent, so only mark a forget that passed all the guards. The service
+    // marks it and queues the purge synchronously, before the first await after acceptance.
     // An incomplete erase leaves a retry marker for the next open and sweep; do not strand the conversation.
     const purge = deps.purgeAppSession?.(id).catch((error: unknown) => {
       if (!(error instanceof IndexStoreEraseError)) throw error;

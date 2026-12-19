@@ -1,5 +1,6 @@
 // Stored transcript index (2026-12-19-stored-index-design.md, Acceptance 2–4). Real files and real follows;
 // only a read's return is held, to land the other side of a race exactly while the first read is in flight.
+import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { EventEmitter } from 'node:events';
 import { mkdir, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -68,9 +69,9 @@ describe('the stored index through the service', () => {
       };
     });
   };
-  const start = async (owner = APP, shadow = false) => {
+  const start = async (owner = APP, shadow = false, write?: typeof atomicWriteChunks) => {
     service?.stop();
-    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'linux', floorBytes: 0, report: reportStore });
+    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'linux', floorBytes: 0, report: reportStore, write });
     service = new FsService({
       paths: fixture.paths, indexStore: store, storeMinBytes: 1, followShadow: shadow ? 'throw' : undefined,
       log: (line) => void logs.push(line), watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }),
@@ -289,6 +290,31 @@ describe('the stored index through the service', () => {
     expect(loaded()).toMatchObject([{ kind: 'load', cause: 'fast' }]);
   });
 
+  it('a /clear moves A to Y before B binds X: both of A’s X roles go, including a write already underway', async () => {
+    const next = '22222222-2222-4222-8222-222222222222' as SessionId;
+    await fixture.addTranscript('/work', next, [row('fresh', null)]);
+    let entered!: () => void;
+    let pause = false;
+    const writing = new Promise<void>((resolve) => (entered = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await start(APP, false, async (file, chunks, commit) => {
+      if (pause) { entered(); await gate; }
+      return atomicWriteChunks(file, chunks, commit);
+    });
+    await seed();
+    await seed(true);
+    await fixture.appendLines(path, [row('append', 'u1')]);
+    pause = true;
+    await service.eventsSnapshot(APP, null, {}, true);
+    await writing;
+    await service.bind([{ appSessionId: APP, sessionId: next }]);
+    await service.bind([{ appSessionId: OTHER, sessionId: ID }]);
+    release!();
+    await store.settled();
+    expect(readProbe()!.counters['fs.store.put.fence']?.n).toBe(1);
+    expect(await files()).toEqual([]);
+  });
+
   it.each(['bind', 'scan'] as const)('loses both roles on a %s rebind before the new owner opens either, then forgets its new role', async (via) => {
     await seed();
     await seed(true);
@@ -320,12 +346,13 @@ describe('the stored index through the service', () => {
     expect(await files()).toEqual([]);
   });
 
-  it('rejects another owner on a fresh host and does not load under shadow', async () => {
+  it('rejects another owner on a fresh host before either role opens and does not load under shadow', async () => {
     await seed();
     await start(OTHER);
+    expect(await files()).toEqual([]);
+    expect(readProbe()!.counters['fs.store.deleted.rebound']?.n).toBe(1);
     await service.eventsSnapshot(OTHER, null);
     await store.settled();
-    expect(readProbe()!.counters['fs.store.miss.owner']?.n).toBe(1);
     expect(store.lookup(key())?.appSessionId).toBe(OTHER);
     await start(OTHER, true);
     await service.eventsSnapshot(OTHER, null);

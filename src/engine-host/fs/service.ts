@@ -296,7 +296,7 @@ export class FsService {
   private readonly releaseMs: number;
   private readonly oracle: ((options: FollowOptions) => Follow) | undefined;
   private readonly stored?: StoredIndex;
-  private readonly reboundBeforeListing = new Set<SessionId>();
+  private readonly retiring = new Set<AppSessionId>(); // SB-17: an accepted forget, for good
   private readonly tailDecisions = new Set<{ owner: AppSessionId }>(); // SI-2: before a start owns the key
   private readonly proactive = new WeakSet<Follow>();
   private readonly usable = new WeakMap<Follow, () => void>(); // §8: quiet follows, first complete answer
@@ -362,7 +362,11 @@ export class FsService {
     this.log = options.log ?? ((line) => console.error(line));
     this.activity = options.activity ?? (() => {});
     this.hooks = options.hooks;
-    if (options.indexStore) this.stored = new StoredIndex(options.indexStore, this.log, options.storeMinBytes);
+    if (options.indexStore) {
+      this.stored = new StoredIndex(options.indexStore, this.log, options.storeMinBytes);
+      // SB-17: the answer at commit, not what this producer saw at its start or how the binding got here.
+      options.indexStore.checkOwnerWith((key, owner) => !this.retiring.has(owner as AppSessionId) && this.bindings.appIdOf(key.sessionId as SessionId) === owner);
+    }
     this.openReader = options.openReader ?? ((locate) => new FsFileReader(locate));
     this.reconcileMs = options.reconcileMs ?? RECONCILE_MS;
     this.followStatMs = options.followStatMs ?? FOLLOW_STAT_MS;
@@ -512,18 +516,10 @@ export class FsService {
     if (!this.stored) return;
     const chain = this.bindings.chainOf(appSessionId);
     const paths = [this.bindings.sessionIdOf(appSessionId), ...chain.earlier, chain.runsAs].flatMap((id) => id === null ? [] : this.listed.get(id)?.path ?? []);
-    await this.stored.forget(appSessionId, paths);
-  }
-
-  // SB-17: both the direct bind in a scan and a later fs.bind displace an owner, in every role.
-  private bindPair(sessionId: SessionId, appSessionId: AppSessionId): void {
-    const displaced = this.bindings.appIdOf(sessionId);
-    const path = this.listed.get(sessionId)?.path;
-    if (this.stored && displaced !== null && displaced !== appSessionId) {
-      if (path) this.stored.purge(path, true);
-      else this.reboundBeforeListing.add(sessionId); // #913: both binds can precede the first listing
-    }
-    this.bindings.bind(sessionId, appSessionId);
+    // Called only once IPC has accepted the forget. No await between retirement and enqueueing the purge:
+    // even a new session.events falling through to disk during the erase can no longer commit (SB-17).
+    this.retiring.add(appSessionId);
+    return this.stored.forget(appSessionId, paths);
   }
 
   switchStore(enabled: boolean): void {
@@ -562,8 +558,11 @@ export class FsService {
       if (previous !== null && previous !== sessionId) moved.add(appSessionId);
       const displaced = this.bindings.appIdOf(sessionId);
       if (displaced !== null && displaced !== appSessionId) moved.add(displaced);
-      this.bindPair(sessionId, appSessionId);
+      this.bindings.bind(sessionId, appSessionId);
     }
+    // A /clear can already have displaced the previous pair. Every stated binding, not just a detected
+    // displacement, invalidates the other owners' roles (SB-17).
+    if (this.stored && bindings.length) this.stored.bound(new Map(bindings.map(({ sessionId, appSessionId }) => [sessionId, appSessionId])));
     for (const binding of bindings) if (this.bindings.setChain(binding.appSessionId, binding)) rechained.add(binding.appSessionId);
     for (const appSessionId of rechained) if (!moved.has(appSessionId)) this.agentsRechained(appSessionId);
     // The stale followers leave now, before anything awaits, so a snapshot asked the moment this returns follows the new
@@ -1997,9 +1996,7 @@ export class FsService {
   // or asked for (one in flight included) is walked again at the new folder, so main is told the agents' new paths.
   private listingMoved(sessionId: SessionId, previous: string | undefined): void {
     // The follow moves with the file, the SB-5 key does not. Fence any checkpoint still owed at the old path.
-    if (previous) this.stored?.purge(previous, false);
-    const current = this.listed.get(sessionId)?.path;
-    if (current && this.reboundBeforeListing.delete(sessionId)) this.stored?.purge(current, true);
+    if (previous) this.stored?.purge(previous);
     this.locateFollows(sessionId);
     if (this.agentSyncs.has(sessionId)) this.listAgents(sessionId).catch(logAgentListFailure);
   }
@@ -2188,7 +2185,7 @@ export class FsService {
 
   private forget(sessionId: SessionId): void {
     const path = this.listed.get(sessionId)?.path;
-    if (path) this.stored?.purge(path, false);
+    if (path) this.stored?.purge(path);
     this.listed.delete(sessionId);
     this.known.delete(sessionId);
     this.summaries.delete(sessionId);

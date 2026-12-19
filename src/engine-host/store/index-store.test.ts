@@ -283,6 +283,7 @@ describe('a read is one verified snapshot (SB-12, SB-19)', () => {
     expect(await store.read(key(), { owner: 'app-B' })).toBeNull();
     await store.settled();
     expect(checkpoints()).toEqual([]);
+    expect(reports).toContainEqual({ kind: 'miss', reason: 'owner' });
     expect(reports).toContainEqual(expect.objectContaining({ kind: 'deleted', cause: 'owner' }));
   });
 });
@@ -379,12 +380,48 @@ describe('the producer fence (SB-17)', () => {
     await putOne(store, key());
     await putOne(store, key({ role: 'events' }));
     const late = store.generation(key(), 'app-A');
-    await store.rebound(PATH);
+    store.checkOwnerWith((_, owner) => owner === 'app-B');
+    await store.rebound(new Map([[key().sessionId, 'app-B']]));
     expect(checkpoints()).toEqual([]);
     expect(reports.filter((r) => r.kind === 'deleted' && r.cause === 'rebound')).toHaveLength(2);
     expect(await store.put(key(), header(), sections(), late)).toEqual({ kind: 'refused', reason: 'fence' });
     // the new owner's read, begun after the rebind, writes
     expect(await store.put(key(), header({ appSessionId: 'app-B' }), sections(), store.generation(key(), 'app-B'))).toMatchObject({ kind: 'written' });
+  });
+
+  it('retries a failed rebind by old owner and path without deleting the new owner’s role', async () => {
+    const { store } = await opened();
+    await putOne(store);
+    await putOne(store, key({ role: 'events' }), header({ appSessionId: 'app-B' }));
+    chmodSync(own(), 0o500);
+    try {
+      await expect(store.rebound(new Map([[key().sessionId, 'app-B']]))).rejects.toBeInstanceOf(IndexStoreEraseError);
+    } finally {
+      chmodSync(own(), 0o700);
+    }
+    const next = await opened();
+    expect(next.store.lookup(key())).toBeNull();
+    expect(next.store.lookup(key({ role: 'events' }))?.appSessionId).toBe('app-B');
+    expect(checkpoints()).toEqual([storeFileName(key({ role: 'events' }))]);
+  });
+
+  it.each([false, true])('a rebind queued after the commit check removes the renamed file (stopping: %s)', async (stop) => {
+    let current = 'app-A';
+    let stopped: Promise<void> | undefined;
+    const write: typeof atomicWriteChunks = async (file, chunks, commit) => {
+      if (!commit?.()) return null;
+      current = 'app-B';
+      void store.rebound(new Map([[key().sessionId, current]]));
+      if (stop) stopped = store.stop();
+      return atomicWriteChunks(file, chunks);
+    };
+    const { store } = await opened({ write });
+    store.checkOwnerWith((_, owner) => owner === current);
+    expect(await putOne(store)).toMatchObject({ kind: 'written' });
+    await stopped;
+    await store.settled();
+    expect(store.lookup(key())).toBeNull();
+    expect(files()).toEqual([]);
   });
 
   it('purges a checkpoint another engine host wrote after this one opened', async () => {
@@ -620,7 +657,8 @@ describe('queued work and the catalog change only on the queue (SB-17)', () => {
     const busy = putOne(store, key({ path: '/p/busy.jsonl', sessionId: 'busy' })); // holds the queue
     await underway;
     const stale = putOne(store, key(), header({ end: 9000 }));
-    const purge = store.rebound(PATH); // not awaited
+    store.checkOwnerWith((key, owner) => key.path !== PATH || owner === 'app-B');
+    const purge = store.rebound(new Map([[key().sessionId, 'app-B']])); // not awaited
     const fresh = store.put(key(), header({ end: 9900, appSessionId: 'app-B' }), sections(), store.generation(key(), 'app-B'));
     release();
     expect(await busy).toMatchObject({ kind: 'written' });

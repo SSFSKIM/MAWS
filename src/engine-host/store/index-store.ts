@@ -8,8 +8,9 @@
 // OpenSSL runs it on the CPU's SHA instructions where there are any (ARMv8 and recent x86), so a ~30 MiB checkpoint
 // costs a small part of the read that loads it, and it is far past what a torn write or a bad sector needs.
 //
-// One serial queue is the only place the catalog and the queued writes change (SB-17). A purge or remove
-// has one immediate effect, a move of the generations it covers (and for a remove, of the key's name), which hides
+// One serial queue is the only place the catalog and the queued writes change (SB-17). A rename checks the
+// service's live ownership synchronously; each bind queues a catalog cleanup behind any rename past that check.
+// A purge or remove moves the generations it covers (and for a remove, the key's name), which hides
 // what it covers from `lookup` and `read` at once and fences every write produced before it; its deletions then run on
 // the queue after every task queued before it, so a write that passed its check renames before a purge removes it, and
 // none of them runs while a write of this store has a temp file in the directory. Reads run off the queue: each answers
@@ -144,7 +145,8 @@ export interface IndexStoreOptions {
 
 export const indexStoreDir = (userData: string): string => join(userData, 'engine-host', 'index');
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex');
-const marker = (kind: 'owner' | 'path', value: string) => `.forget-${kind}-${digestOf(value)}`;
+const marker = (kind: 'owner' | 'path' | 'binding', value: string) => `.forget-${kind}-${digestOf(value)}`;
+const bindingMarker = (header: StoreHeader) => marker('binding', JSON.stringify([header.key.path, header.appSessionId]));
 const keyDigest = (key: StoreKey) => createHash('sha256').update(JSON.stringify([key.path, key.sessionId, key.agentId, key.parentToolUseId, key.role])).digest('hex').slice(0, 32);
 /** The file name of a key's checkpoint: a digest, never a path or id (SB-5, SB-11). */
 export const storeFileName = (key: StoreKey): string => `${keyDigest(key)}${SUFFIX}`;
@@ -195,6 +197,7 @@ export class IndexStore {
   private readonly appMoves = new Map<string, number>();
   private readonly removals = new Map<string, number>(); // a key's file name → the tick of its last remove
   private readonly tombstones = new Set<string>();
+  private owns: (key: StoreKey, owner: string) => boolean = () => true;
   private stopped = false;
   private opening: Promise<void> | null = null;
   private opened = false;
@@ -212,6 +215,11 @@ export class IndexStore {
     this.stopBoundMs = options.stopBoundMs ?? STORE_STOP_BOUND_MS;
     this.handoverWindowMs = options.handoverWindowMs ?? STORE_HANDOVER_WINDOW_MS;
     this.write = options.write ?? atomicWriteChunks;
+  }
+
+  /** SB-17: the service supplies its live binding/retirement check before starting any follow. */
+  checkOwnerWith(owns: (key: StoreKey, owner: string) => boolean): void {
+    this.owns = owns;
   }
 
   /** Every build's files, as the queue last saw them (SI-3's cap counts them all). */
@@ -368,16 +376,41 @@ export class IndexStore {
    * under every build, whose header names the app session or whose transcript is one of `paths` goes. Rejects with an
    * IndexStoreEraseError, after trying everything, when anything could not be erased.
    */
-  purgeAppSession(appSessionId: string, paths: readonly string[]): Promise<void> {
+  purgeAppSession(appSessionId: string, paths: readonly (string | Promise<string>)[]): Promise<void> {
     this.move(this.appMoves, appSessionId);
-    for (const path of paths) this.move(this.pathMoves, path);
-    return this.purge([marker('owner', appSessionId), ...paths.map((path) => marker('path', path))], 'forgotten');
+    // Enqueue synchronously, even when a never-opened transcript's canonical path is still resolving.
+    // Assign it this purge's tick, not that of a later read or rebind.
+    const tick = this.tick;
+    const targets = paths.map((path) => {
+      const mark = (resolved: string) => {
+        if ((this.pathMoves.get(resolved) ?? 0) < tick) this.pathMoves.set(resolved, tick);
+        return marker('path', resolved);
+      };
+      return typeof path === 'string' ? mark(path) : path.then(mark);
+    });
+    return this.purge([marker('owner', appSessionId), ...targets], 'forgotten');
   }
 
-  /** The transcript was bound to another app session (SB-17): its generations move and every checkpoint of it, in every role and build, goes. */
-  rebound(path: string): Promise<void> {
-    this.move(this.pathMoves, path);
-    return this.purge([marker('path', path)], 'rebound');
+  // SB-17: a bind is a statement of ownership, not a report of a displaced pair. The catalog knows the
+  // real paths for these engine ids even before the first listing. One pass per batch, behind any rename
+  // already past its owner check; no disk walk of every historical session at each scan.
+  rebound(owners: ReadonlyMap<string, string>): Promise<void> {
+    this.barrier += 1;
+    return this.enqueue(async () => {
+      if (this.own === null) return;
+      const failures: Failures = { count: 0, codes: [] };
+      const failed = new Set<string>();
+      for (const [name, { header, bytes }] of this.catalog) {
+        const owner = owners.get(header.key.sessionId);
+        if (owner === undefined || owner === header.appSessionId) continue;
+        this.catalog.delete(name);
+        const before = failures.count;
+        await this.erase(join(this.own, name), 'rebound', bytes, failures);
+        if (failures.count > before) failed.add(bindingMarker(header));
+      }
+      await this.remember(failed);
+      throwIfFailed(failures);
+    });
   }
 
   /**
@@ -475,14 +508,16 @@ export class IndexStore {
       const bytes = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
       const file = join(own, name);
       const started = performance.now();
-      const written = await this.write(file, chunks, () => !fenced());
+      // SB-17: no await after this live ownership check and before requesting the rename.
+      const written = await this.write(file, chunks, () => !fenced() && this.owns(key, input.appSessionId));
       const writeMs = performance.now() - started;
       if (written === null) return this.refused('fence');
       this.report({ kind: 'written', bytes, writeMs });
-      // a forget or rebind that landed after the check: the purge queued behind this removes the file; it is not cataloged
-      if (fenced()) return { kind: 'written', bytes, writeMs };
+      // A forget queued after the check erases by path/owner even without the catalog. A rebind instead
+      // needs this catalog entry: do not recheck owns here and hide the file from the queued cleanup.
+      if (this.fenced(key.path, input.appSessionId, generation)) return { kind: 'written', bytes, writeMs };
       const usedMs = this.now();
-      await utimes(file, usedMs / 1000, usedMs / 1000).catch(() => {}); // recency in the file itself, so the cap survives a restart
+      if (!this.stopped) await utimes(file, usedMs / 1000, usedMs / 1000).catch(() => {}); // recency in the file itself, so the cap survives a restart
       this.catalog.set(name, { header, bytes, ino: written.ino, usedMs, gen: generation, stamp: this.tick });
       await this.enforceCap(name);
       return { kind: 'written', bytes, writeMs };
@@ -512,38 +547,42 @@ export class IndexStore {
   // catalog knows to match (whatever its file now holds), every file whose header cannot be read (it could be anyone's),
   // and every temp file (a write fenced or abandoned). What could not be erased is counted and the purge rejects once it
   // has tried everything (SB-15, SB-17).
-  private purge(names: string[], cause: StoreDeleteCause): Promise<void> {
+  private purge(names: (string | Promise<string>)[], cause: StoreDeleteCause): Promise<void> {
     return this.enqueue(async () => {
-      const targets = new Set(names);
+      const targets = new Set(await Promise.all(names));
       try {
         await this.purgeHere((header) => this.marked(header, targets), cause);
       } catch (error) {
-        // One empty 0600 marker per target. No path or id, no shared list to tear, and an in-memory retry even
-        // when the disk refuses the marker too. SB-20 still forbids all writes before exclusion is confirmed.
-        for (const name of targets) {
-          this.tombstones.add(name);
-          if (!this.confirmed || this.stopped) {
-            this.report({ kind: 'tombstone-failed' });
-            continue;
-          }
-          try {
-            await (await open(join(this.root, name), 'wx', 0o600)).close();
-          } catch (failure) {
-            if (codeOf(failure) !== 'EEXIST') this.report({ kind: 'tombstone-failed' });
-          }
-        }
+        await this.remember(targets);
         throw error;
       }
     });
   }
 
+  private async remember(targets: ReadonlySet<string>): Promise<void> {
+    // One empty 0600 marker per target. No path or id, no shared list to tear, and an in-memory retry even
+    // when the disk refuses the marker too. SB-20 still forbids all writes before exclusion is confirmed.
+    for (const name of targets) {
+      this.tombstones.add(name);
+      if (!this.confirmed || this.stopped) {
+        this.report({ kind: 'tombstone-failed' });
+        continue;
+      }
+      try {
+        await (await open(join(this.root, name), 'wx', 0o600)).close();
+      } catch (failure) {
+        if (codeOf(failure) !== 'EEXIST') this.report({ kind: 'tombstone-failed' });
+      }
+    }
+  }
+
   private marked(header: StoreHeader, targets = this.tombstones): boolean {
-    return targets.size > 0 && (targets.has(marker('owner', header.appSessionId)) || targets.has(marker('path', header.key.path)));
+    return targets.size > 0 && (targets.has(marker('owner', header.appSessionId)) || targets.has(marker('path', header.key.path)) || targets.has(bindingMarker(header)));
   }
 
   private async retryErases(): Promise<void> {
     for (const name of await this.listed(this.root, null)) {
-      if (/^\.forget-(owner|path)-[a-f0-9]{64}$/.test(name)) this.tombstones.add(name);
+      if (/^\.forget-(owner|path|binding)-[a-f0-9]{64}$/.test(name)) this.tombstones.add(name);
     }
     if (this.tombstones.size === 0) return;
     try {
