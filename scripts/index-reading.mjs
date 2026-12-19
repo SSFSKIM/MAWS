@@ -183,37 +183,81 @@ export function readingLines(reading) {
 // ---- the stored index's Acceptance 5 ---------------------------------------------------------------------------------
 
 const SLACK_MS = 50; // two processes' clocks, as load-release.ts reads them
-const ms1 = (v) => `${(Math.round(v * 10) / 10).toFixed(1)} ms`;
 const reading = (name, refusals, figures, evidence) => ({ name, refused: refusals.length === 0 ? null : refusals[0], figures: refusals.length === 0 ? figures : null, evidence });
 const within = (at, open) => at >= open.clickAt - SLACK_MS && at <= open.followingAt;
+// A published measurement is a finite nonnegative number, a byte count an integer too; anything else is no reading. The
+// evidence prints such a value as `unread`, never as NaN
+const measured = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const counted = (v) => measured(v) && Number.isInteger(v);
+const ms1 = (v) => (measured(v) ? `${(Math.round(v * 10) / 10).toFixed(1)} ms` : 'unread');
+const bytes = (v) => (counted(v) ? size(v) : 'unread');
+const secs = (v) => (typeof v === 'number' && Number.isFinite(v) ? `${(v / 1_000).toFixed(1)} s` : 'unread');
+const nil = (v) => v ?? null; // an omitted object reads as an absent one
+/** The first of `fields` of `record` that is no measurement (of `ints`, no byte count), as a refusal; null when all are. */
+function invalidField(record, what, fields, ints = []) {
+  const field = [...fields.filter((f) => !measured(record[f])), ...ints.filter((f) => !counted(record[f]))][0];
+  return field === undefined ? null : `${what} has no valid ${field}`;
+}
+const firstOf = (...checks) => checks.find((c) => c !== null) ?? null;
+/** Every entry a reading rests on must come from one engine host; a refusal when not, or when one names none. */
+function oneHost(entries) {
+  const present = entries.filter(([, e]) => e !== null);
+  const unnamed = present.find(([, e]) => typeof e.pid !== 'number');
+  if (unnamed !== undefined) return `the ${unnamed[0]} names no engine host`;
+  const pids = [...new Set(present.map(([, e]) => e.pid))];
+  return pids.length > 1 ? `its entries come from more than one engine host (pids ${pids.join(', ')})` : null;
+}
 
 function checkedLoad(c) {
   const why = [];
   if (c === undefined || c === null) return reading('checked load', ['the file holds no checked-load cycle'], null, []);
-  const { write, settled, append, eviction, back } = c;
-  const load = back?.load ?? null;
+  const write = nil(c.write);
+  const settled = nil(c.settled);
+  const append = nil(c.append);
+  const eviction = nil(c.eviction);
+  const back = nil(c.back);
+  const load = nil(back?.load);
+  const releasedPid = nil(c.releasedPid);
   if (c.invalid) why.push(`the cycle is invalid: ${c.invalid}`);
   if (write === null) why.push('no history checkpoint of the session was reported written before the append');
   else if (settled === null || append === null || settled.at > append.at) why.push("the store's writes were not confirmed settled after the checkpoint and before the append");
+  else {
+    const field = invalidField(write, 'the write entry', ['encodeMs', 'writeMs'], ['bytes']);
+    if (field !== null) why.push(field);
+  }
   if (append === null) why.push('no controlled append was made');
-  else if (!(append.bytes > 0)) why.push('the append was empty');
-  else if (append.sizeAfter - append.sizeBefore !== append.bytes) why.push(`the file grew by ${append.sizeAfter - append.sizeBefore} bytes, not the ${append.bytes} appended`);
+  else {
+    const field = invalidField(append, 'the append', [], ['bytes', 'sizeBefore', 'sizeAfter']);
+    if (field !== null) why.push(field);
+    else if (append.bytes === 0) why.push('the append was empty');
+    else if (append.sizeAfter - append.sizeBefore !== append.bytes) why.push(`the file grew by ${append.sizeAfter - append.sizeBefore} bytes, not the ${append.bytes} appended`);
+  }
   if (eviction === null) why.push('the eviction seam dropped nothing, so the switch back had no stored checkpoint to load in its place');
+  else {
+    const field = invalidField(eviction, 'the eviction', ['quietMs'], ['bytes']);
+    if (field !== null) why.push(field);
+  }
   if (back === null) why.push('the switch back was never ready');
   else if (back.how !== 'load') why.push(`the switch back was ${back.how} (cause ${back.cause ?? 'none named'}), not a load`);
   else if (back.cause !== 'checked') why.push(`the switch back was a load caused ${back.cause}, not checked: the prefix was not checked against the grown file`);
   else if (load === null) why.push('the load entry carries none of its figures');
   else {
-    if (load.usable !== 'answer' && load.usable !== 'prime') why.push(`the history follow's first usable result was a ${load.usable}, not its first complete answer`);
-    if (append !== null && load.suffixBytes !== append.bytes) why.push(`the load parsed ${load.suffixBytes} bytes past its checkpoint, not exactly the ${append.bytes} appended`);
-    if (append !== null && load.checkBytes !== append.sizeBefore) why.push(`the check read ${load.checkBytes} bytes, not the whole stored prefix (${append.sizeBefore} before the append)`);
-    if (c.releasedPid !== null && back.pid !== c.releasedPid) why.push(`the engine host that loaded (pid ${back.pid}) is not the one that released (pid ${c.releasedPid})`);
+    const field = firstOf(invalidField(load, 'the load entry', ['checkMs', 'suffixMs'], ['checkBytes', 'suffixBytes', 'prefixRowBytes']), invalidField(back, 'the switch back', ['ms'], ['bytesRead']), invalidField(c, 'the cycle', ['clickToLiveMs']));
+    if (field !== null) why.push(field);
+    else {
+      if (load.usable !== 'answer' && load.usable !== 'prime') why.push(`the history follow's first usable result was a ${load.usable}, not its first complete answer`);
+      if (append !== null && load.suffixBytes !== append.bytes) why.push(`the load parsed ${load.suffixBytes} bytes past its checkpoint, not exactly the ${append.bytes} appended`);
+      if (append !== null && load.checkBytes !== append.sizeBefore) why.push(`the check read ${load.checkBytes} bytes, not the whole stored prefix (${append.sizeBefore} before the append)`);
+      if (back.bytesRead !== load.checkBytes + load.suffixBytes) why.push(`the follower read ${back.bytesRead} bytes, not its check and suffix (${load.checkBytes + load.suffixBytes})`);
+    }
   }
+  const host = oneHost([['write entry', write], ['settle acknowledgement', settled], ['eviction', eviction], ['switch back', back], ['release', releasedPid === null ? null : { pid: releasedPid }]]);
+  if (host !== null) why.push(host);
   const evidence = [
-    write === null ? 'checkpoint: none written' : `checkpoint: history, written (encode ${ms1(write.encodeMs)}, write ${ms1(write.writeMs)}, ${size(write.bytes)})${settled === null ? ', writes never confirmed settled' : `, writes settled ${((settled.at - write.at) / 1_000).toFixed(1)} s after`}`,
-    append === null ? 'append: none' : `append: ${size(append.bytes)} onto ${size(append.sizeBefore)}${settled !== null ? `, ${((append.at - settled.at) / 1_000).toFixed(1)} s after the writes settled` : ''}`,
-    eviction === null ? 'eviction: none' : `eviction: ${size(eviction.bytes)} freed, then ${(eviction.quietMs / 1_000).toFixed(1)} s of quiet`,
-    back === null ? 'switch back: never ready' : `switch back: ${back.how}${back.cause === null ? '' : ` (${back.cause})`}, ${back.bytesRead === null ? 'bytes read unread' : `${size(back.bytesRead)} read`}, pid ${back.pid}${load === null ? '' : `, usable as its first ${load.usable}`}`,
+    write === null ? 'checkpoint: none written' : `checkpoint: history, written (encode ${ms1(write.encodeMs)}, write ${ms1(write.writeMs)}, ${bytes(write.bytes)})${settled === null ? ', writes never confirmed settled' : `, writes settled ${secs(settled.at - write.at)} after`}`,
+    append === null ? 'append: none' : `append: ${bytes(append.bytes)} onto ${bytes(append.sizeBefore)}${settled !== null ? `, ${secs(append.at - settled.at)} after the writes settled` : ''}`,
+    eviction === null ? 'eviction: none' : `eviction: ${bytes(eviction.bytes)} freed, then ${secs(eviction.quietMs)} of quiet`,
+    back === null ? 'switch back: never ready' : `switch back: ${back.how}${nil(back.cause) === null ? '' : ` (${back.cause})`}, ${nil(back.bytesRead) === null ? 'bytes read unread' : `${bytes(back.bytesRead)} read`}, pid ${back.pid}${load === null ? '' : `, usable as its first ${load.usable}`}`,
   ];
   const figures = load === null ? null : { checkMs: load.checkMs, checkBytes: load.checkBytes, suffixMs: load.suffixMs, suffixBytes: load.suffixBytes, prefixRowBytes: load.prefixRowBytes, usableMs: back.ms, usable: load.usable, clickToLiveMs: c.clickToLiveMs };
   return { ...reading(`checked load (cycle ${c.cycle})`, why, figures, evidence) };
@@ -222,69 +266,117 @@ function checkedLoad(c) {
 function storeOff(c) {
   if (c === undefined || c === null) return reading('store off', ['the file holds no store-off eviction cycle'], null, []);
   const why = [];
-  if (c.switched === null) why.push('the store was never confirmed switched off');
-  else if (c.clickAt !== null && c.switched.at > c.clickAt) why.push('the store was confirmed off only after the switch back began');
-  if (c.back === null) why.push('the switch back was never ready');
-  else if (c.back.how !== 'rebuild' || c.back.cause !== 'eviction') why.push(`the switch back was ${c.back.how} (cause ${c.back.cause ?? 'none named'}), not a rebuild caused by eviction`);
-  const evidence = [c.switched === null ? 'switch: never acknowledged off' : 'switch: acknowledged off before the click', c.back === null ? 'switch back: never ready' : `switch back: ${c.back.how}${c.back.cause === null ? '' : ` (${c.back.cause})`}, ${c.back.bytesRead === null ? 'bytes read unread' : `${size(c.back.bytesRead)} read`}`];
-  return reading(`store off (cycle ${c.cycle})`, why, c.back === null ? null : { readThroughMs: c.back.ms, bytesRead: c.back.bytesRead }, evidence);
+  const switched = nil(c.switched);
+  const back = nil(c.back);
+  const releasedPid = nil(c.releasedPid);
+  if (c.invalid) why.push(`the cycle is invalid: ${c.invalid}`);
+  if (switched === null) why.push('the store was never confirmed switched off');
+  else if (nil(c.clickAt) !== null && switched.at > c.clickAt) why.push('the store was confirmed off only after the switch back began');
+  if (back === null) why.push('the switch back was never ready');
+  else if (back.how !== 'rebuild' || back.cause !== 'eviction') why.push(`the switch back was ${back.how} (cause ${back.cause ?? 'none named'}), not a rebuild caused by eviction`);
+  else {
+    const field = invalidField(back, 'the switch back', ['ms'], ['bytesRead']);
+    if (field !== null) why.push(field);
+  }
+  const host = oneHost([['switch acknowledgement', switched], ['eviction', nil(c.eviction)], ['switch back', back], ['release', releasedPid === null ? null : { pid: releasedPid }]]);
+  if (host !== null) why.push(host);
+  const evidence = [switched === null ? 'switch: never acknowledged off' : 'switch: acknowledged off before the click', back === null ? 'switch back: never ready' : `switch back: ${back.how}${nil(back.cause) === null ? '' : ` (${back.cause})`}, ${nil(back.bytesRead) === null ? 'bytes read unread' : `${bytes(back.bytesRead)} read`}`];
+  return reading(`store off (cycle ${c.cycle})`, why, back === null ? null : { readThroughMs: back.ms, bytesRead: back.bytesRead }, evidence);
 }
 
-const openLine = (o) => (o.open === null ? 'open: none' : `open: ${o.open.clickToFollowingMs} ms from the click to following${o.open.restarted ? `, restarted (${o.open.restarted.join(', ')})` : ''}`);
-const wakeLine = (w) => (w === null ? 'load entry: none' : `load entry: ${w.cause}, usable as its ${w.usable}, check ${size(w.checkBytes)}, suffix ${size(w.suffixBytes)}, ${size(w.bytesRead)} read by the follower`);
+const openLine = (o) => (nil(o.open) === null ? 'open: none' : `open: ${measured(o.open.clickToFollowingMs) ? o.open.clickToFollowingMs : 'unread'} ms from the click to following${o.open.restarted ? `, restarted (${o.open.restarted.join(', ')})` : ''}`);
+const wakeLine = (w) => (w === null ? 'load entry: none' : `load entry: ${w.cause}, usable as its ${w.usable}, check ${bytes(w.checkBytes)}, suffix ${bytes(w.suffixBytes)}, ${bytes(w.bytesRead)} read by the follower`);
 const tailsLine = (t) => `tail-first reads begun: ${t === null ? 'unread' : t}`;
+const cpuLine = (c) => (c === null ? 'none' : `user ${ms1(c.userMs)}, system ${ms1(c.systemMs)} over ${ms1(c.ms)}, a ${c.load ? 'load' : 'read from nothing'}`);
+const LOAD_FIELDS = [['ms', 'checkMs', 'suffixMs'], ['bytesRead', 'checkBytes', 'suffixBytes', 'prefixRowBytes']];
+const CPU_FIELDS = ['userMs', 'systemMs', 'ms'];
 
 function fastLoad(f) {
   if (f === undefined || f === null) return reading('fast load', ['the file holds no reopen of a disk session'], null, []);
   const why = [];
-  const { write, settled, open, wake } = f;
+  const write = nil(f.write);
+  const settled = nil(f.settled);
+  const open = nil(f.open);
+  const wake = nil(f.wake);
+  const tails = nil(f.tails);
   if (open === null) why.push('the session was never reopened');
   else if (open.restarted) why.push(`the reopen's first attempt restarted (${open.restarted.join(', ')})`);
+  else {
+    const field = invalidField(open, 'the reopen', ['clickToFollowingMs']);
+    if (field !== null) why.push(field);
+  }
   if (write === null) why.push("no events checkpoint of the session was reported written before the reopen");
   else if (settled === null || (open !== null && settled.at > open.clickAt)) why.push("the store's writes were not confirmed settled before the reopen");
   if (wake === null) why.push('the reopen wrote no load entry: it was no load');
   else {
-    if (open !== null && !within(wake.at, open)) why.push("the load entry falls outside the reopen's span");
-    if (wake.cause !== 'fast') why.push(`the reopen was a load caused ${wake.cause}, not fast`);
-    if (wake.usable !== 'window') why.push(`the load was timed to its ${wake.usable}, not its window's commit`);
-    if (wake.checkBytes !== 0) why.push(`the load read ${wake.checkBytes} bytes to check its prefix`);
-    if (wake.bytesRead !== wake.checkBytes + wake.suffixBytes) why.push(`the follower read ${wake.bytesRead - wake.checkBytes - wake.suffixBytes} bytes beyond its check and suffix: a forward read of the prefix`);
+    const field = invalidField(wake, 'the load entry', ...LOAD_FIELDS);
+    if (field !== null) why.push(field);
+    else {
+      if (open !== null && !within(wake.at, open)) why.push("the load entry falls outside the reopen's span");
+      if (wake.cause !== 'fast') why.push(`the reopen was a load caused ${wake.cause}, not fast`);
+      if (wake.usable !== 'window') why.push(`the load was timed to its ${wake.usable}, not its window's commit`);
+      if (wake.checkBytes !== 0) why.push(`the load read ${wake.checkBytes} bytes to check its prefix`);
+      if (wake.bytesRead !== wake.checkBytes + wake.suffixBytes) why.push(`the follower read ${wake.bytesRead - wake.checkBytes - wake.suffixBytes} bytes beyond its check and suffix: a forward read of the prefix`);
+    }
   }
-  if (f.tails === null) why.push('whether a tail-first read began is unread (no engine host line on each side of the reopen)');
-  else if (f.tails !== 0) why.push(`${f.tails} tail-first read${f.tails === 1 ? '' : 's'} began over the reopen`);
-  const evidence = [write === null ? 'checkpoint: none written' : `checkpoint: events, written (encode ${ms1(write.encodeMs)}, write ${ms1(write.writeMs)}, ${size(write.bytes)})${settled === null ? ', writes never confirmed settled' : ', writes settled before the reopen'}`, openLine(f), wakeLine(wake), tailsLine(f.tails)];
+  if ((f.loads ?? 0) > 1) why.push(`the reopen has ${f.loads} load entries in its span, not exactly one`);
+  if ((f.backfills ?? 0) > 0) why.push(`the reopen also read from nothing (${f.backfills} read-through${f.backfills === 1 ? '' : 's'} in its span)`);
+  if (tails === null) why.push('whether a tail-first read began is unread (no engine host line on each side of the reopen)');
+  else if (tails !== 0) why.push(`${tails} tail-first read${tails === 1 ? '' : 's'} began over the reopen`);
+  const host = oneHost([['write entry', write], ['settle acknowledgement', settled], ['load entry', wake], ['tail counter', nil(f.tailsPid) === null ? null : { pid: f.tailsPid }]]);
+  if (host !== null) why.push(host);
+  const evidence = [write === null ? 'checkpoint: none written' : `checkpoint: events, written (encode ${ms1(write.encodeMs)}, write ${ms1(write.writeMs)}, ${bytes(write.bytes)})${settled === null ? ', writes never confirmed settled' : ', writes settled before the reopen'}`, openLine(f), wakeLine(wake), tailsLine(tails)];
   return reading('fast load', why, wake === null ? null : { usableMs: wake.ms, prefixRowBytes: wake.prefixRowBytes, checkBytes: wake.checkBytes, suffixBytes: wake.suffixBytes, clickToFollowingMs: open?.clickToFollowingMs ?? null }, evidence);
 }
 
-function cpuPerOpen(on, off) {
-  if (on === undefined || on === null || off === undefined || off === null) return reading('CPU per open', ['the file holds no pair of reopens'], null, []);
+function cpuPerOpen(onSide, offSide) {
+  if (onSide === undefined || onSide === null || offSide === undefined || offSide === null) return reading('CPU per open', ['the file holds no pair of reopens'], null, []);
   const why = [];
+  const sideOf = (o) => ({ open: nil(o.open), cpu: nil(o.cpu), wake: nil(o.wake), backfill: nil(o.backfill), cpus: o.cpus ?? 0, loads: o.loads ?? 0, backfills: o.backfills ?? 0 });
+  const on = { ...sideOf(onSide), write: nil(onSide.write), settled: nil(onSide.settled) };
+  const off = { ...sideOf(offSide), switched: nil(offSide.switched) };
   const side = (o, name) => {
     if (o.open === null) why.push(`the store-${name} reopen was never made`);
     else if (o.open.restarted) why.push(`the store-${name} reopen restarted`);
     if (o.cpu === null) why.push(`the store-${name} reopen has no CPU entry`);
-    else if (o.open !== null && !within(o.cpu.at, o.open)) why.push(`the store-${name} CPU entry falls outside its reopen's span`);
+    else {
+      const field = invalidField(o.cpu, `the store-${name} CPU entry`, CPU_FIELDS);
+      if (field !== null) why.push(field);
+      else if (o.cpus !== 1) why.push(`the store-${name} reopen has ${o.cpus} CPU entries in its span, not exactly one`);
+      else if (o.open !== null && !within(o.cpu.at, o.open)) why.push(`the store-${name} CPU entry falls outside its reopen's span`);
+    }
   };
   side(on, 'on');
   if (on.write === null || on.settled === null || (on.open !== null && on.settled.at > on.open.clickAt)) why.push("the store's writes were not confirmed settled before the store-on reopen");
   if (on.wake === null) why.push('the store-on reopen wrote no load entry: it is no load');
+  else if (on.loads !== 1) why.push(`the store-on reopen has ${on.loads} load entries in its span, not exactly one`);
   else if (on.cpu !== null && on.cpu.load !== true) why.push('the store-on CPU entry is not a load');
+  if (on.backfills > 0) why.push(`the store-on reopen also read from nothing (${on.backfills} read-through${on.backfills === 1 ? '' : 's'} in its span)`);
   side(off, 'off');
   if (off.switched === null) why.push('the store was never confirmed switched off');
   else if (off.open !== null && off.switched.at > off.open.clickAt) why.push('the store was confirmed off only after the store-off reopen began');
-  if (off.wake !== null) why.push('the store-off reopen loaded a checkpoint');
+  if (off.wake !== null || off.loads > 0) why.push('the store-off reopen loaded a checkpoint');
   if (off.cpu !== null && off.cpu.load !== false) why.push('the store-off CPU entry is a load');
   if (off.backfill === null) why.push('the store-off reopen wrote no read-through: it read nothing from the start');
+  else if (off.backfills !== 1) why.push(`the store-off reopen has ${off.backfills} read-throughs in its span, not exactly one`);
+  else {
+    const field = invalidField(off.backfill, 'the store-off read-through', ['ms']);
+    if (field !== null) why.push(field);
+  }
+  // the switch and both opens on one host: a restart between them makes the pair two hosts' figures
+  const host = oneHost([['store-on settle acknowledgement', on.settled], ['store-on load entry', on.wake], ['store-on CPU entry', on.cpu], ['store-off switch acknowledgement', off.switched], ['store-off read-through', off.backfill], ['store-off CPU entry', off.cpu]]);
+  if (host !== null) why.push(host);
   const cpuMs = (c) => Math.round((c.userMs + c.systemMs) * 10) / 10;
-  const evidence = [`store on: ${openLine(on)}; ${wakeLine(on.wake)}; CPU ${on.cpu === null ? 'none' : `user ${ms1(on.cpu.userMs)}, system ${ms1(on.cpu.systemMs)} over ${ms1(on.cpu.ms)}, a ${on.cpu.load ? 'load' : 'read from nothing'}`}`, `store off: ${openLine(off)}; ${off.wake === null ? 'no load entry' : 'a load entry'}; read-through ${off.backfill === null ? 'none' : `${off.backfill.ms} ms`}; CPU ${off.cpu === null ? 'none' : `user ${ms1(off.cpu.userMs)}, system ${ms1(off.cpu.systemMs)} over ${ms1(off.cpu.ms)}, a ${off.cpu.load ? 'load' : 'read from nothing'}`}`];
-  const figures = on.cpu === null || off.cpu === null ? null : { onCpuMs: cpuMs(on.cpu), offCpuMs: cpuMs(off.cpu), ratio: cpuMs(on.cpu) > 0 ? Math.round((cpuMs(off.cpu) / cpuMs(on.cpu)) * 1_000) / 1_000 : null, onMs: on.cpu.ms, offMs: off.cpu.ms };
+  const evidence = [`store on: ${openLine(on)}; ${wakeLine(on.wake)}; CPU ${cpuLine(on.cpu)}`, `store off: ${openLine(off)}; ${off.wake === null ? 'no load entry' : 'a load entry'}; read-through ${off.backfill === null ? 'none' : `${measured(off.backfill.ms) ? off.backfill.ms : 'unread'} ms`}; CPU ${cpuLine(off.cpu)}`];
+  const figures = why.length > 0 ? null : { onCpuMs: cpuMs(on.cpu), offCpuMs: cpuMs(off.cpu), ratio: cpuMs(on.cpu) > 0 ? Math.round((cpuMs(off.cpu) / cpuMs(on.cpu)) * 1_000) / 1_000 : null, onMs: on.cpu.ms, offMs: off.cpu.ms };
   return reading('CPU per open', why, figures, evidence);
 }
 
 function writeCost(writes) {
-  const list = writes ?? [];
-  const evidence = list.map((w) => `${w.session} ${w.role}: encode ${ms1(w.encodeMs)} on the queue, write ${ms1(w.writeMs)} off it, ${size(w.bytes)}`);
-  return reading('write cost', list.length === 0 ? ['no checkpoint was reported written'] : [], { writes: list.length }, evidence);
+  const list = (writes ?? []).filter((w) => w !== null && typeof w === 'object');
+  const evidence = list.map((w) => `${w.session} ${w.role}: encode ${ms1(w.encodeMs)} on the queue, write ${ms1(w.writeMs)} off it, ${bytes(w.bytes)}`);
+  const field = list.map((w) => invalidField(w, 'a write entry', ['encodeMs', 'writeMs'], ['bytes'])).find((f) => f !== null) ?? null;
+  return reading('write cost', list.length === 0 ? ['no checkpoint was reported written'] : field !== null ? [field] : [], { writes: list.length }, evidence);
 }
 
 /**

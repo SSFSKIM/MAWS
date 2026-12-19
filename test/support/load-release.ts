@@ -581,11 +581,16 @@ export function openCpuAfter(lines: readonly ReleaseLine[], session: string, sin
  * Null, never zero, when either side has no such line or the two are different hosts: what was counted is then unknown.
  */
 export function counterBetween(lines: readonly ReleaseLine[], name: string, from: number, to: number): number | null {
+  return counterSpan(lines, name, from, to)?.moved ?? null;
+}
+
+/** counterBetween's move with the pid of the one host both its lines came from; null when unread. */
+export function counterSpan(lines: readonly ReleaseLine[], name: string, from: number, to: number): { moved: number; pid: number } | null {
   const host = lines.filter((l) => l.role === 'engine-host' && l.counters !== undefined).sort((a, b) => a.at - b.at);
   const before = host.filter((l) => l.at <= from).at(-1);
   const after = host.find((l) => l.at >= to);
   if (before === undefined || after === undefined || before.pid !== after.pid) return null;
-  return (after.counters![name]?.n ?? 0) - (before.counters![name]?.n ?? 0);
+  return { moved: (after.counters![name]?.n ?? 0) - (before.counters![name]?.n ?? 0), pid: after.pid };
 }
 
 // What followRelease.json's `store` section holds (load-diag.ts, under `storeReadings`): each Acceptance 5 reading's
@@ -606,12 +611,16 @@ export function storeWritesFigure(lines: readonly ReleaseLine[], labels: Readonl
  * append, the seam's `on` acknowledged after that write (its queued writes settled), the append, the eviction and its
  * quiet, and the switch back as readyAfter read it, with the host that released.
  */
-export function checkedLoadEvidence(lines: readonly ReleaseLine[], session: string, o: { cycle: number; append: { at: number; bytes: number; sizeBefore: number; sizeAfter: number } | null; eviction: { at: number; bytes: number; quietMs: number } | null; clickAt: number | null; clickToLiveMs: number | null; back: Ready | null; releasedPid: number | null; invalid: string | null }) {
+// Every entry an Acceptance 5 reading rests on keeps the pid of the host that wrote it, so the reader can refuse a
+// reading pieced together across a restart (the whole-branch review's fix wave)
+type Evicted = { at: number; bytes: number; quietMs: number; pid: number };
+
+export function checkedLoadEvidence(lines: readonly ReleaseLine[], session: string, o: { cycle: number; append: { at: number; bytes: number; sizeBefore: number; sizeAfter: number } | null; eviction: Evicted | null; clickAt: number | null; clickToLiveMs: number | null; back: Ready | null; releasedPid: number | null; invalid: string | null }) {
   const until = o.append?.at ?? Infinity;
   const write = storeWriteBefore(lines, session, 'history', until);
   const settled = write === null ? null : storeSwitchedAfter(lines, true, write.at);
   const back = o.back === null ? null : { how: o.back.how, cause: o.back.cause, at: o.back.at, ms: o.back.ms, bytesRead: o.back.bytesRead, pid: o.back.pid, ...(o.back.load && { load: o.back.load }) };
-  return { cycle: o.cycle, write: write === null ? null : writeFigure(write), settled: settled === null ? null : { at: settled.at }, append: o.append, eviction: o.eviction, clickAt: o.clickAt, clickToLiveMs: o.clickToLiveMs, back, releasedPid: o.releasedPid, invalid: o.invalid };
+  return { cycle: o.cycle, write: write === null ? null : { ...writeFigure(write), pid: write.pid }, settled: settled === null ? null : { at: settled.at, pid: settled.pid }, append: o.append, eviction: o.eviction, clickAt: o.clickAt, clickToLiveMs: o.clickToLiveMs, back, releasedPid: o.releasedPid, invalid: o.invalid };
 }
 
 /**
@@ -621,17 +630,27 @@ export function checkedLoadEvidence(lines: readonly ReleaseLine[], session: stri
  * open's span from its click (less `slackMs` for two processes' clocks) to its `following`.
  */
 export function reopenEvidence(lines: readonly ReleaseLine[], session: string, open: { clickAt: number; followingAt: number; clickToFollowingMs: number; restarted: string[] | null } | null, slackMs = 50) {
-  if (open === null) return { open: null, wake: null, backfill: null, tails: null, cpu: null };
-  const inSpan = <T extends { at: number }>(entry: T | null) => (entry !== null && entry.at <= open.followingAt ? entry : null);
-  const wake = inSpan(loadAfter(lines, session, 'events', open.clickAt - slackMs));
-  const backfill = inSpan(hostEntries(lines, 'backfills').map(({ entry }) => entry).find((b) => b.session === session && !b.quiet && b.at >= open.clickAt - slackMs) ?? null);
-  const cpu = inSpan(openCpuAfter(lines, session, open.clickAt - slackMs));
+  if (open === null) return { open: null, wake: null, loads: 0, backfill: null, backfills: 0, tails: null, tailsPid: null, cpu: null, cpus: 0 };
+  // every entry of the session in the span, so a second attempt beside the first (a load and a cold read, two CPU
+  // entries) is counted, never hidden behind the first
+  const inSpan = ({ entry }: { entry: { session: string; at: number } }) => entry.session === session && entry.at >= open.clickAt - slackMs && entry.at <= open.followingAt;
+  const loads = hostEntries(lines, 'wakes').filter((found) => inSpan(found) && (found.entry.role ?? 'history') === 'events' && found.entry.kind === 'load');
+  const backfills = hostEntries(lines, 'backfills').filter((found) => inSpan(found) && !found.entry.quiet);
+  const cpus = hostEntries(lines, 'openCpu').filter(inSpan);
+  const wake = loads[0];
+  const backfill = backfills[0];
+  const cpu = cpus[0];
+  const tails = counterSpan(lines, 'fs.store.tail', open.clickAt, open.followingAt);
   return {
     open,
-    wake: wake === null ? null : loadFigure(wake),
-    backfill: backfill === null ? null : { at: backfill.at, ms: backfill.ms, bytesRead: backfill.bytesRead ?? null },
-    tails: counterBetween(lines, 'fs.store.tail', open.clickAt, open.followingAt),
-    cpu: cpu === null ? null : cpuFigure(cpu),
+    wake: wake === undefined ? null : { ...loadFigure(wake.entry as LoadEntry), pid: wake.pid },
+    loads: loads.length,
+    backfill: backfill === undefined ? null : { at: backfill.entry.at, ms: backfill.entry.ms, bytesRead: backfill.entry.bytesRead ?? null, pid: backfill.pid },
+    backfills: backfills.length,
+    tails: tails?.moved ?? null,
+    tailsPid: tails?.pid ?? null,
+    cpu: cpu === undefined ? null : { ...cpuFigure(cpu.entry), pid: cpu.pid },
+    cpus: cpus.length,
   };
 }
 
@@ -647,13 +666,16 @@ export function reopensEvidence(lines: readonly ReleaseLine[], session: string, 
   const settled = write === null ? null : storeSwitchedAfter(lines, true, write.at);
   const switched = o.offAskedAt === null ? null : storeSwitchedAfter(lines, false, o.offAskedAt);
   return {
-    fastLoad: { write: write === null ? null : writeFigure(write), settled: settled === null ? null : { at: settled.at }, ...reopenEvidence(lines, session, o.on) },
-    storeOffOpen: { switched: switched === null ? null : { at: switched.at }, ...reopenEvidence(lines, session, o.off) },
+    fastLoad: { write: write === null ? null : { ...writeFigure(write), pid: write.pid }, settled: settled === null ? null : { at: settled.at, pid: settled.pid }, ...reopenEvidence(lines, session, o.on) },
+    storeOffOpen: { switched: switched === null ? null : { at: switched.at, pid: switched.pid }, ...reopenEvidence(lines, session, o.off) },
   };
 }
 
-/** The store-off eviction cycle's evidence: the seam's `off` acknowledged after it was asked, and the switch back. */
-export function storeOffCycleEvidence(lines: readonly ReleaseLine[], o: { cycle: number; askedAt: number | null; clickAt: number | null; back: Ready | null }) {
+/**
+ * The store-off eviction cycle's evidence: the seam's `off` acknowledged after it was asked, the eviction, the switch
+ * back, the host that released, and the cycle's own invalid reason (load-diag.ts), each entry with its host.
+ */
+export function storeOffCycleEvidence(lines: readonly ReleaseLine[], o: { cycle: number; askedAt: number | null; eviction: Evicted | null; clickAt: number | null; back: Ready | null; releasedPid: number | null; invalid: string | null }) {
   const switched = o.askedAt === null ? null : storeSwitchedAfter(lines, false, o.askedAt);
-  return { cycle: o.cycle, switched: switched === null ? null : { at: switched.at }, clickAt: o.clickAt, back: o.back === null ? null : { how: o.back.how, cause: o.back.cause, ms: o.back.ms, bytesRead: o.back.bytesRead } };
+  return { cycle: o.cycle, switched: switched === null ? null : { at: switched.at, pid: switched.pid }, eviction: o.eviction, clickAt: o.clickAt, back: o.back === null ? null : { how: o.back.how, cause: o.back.cause, ms: o.back.ms, bytesRead: o.back.bytesRead, pid: o.back.pid }, releasedPid: o.releasedPid, invalid: o.invalid };
 }

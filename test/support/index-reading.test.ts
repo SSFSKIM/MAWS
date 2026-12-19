@@ -175,7 +175,7 @@ describe("the stored index's readings from followRelease.json", () => {
   const counted = (at: number, tails: number, more: Partial<ReleaseLine> = {}) => line(at, { counters: { 'fs.store.tail': { n: tails } }, ...more });
   // the release launch's lines: the history checkpoint, the store off and on, the checked load, the events checkpoint,
   // the store-on reopen (a fast load), the store off, the store-off reopen (a read from nothing)
-  function lines(o: { checked?: Record<string, unknown>; fast?: Record<string, unknown>; tailsOn?: number; noWrite?: boolean; rebuilt?: boolean } = {}): ReleaseLine[] {
+  function lines(o: { checked?: Record<string, unknown>; fast?: Record<string, unknown>; tailsOn?: number; noWrite?: boolean; rebuilt?: boolean; offHost?: number; onCold?: boolean; offCpuTwice?: boolean } = {}): ReleaseLine[] {
     return [
       counted(1_000, 3, o.noWrite ? {} : { storeWrites: [write(S300, 'history', 900)] }),
       counted(2_000, 3, { storeSwitches: [{ at: 1_500, enabled: false }] }), // cycle 6 off
@@ -185,18 +185,18 @@ describe("the stored index's readings from followRelease.json", () => {
       counted(30_000, 3, { storeWrites: [write(DISK, 'events', 29_000)] }),
       counted(31_000, 3, { storeSwitches: [{ at: 30_500, enabled: true }] }),
       counted(39_000, 3), // before the store-on reopen
-      counted(41_000, 3 + (o.tailsOn ?? 0), { wakes: [load(40_010, 'events', { cause: 'fast', usable: 'window', ms: 160, prefixRowBytes: 900 * 1_024, ...o.fast })], openCpu: [{ session: DISK, role: 'events', at: 40_005, ms: 165, userMs: 90, systemMs: 10, load: true }] }),
-      counted(50_000, 3, { storeSwitches: [{ at: 49_000, enabled: false }] }),
-      counted(52_000, 4, { backfills: [{ session: DISK, quiet: false, at: 51_020, ms: 900, bytesRead: 100 * MIB }], openCpu: [{ session: DISK, role: 'events', at: 51_010, ms: 980, userMs: 1_100, systemMs: 100, load: false }] }),
+      counted(41_000, 3 + (o.tailsOn ?? 0), { wakes: [load(40_010, 'events', { cause: 'fast', usable: 'window', ms: 160, prefixRowBytes: 900 * 1_024, ...o.fast })], openCpu: [{ session: DISK, role: 'events', at: 40_005, ms: 165, userMs: 90, systemMs: 10, load: true }], ...(o.onCold && { backfills: [{ session: DISK, quiet: false, at: 40_020, ms: 300, bytesRead: 100 * MIB }] }) }),
+      counted(50_000, 3, { pid: o.offHost ?? 41, storeSwitches: [{ at: 49_000, enabled: false }] }),
+      counted(52_000, 4, { backfills: [{ session: DISK, quiet: false, at: 51_020, ms: 900, bytesRead: 100 * MIB }], openCpu: [{ session: DISK, role: 'events', at: 51_010, ms: 980, userMs: 1_100, systemMs: 100, load: false }, ...(o.offCpuTwice ? [{ session: DISK, role: 'events' as const, at: 51_015, ms: 970, userMs: 1_000, systemMs: 90, load: false }] : [])] }),
     ];
   }
   const open = (clickAt: number, followingAt: number) => ({ clickAt, followingAt, clickToFollowingMs: followingAt - clickAt, restarted: null });
-  function file(o: Parameters<typeof lines>[0] & { append?: { at: number; bytes: number; sizeBefore: number; sizeAfter: number } | null; on?: ReturnType<typeof open> | null } = {}) {
+  function file(o: Parameters<typeof lines>[0] & { append?: { at: number; bytes: number; sizeBefore: number; sizeAfter: number } | null; on?: ReturnType<typeof open> | null; checkedInvalid?: string; offInvalid?: string; evictedBy?: number } = {}) {
     const l = lines(o);
     const append = o.append === undefined ? { at: 9_600, bytes: APPENDED, sizeBefore: PREFIX, sizeAfter: PREFIX + APPENDED } : o.append;
     const store = {
-      checkedLoad: checkedLoadEvidence(l, S300, { cycle: 8, append, eviction: { at: 9_500, bytes: 30 * MIB, quietMs: 10_050 }, clickAt: 20_000, clickToLiveMs: 310.5, back: readyAfter(l, S300, 19_000), releasedPid: 41, invalid: null }),
-      storeOff: storeOffCycleEvidence(l, { cycle: 6, askedAt: 1_400, clickAt: 7_900, back: readyAfter(l, S300, 7_000) }),
+      checkedLoad: checkedLoadEvidence(l, S300, { cycle: 8, append, eviction: { at: 9_500, bytes: 30 * MIB, quietMs: 10_050, pid: o.evictedBy ?? 41 }, clickAt: 20_000, clickToLiveMs: 310.5, back: readyAfter(l, S300, 19_000), releasedPid: 41, invalid: o.checkedInvalid ?? null }),
+      storeOff: storeOffCycleEvidence(l, { cycle: 6, askedAt: 1_400, eviction: { at: 7_700, bytes: 30 * MIB, quietMs: 10_000, pid: o.evictedBy ?? 41 }, clickAt: 7_900, back: readyAfter(l, S300, 7_000), releasedPid: 41, invalid: o.offInvalid ?? null }),
       ...reopensEvidence(l, DISK, { on: o.on === undefined ? open(40_000, 40_400) : o.on, off: open(51_000, 51_950), offAskedAt: 48_900 }),
       writes: storeWritesFigure(l, new Map([[S300, 'resumed-300'], [DISK, 'disk-1']])),
       error: null,
@@ -279,7 +279,7 @@ describe("the stored index's readings from followRelease.json", () => {
     f.store.storeOff.switched = null;
     expect(refusal(f, 'store off')).toBe('the store was never confirmed switched off');
     const loaded = file();
-    loaded.store.storeOff.back = { how: 'load', cause: 'fast', ms: 100, bytesRead: 0 };
+    loaded.store.storeOff.back = { how: 'load', cause: 'fast', ms: 100, bytesRead: 0, pid: 41 };
     expect(refusal(loaded, 'store off')).toBe('the switch back was load (cause fast), not a rebuild caused by eviction');
   });
 
@@ -296,6 +296,53 @@ describe("the stored index's readings from followRelease.json", () => {
     expect(indexReading(f).notes).toEqual([]);
     // without the store section the opens print as they did before
     expect(readingLines(indexReading(followRelease()))).toContain('  open 1: 3000 ms to following, 30.000 ms per MiB; 40 ms to backfilling; backfills.ms 2900 (pid 41)');
+  });
+
+  // the whole-branch review's fix wave (M4): a cycle's own invalid reason, and the host of every entry a reading rests on
+  test("a checked load or store-off cycle the step found invalid is refused for it, and so is one read across two hosts", () => {
+    const restarted = 'the engine host that released (pid 41) is not the one that made the session ready after the switch (pid 52)';
+    expect(refusal(file({ checkedInvalid: restarted }), 'checked load')).toBe(`the cycle is invalid: ${restarted}`);
+    expect(refusal(file({ offInvalid: restarted }), 'store off')).toBe(`the cycle is invalid: ${restarted}`);
+    expect(refusal(file({ evictedBy: 52 }), 'checked load')).toBe('its entries come from more than one engine host (pids 41, 52)');
+    expect(refusal(file({ evictedBy: 52 }), 'store off')).toBe('its entries come from more than one engine host (pids 41, 52)');
+    const otherAck = file();
+    otherAck.store.storeOff.switched = { at: 1_500, pid: 52 };
+    expect(refusal(otherAck, 'store off')).toBe('its entries come from more than one engine host (pids 52, 41)');
+  });
+
+  test('a reopen span holding a conflicting attempt, more than one CPU entry, or a switch from another host is refused', () => {
+    expect(refusal(file({ onCold: true }), 'fast load')).toBe('the reopen also read from nothing (1 read-through in its span)');
+    expect(refusal(file({ onCold: true }), 'CPU per open')).toBe('the store-on reopen also read from nothing (1 read-through in its span)');
+    expect(refusal(file({ offCpuTwice: true }), 'CPU per open')).toBe('the store-off reopen has 2 CPU entries in its span, not exactly one');
+    expect(refusal(file({ offHost: 52 }), 'CPU per open')).toBe('its entries come from more than one engine host (pids 41, 52)');
+    expect(file().store.fastLoad).toMatchObject({ loads: 1, backfills: 0, cpus: 1, wake: { pid: 41 }, cpu: { pid: 41 }, tailsPid: 41 });
+  });
+
+  test('a record missing a published measurement, or one not a finite nonnegative number, is refused, never a NaN figure', () => {
+    const drop = (mutate: (f: ReturnType<typeof file>) => void) => {
+      const f = file();
+      mutate(f);
+      return f;
+    };
+    const back = (f: ReturnType<typeof file>) => f.store.checkedLoad.back as unknown as { load: Record<string, unknown>; bytesRead: unknown };
+    expect(refusal(drop((f) => delete back(f).load.checkMs), 'checked load')).toBe('the load entry has no valid checkMs');
+    expect(refusal(drop((f) => delete back(f).load.prefixRowBytes), 'checked load')).toBe('the load entry has no valid prefixRowBytes');
+    expect(refusal(drop((f) => (back(f).load.suffixBytes = APPENDED + 0.5)), 'checked load')).toBe('the load entry has no valid suffixBytes');
+    expect(refusal(drop((f) => (back(f).bytesRead = 0)), 'checked load')).toBe(`the follower read 0 bytes, not its check and suffix (${PREFIX + APPENDED})`);
+    expect(refusal(drop((f) => delete (f.store.storeOffOpen.cpu as Record<string, unknown> | null)!.userMs), 'CPU per open')).toBe('the store-off CPU entry has no valid userMs');
+    expect(refusal(drop((f) => delete (f.store.writes[0] as Record<string, unknown>).writeMs), 'write cost')).toBe('a write entry has no valid writeMs');
+    expect(refusal(drop((f) => ((f.store.fastLoad.wake as Record<string, unknown> | null)!.ms = -1)), 'fast load')).toBe('the load entry has no valid ms');
+    // an omitted object is an explicit refusal, never a throw
+    const omitted = drop((f) => {
+      delete (f.store.fastLoad as Record<string, unknown>).write;
+      delete (f.store.checkedLoad as Record<string, unknown>).back;
+      delete (f.store.storeOffOpen as Record<string, unknown>).open;
+    });
+    expect(refusal(omitted, 'fast load')).toBe("no events checkpoint of the session was reported written before the reopen");
+    expect(refusal(omitted, 'checked load')).toBe('the switch back was never ready');
+    expect(refusal(omitted, 'CPU per open')).toBe("the store's writes were not confirmed settled before the store-on reopen");
+    const lines = storeLines(storeReading(omitted)!);
+    expect(lines.join('\n')).not.toMatch(/NaN|undefined/);
   });
 
   test('a file without the store section has no store reading, and the command prints it as before', () => {

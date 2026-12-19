@@ -658,11 +658,13 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     const off = storeCycles[6];
     const checked = storeCycles[8];
     const dropped8 = evictions[8] ?? null;
+    const dropped6 = evictions[6] ?? null;
     return {
       figure: 'the stored index’s Acceptance 5: evidence for each reading, judged by scripts/index-reading.mjs',
       appendBytesAsked: STORE_APPEND_BYTES,
-      checkedLoad: checkedLoadEvidence(lines, longest.id, { cycle: 8, append: appended, eviction: dropped8 === null ? null : { at: dropped8.at, bytes: dropped8.bytes, quietMs: dropped8.quietMs }, clickAt: checked?.clickAt ?? null, clickToLiveMs: checked?.clickToLiveMs ?? null, back: checked?.back ?? null, releasedPid: checked?.releasedPid ?? null, invalid: checked === undefined ? 'the checked-load cycle did not run' : null }),
-      storeOff: storeOffCycleEvidence(lines, { cycle: 6, askedAt: storeOffAskedAt, clickAt: off?.clickAt ?? null, back: off?.back ?? null }),
+      checkedLoad: checkedLoadEvidence(lines, longest.id, { cycle: 8, append: appended, eviction: dropped8 === null ? null : { at: dropped8.at, bytes: dropped8.bytes, quietMs: dropped8.quietMs, pid: dropped8.pid }, clickAt: checked?.clickAt ?? null, clickToLiveMs: checked?.clickToLiveMs ?? null, back: checked?.back ?? null, releasedPid: checked?.releasedPid ?? null, invalid: checked === undefined ? 'the checked-load cycle did not run' : checked.invalid }),
+      // each cycle's own invalid reason carried through (a host restarted after the eviction, a seam that dropped nothing)
+      storeOff: storeOffCycleEvidence(lines, { cycle: 6, askedAt: storeOffAskedAt, eviction: dropped6 === null ? null : { at: dropped6.at, bytes: dropped6.bytes, quietMs: dropped6.quietMs, pid: dropped6.pid }, clickAt: off?.clickAt ?? null, back: off?.back ?? null, releasedPid: off?.releasedPid ?? null, invalid: off === undefined ? 'the store-off cycle did not run' : off.invalid }),
       writes: storeWritesFigure(lines, labels),
       error: null as string | null,
     };
