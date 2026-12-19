@@ -114,6 +114,8 @@ async function runScript(variant: Variant): Promise<Run> {
   let endpoint: Endpoint | null = null;
   let sminos: FakeSminos | null = null;
   try {
+    // Keep the capture's pre-peer hub vocabulary too: a current Registry negotiates an extra RL1 peer-status.
+    await hub.registryLacks('peers');
     const admin = ((await (await hub.fetchAs(ADMIN, '/api/me')).json()) as { member: { id: string } }).member.id;
     const device: TestDevice = await newDevice(DEVICE);
     const recovery = await generateSigningKey();

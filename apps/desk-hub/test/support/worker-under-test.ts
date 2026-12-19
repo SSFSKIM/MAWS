@@ -286,6 +286,27 @@ export class Registry extends DeployedRegistry {
     return super.keepsStore();
   }
 
+  async setRelayPresence(...args: Parameters<DeployedRegistry['setRelayPresence']>): ReturnType<DeployedRegistry['setRelayPresence']> {
+    const fault = this.ctx.storage.kv.get<string>('lacks');
+    const update = args[1];
+    if (!update.renewOnly) {
+      if ((fault === 'presence-offline' && !update.online) || (fault === 'presence-status' && update.sminosPeerRpc)) throw new Error('injected presence failure');
+      if (fault === 'presence-short' && update.sminosPeerRpc) update.expires = Date.now() + 300;
+    }
+    return super.setRelayPresence(...args);
+  }
+
+  machinesPresence(): ReturnType<DeployedRegistry['machinesPresence']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'presence-snapshot') throw new Error('injected snapshot failure');
+    return super.machinesPresence();
+  }
+
+  /** Armed `peers`, refused as a Registry on the code before Phase 3 peer presence would refuse it. */
+  keepsPeers(): ReturnType<DeployedRegistry['keepsPeers']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'peers') throw new TypeError('The RPC receiver does not implement the method "keepsPeers".');
+    return super.keepsPeers();
+  }
+
   /** Armed, a read throws while the fault has throws left; every read is counted. */
   async projectPage(after: string | null): ReturnType<DeployedRegistry['projectPage']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'projects') throw new TypeError('The RPC receiver does not implement the method "projectPage".');
@@ -735,6 +756,15 @@ export class Machine extends DeployedMachine {
     if (left <= 0) return;
     this.ctx.storage.kv.put(`relay-fault:${method}`, left - 1);
     throw new Error(`a failure the suite injected into ${method}`);
+  }
+
+  relayPresence(...args: Parameters<DeployedMachine['relayPresence']>): ReturnType<DeployedMachine['relayPresence']> {
+    this.relayFault('relayPresence');
+    return super.relayPresence(...args);
+  }
+  relayCerts(...args: Parameters<DeployedMachine['relayCerts']>): ReturnType<DeployedMachine['relayCerts']> {
+    this.relayFault('relayCerts');
+    return super.relayCerts(...args);
   }
 
   relayRevoke(...args: Parameters<DeployedMachine['relayRevoke']>): ReturnType<DeployedMachine['relayRevoke']> {

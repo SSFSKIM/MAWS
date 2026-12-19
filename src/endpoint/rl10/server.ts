@@ -30,6 +30,10 @@ export const RL10_PROTOCOL = { major: 1, minor: 0 } as const;
 export const LINE_LIMIT = 1024 * 1024;
 /** How long a connection has to send its hello. */
 export const HELLO_MS = 10_000;
+/** Max concurrent short-lived `peer-hello` client connections on the RL10 socket (Phase 3, C4). */
+export const PEER_DOOR_MAX = 32;
+/** Idle timeout for a short-lived `peer-hello` client connection. */
+export const PEER_DOOR_IDLE_MS = 120_000;
 /**
  * The lines read and not yet handed on, at most (one read past it at most): one of sminos's upload passes
  * (`UPLOAD_AHEAD`), while sminos's lane holds the rest.
@@ -48,6 +52,7 @@ export interface Rl10Connection {
   send(frame: object): void;
   close(): void;
   readonly closed: boolean;
+  readonly signal?: AbortSignal;
 }
 
 export type ServerHandlers = {
@@ -55,6 +60,12 @@ export type ServerHandlers = {
   hello(connection: Rl10Connection, hello: Frame): void | Promise<void>;
   frame(connection: Rl10Connection, frame: Frame): void | Promise<void>;
   closed(connection: Rl10Connection): void;
+};
+
+export type PeerDoorHandlers = {
+  hello(connection: Rl10Connection, hello: Frame): void | Promise<void>;
+  frame(connection: Rl10Connection, frame: Frame): void | Promise<void>;
+  closed?(connection: Rl10Connection): void;
 };
 
 export type Rl10Info = { socket: string; pid: number; build: string; token: string; protocol: 1 };
@@ -80,6 +91,7 @@ export class Rl10Server {
   readonly #stateDir: () => string;
   readonly #build: string;
   readonly #handlers: ServerHandlers;
+  readonly #peerDoor: PeerDoorHandlers | undefined;
   readonly #log: (line: string) => void;
   #server: Server | null = null;
   /** The state directory `rl10.json` was written to. */
@@ -87,13 +99,15 @@ export class Rl10Server {
   #path: string | null = null;
   #token: Buffer | null = null;
   #current: Connection | null = null;
+  readonly #peers = new Set<Connection>();
   #next = 1;
 
   /** `stateDir` is read as it serves (the module's, once started). */
-  constructor(options: { stateDir: () => string; build: string; handlers: ServerHandlers; log(line: string): void }) {
+  constructor(options: { stateDir: () => string; build: string; handlers: ServerHandlers; peerDoor?: PeerDoorHandlers; log(line: string): void }) {
     this.#stateDir = options.stateDir;
     this.#build = options.build;
     this.#handlers = options.handlers;
+    this.#peerDoor = options.peerDoor;
     this.#log = options.log;
   }
 
@@ -151,24 +165,54 @@ export class Rl10Server {
     this.#path = null;
     this.#current?.close();
     this.#current = null;
+    for (const peer of [...this.#peers]) peer.close();
+    this.#peers.clear();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     this.#log('endpoint: RL10 is no longer served (rl10.json removed)');
   }
 
   #accept(socket: Socket): void {
     const connection = new Connection(this.#next++, socket, this.#log);
-    let hello = true;
-    const timer = setTimeout(() => connection.close(), HELLO_MS);
-    timer.unref?.();
+    let mode: 'init' | 'main' | 'peer' = 'init';
+    let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => connection.close(), HELLO_MS);
+    idleTimer.unref?.();
+    const bumpPeerIdle = () => {
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => connection.close(), PEER_DOOR_IDLE_MS);
+      idleTimer.unref?.();
+    };
+    connection.onClose(() => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    });
     connection.read(async (line) => {
-      if (hello) {
-        hello = false;
-        clearTimeout(timer);
+      if (mode === 'init') {
+        if (idleTimer !== null) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
         const frame = parse(line);
+        if (frame?.t === 'peer-hello' && this.#peerDoor !== undefined && this.#tokenMatches(frame.token)) {
+          if (this.#peers.size >= PEER_DOOR_MAX) {
+            this.#log('endpoint: RL10 peer-hello rejected (concurrency limit)');
+            return connection.close();
+          }
+          mode = 'peer';
+          this.#peers.add(connection);
+          bumpPeerIdle();
+          connection.onClose(() => {
+            this.#peers.delete(connection);
+            this.#peerDoor?.closed?.(connection);
+          });
+          return this.#peerDoor.hello(connection, frame);
+        }
         if (frame?.t !== 'hello' || !this.#tokenMatches(frame.token)) {
           this.#log('endpoint: an RL10 connection without the token was closed');
           return connection.close();
         }
+        mode = 'main';
         const previous = this.#current;
         this.#current = connection;
         previous?.close();
@@ -179,7 +223,18 @@ export class Rl10Server {
         return this.#handlers.hello(connection, frame);
       }
       const frame = connection.assemble(line);
-      if (frame !== null) await this.#handlers.frame(connection, frame);
+      if (frame === null) return;
+      if (mode === 'peer') {
+        if (idleTimer !== null) clearTimeout(idleTimer);
+        idleTimer = null;
+        try {
+          await this.#peerDoor?.frame(connection, frame);
+        } finally {
+          if (!connection.closed) bumpPeerIdle();
+        }
+      } else {
+        await this.#handlers.frame(connection, frame);
+      }
     });
   }
 
@@ -203,6 +258,8 @@ class Connection implements Rl10Connection {
   readonly #log: (line: string) => void;
   readonly #parts = new PartAssembler();
   readonly #closers: Array<() => void> = [];
+  readonly #lifetime = new AbortController();
+  readonly signal = this.#lifetime.signal;
   #buffer = Buffer.alloc(0);
   #closed = false;
 
@@ -300,6 +357,7 @@ class Connection implements Rl10Connection {
   #end(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#lifetime.abort();
     for (const run of this.#closers) run();
   }
 }
