@@ -762,6 +762,10 @@ export class Machine extends DeployedMachine {
     this.relayFault('relayPresence');
     return super.relayPresence(...args);
   }
+  relayCerts(...args: Parameters<DeployedMachine['relayCerts']>): ReturnType<DeployedMachine['relayCerts']> {
+    this.relayFault('relayCerts');
+    return super.relayCerts(...args);
+  }
 
   relayRevoke(...args: Parameters<DeployedMachine['relayRevoke']>): ReturnType<DeployedMachine['relayRevoke']> {
     this.relayFault('relayRevoke');

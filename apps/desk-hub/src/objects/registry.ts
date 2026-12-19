@@ -145,6 +145,8 @@ CREATE TABLE IF NOT EXISTS machine_states (
 CREATE TABLE IF NOT EXISTS presence_owed (
   observer TEXT NOT NULL, machine TEXT NOT NULL, attempts INTEGER NOT NULL, due INTEGER NOT NULL,
   PRIMARY KEY (observer, machine));
+CREATE TABLE IF NOT EXISTS certs_owed (
+  observer TEXT PRIMARY KEY, attempts INTEGER NOT NULL, due INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS relay_presence (
   ref TEXT PRIMARY KEY,
   generation INTEGER NOT NULL,
@@ -1271,6 +1273,7 @@ export class Registry extends DurableObject<Env> {
     this.sweepProjects(now);
     this.sweepPresence(now);
     this.retryPresence(now);
+    this.retryCerts(now);
     await this.sweepRevocations();
     await this.sweepOrphans();
     // As the channels' pass, the alarm's alone: a redemption sweeps too, on the route Access does not guard, and the
@@ -1413,6 +1416,8 @@ export class Registry extends DurableObject<Env> {
     }
     const retry = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM presence_owed').one().due;
     if (retry !== null) next.push(retry);
+    const certRetry = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM certs_owed').one().due;
+    if (certRetry !== null) next.push(certRetry);
     const purge = this.storeGate.nextDue(now);
     if (purge !== null) next.push(purge);
     if (next.length === 0) return;
@@ -1879,11 +1884,33 @@ export class Registry extends DurableObject<Env> {
   }
 
   private broadcastCerts(): void {
-    const org = this.ensureOrg().id;
     for (const { ref } of this.sql.exec<{ ref: string }>('SELECT ref FROM relays').toArray()) {
-      void this.env.MACHINE.get(this.env.MACHINE.idFromName(relayObjectName(org, ref)))
-        .relayCerts()
-        .catch(() => {});
+      this.ctx.waitUntil(this.deliverCerts(ref));
+    }
+  }
+
+  private async deliverCerts(observer: string, attempts = 0): Promise<void> {
+    try {
+      const name = relayObjectName(this.ensureOrg().id, observer);
+      await this.env.MACHINE.get(this.env.MACHINE.idFromName(name)).relayCerts();
+    } catch (error) {
+      if (lacksMethod(error, 'relayCerts')) return;
+      const due = Date.now() + retryDelay(Math.min(attempts + 1, RETRY_ATTEMPTS), this.retryBaseMs(), error);
+      this.sql.exec(
+        'INSERT INTO certs_owed (observer, attempts, due) VALUES (?, ?, ?) ON CONFLICT(observer) DO UPDATE SET attempts = excluded.attempts, due = excluded.due',
+        observer, attempts + 1, due,
+      );
+      await this.scheduleAlarm();
+    }
+  }
+
+  private retryCerts(now: number): void {
+    const rows = this.sql.exec<{ observer: string; attempts: number }>(
+      'SELECT observer, attempts FROM certs_owed WHERE due <= ?', now,
+    ).toArray();
+    for (const row of rows) {
+      this.sql.exec('DELETE FROM certs_owed WHERE observer = ?', row.observer);
+      this.ctx.waitUntil(this.deliverCerts(row.observer, row.attempts));
     }
   }
 

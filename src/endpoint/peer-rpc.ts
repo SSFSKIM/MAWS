@@ -690,7 +690,8 @@ export class PeerRpc {
     const action = frame.t === 'peer-rpc';
     const tombstone = frame.t === 'peer-tombstone';
     const recovery = tombstone || frame.t === 'peer-query';
-    let targetRef = recovery && isMachineRef(frame.targetRef) ? frame.targetRef : null;
+    const pinnedAction = action && frame.targetRef !== undefined;
+    let targetRef = (recovery || pinnedAction) && isMachineRef(frame.targetRef) ? frame.targetRef : null;
     let dispatched = false;
     let answered = false;
     const result = (state: string, fields: Record<string, unknown> = {}) => {
@@ -705,7 +706,8 @@ export class PeerRpc {
     if (!action && !recovery) return refuse('unknown-frame', 'unsupported peer door frame');
     if (!OP_ID.test(opId) || !isIsoMillis(frame.opCreated)) return refuse('malformed', 'invalid opId or opCreated');
     const opCreated = frame.opCreated;
-    const target = action ? frame.target : targetRef;
+    if (pinnedAction && !targetRef) return refuse('malformed', 'invalid targetRef');
+    const target = pinnedAction ? targetRef : action ? frame.target : targetRef;
     if (typeof target !== 'string' || !target.trim()) return refuse('malformed', action ? 'missing target' : 'invalid targetRef');
     const timeout = typeof frame.timeoutMs === 'number' && Number.isFinite(frame.timeoutMs) && frame.timeoutMs > 0
       ? Math.min(300_000, frame.timeoutMs) : action ? PEER_RPC_TIMEOUT_MS : PEER_QUERY_TIMEOUT_MS;
@@ -719,7 +721,7 @@ export class PeerRpc {
       const hub = this.#ctx.target();
       const org = this.#ctx.org();
       if (this.#stopped || !identity || !hub || !org) throw new PeerCallError('not-enrolled', 'endpoint is not enrolled or ready');
-      const ref = await bounded(this.#resolveTargetRef(action ? target.trim() : target, recovery), budget);
+      const ref = await bounded(this.#resolveTargetRef(action ? target.trim() : target, recovery || pinnedAction), budget);
       if (!ref) throw new PeerCallError('unknown-machine', 'unknown target machine');
       targetRef = ref;
       if (ref === identity.ref) throw new PeerCallError('wrong-machine', 'cannot peer-RPC self');

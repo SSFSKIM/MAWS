@@ -310,6 +310,28 @@ describe('desk-hub Phase 3 peer presence, certs push, rollout negotiation, and b
     }
   }, 8000);
 
+  it('redelivers a dropped certificate retirement notification without reconnecting', async () => {
+    const key = await provisioningKey(hub, ADMIN, { label: 'devcloud-retry', prefix: 'vmr-', max_uses: null, offline_revoke_s: null });
+    const delegation: DelegationKey = { id: key.id, key: await generateSigningKey() };
+    await accept((s) => s.delegations.push(delegationFor(key.key, delegation.key.pub, 'org')));
+    const observer = endpoint(macA);
+    try {
+      await observer.connect();
+      await observer.next((f) => f.t === 'machines-all', 'snapshot');
+      const fromCert = observer.frames.length;
+      const vm = await enrollDelegated(hub.url, key.token, 'vmr-retry', delegation);
+      await observer.next((f) => f.t === 'certs', 'initial cert notice', fromCert);
+      await hub.relayFault(macA.ref, 'relayCerts', 1);
+      const from = observer.frames.length;
+      const ret = await retirement(ORG, vm.key, delegation);
+      expect((await hub.fetchAs(ADMIN, '/api/org/cert-retirements', { body: ret })).status).toBe(201);
+      await observer.next((f) => f.t === 'certs', 'recovered cert retirement notice', from, 4000);
+      expect(observer.ends).toEqual([]);
+    } finally {
+      await observer.close();
+    }
+  }, 15_000);
+
   it('forces reconnect rather than leaving discovery without a snapshot', async () => {
     const ep = endpoint(macA);
     await hub.registryLacks('presence-snapshot');

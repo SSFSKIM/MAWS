@@ -894,6 +894,26 @@ describe('peer target standing and discovery', () => {
     }
   });
 
+  it('rejects a pinned action targetRef that disappeared instead of falling back to a same-named machine', async () => {
+    const { peer, vm } = await setup('http://127.0.0.1:1');
+    const send = vi.fn();
+    try {
+      peer.hubWelcomed(['peers']);
+      // Even though `target` resolves to an active machine by name, explicit pinned `targetRef` MUST NOT fall back to name lookup!
+      await peer.handleDoorFrame({ id: 7, send, close() {}, closed: false }, {
+        t: 'peer-rpc', id: '7', opId: 'pinned-miss-0001', opCreated: new Date().toISOString(),
+        target: 'target', targetRef: 'ref_vanished_00000001', rpc: 'peer.spawn', args: { task: 'test', cwd: '/repo' },
+      });
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({
+        t: 'peer-result', id: '7', opId: 'pinned-miss-0001', targetRef: 'ref_vanished_00000001',
+        state: 'refused', code: 'unknown-machine',
+      }));
+      expect(vm).not.toBe('ref_vanished_00000001');
+    } finally {
+      peer.stop();
+    }
+  });
+
   it('coalesces unknown refs and advertises settings changes only while running', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const { peer, statuses, sync, change, vm } = await setup();
