@@ -220,6 +220,26 @@ describe('the stored index through the service', () => {
     }
   });
 
+  it('a reconnect scan transfers a provisional request waiting on the SI-2 stat to the replacement sender', async () => {
+    const next = '22222222-2222-4222-8222-222222222222' as SessionId;
+    await fixture.addTranscript('/work', next, [row('fresh', null)]);
+    await service.scan([]);
+    await seed();
+    let reached!: () => void;
+    const waiting = new Promise<void>((resolve) => (reached = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    beforeStat = async () => { beforeStat = undefined; reached(); await gate; };
+    const pending = service.eventsSnapshot(APP, null, { provisional: true });
+    await waiting;
+    const rebound = service.scan([{ sessionId: next, appSessionId: APP, size: 0, mtimeMs: 0 }]);
+    release!();
+    await rebound;
+    expect(await pending).toMatchObject({ complete: false, events: [] });
+    // No second request: the renderer is waiting for this sender's window and following.
+    await expect.poll(() => events('fs.followState').at(-1)?.state).toBe('following');
+    expect(delivered().filter((e) => e.kind === 'user.message')).toMatchObject([{ content: 'fresh' }]);
+  });
+
   it('a resume unfollow during the SI-2 stat invalidates the old request even with the same binding', async () => {
     await seed();
     let reached!: () => void;
@@ -346,6 +366,54 @@ describe('the stored index through the service', () => {
     expect(await files()).toEqual([]);
   });
 
+  it('an unbound startup keeps the checkpoint for a subsequent binding to its owner', async () => {
+    await seed();
+    service.stop();
+    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'linux', floorBytes: 0, report: reportStore });
+    service = new FsService({ paths: fixture.paths, indexStore: store, emit: () => true, watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }) });
+    await service.start();
+    await store.settled();
+    expect(store.lookup(key())?.appSessionId).toBe(APP);
+    expect(await store.read(key(), { owner: APP })).toBeNull(); // unknown is not permission to load
+    await service.bind([{ sessionId: ID, appSessionId: APP }]);
+    await service.eventsSnapshot(APP, null, { provisional: true });
+    expect(loaded()).toMatchObject([{ kind: 'load', cause: 'fast' }]);
+  });
+
+  it('a sweep repairs a missed rebind after a transient stat failure dropped the catalog entry', async () => {
+    await seed(true);
+    await store.sweep(async () => { throw new Error('temporary'); });
+    expect(store.lookup(key(true))).toBeNull();
+    await service.bind([{ sessionId: ID, appSessionId: OTHER }]);
+    await store.settled();
+    expect(await files()).toHaveLength(1); // the catalog-only rebind could not see the file
+    await store.sweep();
+    expect(await files()).toEqual([]);
+    expect(store.lookup(key(true))).toBeNull();
+  });
+
+  it('a displaced start cannot mistake the new owner’s valid checkpoint for a bad one', async () => {
+    const read = store.read.bind(store);
+    let reached!: () => void;
+    const waiting = new Promise<void>((resolve) => (reached = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.spyOn(store, 'read').mockImplementation(async (key, options) => {
+      if (options?.owner === APP) { reached(); await gate; }
+      return read(key, options);
+    });
+    const stale = service.eventsSnapshot(APP, null);
+    await waiting;
+    const changed = service.bind([{ sessionId: ID, appSessionId: OTHER }]);
+    await service.eventsSnapshot(OTHER, null);
+    await store.settled();
+    expect(store.lookup(key())?.appSessionId).toBe(OTHER);
+    release!();
+    await Promise.all([changed, stale]);
+    await store.settled();
+    expect(store.lookup(key())?.appSessionId).toBe(OTHER);
+    expect(await files()).toHaveLength(1);
+  });
+
   it('rejects another owner on a fresh host before either role opens and does not load under shadow', async () => {
     await seed();
     await start(OTHER);
@@ -419,6 +487,7 @@ describe('the stored index through the service', () => {
 
   it('an index fault in a loaded suffix takes IX-18 once with no second load', async () => {
     await seed(true);
+    logs.length = 0;
     await fixture.appendLines(path, [row('u2', 'u1')]);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.spyOn(TranscriptIndex.prototype, 'add').mockImplementationOnce(() => { throw new Error('test'); });
@@ -426,6 +495,7 @@ describe('the stored index through the service', () => {
     await expect.poll(() => [...follows().values()][0]?.follow.backfillDone).toBe(true);
     expect((await service.eventsSnapshot(APP, null, {}, true)).events.map((e) => e.id)).toContain('u2');
     expect(loaded()).toMatchObject([{ kind: 'rebuild', cause: 'index-error' }]);
+    expect(logs.join(' ')).not.toMatch(/app-one|11111111|jsonl/);
     expect(readProbe()!.counters['fs.index.fallback']).toBeUndefined();
   });
 

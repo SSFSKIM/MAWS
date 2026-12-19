@@ -197,7 +197,7 @@ export class IndexStore {
   private readonly appMoves = new Map<string, number>();
   private readonly removals = new Map<string, number>(); // a key's file name → the tick of its last remove
   private readonly tombstones = new Set<string>();
-  private owns: (key: StoreKey, owner: string) => boolean = () => true;
+  private ownership: (key: StoreKey, owner: string) => boolean | null = () => true;
   private stopped = false;
   private opening: Promise<void> | null = null;
   private opened = false;
@@ -217,9 +217,14 @@ export class IndexStore {
     this.write = options.write ?? atomicWriteChunks;
   }
 
-  /** SB-17: the service supplies its live binding/retirement check before starting any follow. */
-  checkOwnerWith(owns: (key: StoreKey, owner: string) => boolean): void {
-    this.owns = owns;
+  // SB-17: false means a known mismatch or retirement; null means no binding yet. An unknown
+  // binding preserves the file across startup, but only a positive answer allows a read or rename.
+  checkOwnerWith(check: (key: StoreKey, owner: string) => boolean | null): void {
+    this.ownership = check;
+  }
+
+  private owns(key: StoreKey, owner: string): boolean {
+    return this.ownership(key, owner) === true;
   }
 
   /** Every build's files, as the queue last saw them (SI-3's cap counts them all). */
@@ -266,6 +271,8 @@ export class IndexStore {
    */
   async read(key: StoreKey, options: { owner?: string } = {}): Promise<StoreSnapshot | null> {
     if (this.own === null || !this.opened) return null;
+    // A start superseded while waiting for its turn must not delete the new owner's valid checkpoint.
+    if (options.owner !== undefined && !this.owns(key, options.owner)) return null;
     const name = storeFileName(key);
     const entry = this.visible(name);
     if (entry === null) return null;
@@ -296,6 +303,7 @@ export class IndexStore {
     } finally {
       await handle.close().catch(() => {});
     }
+    if (options.owner !== undefined && !this.owns(key, options.owner)) return null;
     const parsed = verify(raw, name);
     const fail = (cause: StoreDeleteCause) => {
       this.report({ kind: 'miss', reason: cause === 'owner' ? 'owner' : 'bad' });
@@ -403,14 +411,18 @@ export class IndexStore {
       for (const [name, { header, bytes }] of this.catalog) {
         const owner = owners.get(header.key.sessionId);
         if (owner === undefined || owner === header.appSessionId) continue;
-        this.catalog.delete(name);
-        const before = failures.count;
-        await this.erase(join(this.own, name), 'rebound', bytes, failures);
-        if (failures.count > before) failed.add(bindingMarker(header));
+        await this.eraseRebound(name, header, bytes, failures, failed);
       }
       await this.remember(failed);
       throwIfFailed(failures);
     });
+  }
+
+  private async eraseRebound(name: string, header: StoreHeader, bytes: number, failures: Failures, failed: Set<string>): Promise<void> {
+    this.catalog.delete(name);
+    const before = failures.count;
+    await this.erase(join(this.own!, name), 'rebound', bytes, failures);
+    if (failures.count > before) failed.add(bindingMarker(header));
   }
 
   /**
@@ -645,6 +657,8 @@ export class IndexStore {
     const own = this.own!;
     const at = this.tick;
     const seen = new Set<string>();
+    const failures: Failures = { count: 0, codes: [] };
+    const failed = new Set<string>();
     for (const name of await this.listed(own, null)) {
       const file = join(own, name);
       if (name.endsWith('.tmp')) {
@@ -670,10 +684,20 @@ export class IndexStore {
           continue;
         }
       }
+      // A transient stat failure can leave a file off the catalog through a rebind. Check again
+      // at the point of cataloging; an unbound transcript is not evidence of an owner change.
+      if (this.ownership(prefix.header.key, prefix.header.appSessionId) === false) {
+        await this.eraseRebound(name, prefix.header, prefix.bytes, failures, failed);
+        continue;
+      }
       seen.add(name);
       const known = this.catalog.get(name);
       const usedMs = known?.ino === prefix.ino ? Math.max(known.usedMs, prefix.mtimeMs) : prefix.mtimeMs;
       this.catalog.set(name, { header: prefix.header, bytes: prefix.bytes, ino: prefix.ino, usedMs, gen: known?.ino === prefix.ino ? known.gen : at, stamp: known?.ino === prefix.ino ? known.stamp : at });
+    }
+    if (failed.size > 0) {
+      await this.remember(failed);
+      this.report({ kind: 'retry-failed' });
     }
     for (const name of [...this.catalog.keys()]) if (!seen.has(name)) this.catalog.delete(name);
     let foreign = 0;

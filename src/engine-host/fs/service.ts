@@ -365,7 +365,11 @@ export class FsService {
     if (options.indexStore) {
       this.stored = new StoredIndex(options.indexStore, this.log, options.storeMinBytes);
       // SB-17: the answer at commit, not what this producer saw at its start or how the binding got here.
-      options.indexStore.checkOwnerWith((key, owner) => !this.retiring.has(owner as AppSessionId) && this.bindings.appIdOf(key.sessionId as SessionId) === owner);
+      options.indexStore.checkOwnerWith((key, owner) => {
+        if (this.retiring.has(owner as AppSessionId)) return false;
+        const bound = this.bindings.appIdOf(key.sessionId as SessionId);
+        return bound === null ? null : bound === owner; // before main's first scan: preserve, never load or write
+      });
     }
     this.openReader = options.openReader ?? ((locate) => new FsFileReader(locate));
     this.reconcileMs = options.reconcileMs ?? RECONCILE_MS;
@@ -570,10 +574,12 @@ export class FsService {
     // its key is released at once, and when it resolves `ensureFollow` stops it instead of storing it.
     return Promise.all(
       [...moved].map((appSessionId) => {
-        this.invalidateTailDecisions(appSessionId);
+        const deciding = this.invalidateTailDecisions(appSessionId);
         const starts = [...this.starting].filter(([key]) => key.startsWith(`${appSessionId}\0`));
         for (const [key] of starts) this.starting.delete(key);
-        const followed = this.dropStaleFollows(appSessionId) || starts.some(([key]) => key === followKey(appSessionId, null));
+        // A provisional reader waiting on SI-2 expects a window even if it had no start in the map yet.
+        // Transfer that demand on rebind; the resume handoff below deliberately consumes it instead (IX-36).
+        const followed = this.dropStaleFollows(appSessionId) || deciding || starts.some(([key]) => key === followKey(appSessionId, null));
         return this.refollow(appSessionId, followed, starts.map(([, starting]) => starting));
       }),
     ).then(() => this.stored?.fenced());
@@ -733,8 +739,10 @@ export class FsService {
     }
   }
 
-  private invalidateTailDecisions(owner: AppSessionId): void {
+  private invalidateTailDecisions(owner: AppSessionId): boolean {
+    const before = this.tailDecisions.size;
     for (const decision of this.tailDecisions) if (decision.owner === owner) this.tailDecisions.delete(decision);
+    return this.tailDecisions.size !== before;
   }
 
   // 2026-11-24, tail-first: whether a newest window may be read from the transcript's end: only for a session nothing
@@ -1121,7 +1129,7 @@ export class FsService {
     // the host's own stop drops every follow at once: only a drop while it runs is told
     // B-17: a store recovery names only the role, even when the store no longer has a producer.
     const role = entry.agentId !== null ? 'agent' : entry.quiet ? 'history' : 'events';
-    if (!this.stopped) this.log(`[fs] follow ${storeRecovery ? role : followName(entry)}: dropped${reason === undefined ? '' : reason === FOLLOW_RELEASED ? ' (its session no longer open anywhere)' : ' (read again)'}`);
+    if (!this.stopped) this.log(`[fs] follow ${storeRecovery || entry.producer ? role : followName(entry)}: dropped${reason === undefined ? '' : reason === FOLLOW_RELEASED ? ' (its session no longer open anywhere)' : ' (read again)'}`);
   }
 
   // `fs.unfollow`: stops the follower, and with agentId null every follower of the session (the session's own lifecycle:
@@ -1388,16 +1396,16 @@ export class FsService {
   }
 
   private followSession(appSessionId: AppSessionId, sessionId: SessionId, after: Promise<unknown> | null = null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
-    return this.startSession(appSessionId, sessionId, false, after, producer, recovery);
+    return this.startFollow(appSessionId, sessionId, false, after, producer, recovery);
   }
 
   private quietFollow(appSessionId: AppSessionId, sessionId: SessionId, after: Promise<unknown> | null = null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
-    return this.startSession(appSessionId, sessionId, true, after, producer, recovery);
+    return this.startFollow(appSessionId, sessionId, true, after, producer, recovery);
   }
 
   // SB-17, SB-18: both roles start under the same producer fence, before the tail wait and the listing.
   // A replaced follow is cold even if a checkpoint appeared while it was starting (SB-10).
-  private async startSession(owner: AppSessionId, session: SessionId, quiet: boolean, after: Promise<unknown> | null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
+  private async startFollow(owner: AppSessionId, session: SessionId, quiet: boolean, after: Promise<unknown> | null, producer?: Producer, recovery?: Recovery): Promise<FollowEntry> {
     const path = this.listed.get(session)?.path;
     if (!producer && !recovery && path && this.stored) producer = await this.stored.begin(path, session, owner, quiet ? 'history' : 'events');
     await after;
