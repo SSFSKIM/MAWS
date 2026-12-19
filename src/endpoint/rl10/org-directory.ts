@@ -19,12 +19,38 @@
 // sminos matches a stored signer by any of the three (`signer_revoked`), so a device id or member id still in the head is
 // never named: one member's revoked device must not revoke their other device's words.
 import { machineProjectId } from 'desk-hub/protocol';
-import { isMachineCert, isSigned, keyId, directoryMachineNames, machineNameKey, standingCertNames, type Certificates, type OrgState } from 'org-protocol';
+import { directoryMachines, isMachineCert, isSigned, keyId, directoryMachineNames, machineNameKey, machineOwners, ownerMembers, standingCertNames, type Certificates, type MachinePresence, type OrgState, type ProjectsRecord } from 'org-protocol';
+
+export type MachineCheckoutInfo = { id: string; name: string; path: string };
+
+export type OrgDirectoryMachine = {
+  name: string;
+  online: boolean;
+  seen: string | null;
+  retired?: true;
+  ref?: string | null;
+  endpoint_peer_rpc?: boolean;
+  sminos_peer_rpc?: boolean;
+  read_only?: boolean | null;
+  allow_peer_rpc?: boolean | null;
+  ceiling?: string | null;
+  owner_eligible?: boolean;
+  checkouts?: MachineCheckoutInfo[];
+};
 
 export type OrgDirectory = {
   t: 'org';
+  hub_connected?: boolean;
   projects: Array<{ id: string; name: string; kind: 'hub' | 'machine'; machine?: string; retired: boolean }>;
-  machines: Array<{ name: string; online: boolean; seen: string | null; retired?: true }>;
+  machines: OrgDirectoryMachine[];
+};
+
+export type PeerDirectoryContext = {
+  hubConnected: boolean;
+  selfRef: string;
+  selfStatus: { sminosPeerRpc: boolean; readOnly: boolean; allowPeerRpc: boolean; ceiling: string };
+  presence(ref: string): MachinePresence | null;
+  recordsByMachine(): Map<string, ProjectsRecord>;
 };
 
 export type RevocationSet = { version: number; devices: string[]; members: string[]; keys: string[] };
@@ -33,19 +59,81 @@ export type RevocationSet = { version: number; devices: string[]; members: strin
  * DX2's `org` frame from the head; `seen` gives each machine name's newest relayed event time, `hub` the hub projects of
  * the registry (none named by a machine's own project, none of them `hub: false`).
  */
-export async function orgDirectory(head: OrgState, certificates: Certificates, now: Date, seen: (name: string) => string | null, hub: ReadonlyArray<{ id: string; name: string }> = []): Promise<OrgDirectory> {
+export async function orgDirectory(
+  head: OrgState,
+  certificates: Certificates,
+  now: Date,
+  seen: (name: string) => string | null,
+  hub: ReadonlyArray<{ id: string; name: string }> = [],
+  peers?: PeerDirectoryContext,
+): Promise<OrgDirectory> {
   const names = directoryMachineNames(head, certificates, now);
   const refs = new Set(head.machines.map((m) => m.ref));
   const enrolled = new Set([...head.machines, ...head.machineNames.filter((p) => refs.has(p.ref))].map((m) => machineNameKey(m.name)));
   const standing = await standingCertNames(head, certificates, now);
   const retired = (name: string) => !enrolled.has(machineNameKey(name)) && !standing.has(machineNameKey(name));
+  const projects = [
+    ...hub.map((p) => ({ id: p.id, name: p.name, kind: 'hub' as const, retired: false })),
+    ...names.map((name) => ({ id: machineProjectId(head.org, name), name, kind: 'machine' as const, machine: name, retired: retired(name) })),
+  ];
+  if (peers === undefined) {
+    return {
+      t: 'org',
+      projects,
+      machines: names.map((name) => ({ name, online: false, seen: seen(name), ...(retired(name) ? { retired: true as const } : {}) })),
+    };
+  }
+  const { machines: activeMachines } = await directoryMachines(head, certificates, now);
+  const refByNameKey = new Map<string, string>();
+  for (const m of activeMachines) refByNameKey.set(machineNameKey(m.name), m.ref);
+  const selfOwnersRaw = await machineOwners(head, peers.selfRef, certificates, now);
+  const selfMembers = selfOwnersRaw === null ? [] : ownerMembers(head, selfOwnersRaw);
+  const records = peers.recordsByMachine();
+  const machines: OrgDirectoryMachine[] = await Promise.all(
+    names.map(async (name): Promise<OrgDirectoryMachine> => {
+      const isRet = retired(name);
+      const ref = isRet ? null : (refByNameKey.get(machineNameKey(name)) ?? null);
+      const live = ref !== null ? peers.presence(ref) : null;
+      const isSelf = ref === peers.selfRef;
+      const relayedSeen = seen(name);
+      const liveSeen = live?.seen ?? null;
+      const bestSeen = liveSeen !== null && (relayedSeen === null || liveSeen > relayedSeen) ? liveSeen : relayedSeen;
+      let ownerEligible = false;
+      if (ref !== null && selfMembers.length > 0) {
+        const targetOwners = await machineOwners(head, ref, certificates, now);
+        if (targetOwners !== null) {
+          const targetSet = new Set(ownerMembers(head, targetOwners));
+          ownerEligible = targetSet.size > 0 && selfMembers.every((m) => targetSet.has(m));
+        }
+      }
+      const rec = ref !== null ? records.get(ref) : undefined;
+      const checkouts: MachineCheckoutInfo[] =
+        rec === undefined
+          ? []
+          : rec.locations
+              .filter((loc) => loc.state === undefined)
+              .map((loc) => ({ id: loc.id, name: loc.name, path: loc.path }));
+      return {
+        name,
+        online: isSelf ? peers.hubConnected : (live?.online ?? false),
+        seen: bestSeen,
+        ...(isRet ? { retired: true as const } : {}),
+        ref,
+        endpoint_peer_rpc: isSelf ? true : (live?.endpointPeerRpc ?? false),
+        sminos_peer_rpc: isSelf ? peers.selfStatus.sminosPeerRpc : (live?.sminosPeerRpc ?? false),
+        read_only: isSelf ? peers.selfStatus.readOnly : (live?.readOnly ?? null),
+        allow_peer_rpc: isSelf ? peers.selfStatus.allowPeerRpc : (live?.allowPeerRpc ?? null),
+        ceiling: isSelf ? peers.selfStatus.ceiling : (live?.ceiling ?? null),
+        owner_eligible: ownerEligible,
+        checkouts,
+      };
+    }),
+  );
   return {
     t: 'org',
-    projects: [
-      ...hub.map((p) => ({ id: p.id, name: p.name, kind: 'hub' as const, retired: false })),
-      ...names.map((name) => ({ id: machineProjectId(head.org, name), name, kind: 'machine' as const, machine: name, retired: retired(name) })),
-    ],
-    machines: names.map((name) => ({ name, online: false, seen: seen(name), ...(retired(name) ? { retired: true as const } : {}) })),
+    hub_connected: peers.hubConnected,
+    projects,
+    machines,
   };
 }
 

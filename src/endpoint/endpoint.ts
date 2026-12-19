@@ -106,7 +106,8 @@ import { EndpointOrg, type OrgChange } from './org-sync';
 import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
-import { aboveCeiling, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
+import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
+import { PeerRpc } from './peer-rpc';
 import { completeProvisioning, provisionInto, type DelegatedInput } from './provision';
 import { retireInto, type Retired } from './retire';
 import { owns } from './grades';
@@ -303,6 +304,8 @@ export class Endpoint implements EndpointModule {
   readonly assetHolds: AssetHolds;
   /** The project registry (registry.ts): the machine's projects record, the held records, and the services' seam. */
   readonly registry: Registry;
+  /** Phase 3: live machine presence, peer-machine RL2 channels, and local RL10 peer-hello door. */
+  readonly peerRpc: PeerRpc;
   /** The project registry's M12: `maws`'s read of the org's projects, the registry's own (Interfaces §H's RegistryRead). */
   get registryRead(): RegistryRead {
     return this.registry;
@@ -589,7 +592,7 @@ export class Endpoint implements EndpointModule {
       build: options.build ?? 'unknown',
       now: this.deps.now,
       log,
-      ...(this.store === null ? {} : { capabilities: [RL1_CAPABILITIES.audience, RL1_CAPABILITIES.store] }),
+      capabilities: [RL1_CAPABILITIES.audience, RL1_CAPABILITIES.peers, ...(this.store === null ? [] : [RL1_CAPABILITIES.store])],
       target,
       hooks: {
         welcome: ({ generation, capabilities }) => {
@@ -601,6 +604,7 @@ export class Endpoint implements EndpointModule {
           this.#reach?.judge(); // C6.4 (R6): the link is up
           this.rl10.hubWelcomed();
           this.registry.hubWelcomed();
+          this.peerRpc.hubWelcomed(capabilities);
           void this.syncNow();
           void this.endpointRecords.issue();
           void this.listings.welcome().then(() => this.notifier.welcome());
@@ -616,8 +620,11 @@ export class Endpoint implements EndpointModule {
           this.#retries.clear();
           this.#target = 0;
           this.registry.hubEnded();
+          this.peerRpc.hubEnded();
         },
         projects: (frame) => this.registry.hubFrame(frame),
+        machines: (frame) => this.peerRpc.hubMachines(frame),
+        certs: () => void this.#syncAfter(),
         ...(this.store === null ? {} : { storeAsk: (frame: StoreAskFrame) => this.store?.asked(frame) }),
         confirmed: (upTo) => this.notifier.confirmed(upTo), // C6.3 (V16): the hub's relay took the frames up to `upTo`
         state: (version) => void this.#syncTo(version),
@@ -709,6 +716,27 @@ export class Endpoint implements EndpointModule {
       ...(options.uplink === undefined ? {} : { uplink: options.uplink }),
       ...(options.authorization?.offers === undefined ? {} : { offers: options.authorization.offers }), // P5 O8 M6b: the welcome's `record`
       registry: { directory: () => this.registry.directory() },
+      peerDirectory: () => {
+        const ref = this.#services?.machine.ref;
+        if (!ref) return undefined;
+        const pol = this.policy.current();
+        return {
+          hubConnected: this.peerRpc.presence.ready,
+          selfRef: ref,
+          selfStatus: {
+            sminosPeerRpc: this.rl10.peerRpcSupported,
+            readOnly: pol.read_only,
+            allowPeerRpc: allowsPeerRpc(pol),
+            ceiling: this.peerRpc.effectiveCeiling(),
+          },
+          presence: (r) => this.peerRpc.presence.get(r),
+          recordsByMachine: () => this.registry.recordsByMachine(),
+        };
+      },
+      peerDoor: {
+        hello: (conn) => this.peerRpc.handleDoorHello(conn),
+        frame: (conn, frame) => this.peerRpc.handleDoorFrame(conn, frame),
+      },
     });
     this.registry = new Registry({
       ref: () => (this.#services?.machine.ref ?? '') as MachineRef,
@@ -730,6 +758,8 @@ export class Endpoint implements EndpointModule {
     this.rl10.onLink((connected) => {
       if (connected) this.registry.sminosLinked();
       this.registry.knownMoved();
+      // The RL10 hello already restates the directory and revocations immediately after these listeners.
+      this.peerRpc.publishStatus();
     });
     this.rl10.onProjects(() => this.registry.knownMoved());
     this.channels = new Channels({
@@ -750,7 +780,49 @@ export class Endpoint implements EndpointModule {
       admitted: (channel) => this.clientPorts.admit(channel), // P5 O7 M5c
     });
     this.clientPorts = new ClientPorts({ services: () => this.#services, log });
-    this.hub.setChannels(this.channels.relay(this.hub));
+    const selfRl10 = this.rl10;
+    this.peerRpc = new PeerRpc({
+      identity: () => {
+        const id = this.#identity();
+        const enrollment = this.#state?.enrolled ? this.#state.enrollment : null;
+        if (id === null || enrollment === null) return null;
+        return {
+          org: enrollment.org,
+          ref: id.ref,
+          name: enrollment.name,
+          key: id.key,
+          build: id.build,
+          capabilities: ['peer-rpc'],
+          ...(enrollment.cert !== undefined ? { cert: enrollment.cert } : {}),
+        };
+      },
+      target,
+      org: () => (this.#identity() === null || !this.#org?.ready ? null : this.#org),
+      adopt: (states, transitions) => this.#org?.adopt(states, transitions) ?? Promise.resolve(),
+      policy: () => this.policy.current(),
+      settingsMode: () => this.#settingsMode(),
+      sendHub: (frame) => this.hub.send(frame),
+      syncAfter: () => this.#syncAfter(),
+      rl10: {
+        get peerRpcSupported() {
+          return selfRl10.peerRpcSupported;
+        },
+        sessionOwners: (sessionId) => {
+          if (!selfRl10.connected || !selfRl10.members.linked() || selfRl10.members.restating) return null;
+          const m = selfRl10.members.get(sessionId);
+          return m?.owners ?? null;
+        },
+        peerRpc: (peerRef, msg, fp) => selfRl10.peerRpc(peerRef, msg, fp),
+        peerQuery: (peerRef, opId, opCreated) => selfRl10.peerQuery(peerRef, opId, opCreated),
+        peerTombstone: (peerRef, opId, opCreated) => selfRl10.peerTombstone(peerRef, opId, opCreated),
+        onPeerResult: (listener) => selfRl10.onPeerResult(listener),
+        restate: () => void selfRl10.restate(),
+      },
+      now: this.deps.now,
+      log,
+    });
+    this.policy.onChange(() => this.peerRpc.policyMoved());
+    this.hub.setChannels(this.peerRpc.wrapRelayedChannels(this.hub, this.channels.relay(this.hub)));
     const authorization = options.authorization ?? {};
     const home = authorization.home;
     this.checkoutBounds = new CheckoutBounds(home === undefined ? undefined : () => [home]);
@@ -1108,6 +1180,7 @@ export class Endpoint implements EndpointModule {
       this.artifactRanks.clear();
       this.streams.recheck();
       this.subscriptions.recheck();
+      this.peerRpc.adopted();
       void this.#judge();
       void this.rl10.adopted();
       this.registry.adopted();
@@ -1211,6 +1284,7 @@ export class Endpoint implements EndpointModule {
     this.#timer = null;
     // No action more; those in flight record their results first (up to 2 s), then the subscriptions and channels close.
     await this.actions.stop();
+    this.peerRpc.stop();
     this.subscriptions.stop();
     this.sheetCount?.stop(); // C6.3: the watch outside the spine stops with it
     this.rl10.members.stopMarks();
@@ -1286,6 +1360,7 @@ export class Endpoint implements EndpointModule {
         this.#judgments++;
         this.#speaks = false;
         this.#syncRl10();
+        this.peerRpc.closeAll('removed');
         this.channels.keyReplaced(key.pub);
         void this.#judge();
         // New credentials: the link under the old ones ends, and a stop it came to is cleared; it opens again once the
@@ -1351,6 +1426,7 @@ export class Endpoint implements EndpointModule {
     this.#reach?.judge(); // C6.4 (R6): the enrolment is gone in this step, before its link is closed
     if (this.#timer !== null) clearInterval(this.#timer);
     this.#timer = null;
+    this.peerRpc.closeAll('removed');
     await this.rl10.unserve();
     await this.channels.closeAll('removed');
     await this.#direct?.stop();
@@ -1609,6 +1685,7 @@ export class Endpoint implements EndpointModule {
       this.#stand(false);
     }
     this.channels.adopted(change.head.state);
+    this.peerRpc.adopted();
     // A notice's read chased no further than this head (`#chase`).
     if (this.#target > 0 && !this.#short()) this.#chase();
     const log = (line: string) => parts.services.log(line);
@@ -1706,7 +1783,10 @@ export class Endpoint implements EndpointModule {
       this.#services?.log(`endpoint: the org state at version ${version} no longer lets ${enrollment.name} speak for its ref with its key; it serves no channel until it does again`);
     }
     if (speaks) this.#ensureLink();
-    else if (was) void this.channels.closeAll('removed');
+    else if (was) {
+      void this.channels.closeAll('removed');
+      this.peerRpc.closeAll('removed');
+    }
     this.#syncRl10();
     this.registry.statementsMoved();
     this.#reach?.judge(); // C6.4 (R6): the standing, and `org-listed` with it, may have moved

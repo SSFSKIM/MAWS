@@ -56,10 +56,10 @@ const HOST_INJECTED = 'is a host session id that SendMessage cannot reach';
 const HANDBACK_FRAME = /^\[Subagent hand-back\][^\n]*The report follows:\n/;
 const UNKNOWN_SENDER = 'unknown';
 // sminos's reply line, the fixed last line of the body of a message it sends through the engine's messaging socket:
-// `[To reply, run in Bash: <absolute path to sminos> say "@<project id>/<sender short> <your reply>"]`, literal but for
-// the sending machine's path and the address. It tells a model with no sminos context how to answer; no reader is shown
-// it, so the body drawn ends before it. Matched whole, as the body's last line only.
-const SMINOS_REPLY_LINE = /(?:^|\n)\[To reply, run in Bash: \/[^\n"]*\/sminos say "@[^\s"/]+\/[^\s"/]+ <your reply>"\]$/;
+// either the legacy Bash form `[To reply, run in Bash: <absolute path to sminos> say "@<project id>/<sender short> <your reply>"]`
+// or the Phase 3 mod-tool form `[To reply, use MessageAgent with to: "@<address>"]`. It tells a model how to answer;
+// no reader is shown it, so the body drawn ends before it. Matched whole, as the body's last line only.
+const SMINOS_REPLY_LINE = /(?:^|\n)\[(?:To reply, run in Bash: \/[^\n"]*\/sminos say "@[^\s"/]+\/[^\s"/]+ <your reply>"|To reply, use MessageAgent with to: "@[^\s"/]+(?:\/[^\s"/]+)?")\]$/;
 // sminos's note, from its wake release (T2): one line of sminos's own that it appends to the first text it pushes to a
 // session it woke, saying so (today `A note from sminos on this machine, not from the sender above: …`). It is the
 // text's last paragraph, after exactly one blank line, before the inbox's reply line; it opens at a line's start with

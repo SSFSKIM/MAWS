@@ -73,7 +73,7 @@ async function world(options: { store: boolean; welcome: string[]; fetch?: typeo
 describe('the hosted store on the hub link', () => {
   it('says `store` in its hello, and to a welcome that does not list it sends no `store-ready` and calls nothing of the store', async () => {
     const { hub, kind, storeCalls } = await world({ store: true, welcome: ['audience'] });
-    expect(hub.frames('hello')[0].frame).toMatchObject({ protocol: RL1_PROTOCOL, capabilities: ['audience', 'store'] });
+    expect(hub.frames('hello')[0].frame).toMatchObject({ protocol: RL1_PROTOCOL, capabilities: ['audience', 'peers', 'store'] });
     kind.changed();
     await sleep(300);
     expect(hub.frames('store-ready')).toEqual([]);
@@ -109,7 +109,7 @@ describe('the hosted store on the hub link', () => {
     const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
     const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: fleetExtras(spine, {}, () => {}) });
     expect(endpoint.store).toBeNull();
-    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience']);
+    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers']);
     hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
     await sleep(300);
     expect(hub.frames('store-ready')).toEqual([]);
@@ -121,7 +121,7 @@ describe('the hosted store on the hub link', () => {
     for (const value of ['1', '0']) {
       const { hub, endpoint } = await world({ store: false, welcome: ['audience', 'store'], extras: fleetExtras(spine, { MAWS_FLEET_STORE: value }, () => {}) });
       expect(endpoint.store).not.toBeNull();
-      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'store']);
+      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers', 'store']);
     }
   });
 
@@ -133,7 +133,7 @@ describe('the hosted store on the hub link', () => {
     const own = { home: async () => null, boardOn: async () => true, wakeOn: async () => true, profile };
     const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: taskExtras(spine, own, {}, () => {}) });
     expect(endpoint.store).toBeNull();
-    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience']);
+    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers']);
     hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
     await sleep(300);
     expect(hub.frames('store-ready')).toEqual([]);
@@ -147,7 +147,7 @@ describe('the hosted store on the hub link', () => {
       const own = { home: async () => null, boardOn: async () => true, wakeOn: async () => true, profile: scratch(closers as Array<() => void>) };
       const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: taskExtras(spine, own, { MAWS_STORE_TASKS: value }, () => {}) });
       expect(endpoint.store).not.toBeNull();
-      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'store']);
+      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers', 'store']);
       if (value === '1') continue; // on, it sends nothing before sminos restated its sessions, which this suite's sminos never does
       await until(() => hub.frames('store-ready').length === 1, 'store-ready');
       hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: false, sites: [] }));
@@ -162,7 +162,7 @@ describe('the hosted store on the hub link', () => {
     const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
     const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, async () => null, {}, () => {}) });
     expect(endpoint.store).toBeNull();
-    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience']);
+    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers']);
     hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
     await sleep(300);
     expect(hub.frames('store-ready')).toEqual([]);
@@ -174,7 +174,7 @@ describe('the hosted store on the hub link', () => {
     for (const value of ['1', '0']) {
       const { hub, endpoint } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, async () => null, { MAWS_QUESTION_STORE: value }, () => {}) });
       expect(endpoint.store).not.toBeNull();
-      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'store']);
+      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers', 'store']);
     }
   });
 
@@ -185,7 +185,7 @@ describe('the hosted store on the hub link', () => {
     const profile = scratch(closers as Array<() => void>);
     const { hub, endpoint, storeCalls, stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile, spine: { ensure: () => Promise.reject(new Error('no spine in this suite')) } }, {}, () => {}) });
     expect(endpoint.store).toBeNull();
-    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience']);
+    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers']);
     hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
     await sleep(300);
     expect(hub.frames('store-ready')).toEqual([]);
@@ -204,7 +204,7 @@ describe('the hosted store on the hub link', () => {
       };
       const { hub, endpoint, storeCalls, stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile, spine: { ensure: () => Promise.reject(new Error('no spine in this suite')) } }, { MAWS_MESSAGE_STORE: value }, () => {}), before: left });
       expect(endpoint.store).not.toBeNull();
-      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'store']);
+      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers', 'store']);
       if (value === '1') {
         // on, it keeps the journal, and sends nothing before sminos restated its sessions, which this suite's sminos never does
         expect(fs.existsSync(join(stateDir, 'messages'))).toBe(true);
@@ -238,7 +238,7 @@ describe('the hosted store on the hub link', () => {
   it('given no kind, says in its hello what it said before, and makes neither frame nor call, even when asked', async () => {
     const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'] });
     expect(endpoint.store).toBeNull();
-    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience']);
+    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers']);
     hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
     await sleep(300);
     expect(hub.frames('store-ready')).toEqual([]);
