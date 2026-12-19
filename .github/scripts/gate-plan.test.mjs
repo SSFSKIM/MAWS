@@ -726,11 +726,13 @@ test('ticket 1184: a bare default with no lane is guest-eligible only while the 
   assert.equal(bareEntry(held.outputs).timeout, 90);
   assert.match(held.summary, / The bare set does not fit a guest job, so with the host lane held e2e:default runs its own specs, as beside the class 1 set \(CLASS1_E2E\)\./);
   assert.match(held.summary, / Solo Mac \(the exclusive instance or the guest, whichever is free\): e2e:default\./);
-  for (const [why, lanes] of [['both free', verdict('free', 'free')], ['both held', verdict('held', 'held')], ['VM alone held', verdict('free', 'held')], ['no value', undefined], ['stale', verdict('held', 'free', { at: '2026-12-19T18:26:59Z' })], ['ahead of the clock', verdict('held', 'free', { at: '2026-12-19T18:33:00Z' })], ['another version', verdict('held', 'free', { v: 2 })]]) {
+  for (const [why, lanes] of [['both free', verdict('free', 'free')], ['both held', verdict('held', 'held')], ['VM alone held', verdict('free', 'held')], ['no value', undefined], ['stale', verdict('held', 'free', { at: '2026-12-19T18:26:59Z' })], ['ahead of the clock', verdict('held', 'free', { at: '2026-12-19T18:33:00Z' })], ['another version', verdict('held', 'free', { v: 2 })], ['no VM verdict', verdict('held', null)], ['an unknown VM verdict', verdict('held', 'busy')], ['an unknown host verdict', verdict('HELD', 'free')]]) {
     const { outputs, summary } = barePlan({ lanes });
     assert.deepEqual(bareShape(outputs), kept, why);
     assert.match(summary, / On MAC_VM_E2E but the bare set \(no other e2e group, no DefaultBeside\), so on the exclusive instance: e2e:default\./, why);
   }
+  // An explicit Lane: other than the guest's is the run's own choice of where its groups go, and keeps the bare set.
+  for (const trailers of ['\nLane: hosted', '\nLane: no-hosted']) assert.deepEqual(bareShape(barePlan({ lanes: verdict('held', 'free'), trailers }).outputs), kept, trailers);
   // A window in force is an absolute time, so it counts whatever the value's age; one not yet started does not.
   const window = (from, lanes) => ({ from, until: '2026-12-19T22:55Z', lanes, why: 'quiet window' });
   const stale = { at: '2026-12-19T17:00:00Z' };

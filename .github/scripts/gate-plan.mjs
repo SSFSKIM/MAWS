@@ -376,24 +376,24 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
     return ok ? [{ from, until, lanes, why: window.why.replace(/\p{Cc}+/gu, ' ').trim() }] : [];
   }).filter(({ from, until }) => Number.isFinite(now) && until > now && from <= now + MINI_WINDOW_AHEAD).sort((a, b) => a.from - b.from);
   // A lane the mini holds now: its verdict (`host`, `vm`) when at most five minutes old and not ahead of this clock, as
-  // ci-kit's consumers and the backlog's lanes read it, or a window in force that names it. Unknown is not held here:
-  // only a bare default reads it, and unknown leaves it where it was.
+  // ci-kit's consumers and the backlog's lanes read it, each lane `free` or `held`, or a window in force that names it.
+  // Unknown is not held here: only a bare default reads it, and unknown leaves it where it was.
   const verdictAge = now - utcTimestampOf(miniLanes?.at);
-  const verdictFresh = Number.isFinite(verdictAge) && verdictAge >= 0 && verdictAge <= 300_000;
+  const verdictFresh = Number.isFinite(verdictAge) && verdictAge >= 0 && verdictAge <= 300_000 && ['host', 'vm'].every((name) => miniLanes[name] === 'free' || miniLanes[name] === 'held');
   const laneHeld = (name) => (verdictFresh && miniLanes[name] === 'held') || windows.some(({ from, lanes }) => from <= now && lanes.includes(name));
   // `default` alone, with no other e2e group and no DefaultBeside, runs the bare set: every spec, more than a guest job's
   // bounds hold once its transfers over the Mac's uplink are counted (run 43435030658: 18 minutes of setup, then the
   // tests past ci-kit's 50-minute job bound for the guest; on the host the bare set's tests took 37 minutes on
   // 2026-12-19, run 50541973015, against the guest's 45-minute test step at 1.3-1.7x the host's time). So the bare set
   // keeps the host; default beside others, its own specs, may take the guest. Ticket 1184: where the run asks for the
-  // guest, a `Lane:` to it, or no lane while the mini holds the host lane and not the VM lane, a bare default would
+  // guest, a `Lane:` to it, or no `Lane:` at all while the mini holds the host lane and not the VM lane, a bare default would
   // otherwise wait out the hold or never reach the guest. There it runs its own specs as inside the whole class 1 set,
   // CLASS1_E2E's other groups becoming its `default_beside`, and is guest-eligible as any MAC_VM_E2E group: on the
   // lane's label, else [ci-kit-mac-solo], with e2e-build's plain out/. With no class 1 group to stand beside, its own
   // specs would be the bare set, so it keeps the host.
   const otherE2e = [...gates].some((gate) => gate.startsWith('e2e:') && gate !== 'e2e:default') || (!dispatched && words(trailer('DefaultBeside')).some((name) => name.replace(/^e2e:/, '') !== 'default'));
   const class1Beside = words(env.CLASS1_E2E).filter((group) => group !== 'default' && scriptOf(group) in scripts);
-  const guestAsked = vmLane ? `under Lane: ${vmLane}` : laneHeld('host') && !laneHeld('vm') ? 'with the host lane held' : '';
+  const guestAsked = vmLane ? `under Lane: ${vmLane}` : !laneAsked && laneHeld('host') && !laneHeld('vm') ? 'with the host lane held' : '';
   const bareToGuest = listedVm.includes('default') && !otherE2e && guestAsked !== '' && class1Beside.length > 0;
   const bareDefault = listedVm.includes('default') && !otherE2e && !bareToGuest ? ['default'] : [];
   const macVm = new Set(listedVm.filter((name) => !measured.has(name) && !unbuilt.includes(name) && !bareDefault.includes(name)));
