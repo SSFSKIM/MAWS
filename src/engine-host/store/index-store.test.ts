@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { atomicWriteChunks } from '@shared/fs/atomic-write';
-import { IndexStore, indexStoreDir, storeFileName, type IndexStoreOptions, type StoreHeaderInput, type StoreKey, type StoreReport } from './index-store';
+import { buildDirName, IndexStore, IndexStoreEraseError, indexStoreDir, storeFileName, type IndexStoreOptions, type StoreHeaderInput, type StoreKey, type StoreReport } from './index-store';
 
 let root: string;
 let dir: string;
@@ -44,9 +44,10 @@ async function opened(over: Partial<IndexStoreOptions> = {}): Promise<Made> {
   await made.store.open();
   return made;
 }
-const files = () => (existsSync(dir) ? readdirSync(dir).sort() : []);
-const checkpoints = () => files().filter((name) => name.endsWith('.ckpt'));
-const temps = () => files().filter((name) => name.endsWith('.tmp'));
+const own = (build = 'build-1') => join(dir, build);
+const files = (build = 'build-1') => (existsSync(own(build)) ? readdirSync(own(build)).sort() : []);
+const checkpoints = (build = 'build-1') => files(build).filter((name) => name.endsWith('.idx'));
+const temps = (build = 'build-1') => files(build).filter((name) => name.endsWith('.tmp'));
 async function putOne(store: IndexStore, k = key(), h = header(), s = sections()) {
   return store.put(k, h, s, store.generation(k, h.appSessionId));
 }
@@ -65,16 +66,18 @@ function gated() {
 }
 
 describe('files and the directory (SB-11, SB-3a)', () => {
-  it('keeps a 0700 directory under engine-host/index with 0600 files named by a digest of the key, and reads back what it was given', async () => {
-    mkdirSync(dir, { recursive: true, mode: 0o755 });
+  it('keeps 0700 directories, engine-host/index and its build’s under it, with 0600 files named by a digest of the key, and reads back what it was given', async () => {
+    mkdirSync(own(), { recursive: true, mode: 0o755 });
     chmodSync(dir, 0o755);
+    chmodSync(own(), 0o755);
     const { store, reports } = await opened();
     expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(statSync(own()).mode & 0o777).toBe(0o700);
     expect(await putOne(store)).toMatchObject({ kind: 'written' });
     const [name] = checkpoints();
     expect(name).toBe(storeFileName(key()));
-    expect(name).toMatch(/^[0-9a-f]{32}\.ckpt$/);
-    expect(statSync(join(dir, name!)).mode & 0o777).toBe(0o600);
+    expect(name).toMatch(/^[0-9a-f]{32}\.idx$/);
+    expect(statSync(join(own(), name!)).mode & 0o777).toBe(0o600);
     expect(temps()).toEqual([]);
 
     const hint = store.lookup(key());
@@ -85,8 +88,8 @@ describe('files and the directory (SB-11, SB-3a)', () => {
     expect(snapshot!.sections.map((s) => s.name)).toEqual(['keys', 'index', 'empty']);
     expect(snapshot!.sections.map((s) => Buffer.from(s.bytes))).toEqual(sections().map((s) => s.bytes));
     const written = reports.find((r) => r.kind === 'written');
-    expect(written).toMatchObject({ kind: 'written', bytes: statSync(join(dir, name!)).size });
-    expect(store.totalBytes).toBe(statSync(join(dir, name!)).size);
+    expect(written).toMatchObject({ kind: 'written', bytes: statSync(join(own(), name!)).size });
+    expect(store.totalBytes).toBe(statSync(join(own(), name!)).size);
   });
 
   it('keys each role, agent and session apart', async () => {
@@ -103,7 +106,7 @@ describe('files and the directory (SB-11, SB-3a)', () => {
     const backing = Buffer.alloc(4096, 0x5a);
     backing.fill(1, 0, 16);
     await putOne(store, key(), header(), [{ name: 'arena', bytes: backing.subarray(0, 16) }]);
-    const raw = readFileSync(join(dir, checkpoints()[0]!));
+    const raw = readFileSync(join(own(), checkpoints()[0]!));
     expect(raw.includes(Buffer.alloc(8, 0x5a))).toBe(false);
     expect((await store.read(key()))!.sections[0]!.bytes.length).toBe(16);
   });
@@ -115,11 +118,12 @@ describe('the exclusion, confirmed at each open before any write (SB-20)', () =>
     let marked = false;
     const exclusion = {
       isExcluded: async (path: string) => {
-        calls.push(`read ${readdirSync(path).length}`);
+        expect(path).toBe(dir); // the root's mark keeps out every build's directory under it
+        calls.push(`read ${files().length}`);
         return marked;
       },
-      exclude: async (path: string) => {
-        calls.push(`set ${readdirSync(path).length}`);
+      exclude: async () => {
+        calls.push(`set ${files().length}`);
         marked = true;
         return true;
       },
@@ -190,15 +194,17 @@ describe('the build identity (SB-6)', () => {
     expect(await store.read(key())).toBeNull();
   });
 
-  it('answers a miss for another build and deletes its files as stale at open', async () => {
-    const old = await opened({ buildId: 'build-0' });
-    await putOne(old.store);
-    const { store, reports } = await opened({ buildId: 'build-1' });
-    expect(store.lookup(key())).toBeNull();
-    expect(await store.read(key())).toBeNull();
-    await store.settled();
-    expect(checkpoints()).toEqual([]);
-    expect(reports).toContainEqual(expect.objectContaining({ kind: 'deleted', cause: 'stale' }));
+  it('with none, does not read a populated store (no catalog, no sweep) but still erases on a purge', async () => {
+    const writer = await opened();
+    await putOne(writer.store);
+    writeFileSync(join(own(), `${'2'.repeat(32)}.idx`), 'garbage');
+    const before = files();
+    const { store } = await opened({ buildId: null });
+    await store.sweep(async () => null);
+    expect(files()).toEqual(before); // a catalog or a sweep would have deleted the unreadable file and the gone one
+    expect(store.totalBytes).toBe(0);
+    await store.purgeAppSession('app-A', []);
+    expect(files()).toEqual([]);
   });
 });
 
@@ -213,7 +219,7 @@ describe('a read is one verified snapshot (SB-12, SB-19)', () => {
   it.each(corrupt)('fails closed on %s: a miss, and the file deleted', async (_what, damage) => {
     const { store, reports } = await opened();
     await putOne(store);
-    const file = join(dir, checkpoints()[0]!);
+    const file = join(own(), checkpoints()[0]!);
     writeFileSync(file, damage(readFileSync(file)));
     expect(await store.read(key())).toBeNull();
     await store.settled();
@@ -242,7 +248,7 @@ describe('a read is one verified snapshot (SB-12, SB-19)', () => {
   it.each(lying)('fails closed on %s, checksum and all', async (_what, damage) => {
     const { store, reports } = await opened();
     await putOne(store);
-    const file = join(dir, checkpoints()[0]!);
+    const file = join(own(), checkpoints()[0]!);
     writeFileSync(file, damage(readFileSync(file)));
     expect(await store.read(key())).toBeNull();
     await store.settled();
@@ -253,12 +259,12 @@ describe('a read is one verified snapshot (SB-12, SB-19)', () => {
   it('deletes at open a file it cannot read, and catalogs the rest from their headers alone', async () => {
     const first = await opened();
     await putOne(first.store);
-    writeFileSync(join(dir, `${'0'.repeat(32)}.ckpt`), 'garbage');
+    writeFileSync(join(own(), `${'0'.repeat(32)}.idx`), 'garbage');
     const { store, reports } = await opened();
     expect(checkpoints()).toEqual([storeFileName(key())]);
     expect(reports).toContainEqual(expect.objectContaining({ kind: 'deleted', cause: 'unreadable' }));
     expect(store.lookup(key())).toMatchObject({ end: 9000 });
-    expect(store.totalBytes).toBe(statSync(join(dir, storeFileName(key()))).size);
+    expect(store.totalBytes).toBe(statSync(join(own(), storeFileName(key()))).size);
   });
 
   it('answers a miss when the file was replaced after the catalog saw it', async () => {
@@ -402,9 +408,9 @@ describe('the sweep (SB-14a)', () => {
     const old = new IndexStore({ dir: elsewhere, buildId: 'build-0', platform: 'linux', freeBytes: async () => 100 * 2 ** 30 });
     await old.open();
     await putOne(old, key({ path: '/p/stale.jsonl' }));
-    copyFileSync(join(elsewhere, storeFileName(key({ path: '/p/stale.jsonl' }))), join(dir, storeFileName(key({ path: '/p/stale.jsonl' }))));
-    writeFileSync(join(dir, `${'1'.repeat(32)}.ckpt`), 'garbage');
-    writeFileSync(join(dir, '.0a1b2c3d.tmp'), 'half a write');
+    copyFileSync(join(elsewhere, 'build-0', storeFileName(key({ path: '/p/stale.jsonl' }))), join(own(), storeFileName(key({ path: '/p/stale.jsonl' }))));
+    writeFileSync(join(own(), `${'1'.repeat(32)}.idx`), 'garbage');
+    writeFileSync(join(own(), '.0a1b2c3d.tmp'), 'half a write');
     const probe = async (path: string) => (path === '/p/gone.jsonl' ? null : path === '/p/replaced.jsonl' ? { ...identity, ino: 999 } : identity);
     await store.sweep(probe);
     expect(checkpoints()).toEqual([storeFileName(key({ path: '/p/kept.jsonl' }))]);
@@ -412,7 +418,7 @@ describe('the sweep (SB-14a)', () => {
     const causes = reports.flatMap((r) => (r.kind === 'deleted' ? [r.cause] : [])).sort();
     expect(causes).toEqual(['gone', 'replaced', 'stale', 'unreadable']);
     expect(reports).toContainEqual({ kind: 'temp-removed' });
-    expect(store.totalBytes).toBe(statSync(join(dir, checkpoints()[0]!)).size);
+    expect(store.totalBytes).toBe(statSync(join(own(), checkpoints()[0]!)).size);
   });
 });
 
@@ -446,10 +452,196 @@ describe('recency persisted in the file (SI-3)', () => {
     const first = await opened();
     await putOne(first.store, key({ sessionId: 'old' }));
     await putOne(first.store, key({ sessionId: 'new' }));
-    utimesSync(join(dir, storeFileName(key({ sessionId: 'old' }))), new Date(1_000), new Date(1_000));
+    utimesSync(join(own(), storeFileName(key({ sessionId: 'old' }))), new Date(1_000), new Date(1_000));
     const { store } = await opened({ capBytes: first.store.totalBytes - 1 });
     await store.sweep(async () => ({ dev: 16777230, ino: 4242, birthtimeNs: '1734567890123456789' }));
     expect(store.lookup(key({ sessionId: 'old' }))).toBeNull();
     expect(store.lookup(key({ sessionId: 'new' }))).not.toBeNull();
+  });
+});
+
+describe('one directory per build (SB-11a)', () => {
+  it('keeps each build apart: a host neither loads nor deletes another build’s files at open', async () => {
+    const old = await opened({ buildId: 'build-0' });
+    await putOne(old.store);
+    const { store } = await opened({ buildId: 'build-1' });
+    expect(store.lookup(key())).toBeNull();
+    expect(await store.read(key())).toBeNull();
+    expect(checkpoints('build-0')).toHaveLength(1);
+    expect(await old.store.read(key())).not.toBeNull(); // the draining host still loads its own
+    expect(await putOne(store)).toMatchObject({ kind: 'written' });
+    expect(checkpoints('build-0')).toHaveLength(1);
+    expect(checkpoints('build-1')).toHaveLength(1);
+  });
+
+  it('names a build’s directory by its identity when that is a safe name, and by a digest of it otherwise', async () => {
+    expect(buildDirName('3f9a1c0d2e4b5a69')).toBe('3f9a1c0d2e4b5a69');
+    const unsafe = '../../escape';
+    expect(buildDirName(unsafe)).toMatch(/^~[0-9a-f]{32}$/);
+    const { store } = await opened({ buildId: unsafe });
+    await putOne(store);
+    expect(readdirSync(dir)).toEqual([buildDirName(unsafe)]);
+    expect(checkpoints(buildDirName(unsafe))).toHaveLength(1);
+  });
+
+  it('sweeps another build’s directory only once its newest file is older than the handover window', async () => {
+    let clock = Date.now();
+    const old = await opened({ buildId: 'build-0' });
+    await putOne(old.store);
+    const { store, reports } = await opened({ now: () => clock });
+    await store.sweep(async () => ({ dev: 16777230, ino: 4242, birthtimeNs: '1734567890123456789' }));
+    expect(checkpoints('build-0')).toHaveLength(1);
+    clock += 11 * 60_000;
+    await store.sweep(async () => ({ dev: 16777230, ino: 4242, birthtimeNs: '1734567890123456789' }));
+    expect(existsSync(own('build-0'))).toBe(false);
+    expect(reports).toContainEqual(expect.objectContaining({ kind: 'deleted', cause: 'stale' }));
+  });
+
+  it('counts every build’s files against the cap, evicting only its own', async () => {
+    const old = await opened({ buildId: 'build-0' });
+    await putOne(old.store, key({ sessionId: 'theirs' }));
+    const one = old.store.totalBytes;
+    const { store } = await opened({ capBytes: one * 2 + 10 });
+    expect(store.totalBytes).toBe(one);
+    await putOne(store, key({ sessionId: 's1' }));
+    await putOne(store, key({ sessionId: 's2' }));
+    expect(checkpoints('build-0')).toHaveLength(1);
+    expect(checkpoints()).toEqual([storeFileName(key({ sessionId: 's2' }))]);
+  });
+
+  it('purges a forgotten session under every build', async () => {
+    const old = await opened({ buildId: 'build-0' });
+    await putOne(old.store);
+    const { store } = await opened();
+    await putOne(store);
+    await store.purgeAppSession('app-A', []);
+    expect(checkpoints('build-0')).toEqual([]);
+    expect(checkpoints('build-1')).toEqual([]);
+  });
+});
+
+describe('a purge leaves no fragment (SB-15, SB-17)', () => {
+  it('removes temp files and unreadable files under every build, and a known checkpoint whose file it can no longer read', async () => {
+    const old = await opened({ buildId: 'build-0' });
+    await putOne(old.store, key({ sessionId: 'other' }), header({ appSessionId: 'app-Z' }));
+    const { store } = await opened();
+    await putOne(store);
+    writeFileSync(join(own(), storeFileName(key())), 'torn'); // the catalog knows it is app-A's
+    writeFileSync(join(own(), '.a1.tmp'), 'half');
+    writeFileSync(join(own('build-0'), '.b2.tmp'), 'half');
+    writeFileSync(join(own('build-0'), `${'3'.repeat(32)}.idx`), 'garbage');
+    await store.purgeAppSession('app-A', []);
+    expect(files()).toEqual([]);
+    expect(files('build-0')).toEqual([storeFileName(key({ sessionId: 'other' }))]);
+  });
+
+  it('tries every file, then rejects when one could not be erased, naming no path', async () => {
+    const old = await opened({ buildId: 'build-0' });
+    await putOne(old.store);
+    const { store } = await opened();
+    await putOne(store);
+    chmodSync(own(), 0o500);
+    try {
+      const failed = await store.purgeAppSession('app-A', []).then(() => null, (error: unknown) => error);
+      expect(failed).toBeInstanceOf(IndexStoreEraseError);
+      expect((failed as IndexStoreEraseError).failures).toBe(1);
+      expect((failed as Error).message).not.toContain(root);
+      expect(checkpoints('build-0')).toEqual([]); // the other build's was still erased
+    } finally {
+      chmodSync(own(), 0o700);
+    }
+    expect(checkpoints()).toHaveLength(1);
+    await store.purgeAppSession('app-A', []);
+    expect(checkpoints()).toEqual([]);
+  });
+
+  it('a file that vanished is a miss, not an error', async () => {
+    const { store, reports } = await opened();
+    await putOne(store);
+    rmSync(join(own(), storeFileName(key())));
+    expect(await store.read(key())).toBeNull();
+    await store.settled();
+    expect(store.lookup(key())).toBeNull();
+    expect(reports).toContainEqual({ kind: 'miss', reason: 'vanished' });
+    await expect(store.purgeTranscript(PATH)).resolves.toBeUndefined();
+    await expect(store.remove(key(), 'check')).resolves.toBeUndefined();
+  });
+});
+
+describe('queued work and the catalog change only on the queue (SB-17)', () => {
+  it('a put queued before a rebind never takes the fresh put after it: the fresh one is written and stays', async () => {
+    const { write, release, underway } = gated();
+    const { store } = await opened({ write });
+    const busy = putOne(store, key({ path: '/p/busy.jsonl', sessionId: 'busy' })); // holds the queue
+    await underway;
+    const stale = putOne(store, key(), header({ end: 9000 }));
+    const purge = store.rebound(PATH); // not awaited
+    const fresh = store.put(key(), header({ end: 9900, appSessionId: 'app-B' }), sections(), store.generation(key(), 'app-B'));
+    release();
+    expect(await busy).toMatchObject({ kind: 'written' });
+    expect(await stale).toEqual({ kind: 'refused', reason: 'fence' });
+    expect(await fresh).toMatchObject({ kind: 'written' });
+    await purge;
+    expect(checkpoints()).toContain(storeFileName(key()));
+    expect(store.lookup(key())).toMatchObject({ end: 9900, appSessionId: 'app-B' });
+  });
+
+  it('a put after a remove does not coalesce into a put queued before it', async () => {
+    const { write, release, underway } = gated();
+    const { store } = await opened({ write });
+    const busy = putOne(store, key({ sessionId: 'busy' }));
+    await underway;
+    const before = putOne(store, key(), header({ end: 9000 }));
+    const removed = store.remove(key(), 'check');
+    const after = putOne(store, key(), header({ end: 9900 }));
+    release();
+    await busy;
+    expect(await before).toMatchObject({ kind: 'written' });
+    await removed;
+    expect(await after).toMatchObject({ kind: 'written' });
+    expect(store.lookup(key())).toMatchObject({ end: 9900 });
+    expect(checkpoints()).toContain(storeFileName(key()));
+  });
+
+  it('a forget between a write’s check and its cataloging leaves no entry, so the same E is written again later', async () => {
+    let purge: Promise<void> | undefined;
+    const write: typeof atomicWriteChunks = async (file, chunks, commit) => {
+      const passed = commit?.() ?? true;
+      purge = store.purgeAppSession('app-A', []);
+      return passed ? atomicWriteChunks(file, chunks) : null;
+    };
+    const { store } = await opened({ write });
+    await putOne(store);
+    expect(store.lookup(key())).toBeNull();
+    expect(store.totalBytes).toBe(0); // never cataloged, even before the purge runs
+    await purge;
+    expect(store.lookup(key())).toBeNull();
+    expect(store.totalBytes).toBe(0);
+    expect(checkpoints()).toEqual([]);
+    const again = await opened();
+    expect(await putOne(again.store)).toMatchObject({ kind: 'written' });
+  });
+
+  it('a remove hides the entry at once, and the same E is written again after it', async () => {
+    const { store } = await opened();
+    await putOne(store);
+    const removed = store.remove(key(), 'check');
+    expect(store.lookup(key())).toBeNull();
+    expect(await store.read(key())).toBeNull();
+    await removed;
+    expect(store.totalBytes).toBe(0);
+    expect(await putOne(store)).toMatchObject({ kind: 'written' });
+  });
+
+  it('a read that finds the file replaced drops its entry, so the replacement’s E is not refused as unchanged', async () => {
+    const { store } = await opened();
+    await putOne(store);
+    const other = await opened();
+    await other.store.put(key(), header({ end: 9500 }), sections(9), other.store.generation(key(), 'app-A'));
+    expect(await store.read(key())).toBeNull();
+    await store.settled();
+    expect(store.lookup(key())).toBeNull();
+    expect(await store.put(key(), header({ end: 9500 }), sections(9), store.generation(key(), 'app-A'))).toMatchObject({ kind: 'written' });
+    expect(await store.read(key())).not.toBeNull();
   });
 });
