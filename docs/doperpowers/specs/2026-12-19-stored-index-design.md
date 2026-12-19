@@ -33,8 +33,7 @@ Since the parent landed, a follow holds an index of its transcript (about a tent
 - **Checkpoint:** a copy of a clean first read's fold state, taken inside the end-of-read step's once-only guard, before any of its decisions (SB-1, SB-16). It carries what is needed to check it against the file.
 - **Fold state:** what the resolver and the index hold that a later read of the same bytes depends on: rows, occurrences and their forms, lookups, the resolver's core, the backfill context, and the delivery state that names ids.
 - **E:** the checkpoint's end, the byte after the last complete line its read consumed. Nothing at or past E is in a checkpoint.
-- **Candidate:** a follow restored from a checkpoint, before it is committed (SB-18). Nothing outside it can see it.
-- **Load:** a candidate that passed its check and was committed. It is the rest of a first read (SB-4).
+- **Load:** a follow whose first read starts from a restored core rather than from offset 0 (SB-18). It is the rest of a first read (SB-4).
 - **Store:** the directory of checkpoints the engine host keeps under `userData` (SB-11).
 - **Role:** which follow made a checkpoint. A *history* checkpoint is made by the quiet follow under `historyKey`. An *events* checkpoint is made by the session's own event-delivering follow.
 - **Generation:** the store's counter for one transcript key and app session, kept in memory and moved by a forget, a rebind or a shutdown (SB-17).
@@ -51,7 +50,7 @@ Since the parent landed, a follow holds an index of its transcript (about a tent
 Every way this design can go wrong, once its parts meet failures and races, is one of four mistakes:
 - storing a fold that a failure left partial;
 - writing a file after the session it belongs to was forgotten;
-- showing a candidate that drifted from the file;
+- folding a suffix onto a prefix the file no longer holds;
 - reading a file that was half replaced.
 
 Five invariants close them, and the sections below apply them.
@@ -64,27 +63,27 @@ Five invariants close them, and the sections below apply them.
 - the resolver held a branch;
 - a holder call or a reload was owed.
 
-*Why:* a failure with partial progress can leave the fold in a state no clean read produces. One example: a branch installs its new leaf and its row before it awaits an ancestor's re-read (`FollowerCore` around its leaf change). If that read throws, the uuid stays in `rows`, and a later poke skips the line as already read. The flags at the end of the read need not show it. So the rule is the follow's whole history, not its flags at the end.
+*Why:* a failure with partial progress can leave the fold in a state no clean read produces. One example: a branch installs its new leaf and its row before it awaits an ancestor's re-read (`FollowerCore` around its leaf change). If that read throws, the uuid stays in `rows`, and a later poke skips the line as already read. The flags at the end of the read need not show it. So the rule is the fold's whole history, not its flags at the end. A load that restarts from offset 0 (SB-18) begins a new fold, judged on its own pass.
 
-**SB-17. Producer fence.** Every write carries the generation of its transcript key and app session, fixed when the read that produced it began and checked again on the store's queue immediately before the rename. A forget (`session.forget`, or `FsService.forget` when the transcript leaves the listing), a rebind of the transcript to another app session, and the store's stop each move the generation first. A put under an older generation is refused and its temp file removed. A purge moves the generation, then removes the key's files and temp files on the same queue, so a write that passed its check before the purge has renamed before the purge removes it. On reuse, the checkpoint's owning app session (in its header) must be the loading follow's; otherwise the checkpoint is deleted and the transcript read from nothing. *Why:* a follow is not stopped by `FsService.forget`, and its read can finish after a purge. Without the fence, that read's write would recreate the private fragments the purge removed. A rebind moves a transcript from one app session to another, so without the owner check, forgetting the second session would miss the first session's checkpoint. *Precedent:* the observed-facts store fences its recovery against a forget the same way (`observed-facts.ts`).
+**SB-17. Producer fence.** Every write carries the generation of its transcript key and app session, fixed when the read that produced it began and checked again on the store's queue immediately before the rename. A forget (`session.forget`, or `FsService.forget` when the transcript leaves the listing), a bind of the transcript to another app session, and the store's stop each move the generation first. A put under an older generation is refused and its temp file removed. A purge moves the generation, then removes the key's files and temp files on the same queue, so a write that passed its check before the purge has renamed before the purge removes it. Any bind of a transcript to an app session other than the one it was bound to deletes every checkpoint of that transcript, in every role, after moving the generation. This covers `bind` and the scan's direct bind (`scan`) alike. `session.forget` purges by the owning app session in the header, and also by the transcripts bound to that app session. On reuse, the owner in the header must still be the loading follow's app session; otherwise the checkpoint is deleted and the transcript read from nothing. *Why:* a follow is not stopped by `FsService.forget`, and its read can finish after a purge. Without the fence, that read's write would recreate the private fragments the purge removed. A rebind can leave checkpoints under the old owner for roles the new owner never opens. Rebinds are rare, and one cold read costs less than tracking ownership across roles. *Precedent:* the observed-facts store fences its recovery against a forget the same way (`observed-facts.ts`).
 
-**SB-18. Private candidate.** A load is built and checked out of sight, then committed in one step:
-1. **Restore.** The candidate is restored from the checkpoint. It is in no service map: no request, poke, watcher, reconciler or workflow writer can find it. A request for the session waits on its start as on any starting follow (`ensureFollow`'s `starting`). It gets B-12's not-ready answer once `SNAPSHOT_WAIT_MS` has passed in all, as during any first read.
-2. **Capture.**
-   - A stat S₀ is taken, and the candidate checks the prefix [0, E) (§4).
-   - It reads [E, S₀.size) through the restored resolver, delivering to its own index.
-   - A stat S₁ is taken, and the candidate reads on to S₁.size, the last size it saw.
-3. **Drift.** The capture has drifted when any stat during it shows another device, inode or birth time, or a size smaller than any size seen before, or when any read comes back short. Growth on the same file is not drift: it is an append, and the capture reads it. A drifted candidate falls back cold, and so does a mismatched check.
-4. **Fall back cold.** The candidate is discarded and the same start reads the file from nothing, exactly as today. A candidate is never reconciled against the file.
-5. **Commit.** Only a candidate that matched its check and did not drift is committed. It enters the service map in one synchronous step, and from then on it is an ordinary follow in `backfilling`. Bytes appended after the capture are read by its ordinary syncs. Its end-of-read step runs after the commit (SB-4). Workflow writers see the entry only after the commit, so a fallback loses nothing, because nothing was shown.
+**SB-18. A load is a first read from a restored core.** A load's follow is made, put in the service map and started exactly as any follow is. The only difference is where its first read starts: its resolver, index and delivery state are restored from the checkpoint, and the read goes on from E. Until its end-of-read step it is a first read in progress, like any other: it answers B-12's not-ready shapes and holds back what it delivers (`follow.ts`'s header). It publishes nothing. So every service path reaches it the way it reaches a cold first read in progress today:
+- holder changes and re-folds are told to it in IX-14's order, because the registry's callback reaches every mapped follow. A re-fold disqualifies its fold (SB-16), and `refoldHere` resolves a held branch as for any read.
+- A relocation repoints it, through the poke (K-20).
+- An index fault takes IX-18's read again.
+- A forget or a bind fences it (SB-17).
 
-*Why growth is not drift:* mawsd keeps sessions running across a relaunch, so a transcript that is still being written while its candidate checks it is the common case the store exists for. A rule that read such a transcript cold would defeat the store.
+**The check comes first.** On the follower's queue, before any byte past E is folded, a stat S₀ (SB-8) is taken. If it matches, the load takes the fast path. Otherwise the exact check runs over the stored segments (SB-7, SB-9). Then the first read reads on from E through the restored resolver, as any first read reads, up to the size the last stat saw. Growth is an append.
 
-*What the exact check covers:* the check the owner ruled (SI-1) binds the stored prefix [0, E) against the file as it is read now. Across the capture's short window, a file that only grew under the same inode and birth time is taken to be appended to. This is the same assumption the live follow makes between any two of its reads (the parent's §7, K-3). A replacement (`FsFileReader.read` answers no bytes for another inode) and a shrink both count as drift.
+**On drift or a failed check, the read starts again from offset 0.** Drift is any stat during the load that shows another device, inode or birth time, or a size smaller than any size seen before, or any read that comes back short. On drift, or on a mismatched check, the same follow throws away its restored state and whatever it has folded past E. It deletes the checkpoint and starts its first read again from offset 0, still unpublished. This works the same way a first read starts again today: it is not a reload, because nothing was published, so the epoch does not move and nothing is retracted. The restored state is never reconciled against the file.
 
-*The residual, accepted:* a rewrite in place under the same inode, landing during the check window, is not detected. That is the same exposure a live follow carries between any two reads, accepted there and accepted here for the same reason.
+*Why a first read in the map:* every path that keeps a follow right reaches the follows in the map. These are the holder registry's refolds, relocation, IX-18's recovery, and the forget and bind fences. A load in the map is reached by all of them with no path taught about loads. A load held outside the map would need each such path to learn about it, and a missed path would leave a branch held for good, a lost index committed, or an old path polled.
 
-*Why private:* keeping the candidate private is what makes a fallback free. the watcher and the reconciler sync and deliver workflow progress to entries in the map, outside the follower's queue, so a candidate in the map would have taken progress it then lost.
+*Why growth is not drift:* mawsd keeps sessions running across a relaunch, so a transcript still being written while its load checks it is the common case the store exists for. A rule that read such a transcript cold would defeat the store.
+
+*What the exact check covers:* the check the owner ruled (SI-1) binds the stored prefix [0, E) against the file as it is read now. Across the load's short window, a file that only grew under the same inode and birth time is taken as appended to, which is the live follow's own assumption between any two of its reads (the parent's §7, K-3). A replacement (`FsFileReader.read` answers no bytes for another inode) and a shrink both count as drift.
+
+*The residual, accepted:* the check cannot see a rewrite in place under the same inode that lands during its window. A live follow has the same exposure between any two reads. It is accepted there, and it is accepted here for the same reason.
 
 **SB-19. One snapshot per read.** The store answers a read with one file's bytes: its header and its sections, verified together by its trailing checksum. If the file was replaced since the catalog saw it, the store answers a miss. The catalog's header (`lookup`) is a hint for SI-2's decision only, never what a load uses. *Why:* a rename can land between reading a header and reading sections, and a header from one generation with sections from another would load a checkpoint that never existed.
 
@@ -120,17 +119,21 @@ It holds no closure, timer, promise, pin, page-cache entry, client hold, log lin
 
 ### 2. A load is the rest of a first read
 
-**SB-4.** A load goes on from its commit (SB-18) as a first read does:
-1. **Read what was appended.** Bytes appended after the capture are read by the committed follow's ordinary syncs, through the same resolver. They use this run's outside answers: the holders, ownership, and the subagent sidecars, with the agent listing caught up first. Pending agents are asked again where the mapping asks them, at their result and notification rows. Nothing polls them eagerly.
-2. **End the read.** The end-of-read step runs as for any first read: SB-16 and SB-2 decide a fresh checkpoint inside its guard (written only when E moved, SB-13), and the exit is decided now. The newest window is placed and sent once before `following` (K-19, B-13). Then the workflows are synced, as after any first read. The capture's reads count toward the clean pass: a short read there has already fallen back cold.
+**SB-4.** Once its check passes (SB-18), a load goes on as any first read does:
+1. **Read what was appended.** The bytes from E on are read through the restored resolver, and anything appended later is read by the follow's ordinary syncs. They use this run's outside answers: the holders, ownership, and the subagent sidecars, with the agent listing caught up first. Pending agents are asked again where the mapping asks them, at their result and notification rows. Nothing polls them eagerly.
+2. **End the read.** The end-of-read step runs as for any first read: SB-16 and SB-2 decide a fresh checkpoint inside its guard (written only when E moved, SB-13), and the exit is decided now. The newest window is placed and sent once before `following` (K-19, B-13). Then the workflows are synced, as after any first read (SB-21). A restart from offset 0 (SB-18) begins a new fold, and its own pass decides its checkpoint.
+
+**SB-21. Workflow progress waits for the end of a first read.** Watcher and reconciliation workflow syncs skip an entry whose first read has not ended. The sync at the end of the first read (`followSession`'s `started.then(syncWorkflows)`, which reads every run) catches up. This holds for every first read, a load or a cold read.
+
+Today's cold read is exposed the same way. A watcher sync that arrives mid-read finds the event follow in the map and delivers progress at the call (`Follow.deliver`, K-17), among the backfill's occurrences. The reconciliation's catch-up does the same. So the rule fixes both kinds of read. A load and a cold read then deliver progress the same way, after the read, and a restart from offset 0 throws away no progress, because none was delivered. It does not change B-13: the index and the oracle are told the same calls. It also leaves SB-2's refusal of service-appended occurrences in place, as a guard that never fires.
 
 A restored prefix holds no first-window pin. When an event-delivering follow places its window, the window's rows that lie in the prefix are read by the path an unpinned first read already takes (the parent's §5, IX-30). Those row reads are reported apart from the check and the suffix (§8).
 
 **What differs from a fresh first read, and nothing else.** The prefix keeps the outside answers of the read that stored it. For example, a row marked MAWS's own while MAWS's engine was live stays marked, where a re-read after that engine exited would not mark it. The parent already accepts that a fold carries the answers of its moment (K-5, IX-3). Today's release-and-read-again shows a second fold, and a load shows the first. Everything from E on is this run's. The round trip (Acceptance 1) holds a load to a fresh first read given the same outside answers.
 
 **SI-2. Tail-first beside a load.** Today a cold open of a session nothing follows starts a tail-first read and gives it a head start over the full read (`takesTail`, `TAIL_HEAD_START_MS`). With a checkpoint, the store's catalog and one stat decide between two cases:
-- **The fast path should accept it** (§4). No tail is read, and the candidate starts at once. It is expected to answer before a tail would, and a head start would only delay it. If the candidate then falls back cold, the cold read takes the tail as today.
-- **The file changed**, so the prefix must be checked. The tail runs as today and serves the newest window, and the candidate starts after the head start.
+- **The fast path should accept it** (§4). No tail is read, and the load starts at once. It is expected to answer before a tail would, and a head start would only delay it. If the load then starts again from offset 0, that read has no tail. Getting there needs the file replaced or shrunk during the load's first moments, and it costs one open what a cold open without tail-first costs.
+- **The file changed**, so the prefix must be checked. The tail runs as today and serves the newest window, and the load starts after the head start.
 
 *Lost:* always running the tail, which delays the fast path by a head start for a read it does not need. Also lost: never running it, which leaves the newest window waiting on a long file's prefix check.
 
@@ -150,19 +153,19 @@ The file's name is a digest of the key, so no path or id appears in a name. A lo
 
 ### 4. Checking the file
 
-The owner's ruling (SI-1) is that the check is exact: a loaded follow shows what a fresh read of the file would show, apart from §2's first-fold answers. Every check runs inside SB-18's capture, so its result is used only if the file held still across the capture.
+The owner's ruling (SI-1) is that the check is exact: a loaded follow shows what a fresh read of the file would show, apart from §2's first-fold answers. Every check runs on the follower's queue before any byte past E is folded (SB-18).
 
-**SB-7. The prefix digest.** While a first read consumes the file, it computes a digest over every byte of [0, E). That covers every line, including lines without a uuid and the line ends. The checkpoint records the digest with E. *Why every byte:* the rows' fingerprints (B-8) cover only rows. An edit of equal length to a line without a uuid (a rewind marker, a `continued-in` row), or to a line whose uuid repeats an earlier one, changes the fold without changing any row. The digest is computed incrementally as lines are sealed, so no byte is read twice. It is at least 64 bits, and SU-1 chooses the function.
+**SB-7. The prefix digest is a list of segments.** The digest is a list of (start, end, hash) tuples over consumed bytes, contiguous from 0 to E, covering every line, lines without a uuid and the line ends included. A first read from nothing records one segment, [0, E), hashed as its lines are sealed. A load that reads a suffix appends that suffix's segment [E, E′), hashed as it is folded, and its next checkpoint carries the stored list plus that segment. The exact check reads and hashes each stored segment. *Why a list:* no Node hash resumes from a finished digest's value, so a suffix cannot extend a stored digest. The list gains one entry per load that moves E, which keeps it short, so nothing is merged. *Why every byte:* the rows' fingerprints (B-8) cover only rows. An edit of equal length to a line without a uuid (a rewind marker, a `continued-in` row), or to a line whose uuid repeats an earlier one, changes the fold without changing any row. Each segment's hash is computed incrementally as its lines are sealed, so no byte is read twice to make it. Each is at least 64 bits, and SU-1 chooses the function.
 
-**SB-8. The fast path.** The checkpoint records the file's device, inode, birth time, size, modification time and change time, as the stat on the read's last pass saw them. If S₀ matches all six, the file has not been written since. The candidate then skips the prefix check and captures [E, S₀.size), which is at most the partial line. *Why these six:* the inode together with the birth time guards against inode reuse after a delete. The change time moves on any write, and no user-level tool can set it back. The modification time and the size catch an ordinary append.
+**SB-8. The fast path.** The checkpoint records the file's device, inode, birth time, size, modification time and change time, as the stat on the read's last pass saw them. If S₀ matches all six, the file has not been written since. The load then skips the check, and its first read goes on from E. *Why these six:* the inode together with the birth time guards against inode reuse after a delete. The change time moves on any write, and no user-level tool can set it back. The modification time and the size catch an ordinary append.
 
-**SB-9. The exact check.** Otherwise, S₀ must match the identity (device, inode, birth time) and its size must be at least E. The candidate then reads [0, E), computes the digest and compares it, before it captures the suffix. Then:
-- **On a match**, the capture goes on (SB-18).
-- **On a mismatch, another identity, or a size below E**, the checkpoint is deleted and the start falls back cold.
+**SB-9. The exact check.** Otherwise, S₀ must match the identity (device, inode, birth time) and its size must be at least E. The load then reads each stored segment, hashes it and compares it, before any byte past E is folded. Then:
+- **On a match**, the first read goes on from E (SB-18).
+- **On a mismatch, another identity, or a size below E**, the checkpoint is deleted and the first read starts again from offset 0 (SB-18).
 
 The check's bytes count as the follow's bytes read, and its time is reported separately (§8).
 
-**SB-10. Never mixed.** A stored checkpoint and a new reading are never combined. A candidate that fails its check or drifts falls back cold before anything is shown (SB-18). These follows delete their key's checkpoint and never load one:
+**SB-10. Never mixed.** A stored checkpoint and a new reading are never combined. A load that fails its check or drifts starts its first read again from offset 0 before anything is published (SB-18). These follows delete their key's checkpoint and never load one:
 - a follow that reloads after its load, as in the parent's §7, or loses an occurrence;
 - a follow read again (IX-18);
 - a follow restarted afresh (IX-35);
@@ -200,7 +203,8 @@ A file the cap pushes out is deleted, and the deletion is counted.
 ### 6. Lifetime
 
 **SB-14. A checkpoint is deleted when:**
-- a candidate finds its transcript gone or replaced, or fails its check (SB-9), or its owner does not match (SB-17);
+- a load finds its transcript gone or replaced, fails its check (SB-9), or finds its owner does not match (SB-17);
+- its transcript is bound to another app session (SB-17);
 - the fs service notices its transcript left the listing (`FsService.forget`, a purge under SB-17);
 - the sweep finds its transcript gone or replaced, its version stale, or the file unreadable;
 - its session is forgotten (SB-15);
@@ -231,14 +235,14 @@ A change to any of these goes back to the owner. MAWS's journal (X8) is no prece
 
 ### 8. Diagnostics
 
-Each committed load is counted and listed under the parent's `wakes` line field as kind `load`. Its entry gives its role and its cause (`fast` or `checked`), and these figures, each reported separately:
+Each load whose first read ended is counted and listed under the parent's `wakes` line field as kind `load`. Its entry gives its role and its cause (`fast` or `checked`), and these figures, each reported separately:
 - the check's milliseconds and bytes;
-- the capture's suffix milliseconds and bytes;
+- the suffix's milliseconds and bytes;
 - the prefix row reads the window needed;
 - the time from the request to the first usable result, which is the window's commit for a follow that sends one, and the first complete answer for a quiet follow.
 
 These are also counted:
-- each fallback, by its cause (drift to another file, a shrink, a short read, a mismatch, an owner mismatch, a bad file);
+- each restart from offset 0 and each refused load, by its cause (drift to another file, a shrink, a short read, a mismatch, an owner mismatch, a bad file);
 - each refusal and disqualification, by its SB-16 or SB-2 reason;
 - each write, with its encode milliseconds on the queue, its write milliseconds off the queue, and its bytes;
 - each write refused by the fence;
@@ -268,14 +272,14 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
 - **The service's per-follow workflow state** (`FollowEntry.workflows`, `workflowIds`) is empty at the checkpoint point, since `syncWorkflows` waits on `started`. For that reason SB-2 refuses any service-appended occurrence instead of storing those maps. If that ordering ever changes, the refusal catches it.
 - **`FileReader.stat` answers the inode and size only** (`FsFileReader`, from `fstat` on the opened handle). The fast path and the drift check need the device, the birth time, and the modification and change times from that same `fstat`. So the reader's stat is widened, rather than paired with a second stat that could see another file.
 - **The shadow switch** compares a follow's index with its own log. A loaded follow has no log for its prefix, so it never runs under the switch, and the shadow's eviction cycle stays a rebuild. Tests compare a load with a separate, fresh oracle follow.
-- **A transcript being written during the capture is the common case.** mawsd keeps sessions running across a relaunch. The capture reads its growth as an append, and the committed follow's syncs read the rest (SB-18). Only a replacement, a shrink, a short read or a mismatch reads it cold.
+- **A transcript being written during the load is the common case.** mawsd keeps sessions running across a relaunch. The load's first read takes the growth as an append, and the follow's ordinary syncs read the rest (SB-18). Only a replacement, a shrink, a short read or a mismatch starts the read again from offset 0.
 - **One queue for the store.** Writes, purges and the sweep all touch files that a pending write may still rename into place, so they are serialised on the store's one queue (SB-17).
 
 ### Empirical unknowns
 
 - **SU-1. Which digest, and what it adds to a first read.**
-  - *Move (M1):* a bench on unit:darwin, in the pattern of `tail-first-bench.test.ts`. In one job, it runs the first read of the generated 300 MiB transcript with the digest off and with each candidate, and prints each ratio of medians without asserting on it. The candidates are the incremental `node:crypto` hashes (sha256, sha1, md5), plus `zlib.crc32` for reference only, since it is 32 bits.
-  - *Bar, read by the spec's author at M1:* the digest adds at most 3% to the first read's median. The strongest candidate under the bar is chosen, with at least 64 bits. If none is under it, the author decides from the figures: for example, a candidate at its measured cost, or hashing sealed lines on a worker thread.
+  - *Move (M1):* a bench on unit:darwin, in the pattern of `tail-first-bench.test.ts`. In one job, it runs the first read of the generated 300 MiB transcript with the digest off and with each option, and prints each ratio of medians without asserting on it. The options are the incremental `node:crypto` hashes (sha256, sha1, md5), plus `zlib.crc32` for reference only, since it is 32 bits.
+  - *Bar, read by the spec's author at M1:* the digest adds at most 3% to the first read's median. The strongest function under the bar is chosen, with at least 64 bits. If none is under it, the author decides from the figures: for example, an option at its measured cost, or hashing sealed lines on a worker thread.
 - **SU-2. What a load and a write cost.**
   - *Estimate:* loading the 300 MiB session's index, about 30 MiB, takes 50 to 100 ms. That is a hypothesis about hydration alone. An uncached first window's rows took 32 to 81 ms in IX-25, and launch contention multiplied the tail's read in IX-32.
   - *Move:* a bench at M1 for hydration and encode, on unit:darwin, printed without a verdict. Then M4's measured readings, each part taken separately (Acceptance 5).
@@ -288,25 +292,29 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
    - The result is loaded and read to the end.
    - Every answer is compared with a fresh first read of the whole file, given the same outside answers. The answers compared are the newest window, the page before a cursor, `seek`, the seam, cron history, an agent's slice and bounded pages. Every sent event, batch and state is compared too.
 
-   The generator's transcripts are under `STORE_MIN_BYTES`, so the suite sets a test-only minimum through the store's options. It asserts that restores actually ran for both roles. Cuts refused on purpose (SB-2, SB-16) are counted apart from restores, so the suite cannot pass with no restore at all. It runs with `pnpm test src/engine-host/fs/index-store-differential.test.ts` (the file's name is advisory) and fails on any difference.
+   The generator's transcripts are under `STORE_MIN_BYTES`, so the suite sets a test-only minimum through M1's checkpoint options, in memory and with no store. It asserts that restores actually ran for both roles. Cuts refused on purpose (SB-2, SB-16) are counted apart from restores, so the suite cannot pass with no restore at all. It runs with `pnpm test src/engine-host/fs/index-store-differential.test.ts` (the file's name is advisory) and fails on any difference.
 2. **Absence, failure and races are decided again, never replayed.** Unit tests show these cases:
    - A holder that exited while no follow existed gets its exit supplied by the load, as a fresh read supplies it.
    - A first read where an ancestor's re-read throws after a branch installed its leaf takes no checkpoint, then or later in that follow's life. The same holds for a read that came back short or empty and then found no file (`absent`), and for a start finished by `refoldHere` (SB-16).
    - No checkpoint is written for any SB-16 or SB-2 reason, and each is counted by its reason.
    - A `session.forget` or `FsService.forget` that lands while a read is still running, before its write is queued, leaves no checkpoint and no temp file once both finish. The late put is refused by the fence.
-   - A transcript rebound from app session A to app session B is read from nothing by B, and A's checkpoint is deleted. Forgetting B then leaves nothing for that transcript.
-3. **Changes fail closed, and a candidate is never shown before its commit.** Unit tests cover each of these cases:
+   - A transcript bound from app session A to app session B, by `bind` and by the scan's direct bind, loses every checkpoint it had, in every role. This holds when B then reopens one role, and when B reopens none. Forgetting B then leaves nothing for that transcript.
+   - A writer that exits during a load reaches it with its re-fold, and a held branch in the suffix is resolved as in a cold read.
+   - An index fault during a load's suffix takes IX-18's read again.
+   - A transcript moved during a load is followed at its new path.
+3. **Changes fail closed, and a load publishes nothing before its first read ends.** Unit tests cover each of these cases:
    - an unchanged file: the fast path, with no prefix check, no forward read of the prefix and no tail read;
    - a grown file: the check, then the suffix;
    - a replaced file, a shrunk file, and a reused inode with a new birth time;
    - an equal-length edit of a line without a uuid, and an equal-length edit of a line whose uuid repeats;
-   - a file that grows during the capture: it commits, and every appended byte is read once;
+   - a file that grows during the load: the load goes on, and every appended byte is read once;
+   - a fast load that moves E because the file grew during it, followed later by a checked load that hashes both segments;
    - the file replaced, or shrunk, during the check: it falls back cold;
-   - workflow progress arriving while a candidate is pending, which reaches the committed follow once or, after a fallback, the cold follow once;
+   - a watcher or reconciliation workflow sync arriving during a first read, a load's or a cold read's: it delivers nothing then, and the end-of-read sync delivers it once;
    - a store file replaced between the catalog's lookup and the read (SB-19);
    - a torn or truncated store file, and a wrong magic, format version or build identity.
 
-   In each case the start either falls back cold, or commits only a candidate that matched its check and did not drift. Every answer then equals a fresh read of the file as it stands, and nothing about the candidate was visible before its commit.
+   In each case the follow either starts its first read again from offset 0, or ends a load whose check matched and that did not drift. Every answer then equals a fresh read of the file as it stands, and nothing about the load was published before its first read ended.
 4. **The store keeps its bounds.** Unit tests show these behaviours:
    - files are 0600 in a 0700 directory;
    - only used bytes are written: a section allocated larger carries none of its unused tail;
@@ -321,8 +329,8 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
 
    On unit:darwin, a test reads the real exclusion mark off the directory. It is listed in `scripts/darwin-unit-files.sh` with the guard that file uses.
 5. **Measured, through CI-opt's queue on the measured lane, in `e2e:load-diag` (M4).** Each reading below must show its evidence; a reading whose evidence is absent or invalid is refused, never counted as a pass.
-   - **A checked load.** A history checkpoint for the 300 MiB session is committed to the store; the diagnostic waits on the write's report. A controlled, nonempty append then goes to its transcript, before the eviction cycle's quiet. The cycle's switch back must be a committed `load` with cause `checked`. The reader and its report (`test/support/load-release.ts`) must distinguish such a load from a backfill, and must check that exactly the appended bytes were parsed. The check, the suffix, the prefix row reads and the first usable result are reported separately. Under the shadow switch, and with the store off, the same cycle stays a `rebuild` with cause `eviction`.
-   - **A fast load.** In the `eventFollow` step, a disk session reopened after its follow was let go is a committed `load` with cause `fast`. It must read no bytes to check its prefix, no forward bytes of the prefix, and no tail. The prefix row reads its window needs are reported separately. Its time runs to the window's commit, not to `started`.
+   - **A checked load.** A history checkpoint for the 300 MiB session is written to the store; the diagnostic waits on the write's report. A controlled, nonempty append then goes to its transcript, before the eviction cycle's quiet. The cycle's switch back must be a `load` with cause `checked`. The reader and its report (`test/support/load-release.ts`) must distinguish such a load from a backfill, and must check that exactly the appended bytes were parsed. The check, the suffix, the prefix row reads and the first usable result are reported separately. Under the shadow switch, and with the store off, the same cycle stays a `rebuild` with cause `eviction`.
+   - **A fast load.** In the `eventFollow` step, a disk session reopened after its follow was let go is a `load` with cause `fast`. It must read no bytes to check its prefix, no forward bytes of the prefix, and no tail. The prefix row reads its window needs are reported separately. Its time runs to the window's commit, not to `started`.
    - **CPU per open.** For one session and one role in one run, the engine host's cumulative CPU (`process.cpuUsage`, or what the host can report) is measured around a cold open, from the open to its first usable result. It is measured first with the store on, then again with the store switched off. Writes are settled first, each open is isolated, and each store-on open is confirmed as a real load from its `load` entry. The switch is a runtime seam that exists only under `MAWS_E2E=1`, in the pattern of the eviction seam, and is never a setting. Launch CPU as a whole follows from this per-open figure and the opens a launch makes. No second launch is compared: a relaunch reseeds the scene, and the host samples only every few seconds.
    - **Write cost.** The encode on the queue and the write off it are reported for each checkpoint written.
 
@@ -368,7 +376,8 @@ This proves Acceptance 1, and Acceptance 2's clean-pass and refusal cases, all i
 - `FileReader.stat`, widened to SB-8's six fields from one `fstat`;
 - `ChainFollowerOptions.resume`, and the matching option for the index: restore from a `FoldCheckpoint`;
 - `encodeCheckpoint` / `decodeCheckpoint`: SB-12's sections, without the file's header and trailer;
-- `PrefixDigest`: the chosen function, extended past E over what a load reads, for its next checkpoint (SB-4).
+- `PrefixDigest`: the chosen function and the segment list, with a load's suffix segment appended for its next checkpoint (SB-7);
+- a test-only minimum in the checkpoint options, so the differential runs in memory on the generator's small transcripts (Acceptance 1).
 
 **Scope:** no file, and no service wiring.
 
@@ -393,8 +402,8 @@ It proves that the build identity covers the checkpoint's code, and widens the i
   - `generation(key, appSessionId)` is read when a read begins;
   - `put(key, header, sections, generation)` is refused under a stale generation;
   - `remove(key, cause)`;
-  - `purgeTranscript(path)` and `purgeAppSession(appSessionId)` move the generation first;
-  - `rebound(path, from, to)` moves the generation of the session the transcript left;
+  - `purgeTranscript(path)` and `purgeAppSession(appSessionId, paths)` move the generation first; the second purges by the header owner and by the given transcripts;
+  - `rebound(path)` moves the transcript's generations and deletes every checkpoint of the transcript, in every role;
   - `sweep(exists)`;
   - `stop()` is bounded.
 - `StoreHeader`: SB-12's header fields.
@@ -405,18 +414,20 @@ It proves that the build identity covers the checkpoint's code, and widens the i
 
 **Goal.** Wire the service so that:
 - the session's history follow and its event-delivering follow consult the store before their first read, in `quietFollow` and `followSession`, which are already asynchronous before `newFollow`;
-- a load is a private candidate that commits into the map in one step or falls back cold within the same start (SB-18);
-- requests wait on the start, bounded by `SNAPSHOT_WAIT_MS`;
+- a load is a first read in the map that starts from a restored core, and starts again from offset 0 on drift or a failed check (SB-18);
+- watcher and reconciliation workflow syncs skip an entry whose first read has not ended (SB-21);
 - SI-2 decides the tail;
 - checkpoints are written from `ChainFollowerOptions.checkpoint` under the read's generation;
 - SB-10's follows delete their checkpoint and never load;
-- `FsService.forget` purges by transcript, `bind` reports a moved transcript to the store (SB-17), and the sweep's first run and timer are wired (SB-14a);
-- `session.forget` purges (SB-15);
+- `FsService.forget` purges by transcript;
+- `bind`, and the scan's direct bind, call `rebound` for a transcript that moved to another app session (SB-17);
+- the sweep's first run and its timer are wired (SB-14a);
+- `session.forget` purges by owner and by the session's transcripts (SB-15, SB-17);
 - the store's `stop` is called from the engine host's shutdown body (SB-13);
 - §8's diagnostics are counted;
 - the `MAWS_E2E=1` runtime seam switches the store off and on.
 
-It proves Acceptance 2's absence and race cases, Acceptance 3, the service's part of Acceptance 4 (including SB-6a again, on the wired head), and Acceptance 6's unit and e2e gates.
+It proves Acceptance 2's absence and race cases, Acceptance 3, the service's part of Acceptance 4 (including SB-6a again, on the wired head), and Acceptance 6's class 1a, `e2e:desk-web` and `e2e:load-counts` gates. Acceptance 6's `e2e:load-diag` part waits for M4, which supplies the reader and the scene.
 
 **Consumes:** M1's options and codec, and M2's `IndexStore`.
 
@@ -427,7 +438,7 @@ It proves Acceptance 2's absence and race cases, Acceptance 3, the service's par
 **Goal.** Take Acceptance 5's readings on the measured lane, with bars the spec's author sets at the reading. If a bar is missed, the author decides, as with the parent's U-2. Then comes the whole-branch review at high, the retrospective, and the landing.
 
 M4 adds what the readings need to the scene and the diagnostics:
-- the committed history checkpoint and its report;
+- the written history checkpoint and its report;
 - the controlled append before the eviction cycle's quiet;
 - the `eventFollow` reopen after a release;
 - the store's runtime seam;
