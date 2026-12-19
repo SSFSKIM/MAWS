@@ -71,6 +71,7 @@ import {
   HUB_CAPABILITIES,
   isEndpointHello,
   isNotify,
+  isPeerStatus,
   isRl1Heartbeat,
   isStoreReady,
   MAX_CHANNELS_PER_SOCKET,
@@ -79,7 +80,10 @@ import {
   RL1_PROTOCOL,
   tagBytes,
   type ChannelCloseReason,
+  type MachinesAllFrame,
+  type MachinesDeltaFrame,
   type NotifyFrame,
+  type PeerPresence,
   type ProjectsRecord,
   type ProjectsRecordFrame,
   type RelayPresence,
@@ -88,7 +92,7 @@ import {
   type Signed,
   type StoreAskFrame,
 } from 'org-protocol';
-import { CLIENT_HEADER, MACHINE_HEADER, MEMBER_HEADER, ORG_HEADER, REF_HEADER, storeConfig, type Env } from '../env';
+import { CLIENT_HEADER, MACHINE_HEADER, MEMBER_HEADER, ORG_HEADER, PEER_REF_HEADER, REF_HEADER, storeConfig, type Env } from '../env';
 import { NOT_ON_RL1, RL1_LOG_DOWN, type DownFrame, type UpFrame } from '../protocol/machine';
 import { PartAssembler, toWire, utf8Length, type Part } from '../protocol/parts';
 import type { Machine, Sent, Timing } from './machine';
@@ -102,9 +106,10 @@ export const relayObjectName = (org: string, ref: string) => `${org}:ref:${ref}`
 
 /** What the Worker reads beyond H0's shapes, said on the URL it hands an endpoint's upgrade on (H5). */
 const WORKER_READS = 'waits';
+const WORKER_PEERS = 'peers';
 /** The internal URL the Worker hands an endpoint's upgrade to its relay on. Its query is the Worker's word on what it
- * reads; a Worker of before builds `https://machine/socket`, which says nothing. */
-export const RELAY_SOCKET_URL = `https://machine/socket?reads=${WORKER_READS}`;
+ * reads and serves (`waits` for H5 store-waits; `peers` for Phase 3 `/machine/peer/:ref`); an older Worker omits them. */
+export const RELAY_SOCKET_URL = `https://machine/socket?reads=${WORKER_READS}&reads=${WORKER_PEERS}`;
 
 /** The current endpoint connection: `conn` is this object's number for it, `generation` its name's. */
 /** `capabilities`: what its hello advertised (P5 O18 D9), absent before its hello and from an endpoint of an older build.
@@ -113,10 +118,33 @@ export const RELAY_SOCKET_URL = `https://machine/socket?reads=${WORKER_READS}`;
  * the welcome advertises the hosted store (the switch on and the Registry's `keepsStore` answered), and `storeReady`
  * once the endpoint's `store-ready` was answered by a `store-ask` on it; both absent from a connection installed by the build before.
  * `storeWaits` (H5): whether the welcome also advertises `store-waits` (the routing Worker and the Store both read it). */
-type Current = { conn: number; generation: number; org: string; name: string; client: string; welcomed: boolean; capabilities?: string[]; projects?: boolean; store?: boolean; storeReady?: boolean; storeWaits?: boolean };
+type Current = {
+  conn: number;
+  generation: number;
+  org: string;
+  name: string;
+  client: string;
+  welcomed: boolean;
+  capabilities?: string[];
+  projects?: boolean;
+  store?: boolean;
+  storeReady?: boolean;
+  storeWaits?: boolean;
+  peers?: boolean;
+  endpointPeers?: boolean;
+  sminosPeerRpc?: boolean;
+  readOnly?: boolean | null;
+  allowPeerRpc?: boolean | null;
+  ceiling?: string | null;
+  presenceDirty?: boolean;
+  presenceSeq?: number;
+  presenceExpires?: number;
+};
 type EndpointAttachment = { kind: 'endpoint'; conn: number };
 type AppAttachment = { kind: 'app'; member: string; device?: string; channels: number[] };
-type Attachment = EndpointAttachment | AppAttachment;
+type PeerAttachment = { kind: 'peer'; peerRef: string; channels: number[] };
+type ClientAttachment = AppAttachment | PeerAttachment;
+type Attachment = EndpointAttachment | ClientAttachment;
 /** The projects a connection opened, and what a lease call for it carries. */
 type Opened = { org: string; name: string; client: string; generation: number; projects: string[] };
 /** A connection's projects snapshot being read (`Relay.snapshot`): `timer` and `wake` while a retry waits. */
@@ -155,6 +183,7 @@ export class Relay {
   /** A welcomed connection's projects snapshot while it is read: the records stored meanwhile, written after it, and the
    * wait before a failed page read is asked again. Ended with its connection (`retire`), its wait cancelled. */
   private snapshot: Snapshot | undefined;
+  private presenceSnap: { conn: number; deltas: MachinesDeltaFrame[] } | undefined;
 
   constructor(
     private readonly ctx: DurableObjectState,
@@ -230,13 +259,17 @@ export class Relay {
     let projects: boolean;
     let store: boolean;
     let storeWaits: boolean;
-    // The Worker that routed this upgrade says what it reads on the URL it built, never in a header a caller could send.
-    const routed = new URL(request.url).searchParams.getAll('reads').includes(WORKER_READS);
+    let peers: boolean;
+    // The Worker that routed this upgrade says what it reads/serves on the URL it built, never in a header a caller could send.
+    const readsParams = new URL(request.url).searchParams.getAll('reads');
+    const routed = readsParams.includes(WORKER_READS);
+    const workerPeers = readsParams.includes(WORKER_PEERS);
     try {
-      [binds, projects, [store, storeWaits]] = await Promise.all([
+      [binds, projects, [store, storeWaits], peers] = await Promise.all([
         this.registry(org).machineBinds(name, ref),
         this.keepsProjects(org),
         this.keepsStore(org).then(async (keeps) => [keeps, keeps && routed && (await this.storeReads(org, ref))] as const),
+        workerPeers ? this.keepsPeers(org) : Promise.resolve(false),
       ]);
     } catch (error) {
       note({ event: 'binding-failed', machine: name, ref, error: described(error) });
@@ -263,7 +296,7 @@ export class Relay {
     const [outside, inside] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(inside, ['endpoint']);
     inside.serializeAttachment({ kind: 'endpoint', conn } satisfies EndpointAttachment);
-    this.kv.put('endpoint', { conn, generation, org, name, client, welcomed: false, projects, store, storeWaits } satisfies Current);
+    this.kv.put('endpoint', { conn, generation, org, name, client, welcomed: false, projects, store, storeWaits, peers } satisfies Current);
     this.kv.put(projectsKey(conn), { org, name, client, generation, projects: [] } satisfies Opened);
     this.raiseFence(name, generation, 'replaced');
     this.kv.put('installed', { name, arrival: Math.max(arrival, installed?.arrival ?? 0) } satisfies Installed);
@@ -292,6 +325,21 @@ export class Relay {
     return new Response(null, { status: 101, webSocket: outside });
   }
 
+  /** A peer machine's socket (`GET /machine/peer/:ref`, Phase 3): blind RL2 channel multiplex + online state only. */
+  peer(request: Request): Response {
+    if (request.headers.get('Upgrade') !== 'websocket') return json(426, { error: 'upgrade-required' });
+    const ref = request.headers.get(REF_HEADER);
+    if (ref) this.kv.put('ref', ref);
+    const peerRef = request.headers.get(PEER_REF_HEADER) ?? '';
+    if (!peerRef || peerRef === this.ref) return json(400, { error: 'wrong-machine' });
+    const pair = new WebSocketPair();
+    const [outside, inside] = [pair[0], pair[1]];
+    this.ctx.acceptWebSocket(inside, ['peer']);
+    inside.serializeAttachment({ kind: 'peer', peerRef, channels: [] } satisfies PeerAttachment);
+    this.sendTo(inside, JSON.stringify(this.peerPresence()));
+    return new Response(null, { status: 101, webSocket: outside });
+  }
+
   // ---- Messages ------------------------------------------------------------------------------------------------
 
   async message(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
@@ -303,7 +351,7 @@ export class Relay {
     }
     // A connection its name's fence passed ends before anything travels, either way.
     const current = this.live();
-    if (attachment.kind === 'app') return this.fromApp(ws, attachment, message);
+    if (attachment.kind === 'app' || attachment.kind === 'peer') return this.fromApp(ws, attachment, message);
     if (current?.conn !== attachment.conn) return this.closeSocket(ws, CLOSE.replaced, 'replaced');
     if (typeof message === 'string') return this.fromEndpointText(ws, current, message);
     return this.fromEndpointBinary(ws, message);
@@ -319,7 +367,7 @@ export class Relay {
   }
 
   private gone(ws: WebSocket, attachment: Attachment): void {
-    if (attachment.kind === 'app') return this.appGone(ws, attachment);
+    if (attachment.kind === 'app' || attachment.kind === 'peer') return this.appGone(ws, attachment);
     const current = this.current();
     if (current?.conn === attachment.conn) this.retire(current, CLOSE.failed, 'closed');
     // An older connection's projects are closed once; a retired connection's were already.
@@ -348,6 +396,7 @@ export class Relay {
     if (frame.t === 'listing' || frame.t === 'endpoint' || frame.t === 'projects') return this.record(ws, current, frame.t, frame.record);
     if (frame.t === 'notify') return this.notify(ws, current, frame);
     if (frame.t === 'store-ready' && current.store === true) return this.storeReady(ws, current, frame);
+    if (frame.t === 'peer-status') return this.peerStatus(ws, current, frame);
     if (NOT_ON_RL1.has(frame.t)) {
       return this.refuse(ws, { frame: frame.t, status: 422, error: 'not-on-rl1', message: 'RL1 carries no DX4/DX6 session-plane frame: send it in a channel' });
     }
@@ -359,16 +408,40 @@ export class Relay {
     if (!isEndpointHello(frame)) return this.closeSocket(ws, CLOSE.protocol, 'hello-first');
     if (frame.machine !== this.ref) return this.closeSocket(ws, CLOSE.protocol, 'wrong-machine');
     if (frame.protocol.major !== RL1_PROTOCOL.major) return this.closeSocket(ws, CLOSE.protocol, 'unsupported-protocol');
-    this.kv.put('endpoint', { ...current, welcomed: true, capabilities: frame.capabilities ?? [] } satisfies Current);
-    note({ event: 'hello', machine: current.name, generation: current.generation, build: frame.build, leaseGeneration: frame.leaseGeneration ?? null, capabilities: frame.capabilities ?? [] });
+    const endpointCaps = frame.capabilities ?? [];
+    const endpointPeers = endpointCaps.includes(RL1_CAPABILITIES.peers);
+    const presenceExpires = Date.now() + this.timing().leaseMs;
+    const welcomedCurrent: Current = {
+      ...current,
+      welcomed: true,
+      capabilities: endpointCaps,
+      endpointPeers,
+      sminosPeerRpc: false,
+      readOnly: null,
+      allowPeerRpc: null,
+      ceiling: null,
+      presenceDirty: true,
+      presenceSeq: 1,
+      presenceExpires,
+    };
+    this.kv.put('endpoint', welcomedCurrent);
+    note({ event: 'hello', machine: current.name, generation: current.generation, build: frame.build, leaseGeneration: frame.leaseGeneration ?? null, capabilities: endpointCaps });
     const store = current.store === true ? [RL1_CAPABILITIES.store, ...(current.storeWaits === true ? [RL1_CAPABILITIES.storeWaits] : [])] : [];
-    const capabilities = [...HUB_CAPABILITIES, ...(current.projects === true ? [RL1_CAPABILITIES.projects] : []), ...store];
+    const peersCap = current.peers === true && endpointPeers ? [RL1_CAPABILITIES.peers] : [];
+    const capabilities = [...HUB_CAPABILITIES, ...(current.projects === true ? [RL1_CAPABILITIES.projects] : []), ...store, ...peersCap];
     this.sendTo(ws, JSON.stringify({ t: 'welcome', generation: current.generation, heartbeat_ms: this.timing().heartbeatMs, capabilities } satisfies Rl1Welcome));
     if (current.projects === true) {
       this.endSnapshot();
       this.snapshot = { conn: current.conn, records: [] };
     }
+    if (current.peers === true && endpointPeers) {
+      this.presenceSnap = { conn: current.conn, deltas: [] };
+    }
     this.broadcastPresence();
+    if (current.peers === true) {
+      await this.schedulePresenceLease(presenceExpires);
+      await this.publishPresence(welcomedCurrent);
+    }
     let version: number | null = null;
     try {
       version = await this.registry(current.org).stateVersion();
@@ -376,7 +449,8 @@ export class Relay {
       // A Registry on older code, or out of reach: the endpoint reads the state on its own.
     }
     if (version !== null && this.current()?.conn === current.conn) this.sendTo(ws, JSON.stringify({ t: 'state', version }));
-    if (current.projects === true) await this.projectsSnapshot(current);
+    if (current.projects === true) await this.projectsSnapshot(welcomedCurrent);
+    if (current.peers === true && endpointPeers) await this.presenceSnapshot(welcomedCurrent);
   }
 
   /** Whether the Registry keeps projects records (its probe); false from one on the code before them, which lacks it.
@@ -396,6 +470,126 @@ export class Relay {
   /** Whether the welcome may say `store`: the switch is on and the Registry reads a machine's owners for the store
    * (`keepsStore`); false from a Registry on the code before it, which lacks the method. Any other failure is the
    * Registry's, as `machineBinds`' is. */
+  /** Whether the Registry tracks connection-fenced machine presence for `RL1_CAPABILITIES.peers`. */
+  private keepsPeers(org: string): Promise<boolean> {
+    return this.registry(org)
+      .keepsPeers()
+      .then(
+        () => true,
+        (error: unknown) => {
+          if (lacksMethod(error, 'keepsPeers')) return false;
+          throw error;
+        },
+      );
+  }
+
+  /** Sends `machines-all` snapshot to a `peers`-capable endpoint, then flushes buffered deltas newer than snapshot rev. */
+  private async presenceSnapshot(current: Current): Promise<void> {
+    let snap: { rev: number; machines: MachinesAllFrame['machines'] };
+    try {
+      snap = await this.registry(current.org).machinesPresence();
+    } catch {
+      if (this.current()?.conn === current.conn) this.retire(this.current()!, CLOSE.failed, 'presence-unavailable');
+      return;
+    }
+    const held = this.presenceSnap;
+    if (held?.conn !== current.conn) return;
+    this.presenceSnap = undefined;
+    if (this.current()?.conn !== current.conn) return;
+    if (!this.toEndpointFrame({ t: 'machines-all', rev: snap.rev, machines: snap.machines } satisfies MachinesAllFrame)) return;
+    for (const delta of held.deltas) {
+      if (delta.rev > snap.rev && !this.toEndpointFrame(delta)) return;
+    }
+  }
+
+  private async peerStatus(ws: WebSocket, current: Current, frame: Record<string, unknown>): Promise<void> {
+    if (!isPeerStatus(frame)) {
+      return this.refuse(ws, { frame: 'peer-status', status: 400, error: 'bad-shape', message: 'peer-status is {sminosPeerRpc, readOnly, allowPeerRpc, ceiling}' });
+    }
+    if (!current.peers || !current.endpointPeers) return;
+    const latest = this.current();
+    if (latest?.conn !== current.conn) return;
+    const seq = (latest.presenceSeq ?? 1) + 1;
+    const expires = Date.now() + this.timing().leaseMs;
+    const updated: Current = {
+      ...latest,
+      presenceSeq: seq,
+      presenceExpires: expires,
+      presenceDirty: true,
+      sminosPeerRpc: frame.sminosPeerRpc,
+      readOnly: frame.readOnly,
+      allowPeerRpc: frame.allowPeerRpc,
+      ceiling: frame.ceiling,
+    };
+    this.kv.put('endpoint', updated);
+    await this.schedulePresenceLease(expires);
+    await this.publishPresence(updated);
+  }
+
+  /** Registry generations are ref-local: a new name's RL1 generation can start over at one.
+   * Only clear dirty for the exact readiness write that succeeded, never a concurrent status. */
+  private publishPresence(current: Current, renewOnly = false): Promise<void> {
+    return this.inOrder('presence', async () => {
+      const generation = current.conn;
+      const expires = current.presenceExpires!;
+      let seq = current.presenceSeq ?? 1;
+      const matching = () => {
+        const latest = this.current();
+        return latest?.conn === generation && (latest.presenceSeq ?? 1) === seq ? latest : null;
+      };
+      let ok = false;
+      try {
+        const registry = this.registry(current.org);
+        if (renewOnly && !current.presenceDirty) {
+          const renewed = await registry.setRelayPresence(this.ref, { generation, seq, renewOnly: true, expires });
+          if (renewed?.ok !== false) {
+            ok = true;
+            return;
+          }
+        }
+        if (renewOnly) {
+          // Failed readiness write or Registry sweep: renewals cannot revive an offline row.
+          const latest = matching();
+          if (!latest) return;
+          this.kv.put('endpoint', { ...latest, presenceSeq: ++seq, presenceDirty: true } satisfies Current);
+        }
+        const result = await registry.setRelayPresence(this.ref, {
+          generation, seq, online: true, expires,
+          endpointPeerRpc: current.endpointPeers === true,
+          sminosPeerRpc: current.sminosPeerRpc ?? false,
+          readOnly: current.readOnly ?? null,
+          allowPeerRpc: current.allowPeerRpc ?? null,
+          ceiling: current.ceiling ?? null,
+        });
+        ok = result?.ok !== false; // older Registries returned void
+      } catch {
+        // Heartbeats retry the latest persisted readiness.
+      } finally {
+        const latest = matching();
+        if (latest && latest.presenceDirty !== !ok) this.kv.put('endpoint', { ...latest, presenceDirty: !ok } satisfies Current);
+      }
+    });
+  }
+
+  private async schedulePresenceLease(expires: number): Promise<void> {
+    const existing = await this.ctx.storage.getAlarm();
+    if (existing === null || existing > expires || existing <= Date.now()) {
+      await this.ctx.storage.setAlarm(expires);
+    }
+  }
+
+  /** Per-machine lease watchdog: retires a silently vanished endpoint even when it has 0 open projects (Phase 3, C1). */
+  async alarm(): Promise<void> {
+    const current = this.current();
+    if (!current?.welcomed || current.peers !== true || current.presenceExpires === undefined) return;
+    const now = Date.now();
+    if (current.presenceExpires > now) {
+      await this.schedulePresenceLease(current.presenceExpires);
+      return;
+    }
+    this.retire(current, CLOSE.failed, 'lease-expired');
+  }
+
   private keepsStore(org: string): Promise<boolean> {
     if (storeConfig(this.env) === null) return Promise.resolve(false);
     return this.registry(org)
@@ -495,6 +689,17 @@ export class Relay {
     }
     const opened = this.kv.get<Opened>(projectsKey(current.conn));
     await Promise.allSettled((opened?.projects ?? []).map((project) => this.project(current.org, project).renew(this.context(current, project))));
+    if (current.peers === true) {
+      const latest = this.current();
+      const now = Date.now();
+      const leaseMs = this.timing().leaseMs;
+      if (latest?.conn === current.conn && (latest.presenceDirty || latest.presenceExpires === undefined || now + leaseMs / 2 >= latest.presenceExpires)) {
+        const expires = now + leaseMs;
+        this.kv.put('endpoint', { ...latest, presenceExpires: expires } satisfies Current);
+        void this.schedulePresenceLease(expires);
+        void this.publishPresence({ ...latest, presenceExpires: expires }, true);
+      }
+    }
     this.sendTo(ws, JSON.stringify({ t: 'hb-ack', generation: current.generation }));
   }
 
@@ -616,7 +821,7 @@ export class Relay {
 
   // ---- Channels ------------------------------------------------------------------------------------------------
 
-  private fromApp(ws: WebSocket, attachment: AppAttachment, message: string | ArrayBuffer): void {
+  private fromApp(ws: WebSocket, attachment: ClientAttachment, message: string | ArrayBuffer): void {
     // Text from an app is its ping (answered without waking the object, `setWebSocketAutoResponse`) or nothing RL1 has.
     if (typeof message === 'string') return message === 'ping' ? this.sendTo(ws, 'pong') : undefined;
     const frame = decodeChannelFrame(message);
@@ -637,7 +842,7 @@ export class Relay {
 
   /** An app opens a channel: the id is this object's next, the endpoint is told, and the app is answered with the id and
    * its tag; refused (no endpoint, too many channels) with a close right after. */
-  private open(ws: WebSocket, attachment: AppAttachment, tag: number, payload: Uint8Array): void {
+  private open(ws: WebSocket, attachment: ClientAttachment, tag: number, payload: Uint8Array): void {
     const id = this.nextChannel();
     this.sendTo(ws, encodeChannelFrame('open', id, tagBytes(tag)));
     let refusal: ChannelCloseReason | null = null;
@@ -656,7 +861,7 @@ export class Relay {
     const app = this.map().get(frame.channel);
     if (frame.type === 'close') {
       if (!app) return;
-      this.drop(app, app.deserializeAttachment() as AppAttachment, frame.channel);
+      this.drop(app, app.deserializeAttachment() as ClientAttachment, frame.channel);
       return this.toApp(app, message);
     }
     // Only an app opens a channel; data for none is answered closed.
@@ -670,7 +875,7 @@ export class Relay {
     } catch {
       // A send that throws ends the socket and every channel on it.
       this.closeSocket(app, CLOSE.failed, 'send-failed');
-      this.appGone(app, app.deserializeAttachment() as AppAttachment);
+      this.appGone(app, app.deserializeAttachment() as ClientAttachment);
     }
   }
 
@@ -695,7 +900,7 @@ export class Relay {
   }
 
   /** An app's socket ended: the endpoint is told each of its channels closed. */
-  private appGone(ws: WebSocket, attachment: AppAttachment): void {
+  private appGone(ws: WebSocket, attachment: ClientAttachment): void {
     const held = attachment.channels;
     if (held.length === 0) return;
     for (const channel of held) {
@@ -710,7 +915,7 @@ export class Relay {
     }
   }
 
-  private drop(ws: WebSocket, attachment: AppAttachment, channel: number): void {
+  private drop(ws: WebSocket, attachment: ClientAttachment, channel: number): void {
     attachment.channels = attachment.channels.filter((c) => c !== channel);
     ws.serializeAttachment(attachment);
     this.map().delete(channel);
@@ -718,8 +923,8 @@ export class Relay {
 
   /** Every app's channels end with the endpoint's connection: each app is told `endpoint-gone`. */
   private closeAllChannels(): void {
-    for (const ws of this.ctx.getWebSockets('app')) {
-      const attachment = ws.deserializeAttachment() as AppAttachment;
+    for (const ws of [...this.ctx.getWebSockets('app'), ...this.ctx.getWebSockets('peer')]) {
+      const attachment = ws.deserializeAttachment() as ClientAttachment;
       if (attachment.channels.length === 0) continue;
       for (const channel of attachment.channels) this.sendTo(ws, encodeChannelFrame('close', channel, CHANNEL_CLOSE['endpoint-gone']));
       attachment.channels = [];
@@ -732,11 +937,13 @@ export class Relay {
     this.channels = new Map();
   }
 
-  /** The channel → socket map, rebuilt from the app sockets' attachments when this instance has none (an eviction). */
+  /** The channel → socket map, rebuilt from both app and peer sockets' attachments after an eviction. */
   private map(): Map<number, WebSocket> {
     if (!this.channels) {
       this.channels = new Map();
-      for (const ws of this.ctx.getWebSockets('app')) for (const channel of (ws.deserializeAttachment() as AppAttachment).channels) this.channels.set(channel, ws);
+      for (const ws of [...this.ctx.getWebSockets('app'), ...this.ctx.getWebSockets('peer')]) {
+        for (const channel of (ws.deserializeAttachment() as ClientAttachment).channels) this.channels.set(channel, ws);
+      }
     }
     return this.channels;
   }
@@ -761,8 +968,27 @@ export class Relay {
     this.closeProjects(current.conn);
     if (this.parts?.conn === current.conn) this.parts = undefined;
     this.endSnapshot(current.conn);
+    if (this.presenceSnap?.conn === current.conn) this.presenceSnap = undefined;
     note({ event: 'end', machine: current.name, generation: current.generation, conn: current.conn, cause: reason });
     this.broadcastPresence();
+    if (current.peers === true && current.welcomed) {
+      const seq = (current.presenceSeq ?? 1) + 1;
+      void this.inOrder('presence', () =>
+        this.registry(current.org)
+          .setRelayPresence(this.ref, {
+            generation: current.conn,
+            seq,
+            online: false,
+            expires: 0,
+            endpointPeerRpc: current.endpointPeers === true,
+            sminosPeerRpc: false,
+            readOnly: null,
+            allowPeerRpc: null,
+            ceiling: null,
+          })
+          .catch(() => {}),
+      );
+    }
   }
 
   private closeProjects(conn: number): void {
@@ -804,6 +1030,24 @@ export class Relay {
       return;
     }
     this.toEndpointFrame({ t: 'projects', record } satisfies ProjectsRecordFrame);
+  }
+
+  /** A live machine presence delta from the Registry for this `peers`-capable endpoint (Phase 3). */
+  relayPresence(frame: MachinesDeltaFrame): void {
+    const current = this.live();
+    if (!current?.welcomed || current.peers !== true || current.endpointPeers !== true) return;
+    if (this.presenceSnap?.conn === current.conn) {
+      this.presenceSnap.deltas.push(frame);
+      return;
+    }
+    this.toEndpointFrame(frame);
+  }
+
+  /** A delegation certificate change notice from the Registry for this `peers`-capable endpoint (Phase 3). */
+  relayCerts(): void {
+    const current = this.live();
+    if (!current?.welcomed || current.peers !== true || current.endpointPeers !== true) return;
+    this.toEndpointFrame({ t: 'certs' });
   }
 
   /** The link a list must name (the store's fence, its first half): the current connection's number when it is live,
@@ -863,11 +1107,21 @@ export class Relay {
     return { t: 'presence', online: this.current()?.welcomed === true, pending: Object.fromEntries(rows.map(({ session, ...rest }) => [session, rest])) };
   }
 
+  private peerPresence(): PeerPresence {
+    return { t: 'presence', online: this.current()?.welcomed === true };
+  }
+
   private broadcastPresence(): void {
-    const sockets = this.ctx.getWebSockets('app');
-    if (sockets.length === 0) return;
-    const text = JSON.stringify(this.presence());
-    for (const ws of sockets) this.sendTo(ws, text);
+    const appSockets = this.ctx.getWebSockets('app');
+    if (appSockets.length > 0) {
+      const text = JSON.stringify(this.presence());
+      for (const ws of appSockets) this.sendTo(ws, text);
+    }
+    const peerSockets = this.ctx.getWebSockets('peer');
+    if (peerSockets.length > 0) {
+      const peerText = JSON.stringify(this.peerPresence());
+      for (const ws of peerSockets) this.sendTo(ws, peerText);
+    }
   }
 
   private sendTo(ws: WebSocket, message: string | Uint8Array): void {

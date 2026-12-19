@@ -56,5 +56,11 @@ export function policyAnswer(policy: Policy & { source: PolicySource }, json: bo
   const readOnly = policy.read_only ? 'yes — no remote request above view is served, and nothing written outside this machine is delivered as words' : 'no';
   const ceiling = policy.ceiling === 'settings' ? "settings (from your settings' defaultMode)" : `${policy.ceiling} (set here)`;
   const source = policy.source === 'set' ? '' : policy.source === 'sminos' ? '\n(taken from sminos: no endpoint policy is set)' : '\n(the default: no policy is set)';
-  return `read-only: ${readOnly}\nceiling: ${ceiling}${source}`;
+  const peerRpc =
+    policy.allow_peer_rpc === undefined
+      ? ''
+      : policy.allow_peer_rpc
+        ? '\npeer-rpc: on (set here)'
+        : '\npeer-rpc: off — peer-machine RPCs refused';
+  return `read-only: ${readOnly}\nceiling: ${ceiling}${peerRpc}${source}`;
 }

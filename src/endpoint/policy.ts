@@ -36,6 +36,8 @@ import { PERMISSION_MODES, type Ceiling, type EndpointState } from './state/stor
 export type { Policy, PolicySource };
 
 export const isCeiling = (value: string): value is Ceiling => value === 'settings' || (PERMISSION_MODES as readonly string[]).includes(value);
+/** Whether peer-machine RPCs are allowed by policy (defaults to true when omitted). */
+export const allowsPeerRpc = (policy: Pick<Policy, 'allow_peer_rpc'>): boolean => policy.allow_peer_rpc !== false;
 
 export class EndpointPolicy {
   #fromSminos: Policy | null = null;
@@ -55,7 +57,12 @@ export class EndpointPolicy {
     const state = this.state();
     if (state === null) throw new Error('the endpoint has not started');
     const current = this.current();
-    const next: Policy = { read_only: change.read_only ?? current.read_only, ceiling: change.ceiling ?? current.ceiling };
+    const allow = change.allow_peer_rpc !== undefined ? change.allow_peer_rpc : current.allow_peer_rpc;
+    const next: Policy = {
+      read_only: change.read_only ?? current.read_only,
+      ceiling: change.ceiling ?? current.ceiling,
+      ...(allow !== undefined ? { allow_peer_rpc: allow } : {}),
+    };
     state.setPolicy(next);
     for (const listener of this.#listeners) listener(next);
     return next;

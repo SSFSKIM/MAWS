@@ -43,6 +43,9 @@ import {
   decodeChannelFrame,
   encodeChannelFrame,
   isCapabilities,
+  isCertsNotice,
+  isMachinesAll,
+  isMachinesDelta,
   isStoreAsk,
   RL1_CAPABILITIES,
   RL1_MESSAGE_LIMIT,
@@ -50,7 +53,10 @@ import {
   type ChannelCloseReason,
   type EndpointRecord,
   type Listing,
+  type MachinesAllFrame,
+  type MachinesDeltaFrame,
   type NotifyFrame,
+  type PeerStatusFrame,
   type ProjectsPageFrame,
   type ProjectsRecordFrame,
   type ProjectsRecord,
@@ -90,6 +96,10 @@ export type HubLinkHooks = {
   projects?(frame: ProjectsRecordFrame | ProjectsPageFrame): void;
   /** The hosted store's `store-ask`, held to its guard (`isStoreAsk`); unset, the frame is one this endpoint doesn't know. */
   storeAsk?(frame: StoreAskFrame): void;
+  /** Phase 3: live machine presence snapshot (`machines-all`) or delta (`machines`) from the hub. */
+  machines?(frame: MachinesAllFrame | MachinesDeltaFrame): void;
+  /** Phase 3: delegation certificate added or retired at the hub (`certs`). */
+  certs?(): void;
 };
 
 /** A project the connection opens on the log plane: its `hello` (sent on each connection) and its down frames. */
@@ -109,7 +119,7 @@ export type ChannelHandler = {
 };
 
 /** The text frames the endpoint sends up, beside the log plane's. */
-export type HubUpFrame = { t: 'listing'; record: Signed<Listing> } | { t: 'endpoint'; record: Signed<EndpointRecord> } | { t: 'projects'; record: Signed<ProjectsRecord> } | NotifyFrame | StoreReadyFrame;
+export type HubUpFrame = { t: 'listing'; record: Signed<Listing> } | { t: 'endpoint'; record: Signed<EndpointRecord> } | { t: 'projects'; record: Signed<ProjectsRecord> } | NotifyFrame | StoreReadyFrame | PeerStatusFrame;
 
 export const RECONNECT_MIN_MS = 1000;
 export const RECONNECT_MAX_MS = 30_000;
@@ -483,6 +493,18 @@ export class HubLink {
         if (this.#hooks.storeAsk === undefined) return this.#once(frame.t, `endpoint: the hub sent a \`${frame.t}\` frame, which this endpoint doesn't know; ignored`);
         if (!isStoreAsk(frame)) return this.#once('store-ask:shape', 'endpoint: the hub sent a `store-ask` frame out of shape; ignored');
         return this.#hooks.storeAsk(frame);
+      case 'machines-all':
+        if (this.#hooks.machines === undefined) return this.#once(frame.t, `endpoint: the hub sent a \`${frame.t}\` frame, which this endpoint doesn't know; ignored`);
+        if (!isMachinesAll(frame)) return this.#once('machines-all:shape', 'endpoint: the hub sent a `machines-all` frame out of shape; ignored');
+        return this.#hooks.machines(frame);
+      case 'machines':
+        if (this.#hooks.machines === undefined) return this.#once(frame.t, `endpoint: the hub sent a \`${frame.t}\` frame, which this endpoint doesn't know; ignored`);
+        if (!isMachinesDelta(frame)) return this.#once('machines:shape', 'endpoint: the hub sent a `machines` frame out of shape; ignored');
+        return this.#hooks.machines(frame);
+      case 'certs':
+        if (this.#hooks.certs === undefined) return this.#once(frame.t, `endpoint: the hub sent a \`${frame.t}\` frame, which this endpoint doesn't know; ignored`);
+        if (!isCertsNotice(frame)) return this.#once('certs:shape', 'endpoint: the hub sent a `certs` frame out of shape; ignored');
+        return this.#hooks.certs();
       default:
         return this.#once(frame.t, `endpoint: the hub sent a \`${frame.t}\` frame, which this endpoint doesn't know; ignored`);
     }

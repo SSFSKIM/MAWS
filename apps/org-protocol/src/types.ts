@@ -15,6 +15,8 @@ export const SIGNING_DOMAINS = {
   log: 'smns-hub-log-v2',
   /** RL2's handshake: its signatures and MACs (channel.ts). */
   rl2: 'smns-rl2-v1',
+  /** RL2 peer-machine handshake: its signatures and MACs (peer-channel.ts), domain-separated from device RL2. */
+  rl2Peer: 'smns-rl2-peer-v1',
   /** RL4's canonical action: its step-up signature, its WebAuthn challenge (action.ts). */
   action: 'smns-action-v1',
   /** A machine's re-attestation of its phase-1 history (history.ts, O14 M4). */
