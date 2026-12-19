@@ -8,7 +8,7 @@ import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
 import { endableClientRef, type HandlerContext } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
-import type { SearchCheckpoint } from '@shared/ipc/schema/fs';
+import { UNFOLLOW_KEEP_MINOR, type SearchCheckpoint } from '@shared/ipc/schema/fs';
 import type { CommandName, CommandResult, EventName, EventPayload, HostState } from '@shared/ipc/schema';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
@@ -1738,8 +1738,11 @@ describe('IndexSessionSource against the real filesystem state service', () => {
     wired.fire('session.status', { appSessionId: app, status: status(app, { engineSessionId: S[0], process: 'exited' }) });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(unfollows()).toBe(1);
+    // ticket 1176 (IX-36): it keeps the session's history follow, and an engine host of an earlier wire is sent no keep
+    wired.host.peer = () => ({ major: 3, minor: UNFOLLOW_KEEP_MINOR - 1, build: 'earlier', capabilities: [] });
     wired.fire('session.status', { appSessionId: app, status: status(app, { engineSessionId: S[0], process: 'starting' }) });
     await expect.poll(unfollows, { timeout: 3_000 }).toBe(2);
+    expect(wired.calls.filter((c) => c.name === 'fs.unfollow').map((c) => c.input)).toEqual([{ appSessionId: app, agentId: null, keep: 'history' }, { appSessionId: app, agentId: null }]);
   });
 
   it('unbindEngineId sends fs.unbind, and a following fs.scan re-attributes that transcript to no app id: the source allocates a fresh record', async () => {

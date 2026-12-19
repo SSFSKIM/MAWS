@@ -559,9 +559,10 @@ describe('session service', () => {
       expect(bootstrap.resume).toBeNull();
       const order = () => h.host.calls.map((c) => c.name).filter((n) => n === 'fs.unfollow' || n === 'session.launch');
       // the bootstrap, the handover, the resume, then the index source's own unfollow at the tick after the resume's
-      // first status (a follow a read restarted between the handover and the launch stops there too; debt wave 3)
+      // first status (a follow a read restarted between the handover and the launch stops there too; debt wave 3), which
+      // keeps the session's history follow (ticket 1176, IX-36)
       await expect.poll(order).toEqual(['session.launch', 'fs.unfollow', 'session.launch', 'fs.unfollow']);
-      expect(h.host.calledWith('fs.unfollow')).toEqual([{ appSessionId: record.appId, agentId: null }, { appSessionId: record.appId, agentId: null }]);
+      expect(h.host.calledWith('fs.unfollow')).toEqual([{ appSessionId: record.appId, agentId: null }, { appSessionId: record.appId, agentId: null, keep: 'history' }]);
       // the bootstrap touched nothing of the conversation's record
       expect(h.index.sessions.get(record.appId)).toMatchObject({ engineSessionId: SID, model: { requested: 'opus' } });
       expect(readdirSync(join(h.userData, 'sessions', 'bootstraps'))).toEqual([]);
