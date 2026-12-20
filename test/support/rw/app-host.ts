@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { appReplay, appTrace, record, type Trace } from './app.ts';
+import { olderEnd } from './observation.ts';
 import { roster, streamMarkers, type Cell } from './scenarios.ts';
 
 export interface AppHost {
@@ -65,7 +66,11 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
       put(prefix + '.armed', { barrier, expected: record(ordinal, 0), markers });
       const launch = appTrace(scratch,engine).findLast(e=>e.kind==='launch')?.launch;
       const kind = barrier.slice(35).split(':')[0];
-      const index = kind==='older' ? 32735 : kind==='search' ? 7 : kind==='child' ? 3 :
+      // The long-gap reader requests a replacement first. A prefetch
+      // during that opening cannot pay for the later explicit navigation.
+      const older = kind==='older' || (kind==='long-drop' && !gap);
+      if (older && kind==='long-drop') await this.reads(barrier); // release the withheld journal
+      const index = older ? olderEnd : kind==='search' ? 7 : kind==='child' ? 3 :
         kind==='long-drop' ? 32799 : ['short-drop','upgrade','rollback'].includes(kind) ? 63 : delayOlder ? 32767 : 31;
       // The 5,000-event ring ordinarily falls back to the journal. Withdraw
       // just this scratch launch's segment while the reader resubscribes.
@@ -77,7 +82,8 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
         renameSync(file,file+'.rw-held');
       }
       const anchor = kind==='child' ? Array.from({length:4},(_,i)=>record(ordinal,i)).join('') : record(ordinal,index);
-      put(join(scratch,'rw-app-watch'), {barrier,id,delayOlder,engine,launch,anchor,index,gap});
+      const window = older ? Array.from({length:32},(_,i)=>record(ordinal,olderEnd-31+i)) : undefined;
+      put(join(scratch,'rw-app-watch'), {barrier,id,delayOlder,engine,launch,anchor,index,gap,window});
     },
     async reads(barrier) {
       slot(barrier);

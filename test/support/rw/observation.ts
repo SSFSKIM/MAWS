@@ -9,6 +9,10 @@ export type Intervention = keyof Trial['sender']['interventions'];
 export type Violation = Trial['violations'][number];
 type Route = Trial['sender']['hops']['route'];
 
+// Fixed before the last 8192 × 256 B on both builds, outside even the
+// larger 2 MiB initial window without counting any framing overhead.
+export const olderEnd = 24575;
+
 export function record(ordinal: number, row: number) {
   return String(ordinal).padStart(8, '0') + String(row).padStart(8, '0') + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.repeat(10).slice(0,239) + '\n';
 }
@@ -42,6 +46,18 @@ export class Observation {
     requireEvidence(this.started, 'failure before action');
     this.stop();
     this.failed = true;
+  }
+
+  // A host write can succeed without the requesting page receiving it. Keep
+  // that independent witness and all earlier sender marks, never the suffix.
+  unproven(mark:string) {
+    this.fail();
+    const index=this.sender.marks.findIndex(([name])=>name===mark);
+    if (index<0) return;
+    this.sender.marks.length=index;
+    this.next=this.cell.scene.marks.indexOf(mark);
+    this.violate('gap');
+    if (!this.sender.marks.some(([name])=>name==='current')) this.sender.result='unknown';
   }
 
   readonly cell: Cell;

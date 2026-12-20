@@ -2,6 +2,7 @@
 // mawsd's engine-owner socket, not the SSH observer. Match responses only on
 // the socket that sent the armed request; never export the frame or prompt.
 const { appendFileSync, existsSync, readFileSync } = module.require('node:fs');
+const { createHash } = module.require('node:crypto');
 const { Socket } = module.require('node:net');
 const { join } = module.require('node:path');
 const { setTimeout } = module.require('node:timers');
@@ -97,6 +98,21 @@ module.exports = (root,expiry,extra) => {
       if (!Array.isArray(events)) return;
       if (value.historyUnavailable && afterSeq===null && arm.gap && arm.barrier.includes(':local#') &&
         events[0]?.seq>arm.gap.seq) record('miss',{cursor:arm.gap.seq});
+      if (arm.window) {
+        if (name!=='session.events' || !before || agentId || seek || value.historyUnavailable ||
+          value.omitted || value.provisional) return;
+        const rows = events.filter(e=>e.kind==='assistant.block.complete' || e.kind==='user.message');
+        const matches = rows.map(e=>arm.window.indexOf(e.block?.text));
+        const first = matches.findIndex(i=>i>=0);
+        if (first<0) return;
+        const last = matches.findLastIndex(i=>i>=0);
+        const slice = rows.slice(first,last+1);
+        if (!slice.every((e,i)=>e.kind==='assistant.block.complete' && e.block?.type==='text' && !e.aborted &&
+          e.sessionId===arm.engine && e.agentId===null && e.messageUuid && matches[first+i]===matches[first]+i)) return;
+        const ids = slice.map(e=>createHash('sha256').update(e.messageUuid).digest('hex'));
+        record('older',{index:matches[first],ids});
+        return;
+      }
       // Retain only the requested synthetic anchor, even on an 8 MiB read.
       const hit = events.some(e=>e.kind==='assistant.block.complete' && e.block?.text===arm.anchor);
       if (hit) record('page',{index:arm.index});

@@ -1,12 +1,13 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import type { Locator, Page } from '@playwright/test';
-import { feedCoverage, liveMarker, record, replacement, streamText } from '../../../test/support/rw/app';
+import { feedCoverage, liveMarker, record, replacement, streamText, viewProof } from '../../../test/support/rw/app';
+import { olderEnd } from '../../../test/support/rw/observation';
 import { streamMarkers } from '../../../test/support/rw/scenarios';
 import { expectCurrentInView, findBar, findField, pickTranscriptRow } from '../find';
 import { arm, card, create, delivered, hostOf, issue, main, message, primary, row, state, synchronized, tape, until, type Subject } from './app-session';
 import { activeMainTab, mainTabs } from '../shell';
 import { painted, type Native } from './native';
-import { auditWindow } from './terminal';
+import { auditWindow, olderWindow } from './terminal';
 
 const scroller = (page: Page) => main(page).locator('[data-transcript-scroller]:visible').first();
 
@@ -71,25 +72,6 @@ const tab = (page: Page, s: Subject) => page.locator(`[role="tab"][data-tab-id="
 export async function closeViewer(page: Page, s: Subject) {
   await tab(page, s).click({button:'middle'});
   await tab(page, s).waitFor({state:'detached'});
-}
-
-async function older(page: Page, s: Subject) {
-  const list = scroller(page);
-  await list.hover();
-  const height = await list.evaluate(el => el.clientHeight);
-  for (let scroll = 0; scroll < 80; scroll++) {
-    await page.mouse.wheel(0, -Math.floor(height * 0.6));
-    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
-    const available = await list.evaluate((root, needle) => {
-      const node = Array.from(root.querySelectorAll('.transcript-answer, .transcript-commentary')).find(el => el.textContent?.includes(needle));
-      if (!node) return false;
-      const box = node.getBoundingClientRect();
-      const clip = root.getBoundingClientRect();
-      return box.bottom >= clip.top && box.bottom < clip.bottom;
-    }, record(s.ordinal, s.size - 33).slice(0, 16));
-    if (available) break;
-  }
-  await windowAt(page, s, s.size - 64);
 }
 
 async function place(page:Page) {
@@ -178,7 +160,7 @@ export async function views(n: Native, kind: string, s: Subject) {
       await target.click();
     } else if (kind === 'older') {
       await start();
-      await older(page, s);
+      await olderWindow(page,s.ordinal);
     } else if (kind === 'search') {
       await pickTranscriptRow(n.app.app, 'transcript.find');
       const field = findField(findBar(main(page)));
@@ -276,7 +258,7 @@ export async function views(n: Native, kind: string, s: Subject) {
   let updated:Promise<boolean>|undefined;
   let pageSeen = !long;
   if (['older','search','child'].includes(kind)) {
-    index = kind==='older' ? s.size-33 : kind==='search' ? 7 : 3;
+    index = kind==='older' ? olderEnd : kind==='search' ? 7 : 3;
     o.mark(n.cell.scene.marks[0]!);
     o.effect('observed',n.cell.scene.bytes);
   } else {
@@ -300,7 +282,8 @@ export async function views(n: Native, kind: string, s: Subject) {
     if (!await auditWindow(page,s.ordinal,s.size-1)) o.violate('gap');
     if (long) {
       try {
-        await older(page,s);
+        await arm(n,s);
+        await olderWindow(page,s.ordinal);
         o.mark('page');
         pageSeen = true;
       } catch {
@@ -310,10 +293,14 @@ export async function views(n: Native, kind: string, s: Subject) {
       }
     }
   }
-  if (pageSeen && ['long-drop','older'].includes(kind) && !await auditWindow(page,s.ordinal,s.size-33)) o.violate('gap');
+  if (pageSeen && (long || kind==='older')) {
+    // Freeze the acquisition before the audit can bring more rows in.
+    const proof = viewProof(await tape(n,s),n.barrier,s.launch,olderEnd);
+    if (!proof.length || !await auditWindow(page,s.ordinal,olderEnd)) o.unproven('page');
+  }
   if (updated && !await updated) throw new Error('freshness input failed');
   const witness = long && n.scene ? await reader(page) : {seq:cursor??0,missing:replaced,snapshot:replaced};
-  o.effect('observed',n.cell.scene.bytes);
+  if (kind!=='older') o.effect('observed',n.cell.scene.bytes);
   return synchronized(n,s,index,events=>{
     if (!long || replacement(events,witness,index)) return true;
     o.violate('replay');

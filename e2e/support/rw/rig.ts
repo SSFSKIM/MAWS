@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
@@ -7,6 +7,10 @@ import { endpointEnv, hardware, outputDigest, type Hardware } from '../../../tes
 import { streamMarkers, type Cell } from '../../../test/support/rw/scenarios';
 import { launchMaws, type MawsLaunch } from '../launch';
 import { startProfileDaemon } from '../profile-daemon';
+import { daemonPaths } from '../../../src/shared/daemon/files';
+import { reachMachine } from '../../../src/mawsd/machine-client';
+import { currentBuildIdOf } from '../../../src/engine-host/supervisor-files';
+import { endpointOf } from '../../../test/support/rw/x2';
 import { startRemoteScene } from '../remote-scene';
 import { linkOf } from '../remote-latency-page';
 import type { Native } from './native';
@@ -74,8 +78,12 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       ...endpointEnv(cell.scene.id),
     };
     const nodeArgs = [...(prepared?.nodeArgs ?? [])];
-    if (!remote && cell.scene.owner==='A') nodeArgs.push('--require',join(__dirname,'../../../test/support/rw/watch-host.cjs'));
-    const opts = { buildRoot:input.buildRoot, env, nodeArgs };
+    const localWatch=!route && cell.protocol==='terminal-session';
+    const transition=localWatch && /\/(upgrade|rollback)$/.test(cell.scene.id);
+    const probes=join(__dirname,'../../../test/support/rw');
+    const preload=join(probes,'watch-host.cjs');
+    if (localWatch) nodeArgs.push('--require',preload);
+    const opts = { buildRoot:transition ? initialRoot : input.buildRoot, env, nodeArgs };
     const clean: (()=>Promise<unknown>)[] = [];
     try {
       const scene = route ? await startRemoteScene({
@@ -85,6 +93,8 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       if (scene) { clean.push(scene.stop); route!.bindTarget(scene.b.ref); }
       const host = scene?.b ?? await startProfileDaemon({...opts,userData:a});
       if (!scene) clean.push(() => host.stop());
+      const marker=()=>Number(readFileSync(join(a,'rw-watch.pid'),'utf8'));
+      if (localWatch) endpointOf(marker(),currentBuildIdOf(join(opts.buildRoot,'out/main/mawsd.js')),host.welcome);
       const producer = scene?.producer ?? (scene ? null : await input.attach({
         userData:a,sminosHome:host.sminosHome,claudeConfigDir:host.claudeConfigDir,machine:'A',rl10Path:null,member:null,
       }));
@@ -100,8 +110,16 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       let responder: MawsLaunch | undefined;
       let clientRoot = initialRoot;
       const open = async (second=false) => {
+        let requireFirst=join(probes,!scene || offline ? 'local-wire.cjs' : 'watch-main.cjs');
+        if (transition) {
+          const config={entry:join(clientRoot,'out/main/mawsd.js'),userData:a,preload};
+          const hook=join(scratch,'rw-main.cjs');
+          writeFileSync(hook,'require('+JSON.stringify(requireFirst)+'); require('+JSON.stringify(join(probes,'watch.cjs'))+
+            ').replacements(require("node:child_process"),{executable:process.execPath,...'+JSON.stringify(config)+'});\n',{mode:0o600});
+          requireFirst=hook;
+        }
         const launch = await launchMaws({
-          requireFirst:join(__dirname,'../../../test/support/rw',!scene || offline ? 'local-wire.cjs' : 'watch-main.cjs'),
+          requireFirst,
           root:clientRoot, privateEvidence:true, userData:second ? other : a, keepConfigHome:true, hostReady:cell.scene.start !== 'launch',
           env:{
             ...(scene && route ? {...scratchHome(scratch,second ? 'responder' : 'client'),
@@ -158,6 +176,18 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
           if (!targetRoot || targetRoot === clientRoot) throw new Error('unexpected build transition');
           clientRoot = targetRoot;
           await n.restart();
+          if (transition) {
+            const target=currentBuildIdOf(join(clientRoot,'out/main/mawsd.js'));
+            if (!target || target===host.welcome.build) throw new Error('expected a distinct replacement build');
+            await expect.poll(async()=>{
+              const reached=await reachMachine(daemonPaths(a),{build:'rw-watch-observer'});
+              if (!reached.ok) return false;
+              try {
+                const {pid,build}=reached.link.welcome;
+                return pid!==host.pid && build===target && marker()===pid;
+              } finally { reached.link.close(); }
+            },{timeout:60_000,message:'watch observer on the replacement daemon'}).toBe(true);
+          }
         },
         cut(){
           if (!route || cut || restored) throw new Error('unexpected route cut');

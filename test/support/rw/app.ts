@@ -2,6 +2,7 @@
 // no prompt, transcript, engine id, launch id or path belongs in a trial.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { olderEnd } from './observation.ts';
 export { record } from './observation.ts';
 
 export const streamText = (stream: number, index: number) => String(stream).padStart(8, '0') + String(index).padStart(8, '0');
@@ -23,6 +24,7 @@ export interface Trace {
   key?: string;
   cursor?: number;
   since?: number;
+  ids?: string[];
 }
 
 export function appTrace(scratch: string, engine: string): Trace[] {
@@ -115,6 +117,23 @@ export function replacement(events:Trace[],reader:{seq:number;missing:boolean;sn
 }
 
 export function viewProof(events:Trace[],barrier:string,launch:string,index:number):HostMarks {
+  if (index===olderEnd) {
+    // Overlapping or out-of-order replies may cover the window together;
+    // missing rows, reused IDs and conflicting overlap may not.
+    const ids = new Map<number,string>();
+    let start = Infinity;
+    for (const e of events) {
+      if (e.kind!=='older' || e.barrier!==barrier || e.launch!==launch || !e.ids || e.index===undefined || e.since===undefined) continue;
+      start = Math.min(start,e.at-e.since);
+      for (const [i,id] of e.ids.entries()) {
+        const row = e.index+i;
+        if (row<0 || row>=32 || (ids.has(row) && ids.get(row)!==id)) return [];
+        ids.set(row,id);
+      }
+      if (ids.size===32 && new Set(ids.values()).size===32) return [['receive',0],['snapshot',Math.ceil(e.at-start)]];
+    }
+    return [];
+  }
   const page = events.find(t=>t.kind==='page' && t.barrier===barrier && t.launch===launch && t.index===index);
   return page?.since===undefined ? [] : [['receive',0],['snapshot',Math.ceil(page.since)]];
 }
