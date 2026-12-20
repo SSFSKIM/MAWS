@@ -52,8 +52,10 @@ export async function quietWait({ budgetMs = QUIET_BUDGET_MS, clock = SYSTEM, al
     // Probe every actor even when this Mac is busy. The next 30 s wait
     // starts after every reply, so slow control pipes cannot compress reads.
     const peers = alsoQuiet ? await alsoQuiet() : true;
+    const elapsed = alsoQuiet ? clock.now() - start : read.atMs;
+    if (elapsed > budgetMs) break;
     under = peers && read.load < QUIET_LOAD_BELOW ? under + 1 : 0;
-    if (under >= 2 || read.atMs + QUIET_READ_EVERY_MS > budgetMs) break;
+    if (under >= 2 || elapsed + QUIET_READ_EVERY_MS > budgetMs) break;
     await clock.sleep(QUIET_READ_EVERY_MS);
     if (clock.now() - start > budgetMs) break; // a sleep that woke past the budget: no read after it
   }
