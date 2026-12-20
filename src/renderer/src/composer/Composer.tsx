@@ -295,7 +295,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const sendingRemote = useRemoteSending(appSessionId);
   // board 525: another member's session that refused the member's words at their grade: closed, saying whom to ask
   const readerClosed = useReaderClosed(appSessionId);
-  const machineName = useMachineMark(appSessionId).name;
+  const { name: machineName, local } = useMachineMark(appSessionId);
   // P5 O7 M4: a lane B session on another machine takes its files as uploads to that machine (remote-uploads.ts), and so
   // does a New chat tab whose machine menu chose another machine (sessions/remote-spawn.ts), where Send spawns it
   const remoteB = useIsRemoteLaneB(appSessionId);
@@ -665,6 +665,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
       <Frame
         appSessionId={appSessionId}
         bar={bar}
+        unstarted={unstarted}
+        machine={local ? 'This Mac' : machineName}
         docked={
           card ? <div key={`card:${card.id}`}>{card.render()}</div> : null
         }

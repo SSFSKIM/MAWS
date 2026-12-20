@@ -1,20 +1,8 @@
-// `/model`, `/effort` and `/fast` as Codex's model selector (W3, charter §5.4 as amended 2026-10-01; r1-codex §5, shots
-// 05 and 06), replacing C11's inline model widget: one 254px menu the composer's model chip anchors above itself (the
-// `modelChip` placement), with two views on a sliding track. The effort view names the effort in the accent colour over
-// the model's name (a row with a chevron into the model view), a stepped slider over the levels the engine lists for
-// that model and a reset that clears the effort override; UX wave U4a (O-32, decision 20): the slider's whole 28 px
-// track takes a press and a drag, and fast mode is a row at the view's foot with a switch (its auto-lane warning first,
-// inline), drawn only where the model offers it or it is on; (decision 21) in the model view a digit 1 to 9 picks the
-// row drawn at that place, and ⇧⌘E's request puts the keyboard on the slider. The model view, headed "Model": the
-// catalogue with the model the session runs (or will start on, when that is known) checked, gateway aliases with their
-// "From gateway" description. The owner's observation set 4: no Default row (the default is the model the session starts
-// with, checked) and no route segment (a new chat starts on the route it was given). A choice applies at once and
-// returns to the effort view; the engine's answer (C3's status, the next init frame) is what shows afterwards. A live
-// session is C3's (`list_models`, `set_model`, `apply_flag_settings`), always for this session only; an unstarted one
-// writes its setup intent through C7's seam, over the catalogue the engine host keeps of what the engine lists
-// (useSetupIntent.ts), read again each time the menu opens. The palette's argument proposes (`/model haiku`), sets the
-// view (`/effort`), or opens the fast warning (`/fast on`).
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+// One selector for /model, /effort and /fast. Opening the model chip exposes the catalogue with the current
+// choice in view and effort directly below. A pick collapses the list; effort and fast shortcuts go straight
+// to that compact state. Never assume the first row is the active model when the engine hasn't told us.
+import { ChevronDownIcon, Icon } from '../app/IconButton';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { Effort } from '@shared/engine/launch-spec';
 import { EffortSchema } from '@shared/engine/launch-spec';
 import type { PermissionMode } from '@shared/graph/enums';
@@ -267,7 +255,7 @@ const EFFORT_NAMES: readonly string[] = EffortSchema.options;
 const ICON_BUTTON = 'flex size-8 shrink-0 items-center justify-center rounded-md text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent';
 // the fast-mode row's switch (UX wave U4a, decision 20), the widgets' own (McpWidget, plugins/manage)
 const SWITCH = 'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border border-border outline-accent focus-visible:outline-2 disabled:opacity-50';
-const ROW = 'flex w-full min-w-0 cursor-default items-start gap-2 rounded-md px-2 py-1.5 text-left outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent';
+const ROW = 'flex w-full min-w-0 cursor-default items-start gap-2 rounded-md px-2 py-2 text-left outline-accent hover:bg-bg-hover focus-visible:-outline-offset-2 focus-visible:outline-2 aria-checked:bg-bg-active disabled:text-fg-faint disabled:hover:bg-transparent';
 
 // The stepped slider over the levels the model admits (Claude Desktop's "Faster … Smarter"); the arrows, Home and End
 // move it. UX wave U4a (O-32, decision 20): the whole 28 px track is the target: a press picks the nearest level and a
@@ -345,7 +333,7 @@ function EffortSlider({ levels, value, disabled, focusOnMount, onChange }: { lev
           />
         ))}
       </div>
-      <div aria-hidden className="flex justify-between text-ui-sm text-fg-faint">
+      <div aria-hidden className="flex justify-between text-ui-sm text-fg-muted">
         <span>{SELECTOR.faster}</span>
         <span>{SELECTOR.smarter}</span>
       </div>
@@ -364,60 +352,42 @@ function Check({ on, pending }: { on: boolean; pending: boolean }) {
     );
   }
   return (
-    <span aria-hidden className={`mt-0.5 w-3 shrink-0 text-accent ${on ? '' : 'invisible'}`}>
-      ✓
-    </span>
+    <Icon className={`mt-0.5 size-4 text-accent ${on ? '' : 'invisible'}`}>
+      <path d="m3 8 3.5 3.5L13 4.75" />
+    </Icon>
   );
 }
 
 // One menu item of the model list.
-function ModelItem({ entry, checked, proposed, pending, locked, choose }: { entry: ModelEntryView; checked: boolean; proposed: boolean; pending: boolean; locked: boolean; choose(): void }) {
+function ModelItem({ entry, position, checked, proposed, pending, locked, choose }: { entry: ModelEntryView; position: number; checked: boolean; proposed: boolean; pending: boolean; locked: boolean; choose(): void }) {
   return (
-    <button type="button" role="menuitemradio" aria-checked={checked} data-proposed={proposed || undefined} disabled={locked} onClick={choose} className={`${ROW} ${proposed ? 'bg-bg-active' : ''}`}>
+    <button type="button" role="menuitemradio" title={entry.value} aria-keyshortcuts={position <= 9 ? String(position) : undefined} aria-checked={checked} data-proposed={proposed || undefined} disabled={locked} onClick={choose} className={`${ROW} ${proposed ? 'bg-bg-active' : ''}`}>
       <Check on={checked} pending={pending} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="truncate">{entry.displayName}</span>
+          <span className="truncate font-medium">{entry.displayName}</span>
           {entry.oneM && <span className="shrink-0 rounded-sm border border-border px-1 text-ui-sm text-fg-muted">{MODEL.oneM}</span>}
         </span>
-        {entry.description && <span className="truncate text-ui-sm text-fg-muted">{entry.description}</span>}
+        {entry.description && <span className="truncate text-ui-sm text-fg-muted" title={entry.description}>{entry.description}</span>}
         {entry.cannotHoldAuto && <span className="text-ui-sm text-fg-faint">{MODEL.cannotHoldAuto}</span>}
       </span>
+      {position <= 9 && <kbd aria-hidden className="ml-auto self-center font-ui text-ui-sm text-fg-muted tabular-nums">{position}</kbd>}
     </button>
   );
 }
 
-// The two views on one track: the inactive one is inert and out of the accessibility tree, and the frame's height
-// follows the active one (Codex's 0.32 s track).
-function Track({ view, effort, model }: { view: View; effort: ReactNode; model: ReactNode }) {
-  // each ref its own statement: the React compiler memoizes an object literal, hook calls inside it included
-  const effortPanel = useRef<HTMLDivElement>(null);
-  const modelPanel = useRef<HTMLDivElement>(null);
-  const panels = { effort: effortPanel, model: modelPanel };
-  const [height, setHeight] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const panel = panels[view].current;
-    if (!panel) return;
-    const measure = () => setHeight(panel.offsetHeight);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(panel);
-    return () => observer.disconnect();
-  });
-  const panel = (name: View, children: ReactNode) => (
-    <div ref={panels[name]} data-view={name} inert={view !== name} aria-hidden={view !== name || undefined} className="w-[254px] shrink-0 self-start">
-      {children}
-    </div>
-  );
-  return (
-    <div className="overflow-hidden transition-[height] duration-300 ease-out motion-reduce:transition-none" style={height === null ? undefined : { height }}>
-      <div className={`flex w-[508px] transition-transform duration-300 ease-out motion-reduce:transition-none ${view === 'model' ? '-translate-x-[254px]' : ''}`}>
-        {panel('effort', effort)}
-        {panel('model', model)}
-      </div>
-    </div>
-  );
+// Arrow keys explore; Enter or a digit chooses. Don't leak a navigation key into the editor during composition.
+function navigateModels(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+  if (!rows.length) return;
+  event.preventDefault();
+  const index = rows.findIndex((row) => row === event.target);
+  const last = rows.length - 1;
+  const to = event.key === 'Home' ? 0 : event.key === 'End' ? last
+    : event.key === 'ArrowDown' ? (index + 1) % rows.length : index <= 0 ? last : index - 1;
+  rows[to]?.focus();
 }
 
 function SelectorBody({ name, args, binding, state, error, appSessionId, focusSlider }: { name: Name; args: string; binding: Binding; state: string; error: string | null; appSessionId: AppSessionId; focusSlider: boolean }) {
@@ -460,6 +430,26 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   const shownRow = rowFor(binding.models, binding.shown) ?? rowOf(binding.models, binding.shown);
   // the row checked: the one asked for, else (the session's default) the one it runs or will start on, when that is known
   const checked = binding.current !== null && binding.current !== DEFAULT_ROW ? binding.current : binding.startUnknown === true ? null : (shownRow?.value ?? null);
+  const list = useRef<HTMLDivElement>(null);
+  const reopen = useRef<HTMLButtonElement>(null);
+  const entered = useRef(false);
+  useLayoutEffect(() => {
+    const menu = list.current;
+    if (view !== 'model') {
+      if (entered.current) reopen.current?.focus({ preventScroll: true });
+      entered.current = false;
+      return;
+    }
+    // The live catalogue may arrive after opening. Keep focus on the list while it loads, then hand it to
+    // the requested or checked row. Never take it back from someone already adjusting effort.
+    if (!menu || (entered.current && document.activeElement !== menu)) return;
+    entered.current = true;
+    const row = menu.querySelector<HTMLButtonElement>('[data-proposed]') ?? menu.querySelector<HTMLButtonElement>('[aria-checked="true"]');
+    const target = row ?? menu.querySelector<HTMLButtonElement>('button');
+    (target && !target.disabled ? target : menu).focus({ preventScroll: true });
+    if (target) menu.scrollTop = target.offsetTop - menu.clientHeight / 2 + target.offsetHeight / 2;
+  }, [view, checked, proposed, binding.models.length]);
+
   const levels = effortLevelsOf(shownRow);
   const modelName = shownRow?.displayName ?? aliasOf(binding.shown, binding.models) ?? SELECTOR.model;
 
@@ -472,7 +462,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   const choose = async (model: string) => {
     setProposed(null);
     if (model === checked) return setView('effort'); // the model it already runs or starts on: nothing to set
-    if (await run(() => binding.setModel(model))) setView('effort'); // Codex: a choice returns to the effort view
+    if (await run(() => binding.setModel(model))) setView('effort');
   };
   const setFast = (on: boolean) => {
     setFastAsk(null);
@@ -498,21 +488,21 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   const observedName = binding.observed ? (rowFor(binding.models, binding.observed.model)?.displayName ?? binding.observed.model) : null;
 
   const effortView = (
-    <div role="group" aria-label={SELECTOR.effortView} className="flex flex-col gap-2 p-1.5">
-      <div className="flex min-h-9 items-center gap-1">
-        <span className="size-8 shrink-0" />
-        <button type="button" aria-label={SELECTOR.openModels(modelName)} onClick={() => setView('model')} className="flex min-w-0 flex-1 flex-col items-center rounded-md px-1 py-0.5 outline-accent hover:bg-bg-hover focus-visible:outline-2">
-          <span data-effort-title className={`text-ui font-medium ${binding.effort ? 'text-accent' : 'text-fg-muted'}`}>
-            {levels.length === 0 ? SELECTOR.noEffort : binding.effort ? EFFORT_WORDS[binding.effort] : SELECTOR.effort}
-          </span>
-          <span className="flex max-w-full min-w-0 items-center gap-0.5 text-ui-sm text-fg-muted">
-            <span className="truncate">{modelName}</span>
-            <span aria-hidden>›</span>
-          </span>
+    <div data-view="effort" role="group" aria-label={SELECTOR.effortView} className="flex flex-col gap-1 p-1.5">
+      {view === 'effort' && (
+        <button ref={reopen} type="button" aria-label={SELECTOR.openModels(modelName)} onClick={() => setView('model')} className="flex h-8 min-w-0 items-center justify-between gap-2 rounded-md px-2 font-medium outline-accent hover:bg-bg-hover focus-visible:outline-2">
+          <span className="truncate">{modelName}</span>
+          <ChevronDownIcon className="size-4" />
         </button>
+      )}
+      <div className="flex min-h-8 items-center gap-2 pl-2">
+        {levels.length > 0 && <span className="text-ui-sm text-fg-muted">{SELECTOR.effort}</span>}
+        <span data-effort-title className="flex-1 text-ui-sm font-medium">
+          {levels.length === 0 ? SELECTOR.noEffort : binding.effort ? EFFORT_WORDS[binding.effort] : SELECTOR.effortUnknown}
+        </span>
         <Tip content={SELECTOR.resetTip}>
           <button type="button" aria-label={SELECTOR.reset} disabled={locked || !binding.overridden} onClick={() => void run(() => binding.setEffort(null))} className={ICON_BUTTON}>
-            <span aria-hidden>↺</span>
+            <Icon className="size-4"><path d="M2 7a6 6 0 1 1 1.4 5M2 3v4h4" /></Icon>
           </button>
         </Tip>
       </div>
@@ -526,7 +516,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
       )}
       {view === 'effort' && gatewayNote}
       {status && <p className="m-0 px-2 text-ui-sm text-fg-muted">{status}</p>}
-      {wait && (
+      {view === 'effort' && wait && (
         <div className="flex px-2">
           <QuietSpinner label={wait} />
         </div>
@@ -571,11 +561,11 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   );
 
   // the first group draws no rule above it: no Default row stands before it any more
-  const group = (label: string, entries: ModelEntryView[], first: boolean) =>
+  const group = (label: string, entries: ModelEntryView[], offset: number) =>
     entries.length > 0 && (
-      <div role="group" aria-label={MODEL.list(label)} className={`flex flex-col ${first ? '' : 'border-t border-border pt-1'}`}>
-        {entries.map((entry) => (
-          <ModelItem key={entry.value} entry={entry} checked={entry.value === checked} proposed={entry.value === proposed} pending={binding.pending} locked={locked} choose={() => void choose(entry.value)} />
+      <div role="group" aria-label={MODEL.list(label)} className={`flex flex-col ${offset === 0 ? '' : 'mt-1 border-t border-border pt-1'}`}>
+        {entries.map((entry, index) => (
+          <ModelItem key={entry.value} entry={entry} position={offset + index + 1} checked={entry.value === checked} proposed={entry.value === proposed} pending={binding.pending} locked={locked} choose={() => void choose(entry.value)} />
         ))}
       </div>
     );
@@ -584,15 +574,15 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   // word cut, P555)
   const footnote = binding.note ?? (binding.unstarted ? null : SELECTOR.sessionOnly);
   const modelView = (
-    <div role="group" aria-label={SELECTOR.modelView} className="flex flex-col gap-1 p-1.5">
-      <div className="flex min-h-8 items-center gap-1">
+    <div hidden={view !== 'model'} data-view="model" role="group" aria-label={SELECTOR.modelView} className="flex flex-col gap-1 border-b border-border p-1.5">
+      <div className="flex min-h-8 items-center gap-2 pl-2">
+        <h3 className="m-0 flex-1 text-ui font-medium">{SELECTOR.model}</h3>
         <button type="button" aria-label={SELECTOR.back} onClick={() => setView('effort')} className={ICON_BUTTON}>
-          <span aria-hidden>‹</span>
+          <ChevronDownIcon className="size-4 rotate-180" />
         </button>
-        <h3 className="m-0 text-ui font-medium">{SELECTOR.model}</h3>
       </div>
       {unknown && view === 'model' && <p className="m-0 px-2 text-ui-sm text-warning">{unknown}</p>}
-      <div role="menu" aria-label={SELECTOR.models} className="flex max-h-[min(316px,50vh)] flex-col overflow-y-auto">
+      <div ref={list} role="menu" tabIndex={-1} onKeyDown={navigateModels} aria-label={SELECTOR.models} className="relative flex max-h-[clamp(112px,calc(var(--radix-popover-content-available-height,480px)_-_212px),312px)] flex-col overflow-y-auto overscroll-contain outline-none">
         {binding.models.length === 0 && status === null && wait === null && <p className="m-0 px-2 py-1 text-ui-sm text-fg-muted">{binding.unavailable ?? MODEL.none}</p>}
         {/* a read or a start under way, above whatever rows the catalogue already gives */}
         {wait && (
@@ -600,8 +590,8 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
             <QuietSpinner label={wait} />
           </div>
         )}
-        {group(MODEL.group.claude, claude, true)}
-        {group(MODEL.group.gateway, gateway, claude.length === 0)}
+        {group(MODEL.group.claude, claude, 0)}
+        {group(MODEL.group.gateway, gateway, claude.length)}
       </div>
       {view === 'model' && gatewayNote}
       {view === 'model' && alert}
@@ -613,22 +603,22 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   // nothing while the rows are disabled
   const drawn: ModelEntryView[] = [...claude, ...gateway];
   const onDigit = (event: KeyboardEvent<HTMLDivElement>) => {
-    const place = view === 'model' ? digitOf(event) : null;
+    const place = view === 'model' && !event.nativeEvent.isComposing ? digitOf(event) : null;
     if (place === null) return;
     event.preventDefault();
     if (locked || place > drawn.length) return;
     void choose(drawn[place - 1]!.value);
   };
 
-  // Esc closes the whole menu (the chip's popover), as Codex's does
   return (
-    <div data-widget={name} data-model-selector={view} onKeyDown={onDigit} className="w-[254px] text-ui">
-      <Track view={view} effort={effortView} model={modelView} />
+    <div data-widget={name} data-model-selector={view} onKeyDown={onDigit} className="text-ui">
+      {modelView}
+      {effortView}
     </div>
   );
 }
 
-// `close` is the chip's: the menu stays open through a choice (Codex returns to the effort view) and closes on Esc or outside.
+// `close` is the chip's: the menu stays open through a choice and closes on Esc or outside.
 function ModelSelector({ name, appSessionId, args }: { name: Name; appSessionId: AppSessionId; args: string; close(): void }) {
   const intent = useIntentBinding(appSessionId);
   const driven = useDrivenBinding(appSessionId); // P5 O9 M5
@@ -644,7 +634,7 @@ function ModelSelector({ name, appSessionId, args }: { name: Name; appSessionId:
   const ready = useSessions((s) => s.engine.get(appSessionId)?.process === 'ready');
   const binding = intent ?? driven ?? (dormant && (!ready || dormant.choosing) ? dormant : ready ? live : null);
   const focusSlider = useComposerStore((s) => s.chipWidgets.get(appSessionId)?.focus === 'slider'); // ⇧⌘E's request
-  if (!binding) return <p className="m-0 w-[254px] p-3 text-ui-sm text-fg-muted">{NOT_YET}</p>;
+  if (!binding) return <p className="m-0 p-3 text-ui-sm text-fg-muted">{NOT_YET}</p>;
   const state = intent || binding === driven ? 'ready' : binding === dormant ? (read.state === 'unavailable' || read.state === 'starting' ? read.state : 'ready') : read.state;
   return <SelectorBody name={name} args={args} binding={binding} state={state} error={intent || binding === driven ? null : read.error} appSessionId={appSessionId} focusSlider={focusSlider} />;
 }

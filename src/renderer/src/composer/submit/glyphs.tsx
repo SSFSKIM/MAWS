@@ -28,7 +28,7 @@ const PlayGlyph = () => (
   </Icon>
 );
 const SpinnerGlyph = () => (
-  <Icon className="size-4 animate-spin">
+  <Icon className="size-4 motion-safe:animate-spin">
     <path d="M8 2.75A5.25 5.25 0 1 1 2.75 8" />
   </Icon>
 );

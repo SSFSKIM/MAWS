@@ -14,7 +14,7 @@ export interface SubmitControlProps {
 }
 
 const SHAPE =
-  'inline-flex size-7 shrink-0 items-center justify-center rounded-full outline-accent focus-visible:outline-2 disabled:bg-bg-hover disabled:text-fg-faint aria-disabled:border-transparent aria-disabled:bg-bg-hover aria-disabled:text-fg-faint';
+  'inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-accent motion-safe:transition-[color,background-color,scale] motion-safe:duration-100 motion-safe:enabled:active:not-aria-disabled:scale-95 focus-visible:outline-2 disabled:bg-bg-hover disabled:text-fg-faint aria-disabled:border-transparent aria-disabled:bg-bg-hover aria-disabled:text-fg-faint';
 // the owner's answers (2026-11-12): Send on the accent fill, Stop on the strong fill (the text's colour), the queue mark an
 // accent outline
 const TONE: Record<SubmitDecision['glyph'], string> = {

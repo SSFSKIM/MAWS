@@ -1,13 +1,8 @@
-// The toolbar's location (C7 execution document, "Composer frame" Location; W2: in the toolbar, no chip row): the directory's or worktree's name (the
-// path in the popover and the tooltip), with its branch and a dirty marker. A started session's, and read-only: where a
-// session runs is fixed once it starts. Its popover shows the full path and lists the additional directories, each with
-// a copy glyph. The word cut: no line saying the location is fixed (C22); the copy glyph's word, "Copy" and then
-// "Copied", is its name and its tooltip (C24).
-// New chat (2026-10-01, the owner's ruling): an unstarted tab chooses its project and worktree in the row above the box
-// (`ProjectRow`), and the popover no longer lists worktrees or branches: the agent checks out a worktree or makes a
-// branch when asked.
+// Once started the session target is fixed. Its scope control still exposes the full path and granted directories.
 import { Popover } from 'radix-ui';
 import { useState } from 'react';
+import { ChevronDownIcon, FolderIcon } from '../../app/IconButton';
+import { BranchIcon } from './ScopeIcons';
 import { NamedGlyph } from '../../ui/glyph';
 import { Tip } from '../../ui/tip';
 import { LOCATION_COPY } from '../copy';
@@ -57,15 +52,17 @@ export function LocationChip({ location, directories, dirty, onOpen }: LocationC
       {/* board ticket 815: the path, the branch and the note are the chip's tooltip, which keyboard focus opens, and its
           description at all times, as the system tooltip's words were */}
       <Tip content={where} description={where}>
-        <Popover.Trigger aria-label={`Location ${path}`} className={`${CHIP} shrink-0 font-mono`}>
-          {/* Truncate the location as one label, never an empty project followed by an orphan separator and branch. */}
-          <span className="truncate">{directoryName(path)}{branch !== null ? ` · ⎇ ${branch}` : ''}</span>
-          {dirty && (
-            <span aria-label="uncommitted changes" className="shrink-0 text-warning">
-              ●
+        <Popover.Trigger aria-label={`Location ${path}`} className={CHIP}>
+          <FolderIcon className="size-4" />
+          <span className="min-w-0 truncate">{directoryName(path)}</span>
+          {branch !== null && (
+            <span className="ml-1 inline-flex min-w-0 max-w-[50%] items-center gap-1.5">
+              <BranchIcon />
+              <span className="truncate">{branch}</span>
             </span>
           )}
-          <span aria-hidden className="shrink-0 text-fg-faint">⌄</span>
+          {dirty && <span aria-label="uncommitted changes" className="size-1.5 shrink-0 rounded-full bg-warning" />}
+          <ChevronDownIcon className="size-3.5 text-fg-muted" />
         </Popover.Trigger>
       </Tip>
       <Popover.Portal>

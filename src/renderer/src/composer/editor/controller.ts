@@ -31,7 +31,7 @@ import { UNREAD, type Unread } from './unread'; // UX wave U6b-5a
 import { classifyRemoteFile, PICKED_BY_PATH } from './remote-uploads'; // P5 O7 M4
 import { mentionLabel, prefillToDoc } from './recall';
 import { modeOf, plainTextOf, serializeDraft, type Serialized } from './serialize';
-import { FOLLOW_UP_PLACEHOLDER } from '../copy'; // the word cut (C2)
+import { FOLLOW_UP_PLACEHOLDER, TASK_PLACEHOLDER } from '../copy';
 import { submitSerialized } from './submit';
 
 // Where the draft lives: C4's `session.drafts.*` by default; C10's intent on an unstarted session (M4 passes it).
@@ -329,7 +329,7 @@ export class EditorController {
       catalog: catalog ?? EMPTY_CATALOG,
       widgets,
       searchesFiles: this.inputs.searchesFiles ?? true, // P5 O7 M4
-      placeholder: this.inputs.suggestion ?? this.inputs.placeholder ?? (hasTranscript ? FOLLOW_UP_PLACEHOLDER : ''), // R2: a plugin's suggestion; UX wave U4a: the turn's; the word cut (C2): an empty new chat's box says nothing
+      placeholder: this.inputs.suggestion ?? this.inputs.placeholder ?? (hasTranscript ? FOLLOW_UP_PLACEHOLDER : TASK_PLACEHOLDER),
       files: (files, at) => void this.addFiles(files, at),
       pasteText: (text) => this.pasteText(text),
       openWidget: (name, args) => void this.openWidget(name, args),

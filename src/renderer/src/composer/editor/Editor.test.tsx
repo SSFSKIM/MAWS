@@ -874,7 +874,7 @@ describe('the editor answers a plugin’s prompt read, fill and suggestion (R2)'
     const view = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
     await waitFor(() => expect(handle.current).not.toBeNull());
     const shown = () => contentOf(view.container).querySelector('[data-placeholder]')?.getAttribute('data-placeholder');
-    await waitFor(() => expect(shown()).toBe(''));
+    await waitFor(() => expect(shown()).toMatch(/task/i));
     view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} placeholder="Enter to send" />);
     act(() => handle.current!.refreshPlaceholder());
     await waitFor(() => expect(shown()).toBe('Enter to send'));
@@ -883,26 +883,24 @@ describe('the editor answers a plugin’s prompt read, fill and suggestion (R2)'
     await waitFor(() => expect(shown()).toBe('MODS_PROBE_SUGGEST'));
     view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} placeholder={null} />);
     act(() => handle.current!.refreshPlaceholder());
-    await waitFor(() => expect(shown()).toBe(''));
+    await waitFor(() => expect(shown()).toMatch(/task/i));
   });
 });
 
-// The word cut (C2): only an empty new chat's box says nothing; a session that has a transcript keeps "Ask a follow-up…",
-// whether or not a message of yours is in it yet (an engine's rows, a notice, a resumed history without a prompt).
-describe('the empty box’s words under the word cut', () => {
+describe('the empty box’s prompt', () => {
   afterEach(() => useTranscriptStore.setState({ entries: {} }));
   const shownIn = (container: HTMLElement) => contentOf(container).querySelector('[data-placeholder]')?.getAttribute('data-placeholder');
 
-  it('says nothing in an empty new chat, and Ask a follow-up… once the transcript has rows, a user’s or not', async () => {
+  it('invites a task in an empty new chat, and Ask a follow-up… once the transcript has rows, a user’s or not', async () => {
     const { port } = drafts(null);
     const handle = createRef<EditorHandle>();
     const view = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
     await waitFor(() => expect(handle.current).not.toBeNull());
-    await waitFor(() => expect(shownIn(view.container)).toBe(''));
+    await waitFor(() => expect(shownIn(view.container)).toMatch(/task/i));
     act(() => useTranscriptStore.setState({ entries: { [APP]: { rows: [{ id: 'n-1', turnId: null, at: '2026-11-21T10:00:00.000Z', kind: 'notice', text: 'Resumed' }] } as never } }));
     await waitFor(() => expect(shownIn(view.container)).toBe('Ask a follow-up…')); // the history arriving redraws it, no one asks
     act(() => useTranscriptStore.setState({ entries: {} }));
-    await waitFor(() => expect(shownIn(view.container)).toBe(''));
+    await waitFor(() => expect(shownIn(view.container)).toMatch(/task/i));
     view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} placeholder="Enter to send" suggestion="MODS_PROBE_SUGGEST" />);
     act(() => handle.current!.refreshPlaceholder());
     await waitFor(() => expect(shownIn(view.container)).toBe('MODS_PROBE_SUGGEST')); // a suggestion over the turn's words, over its own

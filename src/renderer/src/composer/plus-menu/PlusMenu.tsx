@@ -30,12 +30,12 @@ import { PLUS_MENU, TOOLS_MENU } from '../copy';
 import { Tip } from '../../ui/tip';
 import { RefusedMenuItem } from '../../ui/refused-menu-item';
 import { RowNote, useRowNote } from '../../ui/row-note';
-import { Icon } from '../../app/IconButton';
+import { Icon, PlusIcon } from '../../app/IconButton';
 import { MAWS_TOOLS } from '../../settings-tab/copy'; // the group words and facts Settings › Sessions shows
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
-const ITEM = 'flex cursor-default flex-col rounded-sm px-2 py-1 outline-none select-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
+const ITEM = 'flex min-h-8 cursor-default flex-col justify-center rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
 const NO_DIRECTORIES: ChipBinding<string[]> = { value: [], options: [], disabled: 'No session to add a directory to', set: async () => ({ ok: false, error: 'No session to add a directory to' }) };
 
 export interface PlusMenuProps {
@@ -80,13 +80,13 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
   return (
     <>
       <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
-        <Tip content={addDirectory.wait} description={addDirectory.wait}>
-          <DropdownMenu.Trigger aria-label="Add files, photos or commands" className="inline-flex size-7 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2">
-            +
+        <Tip content={addDirectory.wait ?? 'Add files, photos or commands'} description={addDirectory.wait}>
+          <DropdownMenu.Trigger aria-label="Add files, photos or commands" className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-border text-fg-muted outline-accent transition-colors duration-100 hover:bg-bg-hover hover:text-fg focus-visible:outline-2 data-[state=open]:bg-bg-active motion-reduce:transition-none">
+            <PlusIcon />
           </DropdownMenu.Trigger>
         </Tip>
         <DropdownMenu.Portal>
-          <DropdownMenu.Content align="start" sideOffset={4} className="z-50 min-w-56 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg">
+          <DropdownMenu.Content align="start" side="top" sideOffset={8} collisionPadding={8} className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-56 overflow-y-auto rounded-lg border border-border bg-bg-overlay p-1.5 text-ui text-fg shadow-float">
             <DropdownMenu.Item onSelect={() => void pick('files')} className={ITEM}>
               Files and folders…
             </DropdownMenu.Item>

@@ -32,7 +32,7 @@ import { created } from './support/nothing-created'; // UX wave U6b-2: B8
 import { processesNaming } from './support/processes'; // the UX wave, U9: A6's scene signals only its own engine host
 import { assistantRecord, backgroundAgentRecords, backgroundAgentSidecars, turnEndRecords, userRecord } from './support/lane-a'; // UX wave U6b-4c: assistantRecord, a subagent's answer
 import { newChatIn, openProject, projectLine, projectRow, showProjectList, sidebarRow } from './support/sidebar';
-import { expectNewChatInFront, expectScreenReaderOnly } from './support/screen-reader-only'; // the word cut (W86): New chat's heading is a screen reader's
+import { expectDrawn, expectNewChatInFront } from './support/screen-reader-only';
 import { unfoldInfoGroup } from './support/session-info'; // board ticket 421's M5: Session info's Engine group
 
 const FIXTURES = 'spikes/protocol-probe/fixtures';
@@ -873,8 +873,7 @@ test.describe('sessions', () => {
     const alpha = await addProject(page, first.root);
     await showProjectList(page);
     await page.locator('[data-region="sidebar"]').getByRole('button', { name: 'New chat', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
-    await expectScreenReaderOnly(page.getByRole('heading', { name: 'New chat', exact: true }), 'W86: the page’s heading is a screen reader’s, drawn nowhere');
+    await expectDrawn(page.getByRole('heading', { name: 'New chat', exact: true }));
     const id = value(await invoke(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId;
     expect(value(await invoke(page, 'session.intent.get', { appSessionId: id }))).toMatchObject({ projectId: null, location: null });
     const row = page.locator('[data-region="main"] [data-project-row]');
@@ -884,6 +883,10 @@ test.describe('sessions', () => {
     await expect(page.getByRole('toolbar', { name: 'Composer tools' }).getByRole('button', { name: /^Location / }), 'the row stands for the toolbar’s location').toHaveCount(0);
     // W9 (H3): the new tab's composer has the keyboard, so typing needs no click (the button that opened it does not keep it)
     await expect(editor(page)).toBeFocused();
+    await expect(editor(page).locator('[data-placeholder]')).toHaveAttribute('data-placeholder', /task/i);
+    const writing = page.locator('[data-region="main"] [data-composer-box]');
+    expect((await writing.boundingBox())!.height).toBeGreaterThan(120);
+    expect((await row.boundingBox())!.y).toBeGreaterThan((await writing.boundingBox())!.y);
     await page.keyboard.type('hello');
     await expect(editor(page)).toHaveText('hello');
     const control = page.locator('[data-region="main"] [data-submit-state]');

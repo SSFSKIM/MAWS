@@ -74,7 +74,7 @@ const PLACEHOLDER = [
   '[&_.is-editor-empty:first-child]:before:-mb-5',
   '[&_.is-editor-empty:first-child]:before:w-full',
   '[&_.is-editor-empty:first-child]:before:truncate',
-  '[&_.is-editor-empty:first-child]:before:text-fg-faint',
+  '[&_.is-editor-empty:first-child]:before:text-fg-muted',
   '[&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]',
 ].join(' ');
 
@@ -93,7 +93,7 @@ export function Editor(props: EditorProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- holder, laneA and laneACatalog are what the port reads
     [appSessionId, client, engineCatalog, registered, holder, laneA, laneACatalog],
   );
-  const hasTranscript = useWhileShown(transcriptStore, (s) => (s.entries[appSessionId]?.rows.length ?? 0) > 0); // the word cut (C2): an empty new chat's box says nothing
+  const hasTranscript = useWhileShown(transcriptStore, (s) => (s.entries[appSessionId]?.rows.length ?? 0) > 0);
   const [mode, setMode] = useState<Serialized['mode']>('send');
   const [busy, setBusy] = useState(false);
   const [historyLine, setHistory] = useState<string | null>(null); // UX wave U4a M6
@@ -132,7 +132,7 @@ export function Editor(props: EditorProps) {
     content: emptyDoc(),
     immediatelyRender: true,
     editorProps: {
-      attributes: { 'aria-label': 'Message', 'aria-multiline': 'true', role: 'textbox', class: 'min-h-5 px-1 outline-none' }, // W2: one 20px line at rest
+      attributes: { 'aria-label': 'Message', 'aria-multiline': 'true', role: 'textbox', class: 'min-h-[var(--writing-height,20px)] px-1 outline-none' },
       handleKeyDown: (view: EditorView, event: KeyboardEvent) => controller.keyDown(view, event),
     },
   }));

@@ -112,7 +112,7 @@ function UnstartedPane({ appSessionId, paneIndex, compact }: { appSessionId: App
   const NewSession = useSlot('newSession');
   const Composer = useSlot('composer');
   return (
-    <div className={`flex h-full flex-col justify-center overflow-auto ${compact ? "py-2" : "py-6"}`}>
+    <div className={`flex h-full flex-col justify-center-safe overflow-auto ${compact ? "py-2" : "py-6"}`}>
       <ComposerColumn>
         {/* eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render */}
         {!compact && <NewSession appSessionId={appSessionId} />}

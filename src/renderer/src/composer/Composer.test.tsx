@@ -136,7 +136,7 @@ beforeEach(() => {
     'session.listModels': {
       models: [
         { value: 'default', resolvedModel: 'claude-sonnet', displayName: 'Default (recommended)', description: '' },
-        { value: 'sonnet', resolvedModel: 'claude-sonnet', displayName: 'Sonnet', description: 'fast' },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet', displayName: 'Sonnet', description: 'fast', supportedEffortLevels: ['low', 'high'] },
         { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku', description: '' },
       ],
     },
@@ -508,15 +508,15 @@ describe("composer DOM under C5's dispatcher", () => {
   // U1b: only a card another child docks takes it now (a trust card here).
   it('closes a toolbar menu open when a card docks, and leaves it closed when the card goes', async () => {
     live(A);
-    const offEffort = registerSlashWidget('effort', { title: 'Effort', placement: 'modelChip', component: () => <p>effort view</p> });
-    onTestFinished(offEffort);
+    const offModel = registerSlashWidget('model', { title: 'Model', placement: 'modelChip', component: () => <p>model list</p> });
+    onTestFinished(offModel);
     mount([{ index: 0, id: A }]);
     const user = userEvent.setup();
     const toolbar = within(composerOf(0)).getByRole('toolbar', { name: 'Composer tools' });
     const menus = [
       { open: () => user.click(within(toolbar).getByRole('button', { name: /^Permission mode/ })), shown: () => screen.queryByRole('menu', { name: 'Permission mode' }) },
       { open: () => user.click(within(toolbar).getByRole('button', { name: 'Add files, photos or commands' })), shown: () => screen.queryByRole('menuitem', { name: 'Slash commands' }) },
-      { open: () => user.click(within(toolbar).getByRole('button', { name: /^Model / })), shown: () => screen.queryByText('effort view') },
+      { open: () => user.click(within(toolbar).getByRole('button', { name: /^Model / })), shown: () => screen.queryByText('model list') },
     ];
     for (const menu of menus) {
       await menu.open();
@@ -660,10 +660,10 @@ describe("composer DOM under C5's dispatcher", () => {
     mount([{ index: 0, id: A }]);
     const chip = () => within(composerOf(0)).getByRole('button', { name: /^Model / });
     await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'));
-    expect(chip().textContent).toBe('Haikusetting…⌄');
+    expect(chip().textContent).toBe('Haikusetting…');
     live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the next turn's init frame
     await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku'));
-    expect(chip().textContent).toBe('Haiku⌄');
+    expect(chip().textContent).toBe('Haiku');
   });
 
   // The review of S-chip: the chip and the selector hold one rule on every path, through the request the selector holds
@@ -748,9 +748,9 @@ describe("composer DOM under C5's dispatcher", () => {
       expect(accessibleDescription(chip())).toBe('Sonnet relay · sonnet-relay');
       expect(invoked('session.getSettings')).toEqual([{ appSessionId: A_ID }]); // once, at ready
       await userEvent.click(chip());
-      expect(await screen.findByText('effort view')).toBeTruthy(); // the chip opens on the effort view (Codex's)
+      expect(await screen.findByText('selector (none)')).toBeTruthy();
       await userEvent.keyboard('{Escape}');
-      await waitFor(() => expect(screen.queryByText('effort view')).toBeNull());
+      await waitFor(() => expect(screen.queryByText('selector (none)')).toBeNull());
       act(() => void useComposerStore.getState().focusTargets.get(A)!.openWidget!('model', 'opus'));
       expect(await screen.findByText('selector opus')).toBeTruthy(); // `/model opus` opens in the chip's menu, never in the box
       expect(within(composerOf(0)).queryByText('selector opus')).toBeNull();
@@ -854,15 +854,26 @@ describe("composer DOM under C5's dispatcher", () => {
     await waitFor(() => expect(composerOf(0).querySelector('[data-add-directory-phase]')).toBeNull());
   });
 
-  // W10 (C10): "model matters a bit more": the model chip toward the middle, the context ring at the outermost edge
-  it('orders the toolbar + · location · mode · mic … model · context ring, the ring last', async () => {
+  it('integrates message tools and submit in the writing surface and keeps the session target beside it', async () => {
     live(A);
     mount([{ index: 0, id: A }]);
     const toolbar = within(composerOf(0)).getByRole('toolbar', { name: 'Composer tools' });
     await waitFor(() => expect(within(toolbar).getByRole('button', { name: /^Context window/ })).toBeTruthy());
     const labels = within(toolbar).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? '');
-    // E9: the microphone after the permission mode (and a plugin's mode slot), before the spacer
-    expect(labels).toEqual(['Add files, photos or commands', expect.stringMatching(/^Location /), expect.stringMatching(/^Permission mode /), 'Dictate', expect.stringMatching(/^Model /), expect.stringMatching(/^Context window/)]);
+    const box = composerOf(0).querySelector('[data-composer-box]')!;
+    expect(box.contains(toolbar)).toBe(true);
+    expect(box.querySelector('[data-submit-state]')).not.toBeNull();
+    const scope = within(composerOf(0)).getByRole('group', { name: 'Session location' });
+    expect(within(scope).getByRole('button', { name: /^Location / })).toBeTruthy();
+    expect(labels).toEqual(['Add files, photos or commands', expect.stringMatching(/^Permission mode /), 'Dictate', expect.stringMatching(/^Model /), expect.stringMatching(/^Context window/)]);
+  });
+
+  it('offers a task prompt without inserting draft text before the first send', async () => {
+    stubIntent();
+    mount([{ index: 0, id: A }]);
+    const editor = await within(composerOf(0)).findByRole('textbox', { name: 'Message' });
+    await waitFor(() => expect(editor.querySelector('[data-placeholder]')?.getAttribute('data-placeholder')).toMatch(/task/i));
+    expect(editor.textContent).toBe('');
   });
 
   // W10 (C9): on an unstarted tab Add directory… patches the intent, and the project row lists the directories read-only
@@ -1309,12 +1320,17 @@ describe('the three menu chords', () => {
     const chip = () => within(composerOf(0)).getByRole('button', { name: /^Model / });
 
     it('after a pointer goes to the model list, ⇧⌘E opens effort with the slider focused and ⇧⌘I closes the list', async () => {
-      live(A);
+      live(A, { status: { model: { requested: 'sonnet', resolved: 'claude-sonnet' } } });
       tabs(0);
       mount([{ index: 0, id: A }], <ComposerAppKeys />);
-      await userEvent.click(chip()); // the chip opens on the effort view
-      await waitFor(() => expect(shownView()).toBe('effort'));
-      await userEvent.click(screen.getByRole('button', { name: /· Select model$/ })); // into the model list by pointer
+      await userEvent.click(chip());
+      const selected = await screen.findByRole('menuitemradio', { checked: true });
+      await waitFor(() => expect(document.activeElement).toBe(selected));
+      expect(screen.getByRole('slider', { name: 'Effort' })).toBeTruthy();
+      await userEvent.keyboard('{ArrowDown}');
+      expect(document.activeElement?.getAttribute('role')).toBe('menuitemradio');
+      expect(document.activeElement).not.toBe(selected);
+      expect(invoked('session.setModel')).toEqual([]);
       await waitFor(() => expect(useComposerStore.getState().chipViews.get(A)).toBe('model'));
       await chord(...EFFORT);
       await waitFor(() => expect(shownView()).toBe('effort'));
@@ -1917,7 +1933,7 @@ describe('unstarted send holds a starting state', () => {
     stubIntent({ location: { kind: 'directory', path: repo } });
     mount([{ index: 0, id: A }]);
     const chip = within(composerOf(0)).getByRole('button', { name: `Location ${repo}` });
-    expect(chip.textContent).toBe('repo⌄'); // the name; the path is the tooltip and the popover's first line; W9 (H2): no branch, no placeholder
+    expect(chip.textContent).toBe('repo'); // the name; the path is the tooltip and the popover's first line; W9 (H2): no branch, no placeholder
     expect([chip.getAttribute('aria-label'), accessibleDescription(chip)]).toEqual([`Location ${repo}`, `${repo} · Where this session will run`]);
     const user = userEvent.setup();
     await user.click(chip);

@@ -2,7 +2,8 @@
 // here as the spec's build constraint asks ("Copy lives in copy.ts files"); words cut from view and kept only as an
 // accessible name say so in their names. The composer's older words stay in the modules that draw them.
 
-// The empty box's words once the session has a transcript; an empty new chat's box says nothing (C2)
+// These are decorations, not draft text. Suggestions and explicit send/queue hints take precedence.
+export const TASK_PLACEHOLDER = 'Describe a task or ask a question…';
 export const FOLLOW_UP_PLACEHOLDER = 'Ask a follow-up…';
 
 // The "+" menu's submenus (C17 to C19)
