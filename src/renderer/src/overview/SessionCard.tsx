@@ -84,7 +84,7 @@ export function SessionRow({ appSessionId, needs, selected, stop, onSelect, onKe
         tabIndex={stop ? 0 : -1}
         onKeyDown={onKeyDown}
         onClick={(event) => onSelect(event.metaKey)}
-        className={`grid w-full min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 rounded-md px-2.5 py-2 text-left text-ui text-fg outline-accent transition-colors duration-100 focus-visible:outline-2 motion-reduce:transition-none ${selected ? 'bg-bg-active' : 'hover:bg-bg-hover'}`}
+        className={`grid w-full min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 rounded-md px-2.5 py-2 text-left text-ui text-fg outline-accent focus-visible:outline-2 ${selected ? 'bg-bg-active' : 'hover:bg-bg-hover'}`}
       >
         <GlyphMark glyph={glyph} />
         <span className="truncate font-medium">{reason ?? title}</span>

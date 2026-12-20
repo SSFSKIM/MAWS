@@ -81,7 +81,7 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
     <>
       <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
         <Tip content={addDirectory.wait ?? 'Add files, photos or commands'} description={addDirectory.wait}>
-          <DropdownMenu.Trigger aria-label="Add files, photos or commands" className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-border text-fg-muted outline-accent transition-colors duration-100 hover:bg-bg-hover hover:text-fg focus-visible:outline-2 data-[state=open]:bg-bg-active motion-reduce:transition-none">
+          <DropdownMenu.Trigger aria-label="Add files, photos or commands" className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-border text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 data-[state=open]:bg-bg-active">
             <PlusIcon />
           </DropdownMenu.Trigger>
         </Tip>

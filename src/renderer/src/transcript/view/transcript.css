@@ -1099,9 +1099,6 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
   .transcript-chevron { transition: transform 160ms ease-out, opacity 120ms ease-out; }
   .transcript-review svg { transition: transform 140ms ease-out; }
   .transcript-review:hover svg { transform: translate(1px, -1px); }
-  .transcript-review, .transcript-divider-summary, .transcript-cell-line,
-  .transcript-run-line, .transcript-disclosure, .owner-record-fold > button,
-  .transcript-jump { transition: color 110ms ease-out, background-color 110ms ease-out, border-color 110ms ease-out; }
 }
 @media (prefers-reduced-motion: reduce) {
   .transcript-working-dots span, .transcript-subagent-ring,
