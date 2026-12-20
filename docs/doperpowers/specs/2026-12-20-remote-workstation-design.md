@@ -197,6 +197,8 @@ A quiet local test cannot certify network or UI latency. Separate deterministic 
 
 [Same-process diagnostic](https://github.com/SSFSKIM/MAWS/actions/runs/50589512840/job/156100299245) at `c31ae9dd0` with test overlay `c7245172b`: another client ended the original turn and started a different one in the same launch. The window received the replacement turn ID before the delayed Stop continued. The engine recorded one more interrupt and the new turn ended. Bind Stop to the turn seen at invocation and check it at the owner: launch identity alone cannot prevent this.
 
+**Paired collection (RW1–RW3).** [Two-endpoint functional check](https://github.com/SSFSKIM/MAWS/actions/runs/50590673030/job/156103773968) at MAWS `4188e04c6` and doperpowers `18a7b3a68` verified a projected target checkout, one claimed peer spawn and signed memberships imported in both directions. This used a local hub, two scratch daemons and synthetic sessions on one hosted Mac. It does not establish two-host latency. A projected directory, a peer RPC and project-log delivery use different paths: the Mac’s app ping cannot calibrate those paths, and a hub response cannot attest to execution at the peer.
+
 ## Deferred / Out of Scope
 
 Full session control and review from mobile or web is later, not this delivery; no Fleet Web changes. Existing sharing remains, not folder sharing. No arbitrary desktop streaming, provider rewrite, standalone SSH work mode, ordinary-LAN listener, new hub custody, or machine provisioning product. Keep the original local and signed-out experience intact.

@@ -14,7 +14,7 @@ RW1 verifies the MAWS and doperpowers source pins and runs `python3 -B <doperpow
 | `arm` | `barrier`, `engine`, `hold`, optional `opId` or `sub` | — | Bind an X1 attempt to its target before the initiating action. Hold `snapshot`, `reply` or null. Arming does not initiate work. |
 | `status` | `barrier` | `barrier`, `held`, `entered`, `normalized`, `snapshots`, `generation`, `fault` | `held` reports a reached hold, not a requested one. Count entries and snapshots, including duplicates. `normalized` counts matches missing only the final LF. |
 | `release` | `barrier` | — | Let the held work proceed; not a new attempt. |
-| `finish` | `barrier` | `executor`, `final`, `reader` | Remote: X1 host evidence without `wireBytes`; RW1 adds actual carrier bytes. Local terminal: include the measured bridge socket bytes instead. |
+| `finish` | `barrier` | `executor`, `final`, `reader`, `olderComplete` | Remote: X1 host evidence without `wireBytes`; RW1 adds actual carrier bytes. Local terminal: include the measured bridge socket bytes instead. |
 | `reconnected` | `generation`, `endpoint` | `generation` | Given the previous attachment, wait for the surviving producer on a new endpoint generation. Never substitute a simulated listing after restart. |
 | `close` | — | — | Stop the producer’s children before RW1 stops the profile daemon and removes scratch state. EOF also tears down. |
 
@@ -40,6 +40,12 @@ The two test checkouts change together. Reject a fixture version mismatch before
 - **Remote.** Use the [upstream subscription ID](../../../src/endpoint/plane-a.ts#L4-L26) carried as `sub`, not the Mac’s watch ID. The child’s `agentId` selects its own upstream. Session-wide messages with no `sub` cannot identify a reader. A dropped upstream can keep receiving data without a viewer.
 - **Continuity.** A still-attached switch or a proven short-gap replay can use the same reader. For a new view, last-viewer reattachment, restart or verified replay miss, require the replacement reader. Verify the old viewer actually detached where required. A build transition can open its new reader during setup: distinguish it from the old one, then prove the post-trigger update on that reader. Never combine observations from two readers.
 - **Long gap.** `overflow {engine}` returns `success`, `count`, `bytes` and `reader`. For a remote gap, verify the writes on the pre-cut upstream separately from the new snapshot after the miss. After local unwatch there is no upstream ring to overflow: verify a replacement page watch, not a write to the state feed.
+
+**Older history.** Use records **24544–24575 inclusive** from the long seed for the 32-row older page, including after long loss. The immediately preceding 32 rows can already be in the first [local window](../../../src/shared/graph/history-window.ts#L43) or remote snapshot. Moving the target with the build would change the workload. Verify acquisition and paint of the same range, allowing multiple replies on the selected reader. Every `finish` returns `olderComplete: boolean`, true only when that remote `A/older` or `A/long-drop` reader was written all 32 requested records with the right IDs and contents. The Mac verifies local disk acquisition separately. A failed older page does not erase an earlier proven current view after a long gap.
+
+## Local peer control
+
+For X1 rows with `sender: peer` on `local`, use a separate `python3 -B <doperpowers>/sminos/tests/rw2/peer_local.py` per trial. Same private line envelope as above. `arm {version, barrier}` → `{version, barrier, ready: true}` after validating the local slot against the pinned catalog and preparing the scratch actors. After load admission, `trigger {barrier}` once → `{trial}` (the X1 attempt including failures). `close {}` acknowledges cleanup before exit; EOF also tears down. The Mac supplies the background workload, admission and assembly, never the peer’s clock. Use a real local daemon and local authority, no hub or peer RPC to self. `peer/open` remains a Mac action, not a sender-peer trial.
 
 ## Joint controls for continuity and load
 
