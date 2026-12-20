@@ -123,11 +123,17 @@ function emit(seq, name) {
   if (seq === 205) Object.assign(f, { uuid: user.uuid, message: user.message });
   return f;
 }
-function textBlock(text) {
+function textBlock(text, lastSeed = false) {
   const reply = emit(228);
   reply.message.id = message;
   reply.message.content = [{ type: 'text', text }];
   reply.request_id = randomUUID();
+  // Publish the expected leaf before the write that can announce it. Only
+  // the private observer sees this path; the paired trace gets a boolean fact.
+  if (lastSeed && history?.awaitListing) {
+    writeFileSync(historyFile+'.new',JSON.stringify({...history,engine:session,launch,transcript,leafUuid:reply.uuid}));
+    renameSync(historyFile+'.new',historyFile);
+  }
   persist(reply);
   write(reply);
   message = 'msg_' + randomUUID();
@@ -267,7 +273,7 @@ function command(frame) {
     if (long ? staged!==ordinal : Number(size)!==32) throw new Error('unstaged seed');
     const offset = long ? 32768-32 : Number(text.split(' ')[4] ?? 0);
     staged=undefined;
-    for (let i = 0; i < 32; i++) textBlock(record(ordinal, offset + i));
+    for (let i = 0; i < 32; i++) textBlock(record(ordinal, offset + i),long && i===31);
     finish('RW seeded');
     trace('seeded');
     return;
