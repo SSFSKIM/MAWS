@@ -153,6 +153,9 @@ peer dial. All four remote actors participate in quiet and load checks.
 An expired connection invalidates setup; never redial a warm trial or
 replace a stale sample with a ping after the action.
 
+Open the warm route (or the calibration pair's route) only after quiet
+admission. Its 60-second idle lifetime can be shorter than that wait. The
+load guard covers setup and every actor must still be quiet before probing.
 On the other four rows the setup spawn creates the authenticated route.
 Five empty exchanges use that route before any competing traffic. The
 busy rows require evidence of the second launch's hold **and** overlap
@@ -193,7 +196,7 @@ schedule, never reuse a failed ordinal. Re-stage fresh profiles for the next
 slot; the operator owns the enrolled state, not the harness. The fixture
 closes its apps, pressure origin, producer and owned daemon/hosts and removes
 its run directories. On disconnect the SSH helper also stops on EOF or its
-15-minute lifetime. Treat teardown failure as an invalid run; inspect only
+15-minute lifetime (25 minutes for RPC, including post-timeout audit). Treat teardown failure as an invalid run; inspect only
 the booked profiles for leftovers before continuing.
 
 The test preload changes only the selected bundled WebSocket dial. Its
