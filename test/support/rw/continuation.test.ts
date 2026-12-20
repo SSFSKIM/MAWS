@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, test } from 'vitest';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { EventPayload } from '@shared/ipc/schema';
-import { FsFileReader, SEAM_READING } from '../../../src/engine-host/fs/follow';
+import { FsFileReader, SEAM_READING, SNAPSHOT_WAIT_MS } from '../../../src/engine-host/fs/follow';
 import { FsService } from '../../../src/engine-host/fs/service';
 import { StoreFixture } from '../store-fixture';
 
@@ -53,8 +53,9 @@ describe.runIf(process.env.RW_HISTORY_CONTINUATION === '1')('RW1: a newly listed
       await expect.poll(() => listed && reading, { timeout: 5_000 }).toBe(true);
 
       // Accept either a continuation while reading or waiting for the real
-      // cursor. The timer releases the file, not a latency pass condition.
-      const timer = setTimeout(release, 250);
+      // cursor. Hold past the normal backfill wait so a timeout mistaken for
+      // “no ancestors” still fails. Elapsed time is not a pass condition.
+      const timer = setTimeout(release, SNAPSHOT_WAIT_MS + 500);
       const first = await service.historySeam(appSessionId, journal).finally(() => { clearTimeout(timer); release(); });
       const settled = () => service.historySeam(appSessionId, journal);
       await expect.poll(async () => (await settled())?.startsWith('history-seam:'), { timeout: 5_000 }).toBe(true);

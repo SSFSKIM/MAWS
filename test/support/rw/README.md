@@ -343,12 +343,23 @@ before its backing file exists, verify the new listing and final leaf, and
 hold the reader’s first disk read. A valid answer can wait or indicate
 that history is still loading. Answering “no earlier messages” strands
 the reader: the same launch has a real ancestor once the read completes.
-Run this explicitly on the reference and candidate. A failure at the final
+The probe imports its checkout’s source, not `RW_PRODUCT_ROOT`. From a
+fresh disposable worktree of **each** source revision with its dependencies
+installed, stage just the probe from the same `RW_MAWS_PIN` (present in the
+local Git repository). Record both printed commits. A failure at the final
 assertion is a product counterexample, not a hardware sample:
 
 ```sh
-RW_HISTORY_CONTINUATION=1 pnpm exec vitest run test/support/rw/continuation.test.ts
+set -e
+test -z "$(git status --porcelain)"
+probe=test/support/rw/continuation.test.ts
+git rev-parse HEAD "${RW_MAWS_PIN:?}^{commit}"
+git restore --source="$RW_MAWS_PIN" --worktree -- "$probe"
+RW_HISTORY_CONTINUATION=1 pnpm exec vitest run "$probe"
 ```
+
+Discard the probe worktree after the run. Never use that overlaid tree
+for a pinned X1 collection.
 
 For both owners and builds, the older window is records 24544–24575,
 beyond the newest 2 MiB even before framing. Navigate through the native
