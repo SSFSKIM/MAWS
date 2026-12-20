@@ -2,6 +2,8 @@
 // bytes: minimum *logical* result at the priced paint, never the observed wire cost.
 export const version = 'rw-x1.1';
 export const attempts = 40;
+export const streamMarkers = Array.from({ length: 10 }, (_, i) => 1000 + i * 360);
+export const maxCalibrationAge = 60_000;
 export const deadline = 60_000; // ms per attempt, including the observation after a cut
 export const paths = ['local', 'signed-out', ...['macos', 'linux'].flatMap(os =>
   ['direct', 'relay'].flatMap(route => ['quick', 'impaired'].map(profile => [os, route, profile].join('/'))))];
@@ -45,14 +47,15 @@ for (const owner of ['A', 'B'] as const) {
   add('wake-attention', 'restore', 'coverage', 'pending', 256);
   add('short-drop', 'restore', 'controllable', 'observed', text);
   add('long-drop', 'restore', 'readable current page', 'observed', text);
-  for (const [name, effect] of [['send', 'entered'], ['steer', 'steered'], ['answer', 'settled'], ['stop', 'stopped']]) {
+  for (const [name, effect] of [['send', 'entered'], ['steer', 'steered'], ['answer', 'settled'], ['stop', 'interrupted']]) {
     const marks = 'feedback receipt displayed';
     add(name, 'press', marks, effect, 0, { ...local, confirmation: name === 'answer' });
     add(name + '-bulk', 'press', marks, effect, 0, { quiet: owner + '/' + name, confirmation: name === 'answer' });
   }
-  add('release', 'press', 'feedback displayed', 'released');
-  add('first-wake', 'press', 'feedback displayed', 'entered');
-  add('resume-send', 'confirm-resume', 'feedback displayed', 'entered');
+  const lifecycle = { newCapability: owner === 'A' };
+  add('release', 'idle-expiry', 'displayed', 'released', 0, lifecycle);
+  add('first-wake', 'press', 'feedback displayed', 'entered', 0, lifecycle);
+  add('resume-send', 'confirm-resume', 'feedback displayed', 'entered', 0, lifecycle);
   add('lost-reply', 'press', 'feedback recovering displayed', 'entered');
   add('cut-before', 'press', 'feedback draft', 'not-sent');
   add('queued', 'queue', 'feedback queued displayed', 'entered', 0, { newCapability: true });
@@ -88,9 +91,9 @@ for (const owner of ['folder', 'A', 'B'] as const) {
 }
 group('folder')('chat', 'create', 'opened', 'started', 0, { newCapability: true });
 const peer = group('peer');
-peer('discover', 'invoke', 'found', 'observed', 256);
+peer('discover', 'presence-change', 'found', 'observed', 256);
 peer('spawn', 'invoke', 'reported', 'started');
-peer('open', 'invoke', 'opened', 'observed', text, { newCapability: true });
+peer('open', 'select-spawned', 'cold', 'observed', text);
 peer('deliver', 'invoke', 'submitted entered answered', 'answered');
 peer('held', 'invoke', 'held', 'held');
 peer('wake', 'invoke', 'reported', 'entered');
@@ -116,6 +119,8 @@ const analogues: Record<string, string> = {
 
 export function protocolOf(scene: Scene) {
   const name = scene.id.split('/')[1];
+  if (scene.id === 'peer/open') return 'terminal-session';
+  if (scene.id === 'peer/discover') return 'presence';
   if (scene.owner === 'peer') return ['deliver', 'held', 'wake', 'lost-reply'].includes(name) ? 'project-log' : 'peer-rpc';
   if (scene.owner === 'folder' || tools.has(name)) return 'workspace';
   return { A: 'terminal-session', B: 'app-session', machine: 'machine' }[scene.owner];
@@ -131,11 +136,18 @@ export const roster = catalog.flatMap(scene => {
   const proof = (scene.owner === 'A' || scene.owner === 'B') ? firstProof.has(name.replace(/-bulk$/, ''))
     : scene.owner === 'machine' && ['silent', 'upload'].includes(name);
   const count = safety.has(name) ? 2 : attempts;
-  const control = analogues[name] ?? (scene.owner === 'peer' ? 'local-daemon-' + name : 'same-operation');
+  const control = scene.id === 'peer/open' ? 'open-local-peer'
+    : analogues[name] ?? (scene.owner === 'peer' ? 'local-daemon-' + name : 'same-operation');
+  const remoteOnly = scene.id === 'B/resume-send' || (scene.owner === 'A' &&
+    (['search', 'draft-race'].includes(name) || (tools.has(name) && !name.startsWith('terminal'))));
   return paths.filter(path => {
     if (path === 'signed-out') return scene.signedOut;
-    if (scene.owner === 'peer' && path.includes('/direct/')) return false;
+    if (scene.owner === 'peer' && scene.id !== 'peer/open' && path.includes('/direct/')) return false;
     return !path.endsWith('impaired') || stress.has(name.replace(/-bulk$/, ''));
-  }).map(path => ({ key: scene.id + ':' + path, path, scene, protocol, control, count, proof }));
+  }).map(path => ({
+    key: scene.id + ':' + path, path, scene, protocol, control, count, proof,
+    absenceEligible: !!scene.newCapability || (remoteOnly && path.includes('/')),
+    sender: scene.owner === 'peer' && scene.id !== 'peer/open' ? 'peer' : 'mac',
+  }));
 });
 export type Cell = typeof roster[number];

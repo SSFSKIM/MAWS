@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { deadline, type Cell } from './scenarios.ts';
+import { deadline, maxCalibrationAge, streamMarkers, type Cell } from './scenarios.ts';
 
 const count = z.int().nonnegative().max(1_000_000_000);
 const ms = count.max(3_600_000);
@@ -16,7 +16,7 @@ const interventions = z.strictObject({
 
 export const attemptSchema = z.strictObject({
   outcome: z.enum(['ok', 'partial', 'withheld', 'timeout', 'refused', 'failed', 'unknown']),
-  end: ms,
+  end: ms, marker: count.optional(),
   violations: z.array(z.enum(['gap', 'wrong-target', 'duplicate', 'access', 'lost-draft', 'jump', 'false-state',
     'focus', 'ambiguous', 'prompt', 'text-loss', 'stale-action', 'replay', 'history-blocked', 'echo', 'privacy'])),
   sender: z.strictObject({
@@ -26,10 +26,10 @@ export const attemptSchema = z.strictObject({
   }),
   executor: z.strictObject({
     ...observed, clock: z.literal('host'), owner: z.enum(['A', 'B', 'peer', 'folder', 'machine']),
-    reads: count, wireBytes: count,
+    reads: count, repeated: count, wireBytes: count,
     hops: z.strictObject({ endpoint: hop, daemon: hop, bridge: hop, inbox: hop, uplink: hop }),
   }),
-  probe: z.strictObject({ barrier: z.string(), path: z.string(), rtt: z.array(ms.positive()) }),
+  probe: z.strictObject({ barrier: z.string(), path: z.string(), ageMs: ms.max(maxCalibrationAge), rtt: z.array(ms.positive()) }),
 });
 
 export class EvidenceError extends Error {}
@@ -65,7 +65,7 @@ export function hostMarks(effect: string): string[] {
 
 export function applicability(cell: Cell) {
   const remote = cell.path.includes('/');
-  const peer = cell.scene.owner === 'peer';
+  const peer = cell.sender === 'peer';
   const audit = hostMarks(cell.scene.effect)[0] === 'audit';
   const offline = cell.scene.effect === 'not-sent';
   const daemon = !offline && (peer || cell.protocol === 'terminal-session');
@@ -74,18 +74,23 @@ export function applicability(cell: Cell) {
   return { window: !peer, route: remote, endpoint: remote && !offline, daemon, bridge, inbox, uplink: daemon && remote };
 }
 
-export function readAttempt(cell: Cell, index: number, raw: unknown) {
+export function readAttempt(cell: Cell, index: number, raw: unknown, collection: string) {
   const parsed = attemptSchema.safeParse(raw);
   requireEvidence(parsed.success, 'invalid attempt shape');
   const { sender, executor, probe, outcome, end, violations } = parsed.data;
   const { scene, path, key } = cell;
+  const expectedMarker = scene.id.endsWith('/stream') ? streamMarkers[index % streamMarkers.length] : undefined;
+  requireEvidence(parsed.data.marker === expectedMarker, 'wrong stream marker');
   const complete = outcome === 'ok';
   const remote = path.includes('/');
-  const barrier = key + '#' + index;
+  const barrier = collection + ':' + key + '#' + index;
   requireEvidence([sender, executor, probe].every(side => side.barrier === barrier), 'unmatched barrier');
   requireEvidence(probe.path === path && probe.rtt.length === (remote ? 5 : 0), 'missing same-path calibration');
+  const minimumRTT = path.endsWith('/impaired') ? 200 : 40;
+  requireEvidence(probe.rtt.every(t => t + 1 >= minimumRTT), 'probe bypassed shaper');
+  requireEvidence(executor.repeated <= Math.max(0, executor.reads - 1), 'invalid repeated reads');
   requireEvidence(executor.owner === scene.owner && sender.start === scene.start &&
-    sender.clock === (scene.owner === 'peer' ? 'peer' : 'mac'), 'wrong actor or origin');
+    sender.clock === cell.sender, 'wrong actor or origin');
   const applicable = applicability(cell);
   const hops = { ...sender.hops, ...executor.hops };
   for (const [name, status] of Object.entries(hops)) {
@@ -106,11 +111,31 @@ export function readAttempt(cell: Cell, index: number, raw: unknown) {
   requireEvidence(sender.marks.every(([, at]) => at <= end), 'mark after observation');
   requireEvidence(outcome !== 'timeout' || end >= deadline, 'premature timeout');
   for (const side of [sender, executor]) {
-    requireEvidence(side.result === scene.effect || (!complete && ['unknown', 'failed', 'refused', 'submitted', 'held'].includes(side.result)),
+    const intermediate = scene.effect === 'answered' && ['submitted', 'entered'].includes(side.result);
+    requireEvidence(side.result === scene.effect || (!complete && (intermediate || ['unknown', 'failed', 'refused', 'held'].includes(side.result))),
       'incompatible effect');
   }
-  requireEvidence(!complete || sender.bytes === scene.bytes, 'different logical result');
-  requireEvidence(!('receipt' in elapsed) || 'admit' in host, 'unconfirmed receipt');
+  // Keep an early useful paint on later failure only if the useful result was actually present.
+  const useful = scene.marks.some(mark => mark !== 'window' && mark in elapsed);
+  requireEvidence(!useful || sender.bytes === scene.bytes, 'different logical result');
+  // Nested intervals can be compared even when their clocks have unrelated origins.
+  // Allow 1 ms for independently rounded observations at the two ends.
+  function witnessed(mark: string, cause: string) {
+    if (mark in elapsed) requireEvidence(host[cause] <= elapsed[mark] + 1, 'unconfirmed or impossible ' + mark);
+  }
+  witnessed('receipt', 'admit');
+  if (scene.effect === 'answered') {
+    for (const side of [sender, executor]) {
+      const marks = side === sender ? elapsed : host;
+      const answered = side === sender ? 'answered' : 'effect';
+      const progress = answered in marks ? 'answered' : 'entered' in marks ? 'entered' : 'submitted' in marks ? 'submitted' : null;
+      requireEvidence(progress ? side.result === progress : !['submitted', 'entered', 'answered'].includes(side.result),
+        'inconsistent peer evidence');
+    }
+    witnessed('submitted', 'submitted');
+    witnessed('entered', 'entered');
+  }
+  if ('effect' === required.at(-1)) witnessed(scene.marks.at(-1)!, 'effect');
 
   if ('recent' in elapsed || (scene.start === 'launch' && 'readable' in elapsed)) {
     const content = 'recent' in elapsed ? 'recent' : 'readable';
@@ -132,7 +157,7 @@ export function readAttempt(cell: Cell, index: number, raw: unknown) {
   if (status !== 'ok') elapsed[scene.marks.at(-1)!] = penalty;
   return {
     elapsed, host, outcome: status, violations, hops, interventions: sender.interventions,
-    reads: executor.reads, wireBytes: executor.wireBytes, rtt: probe.rtt.sort((a, b) => a - b)[2] ?? 0,
+    reads: executor.reads, repeated: executor.repeated, wireBytes: executor.wireBytes, rtt: probe.rtt.sort((a, b) => a - b)[2] ?? 0,
   };
 }
 export type Attempt = ReturnType<typeof readAttempt>;

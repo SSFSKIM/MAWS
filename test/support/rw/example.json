@@ -1,21 +1,22 @@
 {
+  "collection": "11111111111111111111111111111111",
   "key": "A/send:linux/direct/quick",
   "index": 0,
   "trial": {
     "outcome": "ok", "end": 100, "violations": [],
     "sender": {
-      "barrier": "A/send:linux/direct/quick#0", "clock": "mac", "start": "press",
+      "barrier": "11111111111111111111111111111111:A/send:linux/direct/quick#0", "clock": "mac", "start": "press",
       "marks": [["feedback", 14], ["receipt", 70], ["displayed", 95]],
       "bytes": 0, "result": "entered", "confirmation": null,
       "interventions": {"retries": 0, "stalls": 0, "flaps": 0, "disruptions": 0, "retypes": 0, "clicks": 0},
       "hops": {"window": "real", "route": "real"}
     },
     "executor": {
-      "barrier": "A/send:linux/direct/quick#0", "clock": "host", "owner": "A",
+      "barrier": "11111111111111111111111111111111:A/send:linux/direct/quick#0", "clock": "host", "owner": "A",
       "marks": [["receive", 900], ["admit", 903], ["effect", 909]],
-      "result": "entered", "reads": 0, "wireBytes": 1632,
+      "result": "entered", "reads": 0, "repeated": 0, "wireBytes": 1632,
       "hops": {"endpoint": "real", "daemon": "real", "bridge": "real", "inbox": "na", "uplink": "real"}
     },
-    "probe": {"barrier": "A/send:linux/direct/quick#0", "path": "linux/direct/quick", "rtt": [39, 41, 40, 39, 41]}
+    "probe": {"barrier": "11111111111111111111111111111111:A/send:linux/direct/quick#0", "path": "linux/direct/quick", "ageMs": 800, "rtt": [39, 41, 40, 39, 41]}
   }
 }

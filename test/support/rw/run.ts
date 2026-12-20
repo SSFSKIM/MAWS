@@ -6,7 +6,7 @@ import { score } from './score.ts';
 
 const pin = z.string().regex(/^[0-9a-f]{40}$/);
 export const headerSchema = z.strictObject({
-  version: z.literal(version), kind: z.enum(['fixture', 'isolated', 'hardware']),
+  collection: z.string().regex(/^[0-9a-f]{32}$/), version: z.literal(version), kind: z.enum(['fixture', 'isolated', 'hardware']),
   topology: z.enum(['one-mac', 'paired']), session: z.enum(['synthetic', 'mod-standin', 'engine']),
   provider: z.enum(['replay', 'live']),
   maws: pin, mawsd: pin, sminos: pin, hub: pin, oldMaws: pin, oldSminos: pin, rig: pin, harness: pin,
@@ -17,10 +17,10 @@ const absent = z.strictObject({ key: z.string(), absent: z.literal('capability-m
 const packet = z.strictObject({ key: z.string(), trials: z.array(z.unknown()) });
 export const packetSchema = z.union([absent, packet.extend({ trials: z.array(attemptSchema).max(attempts) })]);
 
-export function readCell(cell: Cell, raw: unknown, header: Pick<Header, 'baseline'> & { kind: string }) {
+export function readCell(cell: Cell, raw: unknown, header: Pick<Header, 'baseline' | 'collection'> & { kind: string }) {
   const missing = absent.safeParse(raw);
   if (missing.success) {
-    requireEvidence(missing.data.key === cell.key && cell.scene.newCapability && !header.baseline, 'invalid absence');
+    requireEvidence(missing.data.key === cell.key && cell.absenceEligible && !header.baseline, 'invalid absence');
     return null;
   }
   const data = packet.safeParse(raw);
@@ -28,7 +28,7 @@ export function readCell(cell: Cell, raw: unknown, header: Pick<Header, 'baselin
     'missing or reordered cell: ' + cell.key);
   return data.data.trials.map((item, i) => {
     try {
-      const t = readAttempt(cell, i, item);
+      const t = readAttempt(cell, i, item, header.collection);
       requireEvidence(header.kind !== 'hardware' || !Object.values(t.hops).includes('standin'), 'simulated hop');
       return t;
     } catch (error) {
@@ -71,6 +71,7 @@ export async function evaluate(baseline: AsyncIterable<string>, candidate?: Asyn
   const original = parseHeader(await base.next());
   const current = after ? parseHeader(await after.next()) : original;
   requireEvidence(!original.baseline && (!after || current.baseline), 'wrong header role');
+  requireEvidence(!after || current.collection !== original.collection, 'reused collection');
   for (const field of ['kind', 'topology', 'session', 'provider', 'rig', 'harness', 'oldMaws', 'oldSminos'] as const) {
     requireEvidence(original[field] === current[field], 'changed header: ' + field);
   }

@@ -58,12 +58,16 @@ The private run inputs and build manifests stay with the measurement rig.
   exact pins, digest, supported and absent cells, distributions, costs, repeated slow and bad
   paths and unresolved gaps. Candidate: `baseline` is that digest (SHA-256 of the exact reference
   lines, each terminated with LF). Compare re-reads and checks the reference, not caller-supplied
-  thresholds. Keep all header fields identical except product revisions and baseline.
-- For a proven absent old API only, a row marked `newCapability` can instead be
+  thresholds. Keep all header fields identical except product revisions, collection and baseline.
+- For a proven absent old API only, a row marked `absenceEligible` can instead be
   `{"key":…,"absent":"capability-missing"}` in the reference. RW3 records the version and
   capability probe proving absence. No absence for a slow, unreliable or untested supported
   operation. The candidate still owes the behavior, deadline and applicable absolute bars;
-  no invented speedup. Missing comparable evidence blocks a comparison.
+  no invented speedup. Missing comparable evidence blocks a comparison. Eligibility depends
+  on the path. For example, probe missing A checkout and preview APIs on remote paths; never
+  use a B checkout or an agent diff, and still measure the local operation. Test whether
+  ordinary Send incorrectly resumes a deliberately stopped session separately even when the
+  explicit Resume & send affordance is absent. Record unsafe equivalents, not just absences.
 - Schedule by block and ordinal, interleaving matched local, quiet, busy and carrier trials,
   rotating the starting path by ordinal. Reset to the stated condition before each. Save shards
   by cell and ordinal, preserving failed attempts. Resume missing work, not failed work; assemble
@@ -79,14 +83,16 @@ The private run inputs and build manifests stay with the measurement rig.
 
 ### Who witnesses what
 
-Barrier = catalog key + `#` + zero-based ordinal. Exchange that token out of band before arming
-the clocks; only the designated action releases it. The sender, executor and calibration must
+Give every run (including reruns) its own random non-identifying 32-lowercase-hex header
+`collection`; resume only untouched slots within it. Each observer records
+`collection + ":" + key + "#" + ordinal` (zero-based), not a joiner's retrospective label.
+Exchange this barrier out of band before arming the clocks; only the designated action releases it. The sender, executor and calibration must
 each return that barrier. In Python, for example, the executor returns an object equivalent to:
 
 ```python
-{"barrier": row["key"] + "#" + str(i), "clock": "host", "owner": "A",
+{"barrier": collection + ":" + row["key"] + "#" + str(i), "clock": "host", "owner": "A",
  "marks": [["receive", 900], ["admit", 903], ["effect", 909]],
- "result": "entered", "reads": 0, "wireBytes": 1632,
+ "result": "entered", "reads": 0, "repeated": 0, "wireBytes": 1632,
  "hops": {"endpoint":"real", "daemon":"real", "uplink":"real", "bridge":"real", "inbox":"na"}}
 ```
 
@@ -98,7 +104,10 @@ request, change or stream marker, time from the same sender-clock trigger releas
 event. Include trigger transit, no remote-clock point estimate. Exclude only a required human
 decision on answer, the witnessed [presented, confirmed] interval, and only from receipt.
 Still report raw time through the displayed effect. No host stamp is subtracted from a client
-stamp, even on one computer.
+stamp, even on one computer. When a sender milestone witnesses a nested executor action,
+that host interval must fit inside its raw sender time, allowing 1 ms for independent rounding.
+For delivery, each side records the last result it verified (submitted, entered or answered),
+even when the next result was withheld. A late audit is not a sender observation.
 
 The lane B executor is mawsd's engine owner; lane A is the sminos authority behind the endpoint.
 Use the workspace service for checkout tools, not the session bridge. A peer's project-log
@@ -107,8 +116,9 @@ over relay, never self. `executor` observes actual processing, admission and eff
 of the sender. Its first mark is its own origin. For no-effect obligations, `audit → verified`
 means inspection of the authoritative history and outstanding work after the race, **not** an
 admission. No unobserved effect counts as verified absence. `reads` counts logical acquisitions
-of the requested range including repeats, `wireBytes` total framed bidirectional traffic
-including replay. Hops are real / standin / skipped / failed, or na where the roster excludes
+including repeats; `repeated` counts only re-acquisitions of the same range in this attempt
+(a current window and its distinct older page are two reads, no repeat). `wireBytes` counts
+total framed bidirectional traffic including replay. Hops are real / standin / skipped / failed, or na where the roster excludes
 them; only applicable, completed hops can support success.
 
 Marks are ordered [name, time] pairs. Optional sender observations: callback, partial, cached,
@@ -125,7 +135,8 @@ of entry, and a subscription not proof of currency.
 All text is generated ASCII; byte counts are **logical** bytes validated against the fixture,
 not a quota for transmitted data. For each ordinal fill record j with its zero-padded decimal
 ordinal and row number (8 digits each), then cycle A–Z and end with LF to reach the record
-size. Use synthetic scratch profiles and isolated projects, not a copied home.
+size. For 16 B stream additions use just the pair of numbers (stream, addition); for a key
+use one ASCII letter. Use synthetic scratch profiles and isolated projects, not a copied home.
 
 - Mac client, 10 open tabs among 20 sessions split evenly between lanes, two reachable machines,
   one additional enrolled but silent machine and a second authorized responder. Small = 32
@@ -139,22 +150,37 @@ size. Use synthetic scratch profiles and isolated projects, not a copied home.
   latest complete authorized content **and** accurate actions, pending set, continuation and
   gap-free changes through the barrier. Withhold older pages for 2 s. Latest work must not
   depend on them. Long-gap page follows the useful view. Search for the marked earlier row;
-  expand the chosen child. Stream 5,360 ordered 16 B additions at 10 ms spacing, timing the
-  marked addition at index 3000 to the latest visible text, verifying the entire final sequence.
+  expand the chosen child. Stream 5,360 ordered 16 B additions at 10 ms spacing. Start four
+  independent streams per cell (two per block). Time ten additions in each to the latest
+  visible text, in order: `marker` = zero-based index 1000, 1360, …, 4240 (`streamMarkers`).
+  Verify the entire final sequence. Attribute corruption to that stream's observations and
+  record unreached barriers as failed. These 40 observations are clustered, not independent
+  launches; the empirical percentiles are not confidence bounds.
 - Inject one 256 B request in an unopened session during focused work. Attention is its first
-  actionable card, once. Coverage after wake requires every reachable host's results and explicit
+  actionable card, once. No pre-watch or sheet-question substitute. Missing ordinary
+  approval on a supported session is a supervision failure, not an absent capability. Coverage after wake requires every reachable host's results and explicit
   missing coverage for the silent one. Have the second device answer; removed means no stale
   actionable prompt. A partial roster or dead socket cannot establish all-clear.
 - Use a 256 B ordinary Send, steering during streaming, answer to the exact request, and Stop
-  during work. Feedback = visible local response; receipt = shown host admission on a ready
+  during work. Stop here interrupts the current turn (both lanes), not the process.
+  Feedback = visible local response; receipt = shown host admission on a ready
   session; displayed = shown, independently verified effect on the intended target. Release
-  memory then send to wake once; after intentional stop require explicit resume. Exercise peer
-  discovery, spawn, open, held work, delivery through an actual reply, wake, stop and retire;
-  for busy variants hold an unrelated spawn on the same target for 2 s. `reported` means
+  via controlled idle expiry with no viewer interest (not a button), then send to wake once; after intentional stop require explicit resume. Exercise peer
+  discovery, spawn, open, held work, delivery through an actual reply, wake, stop and retire
+  (retire uses the existing peer.stop mode, not a new RPC). Start discovery at a controlled
+  presence change and read the result via the sender's projected ListEnv; the executor witness
+  is the projection, not an RPC to the target. For peer/open, pin the exact spawned listing,
+  then time Mac selection to a current transcript over each native carrier. A missing listing
+  is a failure. For busy variants hold an unrelated spawn on the same target for 2 s. `reported` means
   confirmation at the invoking peer, not a relay ACK.
 - Short loss = 2 s; long loss = 120 s with the reader outside the replay window. Wake after
-  simulated one-hour sleep. Start recovery timing at restored reachability, not a connection
-  callback. Cut before dispatch and prove withdrawal; separately drop the accepted operation's
+  simulated one-hour sleep. Before release, precondition long gaps by advancing only the
+  controlled fixture clock by 120 s and overflowing replay. Verify expiry and cursor miss.
+  Time from restored reachability in real time, not from a connection callback. Validate the
+  same expiry, replacement and post-restore behavior after a real 120 s interruption per
+  owner, OS and carrier separately. Accelerated gaps cannot measure sleep or timer behavior;
+  divergent real-wall witnesses invalidate that shortcut for the affected path.
+  Cut before dispatch and prove withdrawal; separately drop the accepted operation's
   reply, restart the sender and recover the same claim. Restore 2 s after the cut. Explicit
   queue: reconnect after 2 s; in the two race trials advance the turn or expire the item using
   the fixture clock while blocked. Compete on a draft save/clear and revoke access while offline.
@@ -165,7 +191,9 @@ size. Use synthetic scratch profiles and isolated projects, not a copied home.
   inspect a 64 KiB Git patch (first correct 4 KiB usable), save a one-line edit against the
   original version and check the host bytes. Race a write or checkout replacement; preserve
   the conflict and editor. Observe a watched edit, create a chat in the chosen folder. Send
-  one key to a real PTY and time the painted host echo. Open a remote preview, click, and
+  one key to a real pre-opened machine PTY with explicit fixture working directory and time
+  the painted host echo. Test default launch separately; the pressure control needs no new
+  folder surface. Open a remote preview, click, and
   verify distinct 128 × 64 RGBA frames carrying the fixture marker, never client localhost.
 - Quick: shape the selected carrier to 100 Mbit/s each way with 20 ms added each way.
   Impaired: 10 Mbit/s, 100 ms each way. Keep natural latency; calibrate on the actual route.
@@ -173,8 +201,13 @@ size. Use synthetic scratch profiles and isolated projects, not a copied home.
   download in flight simultaneously with a 10 fps preview, issuing the urgent action after
   the first 64 KiB in each direction. Verify transfers and continued progress both ways.
   Supply five fresh empty application round trips on the same verified carrier before each
-  attempt, outside load and loss; for setup use an independent matched calibration pair,
-  without warming the subject. Local and signed-out use no network probe.
+  attempt, outside load and loss (minimum 40 or 200 ms respectively, minus 1 ms rounding);
+  for setup use an independent matched calibration pair without warming the subject.
+  Local and signed-out use no network probe. Share calibration
+  within one build, block, profile and verified route generation for at most 60 s (`ageMs`:
+  oldest probe to initiating barrier, zero locally). Invalidate on path change, cut or load
+  drift. Calibrate restores on a matched control path without delaying the release. Return
+  the five samples with each barrier; repeated values are not independent RTT draws.
 - Local controls measure the same operation on this Mac. For network-only work use the catalog's
   local analogue: the corresponding local service transition, reader reattachment, feed or
   daemon call under the same state and observer milestones. For example, restore the local
@@ -187,7 +220,8 @@ size. Use synthetic scratch profiles and isolated projects, not a copied home.
   cells (no latency verdict). Nearest rank across **all** attempts in the cell, never pooling
   owners, platforms, paths or workload variants. Report p50, p95, worst, stage diagnostics,
   failures and violations. Missing marks are allowed only as failed suffixes. Charge missing
-  and unsuccessful terminal results max(60 s, observed end); earlier witnessed marks survive.
+  and unsuccessful terminal results max(60 s, observed end); only earlier witnessed marks
+  with the full logical result survive. A smaller incomplete view is diagnostic partial only.
   At 60 s the attempt times out even if a late success follows. Keep observing the executor.
   Count partial, withheld, unknown, refusal, failure and timeout separately. No candidate
   failure or correctness violation passes; expected safe refusals are verified outcomes.

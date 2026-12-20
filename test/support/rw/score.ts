@@ -53,7 +53,7 @@ export function score(cell: Cell, run: Attempt[], controls: Controls) {
   for (const name of Object.keys(violations)) misses.add(name);
   if (run.some(t => t.interventions.clicks || t.interventions.retypes)) misses.add('manual-recovery');
   const clean = (series?: Attempt[]) => series?.every(t => t.outcome === 'ok' && !t.violations.length);
-  const priced = remote && !unsupportedBefore && clean(local) && !local?.some(t => t.reads > 1);
+  const priced = remote && !unsupportedBefore && clean(local) && !local?.some(t => t.repeated > 0);
   if (remote && !unsupportedBefore && !priced) gaps.add('local');
   if (before && before.some((t, i) => Object.entries(t.hops).some(([key, value]) => {
     const observed = run[i].hops[key as keyof Attempt['hops']];
@@ -108,7 +108,8 @@ export function score(cell: Cell, run: Attempt[], controls: Controls) {
   return {
     key: cell.key, failures, violations, polish, metrics, misses: [...misses], gaps: [...gaps],
     host: diagnostics(run, 'host'), progress: diagnostics(run, 'elapsed', names),
-    rtt: stats(run.map(t => t.rtt)), reads: stats(run.map(t => t.reads)), wireBytes: stats(run.map(t => t.wireBytes)),
+    rtt: stats(run.map(t => t.rtt)), reads: stats(run.map(t => t.reads)), repeated: stats(run.map(t => t.repeated)),
+    wireBytes: stats(run.map(t => t.wireBytes)),
     hops: Object.fromEntries(Object.keys(run[0].hops).map(name =>
       [name, totals(run.map(t => t.hops[name as keyof Attempt['hops']]))])),
   };
