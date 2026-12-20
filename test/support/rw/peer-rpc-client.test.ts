@@ -202,3 +202,12 @@ test('an impaired query cannot use the quick-path floor',async()=>{
   f.options.delay=1000;
   expect((await f.run()).outcome).toBe('ok');
 });
+
+test('a confirmed operation after recovery requires exactly the corroborated calls',async()=>{
+  const f=fixture('retire');
+  f.receipt.calls=3;
+  f.receipt.sender.interventions={...f.receipt.sender.interventions,retries:1};
+  expect((await f.run()).sender.interventions.retries).toBe(1);
+  f.receipt.calls=2;
+  await expect(f.run()).rejects.toThrow();
+});

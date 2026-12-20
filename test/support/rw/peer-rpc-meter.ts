@@ -64,8 +64,10 @@ export function startPeerRpcMeter(route:NativeRoute, barrier:string, observer:Rp
         throw new Error('unverified failed peer invocation');
       return {wireBytes:up+down,calls,overlap};
     }
+    // X2 verifies each recovery against the same operation. Every credited
+    // exchange must have used this calibrated session, including the query.
     // With concurrent dispatch the foreground may finish before the blocker.
-    if (ready!==true || (!busy && idle!==true) || route.revision!==1 || calls!==base || receipt?.retries)
+    if (ready!==true || (!busy && idle!==true) || route.revision!==1 || calls!==base+(receipt?.retries??0))
       throw new Error('unverified peer exchange');
     if (control ? up!==0 || down!==0 : up<=0 || down<=0)
       throw new Error('unverified peer traffic');

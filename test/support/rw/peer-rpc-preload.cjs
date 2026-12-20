@@ -99,7 +99,7 @@ function start({bundle,hub,ref,socket}) {
       check(!pending && dialedAt!==undefined);
       // A timed-out queued caller may never exchange; a failed dial may
       // finish before peer-ready. Keep counts, but never certify success.
-      if (exchanges!==calls || (completed!==calls && !(calls===3 && overlap && completed===2))) broken = true;
+      if (exchanges!==calls || (completed!==calls && !(calls>=3 && overlap && completed===calls-1))) broken = true;
       return read();
     } finally {
       ended = true;

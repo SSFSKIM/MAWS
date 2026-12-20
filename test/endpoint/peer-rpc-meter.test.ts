@@ -282,7 +282,7 @@ test.each(['missing invocation','missing traffic','preflight closure','unrelated
       ingress.received-=12;
     }
     if (cause==='unrelated call' || cause==='unverified success') await call();
-    await expect(meter.end({outcome:cause==='unverified success'?'ok':'failed',retries:cause==='unverified success'?1:0})).rejects.toThrow();
+    await expect(meter.end({outcome:cause==='unverified success'?'ok':'failed',retries:cause==='unverified success'?2:0})).rejects.toThrow();
   });
 
 test('a failed cold dial before peer-ready can count, but missing daemon instrumentation cannot',async()=>{
@@ -299,4 +299,12 @@ test('a failed cold dial before peer-ready can count, but missing daemon instrum
   noMeter.read();
   Object.assign(route,{generation:2,sent:64,received:12});
   await expect(noMeter.end({outcome:'failed',retries:0})).rejects.toThrow();
+});
+
+test('verified recovery on the calibrated session counts both exchanges',async()=>{
+  const {call,meter}=await warm();
+  meter.read();
+  await call();
+  await call();
+  expect(await meter.end({outcome:'ok',retries:1})).toEqual({wireBytes:44,calls:3,overlap:false});
 });

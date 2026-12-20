@@ -5,7 +5,7 @@ import type { peerSlot } from './collection';
 import { attemptSchema, hostMarks, readAttempt, requireEvidence } from './evidence';
 import type { Trial } from './observation';
 import { check, matchPair, type Client } from './paired';
-import { isPeerRpcSlot, planSchema, seatSchema } from './peer-rpc-actor';
+import { isPeerRpcSlot, originSchema, planSchema, seatSchema } from './peer-rpc-actor';
 import { maxCalibrationAge, type Cell } from './scenarios';
 
 type Ask=(op:string,input?:Record<string,unknown>)=>Promise<Record<string,unknown>>;
@@ -34,7 +34,7 @@ export async function rpcTrial(slot:ReturnType<typeof peerSlot>,rig:Rig):Promise
     const prepared=await ack(source,'rpc-prepare');
     const {plan,seat}=z.object({plan:planSchema.nullable(),seat:seatSchema.nullable()}).parse(prepared);
     check((calibration ? plan===null : plan?.barrier===barrier) && !!seat===(calibration || !cold));
-    const origin=cold&&!calibration ? z.strictObject({project:z.uuid(),cwd:z.string()}).parse(prepared.origin) : undefined;
+    const origin=cold&&!calibration ? originSchema.parse(prepared.origin) : undefined;
     check(origin!==undefined || prepared.origin===undefined);
     await ack(target,'rpc-prepare',{plan,seat,...(origin && {origin})});
   }
@@ -67,8 +67,9 @@ export async function rpcTrial(slot:ReturnType<typeof peerSlot>,rig:Rig):Promise
   const receipt=response.parse(raw);
   const {sender,end,wireBytes,seat}=receipt;
   const base=cold?1:busy?3:2;
-  const extra=receipt.outcome==='ok'?0:sender.interventions.retries;
-  check(receipt.calls>=base && receipt.calls<=base+extra && receipt.overlap===busy &&
+  const expected=base+sender.interventions.retries;
+  check(receipt.calls>=base && receipt.calls<=expected && (receipt.outcome!=='ok' || receipt.calls===expected) &&
+    receipt.overlap===busy &&
     !!seat===(cold && receipt.outcome==='ok') && (receipt.probe===null)===cold);
   const probe=sample??receipt.probe;
   check(probe && elapsed+1>=end);
