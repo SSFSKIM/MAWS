@@ -4,7 +4,7 @@ import type { NativeRoute } from './route';
 import { roster } from './scenarios';
 import { attemptSchema } from './evidence';
 
-export type RpcState = {ready:boolean;idle:boolean;calls:number;overlap:boolean};
+export type RpcState = {ready:boolean;idle:boolean;calls:number;overlap:boolean;entryGapMs?:number};
 export type RpcObserver = {
   ping():Promise<{carrier:'relay';rtt:number}>;
   read():RpcState | Promise<RpcState>;
@@ -46,7 +46,9 @@ export function startPeerRpcMeter(route:NativeRoute, barrier:string, observer:Rp
   async function end(receipt?:{outcome:string;retries:number}) {
     const to = route.traffic;
     ended = true;
-    const {calls,overlap,ready,idle} = await observer.end();
+    const {calls,overlap,ready,idle,entryGapMs} = await observer.end();
+    if (busy && (entryGapMs===undefined || !Number.isSafeInteger(entryGapMs) || entryGapMs<0))
+      throw new Error('missing peer entry interval');
     const control = spawn && !!sample;
     const base = spawn ? 1 : busy ? 3 : 2;
     const failed = receipt && receipt.outcome!=='ok';
@@ -62,7 +64,7 @@ export function startPeerRpcMeter(route:NativeRoute, barrier:string, observer:Rp
       if (calls>base+receipt.retries || route.revision<1 || route.revision>2*(1+calls-base) ||
           up<0 || down<0 || up+down<=0)
         throw new Error('unverified failed peer invocation');
-      return {wireBytes:up+down,calls,overlap};
+      return {wireBytes:up+down,calls,overlap,...(busy && {entryGapMs})};
     }
     // X2 verifies each recovery against the same operation. Every credited
     // exchange must have used this calibrated session, including the query.
@@ -71,7 +73,7 @@ export function startPeerRpcMeter(route:NativeRoute, barrier:string, observer:Rp
       throw new Error('unverified peer exchange');
     if (control ? up!==0 || down!==0 : up<=0 || down<=0)
       throw new Error('unverified peer traffic');
-    return {wireBytes:up+down,calls,overlap};
+    return {wireBytes:up+down,calls,overlap,...(busy && {entryGapMs})};
   }
 
   return {calibrate,read,end};

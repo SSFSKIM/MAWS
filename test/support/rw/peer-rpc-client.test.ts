@@ -20,8 +20,8 @@ function fixture(action='stop',path='linux/relay/quick') {
   const executor={...host,barrier,owner:'peer',result:sender.result,
     hops:{...host.hops,bridge:'na'},marks:action==='busy-query'?[['receive',900],['snapshot',904]]:host.marks};
   const receipt={sender,end:100,outcome:'ok',violations:[] as string[],seat:cold?seat:null,
-    probe:cold?null:probe,wireBytes,calls:cold?1:busy?3:2,overlap:busy};
-  const audit={executor,outcome:'ok',violations:[] as string[],holdMs:busy?2000:null};
+    probe:cold?null:probe,wireBytes,calls:cold?1:busy?3:2,overlap:busy,entryGapMs:busy?350:undefined};
+  const audit={executor,outcome:'ok',violations:[] as string[],holdMs:busy?2000:null,blockerLeadMs:busy?200:null};
   const order:string[]=[];
   let time=0;
   const options={delay:0,stale:false,changed:false,under:true,mac:true,imported:true,wait:0};
@@ -209,5 +209,22 @@ test('a confirmed operation after recovery requires exactly the corroborated cal
   f.receipt.sender.interventions={...f.receipt.sender.interventions,retries:1};
   expect((await f.run()).sender.interventions.retries).toBe(1);
   f.receipt.calls=2;
+  await expect(f.run()).rejects.toThrow();
+});
+
+test('slow target preparation does not consume the hold; late foreground or impossible intervals still fail',async()=>{
+  const f=fixture('busy-query');
+  f.audit.blockerLeadMs=2300;
+  f.receipt.entryGapMs=4299;
+  const result=await f.run();
+  expect(result.outcome).toBe('ok');
+  expect(result).not.toHaveProperty('entryGapMs');
+  expect(result.executor).not.toHaveProperty('blockerLeadMs');
+  for(const gap of [4300,2299,undefined]) {
+    f.receipt.entryGapMs=gap;
+    await expect(f.run()).rejects.toThrow();
+  }
+  f.receipt.entryGapMs=4299;
+  f.audit.blockerLeadMs=null;
   await expect(f.run()).rejects.toThrow();
 });

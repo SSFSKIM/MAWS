@@ -50,7 +50,7 @@ export const planSchema=z.strictObject({
 const shape=attemptSchema.shape;
 const report={outcome:shape.outcome,violations:shape.violations};
 const receipt=z.object({...report,sender:shape.sender,end:shape.end,seat:seatSchema.nullable()});
-const audit=z.object({...report,confirmedSeat:seatSchema.nullable(),executor:shape.executor.omit({wireBytes:true}),holdMs:z.int().gte(2000).nullable()});
+const audit=z.object({...report,confirmedSeat:seatSchema.nullable(),executor:shape.executor.omit({wireBytes:true}),holdMs:z.int().gte(2000).nullable(),blockerLeadMs:z.int().nonnegative().nullable()});
 
 type Config={
   cell:Cell;barrier:string;ordinal:number;source:string;target:string;calibration?:boolean;
@@ -217,7 +217,7 @@ export function peerRpcActor(config:Config) {
   };
 }
 
-const state=z.strictObject({calls:z.int().nonnegative(),ready:z.boolean(),idle:z.boolean(),overlap:z.boolean()});
+const state=z.strictObject({calls:z.int().nonnegative(),ready:z.boolean(),idle:z.boolean(),overlap:z.boolean(),entryGapMs:z.int().nonnegative().optional()});
 const ping=z.strictObject({carrier:z.literal('relay'),rtt:z.number().positive()});
 type Channel=EventEmitter & {connected:boolean;send(message:object):boolean};
 

@@ -20,7 +20,7 @@ function start({bundle,hub,ref,socket}) {
 
   let ended = false, invalid = false, overlap = false, broken = false;
   let calls = 0, exchanges = 0, completed = 0, probes = 0;
-  let send, pending, dialedAt, blockerAt;
+  let send, pending, dialedAt, blockerAt, entryGapMs;
   function poison() {
     invalid = true;
     pending?.reject(new Error('invalid peer calibration'));
@@ -50,11 +50,13 @@ function start({bundle,hub,ref,socket}) {
     } else if (event==='enter') {
       if (pending || (probes && probes<5)) return poison();
       calls++;
-      // The target hold starts after this pool entry. Its independently
-      // witnessed two seconds cannot have elapsed before this local bound.
-      // A reply still in flight after that bound is not contention proof.
+      // Capture pool contention before queueing. The target independently
+      // measures the setup interval that preceded its actual launch hold.
       if (calls===2) blockerAt = performance.now();
-      if (calls===3) overlap = !broken && probes===5 && exchanges===2 && completed===1 && performance.now()-blockerAt<2000;
+      if (calls===3 && !broken && probes===5 && exchanges===2 && completed===1) {
+        entryGapMs = Math.ceil(performance.now()-blockerAt);
+        overlap = true;
+      }
     } else if (event==='exchange') {
       exchanges++;
     } else if (event==='finish') {
@@ -70,7 +72,7 @@ function start({bundle,hub,ref,socket}) {
   events.subscribe(witness);
   function read() {
     check(true);
-    return {calls,overlap,idle:completed===calls,ready:!!send && !broken};
+    return {calls,overlap,idle:completed===calls,ready:!!send && !broken,...(overlap && {entryGapMs})};
   }
   async function ping() {
     check(!pending && send && !broken && calls===1 && exchanges===1 && completed===1 && probes<5);

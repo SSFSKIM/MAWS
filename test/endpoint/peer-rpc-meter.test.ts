@@ -129,10 +129,10 @@ test('five application pongs precede busy work; overlap is witnessed on pool ent
   const blocked=call(new Promise<void>(ok=>{ release=ok; }));
   expect(meter.read()).toEqual({barrier:barrier('busy-stop'),path:route.path,rtt:[41,41,41,41,41],ageMs:205});
   const foreground=call();
-  expect(observer.read()).toEqual({ready:true,idle:false,calls:3,overlap:true});
+  expect(observer.read()).toEqual({ready:true,idle:false,calls:3,overlap:true,entryGapMs:0});
   release();
   await Promise.all([foreground,blocked]);
-  expect(await meter.end()).toEqual({wireBytes:34,calls:3,overlap:true});
+  expect(await meter.end()).toEqual({wireBytes:34,calls:3,overlap:true,entryGapMs:0});
 });
 
 test.each(['duplicate','timeout','close','competing RPC','second probe'])('reject and poison a probe on %s',async cause=>{
@@ -222,16 +222,16 @@ async function warm(scene='stop') {
   return {route,call,meter};
 }
 
-test('a late busy foreground cannot use the blocker’s outstanding reply as gate overlap',async()=>{
+test('measure the full entry gap for the controller to compare against actual gate start',async()=>{
   const {call,meter}=await warm('busy-query');
   let release!:()=>void;
   const blocked=call(new Promise<void>(ok=>{ release=ok; }));
-  await vi.advanceTimersByTimeAsync(2000);
+  await vi.advanceTimersByTimeAsync(2400);
   meter.read();
   const foreground=call();
   release();
   await Promise.all([foreground,blocked]);
-  await expect(meter.end({outcome:'failed',retries:0})).rejects.toThrow();
+  expect(await meter.end({outcome:'failed',retries:0})).toMatchObject({overlap:true,entryGapMs:2400});
 });
 
 test('preserve the foreground overlap when recovery runs after the busy gate',async()=>{
@@ -244,7 +244,7 @@ test('preserve the foreground overlap when recovery runs after the busy gate',as
   release();
   await Promise.all([foreground,blocked]);
   await call();
-  expect(await meter.end({outcome:'failed',retries:1})).toEqual({wireBytes:56,calls:4,overlap:true});
+  expect(await meter.end({outcome:'failed',retries:1})).toEqual({wireBytes:56,calls:4,overlap:true,entryGapMs:1999});
 });
 
 test.each(['failed','ok'])('retain one-way wire after foreground closure only on failure (%s)',async outcome=>{

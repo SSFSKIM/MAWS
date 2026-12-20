@@ -14,8 +14,8 @@ type Rig={clientQuiet():boolean;pair:Pair;control?:Pair;admit():Promise<void>;en
 const shape=attemptSchema.shape;
 const report={outcome:shape.outcome,violations:shape.violations};
 const response=z.object({...report,sender:shape.sender,end:shape.end,seat:seatSchema.nullable(),probe:shape.probe.nullable(),
-  wireBytes:z.int().positive(),calls:z.int(),overlap:z.boolean()});
-const audit=z.object({...report,executor:shape.executor.omit({wireBytes:true}),holdMs:z.int().min(2000).nullable()});
+  wireBytes:z.int().positive(),calls:z.int(),overlap:z.boolean(),entryGapMs:z.int().nonnegative().optional()});
+const audit=z.object({...report,executor:shape.executor.omit({wireBytes:true}),holdMs:z.int().min(2000).nullable(),blockerLeadMs:z.int().nonnegative().nullable()});
 
 export async function rpcTrial(slot:ReturnType<typeof peerSlot>,rig:Rig):Promise<Trial> {
   const {cell,collection,ordinal}=slot;
@@ -85,6 +85,16 @@ export async function rpcTrial(slot:ReturnType<typeof peerSlot>,rig:Rig):Promise
   await verify();
   const {executor}=host;
   check(!!host.holdMs===busy);
+  // The target received the blocker after it entered the source pool. The
+  // foreground is released only after the target acknowledges the hold.
+  // Subtract just the nested target preparation duration (rounded down)
+  // from the source entry interval (rounded up), never cross-clock stamps.
+  // A delayed blocker reply after the two-second hold cannot qualify.
+  const {blockerLeadMs}=host;
+  const {entryGapMs}=receipt;
+  if(busy) check(blockerLeadMs!==null && entryGapMs!==undefined &&
+    entryGapMs>=blockerLeadMs && entryGapMs-blockerLeadMs<2000);
+  else check(blockerLeadMs===null && entryGapMs===undefined);
   const confirmed=host.outcome==='ok';
   if(confirmed) check(executor.result===cell.scene.effect && executor.marks.at(-1)?.[0]===hostMarks(cell.scene.effect).at(-1));
   const violations=new Set([...receipt.violations,...host.violations]);

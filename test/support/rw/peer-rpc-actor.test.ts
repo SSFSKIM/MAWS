@@ -32,7 +32,7 @@ function fixture(scene:string,calibration=false) {
     marks:scene==='busy-query'?[['receive',0],['snapshot',1]]:[['receive',0],['admit',1],['effect',2]],result:cell.scene.effect,reads:0,repeated:0,
     hops:{endpoint:'real',daemon:'real',uplink:'real',bridge:'na',inbox:'na'}};
   const reply={sender,end:41,outcome:'ok',violations:[],seat:spawn?seat:null};
-  const audit={executor,outcome:'ok',violations:[],holdMs:busy?2000:null};
+  const audit={executor,outcome:'ok',violations:[],holdMs:busy?2000:null,blockerLeadMs:busy?2100:null};
   const log:string[]=[];
   const ask=vi.fn(async (op:string,params:Record<string,unknown>)=>{
     log.push(op);
@@ -50,7 +50,7 @@ function fixture(scene:string,calibration=false) {
   const meter={
     async calibrate(){log.push('calibrate');},
     read(){log.push('read');return spawn&&!calibration ? null:probe;},
-    end:vi.fn(async()=>{log.push('end');return {wireBytes:spawn&&calibration?0:190,calls:spawn?1:busy?3:2,overlap:busy};}),
+    end:vi.fn(async()=>{log.push('end');return {wireBytes:spawn&&calibration?0:190,calls:spawn?1:busy?3:2,overlap:busy,...(busy && {entryGapMs:2400})};}),
   };
   const verify=vi.fn(async()=>{log.push('verify');return true;});
   const readLoad=vi.fn(()=>0);
@@ -176,7 +176,7 @@ test.each(['stop','retire','busy-stop','busy-query'])('%s: pin both participants
     await a.call('rpc-busy',{});
     await b.call('rpc-held',{});
   }
-  expect(await a.call('rpc-invoke',{})).toEqual({...reply,probe,wireBytes:190,calls:busy?3:2,overlap:busy});
+  expect(await a.call('rpc-invoke',{})).toEqual({...reply,probe,wireBytes:190,calls:busy?3:2,overlap:busy,...(busy && {entryGapMs:2400})});
   await Promise.all([a.finish(),b.finish()]);
   expect(await b.call('rpc-audit',{seat:null})).toEqual(audit);
   expect(log.filter(v=>v!=='verify')).toEqual(['terminal',setup,'rpcPlan','peer','rpcArm','calibrate',
