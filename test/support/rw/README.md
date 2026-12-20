@@ -2,7 +2,7 @@
 
 RW0 of [docs/doperpowers/specs/2026-12-20-remote-workstation-design.md](../../../docs/doperpowers/specs/2026-12-20-remote-workstation-design.md),
 approved design `ced1919dd`, composite `a46a95e24eb71cbe39f77f18e5362ad7a5c0f833`.
-`rw-x1.1` is the benchmark contract, not a product protocol. This directory runs without the app.
+`rw-x1.1` is the benchmark contract, not a product protocol. The X1 evaluator runs without the app.
 It does **not** contain a measured baseline or certify the agents, live service, device, or daily experience.
 
 ## Run
@@ -261,3 +261,256 @@ use one ASCII letter. Use synthetic scratch profiles and isolated projects, not 
   state, ambiguous machine, repeated prompt, text loss, stale action, replay, history blocking
   or fabricated echo. The evaluator checks the evidence contract; producers and the integrated
   proof must establish the observations against the fixture, not self-certify with a toast.
+
+## RW1 · native collection
+
+[RW1](../../../docs/doperpowers/specs/2026-12-20-remote-workstation-design.md#rw1--native-journeys-and-controllable-routes--direct-maws)
+and [X2](../../../docs/doperpowers/specs/2026-12-20-remote-workstation-interfaces.md),
+MAWS `06d4ef1ab`, implement the approved `a46a95e24` composite (dispatch
+`1bce13f54`). Reference X1: `c4e72377e78ec5d6ce45005c25a7db243709f0f1`.
+The corresponding doperpowers fixture is
+`e28b0d462d80c739cf25d4c7396dcbd139818217` or a compatible, explicitly
+pinned reader-aware `rw-x2.2` revision. Install the MAWS reader before activating the joint producer.
+No production behavior changes. The legacy latency and wake gates do not call
+this two-tree rig or certify its observations.
+
+### Functional checks, no timing verdict
+
+Use clean worktrees, Node ≥22.12, Python 3.12 and git, the pinned workspace
+dependencies, the plain e2e build and the normal Mac e2e runner prerequisites.
+From MAWS on an approved runner, with an absolute `RW_SMINOS_ROOT`:
+
+```sh
+scripts/e2e-build.sh plain
+export RW_MAWS_PIN="$(git rev-parse HEAD)"
+export RW_SMINOS_PIN="$(git -C "$RW_SMINOS_ROOT" rev-parse HEAD)"
+pnpm exec playwright test -c e2e/rw.config.ts -g 'X2:'
+pnpm exec playwright test -c e2e/rw.config.ts -g 'RW1 history:'
+pnpm exec playwright test -c e2e/rw.config.ts -g 'RW1 stale'
+```
+
+These are opt-in and fail if the other source is missing. X2 first reconnects
+the supervised producer on an empty and a populated endpoint; the latter must
+deliver a **new** ordinary request on that engine's authorized watch, not
+necessarily sign identical listing fields again. Next: select a small
+terminal while its first snapshot is withheld, and interrupt Send on another
+carrier after one independently observed entry and before releasing the
+held reply. The observer survives the client restart. The four cross-launch
+stale tests hold a real Stop or answer between window input and handling,
+end the original launch and optionally create a successor. A new acquisition
+or a hit on the successor fails the check even when the call was refused.
+A fifth test delays Stop into another turn of the same launch. Interrupted
+Send checks one entry and its distinct new row; its logged outcome and
+violation codes separately report whether the new sender recovered the
+claim. These are regression probes, never latency samples. Keep every artifact,
+trace, fixture control, raw failure and host detail on the private rig.
+
+Run just [the two-endpoint peer check](../../../e2e/rw.peer.ts) with
+`-g 'X2: loopback peer'` under the same config. Two separate scratch daemons
+and their sminos producers share a local test hub. Require a projected
+checkout, one remote spawn claim, the exact running seat and signed membership
+imported at the opposite endpoint in each direction. A local listing alone
+cannot establish replication. This does not measure peer latency or open the
+seat in a Mac window. `RW_PEER` phase names mark **entry**; only `pass` after
+teardown and a successful test exit establish the check.
+
+For a candidate, point `RW_PRODUCT_ROOT` and `RW_PRODUCT_PIN` at its own clean
+MAWS checkout with an independently built app and mawsd. Keep this harness,
+the corpus and X1/X2 frozen. An interrupted transition additionally requires
+`RW_OLD_ROOT` and `RW_OLD_PIN`; no fallback to the current build. Supply a new
+collection for every run. Record both product and fixture revisions and the
+actual build outputs at RW3; a checkout SHA alone cannot verify ignored builds.
+
+The local A watch observer requires the same unpackaged E2E diagnostics
+seam on every measured pin (including a separately pinned, instrumented
+older reference). Only the scratch daemon preload tags a page's bridge GET.
+Unmarked state feeds never prove a page. The Mac binds the successful watch
+reply and plane to the requesting window, machine, session and optional
+agent; the selected reader must match X2, including across a reset. Reader
+identities stay private. Missing instrumentation blocks credit. A known
+host write that fails to reach the page retains the host evidence and
+charges the missing sender suffix.
+
+`RW1 history:` exercises the same native driver and background roster as
+collection, without hardware admission or a verdict. It opens a cold long
+app session locally and over loopback relay, and separately reaches the
+older window on each owner (local plus direct terminal or relayed app).
+The read and repeat counts are diagnostic, not latency measurements.
+
+A separate [two-record regression](continuation.test.ts) isolates the
+engine’s first response from the cost of a long transcript. Start a reader
+before its backing file exists, verify the new listing and final leaf, and
+hold the reader’s first disk read. A valid answer can wait or indicate
+that history is still loading. Answering “no earlier messages” strands
+the reader: the same launch has a real ancestor once the read completes.
+The probe imports its checkout’s source, not `RW_PRODUCT_ROOT`. From a
+fresh disposable worktree of **each** source revision with its dependencies
+installed, stage just the probe from the same `RW_MAWS_PIN` (present in the
+local Git repository). Record both printed commits. A failure at the final
+assertion is a product counterexample, not a hardware sample:
+
+```sh
+set -e
+test -z "$(git status --porcelain)"
+probe=test/support/rw/continuation.test.ts
+git rev-parse HEAD "${RW_MAWS_PIN:?}^{commit}"
+git restore --source="$RW_MAWS_PIN" --worktree -- "$probe"
+RW_HISTORY_CONTINUATION=1 pnpm exec vitest run "$probe"
+```
+
+Discard the probe worktree after the run. Never use that overlaid tree
+for a pinned X1 collection.
+
+For both owners and builds, the older window is records 24544–24575,
+beyond the newest 2 MiB even before framing. Navigate through the native
+scrollport. Require actual post-trigger acquisition of all 32 records,
+including contiguous split pages, and audit the exact painted rows. On
+long-drop, an unproven page does not erase a proven current view. The
+private X2 `finish` field `olderComplete` is mandatory; only remote
+terminal older or long-drop can set it. Local terminal reads and lane B
+have separate owner-side disk or engine-host witnesses.
+
+For the long B fixture, the replay process writes records 0–32735 to the
+same engine's on-disk ancestor chain before initialization. Its live launch
+emits the last 32 via the normal pipes. Sending the entire corpus as a
+single live turn would put it in the launch journal instead of behind an
+older cursor. A read of the deep target during setup invalidates the page
+trial. The two-second older-history hold tests whether latest-view work
+depends on earlier pages (including recovery up to current); it is not a
+per-page penalty on an explicit older scroll or earlier-message search.
+
+Absence applies to a demonstrated reference gap only. Before measuring a
+change that enables one of these paths, add and freeze its native adapter
+on **both** sides of the comparison: terminal idle expiry and first wake
+without viewer interest, explicit queue item identity through release,
+turn change and expiry, standalone folder selection and resource/version
+proof for Files, Review, shell and preview, and target-side creation for
+remote folder chat. Local project New chat already uses the real action
+and daemon intent. A local draft is not remote creation; an after-turn
+refusal is not a queue. New or unknown APIs never earn substitute results.
+
+### One native slot
+
+Run only on the isolated measurement rig after external load admission. For
+local or one-Mac controls set `RW_MODE=isolated`; the direct and relay controls
+use the real channels through two shaped loopback pipes, a local test hub,
+scratch homes and two real actors, not a live account, engine or network.
+A Linux path is refused. For true remote routes use explicit `RW_MODE=paired`
+and the separately staged machine bindings; never select this mode just
+because an SSH target is reachable. Calibration and measurement follow the
+chosen application route, not the fixture control pipe.
+
+```sh
+export RW_MODE=isolated
+export RW_OUTPUT="$(mktemp -d)"
+export RW_COLLECTION="$(node -p "require('node:crypto').randomBytes(16).toString('hex')")"
+# Stage header.json, rig.json and builds.json in the private output directory.
+export RW_KEY='A/cold-small:macos/direct/quick' RW_ORDINAL=0
+pnpm exec playwright test -c e2e/rw.config.ts -g 'native slot'
+node --experimental-strip-types test/support/rw/collect.ts schedule
+node --experimental-strip-types test/support/rw/collect.ts assemble \
+  "$RW_OUTPUT" "$RW_OUTPUT/header.json" peer-packets.jsonl >before.jsonl
+```
+
+The header uses `session: mod-standin`, `provider: replay`; MAWS and mawsd
+share the product pin. The harness SHA is the source running these tests, not
+necessarily the product. Keep the header in the private, absolute output
+directory and the directory outside both checkouts. Each attempt claims a slot
+once. The schedule rotates routes and pressure per ordinal and groups the ten
+stream markers under their first ordinal. For isolated diagnostics supply **only** X1-validated peer
+sender packets from RW2 in their roster order. The native side owns peer/open.
+Assembly rejects missing rows, cross-slot evidence, contaminated load windows
+and unpaired hardware substitutions. It cannot create a full baseline from
+an isolated diagnostic, mixed topologies or missing peer coverage. A broken
+setup invalidates its collection; do not retry and select the better result.
+
+[Paired staging and invocation](paired.md) specifies the separate operator
+bindings. No operator login, grant or service changes are licensed by this
+test. A paired revocation, enrollment, re-enrollment or repair needs separate
+authorization; do not relabel a one-Mac result. Local controls within a
+hardware collection still run in isolated mode on its Mac.
+
+### What to inspect
+
+- [Native rig](../../../e2e/support/rw/rig.ts) and [load](../../../e2e/support/rw/journeys.ts):
+  replay engines publish only their own scratch presence. The 20-session
+  workload includes ten real tabs; on browser cases background B records
+  stay dormant instead of launching more browsers. The silent enrollment is
+  verified before stopping its daemon. Local-only and signed-out controls
+  use no hub. The offline authority exception sets up an org-bound view,
+  disconnects, then tests the new signed head and continued access to owned
+  work on that Mac.
+- [Window](../../../e2e/support/rw/native.ts): hit-test layout across two
+  renderer frames. Terminal claims check the selected address, exact marker
+  and actionable editor. A virtualized page is checked by scrolling its rows
+  after stamping the visible end. Send must appear **after** the last seeded
+  row. Losing an LF, automatic wake, actual entry, stale acquisition and
+  competing replies are independent observations. Per-slot metadata keeps
+  counts, stream scheduling lag and load outside the X1 packet.
+- [Depth](../../../e2e/support/rw/depth.ts): PTY checks use the actual shell
+  and a controlled raw echo process. Browser and forward checks challenge
+  different origins. Local upload uses the upload service and visible file
+  tree because a local drop is a path reference. Pairing the scratch
+  endpoint uses the isolated admin's normal signed code exchange and
+  verifies the owner-folder picker after the client refreshes its chain;
+  this is not production sign-in or enrollment wizard timing.
+- [Collector](collection.ts): penalties for missing milestones, incompatible
+  controls and incomplete batches stay with X1. Stand-in application,
+  endpoint or carrier evidence can diagnose but never claim paired
+  performance. Only fixed synthetic, aggregate shapes cross the evidence
+  boundary. Archives and operating-system traces remain private.
+
+### Cost and reset boundary
+
+The single-slot entry is the isolation control and pilot, **not** a proposal
+to pay a full setup per cell in steady state. Its private metadata reports
+`setupMs` from admitted fixture start through the action, `measurementMs`
+through the final observation (whole interval for a train), `auditMs` for
+subsequent validation and `teardownMs` for cleanup and writing. A setup or
+observation that never reaches collection has only `incompleteMs`. Measure
+external operator staging and queue time separately. None of these costs
+changes an X1 origin, deadline or denominator.
+
+The pinned builds, installed helpers and immutable fixture corpus are
+reusable. An operator-managed enrollment may outlive a trial **only** if the
+same actor remains entitled and the profile can be reset through supported
+operations without restoring old authority, operation or replay state.
+The current paired runner requires clean, quiescent, independently staged
+profiles before a new slot. It neither re-enrolls them nor implements that
+reset; where provisioning cannot guarantee one, stop and report the gap.
+Never clone enrolled state to simulate multiple devices.
+
+Pilot setup and reset costs before booking a block. A warm service/link,
+unrelated busy session and fixed background roster are candidates for reuse
+within a block only after proving no previous viewer, queued work, draft,
+claim, cache, delayed response or pressure can leak into the next target.
+Each stream train already amortizes one setup over its ten marks. Cold,
+release, wake, replacement, loss, authority and version cases retain their
+specified resets. The app or endpoint restarts when that is the subject;
+a new barrier alone never creates a cold state. Recheck route generation
+and load even if a calibration is still young. The scheduler and operational
+reuse decision belong to RW3, not a smaller sample or a weaker workload.
+
+### Private rig declarations
+
+Before the first claim, freeze `rig.json` as
+`{fixture,client,targets:{linux,macos},initiators:{linux,macos}}`.
+The header's rig pin is the output of `git hash-object "$RW_OUTPUT/rig.json"`.
+The fixture pin is the 40-hex Git blob ID of the frozen toolchain, generator,
+controls and schedule. Each machine class is
+`{platform,arch,cpu,cores,memory,release}` per [hardware](paired.ts).
+Initiators are keyed by destination OS. Stage `builds.json` with
+`{collection,rig,maws,client,oldOut,targets:{linux,macos},initiators:{linux,macos}}`;
+the actor values are 64-hex output digests, not commit IDs. Omit unused
+actors for pilots and oldOut when no prior build is staged.
+
+For hardware, assemble with `collect.ts assemble SHARD_DIR HEADER.json`
+(no loose peer packets). All senders need attested per-ordinal shards.
+The native paired runner writes `<shard>.meta.target` automatically; a
+peer-sender collector must supply its own matching record. The shape is
+`{collection,key,ordinal,window,target,initiator?}`. Match the private
+sidecar window exactly (ID and client UTC boundaries in milliseconds);
+cover the whole interval independently, without subtracting clocks.
+Each actor verdict is `{quiet:true,valid:true,void:false,swapouts:0}`;
+peer/open also requires the initiator. Hardware publication requires
+the independent observers and an attested peer writer, not just this reader.

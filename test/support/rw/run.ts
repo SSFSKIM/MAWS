@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { attempts, roster, version, type Cell } from './scenarios.ts';
-import { EvidenceError, attemptSchema, readAttempt, requireEvidence, type Attempt } from './evidence.ts';
+import { attempts, roster, version, deadline, streamMarkers, type Cell } from './scenarios.ts';
+import { applicability, hostMarks, EvidenceError, attemptSchema, readAttempt, requireEvidence, type Attempt } from './evidence.ts';
 import { score } from './score.ts';
 
 const pin = z.string().regex(/^[0-9a-f]{40}$/);
@@ -16,6 +16,13 @@ type Header = z.infer<typeof headerSchema>;
 const absent = z.strictObject({ key: z.string(), absent: z.literal('capability-missing') });
 const packet = z.strictObject({ key: z.string(), trials: z.array(z.unknown()) });
 export const packetSchema = z.union([absent, packet.extend({ trials: z.array(attemptSchema).max(attempts) })]);
+
+export function exportCatalog() {
+  return {
+    version, deadline, streamMarkers, header: z.toJSONSchema(headerSchema), packet: z.toJSONSchema(packetSchema),
+    roster: roster.map(row => ({ ...row, hops: applicability(row), host: hostMarks(row.scene.effect) })),
+  };
+}
 
 export function readCell(cell: Cell, raw: unknown, header: Pick<Header, 'baseline' | 'collection'> & { kind: string }) {
   const missing = absent.safeParse(raw);
