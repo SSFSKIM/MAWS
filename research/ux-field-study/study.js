@@ -121,7 +121,7 @@ function visit(row) {
   if (start) draft.focus()
   else if (split && narrow.matches) $('hide').focus()
 }
-$('new').onclick = () => visit(blank)
+$('new').onclick = $('compose').onclick = () => visit(blank)
 for (const project of new Set(sessions.map(s => s[2]))) {
   const heading = document.createElement('h3')
   heading.textContent = project
@@ -156,7 +156,8 @@ function overview(index = filter,row) {
   if (!$('queue').open) $('queue').showModal()
   select(active[index])
 }
-function select(i) {
+// A pager button keeps focus for repeated activation until it disables; then the selected row takes it.
+function select(i,pager) {
   const items = groups[filter]
   if (!items[i]) return
   active[filter] = i
@@ -169,7 +170,8 @@ function select(i) {
     child.classList.toggle('active',child === row)
     child.setAttribute('aria-current',String(child === row))
   }
-  row.focus()
+  if (pager?.disabled !== false) row.focus()
+  else row.scrollIntoView({block:'nearest'})
   $('detail').innerHTML = '<small>'+project+' / '+name+' · '+host+'</small><h3>'+title+'</h3><p>'+body+'</p>'
   if (example) {
     const controls = document.createElement('div')
@@ -183,8 +185,8 @@ function select(i) {
 }
 $('inbox').onclick = () => overview()
 $('tasks').onclick = () => overview(0)
-$('prev').onclick = () => select(active[filter]-1)
-$('next').onclick = () => select(active[filter]+1)
+$('prev').onclick = () => select(active[filter]-1,$('prev'))
+$('next').onclick = () => select(active[filter]+1,$('next'))
 $('queue').onkeydown = e => {
   if (['ArrowDown','ArrowUp'].includes(e.key)) {
     e.preventDefault()
@@ -215,6 +217,7 @@ function search() {
 }
 $('search').onclick = $('tabs').onclick = search
 $('finder').onkeydown = e => {
+  if (e.isComposing) return
   const list = [query,...$('results').children].filter(el => el.matches('input,button'))
   const pos = list.indexOf(e.target)
   if (pos === -1) return

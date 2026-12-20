@@ -53,9 +53,9 @@ button.active { background: var(--selected); font-weight: 540 }
 .time { font-size: 12px; color: var(--quiet); margin-left: auto }
 aside footer { color: var(--quiet); border-top: 1px solid var(--line); font-size: 12px; padding: 14px 20px }
 aside footer svg { width: 15px }
-#tabs,#theme,#changes,#tasks,summary,.trail,.where,.scope,#review header span,#progress { color: var(--quiet); font-size: 13px }
-#tabs,#theme,#tasks,#hide,button[data-close] { padding: 6px }
-#tasks { display: none }
+#tabs,#theme,#changes,#tasks,#compose,summary,.trail,.where,.scope,#review header span,#progress { color: var(--quiet); font-size: 13px }
+#tabs,#theme,#tasks,#compose,#hide,button[data-close] { padding: 6px }
+#tasks,#compose { display: none }
 #changes[aria-expanded=true] { background: var(--selected); color: var(--ink) }
 main > header,dialog header { border-bottom: 1px solid var(--line) }
 #work { display: flex; min-height: 0; flex: 1; position: relative }
@@ -135,7 +135,7 @@ input { flex: 1; min-width: 0; outline: none; font-size: 16px }
 @media (max-width: 780px) {
   body { grid-template-columns: 1fr }
   aside { display: none }
-  #tasks { display: flex }
+  #tasks,#compose { display: flex }
   .split { display: block }
   #requests { max-height: 22vh; overflow: auto }
   #queue footer { padding: 6px }
