@@ -102,6 +102,7 @@ const count = z.int().nonnegative();
 const terminal = z.object({engine:label,project:label,cwd:label,alias:label});
 export type Terminal = z.infer<typeof terminal>;
 export type Binding = {
+  peerTarget?:{machine:string;ref:string;org:string;cwd:string;project:string};
   sminosHome:string; userData:string; claudeConfigDir:string; machine:string;
 } & ({rl10Path:string;member:string} | {rl10Path:null;member:null});
 export const fixture = 'rw-x2.1';
@@ -118,9 +119,13 @@ export async function startProducer(root:string, pin:string, binding:Binding) {
   return attachProducer(child,binding);
 }
 
-export async function attachProducer(child:ChildProcessWithoutNullStreams, binding:Binding, spawned?:{engine:string;alias:string}) {
+type Spawn = (binding:{cwd:string;project:string})=>Promise<{engine:string;alias:string}>;
+export async function attachProducer(child:ChildProcessWithoutNullStreams, binding:Binding, spawned?:Spawn) {
+  return attachControl(control(child),binding,spawned);
+}
+
+export async function attachControl({ask,close}:ReturnType<typeof control>,binding:Binding,spawnPeer?:Spawn) {
   const local = binding.rl10Path === null;
-  const {ask,close} = control(child);
   try {
     const start = await ask('start',{...binding,version:fixture,catalog:exportCatalog()});
     const {cwd,project} = z.object({version:z.literal(fixture),generation:z.literal(local ? 0 : 1),cwd:label,project:label}).parse(start);
@@ -134,13 +139,28 @@ export async function attachProducer(child:ChildProcessWithoutNullStreams, bindi
         listed.add(session.engine);
         return session;
       },
+      async spawnOn(input:{caller:string;machine:string;ref:string;cwd:string;project:string}) {
+        return z.object({engine:label,alias:label}).parse(await ask('spawnOn',input));
+      },
       async peer(ordinal:number) {
+        const spawned = await spawnPeer?.({cwd,project});
         const session = terminal.parse(await ask('peer',{ordinal,...spawned}));
         requireEvidence(session.project === project && session.cwd === cwd &&
           (!spawned || (session.engine === spawned.engine && session.alias === spawned.alias)),'foreign peer listing');
         listed.add(session.engine);
         return session;
       },
+      async overflow(engine:string) {
+        return z.object({success:z.boolean(),count,bytes:count}).parse(await ask('overflow',{engine}));
+      },
+      async stopProbe(engine:string) {
+        return z.object({stopped:z.literal(true),eligible:z.boolean()}).parse(await ask('stopProbe',{engine}));
+      },
+      async stopStatus(engine:string) {
+        return z.object({running:z.boolean(),entered:count,resumes:count}).parse(await ask('stopStatus',{engine}));
+      },
+      async child(engine:string) { return label.parse((await ask('child',{engine})).agent); },
+      async releaseProbe(engine:string) { return z.boolean().parse((await ask('releaseProbe',{engine})).released); },
       async request(engine:string) { return label.parse((await ask('request',{engine})).request); },
       async update(engine:string) { await ask('update',{engine}); },
       async stream(engine:string) { await ask('stream',{engine}); },
@@ -153,7 +173,7 @@ export async function attachProducer(child:ChildProcessWithoutNullStreams, bindi
             const host = attemptSchema.shape.executor;
             const result = z.object({
               executors:z.array(local ? host : host.omit({wireBytes:true})).length(barriers.length),
-              count,verified:z.boolean(),lagMs:z.array(z.number()).length(barriers.length),
+              count,verified:z.boolean(),lagMs:z.array(z.number().nullable()).length(barriers.length),
             }).parse(await ask('finishStream',{engine}));
             requireEvidence(result.executors.every((e,i) => e.barrier === barriers[i]),'stream barrier mismatch');
             return result;

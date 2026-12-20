@@ -14,6 +14,7 @@
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
+import type { MachineHead } from '../../test/support/rw/machine';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const LOCAL_HUB = join(REPO_ROOT, 'test/endpoint/local-hub.ts');
@@ -29,7 +30,9 @@ export interface LocalOrg {
    * `--wait` long enough for the listing); once the machine has posted its key, the member checks its MAC and lists it.
    * Resolves with what `run` printed, after it ended with status 0.
    */
-  enroll(name: string, run: (code: string) => Promise<Ran>): Promise<Ran>;
+  enroll(name: string, run: (code: string) => Promise<Ran>, witness?: { posted(): void; listed(): void }): Promise<Ran>;
+  /** Signed removal and keyed hub revocation. Return only the previous public binding, for the replacement check. */
+  revokeMachine(name: string, ref: string): Promise<{ pub: string; kid: string }>;
   /** The admin's member id and the email the hub's stand-in for Access signs it in by. */
   admin: { member: string; email: string };
   /** Lists `device` among the admin member's devices, a `native-mac` with software keys endorsed by the admin's device,
@@ -38,18 +41,19 @@ export interface LocalOrg {
   listDevice(device: { id: string; channelPub: string; stepUpPub: string }): Promise<void>;
   /** The org's chain from its genesis as the hub serves it now (its transitions and certificates beside it), and the
    * genesis's root as an app pins it. */
-  chain(): Promise<{ org: string; chain: unknown[]; transitions: unknown[]; certificates: unknown; pins: { roots: string[]; recoveryPub: string } }>;
+  chain(): Promise<{ org: string; chain: { state: OrgStateLike }[]; transitions: unknown[]; certificates: unknown; pins: { roots: string[]; recoveryPub: string } }>;
   stop(): Promise<void>;
 }
 
 // What the bundle of local-hub.ts gives, as far as this module uses it.
 type IssuedCode = { code: string; k: Uint8Array; enrollment: string };
-type OrgStateLike = { org: string; root: { keys: string[]; recoveryPub: string }; members: { id: string; devices: Record<string, unknown>[] }[] };
+type OrgStateLike = MachineHead & { version: number; org: string; root: { keys: string[]; recoveryPub: string }; members: { id: string; devices: Record<string, unknown>[] }[] };
 type Member = {
   readonly id: string;
   readonly admin: { org: string };
   readonly device: { stepUp: { privateKey: CryptoKey; pub: string } };
-  readonly person: { json<T>(path: string): Promise<T> };
+  readonly person: { json<T>(path: string): Promise<T>; fetch(path: string, opts: { method: string }): Promise<Response> };
+  head(): Promise<{ state: OrgStateLike }>;
   code(): Promise<IssuedCode>;
   awaitPosted(enrollment: string, waitMs?: number): Promise<{ machine: string } | null>;
   list(enrollment: string, k: Uint8Array): Promise<unknown>;
@@ -57,6 +61,7 @@ type Member = {
 };
 type LocalHubModule = {
   LOCAL_ADMIN: string;
+  keyId(pub: string): Promise<string>;
   endorseDevice(org: string, member: string, device: Record<string, unknown>, key: CryptoKey, pub: string): Promise<unknown>; startLocalHub(options?: { heartbeatMs?: number }): Promise<{ url: string; admin(): Promise<Member>; stop(): Promise<void> }> };
 
 /** The org, its hub on a free port; the bundle is written under `scratch`. `heartbeatMs` as local-hub.ts takes it. */
@@ -64,7 +69,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
   const outfile = join(scratch, 'local-hub.cjs');
   await build({
     // local-hub.ts, and org-protocol's device endorsement for listDevice (the admin's device signs the new one in)
-    stdin: { contents: `export * from ${JSON.stringify(LOCAL_HUB)};\nexport { endorseDevice } from 'org-protocol';`, resolveDir: REPO_ROOT, sourcefile: 'local-org-entry.ts', loader: 'ts' },
+    stdin: { contents: `export * from ${JSON.stringify(LOCAL_HUB)};\nexport { endorseDevice, keyId } from 'org-protocol';`, resolveDir: REPO_ROOT, sourcefile: 'local-org-entry.ts', loader: 'ts' },
     outfile,
     bundle: true,
     format: 'cjs',
@@ -74,7 +79,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
     define: { 'import.meta.dirname': JSON.stringify(join(REPO_ROOT, 'test/endpoint')) },
     alias: { '@shared': join(REPO_ROOT, 'src/shared') },
   });
-  const { startLocalHub, LOCAL_ADMIN, endorseDevice } = createRequire(__filename)(outfile) as LocalHubModule;
+  const { startLocalHub, LOCAL_ADMIN, endorseDevice, keyId } = createRequire(__filename)(outfile) as LocalHubModule;
   const hub = await startLocalHub(options);
   try {
     const member = await hub.admin(); // the org's genesis, signed by the admin's device
@@ -88,7 +93,25 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
           own.devices = own.devices.filter(d => d.id !== client);
         });
       },
-      async enroll(name, run) {
+      async revokeMachine(name, ref) {
+        const old = (await member.head()).state.machines.find(m => m.name === name && m.ref === ref);
+        if (!old || !old.owners.includes(member.id)) throw new Error('missing owned scratch machine');
+        const kid = await keyId(old.pub);
+        await member.amend('revoke scratch machine', state => {
+          const at = state.machines.findIndex(m => m.name === name && m.ref === ref && m.pub === old.pub);
+          if (at < 0) throw new Error('scratch machine changed during revocation');
+          state.machines.splice(at, 1);
+          state.revoked.push({ keyId: kid, holder: { machine: ref } });
+        });
+        const query = new URLSearchParams({ ref, pub: old.pub });
+        const drop = await member.person.fetch(`/api/machines/${encodeURIComponent(name)}?${query}`, { method: 'DELETE' });
+        await drop.body?.cancel();
+        const rows = await member.person.json<{ machines: { name: string }[] }>('/api/machines');
+        if (drop.status !== 200 || rows.machines.some(m => m.name === name))
+          throw new Error('scratch machine route was not revoked');
+        return { pub: old.pub, kid };
+      },
+      async enroll(name, run, witness) {
         const issued = await member.code();
         const running = run(issued.code);
         const posted = await Promise.race([member.awaitPosted(issued.enrollment, 60_000), running.then((ran) => ({ ended: ran }))]);
@@ -96,7 +119,9 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
           const ran = posted === null ? await running : posted.ended;
           throw new Error(`${name} posted no key to the hub (the enrollment ended ${ran.status}: ${ran.stdout}${ran.stderr})`);
         }
+        witness?.posted();
         await member.list(issued.enrollment, issued.k);
+        witness?.listed();
         const ran = await running;
         if (ran.status !== 0) throw new Error(`${name}'s enrollment ended ${ran.status}: ${ran.stdout}${ran.stderr}`);
         return ran;

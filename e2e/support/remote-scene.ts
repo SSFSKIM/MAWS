@@ -59,12 +59,13 @@ const REPO_ROOT = resolve(__dirname, '../..');
 /** B's name in the org state, and the machine sminos names in its presence. */
 export const B_NAME = 'B';
 /** The tailnet-shaped address B's interface table holds (in 100.64.0.0/10, the range the link dials directly). */
-const TAILNET = '100.101.102.105';
+export const TAILNET = '100.101.102.105';
 const ENDPOINT_WITHIN_MS = 60_000; // B's hub link and listener after its enrollment, a cold Miniflare included
 
 export interface RemoteScene {
   org: LocalOrg;
   producer?: Producer;
+  silent?: MachineRef;
   /** Profile B: its private mawsd, enrolled as `B`; `directPort` is its direct listener's loopback port. */
   b: ProfileDaemon & { ref: MachineRef; directPort: number };
   /** The member A signs in as (the org's admin), whom a session's owners name. */
@@ -128,7 +129,7 @@ async function deviceOf(scratch: string, userData: string): Promise<{ device: st
 const controlOf = (pipe: LoopbackPipe): PipeControl => ({ cut: () => pipe.cut(), stall: () => pipe.stall(), hold: () => pipe.hold(), restore: () => pipe.restore(), requests: () => pipe.requests() });
 
 /** A loopback port free now (the listener's, or the closed one the relay launch maps B's address to). */
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((done, fail) => {
     const server = createServer();
     server.once('error', fail);
@@ -140,7 +141,7 @@ function freePort(): Promise<number> {
 }
 
 // B's preload: its interface table is one tailnet-shaped address, which it listens on through loopback.
-const FAKE_TAILNET = `const os = require('node:os');
+export const FAKE_TAILNET = `const os = require('node:os');
 const net = require('node:net');
 const FAKE = ${JSON.stringify(TAILNET)};
 os.networkInterfaces = () => ({ utun99: [{ address: FAKE, netmask: '255.255.255.255', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: FAKE + '/32' }] });
@@ -156,6 +157,7 @@ net.Server.prototype.listen = function (...args) {
  * own (its replay fixtures, its trusted folders), as profile-daemon.ts takes them.
  */
 export async function startRemoteScene(opts: {
+  silent?: (org:LocalOrg,scratch:string,buildRoot?:string)=>Promise<MachineRef>;
   attach?: (binding: Binding) => Promise<Producer>;
   route?: { direct: boolean; pipe(way: 'direct' | 'relay', target: string): Promise<LoopbackPipe> };
   scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; nodeArgs?: string[]; buildRoot?: string /* UX wave U6f */ }; directPipe?: boolean }): Promise<RemoteScene> {
@@ -240,6 +242,7 @@ export async function startRemoteScene(opts: {
     const directTarget = aDirect === null ? directPort : Number(new URL(aDirect.url).port);
 
     // Read once every amendment is made (A listed, B enrolled): what A's dev session pins and holds.
+    const silent = await opts.silent?.(org,scratch,opts.b?.buildRoot);
     const chain = await org.chain();
     const advertised = `ws://${TAILNET}:${directPort}`;
     const devOrgDir = (directMap: boolean, client: 'first' | 'second' = 'first'): string => {
@@ -328,7 +331,7 @@ export async function startRemoteScene(opts: {
       await expect.poll(unlisted, { timeout: ENDPOINT_WITHIN_MS, message: `B lists every session sminos restated, with its owners\n${said()}` }).toEqual([]);
     };
     return {
-      org, producer,
+      org, producer, silent,
       b: Object.assign(daemon, { ref, directPort, restart }),
       member: org.admin.member,
       sminos: {

@@ -24,7 +24,7 @@ test('sender keeps its own origin across reconnect and joins an independently ta
   o.mark('displayed');
   o.effect('entered', 0);
   advance(5.5);
-  expect(o.finish(executor, probe, 'real')).toEqual(trial);
+  expect(o.finish(executor, probe, 'real')).toEqual({...trial,end:95});
   expect(() => o.finish({...executor, barrier:'old'}, probe, 'real')).toThrow(/barrier/);
   expect(() => o.finish(executor, {...probe, barrier:'old'}, 'real')).toThrow(/barrier/);
 });
@@ -83,4 +83,22 @@ test('actual trigger snapshots calibration and wire origin once, including acros
   expect(runs).toBe(1);
   expect(()=>o.start()).toThrow();
   expect(runs).toBe(1);
+});
+
+test('train delay includes scheduled trigger lateness but excludes the post-paint final audit', () => {
+  let now = 10200;
+  const lane = roster.find(c=>c.key==='A/stream:local')!;
+  const o = new Observation(collection,lane,0,()=>now);
+  o.startAt(10000);
+  now+=50;
+  o.mark('latest');
+  o.effect('observed',16);
+  now+=65_000;
+  const t = o.finish({
+    ...executor,barrier:o.barrier,marks:[['receive',0],['snapshot',1]],result:'observed',
+    hops:{endpoint:'na',daemon:'na',bridge:'real',uplink:'na',inbox:'na'},
+  },{barrier:o.barrier,path:'local',rtt:[],ageMs:0},'na');
+  expect(t.outcome).toBe('ok');
+  expect(t.end).toBe(250);
+  expect(t.sender.marks).toEqual([['latest',250]]);
 });

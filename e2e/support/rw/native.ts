@@ -1,4 +1,6 @@
 import { expect, type Locator } from '@playwright/test';
+import type { AppHost } from './app-host';
+import type { DepthRequest, DepthReply } from '../../../test/support/rw/depth-paired';
 import type { Observation } from '../../../test/support/rw/observation';
 import type { NativeRoute } from '../../../test/support/rw/route';
 import type { Cell } from '../../../test/support/rw/scenarios';
@@ -19,12 +21,19 @@ export interface Native {
   session: string;
   scene: {
     member: string;
+    silent?: RemoteScene['silent'];
     b: Pick<RemoteScene['b'],'ref'>;
     sminos: Pick<RemoteScene['sminos'],'list'>;
     org: Pick<RemoteScene['org'],'revokeClient'>;
   } | null;
   route: NativeRoute | null;
   producer: Producer;
+  appHost?: AppHost;
+  depth?(op:DepthRequest): Promise<DepthReply>;
+  defer?(step:()=>Promise<unknown>):void;
+  diagnostics?(summary:{lagMs?:(number|null)[];normalized?:number;automaticWake?:boolean;entered?:number}):void;
+  localScene?: RemoteScene;
+  localHost?: ProfileDaemon;
   host: Pick<ProfileDaemon,'request' | 'claudeConfigDir'>;
   readonly app: MawsLaunch;
   second(): Promise<MawsLaunch>;
@@ -35,6 +44,7 @@ export interface Native {
   dropReplies(): void;
   observe: Observation;
   stream: Observation[];
+  recalibrate?(): Promise<void>;
   pressure(): Promise<void>;
 }
 

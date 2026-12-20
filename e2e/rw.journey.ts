@@ -72,3 +72,20 @@ for (const [name,key] of [
   if (name === 'withheld snapshot') expect(trial.outcome).toBe('ok');
   else expect(trial.sender.result).toBe('entered');
 });
+
+import { slot } from '../test/support/rw/collection';
+import { runStaleApp } from './support/rw/app';
+import { journeys } from './support/rw/journeys';
+
+for (const action of ['stop','answer'] as const) for (const successor of [false,true]) {
+  test('RW1 stale '+action+(successor?' with successor':' without successor'),async () => {
+    const score = slot(randomBytes(16).toString('hex'),'B/'+action+':macos/direct/quick',0);
+    await runNative(score,journeys,async n=>{
+      const result = await runStaleApp(n,action,successor);
+      console.log(JSON.stringify(result));
+      expect(result.acquisitions).toBe(0);
+      expect(result.deliveries).toBe(0);
+      expect(result.successorHit).toBe(false);
+    });
+  });
+}

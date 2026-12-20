@@ -46,10 +46,12 @@ export class Observation {
     this.release = release;
   }
 
-  start() {
+  start() { this.startAt(this.clock()); }
+
+  startAt(origin:number) {
     requireEvidence(this.origin === undefined, 'duplicate trigger');
     this.release?.();
-    this.origin = this.clock();
+    this.origin = origin;
   }
 
   elapsed() {
@@ -82,7 +84,7 @@ export class Observation {
   confirm(from: number, to: number) { this.sender.confirmation = [from, to]; }
 
   finish(host: unknown, calibration: unknown, route: Route, failure?: Exclude<Trial['outcome'], 'ok'>): Trial {
-    const end = this.elapsed();
+    const end = this.next === this.cell.scene.marks.length ? this.progress : this.elapsed();
     const executor = attemptSchema.shape.executor.parse(host);
     const probe = attemptSchema.shape.probe.parse(calibration);
     const sender = structuredClone(this.sender);
