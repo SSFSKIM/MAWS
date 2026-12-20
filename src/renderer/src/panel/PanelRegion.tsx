@@ -56,7 +56,7 @@ export function PanelRegion() {
       data-region="panel"
       aria-label="Panel"
       inert={collapsed || page}
-      className={`col-start-3 ${geometry.mainHidden ? 'row-start-3' : 'row-span-3 row-start-1'} flex min-h-0 min-w-0 ${geometry.sheet ? 'absolute inset-y-0 top-(--toolbar-h) right-0 z-30 shadow-float' : 'relative'} ${collapsed ? 'overflow-hidden' : 'py-1.5 pr-1.5 pl-1'} ${page ? 'invisible' : ''}`}
+      className={`col-start-3 ${geometry.mainHidden ? 'row-start-3' : 'row-span-3 row-start-1'} flex min-h-0 min-w-0 ${geometry.sheet ? 'absolute inset-y-0 top-(--toolbar-h) right-0 z-30 shadow-float' : 'relative'} ${collapsed ? 'overflow-hidden' : 'border-l border-border bg-bg-raised'} ${page ? 'invisible' : ''}`}
       style={geometry.sheet ? { width } : undefined}
     >
       {!collapsed && !maximized && !floating && !geometry.sheet && (

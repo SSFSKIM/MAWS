@@ -2,7 +2,7 @@ import { preserveSubmenuPointer } from '@artifacts/ui/menu-pointer';
 import type { ReactElement, ReactNode } from 'react';
 import { ContextMenu, DropdownMenu } from 'radix-ui';
 import type { ActionId } from '@shared/keymap/actions';
-import { Icon, IconButton } from '../app/IconButton';
+import { Icon, IconButton, useChordHint } from '../app/IconButton';
 import { pageOpen, useLayout } from '../stores/layout';
 import { currentSet, paramsHoldFile } from '../stores/layout-model'; // UX wave U6b-1; U6b-5a: currentSet
 import { useComposerStore } from '../stores/composer'; // UX wave U6b-5a
@@ -17,7 +17,7 @@ import { cardColumnNow, useCardColumn, useShellView } from '../app/shell-view';
 
 const PRIMARY = ['terminal', 'review', 'browser', 'files'];
 const ITEM = 'flex h-8 cursor-default items-center gap-2 rounded-sm px-2 text-ui outline-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
-const MENU = 'z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-fg shadow-float';
+const MENU = 'z-50 max-h-(--radix-popper-available-height) min-w-56 overflow-y-auto rounded-lg border border-border bg-bg-overlay p-1.5 text-fg shadow-float';
 
 // The one entry of a tool's icon, its menu rows and its `surface.*` action (UX wave U8b, M2, decision 3). The tool in
 // view on an open right side: the column hides, closing nothing. Else its tab comes into view: the one of that tool last
@@ -178,6 +178,12 @@ const SURFACE_ACTIONS: Readonly<Record<string, ActionId>> = {
   'session-info': 'surface.session-info', 'ask-sheet': 'surface.ask-sheet',
 };
 
+// When an icon folds away, its action and current key binding should still be learnable together.
+function Shortcut({ action }: { action?: ActionId }) {
+  const chord = useChordHint(action);
+  return chord ? <span aria-hidden className="ml-auto pl-4 text-ui-sm text-fg-muted">{chord}</span> : null;
+}
+
 export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons?: number; overflowControls?: ReactNode }) {
   const state = useLayout();
   const session = surfaceSession(state);
@@ -199,14 +205,23 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
         const tab = held.find((tab) => tab.toolId === id);
         const opened = !state.regions.panel.collapsed && visible.some((tab) => tab.toolId === id);
         return <SurfaceContext key={id} toolId={id}>
-          <IconButton label={tool.title} action={SURFACE_ACTIONS[id]} pressed={opened} unavailable={!session && !tab ? COPY.toolNoSession : null} onClick={() => toggleSurface(id)}><ToolIcon className="size-4" /></IconButton>
+          <IconButton label={tool.title} action={SURFACE_ACTIONS[id]} pressed={opened} unavailable={!session && !tab ? COPY.toolNoSession : null} onClick={() => toggleSurface(id)}><ToolIcon className="size-4.5" /></IconButton>
         </SurfaceContext>;
       })}
       <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild><IconButton label="More surfaces"><Icon><path d="M3 8h.01M8 8h.01M13 8h.01" strokeWidth="2.5" /></Icon></IconButton></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={6} onCloseAutoFocus={keepHandOver} className={MENU}>
-          {overflow.map((tool) => <SurfaceContext key={tool.id} toolId={tool.id}><DropdownMenu.Item disabled={!session && !held.some((tab) => tab.toolId === tool.id)} className={ITEM} onSelect={() => toggleSurface(tool.id)}><tool.icon className="size-4 text-fg-muted" />{tool.title}</DropdownMenu.Item></SurfaceContext>)}
-          {!cardsIcon && <DropdownMenu.Item disabled={!hasSessionTab} className={ITEM} onSelect={toggleSessionCards}>Session cards</DropdownMenu.Item>}
+          <DropdownMenu.Label className="px-2 py-1.5 text-ui-sm font-medium text-fg-muted">Session tools</DropdownMenu.Label>
+          {overflow.map((tool) => (
+            <SurfaceContext key={tool.id} toolId={tool.id}>
+              <DropdownMenu.Item disabled={!session && !held.some((tab) => tab.toolId === tool.id)} className={ITEM} textValue={tool.title} onSelect={() => toggleSurface(tool.id)}>
+                <tool.icon className="size-4.5 text-fg-muted" />
+                {tool.title}
+                <Shortcut action={SURFACE_ACTIONS[tool.id]} />
+              </DropdownMenu.Item>
+            </SurfaceContext>
+          ))}
+          {!cardsIcon && <DropdownMenu.Item disabled={!hasSessionTab} className={ITEM} onSelect={toggleSessionCards} textValue="Session cards">Session cards<Shortcut action="panel.toggle" /></DropdownMenu.Item>}
           {overflowControls}
           {held.filter((tab) => !tools.has(tab.toolId)).map((tab) => <DropdownMenu.Sub key={tab.id}>
             <DropdownMenu.SubTrigger onPointerLeave={preserveSubmenuPointer} className={ITEM}>{tab.toolId} (unavailable)</DropdownMenu.SubTrigger>

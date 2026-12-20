@@ -79,7 +79,7 @@ export function TabStrip({ appSessionId, group, tabs, activeTabId, bodyId, trail
 
   const drop = useGroupDrop(appSessionId, group);
   return (
-    <div data-side-strip {...drop.handlers} className="relative flex h-9 min-w-0 shrink-0 items-center gap-1 border-b border-border px-1">
+    <div data-side-strip {...drop.handlers} className={`relative flex min-w-0 shrink-0 items-center gap-1 border-b border-border px-1.5 ${group === 'lower' ? 'h-9' : 'h-(--toolbar-h)'}`}>
       {drop.over && <DropHighlight label={group === 'lower' ? COPY.moveBelow : COPY.moveAbove} className="inset-0 z-10" />}
       <div ref={list} role="tablist" aria-label="Panel tools" onKeyDown={onKeyDown} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
         {tabs.map((tab) => {

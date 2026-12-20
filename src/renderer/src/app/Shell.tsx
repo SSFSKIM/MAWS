@@ -71,7 +71,7 @@ export function Shell() {
           </div>
           <OverviewHost />
         </div>
-        {placed && <aside data-region="cards" aria-label="Session cards" hidden={yieldCards} inert={!cards} className={`absolute top-3 right-3 bottom-3 z-20 w-70 overflow-y-auto ${cards ? '' : 'invisible'}`}><ShownProvider shown={cards && !page && !yieldCards}><FloatingSummary appSessionId={session} /></ShownProvider></aside>}
+        {placed && <aside data-region="cards" aria-label="Session cards" hidden={yieldCards} inert={!cards} className={`absolute top-0 right-0 bottom-0 z-20 w-74 overflow-y-auto border-l border-border bg-bg p-2 ${cardsCover ? 'shadow-float' : ''} ${cards ? '' : 'invisible'}`}><ShownProvider shown={cards && !page && !yieldCards}><FloatingSummary appSessionId={session} /></ShownProvider></aside>}
       </section>
       <DestinationPage />
       <ToastHost />

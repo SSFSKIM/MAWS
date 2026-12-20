@@ -25,7 +25,7 @@ export function ListedSessionCard({ appSessionId }: { appSessionId: AppSessionId
   if (listing?.lane !== 'A') return null;
   const glyph = listedGlyph(listing.state, pending);
   return (
-    <section aria-label={SUMMARY_COPY.listedCard} className="shrink-0 overflow-hidden rounded-md border border-border bg-bg-raised text-ui text-fg shadow-strip">
+    <section aria-label={SUMMARY_COPY.listedCard} className="shrink-0 overflow-hidden border-b border-border text-ui text-fg">
       <h3 className="flex h-10 min-w-0 items-center px-3 font-medium">{SUMMARY_COPY.listedCard}</h3>
       <div className="flex min-w-0 flex-col gap-2 px-3 pb-3">
         <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">

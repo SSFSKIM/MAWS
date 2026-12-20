@@ -1,4 +1,5 @@
 import type { AppSessionId } from '@shared/graph/ids';
+import { Icon } from '../../app/IconButton';
 import { openComposerWidget, useComposerStore } from '../../stores/composer';
 import { useSessions } from '../../stores/sessions';
 import { Tip, UNAVAILABLE_LOOK, UnavailableButton } from '../../ui/tip';
@@ -26,12 +27,13 @@ export function Connectors({ appSessionId, fold }: { appSessionId: AppSessionId;
     <FloatingCard title="Connectors" summary={summary} {...fold}>
       {reported && (
         <ul className="flex flex-col gap-1">
-          {servers.map((server) => <li key={server.name} className="flex min-w-0 items-baseline justify-between gap-2 py-1">
+          {servers.map((server) => <li key={server.name} className="flex min-w-0 items-center gap-2 py-1">
+            <Icon className="size-4 text-fg-muted"><path d="M6 2v3m4-3v3M4 5h8v2a4 4 0 0 1-8 0zM8 11v3" /></Icon>
             {/* where the server comes from: its name's tooltip and description, the name taking the keyboard for it (ticket 815) */}
             <Tip content={server.source} description={server.source}>
               <span tabIndex={server.source ? 0 : undefined} className="min-w-0 truncate rounded-sm outline-accent focus-visible:outline-2">{server.name}</span>
             </Tip>
-            <span className="shrink-0 text-ui-sm text-fg-muted">{server.status}</span>
+            <span className="ml-auto shrink-0 text-ui-sm text-fg-muted">{server.status}</span>
           </li>)}
         </ul>
       )}

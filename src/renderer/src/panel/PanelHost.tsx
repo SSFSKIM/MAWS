@@ -77,7 +77,7 @@ export function PanelHost({ appSessionId, tabs, activeTabId, onChange, onToggleP
             data-side-group={name}
             aria-label={title}
             style={below ? { height: split.lower } : undefined}
-            className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-bg-raised ${below ? 'shrink-0' : 'flex-1'}`}
+            className={`flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg-raised ${below ? 'shrink-0 border-t border-border' : 'flex-1'}`}
           >
             <TabStrip appSessionId={appSessionId} group={name} tabs={strip} activeTabId={shown.id} bodyId={bodyId} trailing={<StripControls tab={shown} hide={index === 0 ? hide : undefined} />} />
             <div data-surface={shown.toolId} aria-label={title} className="flex min-h-0 min-w-0 flex-1 flex-col">
