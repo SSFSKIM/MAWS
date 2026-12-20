@@ -20,7 +20,7 @@ async function shell(n:Native) {
     if (await pending.isVisible()) {
       await painted(pending);
       n.observe.intervene('disruptions');
-      await page.waitForFunction(async ({address,cwd})=>{
+      await until(()=>page.evaluate(async ({address,cwd})=>{
         const list = await window.maws.invoke('layout.get',{key:('panel.'+address) as never});
         const value = list.ok ? list.value.value as {tabs:{id:string;toolId:string}[]}|null : null;
         const tab = value?.tabs.find(t=>t.toolId==='terminal');
@@ -30,8 +30,9 @@ async function shell(n:Native) {
         if (!current.ok) throw new Error('missing tab params');
         const previous = current.value.value as {params:Record<string,unknown>}|null;
         const params = {...previous?.params,[tab.id]:{cwd}};
-        return (await window.maws.invoke('layout.set',{key,value:{version:1,params}})).ok;
-      },{address,cwd});
+        if (!(await window.maws.invoke('layout.set',{key,value:{version:1,params}})).ok) throw new Error('terminal tab restore failed');
+        return true;
+      },{address,cwd}));
       await page.reload();
       await until(async ()=>await activeMainTab(page).getAttribute('data-tab-id')==='session:'+address);
       await openSurface(page,'Terminal');
