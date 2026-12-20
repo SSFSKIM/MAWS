@@ -1,0 +1,214 @@
+// docs/doperpowers/specs/2026-12-21-workstation-ux-design.md. A photographic walk, not a pixel gate.
+// On a Mac, pnpm install and scripts/e2e-build.sh plain in each checkout. From the checkout with this rig:
+//   UX_BUILD=/absolute/before-checkout UX_OUT=/absolute/before pnpm exec playwright test -c playwright.ux.config.ts
+//   UX_OUT=/absolute/after pnpm exec playwright test -c playwright.ux.config.ts
+// UX_BUILD selects another built checkout's app, not its fixtures. Use a fresh output directory for each run.
+// One scratch profile, production renderer and index, no live engine. Project names, sidebar titles, extra one-line
+// histories, unread marks and unsent draft are staged. Recorded input: the first three turns of sheet-live (including
+// the North Quay answer), plus two protocol journals with C7's handshake adaptations. Neither request is answered.
+// Disk and journal sessions are independent: the historical questions in the transcript are NOT pending requests.
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import type { AppSessionId } from '../src/shared/graph/ids';
+import { isolatedGitEnv } from '../test/support/git-env';
+import { addressed } from './support/address';
+import { askWaitJournal, invoke, launchReady, stopPendingJournal, value } from './support/c7-replay';
+import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
+import { clearToasts, fixtureRows, seedTranscripts } from './support/maws-tools';
+import { menu } from './support/menu';
+import { README } from './support/sheet-live-terminal';
+import { activeMainTab } from './support/shell';
+import { newChatIn, openProject, sidebarRow } from './support/sidebar';
+
+const OUT = process.env.UX_OUT ?? '';
+const BUILD = process.env.UX_BUILD;
+const PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+const DRAFT = 'North Quay 노선부터 확인해 주세요. Flag missing departures and suggest a test for the CSV importer.';
+const REVIEW = 'Choose the beta files';
+const QUESTION = 'Pick a fruit for the demo';
+const APPROVAL = 'Check workspace writes';
+
+function seed(root: string, config: string) {
+  const harbour = join(root, 'Harbour');
+  const orchard = join(root, 'Orchard');
+  const relay = join(root, 'Relay');
+  const directories = [harbour, orchard, relay];
+  for (const cwd of directories) {
+    mkdirSync(cwd);
+    execFileSync('/usr/bin/git', ['init', '-q', '-b', 'main'], { cwd, env: isolatedGitEnv() });
+  }
+  const projects = Object.fromEntries(directories.map((dir) => [dir, { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true }]));
+  writeFileSync(join(config, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects }));
+  // Recreate the two project files from support/sheet-live-terminal.ts, not its plugin or live session.
+  writeFileSync(join(harbour, 'README.md'), README);
+  writeFileSync(join(harbour, 'routes.csv'), 'route,from,to\nR1,North Quay,Isle Pier\n');
+
+  const [timetable, , review] = seedTranscripts(config, harbour, ['Weekend timetable', 'Clean up route names', REVIEW]);
+  const [palette, , question] = seedTranscripts(config, orchard, ['Compare label colours', 'Preview the picker', QUESTION]);
+  const [, , approval] = seedTranscripts(config, relay, ['Retry failed uploads', 'Trace a dropped event', APPROVAL]);
+  const transcript = readFileSync(join(REPO_ROOT, 'test/fixtures/sheet-live/session.jsonl'), 'utf8').trim().split('\n');
+  const end = transcript.findIndex((line) => line.includes('Withdraw q4 from your sheet'));
+  if (end < 1) throw new Error('sheet-live: expected the turn boundary before the withdrawal');
+  const rows = transcript.slice(0, end).map((line) => {
+    const row = JSON.parse(line) as Record<string, unknown>;
+    if ('cwd' in row) row.cwd = harbour;
+    if ('sessionId' in row) row.sessionId = review;
+    return JSON.stringify(row);
+  });
+  writeFileSync(join(config, 'projects', harbour.replace(/[^a-zA-Z0-9]/g, '-'), `${review}.jsonl`), rows.join('\n') + '\n');
+  return { directories, harbour, orchard, relay, review, question, approval, timetable, palette };
+}
+
+async function resize({ app, page }: MawsLaunch, width: number, height: number) {
+  const win = await app.browserWindow(page);
+  await win.evaluate((window, size) => window.setContentSize(size.width, size.height), { width, height });
+  await win.dispose();
+  await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
+}
+
+async function photograph(maws: MawsLaunch, scene: string, check: () => Promise<void>) {
+  const { page } = maws;
+  await clearToasts(page);
+  await page.mouse.move(2, 2);
+  for (const [size, width, height] of [['wide', 1440, 900], ['narrow', 960, 760]] as const) {
+    await resize(maws, width, height);
+    for (const theme of ['light', 'dark'] as const) {
+      value(await invoke(page, 'settings.set', { theme }));
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await check();
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      });
+      await page.screenshot({ path: join(OUT, `${scene}-${size}-${theme}.png`), scale: 'css', animations: 'disabled' });
+    }
+  }
+  await resize(maws, 1440, 900);
+  value(await invoke(page, 'settings.set', { theme: 'light' }));
+}
+
+async function openSession(page: Page, appSessionId: AppSessionId) {
+  await (await sidebarRow(page, { appSessionId })).click();
+  await page.mouse.move(2, 2);
+  await expect(page.locator(`[data-composer="${await addressed(page, appSessionId)}"]`)).toBeVisible();
+}
+
+async function waitForRequest(page: Page, appSessionId: AppSessionId, kind: 'question' | 'permission') {
+  await expect.poll(async () => {
+    const items = value(await invoke(page, 'attention.list', undefined));
+    return items.some((item) => item.appSessionId === appSessionId && item.kind === kind && ['pending', 'delivered'].includes(item.state));
+  }, { message: `the replay still waits for a ${kind}` }).toBe(true);
+}
+
+async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof seed>) {
+  const { page, app } = maws;
+  page.setDefaultTimeout(15_000);
+  await resize(maws, 1440, 900);
+  const ids = new Map<string, AppSessionId>();
+  await expect.poll(async () => {
+    for (const record of value(await invoke(page, 'session.list', {})).sessions) {
+      if (record.engineSessionId) ids.set(record.engineSessionId, record.appId);
+    }
+    return ids.size;
+  }, { timeout: 30_000, message: 'all three scratch projects indexed' }).toBe(9);
+  for (const directory of data.directories) value(await invoke(page, 'session.projects.add', { directory }));
+  for (const id of [data.palette, data.timetable]) {
+    value(await invoke(page, 'session.reader.update', { appSessionId: ids.get(id)!, patch: { unread: true } }));
+  }
+
+  const approval = ids.get(data.approval)!;
+  const question = ids.get(data.question)!;
+  const review = ids.get(data.review)!;
+  for (const [id, kind, cwd, journal, title] of [
+    [approval, 'permission', data.relay, stopPendingJournal(root, 'relay'), APPROVAL],
+    [question, 'question', data.orchard, askWaitJournal(root, 'orchard'), QUESTION],
+  ] as const) {
+    await openSession(page, id);
+    await launchReady(page, id, journal, { cwd });
+    const prompt = fixtureRows(journal).find((r) => r.direction === 'out' && (r.frame as { type?: string }).type === 'user');
+    const { message } = prompt!.frame as { message: { content: string } };
+    value(await invoke(page, 'session.send', { appSessionId: id, content: message.content }));
+    await waitForRequest(page, id, kind);
+    // Set the app-side title after replay binds its own engine session id. No write into the held journal.
+    value(await invoke(page, 'session.update', { appSessionId: id, patch: { title: { text: title, source: 'user' } } }));
+  }
+  value(await invoke(page, 'session.update', { appSessionId: review, patch: { title: { text: REVIEW, source: 'user' } } }));
+  await openProject(page, 'Harbour');
+  await newChatIn(page, 'Harbour');
+  const draftTab = await activeMainTab(page).getAttribute('data-tab-id');
+  const pane = page.locator('[data-region="main"] [data-pane="0"]');
+  const editor = pane.locator('[data-composer] [contenteditable="true"]').first();
+  await editor.click();
+  await page.keyboard.insertText(DRAFT);
+  const checkDraft = async () => {
+    await expect(activeMainTab(page)).toHaveAttribute('data-tab-id', draftTab!);
+    await expect(pane.locator('[data-project-row]')).toContainText('Harbour');
+    await expect(editor).toHaveText(DRAFT);
+  };
+  await photograph(maws, 'draft', checkDraft);
+
+  await menu(app, 'tab.overview');
+  const overview = page.locator('[data-overview-panel]');
+  await expect(overview).toBeVisible();
+  // On the baseline all cards are mounted. On the redesign, inspect the permission (never its action button).
+  const permissionId = await addressed(page, approval);
+  const requestRow = overview.locator(`[data-overview-row="${permissionId}"]`);
+  await expect(overview).toContainText(APPROVAL);
+  if (await requestRow.count()) await requestRow.click();
+  await photograph(maws, 'overview', async () => {
+    await expect(overview).toContainText(QUESTION);
+    await expect(overview).toContainText('Weekend timetable');
+    await expect(overview.locator(`[data-card="${permissionId}"]`)).toBeVisible();
+    await waitForRequest(page, approval, 'permission');
+    await waitForRequest(page, question, 'question');
+  });
+  await page.keyboard.press('Escape');
+  await expect(overview).toBeHidden();
+  await checkDraft();
+
+  await openSession(page, review);
+  const answer = pane.locator('[data-transcript-scroller]').getByText('which files the beta commit should include', { exact: false }).last();
+  await expect(answer).toBeVisible();
+  await menu(app, 'surface.files');
+  const files = page.locator('[data-region="panel"]:not([inert]) [data-surface="files"]');
+  const tree = files.locator('[role="treeitem"][data-kind="root"]').first();
+  if (await tree.getAttribute('aria-expanded') === 'false') await tree.click();
+  const path = join(data.harbour, 'README.md');
+  await files.locator(`[role="treeitem"][data-path="${path}"]:not([data-changed-row])`).first().click();
+  const heading = page.locator(`[data-region="panel"] [data-file-viewer][data-path="${path}"] [data-markdown-view] h1`);
+  await photograph(maws, 'read', async () => {
+    await expect(heading).toHaveText('Harbour timetable');
+    await expect(heading).toBeInViewport();
+    await expect(answer).toBeInViewport();
+  });
+}
+
+test('workstation: target a project, inspect waits and read beside the file', async () => {
+  if (!isAbsolute(OUT) || (BUILD !== undefined && !isAbsolute(BUILD))) throw new Error('Use an absolute UX_OUT and, optionally, absolute UX_BUILD');
+  if (process.env.MAWS_E2E_ENGINE_BIN || process.env.MAWS_E2E_EXECUTABLE) throw new Error('Unset executable overrides; this rig uses only the replay stub and a local build');
+  mkdirSync(OUT, { recursive: true });
+  if (readdirSync(OUT).length) throw new Error('Choose an empty UX_OUT so pictures cannot mix builds');
+  const root = mkdtempSync('/private/tmp/maws-ux-');
+  try {
+    const home = join(root, 'home');
+    mkdirSync(home);
+    let data: ReturnType<typeof seed>;
+    const maws = await launchMaws({
+      root: BUILD,
+      env: { HOME: home, PATH, MAWS_MACHINE_NAME: 'studio', MAWS_SESSION_SOURCE: 'index', MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_FOREGROUND: '0' },
+      prepare: ({ shellHome, claudeConfigDir }) => {
+        for (const file of ['.zshrc', '.bash_profile']) appendFileSync(join(shellHome, file), `export PATH='${PATH}'\n`);
+        data = seed(root, claudeConfigDir);
+      },
+    });
+    try {
+      await journey(maws, root, data!);
+    } finally {
+      await maws.cleanup();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
