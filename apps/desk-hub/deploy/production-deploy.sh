@@ -1,10 +1,11 @@
 #!/bin/zsh
 # Deploys PRODUCTION (the Worker desk-hub, deploy/config.json) from a clean checkout of origin/master: the desk-web
-# build, then `deployment deploy --config deploy/config.json`. The owner runs it, never an agent (P5 Decision Log 40;
-# O13's Constraints). It is staging-deploy.sh's mechanism aimed the other way: the checkout's config.json must name
+# build, then `deployment deploy --config deploy/config.json`. The owner or an agent runs it (the owner's ruling of
+# 2026-12-19, which lifts P5 Decision Log 40's owner-only rule for the deploy; README "Production runs" says when).
+# It is staging-deploy.sh's mechanism aimed the other way: the checkout's config.json must name
 # exactly production's Worker, host and org, and a staging name or a preview alias is refused as not production, before
 # anything else runs; the two Cloudflare tokens are read from files inside this script, at run time, and never printed;
-# output is filtered; every wrangler call must name desk-hub. It deploys only the commit the owner names: `--confirm`
+# output is filtered; every wrangler call must name desk-hub. It deploys only the commit its runner names: `--confirm`
 # must equal the checkout's HEAD, so a command copied from a note cannot deploy another commit.
 #
 # Usage: zsh apps/desk-hub/deploy/production-deploy.sh --checkout <path> --confirm <sha8> [--allow-head] [--dry-run]

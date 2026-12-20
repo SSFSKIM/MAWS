@@ -2,7 +2,9 @@
 # Production's steps around a deploy (P5 O13 M1, Decision Log 40), beside staging-run.sh and with its mechanism aimed
 # the other way: the checkout's deploy/config.json must name exactly production's Worker, host and org, and a staging
 # name or a preview alias is refused as not production, before any step runs; every token is read inside this script
-# at run time and never printed; output is filtered as staging-run.sh filters it. The owner runs these, never an agent.
+# at run time and never printed; output is filtered as staging-run.sh filters it. `checkout`, `build` and `wait` are an
+# agent's as well as the owner's (the owner's ruling of 2026-12-19); `access-sync` and `admin` are the owner's alone:
+# they change production's Access and org state, under the owner's Access token and the terminal's confirmations.
 # Run each as `zsh apps/desk-hub/deploy/production-run.sh <step>`. The deploy itself is production-deploy.sh.
 #   checkout [<path>]   a detached worktree of origin/master at <path> (default ~/.local/share/maws-desk-deploy; never
 #                       under /tmp or $TMPDIR, which a sweep empties), added from this checkout or updated in place, then
