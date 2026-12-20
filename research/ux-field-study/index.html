@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'">
+<title>MAWS — working study · no live sessions</title>
+<link rel="stylesheet" href="study.css">
+<script src="study.js" defer></script>
+<body>
+<aside>
+  <header><span class="mark" aria-hidden="true"></span><b>MAWS</b><span class="spacer"></span>
+    <button id="theme" aria-label="Switch theme" title="Switch theme" data-icon="moon"></button>
+  </header>
+  <nav>
+    <button id="new" data-icon="write">New session</button>
+    <button id="search" data-icon="search">Search <kbd>⌘ K</kbd></button>
+    <button id="inbox" data-icon="tray">Overview <b id="count" aria-label="5 requests">5</b></button>
+    <div id="preview"></div>
+  </nav>
+  <section id="projects" aria-label="Projects"></section>
+  <footer>Design study<span class="spacer"></span>Nothing is sent</footer>
+</aside>
+<main>
+  <header>
+    <button id="tabs" data-icon="stack" aria-label="Switch sessions" title="Switch sessions"></button>
+    <strong id="title"></strong>
+    <span class="spacer"></span>
+    <button id="changes" data-icon="diff" aria-expanded="false" aria-controls="review">Changes</button>
+    <button id="tasks" data-icon="tray" aria-label="Needs you" title="Needs you"></button>
+  </header>
+  <div id="work">
+    <article>
+      <div id="history" tabindex="0" aria-label="Conversation">
+        <div class="column">
+          <div class="bubble">The app jumps to the top when I come back to a thread. Can you keep my place, even when new messages arrive?</div>
+          <p>I’ll check how the reader restores its position when it reopens a conversation.</p>
+          <details>
+            <summary data-icon="check">Read 3 files, edited 2 files, ran tests</summary>
+            <div class="trail">Read Thread.tsx, scroll.ts and scroll.test.ts<br>
+            Updated scroll.ts and scroll.test.ts<br>
+            Ran <code>pnpm test scroll</code> · 12 passed</div>
+          </details>
+          <p><b>You’ll return to the line you were reading.</b> The reader used to save a distance from the top. That distance points to a different message when older history loads.</p>
+          <p>It now remembers the message and your position within it. New replies stay below the fold unless you were already following the conversation.</p>
+          <button id="openDiff" data-icon="diff">Review 2 files <span class="add">+6</span> <span class="del">−2</span><i data-icon="right"></i></button>
+          <p>All 12 scroll tests passed, including the new case for arriving messages. I haven't tested window resizing yet.</p>
+        </div>
+      </div>
+      <div class="column" id="dock">
+        <div id="welcome"><span class="mark"></span><h1>Start in Atlas</h1></div>
+        <section class="composer">
+          <textarea rows="2" aria-label="Draft" placeholder="Ask a follow-up…"></textarea>
+          <div class="tools">
+            <button id="include" aria-label="Add context" title="Add context" data-icon="plus" popovertarget="add"></button>
+            <button id="mode" data-icon="shield">Auto</button>
+            <span class="spacer"></span>
+            <button id="model" popovertarget="choices"><b id="picked">Opus 5.5</b> <span id="effort">High</span><i data-icon="down"></i></button>
+            <button id="send" data-icon="up" aria-label="Preview draft" title="Preview only · nothing is sent" disabled></button>
+          </div>
+        </section>
+        <div class="where"><span data-icon="folder">Atlas</span><span data-icon="branch">reader</span><span data-icon="laptop">This Mac</span></div>
+      </div>
+    </article>
+    <section id="review" hidden aria-label="Review changes">
+      <header><b>Changes</b><span>Atlas / reader</span><button id="hide" aria-label="Hide changes" data-icon="close"></button></header>
+      <div class="scope">This turn · 2 files <span class="spacer"></span><span class="add">+6</span> <span class="del">−2</span></div>
+      <details open><summary>src / <b>scroll.ts</b></summary>
+<pre>  export function save(view: View) {
+<del>−   return view.scrollTop</del>
+<ins>+   const id = view.firstVisibleId()
++   return { id, dy: view.offset(id) }</ins>
+  }
+
+  export function restore(view, mark) {
+<del>−   view.scrollTop = mark</del>
+<ins>+   view.reveal(mark.id, mark.dy)</ins>
+  }</pre></details>
+      <details open><summary>test / <b>scroll.test.ts</b></summary>
+<pre><ins>+ const mark = save(view)
++ view.append(reply)
++ expect(save(view)).toEqual(mark)</ins></pre></details>
+    </section>
+  </div>
+</main>
+<section id="choices" popover aria-label="Model and effort">
+  <small>This session</small>
+  <div id="models"><button>Opus 5.5</button><button>Sonnet 5.5</button><button>Haiku 5.5</button></div>
+  <small>Effort</small>
+  <div id="levels"><button>Low</button><button>Medium</button><button>High</button></div>
+</section>
+<section id="add" popover aria-label="Add context">
+  <button data-icon="clip">Attach files or photos…</button>
+  <button data-icon="folder">Grant folder access…</button>
+  <button data-icon="write">Insert a command…</button>
+</section>
+<dialog id="queue" aria-labelledby="heading">
+  <header><h2 id="heading">Overview</h2><span id="progress" aria-live="polite"></span>
+    <button data-close data-icon="close" aria-label="Return to work" title="Return to work · Esc"></button>
+  </header>
+  <nav id="filters" aria-label="Activity"><button>Needs you · 5</button><button>Working · 3</button><button>Unread · 2</button></nav>
+  <div class="split">
+    <div id="requests"></div>
+    <section id="detail"></section>
+  </div>
+  <footer><button data-close id="back" data-icon="left"><span id="return"></span></button><span class="spacer"></span>
+    <button id="prev" aria-label="Previous item" data-icon="left"></button>
+    <button id="next">Next <i data-icon="right"></i></button>
+  </footer>
+</dialog>
+<dialog id="finder" aria-label="Search">
+  <header><i data-icon="search"></i><input type="search" placeholder="Search sessions or projects" aria-label="Search sessions or projects"><button data-close>Esc</button></header>
+  <div id="results"></div>
+</dialog>
+<dialog id="note" aria-labelledby="caption">
+  <header><h2 id="caption"></h2><button data-close aria-label="Close" data-icon="close"></button></header>
+  <p id="copy"></p>
+</dialog>
+</body>
+</html>
