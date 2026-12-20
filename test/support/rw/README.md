@@ -304,6 +304,15 @@ violation codes separately report whether the new sender recovered the
 claim. These are regression probes, never latency samples. Keep every artifact,
 trace, fixture control, raw failure and host detail on the private rig.
 
+Run just [the two-endpoint peer check](../../../e2e/rw.peer.ts) with
+`-g 'X2: loopback peer'` under the same config. Two separate scratch daemons
+and their sminos producers share a local test hub. Require a projected
+checkout, one remote spawn claim, the exact running seat and signed membership
+imported at the opposite endpoint in each direction. A local listing alone
+cannot establish replication. This does not measure peer latency or open the
+seat in a Mac window. `RW_PEER` phase names mark **entry**; only `pass` after
+teardown and a successful test exit establish the check.
+
 For a candidate, point `RW_PRODUCT_ROOT` and `RW_PRODUCT_PIN` at its own clean
 MAWS checkout with an independently built app and mawsd. Keep this harness,
 the corpus and X1/X2 frozen. An interrupted transition additionally requires
@@ -457,7 +466,8 @@ actors for pilots and oldOut when no prior build is staged.
 
 For hardware, assemble with `collect.ts assemble SHARD_DIR HEADER.json`
 (no loose peer packets). All senders need attested per-ordinal shards.
-For each paired window RW3 supplies `<shard>.meta.target` with
+The native paired runner writes `<shard>.meta.target` automatically; a
+peer-sender collector must supply its own matching record. The shape is
 `{collection,key,ordinal,window,target,initiator?}`. Match the private
 sidecar window exactly (ID and client UTC boundaries in milliseconds);
 cover the whole interval independently, without subtracting clocks.

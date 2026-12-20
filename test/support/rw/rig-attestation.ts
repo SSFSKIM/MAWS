@@ -73,8 +73,8 @@ export function verifyHardware(claim:ReturnType<typeof admission>,observed:unkno
   requireEvidence(isDeepStrictEqual(claim.hardware,observed),'hardware, OS build or output differs from staged rig');
 }
 
-// RW3 supplies the other end's independent load decision, not just the Mac's
-// decision copied to both actors. No timestamps or private bindings enter X1.
+// Actor samplers cover the Mac window, including for peer/open's initiator.
+// No timestamps, load samples or private bindings enter X1.
 const loadSchema=z.object({quiet:z.literal(true),valid:z.literal(true),void:z.literal(false),swapouts:z.literal(0)});
 const windowSchema=z.strictObject({id:headerSchema.shape.collection,start:z.int().positive(),end:z.int().positive()});
 const sidecarSchema=z.object({
@@ -112,6 +112,7 @@ export function loadWindow<T>(begin:()=>Promise<()=>T>) {
   let stop:(()=>T)|undefined;
   let result:{window:{id:string;start:number;end:number};load:T}|undefined;
   return {
+    id,
     async admit() {
       requireEvidence(!requested,'duplicate load admission');
       requested=true;

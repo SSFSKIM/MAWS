@@ -28,7 +28,7 @@ export type Slot = {
   cell: Cell; ordinal:number; collection:string;
   diagnostics?:Native['diagnostics'];
   timing?:ReturnType<typeof import('../../../test/support/rw/collection').phases>;
-  admit?:()=>Promise<void>;
+  admit?:(actors?:import('../../../test/support/rw/actor-load').Actors)=>Promise<void>;
   endLoad?:()=>void;
   hardware?:(evidence:{client:Hardware;target?:Hardware;initiator?:Hardware})=>void;
 };

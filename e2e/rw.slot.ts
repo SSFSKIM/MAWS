@@ -3,6 +3,7 @@ import { lstatSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { phases, admission, sidecar, opened, slot, save, absent, loadWindow, readRig, verifyHardware } from '../test/support/rw/collection';
 import { CapabilityMissing, type Native } from './support/rw/native';
+import { pairedLoad, saveActorLoad, type Actors } from '../test/support/rw/actor-load';
 import { pairedAdmission } from '../test/support/rw/paired';
 import { runNative } from './support/rw/rig';
 import { journeys } from './support/rw/journeys';
@@ -20,7 +21,7 @@ test('RW1 native slot',async () => {
   if (opened(RW_OUTPUT,reserved)) throw new Error('attempt already recorded');
   if (RW_MODE!=='paired' && RW_MODE!=='isolated') throw new Error('explicit RW_MODE required');
   const metadata = sidecar(RW_OUTPUT,reserved);
-  if (existsSync(metadata)) throw new Error('invalidated batch or previous claim');
+  if (existsSync(metadata) || existsSync(metadata+'.target')) throw new Error('invalidated batch or previous claim');
   const header = JSON.parse(readFileSync(join(RW_OUTPUT,'header.json'),'utf8'));
   const fixture = RW_MODE==='paired' ? pairedAdmission(process.env.RW_PAIRED_MANIFEST) : undefined;
   const pins = fixture ? {...fixture.manifest.pair,oldMaws:fixture.manifest.old?.pin} : {
@@ -29,7 +30,8 @@ test('RW1 native slot',async () => {
   };
   const claim = admission(reserved,header,RW_MODE,pins,readRig(RW_OUTPUT,header));
   const facts:Parameters<NonNullable<Native['diagnostics']>>[0][] = [];
-  const watch = loadWindow(beginLoad);
+  let peers:ReturnType<typeof pairedLoad>|undefined;
+  const watch = loadWindow(()=>beginLoad(peers));
   const timing = phases();
   let verified = false;
   const entry = {
@@ -38,11 +40,15 @@ test('RW1 native slot',async () => {
       verifyHardware(claim,observed);
       verified=true;
     },
-    async admit() {
+    async admit(actors?:Actors) {
       if (!verified) throw new Error('missing preflight hardware evidence');
+      if (fixture) {
+        if (!actors) throw new Error('missing paired observers');
+        peers=pairedLoad(reserved,watch.id,actors);
+      }
       await watch.admit();
     },
-    endLoad:watch.endLoad,
+    endLoad(){ watch.endLoad(); peers?.end(); },
   };
   const lifecycle = entry.cell.protocol==='machine' && entry.cell.scene.id!=='machine/upload';
   writeFileSync(metadata,JSON.stringify({claim,valid:false}),{flag:'wx',mode:0o600});
@@ -56,10 +62,11 @@ test('RW1 native slot',async () => {
       if (!(error instanceof CapabilityMissing)) throw error;
       if (header.baseline!==null) throw new Error('candidate must exercise the native capability',{cause:error});
       // A capability probe need not release an action or produce an end mark.
-      watch.endLoad();
+      entry.endLoad();
       absent(RW_OUTPUT,reserved);
     }
-    const {load} = watch.finish();
+    const {load,window} = watch.finish();
+    if (peers) saveActorLoad(metadata,await peers.record(window));
     if (!load.valid) throw new Error('discard matched batch: invalid load');
     completed=true;
   } finally {

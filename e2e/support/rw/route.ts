@@ -1,6 +1,7 @@
 import { loadavg } from 'node:os';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { readVmPaging } from '../../../test/support/daemon-idle';
+import { completeCadence } from '../../../test/support/rw/actor-load';
 import { loadVerdict } from '../../../test/support/remote-latency';
 import type { NativeRoute } from '../../../test/support/rw/route';
 import { beginTransfers, uploadFile, type Transfer } from '../../../test/support/rw/route-transfer';
@@ -63,18 +64,24 @@ export function beginPressure({ route, ...options }: Options & { route: NativeRo
 
 // One guard per matched batch, after setup. Never turn a missing Mac read
 // into a quiet sample. This is additional to the measured runner's host guard.
-export async function beginLoad() {
+export async function beginLoad(peers?:{quiet():Promise<boolean>;arm():Promise<void>}) {
   if (process.platform !== 'darwin') throw new Error('Mac load observer required');
-  const admission = await quietWait();
-  if (!admission.quiet) throw new Error('Mac did not reach quiet admission');
+  const admission = await quietWait({alsoQuiet:peers?.quiet});
+  if (!admission.quiet) throw new Error(peers ? 'paired actors did not reach quiet admission' : 'Mac did not reach quiet admission');
+  if (peers) await peers.arm(); // acknowledged before this Mac's first measurement
   const initial = readVmPaging();
   const read = () => +loadavg()[0].toFixed(2);
+  const times = [performance.now()];
   const loads = [read()];
-  const timer = setInterval(() => loads.push(read()), QUIET_READ_EVERY_MS);
+  const timer = setInterval(() => {
+    times.push(performance.now());
+    loads.push(read());
+  }, QUIET_READ_EVERY_MS);
   return () => {
     clearInterval(timer);
+    const complete = completeCadence(times,performance.now());
     const verdict = loadVerdict(loads, read());
     const swapouts = readVmPaging().swapouts - initial.swapouts;
-    return { valid: admission.quiet && !verdict.void && swapouts === 0, quiet: admission.quiet, swapouts, ...verdict };
+    return { valid: complete && admission.quiet && !verdict.void && swapouts === 0, quiet: admission.quiet, swapouts, ...verdict };
   };
 }

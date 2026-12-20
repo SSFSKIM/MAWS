@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { expect } from '@playwright/test';
 import { z } from 'zod';
+import type { Actors, LoadActor } from '../../../test/support/rw/actor-load';
 import type { AppHost } from '../../../test/support/rw/app-host';
 import type { DepthReply } from '../../../test/support/rw/depth-paired';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
@@ -49,7 +50,8 @@ async function remote(m:Client,slot:Slot,add:Add,config:string,org:string,peer?:
     ...(peer && {peerTarget:peerBinding(m.pair,org,{cwd:peer.cwd,project:peer.project})}),
   };
   check(isDeepStrictEqual(binding,boot.binding));
-  return {ask,binding,hardware:observed,attach:(spawnPeer?:Parameters<typeof attachControl>[2]) => attachControl({
+  const load:LoadActor = {pid:endpoint.pid,async ask(op,input){return (await ask(op,input)).reading;}};
+  return {ask,binding,load,hardware:observed,attach:(spawnPeer?:Parameters<typeof attachControl>[2]) => attachControl({
     ask:(name,params={}) => name === 'start' ? ask('start',params) : ask('x2',{name,params}),
     close:transport.close,
   },binding,spawnPeer)};
@@ -190,12 +192,14 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
     const {cwd,project} = producer;
     peerBinding(pair,org,{cwd,project});
     const rig = {client,target:target.hardware};
+    const actors:Actors = {target:target.load};
     if (scene.id === 'peer/open') {
       // Keep the signature outside X2. Only the destination may name the
       // fresh checkout; the initiator independently checks its one-shot seal.
       const {seat} = await target.ask('peer-seat');
       const issued = z.strictObject({cwd:z.literal(cwd),project:z.literal(project),proof:z.string()}).parse(seat);
       const source = await remote(m,slot,add,config,org,issued);
+      actors.initiator = source.load;
       const initiator = await source.attach();
       const caller = await initiator.terminal(ordinal,'small');
       initiate = async start => {
@@ -281,7 +285,10 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
     n.recalibrate = async () => {
       sample = await calibrate(controlRoute,ping.app,pair.ref,barrier);
     };
-    await slot.admit?.();
+    await slot.admit?.(actors);
+    // Failures and absence probes may have no paint. End on these same
+    // controllers before their serialized close; normal end is idempotent.
+    add(async () => slot.endLoad?.());
     await n.recalibrate();
     await ready(app,m,route);
     for (const [i,item] of stream.entries()) {
