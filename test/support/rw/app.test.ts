@@ -290,10 +290,12 @@ test('preload binds successful reads and the remote query result to their actual
       {t:'res',id:'child',ok:true,value:{events:[{kind:'assistant.block.complete',block}]}}]);
     expect(viewProof(await host.trace(engine),child,'engine',3)).toHaveLength(2);
     const older = 'c'.repeat(32)+':B/older:local#0';
-    await host.arm(id,engine,older,0,false);
+    await host.arm(id,engine,older,0,true);
+    expect(JSON.parse(readFileSync(join(dir,'rw-app-watch'),'utf8')).delayOlder).toBe(false);
     const read = (indices:number[],other=false)=>{
-      const rows = indices.map(i=>({kind:'assistant.block.complete',sessionId:other?'other':engine,agentId:null,
-        messageUuid:String(i),block:{type:'text',text:record(0,i)}}));
+      const rows = indices.map(i=>({sessionId:other?'other':engine,agentId:null,messageUuid:String(i),seq:null,
+        ...(i%2===0 ? {kind:'user.message',content:record(0,i)} :
+          {kind:'assistant.block.complete',block:{type:'text',text:record(0,i)}})}));
       run([{t:'req',id:'read',name:'session.events',input:{appSessionId:id,afterSeq:null,before:'cursor',limit:null}},
         {t:'res',id:'read',ok:true,value:{events:rows}}]);
     };
@@ -306,6 +308,12 @@ test('preload binds successful reads and the remote query result to their actual
     expect(await proof()).toEqual([]);
     read(indices.slice(0,12));
     expect(await proof()).toHaveLength(2);
+
+    // An unarmed read of the exact range makes this a warm-cache run.
+    rmSync(join(dir,'rw-app-watch'));
+    await host.start(id,0);
+    read([24544]);
+    await expect(host.arm(id,engine,older,0,true)).rejects.toThrow(/before/);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
@@ -348,7 +356,10 @@ test('the gap fixture removes only this synthetic launch from replay and restore
     execFileSync(process.execPath,[...nodeArgs,'-e','']);
     await host.arm(app,engine,barrier,0,true,undefined,{launchId:launch,seq:80});
     expect(existsSync(file)).toBe(false);
-    await host.reads(barrier);
+    const armed=()=>JSON.parse(readFileSync(join(dir,'rw-app-watch'),'utf8'));
+    expect(armed()).toMatchObject({index:32799,delayOlder:true});
+    await host.arm(app,engine,barrier,0,true);
+    expect(armed()).toMatchObject({index:24575,delayOlder:false});
     expect(readFileSync(file,'utf8')).toBe('rows');
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });

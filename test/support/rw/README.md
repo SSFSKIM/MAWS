@@ -339,6 +339,15 @@ private X2 `finish` field `olderComplete` is mandatory; only remote
 terminal older or long-drop can set it. Local terminal reads and lane B
 have separate owner-side disk or engine-host witnesses.
 
+For the long B fixture, the replay process writes records 0–32735 to the
+same engine's on-disk ancestor chain before initialization. Its live launch
+emits the last 32 via the normal pipes. Sending the entire corpus as a
+single live turn would put it in the launch journal instead of behind an
+older cursor. A read of the deep target during setup invalidates the page
+trial. The two-second older-history hold tests whether latest-view work
+depends on earlier pages (including recovery up to current); it is not a
+per-page penalty on an explicit older scroll or earlier-message search.
+
 Absence applies to a demonstrated reference gap only. Before measuring a
 change that enables one of these paths, add and freeze its native adapter
 on **both** sides of the comparison: terminal idle expiry and first wake

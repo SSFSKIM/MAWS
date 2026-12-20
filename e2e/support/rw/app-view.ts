@@ -168,7 +168,7 @@ export async function views(n: Native, kind: string, s: Subject) {
       await field.focus();
       await start();
       await page.keyboard.insertText(query);
-      await page.keyboard.press('Enter');
+      await findBar(main(page)).getByRole('button',{name:'Search earlier messages'}).click();
       await expectCurrentInView(page, query, 'the earlier match is in view');
       await painted(scroller(page).locator('[data-kind="assistant_text"]').filter({hasText:record(s.ordinal, 7).trim()}).first());
     } else if (kind === 'child') {

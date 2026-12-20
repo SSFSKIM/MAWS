@@ -6,7 +6,7 @@ import { roster, streamMarkers, type Cell } from './scenarios.ts';
 
 export interface AppHost {
   stamp(): Promise<number>;
-  start(app: string): Promise<void>;
+  start(app: string, historyOrdinal?: number): Promise<void>;
   trace(engine: string): Promise<Trace[]>;
   arm(app: string, engine: string, barrier: string, ordinal: number, delayOlder: boolean, markers?: Record<number,string>, gap?: {launchId:string;seq:number}): Promise<void>;
   reads(barrier: string): Promise<{reads:number; repeated:number}>;
@@ -52,8 +52,13 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
   }
   return {
     async stamp() { return performance.now(); },
-    async start(app) {
+    async start(app,historyOrdinal) {
       if (typeof app !== 'string' || !/^[a-zA-Z0-9_:-]{1,128}$/.test(app)) throw new Error('bad app');
+      if (historyOrdinal!==undefined) {
+        if (!Number.isInteger(historyOrdinal) || historyOrdinal<0 || historyOrdinal>=40) throw new Error('invalid history');
+        put(join(scratch,'rw-history'),{app,ordinal:historyOrdinal,
+          target:Array.from({length:32},(_,i)=>record(historyOrdinal,olderEnd-31+i))});
+      }
       writeFileSync(join(scratch, 'rw-profile'), claudeConfigDir);
       writeFileSync(join(scratch, 'rw-starting'), app);
     },
@@ -69,6 +74,7 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
       // The long-gap reader requests a replacement first. A prefetch
       // during that opening cannot pay for the later explicit navigation.
       const older = kind==='older' || (kind==='long-drop' && !gap);
+      if (older && existsSync(join(scratch,'rw-early-page'))) throw new Error('older page read before gesture');
       if (older && kind==='long-drop') await this.reads(barrier); // release the withheld journal
       const index = older ? olderEnd : kind==='search' ? 7 : kind==='child' ? 3 :
         kind==='long-drop' ? 32799 : ['short-drop','upgrade','rollback'].includes(kind) ? 63 : delayOlder ? 32767 : 31;
@@ -83,7 +89,9 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
       }
       const anchor = kind==='child' ? Array.from({length:4},(_,i)=>record(ordinal,i)).join('') : record(ordinal,index);
       const window = older ? Array.from({length:32},(_,i)=>record(ordinal,olderEnd-31+i)) : undefined;
-      put(join(scratch,'rw-app-watch'), {barrier,id,delayOlder,engine,launch,anchor,index,gap,window});
+      // Withhold background history from latest-view milestones, not each
+      // explicit request once the user is traversing older history.
+      put(join(scratch,'rw-app-watch'), {barrier,id,delayOlder:delayOlder && !older && kind!=='search',engine,launch,anchor,index,gap,window});
     },
     async reads(barrier) {
       slot(barrier);
@@ -95,6 +103,8 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
           if (existsSync(file+'.rw-held')) renameSync(file+'.rw-held',file);
         }
       }
+      if (existsSync(join(scratch,'rw-early-page')) && /:B\/(older|long-drop):/.test(barrier))
+        throw new Error('older page read before gesture');
       const report = join(scratch, 'rw-app-reads');
       if (!existsSync(report)) throw new Error('app host observer not installed');
       const reads = readFileSync(report, 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line) as { barrier:string; range:unknown })
