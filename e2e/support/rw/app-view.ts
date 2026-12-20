@@ -120,6 +120,16 @@ async function watchReader(page:Page,s:Subject) {
   },s.address);
 }
 
+// Use the same host anchor on a failed paint as on a completed view.
+// Cached content needs the fresh follow-up, not the original seed.
+export function viewIndex(kind:string,s:Subject) {
+  if (kind==='older') return olderEnd;
+  if (kind==='search') return 7;
+  if (kind==='child') return 3;
+  if (['switch','reattach','launch','reopen'].includes(kind)) return -1;
+  return s.size-1;
+}
+
 export async function views(n: Native, kind: string, s: Subject) {
   let page = n.app.page;
   const o = n.observe;
@@ -254,11 +264,10 @@ export async function views(n: Native, kind: string, s: Subject) {
       }
     }
   }
-  let index = s.size-1;
+  const index = viewIndex(kind,s);
   let updated:Promise<boolean>|undefined;
   let pageSeen = !long;
   if (['older','search','child'].includes(kind)) {
-    index = kind==='older' ? olderEnd : kind==='search' ? 7 : 3;
     o.mark(n.cell.scene.marks[0]!);
     o.effect('observed',n.cell.scene.bytes);
   } else {
@@ -275,7 +284,6 @@ export async function views(n: Native, kind: string, s: Subject) {
       updated = issue(n,s,'rw fresh').then(()=>true,()=>false);
       const text = 'RW current '+n.barrier;
       await visibleText(scroller(page),'RW current',text);
-      index = -1;
     }
     await current(page,s);
     o.mark(cold ? 'cold' : kind==='short-drop' ? 'controllable' : 'current');

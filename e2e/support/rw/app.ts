@@ -2,10 +2,10 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type { Page } from '@playwright/test';
 import type { QueueState } from '../../../src/shared/engine/session-state-store';
 import type { Draft } from '../../../src/shared/ipc/schema/session';
-import { diagnoseStale, heldEntry, observeResolution, record, recovery, resumedLaunch, type HostMarks } from '../../../test/support/rw/app';
+import { diagnoseStale, heldEntry, observeResolution, record, recovery, resumedLaunch, viewProof, type HostMarks } from '../../../test/support/rw/app';
 import { approve, arm, card, commandGate, create, delivered, executor, hostOf, issue, main, message, notices, primary, row, state, synchronized, tape, until, type Subject } from './app-session';
 import { expireQueue } from '../../../test/support/rw/app-host';
-import { armWake, select, stream, views, wakeCoverage } from './app-view';
+import { armWake, select, stream, viewIndex, views, wakeCoverage } from './app-view';
 import { CapabilityMissing, painted, type Native } from './native';
 
 export { prepareApp } from './app-host';
@@ -532,6 +532,8 @@ async function revoked(n: Native, s: Subject) {
   return audit(n,s,denied);
 }
 
+const isView = (kind:string) => ['launch','reopen','switch','reattach','cold-small','cold-long','older','search','child','short-drop','long-drop','upgrade','rollback'].includes(kind);
+
 export async function runApp(n: Native) {
   if (n.cell.protocol !== 'app-session') throw new Error('expected an app session');
   const kind = n.cell.scene.id.slice(2).replace(/-bulk$/, '');
@@ -548,14 +550,15 @@ export async function runApp(n: Native) {
     if (!n.observe.started) throw error;
     n.observe.fail();
     if (['send','stop','steer','answer','lost-reply','settle'].includes(kind)) return delivered(n,s);
-    return executor(n, [], 'unknown');
+    const marks = isView(kind) ? viewProof(await tape(n,s),n.barrier,s.launch,viewIndex(kind,s)) : [];
+    return executor(n, marks, 'unknown');
   }
 }
 
 async function journey(n: Native, s: Subject, kind: string, attention: boolean) {
   if (attention) return supervise(n,s,kind);
   if (kind === 'stream') return stream(n,s);
-  if (['launch','reopen','switch','reattach','cold-small','cold-long','older','search','child','short-drop','long-drop','upgrade','rollback'].includes(kind)) return views(n,kind,s);
+  if (isView(kind)) return views(n,kind,s);
   if (kind === 'release' || kind === 'first-wake') return release(n,s,kind==='first-wake');
   await select(n,s);
   if (['send','steer','stop','answer'].includes(kind)) return send(n,s,kind);
