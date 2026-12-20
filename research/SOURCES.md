@@ -10,8 +10,8 @@ toolchain. This page says where everything is and how to cite it.
 | | location | current build | older builds kept |
 |---|---|---|---|
 | ChatGPT / Codex app (no longer a reference) | `~/codex-app-src/readable/<build>/`, deleted 2026-11-12 on both Macs | none | none; research citing `chatgpt-*` and `codex-*` builds can no longer be re-read |
-| Claude Desktop | `~/claude-desktop-re/readable/<build>/` | `app-5.1231.2` (Electron 45.2.1; the installed build; `CHANGES-app-3.6556.2..app-5.1231.2.md` in its directory) | `app-3.6556.2` (published 2026-10-23, Electron 44.9.3). The 2.x builds' readable trees are gone; `~/claude-desktop-re/app-2.9939.2/` and `ARCHITECTURE-2.9939.2.md` remain |
-| claude.ai web app | inside `app-5.1231.2/web/` (shipped with the app from 2.16120 on) | | `app-3.6556.2/web/`, `~/claude-desktop-re/readable/web-2026-09-25/` (cache capture) |
+| Claude Desktop | `~/claude-desktop-re/readable/<build>/` | `app-19.39161.4` (Electron 45.7.0; the installed build, acquired 2026-12-20; `CHANGES-app-6.28899.6..app-19.39161.4.md` in its directory) | `app-6.28899.6`, `app-5.11492.2`, `app-5.1231.2`, `app-3.6556.2`, `app-2.42304.2`, `app-2.42304.0`, `app-2.16120.0`, `app-2.9939.2`; `~/claude-desktop-re/app-2.9939.2/` and `ARCHITECTURE-2.9939.2.md` also remain |
+| claude.ai web app | inside `app-19.39161.4/web/` (shipped with the app from 2.16120 on) | | each older build's `web/`, `~/claude-desktop-re/readable/web-2026-09-25/` (cache capture) |
 | T3 Code (open source, MIT) | `~/t3code-src` (git clone of `pingdotgg/t3code`) | `148e6dee` (2026-10-01) | `git -C ~/t3code-src log` holds the history; cite `<path>:<line>` at a named commit |
 | toolchain | `~/app-source-tools` (git) | | |
 
@@ -36,7 +36,11 @@ Start at `MAP.md`. Then:
 **Check conversion completeness before interpreting a digest.** `convert-log.json` records each conversion's
 `ok` flag. In `chatgpt-26.1013.31256`, `renderer/app/app-initial-3ccf4886957f.js` failed with `deadline`;
 the 928→31256 digest's apparent route and feature-gate removals are therefore not evidence of product removal.
-The 31256→40934 digest restores many of those names. Compare complete endpoint trees and inspect the component
+The 31256→40934 digest restores many of those names.
+A digest in which test ids or UI strings vanish by the thousand is more likely a new minified form the toolchain
+does not read yet than a product removal: claude.ai 19.x routes elements and messages through positional
+shorthands (`Se(C,"cls",kids)`, `R_(C,"msg","id")`), which the toolchain expands since `app-source-tools@a428fb2`;
+grep a few "removed" names in the raw build before believing the count. Compare complete endpoint trees and inspect the component
 and gate call sites; a UI string's presence does not establish account eligibility or a default-on rollout.
 
 ## Citing
