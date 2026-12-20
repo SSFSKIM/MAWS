@@ -193,7 +193,7 @@ A quiet local test cannot certify network or UI latency. Separate deterministic 
 
 **Measurement pitfalls for RW1–RW3.** A fixture that replaces a real producer with a stand-in after restart cannot prove recovery. Trace the producer across restart. For terminal sessions the diagnostic bridge arrival time includes the wait before dispatch; observe the socket read, dispatch and first snapshot separately. An unreadable bridge can stop blocking a pending-set update without becoming readable, so restatement is not proof of attention coverage. Use an ordinary unopened approval, not a watched session or a sheet question.
 
-A stale control can start a replacement process even when the final response says nothing was pending (isolated adapter check, simulated engine at `da40faf1b`). Delay an interrupt or answer invoked while enabled past the original launch’s exit, both with and without a successor running. Count process starts and identify the launch reached independently of the result; the adapter check alone does not establish what a person can trigger.
+**Delayed controls (RW1, RW6).** [Native window diagnostic](https://github.com/SSFSKIM/MAWS/actions/runs/50584946141/job/156086889798) at `2fb1208e5` (synthetic engine, one Mac, forced delay after a valid click): once the original process exited, Stop started and reached a replacement, and Answer started one without delivering an answer. When another process had already taken over, Stop reached it and Answer reached it with a deliberately reused request ID. Count process starts and identify the launch reached independently of the return value. Keep both timing cases: a refusal after acquisition is too late, and matching a request ID alone does not establish process identity. This demonstrates reachability, not incident frequency.
 
 ## Deferred / Out of Scope
 
@@ -206,8 +206,8 @@ Full session control and review from mobile or web is later, not this delivery; 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
 | RW0 | direct | `a46a95e24` | MAWS #1192 `c4e72377e` | landed | `rw-x1.1` at `15be05fb8`; [gate](https://github.com/SSFSKIM/MAWS/actions/runs/50579269195) |
-| RW1 | direct | `1bce13f54` | MAWS `rw1-native-journeys` | in-flight | X2 scene and assembly; starts at `c4e72377e` |
-| RW2 | direct | `1bce13f54` | doperpowers `rw2-terminal-peer` | in-flight | X2 producers; starts at `ebcf37d2e` against MAWS `c4e72377e` |
+| RW1 | direct | `1bce13f54` | MAWS #1195 | in-flight | X2 scene and assembly; starts at `c4e72377e` |
+| RW2 | direct | `1bce13f54` | [doperpowers #925](https://github.com/SSFSKIM/doperpowers/pull/925) | in-flight | X2 producers; starts at `ebcf37d2e` against MAWS `c4e72377e` |
 | RW3 | spike | — | — | not-dispatched | RW1 + RW2; measured access |
 | RW4 | spec | — | — | not-dispatched | RW3 |
 | RW5 | spec | — | — | not-dispatched | RW4 |
