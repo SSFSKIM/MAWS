@@ -105,7 +105,7 @@ in either manifest.
   ```
 * Omit optional client devices if not needed. Client upgrade/rollback adds
   `old: {root,pin,out}` for the prior build. It does not update a host.
-  For `peer/open` add `pair.initiator: {name,ref,pub,platform}` and the
+  For `peer/open` and the five remote peer RPC scenes add `pair.initiator: {name,ref,pub,platform}` and the
   client's `initiatorAlias`. Stage a different enrolled scratch endpoint on
   that alias, with the same `pair` and an additional `asInitiator:true` in
   its target manifest. Both machines must already allow peer RPC. Only the
@@ -114,7 +114,7 @@ in either manifest.
   consumes both the returned engine and alias. No local spawn fallback.
   In contrast, `A/resume-send` prepares a stopped seat on the target itself.
 
-  **Only for peer/open**, independently stage a new one-slot Ed25519 fixture
+  **For each such pair**, independently stage a new one-slot Ed25519 fixture
   keypair. Keep the private PKCS8 PEM exclusively at the destination scratch
   root as `peer-private.pem`; pin its SPKI public PEM on the initiating host
   as `peer-public.pem`. Both are 0600 regular files. Never use a machine,
@@ -125,6 +125,40 @@ in either manifest.
   starting. Neither proof nor key belongs in logs, a manifest or evidence.
   `peer-claimed` is a one-use marker on both actors: re-stage after any use,
   even if the run was interrupted.
+
+## Peer RPC staging
+
+For `peer/spawn`, `peer/retire`, `peer/stop`, `peer/busy-stop` and
+`peer/busy-query`, use the native slot command below with the selected
+relay key, e.g. `RW_KEY=peer/busy-query:linux/relay/quick`. Use a producer
+with the [X2 RPC extension](../../../docs/doperpowers/specs/2026-12-20-remote-workstation-interfaces.md)
+and a plain product build with the private meter. No prior build. The
+registered Mac profile supplies the 20-session, 10-tab background. It must
+see the actual source and target connected and the distinct `pair.silent`
+machine unavailable. The Mac does not time the action or supply its probe.
+
+A normal halt requires a wakeable job. Only use `stop` and `busy-stop` on
+an already authorized, writable scratch target whose explicit endpoint
+policy allows peer RPC and auto-mode jobs. The harness neither changes that
+policy nor forces a halt. `retire` is a different operation. A bare default
+profile is suitable for spawn, retire and busy-query, not a halt control.
+
+For cold spawn, also set `RW_RPC_CONTROL_MANIFEST` to a second client
+manifest. Only that pair sets `pair.calibration: true` on every copy. It
+needs its own staging generation, scratch roots, Mac device, aliases,
+endpoint identities, port and one-use keypair. Match the member, signed
+head, silent machine, builds, hardware by role and route to the subject.
+The calibration pair starts its own child; the subject makes no initial
+peer dial. All four remote actors participate in quiet and load checks.
+An expired connection invalidates setup; never redial a warm trial or
+replace a stale sample with a ping after the action.
+
+On the other four rows the setup spawn creates the authenticated route.
+Five empty exchanges use that route before any competing traffic. The
+busy rows require evidence of the second launch's hold **and** overlap
+at the initiating daemon. The initiating peer returns the timed receipt;
+the destination audits the claim independently. Keep a failed receipt
+even if the audit proves that execution succeeded.
 
 ## Collect one private native slot
 
@@ -139,7 +173,7 @@ After setup, the Mac and all participating actors sample quiet together.
 Each needs two consecutive one-minute loads under 5 at least 30 s apart.
 Each actor arms on its own clock before the Mac's measurement window opens;
 the final paint freezes the Mac window before the finish requests go out.
-The same private control pipes return the target and, for peer/open, initiator
+The same private control pipes return the target and, for peer actions, initiator
 readings for `<shard>.meta.target`. No manual verdicts or clock subtraction.
 Keep this file private: it includes admission and interval samples, the
 terminal reading, Rule B result and swap-out delta. Missing evidence, a

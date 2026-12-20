@@ -395,6 +395,13 @@ through its return; no pipe time is used for the peer's latency. A hardware
 collection requires these per-ordinal shards and the real paired peer
 trials. The local caller rejects remote keys; it cannot certify a relay.
 
+For remote `peer-rpc` use [paired staging](paired.md#peer-rpc-staging).
+The [loopback checks](../../../e2e/rw.rpc.ts) (`-g 'X2: loopback RPC'`)
+exercise synthetic retire, busy-query and cold spawn over a shaped peer
+channel with a real idle gap. They cannot supply hardware evidence.
+Remote presence and project-log slots still need end-to-end calibration
+on their own connection. They are refused, not absent capabilities.
+
 [Paired staging and invocation](paired.md) specifies the separate operator
 bindings. No operator login, grant or service changes are licensed by this
 test. A paired revocation, enrollment, re-enrollment or repair needs separate
@@ -477,11 +484,10 @@ actors for pilots and oldOut when no prior build is staged.
 
 For hardware, assemble with `collect.ts assemble SHARD_DIR HEADER.json`
 (no loose peer packets). All senders need attested per-ordinal shards.
-The native paired runner writes `<shard>.meta.target` automatically; a
-peer-sender collector must supply its own matching record. The shape is
-`{collection,key,ordinal,window,target,initiator?}`. Match the private
+The paired runner writes `<shard>.meta.target` automatically. The shape is
+`{collection,key,ordinal,window,target,initiator?,control?}`. Match the private
 sidecar window exactly (ID and client UTC boundaries in milliseconds);
 cover the whole interval independently, without subtracting clocks.
 Each actor verdict is `{quiet:true,valid:true,void:false,swapouts:0}`;
-peer/open also requires the initiator. Hardware publication requires
-the independent observers and an attested peer writer, not just this reader.
+every peer row requires the initiator as well. Only cold peer spawn adds
+`control:{target,initiator}` with the same independent load evidence.
