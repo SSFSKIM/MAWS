@@ -1,5 +1,6 @@
 // Operator-only paired runner. SSH owns the private fixture lifetime, not a
 // single measured byte. No enrollment, sign-in, deploy or authorization shim.
+import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
@@ -8,6 +9,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { expect } from '@playwright/test';
 import { z } from 'zod';
 import type { Actors, LoadActor } from '../../../test/support/rw/actor-load';
+import { slot as reserve } from '../../../test/support/rw/collection';
+import { matchRpcClients, rpcTrial } from '../../../test/support/rw/peer-rpc-client';
 import type { AppHost } from '../../../test/support/rw/app-host';
 import type { DepthReply } from '../../../test/support/rw/depth-paired';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
@@ -21,7 +24,8 @@ import { streamMarkers } from '../../../test/support/rw/scenarios';
 import { attachControl, control, type Binding } from '../../../test/support/rw/x2';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from '../launch';
 import type { Native } from './native';
-import type { Driver, Slot } from './rig';
+import { journeys, warm } from './journeys';
+import { runNative, type Driver, type Slot } from './rig';
 import { beginPressure, calibrate } from './route';
 
 type Add = (close:()=>Promise<unknown>)=>void;
@@ -346,6 +350,61 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
     check((await target.ask('verify')).barrier === barrier);
     trials.forEach((trial,i)=>slot.timing?.observe(stream[i].startedAt,trial.end));
     slot.timing?.collected();
+    return trials;
+  }));
+}
+
+// The Mac never opens a peer RPC channel. Its roster stays live while the
+// two remote actors exercise their own authenticated path and return clocks.
+export async function runPairedRpc(slot:Slot,subject:ReturnType<typeof pairedAdmission>):Promise<Trial[]> {
+  const {cell,ordinal,admit,endLoad,hardware:report}=slot;
+  check(process.env.RW_MODE==='paired' && admit && endLoad && report);
+  const control=cell.scene.id==='peer/spawn' ? pairedAdmission(process.env.RW_RPC_CONTROL_MANIFEST) : undefined;
+  const m=subject.manifest;
+  matchRpcClients(cell,m,control?.manifest);
+  const clients=control?[subject,control]:[subject];
+  for(const {manifest,config} of clients) {
+    check(manifest.initiatorAlias && !Object.values(networkInterfaces()).flat().some(n=>n?.address===manifest.pair.address));
+    approvedSsh(manifest.alias,config);
+    approvedSsh(manifest.initiatorAlias,config);
+  }
+  return isolated(m.roots.scratch,async()=>withCleanup(async add=>{
+    const {org}=preflight(m,REPO_ROOT);
+    if(control) check(preflight(control.manifest,REPO_ROOT).org===org);
+    async function boot({manifest,config}:typeof subject) {
+      const target=await remote(manifest,slot,add,config,org);
+      const {cwd,project}=await target.attach();
+      const {seat}=await target.ask('peer-seat');
+      const issued=z.strictObject({cwd:z.literal(cwd),project:z.literal(project),proof:z.string()}).parse(seat);
+      const source=await remote(manifest,slot,add,config,org,issued);
+      await source.attach();
+      return {pair:{source:source.ask,target:target.ask},actors:{target:target.load,initiator:source.load},
+        hardware:{target:target.hardware,initiator:source.hardware}};
+    }
+    const primary=await boot(subject);
+    const matched=control && await boot(control);
+    if(matched) check(isDeepStrictEqual(matched.hardware,primary.hardware));
+    report({client:hardware(m.out),...primary.hardware});
+    Object.assign(process.env,{RW_MAWS_PIN:m.pair.harness,RW_PRODUCT_ROOT:m.roots.product,RW_PRODUCT_PIN:m.pair.product,
+      RW_SMINOS_ROOT:m.roots.sminos,RW_SMINOS_PIN:m.pair.sminos});
+    const background=reserve(randomBytes(16).toString('hex'),'machine/restart:local',ordinal);
+    const trials:Trial[]=[];
+    await runNative(background,journeys,async n=>{
+      const {initiator,silent}=m.pair;
+      check(initiator && silent);
+      const ready=()=>n.app.page.evaluate(async ({expected,silent})=>{
+        const r=await window.maws.invoke('machines.list',undefined);
+        if(!r.ok) return false;
+        const rows=r.value.machines;
+        return expected.every(({ref,name})=>rows.some(row=>!row.local && row.ref===ref && row.name===name && row.state==='up')) &&
+          rows.some(row=>!row.local && row.ref===silent && ['connecting','down'].includes(row.state));
+      },{expected:[m.pair,initiator].map(({ref,name})=>({ref,name})),silent});
+      await warm(n);
+      await expect.poll(ready,{timeout:60_000,message:'peer background coverage'}).toBe(true);
+      trials.push(await rpcTrial(slot,{pair:primary.pair,control:matched?.pair,now:()=>performance.now(),
+        admit:()=>admit({...primary.actors,control:matched?.actors}),endLoad}));
+      check(await ready());
+    },m);
     return trials;
   }));
 }

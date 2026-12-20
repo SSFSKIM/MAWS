@@ -9,7 +9,8 @@ import { runNative } from './support/rw/rig';
 import { journeys } from './support/rw/journeys';
 import { machine, runMachine } from './support/rw/machine';
 import { runLocalPeer } from './support/rw/peer-local';
-import { runPaired } from './support/rw/paired';
+import { isPeerRpcSlot } from '../test/support/rw/peer-rpc-actor';
+import { runPaired, runPairedRpc } from './support/rw/paired';
 import { beginLoad } from './support/rw/route';
 
 test('RW1 native slot',async () => {
@@ -20,7 +21,8 @@ test('RW1 native slot',async () => {
     throw new Error('provide a private evidence directory and ordinal');
   const reserve = RW_KEY?.startsWith('peer/') && !RW_KEY.startsWith('peer/open:') ? peerSlot : slot;
   const reserved = reserve(RW_COLLECTION??'',RW_KEY??'',Number(RW_ORDINAL));
-  if (reserved.cell.sender==='peer' && (reserved.cell.path!=='local' || RW_MODE!=='isolated'))
+  if (reserved.cell.sender==='peer' && !(reserved.cell.path==='local' && RW_MODE==='isolated' ||
+      RW_MODE==='paired' && isPeerRpcSlot(reserved.cell)))
     throw new Error('remote peer measurements require their own verified carrier');
   if (opened(RW_OUTPUT,reserved)) throw new Error('attempt already recorded');
   if (RW_MODE!=='paired' && RW_MODE!=='isolated') throw new Error('explicit RW_MODE required');
@@ -59,7 +61,8 @@ test('RW1 native slot',async () => {
   let completed = false;
   try {
     try {
-      const attempts = await (entry.cell.sender==='peer' ? runLocalPeer(entry) : fixture ? runPaired(entry,lifecycle ? {...journeys,run:machine} : journeys,fixture) :
+      const attempts = await (entry.cell.sender==='peer' ?
+        (fixture ? runPairedRpc(entry,fixture) : runLocalPeer(entry)) : fixture ? runPaired(entry,lifecycle ? {...journeys,run:machine} : journeys,fixture) :
         lifecycle ? runMachine(entry) : runNative(entry,journeys));
       save(RW_OUTPUT,reserved,attempts);
     } catch (error) {

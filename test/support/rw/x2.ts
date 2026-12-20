@@ -91,7 +91,8 @@ export function control(child: ChildProcessWithoutNullStreams, graceMs=25_000) {
       const id = ++seq;
       child.stdin.write(JSON.stringify({...params,id,op}) + '\n');
       // A peer trigger includes its X1 timeout; leave time to report the failed suffix.
-      const line = await bounded(replies.next(),op==='close' ? graceMs : op==='trigger' ? deadline+30_000 : deadline);
+      const line = await bounded(replies.next(),op==='close' ? graceMs :
+        ['trigger','rpcInvoke','rpc-invoke'].includes(op) ? deadline+30_000 : deadline);
       requireEvidence(!line.done, 'missing X2 reply');
       const reply: unknown = JSON.parse(line.value);
       const data = z.looseObject({id:z.literal(id),ok:z.literal(true)}).safeParse(reply);

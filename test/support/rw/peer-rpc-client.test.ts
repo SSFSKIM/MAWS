@@ -1,0 +1,149 @@
+import { expect, test } from 'vitest';
+import { peerSlot } from './collection';
+import { MachineRefSchema } from '../../../src/shared/machine/ref';
+import type { Client } from './paired';
+import { matchRpcClients, rpcTrial } from './peer-rpc-client';
+import example from './example.json';
+
+function fixture(action='stop') {
+  const path='linux/relay/quick';
+  const slot=peerSlot(example.collection,`peer/${action}:${path}`,1);
+  const barrier=`${example.collection}:${slot.cell.key}#1`;
+  const cold=action==='spawn', busy=action.startsWith('busy-');
+  const seat={engine:'a107ce89-fb42-40a6-9954-fca9eea06bc6',alias:'probe-1234abcd'};
+  const plan={barrier,caller:'9db0814a-2236-4b3f-9863-377cd7c548dc',source:'source',target:'target',project:'checkout',
+    engine:cold?null:seat.engine,alias:seat.alias,opId:'peer-'+'1'.repeat(32),opCreated:'2026-12-20T00:00:00.000Z',
+    busyId:busy?'peer-'+'2'.repeat(32):null};
+  const probe={barrier,path,ageMs:210,rtt:[40,40,41,42,40]};
+  const sender={...example.trial.sender,barrier,clock:'peer',start:'invoke',result:slot.cell.scene.effect,
+    marks:[[slot.cell.scene.marks[0],100]],bytes:slot.cell.scene.bytes,hops:{window:'na',route:'real'}};
+  const {wireBytes,...host}=example.trial.executor;
+  const executor={...host,barrier,owner:'peer',result:sender.result,
+    hops:{...host.hops,bridge:'na'},marks:action==='busy-query'?[['receive',900],['snapshot',904]]:host.marks};
+  const receipt={sender,end:100,outcome:'ok',violations:[] as string[],seat:cold?seat:null,
+    probe:cold?null:probe,wireBytes,calls:cold?1:busy?3:2,overlap:busy};
+  const audit={executor,outcome:'ok',violations:[] as string[],holdMs:busy?2000:null};
+  const order:string[]=[];
+  let time=0;
+  const options={delay:0,stale:false,changed:false};
+  function pair(calibration:boolean) {
+    function side(role:string) {
+      let verified=false;
+      return async (op:string,input?:Record<string,unknown>)=>{
+        const head={id:order.length+1,ok:true,barrier};
+        order.push(`${calibration?'control-':''}${role}:${op}`);
+        if(op==='verify') {
+          if(verified && options.changed) throw new Error('changed generation');
+          verified=true;
+          return head;
+        }
+        if(op==='rpc-prepare') {
+          const payload={plan:calibration?null:plan,seat:calibration||!cold?seat:null};
+          if(role==='target') { expect(input).toEqual(payload);return head; }
+          return {...head,...payload,barrier:options.stale?'stale':barrier};
+        }
+        if(op==='rpc-calibrate' && role==='source') {
+          time+=220+options.delay;
+          return calibration?{...head,probe}:head;
+        }
+        if(busy && (op==='rpc-busy' && role==='source' || op==='rpc-held' && role==='target')) return head;
+        if(!calibration && op==='rpc-invoke' && role==='source') {time+=110;return {id:head.id,ok:true,...receipt};}
+        if(!calibration && op==='rpc-audit' && role==='target') {
+          expect(input).toEqual({seat:receipt.seat});return {id:head.id,ok:true,...audit};
+        }
+        throw new Error('unexpected dispatch');
+      };
+    }
+    return {source:side('source'),target:side('target')};
+  }
+  const rig={pair:pair(false),control:cold?pair(true):undefined,now:()=>time,
+    async admit(){order.push('admit');},endLoad(){order.push('freeze');}};
+  return {slot,rig,order,receipt,audit,probe,options,run:()=>rpcTrial(slot,rig)};
+}
+
+test('a busy query has real overlap, separate host clock, and an audit outside the load window',async()=>{
+  const f=fixture('busy-query');
+  const result=await f.run();
+  expect(result.sender).toEqual(f.receipt.sender);
+  expect(result.executor).toEqual({...f.audit.executor,wireBytes:f.receipt.wireBytes});
+  expect(f.order.filter(x=>!x.endsWith(':verify'))).toEqual(['source:rpc-prepare','target:rpc-prepare','admit',
+    'source:rpc-calibrate','source:rpc-busy','target:rpc-held','source:rpc-invoke','freeze','target:rpc-audit']);
+});
+
+test('a cold spawn never primes the subject and bounds calibration age to the actual release',async()=>{
+  const f=fixture('spawn');
+  const result=await f.run();
+  expect(result.probe).toEqual({...f.probe,ageMs:expect.any(Number)});
+  expect(result.probe.ageMs).toBeGreaterThanOrEqual(220);
+  expect(f.order.filter(x=>x.endsWith('calibrate'))).toEqual(['control-source:rpc-calibrate']);
+  expect(f.order.filter(x=>x.endsWith('invoke'))).toEqual(['source:rpc-invoke']);
+  for(const invalid of ['missing','stale','late']) {
+    const bad=fixture('spawn');
+    if(invalid==='missing') bad.rig.control=undefined;
+    if(invalid==='stale') bad.options.stale=true;
+    if(invalid==='late') bad.options.delay=61_000;
+    await expect(bad.run()).rejects.toThrow();
+    expect(bad.order).not.toContain('source:rpc-invoke');
+  }
+});
+
+test('a missing sender confirmation preserves the independent successful host execution',async()=>{
+  const f=fixture('retire');
+  Object.assign(f.receipt,{outcome:'unknown',violations:['ambiguous']});
+  Object.assign(f.receipt.sender,{result:'unknown',marks:[]});
+  expect(await f.run()).toMatchObject({outcome:'unknown',violations:['ambiguous'],executor:{result:'retired'}});
+});
+
+test('a reported effect without the host suffix is a failed observation, not a setup omission or a success',async()=>{
+  const f=fixture();
+  f.audit.outcome='partial';
+  f.audit.executor.marks.pop();
+  f.audit.executor.result='unknown';
+  expect(await f.run()).toMatchObject({outcome:'partial',violations:['false-state'],sender:{marks:[],result:'unknown'},
+    executor:{marks:[['receive',900],['admit',903]]}});
+});
+
+test('reject wrong actors, inconsistent host claims, invalid calibration or pressure and changed generations',async()=>{
+  for(const corrupt of [
+    (f:Fixture)=>{f.receipt.sender.barrier='stale';},(f:Fixture)=>{f.audit.executor.owner='A';},
+    (f:Fixture)=>{f.audit.executor.hops.endpoint='standin';},(f:Fixture)=>{f.audit.executor.marks.shift();},
+    (f:Fixture)=>{f.audit.executor.marks.pop();},(f:Fixture)=>{f.probe.rtt.pop();},
+    (f:Fixture)=>{f.receipt.overlap=false;},(f:Fixture)=>{f.receipt.calls=2;},
+    (f:Fixture)=>{f.audit.holdMs=1999;},(f:Fixture)=>{f.options.changed=true;},
+  ]) {
+    const f=fixture('busy-stop');corrupt(f);
+    await expect(f.run()).rejects.toThrow();
+    expect(f.order).toContain('freeze');
+  }
+});
+type Fixture=ReturnType<typeof fixture>;
+
+
+function client(n:number):Client {
+  const generation=String(n).repeat(32);
+  return {version:'rw-paired.1',role:'client',alias:'rw-target'+n,initiatorAlias:'rw-source'+n,device:'client'+n,
+    roots:{scratch:'/tmp/rw-'+generation.slice(0,8),harness:'/h',product:'/p',sminos:'/s'},out:'a'.repeat(64),
+    pair:{generation,harness:'b'.repeat(40),product:'c'.repeat(40),sminos:'d'.repeat(40),member:'fixture',head:'head',
+      name:'target'+n,pub:'target-pub'+n,ref:MachineRefSchema.parse('abcdefghijklmnop'+n),platform:'linux',silent:MachineRefSchema.parse('silentabcdefghij'),
+      address:'100.64.1.7',port:5678+n,...(n===2 && {calibration:true as const}),
+      initiator:{name:'source'+n,pub:'source-pub'+n,ref:MachineRefSchema.parse('ponmlkjihgfedcba'+n),platform:'macos'}}};
+}
+
+test('a cold calibration requires independently staged identities but the same hardware roles, roster and revisions',()=>{
+  const {cell}=fixture('spawn').slot;
+  const subject=client(1);
+  expect(()=>matchRpcClients(cell,subject,client(2))).not.toThrow();
+  expect(()=>matchRpcClients(cell,subject)).toThrow();
+  expect(()=>matchRpcClients(fixture().slot.cell,subject,client(2))).toThrow();
+  for(const change of [
+    (m:Client)=>{delete m.pair.calibration;},(m:Client)=>{m.pair.head='other';},
+    (m:Client)=>{m.pair.initiator!.ref=subject.pair.ref;},(m:Client)=>{m.pair.pub=subject.pair.initiator!.pub;},
+    (m:Client)=>{m.pair.harness='e'.repeat(40);},(m:Client)=>{m.device=subject.device;},
+    (m:Client)=>{m.pair.initiator!.platform='linux';},(m:Client)=>{m.roots.scratch=subject.roots.scratch;},
+    (m:Client)=>{m.initiatorAlias=subject.alias;},(m:Client)=>{m.pair.generation=subject.pair.generation;},
+    (m:Client)=>{m.pair.port=subject.pair.port;},(m:Client)=>{m.pair.ref=subject.pair.silent!;},
+  ]) {
+    const m=client(2);change(m);
+    expect(()=>matchRpcClients(cell,subject,m)).toThrow();
+  }
+});
