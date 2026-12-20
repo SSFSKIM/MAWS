@@ -1,8 +1,10 @@
 // Paired X1 uses two separately prepared manifests. A client's manifest
 // neither names a remote path nor authorizes a target application.
-import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { arch, cpus, release, totalmem } from 'node:os';
+import { lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isIPv4, isIPv6 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
@@ -118,7 +120,23 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
       const device = role === 'p' ? m.device : m[role];
       check(device);
       const read = (name:string) => readPrivate(join(p,'org',name+'.json'));
+      check(isDeepStrictEqual(readdirSync(join(p,'device')),['keys.json']));
       privatePath(join(p,'device','keys.json'));
+      const files = readdirSync(join(p,'org'));
+      check(files.every(file => ['registration.json','chain.json','access.json','signing.json','grants.json'].includes(file)));
+      // Even a valid registration can finish an earlier rekey or replay
+      // account mutations at launch. Only settled stores are inert.
+      const registration = z.object({
+        rekey:z.never().optional(),signing:z.literal(true).optional(),grants:z.literal(true).optional(),
+      }).parse(read('registration'));
+      if (registration.signing || files.includes('signing.json')) {
+        const empty = z.array(z.never()).length(0);
+        z.object({version:z.literal(1),pending:z.null(),deliveries:empty,abandoned:empty}).parse(read('signing'));
+      }
+      if (registration.grants || files.includes('grants.json')) {
+        const settled = z.union([z.literal('done'),z.strictObject({refused:z.string().min(1)})]);
+        z.object({version:z.literal(1),issued:z.array(z.object({delivered:settled}))}).parse(read('grants'));
+      }
       z.object({version:z.literal(1), signedOut:z.literal(false),hub:z.literal(hub),org:z.literal(org),
         device:z.literal(device),member:z.object({id:z.literal(pair.member)}),
         anchor:z.object({genesis:z.literal(stage.orgGenesis),head:z.literal(pair.head)})}).parse(read('registration'));
@@ -130,6 +148,8 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
       check(isDeepStrictEqual(readdirSync(join(p,'mawsd')),['endpoint']));
       z.object({ref:z.literal(actor.ref)}).parse(readPrivate(join(p,'machine.json')));
       const endpoint = join(p,'mawsd','endpoint');
+      const inert = ['org.json','enrollment.json','machine-key.json','grants.json','legacy.json','policy.json'];
+      check(readdirSync(endpoint).every(name => inert.includes(name)));
       const read = (name:string) => readPrivate(join(endpoint,name+'.json'));
       z.object({state:z.literal('org-listed'),hub:z.literal(hub),org:z.literal(org),ref:z.literal(actor.ref),
         name:z.literal(actor.name)}).parse(read('enrollment'));
@@ -186,25 +206,60 @@ export function preflight(m:Manifest,harness:string) {
 }
 
 type Meter = {revision:number;up:number;down:number};
-export function verifyAttempt(path:string,before:Meter,after:Meter & {carrier:string|null;stable:boolean}) {
+type Leg = Meter & {carrier:string|null;stable:boolean};
+export function verifyAttempt(path:string,before:Meter,after:Leg,direction:'up'|'down'|'both'='both') {
   check(after.stable && after.revision === before.revision && after.carrier === path.split('/')[1] &&
-    after.up > before.up && after.down > before.down);
+    after.up >= before.up && after.down >= before.down &&
+    (direction === 'down' || after.up > before.up) && (direction === 'up' || after.down > before.down));
   return after.up + after.down - before.up - before.down;
+}
+
+export function verifySettle(path:string,observer:Meter,paint:Leg,responder:Meter,answer:Leg) {
+  return verifyAttempt(path,observer,paint,'down') + verifyAttempt(path,responder,answer,'up');
 }
 
 type Cleanup = () => Promise<unknown>;
 export async function withCleanup<T>(body:(add:(step:Cleanup)=>void)=>Promise<T>) {
   const steps:Cleanup[] = [];
-  try { return await body(step => { steps.push(step); }); }
-  finally {
-    const failures:unknown[] = [];
-    for (const close of steps.reverse()) {
-      try { await close(); } catch (error) { failures.push(error); }
-    }
-    if (failures.length) throw new AggregateError(failures,'paired fixture cleanup failed');
+  let result:{ok:true;value:T}|{ok:false;error:unknown};
+  try { result = {ok:true,value:await body(step => { steps.push(step); })}; }
+  catch (error) { result = {ok:false,error}; }
+  const failures:unknown[] = [];
+  for (const close of steps.reverse()) {
+    try { await close(); } catch (error) { failures.push(error); }
   }
+  if (failures.length) throw new AggregateError(failures,'paired fixture cleanup failed');
+  if (!result.ok) throw result.error;
+  return result.value;
 }
 
+export function pairedAdmission(filename:string|undefined) {
+  check(filename);
+  return {manifest:readManifest(filename,'client'),config:join(dirname(filename),'ssh_config')};
+}
+
+export function requireCoverage(scene:string,pair:Pair) {
+  if (['machine/restart','machine/silent'].includes(scene) || scene.endsWith('/wake-attention'))
+    check(pair.silent && pair.silent !== pair.ref);
+}
+
+export function endpointEnv(scene:string):Record<string,string> {
+  if (scene === 'A/old-peer') return {MAWS_E2E_ENDPOINT_WITHOUT:'rl2.agent-scope'};
+  if (scene === 'B/old-peer') return {MAWS_E2E_ENDPOINT_WITHOUT:'rl2.send-now,rl2.session-acts'};
+  return {};
+}
+
+export function checkPeer(scene:string,ordinal:number,params:unknown) {
+  const local = z.strictObject({ordinal:z.literal(ordinal)});
+  if (scene === 'A/resume-send') return local.parse(params);
+  check(scene === 'peer/open');
+  return local.extend({engine:id,alias:id}).parse(params);
+}
+
+export function ownedDepth(input:Record<string,unknown>,seats:Set<string>,apps:Set<string>) {
+  if (input.op === 'arm' || input.op === 'bind')
+    check(typeof input.session === 'string' && (input.op === 'bind' ? apps : seats).has(input.session));
+}
 
 // No ambient SSH configuration, DNS fallback to an unconfigured alias, agent
 // forwarding, remote path or shell interpolation. Both hosts pre-stage the rig.
@@ -281,4 +336,70 @@ export function fixtureRequest(name:string,input:unknown,cwd:string,seats:Set<st
       })}).parse(input);
     default: throw new Error('unsupported paired control');
   }
+}
+
+export const hardwareSchema = z.strictObject({
+  platform:z.enum(['linux','macos']), arch:id, cpu:z.string().trim().min(1).max(256),
+  cores:z.int().positive(), memory:z.int().positive(), release:z.string().trim().min(1).max(128),
+  out:base.out, oldOut:base.out.optional(),
+});
+export type Hardware = z.infer<typeof hardwareSchema>;
+function hostClass() {
+  const mac = process.platform === 'darwin';
+  check(mac || process.platform === 'linux');
+  const processors = cpus();
+  return {
+    platform:mac ? 'macos':'linux',arch:arch(),cpu:processors[0]?.model,cores:processors.length,memory:totalmem(),
+    release:release() + (mac ? '/' + execFileSync('/usr/bin/sw_vers',['-buildVersion'],{encoding:'utf8'}).trim() : ''),
+  };
+}
+export function hardware(out:string,oldOut?:string,read=hostClass):Hardware {
+  return hardwareSchema.parse({...read(),out,...(oldOut && {oldOut})});
+}
+
+export function pairedEndpoint(pid:number|undefined,welcome:{pid:number;build:string},build:string|null) {
+  check(pid && pid > 1 && build && /^[a-f0-9]{16}$/.test(build) && welcome.pid === pid && welcome.build === build);
+  return {pid,build};
+}
+
+type Seat = {cwd:string;project:string};
+function seatMessage(pair:Pair,org:string,barrier:string,seat:Seat) {
+  const initiator = pair.initiator;
+  check(initiator && initiator.ref !== pair.ref && initiator.name !== pair.name && initiator.pub !== pair.pub);
+  const {cwd,project} = peerBinding(pair,org,seat);
+  return Buffer.from(JSON.stringify(['rw-peer/open.1',barrier,pair.generation,org,pair.head,pair.member,
+    pair.ref,pair.name,pair.pub,initiator.ref,initiator.name,initiator.pub,cwd,project]));
+}
+function claim(root:string) {
+  // Remains with the staged enrollment. Retrying an interrupted setup
+  // requires fresh staging rather than a second use of a signed seat.
+  writeFileSync(join(root,'peer-claimed'),'',{flag:'wx',mode:0o600});
+}
+
+export function issueSeat(root:string,pair:Pair,org:string,barrier:string,seat:Seat,declared:unknown) {
+  // An index UUID or a known project alone is not a published location.
+  // Require the declaration's canonical checkout and sminos identity.
+  z.object({
+    directory:z.literal(seat.cwd),org:z.object({smnsId:z.literal(seat.project)}),
+    hidden:z.literal(false).optional(),hub:z.literal(true).optional(),
+  }).parse(declared);
+  const path = join(root,'peer-private.pem');
+  privatePath(path);
+  const key = createPrivateKey(readFileSync(path));
+  check(key.asymmetricKeyType === 'ed25519');
+  const proof = sign(null,seatMessage(pair,org,barrier,seat),key).toString('base64url');
+  claim(root);
+  return {...seat,proof};
+}
+
+export function acceptSeat(root:string,pair:Pair,org:string,barrier:string,input:unknown) {
+  const path = join(root,'peer-public.pem');
+  privatePath(path);
+  const publicKey = readFileSync(path,'utf8');
+  check(publicKey.startsWith('-----BEGIN PUBLIC KEY-----'));
+  const key = createPublicKey(publicKey);
+  const {proof,...seat} = z.strictObject({proof:z.string().regex(/^[A-Za-z0-9_-]{86}$/),cwd:z.string(),project:z.string()}).parse(input);
+  check(key.asymmetricKeyType === 'ed25519' && verify(null,seatMessage(pair,org,barrier,seat),key,Buffer.from(proof,'base64url')));
+  claim(root);
+  return peerBinding(pair,org,seat);
 }

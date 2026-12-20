@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { expect } from '@playwright/test';
 import { z } from 'zod';
@@ -11,10 +11,10 @@ import type { AppHost } from '../../../test/support/rw/app-host';
 import type { DepthReply } from '../../../test/support/rw/depth-paired';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
 import {
-  approvedSsh, check, matchPair, peerBinding, preflight, readManifest,
-  serialControl, verifyAttempt, withCleanup, type Client,
+  approvedSsh, check, hardware, hardwareSchema, matchPair, pairedAdmission, peerBinding, preflight, requireCoverage,
+  serialControl, verifyAttempt, verifySettle, withCleanup, type Client,
 } from '../../../test/support/rw/paired';
-import { NativeRoute } from '../../../test/support/rw/route';
+import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
 import type { Pressure } from '../../../test/support/rw/route-transfer';
 import { streamMarkers } from '../../../test/support/rw/scenarios';
 import { attachControl, control, type Binding } from '../../../test/support/rw/x2';
@@ -24,7 +24,7 @@ import type { Driver, Slot } from './rig';
 import { beginPressure, calibrate } from './route';
 
 type Add = (close:()=>Promise<unknown>)=>void;
-type Start = {project:string;cwd:string};
+type Start = {project:string;cwd:string;proof:string};
 
 async function remote(m:Client,slot:Slot,add:Add,config:string,org:string,peer?:Start) {
   const {cell,ordinal,collection} = slot;
@@ -37,16 +37,19 @@ async function remote(m:Client,slot:Slot,add:Add,config:string,org:string,peer?:
   const ask = (op:string,input:Record<string,unknown>={}) => transport.ask(op,{input});
   const boot = await ask('boot',{pair:m.pair,key:cell.key,ordinal,collection,peer});
   const profile = z.string().regex(/^\/(?:private\/)?tmp\/rw-[a-zA-Z0-9_-]{6,20}\/p$/);
-  const {userData,sminosHome} = z.object({
+  const observed = hardwareSchema.parse(boot.hardware);
+  check(observed.platform === actor.platform);
+  const {userData,sminosHome,endpoint} = z.object({
+    endpoint:z.strictObject({pid:z.int().min(2),build:z.string().regex(/^[a-f0-9]{16}$/)}),
     userData:profile,sminosHome:z.string().regex(/^\/(?:private\/)?tmp\/mws-[a-zA-Z0-9_-]+$/),
   }).parse(boot.binding);
   const binding:Binding = {
-    userData,sminosHome,machine:actor.name,member:m.pair.member,
+    userData,sminosHome,endpoint,machine:actor.name,member:m.pair.member,
     claudeConfigDir:join(userData,'claude-config'),rl10Path:join(userData,'mawsd','endpoint','rl10.json'),
-    ...(peer && {peerTarget:peerBinding(m.pair,org,peer)}),
+    ...(peer && {peerTarget:peerBinding(m.pair,org,{cwd:peer.cwd,project:peer.project})}),
   };
   check(isDeepStrictEqual(binding,boot.binding));
-  return {ask,binding,attach:(spawnPeer?:Parameters<typeof attachControl>[2]) => attachControl({
+  return {ask,binding,hardware:observed,attach:(spawnPeer?:Parameters<typeof attachControl>[2]) => attachControl({
     ask:(name,params={}) => name === 'start' ? ask('start',params) : ask('x2',{name,params}),
     close:transport.close,
   },binding,spawnPeer)};
@@ -74,7 +77,7 @@ function controls(ask:Ask,claudeConfigDir:string) {
       return z.object({stem:z.string().regex(/^rw-diff-[0-9a-f-]{36}$/),port:z.int().min(1024).max(65535)})
         .parse(await value('bulk-start'));
     },
-    async verify(session,name,length) { return await value('bulk-verify',{session,name,length}) === true; },
+    async verify(session,name,length,index=0) { return await value('bulk-verify',{session,name,length,index}) === true; },
     async close() { await ask('bulk-stop'); },
   };
   return {appHost,host,depth,pressure};
@@ -114,9 +117,9 @@ async function openDevice(m:Client,role:Role,host:string,route:NativeRoute,add:A
   mkdirSync(sminos,{mode:0o700});
   return async (build = m.roots.product) => {
     const config = {bundle:join(build,'out/main'),socket,host,ref,address,alternates:m.pair.alternates,port,direct:route.direct};
-    writeFileSync(preload,'require('+JSON.stringify(factory)+').install('+JSON.stringify(config)+');\n',{mode:0o600});
+    writeFileSync(preload,'require('+JSON.stringify(join(REPO_ROOT,'test/support/rw/watch-main.cjs'))+'); require('+JSON.stringify(factory)+').install('+JSON.stringify(config)+');\n',{mode:0o600});
     const opened = await launchMaws({
-      root:build,hostReady,userData:join(m.roots.scratch,role),requireFirst:preload,keepConfigHome:true,
+      root:build,privateEvidence:true,hostReady,userData:join(m.roots.scratch,role),requireFirst:preload,keepConfigHome:true,
       env:{HOME:home,TMPDIR:root,SMINOS_HOME:sminos,MAWS_MACHINE_NAME:'rw-'+role,
         ...(!route.direct && {MAWS_E2E_REMOTE_CARRIER:'relay'})},
     });
@@ -147,15 +150,13 @@ async function isolated<T>(scratch:string,task:()=>Promise<T>) {
   }
 }
 
-export async function runPaired(slot:Slot,driver:Driver):Promise<Trial[]> {
+export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<typeof pairedAdmission>):Promise<Trial[]> {
   const {cell,ordinal,collection} = slot;
-  const filename = process.env.RW_PAIRED_MANIFEST;
-  if (!filename || process.env.RW_MODE !== 'paired') throw new Error('explicit paired mode and private manifest required');
-  const m = readManifest(filename,'client');
+  check(process.env.RW_MODE === 'paired');
+  const {manifest:m,config} = admitted;
   const {pair} = m;
   matchPair(pair,pair,cell.path);
   check(!Object.values(networkInterfaces()).flat().some(n => n?.address === pair.address));
-  const config = join(dirname(filename),'ssh_config');
   const scene = cell.scene;
   const matched = ['launch','restore','enroll','repair'].includes(scene.start) ||
     /\/(cut-before|queued|queue-race|lost-reply)$/.test(scene.id);
@@ -166,7 +167,7 @@ export async function runPaired(slot:Slot,driver:Driver):Promise<Trial[]> {
     check(pair.initiator && m.initiatorAlias && m.initiatorAlias !== m.alias);
     approvedSsh(m.initiatorAlias,config);
   }
-  if (driver.silent || ['machine/restart','machine/silent'].includes(scene.id) || scene.id.endsWith('/wake-attention')) check(pair.silent && pair.silent !== pair.ref);
+  requireCoverage(scene.id,pair);
   if (scene.id.endsWith('/revoked') || /machine\/(pair|re-enroll|repair)$/.test(scene.id))
     throw new Error('separately authorized account or service operation required');
   const streaming = scene.id.endsWith('/stream');
@@ -176,33 +177,57 @@ export async function runPaired(slot:Slot,driver:Driver):Promise<Trial[]> {
   const {barrier} = observe;
   return isolated(m.roots.scratch,async () => withCleanup(async add => {
     const {host,org} = preflight(m,REPO_ROOT);
+    const client = hardware(m.out,m.old?.out);
     const scratch = join(m.roots.scratch,'run');
     mkdirSync(scratch,{mode:0o700});
     add(async () => rmSync(scratch,{recursive:true,force:true}));
     const target = await remote(m,slot,add,config,org);
+    let initiate:Parameters<typeof attachControl>[2];
     const producer = await target.attach(async start => {
-      check(scene.id === 'peer/open');
-      const source = await remote(m,slot,add,config,org,start);
-      const initiator = await source.attach();
-      const caller = await initiator.terminal(ordinal,'small');
-      const result = await initiator.spawnOn({...start,caller:caller.engine,machine:pair.name,ref:pair.ref});
-      check((await source.ask('verify')).barrier === barrier);
-      return result;
+      check(scene.id === 'peer/open' && initiate);
+      return initiate(start);
     });
     const {cwd,project} = producer;
     peerBinding(pair,org,{cwd,project});
+    const rig = {client,target:target.hardware};
+    if (scene.id === 'peer/open') {
+      // Keep the signature outside X2. Only the destination may name the
+      // fresh checkout; the initiator independently checks its one-shot seal.
+      const {seat} = await target.ask('peer-seat');
+      const issued = z.strictObject({cwd:z.literal(cwd),project:z.literal(project),proof:z.string()}).parse(seat);
+      const source = await remote(m,slot,add,config,org,issued);
+      const initiator = await source.attach();
+      const caller = await initiator.terminal(ordinal,'small');
+      initiate = async start => {
+        check(start.cwd === cwd && start.project === project && (await target.ask('verify')).barrier === barrier);
+        const result = await initiator.spawnOn({cwd,project,caller:caller.engine,machine:pair.name,ref:pair.ref});
+        check((await source.ask('verify')).barrier === barrier);
+        return result;
+      };
+      slot.hardware?.({...rig,initiator:source.hardware});
+    } else slot.hardware?.(rig);
     const adapter = controls(target.ask,target.binding.claudeConfigDir);
     const route = new NativeRoute(cell.path);
     const open = await openDevice(m,'p',host,route,add,scene.start !== 'launch');
-    let build = scene.id.endsWith('/upgrade') && m.old ? m.old.root : m.roots.product;
+    const [initial,transition] = transitionRoots(scene.id,m.roots.product,m.old?.root);
+    let build = initial;
     let app = await open(build);
     await ready(app,m,route);
-    let second:MawsLaunch|undefined;
+    const other = scene.id.endsWith('/settle') ? new NativeRoute(cell.path) : null;
+    const second = other ? await (await openDevice(m,'responder',host,other,add))() : null;
+    if (second && other) await ready(second,m,other);
     let competing:string|undefined;
-    let bulk:(()=>Promise<void>)|undefined;
-    let refresh:(()=>Promise<void>)|undefined;
-    const meter = () => ({...route.traffic,revision:route.revision});
-    const origins:ReturnType<typeof meter>[] = [];
+    let bulk:Awaited<ReturnType<typeof beginPressure>>|undefined;
+    const meter = (leg:NativeRoute) => ({...leg.traffic,revision:leg.revision});
+    const snapshot = () => ({primary:meter(route),other:other && meter(other)});
+    let origin:ReturnType<typeof snapshot>|undefined;
+    let final:ReturnType<typeof snapshot>|undefined;
+    const wire = wireWindows(() => route.carrierBytes + (other?.carrierBytes ?? 0));
+    let restored:ReturnType<NativeRoute['afterCut']>|undefined;
+    let confirmed:Promise<boolean>|undefined;
+    let remaining = stream.length;
+    let observerLink:ReturnType<typeof link>|undefined;
+    let responderLink:ReturnType<typeof link>|undefined;
     const probes:Trial['probe'][] = [];
     let sample:()=>Trial['probe'];
     let cuts = 0, restores = 0, launches = 0;
@@ -219,31 +244,27 @@ export async function runPaired(slot:Slot,driver:Driver):Promise<Trial[]> {
       host:adapter.host,appHost:adapter.appHost,depth:adapter.depth,
       defer:add,diagnostics:slot.diagnostics,
       get app(){ return app; },
-      async second(){
-        check(m.responder);
-        if (!second) {
-          const other = new NativeRoute(cell.path);
-          second = await (await openDevice(m,'responder',host,other,add))();
-          await ready(second,m,other);
-        }
-        return second;
-      },
+      async second(){ check(second); return second; },
       async restart(beforeLaunch){
         await app.app.close();
         launches++;
-        beforeLaunch?.();
+        await beforeLaunch?.();
         app = await open(build);
         return app;
       },
       async transition(){
-        check(m.old);
-        build = build === m.roots.product ? m.old.root : m.roots.product;
+        check(transition && build === initial);
+        build = transition;
         await n.restart();
       },
       cut(){ check(matched && cuts === restores); cuts++; route.cut(); },
-      restore(){ check(restores < cuts); restores++; route.restore(); },
+      restore(){
+        if (restores === cuts) return;
+        restored = route.afterCut();
+        restores++;
+        route.restore();
+      },
       dropReplies(){ check(matched); route.dropReplies(); },
-      async recalibrate(){ check(refresh && matched); await refresh(); },
       async pressure(){
         if (!scene.quiet) return;
         check(competing && !bulk);
@@ -253,39 +274,68 @@ export async function runPaired(slot:Slot,driver:Driver):Promise<Trial[]> {
     };
     await driver.warm?.(n);
     if (scene.quiet) competing = await driver.busy?.(n);
-    const controlRoute = matched ? new NativeRoute(cell.path) : route;
-    const ping = matched ? await (await openDevice(m,'control',host,controlRoute,add))() : app;
+    const controlRoute = matched ? new NativeRoute(cell.path) : other ?? route;
+    const calibrationBuild = scene.id.endsWith('/rollback') ? transition : m.roots.product;
+    const ping = matched ? await (await openDevice(m,'control',host,controlRoute,add))(calibrationBuild) : second ?? app;
     if (matched) await ready(ping,m,controlRoute);
-    refresh = async () => {
+    n.recalibrate = async () => {
       sample = await calibrate(controlRoute,ping.app,pair.ref,barrier);
     };
-    await refresh();
+    await slot.admit?.();
+    await n.recalibrate();
     await ready(app,m,route);
-    for (const [i,item] of stream.entries()) item.onStart(() => {
-      probes[i] = {...sample(),barrier:item.barrier};
-      origins[i] = meter();
-    });
+    for (const [i,item] of stream.entries()) {
+      item.onStart(() => {
+        bulk?.trigger();
+        probes[i] = {...sample(),barrier:item.barrier};
+        origin ??= snapshot();
+        wire.start(i);
+      });
+      item.onEnd(() => {
+        wire.end(i);
+        if (--remaining === 0) {
+          final = snapshot();
+          observerLink = link(app,m).catch(() => null);
+          if (second) responderLink = link(second,m).catch(() => null);
+          if (restored) {
+            const revision = route.revision;
+            const confirm = restored;
+            confirmed = observerLink.then(seen => {
+              check(seen && revision === route.revision);
+              confirm({state:'up',carrier:seen.carrier});
+              return true;
+            }).catch(() => false);
+          }
+          slot.endLoad?.();
+        }
+      });
+    }
     let returned:Executor|Executor[];
-    try { returned = await driver.run(n); }
-    finally { if (bulk) await bulk(); }
+    try {
+      returned = await driver.run(n);
+      stream.forEach(item => item.stop());
+      wire.audited();
+    } finally { if (bulk) await bulk(); }
     check(!scene.quiet || bulk);
     const reports = Array.isArray(returned) ? returned : [returned];
-    check(reports.length === stream.length && origins.length === stream.length && cuts === restores);
-    const final = meter();
-    const endLink = await link(app,m);
+    check(reports.length === stream.length && origin && final && cuts === restores);
+    slot.diagnostics?.({wire:await wire.diagnostics(route.wireBytes + (other?.wireBytes ?? 0))});
+    const endLink = await observerLink;
     check(endLink && !endLink.switched);
     const changed = cuts > 0 || launches > 0;
-    if (changed) {
-      check(matched && endLink.carrier === cell.path.split('/')[1] && final.revision > origins[0].revision &&
-        final.up > origins[0].up && final.down > origins[0].down);
-    } else verifyAttempt(cell.path,origins[0],{...final,...endLink});
-    const trials = reports.map((report,i) => {
-      const start = origins[i];
-      const until = origins[i+1] ?? final;
-      const wireBytes = until.down + until.up - start.down - start.up;
-      check(wireBytes > 0);
+    if (second) {
+      const replyLink = await responderLink;
+      check(!changed && origin.other && final.other && replyLink && !replyLink.switched);
+      verifySettle(cell.path,origin.primary,{...final.primary,...endLink},origin.other,{...final.other,...replyLink});
+    } else if (changed) {
+      if (restored) check(await confirmed);
+      check(matched && endLink.carrier === cell.path.split('/')[1] && final.primary.revision > origin.primary.revision &&
+        final.primary.up > origin.primary.up && final.primary.down > origin.primary.down);
+    } else verifyAttempt(cell.path,origin.primary,{...final.primary,...endLink});
+    const trials = await Promise.all(reports.map(async (report,i) => {
+      const wireBytes = await wire.bytes(i);
       return stream[i].finish({...report,wireBytes},probes[i],'real');
-    });
+    }));
     check((await target.ask('verify')).barrier === barrier);
     trials.forEach((trial,i)=>slot.timing?.observe(stream[i].startedAt,trial.end));
     slot.timing?.collected();

@@ -52,7 +52,8 @@ import type { MachineRef } from '../../src/shared/machine/ref';
 import { pipeTo, type LoopbackPipe } from '../../test/support/loopback-pipe';
 import { startFakeSminos, type FakeSminos, type LaneAPlane, type LaneASession } from './fake-sminos';
 import { startLocalOrg, type LocalOrg } from './local-org';
-import type { Binding, Producer } from '../../test/support/rw/x2';
+import { currentBuildIdOf } from '../../src/engine-host/supervisor-files';
+import { endpointOf, type Binding, type Producer } from '../../test/support/rw/x2';
 import { startProfileDaemon, type ProfileDaemon } from './profile-daemon';
 
 const REPO_ROOT = resolve(__dirname, '../..');
@@ -222,7 +223,10 @@ export async function startRemoteScene(opts: {
     await endpointUp();
 
     const rl10Path = join(bUserData, 'mawsd', 'endpoint', 'rl10.json');
+    const launch = () => endpointOf(daemon.pid,
+      currentBuildIdOf(join(opts.b?.buildRoot ?? REPO_ROOT,'out/main/mawsd.js')),daemon.welcome);
     const producer = await opts.attach?.({
+      endpoint:launch(),
       rl10Path, userData: daemon.userData, sminosHome: daemon.sminosHome,
       claudeConfigDir: daemon.claudeConfigDir, machine: B_NAME, member: org.admin.member,
     });
@@ -296,7 +300,7 @@ export async function startRemoteScene(opts: {
       await endpointUp();
       await expect.poll(() => readFileSync(rl10Path, 'utf8') !== before, { timeout: ENDPOINT_WITHIN_MS, message: `the new B's rl10.json\n${daemon.log().slice(-4000)}` }).toBe(true);
       if (producer) {
-        await producer.reconnected();
+        await producer.reconnected(launch());
         // A byte-identical report need not be re-signed. Check authority here;
         // the restart journey additionally requires a new post-restart marker on RL2.
         await expect.poll(() => {

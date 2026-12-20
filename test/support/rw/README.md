@@ -269,8 +269,8 @@ and [X2](../../../docs/doperpowers/specs/2026-12-20-remote-workstation-interface
 MAWS `06d4ef1ab`, implement the approved `a46a95e24` composite (dispatch
 `1bce13f54`). Reference X1: `c4e72377e78ec5d6ce45005c25a7db243709f0f1`.
 The corresponding doperpowers fixture is
-`d840c35b2626a435fbf1df3a36c5b7dfc41f1187` or a compatible, explicitly
-pinned revision. Install the MAWS reader before activating the joint producer.
+`4a0aaa4b89cee1edd5ee3ca4b1c5b1c594b946f3` or a compatible, explicitly
+pinned reader-aware `rw-x2.2` revision. Install the MAWS reader before activating the joint producer.
 No production behavior changes. The legacy latency and wake gates do not call
 this two-tree rig or certify its observations.
 
@@ -294,11 +294,14 @@ deliver a **new** ordinary request on that engine's authorized watch, not
 necessarily sign identical listing fields again. Next: select a small
 terminal while its first snapshot is withheld, and interrupt Send on another
 carrier after one independently observed entry and before releasing the
-held reply. The observer survives the client restart. The four separate
+held reply. The observer survives the client restart. The four cross-launch
 stale tests hold a real Stop or answer between window input and handling,
 end the original launch and optionally create a successor. A new acquisition
 or a hit on the successor fails the check even when the call was refused.
-These cases are regression probes, never latency samples. Keep every artifact,
+A fifth test delays Stop into another turn of the same launch. Interrupted
+Send checks one entry and its distinct new row; its logged outcome and
+violation codes separately report whether the new sender recovered the
+claim. These are regression probes, never latency samples. Keep every artifact,
 trace, fixture control, raw failure and host detail on the private rig.
 
 For a candidate, point `RW_PRODUCT_ROOT` and `RW_PRODUCT_PIN` at its own clean
@@ -307,6 +310,24 @@ the corpus and X1/X2 frozen. An interrupted transition additionally requires
 `RW_OLD_ROOT` and `RW_OLD_PIN`; no fallback to the current build. Supply a new
 collection for every run. Record both product and fixture revisions and the
 actual build outputs at RW3; a checkout SHA alone cannot verify ignored builds.
+
+The local A watch observer requires the same unpackaged E2E diagnostics
+seam on every measured pin (including a separately pinned, instrumented
+older reference). Only the scratch daemon preload tags a page's bridge GET.
+Unmarked state feeds never prove a page. The Mac binds the successful watch
+reply and plane to the requesting window, machine, session and optional
+agent; the selected reader must match X2, including across a reset. Reader
+identities stay private. No observer or an ambiguous binding blocks credit.
+
+Absence applies to a demonstrated reference gap only. Before measuring a
+change that enables one of these paths, add and freeze its native adapter
+on **both** sides of the comparison: terminal idle expiry and first wake
+without viewer interest, explicit queue item identity through release,
+turn change and expiry, standalone folder selection and resource/version
+proof for Files, Review, shell and preview, and target-side creation for
+remote folder chat. Local project New chat already uses the real action
+and daemon intent. A local draft is not remote creation; an after-turn
+refusal is not a queue. New or unknown APIs never earn substitute results.
 
 ### One native slot
 
@@ -323,7 +344,7 @@ chosen application route, not the fixture control pipe.
 export RW_MODE=isolated
 export RW_OUTPUT="$(mktemp -d)"
 export RW_COLLECTION="$(node -p "require('node:crypto').randomBytes(16).toString('hex')")"
-# Place the predeclared X1 header for this collection in "$RW_OUTPUT/header.json".
+# Stage header.json, rig.json and builds.json in the private output directory.
 export RW_KEY='A/cold-small:macos/direct/quick' RW_ORDINAL=0
 pnpm exec playwright test -c e2e/rw.config.ts -g 'native slot'
 node --experimental-strip-types test/support/rw/collect.ts schedule
@@ -336,7 +357,7 @@ share the product pin. The harness SHA is the source running these tests, not
 necessarily the product. Keep the header in the private, absolute output
 directory and the directory outside both checkouts. Each attempt claims a slot
 once. The schedule rotates routes and pressure per ordinal and groups the ten
-stream markers under their first ordinal. Supply **only** X1-validated peer
+stream markers under their first ordinal. For isolated diagnostics supply **only** X1-validated peer
 sender packets from RW2 in their roster order. The native side owns peer/open.
 Assembly rejects missing rows, cross-slot evidence, contaminated load windows
 and unpaired hardware substitutions. It cannot create a full baseline from
@@ -409,3 +430,26 @@ specified resets. The app or endpoint restarts when that is the subject;
 a new barrier alone never creates a cold state. Recheck route generation
 and load even if a calibration is still young. The scheduler and operational
 reuse decision belong to RW3, not a smaller sample or a weaker workload.
+
+### Private rig declarations
+
+Before the first claim, freeze `rig.json` as
+`{fixture,client,targets:{linux,macos},initiators:{linux,macos}}`.
+The header's rig pin is the output of `git hash-object "$RW_OUTPUT/rig.json"`.
+The fixture pin is the 40-hex Git blob ID of the frozen toolchain, generator,
+controls and schedule. Each machine class is
+`{platform,arch,cpu,cores,memory,release}` per [hardware](paired.ts).
+Initiators are keyed by destination OS. Stage `builds.json` with
+`{collection,rig,maws,client,oldOut,targets:{linux,macos},initiators:{linux,macos}}`;
+the actor values are 64-hex output digests, not commit IDs. Omit unused
+actors for pilots and oldOut when no prior build is staged.
+
+For hardware, assemble with `collect.ts assemble SHARD_DIR HEADER.json`
+(no loose peer packets). All senders need attested per-ordinal shards.
+For each paired window RW3 supplies `<shard>.meta.target` with
+`{collection,key,ordinal,window,target,initiator?}`. Match the private
+sidecar window exactly (ID and client UTC boundaries in milliseconds);
+cover the whole interval independently, without subtracting clocks.
+Each actor verdict is `{quiet:true,valid:true,void:false,swapouts:0}`;
+peer/open also requires the initiator. Hardware publication requires
+the independent observers and an attested peer writer, not just this reader.

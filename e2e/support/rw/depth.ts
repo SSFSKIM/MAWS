@@ -2,12 +2,15 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
 import { addressOf } from '../../../src/shared/machine/address';
-import { addressed } from '../address';
+import { addressed, localRef } from '../address';
 import { row as sessionRow, until } from './app-session';
 import type { Executor } from '../../../test/support/rw/observation';
-import { checkout, depthExecutor } from '../../../test/support/rw/depth';
+import { absenceProof, checkout, depthExecutor, depthProbe } from '../../../test/support/rw/depth';
 import { depthHost, type DepthRequest, type DepthReply } from '../../../test/support/rw/depth-paired';
-import { openSurface, surface } from '../shell';
+import { activeMainTab, mainTab, openSurface, surface, surfaceRow } from '../shell';
+import { menu } from '../menu';
+import { projectLine, projectRow, showProjectList } from '../sidebar';
+import { armDepth } from '../../../test/support/rw/depth-preload';
 import { CapabilityMissing, painted, type Native } from './native';
 import { upload, uploadBytes } from './route';
 import { echo, preview } from './depth-views';
@@ -52,31 +55,95 @@ async function createBrowser(n:Depth):Promise<string> {
   return id;
 }
 
-async function probe(n:Depth) {
-  const {cell, app:{page}, scene, session} = n;
+async function probe(n:Depth,kind:string) {
+  const {cell, app:{app,page}, scene, session} = n;
   if (!cell.absenceEligible) return;
-  const folder = cell.scene.owner === 'folder';
+  const standalone = cell.scene.owner === 'folder';
   const api = await n.depth({op:'report'});
-  if (api.workspace) return;
-  // Never read a lane B checkout as an analogue. The reference endpoint places
-  // files.list and Git checkout reads exclusively on B. Require the refusal on
-  // the *listed, owned* A engine, not merely a disabled button or a timeout.
-  const missing = await page.evaluate(async ({machine,id,member,folder,diff,cwd}) => {
-    if (!folder) {
+  const cwd = standalone ? (await n.depth({op:'folder'})).folder : n.cwd;
+  if (!cwd || (standalone && cwd!==join(n.cwd,'rw-folder-'+n.ordinal)))
+    throw new Error('missing isolated workspace');
+  if (standalone && api.workspace!==false)
+    throw new Error('new folder API needs verified '+kind+' coverage');
+  if (standalone && kind==='chat' && !scene) return cwd;
+  if (standalone && kind.startsWith('terminal')) await n.depth({op:'echo'});
+  const probe = depthProbe(kind,cwd,n.ordinal,standalone ? undefined : session);
+  if (standalone && probe.name==='browser.tabs.open') {
+    const {url} = await n.depth({op:'preview'});
+    if (!url || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/[a-f0-9]{12}\/$/.test(url))
+      throw new Error('invalid preview probe');
+    probe.input.url = url;
+  }
+  const reply = await page.evaluate(async ({machine,id,member,standalone,probe}) => {
+    if (!standalone) {
       const listing = await window.maws.invoke('org.rows',undefined);
       if (!member || !listing.ok || !listing.value.rows.some(row =>
-        row.machine === machine && row.session === id && row.lane === 'A' && row.owners.includes(member))) return false;
+        row.machine === machine && row.session === id && row.lane === 'A' && row.owners.includes(member)))
+        throw new Error('probe needs an owned, listed A checkout');
     }
-    const reply = diff && !folder
-      ? await window.maws.invoke('git.diff',{directory:cwd,scope:'all'}, {machine,session:id} as never)
-      : await window.maws.invoke('files.list', (folder ? {} : {appSessionId:id}) as never, machine);
-    if (reply.ok) return false;
-    if (folder) return reply.error.code === 'invalid_input' &&
-      JSON.stringify(reply.error.issues).includes('appSessionId');
-    const refusal = (reply.error.issues as {refusal?:string})?.refusal;
-    return refusal === 'not-offered' || refusal === 'grade' || refusal === 'no-target';
-  },{machine:scene?.b.ref,id:session,member:scene?.member,folder,diff:cell.scene.id.endsWith('/diff'),cwd:n.cwd});
-  if (missing) throw new CapabilityMissing();
+    const target = probe.session ? {machine,session:probe.session} : machine;
+    const answer = await window.maws.invoke(probe.name,probe.input as never,target as never);
+    if (!answer.ok) return {ok:false,error:answer.error};
+    if (probe.name==='files.watch') {
+      const off = await window.maws.invoke('files.unwatch',probe.input as never,machine);
+      if (!off.ok) throw new Error('could not remove probe watch');
+    }
+    return {ok:true};
+  },{machine:scene?.b.ref,id:session,member:scene?.member,standalone,probe});
+  if (api.workspace===false && absenceProof(probe,reply)) throw new CapabilityMissing();
+  if (!standalone) {
+    if (!reply.ok && !api.workspace) throw new Error('inconclusive A checkout probe: '+kind);
+    return;
+  }
+  if (!scene && kind==='diff' && reply.ok && api.workspace===false) {
+    // A local path-only Git RPC exists. The reference Review surface, in
+    // contrast, is explicitly disabled on a tab without a session.
+    await menu(app,'diagnostics.open');
+    await until(async()=>await mainTab(page,'Diagnostics').getAttribute('aria-selected')==='true');
+    let review = surfaceRow(page).getByRole('button',{name:'Review',exact:true});
+    if (!await review.count()) {
+      await surfaceRow(page).getByRole('button',{name:'More surfaces',exact:true}).click();
+      review = page.getByRole('menuitem',{name:'Review',exact:true});
+    }
+    await painted(review);
+    if (await review.isDisabled()) throw new CapabilityMissing();
+  }
+  // The old per-session UI cannot drive an independently authorized X7
+  // resource. Do not invent a session, or call a new API an old absence.
+  throw new Error('standalone '+kind+' needs a verified folder action and host witness');
+}
+
+async function folderChat(n:Depth,cwd:string) {
+  const {app:{page},observe:o} = n;
+  const project = await n.host.request<{id:string;name:string;directory:string}>('session.projects.add',{directory:cwd});
+  if (project.directory!==cwd) throw new Error('wrong chat project');
+  const ref = await localRef(page);
+  await showProjectList(page);
+  const target = projectRow(page,project.name);
+  await projectLine(target).hover();
+  const button = target.getByRole('button',{name:'New chat in '+project.name,exact:true});
+  await painted(button);
+  const previous = await activeMainTab(page).getAttribute('data-tab-id');
+  armDepth(n.scratch,{project:project.id,cwd,ordinal:n.ordinal});
+  o.start();
+  await button.click();
+  await until(async()=>{
+    const tab = await activeMainTab(page).getAttribute('data-tab-id');
+    return !!tab && tab!==previous && tab.startsWith('session:'+ref+'/');
+  });
+  const tab = await activeMainTab(page).getAttribute('data-tab-id');
+  const address = tab!.slice('session:'.length);
+  const composer = page.locator('[data-region="main"] [data-composer='+JSON.stringify(address)+']');
+  await Promise.all([
+    painted(composer.getByRole('button',{name:'Project '+project.name,exact:true})),
+    painted(composer.getByRole('textbox',{name:'Message',exact:true})),
+  ]);
+  signal(n);
+  const {evidence} = await n.depth({op:'report'});
+  if (!evidence?.created || addressOf(ref,evidence.created)!==address) {
+    o.violate('wrong-target');
+    o.fail();
+  }
 }
 
 function signal(n:Native) {
@@ -94,7 +161,6 @@ async function expand(item:Locator) {
 
 async function workspace(n:Depth, kind:string) {
   const {app:{page},cwd,ordinal,observe:o} = n;
-  await n.depth({op:'seed'});
   const f = checkout(cwd,ordinal);
   const begin = async () => {
     await n.depth({op:'arm',session:n.session});
@@ -230,19 +296,23 @@ export function runDepth(n:Native) { return withDepth(n,run); }
 async function run(n:Depth):Promise<Executor> {
   const {cell,barrier} = n;
   const kind = cell.scene.id.split('/')[1]!;
-  await probe(n);
-  if (cell.scene.owner === 'folder') throw new Error('unrecognized standalone workspace API');
+  if (cell.scene.owner!=='folder' && cell.protocol==='workspace' && !kind.startsWith('terminal'))
+    await n.depth({op:'seed'});
+  const folder = await probe(n,kind);
   try {
-    if (kind.startsWith('terminal')) await echo(n);
+    if (folder) await folderChat(n,folder);
+    else if (kind.startsWith('terminal')) await echo(n);
     else if (cell.protocol === 'forward' || cell.protocol === 'agent-browser') await preview(n);
     else if (kind === 'upload') await transfer(n);
     else await workspace(n,kind);
   } catch (error) {
     // Failure after release is an attempt. A missing setup or independent
     // witness is not a benchmark observation.
-    try { n.observe.elapsed(); } catch { throw error; }
+    if (!n.observe.started) throw error;
+    n.observe.fail();
     if (kind === 'browse') n.observe.violate('gap');
   }
+  n.observe.stop();
   const {evidence:w} = await n.depth({op:'report'});
   if (!w) throw new Error('missing depth witness');
   if (w.violation) n.observe.violate(w.violation);

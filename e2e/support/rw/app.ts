@@ -2,9 +2,10 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type { Page } from '@playwright/test';
 import type { QueueState } from '../../../src/shared/engine/session-state-store';
 import type { Draft } from '../../../src/shared/ipc/schema/session';
-import { diagnoseStale, record, type HostMarks } from '../../../test/support/rw/app';
+import { diagnoseStale, heldEntry, observeResolution, record, recovery, resumedLaunch, type HostMarks } from '../../../test/support/rw/app';
 import { approve, arm, card, commandGate, create, delivered, executor, hostOf, issue, main, message, notices, primary, row, state, synchronized, tape, until, type Subject } from './app-session';
-import { select, stream, views } from './app-view';
+import { expireQueue } from '../../../test/support/rw/app-host';
+import { armWake, select, stream, views, wakeCoverage } from './app-view';
 import { CapabilityMissing, painted, type Native } from './native';
 
 export { prepareApp } from './app-host';
@@ -73,6 +74,28 @@ function complete(n: Native, mark: string) {
   n.observe.effect(n.cell.scene.effect, n.cell.scene.bytes);
 }
 
+async function stopped(n:Native,s:Subject,reason:'idle'|'stop') {
+  const status = await state(n,s);
+  const before = await tape(n,s);
+  const valid = status.process==='exited' && status.exit?.reason===reason &&
+    status.engineSessionId===s.engine && before.filter(e=>e.kind==='launch').length===1 &&
+    before.find(e=>e.kind==='launch')?.launch===s.launch;
+  return {
+    valid,
+    async prove() {
+      if (!valid) n.observe.fail();
+      const after = await tape(n,s);
+      const launch = resumedLaunch(reason,status,before,after);
+      if (!valid || !launch) {
+        n.observe.violate(valid ? 'duplicate':'stale-action');
+        n.observe.fail();
+        return executor(n,[],'unknown');
+      }
+      return delivered(n,s,launch);
+    },
+  };
+}
+
 async function send(n: Native, s: Subject, action: string) {
   const page = n.app.page;
   const o = n.observe;
@@ -82,13 +105,15 @@ async function send(n: Native, s: Subject, action: string) {
   const gate = await commandGate(n, s, command, 'observe');
   await arm(n, s);
   if (n.cell.scene.quiet) await n.pressure();
+  const wake = action==='first-wake' ? await stopped(n,s,'idle') : null;
   o.start();
+  if (wake && !wake.valid) return wake.prove();
   await press(page, action);
   await Promise.all([
     feedback(page, action).then(() => o.mark('feedback')),
     until(async () => (await gate.read()).returned).then(() => o.mark('callback')),
   ]);
-  if (!(await gate.read()).admitted) return delivered(n, s);
+  if (!(await gate.read()).admitted) { o.fail(); return wake ? wake.prove() : delivered(n,s); }
   if (action === 'send') {
     await painted(main(page).locator('[data-kind="user"]:visible').filter({ hasText:marker(n).trim() }).last());
     o.mark('receipt');
@@ -96,12 +121,7 @@ async function send(n: Native, s: Subject, action: string) {
   await display(n, action);
   if (action !== 'send' && action !== 'first-wake') o.mark('receipt');
   complete(n, 'displayed');
-  if (action === 'first-wake') {
-    const launches = (await tape(n, s)).filter(t => t.kind === 'launch');
-    if (launches.length !== 2) o.violate('duplicate');
-    return delivered(n, s, launches.at(-1)!.launch);
-  }
-  return delivered(n, s);
+  return wake ? wake.prove() : delivered(n,s);
 }
 
 // The interrupted-operation matrix is intentionally separate from ordinary
@@ -115,16 +135,16 @@ export async function runStaleApp(n: Native, action: 'stop' | 'answer', successo
   // Do not race the stale invocation against the renderer learning the
   // process exited: wait for that update over the normal full subscription.
   type Seen = { __rwStatus?: { exited:boolean; running:boolean; pending:boolean } };
-  await n.app.page.evaluate(id => {
+  await n.app.page.evaluate(({id,address}) => {
     const seen = { exited:false, running:false, pending:false };
     (window as unknown as Seen).__rwStatus = seen;
     window.maws.on('session.status', ({appSessionId, status}) => {
-      if (appSessionId !== id) return;
+      if (appSessionId !== id && appSessionId !== address) return;
       if (status.process === 'exited') seen.exited = true;
       seen.running = !!status.turn;
       seen.pending = status.pendingRequests > 0;
     });
-  }, s.id);
+  }, {id:s.id,address:s.address});
   const visibleStatus = () => n.app.page.evaluate(() => (window as unknown as Seen).__rwStatus!);
   const gate = await commandGate(n, s, action === 'stop' ? 'interrupt' : 'answer', 'hold');
   try {
@@ -169,6 +189,7 @@ async function supervise(n: Native, s: Subject, kind: string) {
   if (kind === 'wake-attention' && n.scene) n.cut();
   await request(n, s);
   if (kind === 'wake-attention') {
+    await armWake(n);
     await n.app.app.evaluate(() => {
       const seam = (globalThis as { __maws_wake?: { inject(ms: number): void } }).__maws_wake;
       if (!seam) throw new Error('missing wake seam');
@@ -194,20 +215,15 @@ async function supervise(n: Native, s: Subject, kind: string) {
     complete(n, 'removed');
     return delivered(n, s);
   }
-  const proof = await synchronized(n, s, true);
   await notice.hover();
   await painted(page.getByTestId('request-input').filter({hasText:marker(n).trim()}));
   await painted(page.getByRole('button', {name:'Open session', exact:true}).first());
   if (await notice.count() !== 1) o.violate('duplicate');
-  if (kind === 'wake-attention') {
-    // Coverage must include the deliberately silent machine; neither a
-    // recovered transport nor this one actionable item is an all-clear.
-    const missing = page.getByRole('status').filter({hasText:/machine.*(missing|not checked|not reported)|incomplete coverage/i});
-    if (!await missing.isVisible()) { o.mark('partial'); return proof; }
-    await painted(missing);
-  }
-  complete(n, kind === 'notice' ? 'attention' : 'coverage');
-  return proof;
+  if (kind==='wake-attention' && !await wakeCoverage(n)) {
+    o.mark('partial');
+    o.fail();
+  } else complete(n,kind==='notice' ? 'attention' : 'coverage');
+  return synchronized(n,s,'pending');
 }
 
 async function release(n: Native, s: Subject, wake: boolean) {
@@ -240,38 +256,43 @@ async function resume(n: Native, s: Subject) {
   await type(page, marker(n));
   const resume = main(page).getByRole('button',{name:/^Resume (?:&|and) send$/i});
   if (!await resume.count()) {
-    // Probe the unsafe equivalent on BOTH paths. If ordinary Send woke
-    // the process, that is a real failure, never missing-capability credit.
+    // An ordinary Send may reveal a confirmation, but may not wake by itself.
     const enabled = await primary(page).isEnabled();
-    if (!enabled && (await state(n,s)).process === 'exited') throw new CapabilityMissing();
-    n.observe.start();
+    const before = await stopped(n,s,'stop');
+    if (!before.valid) { n.observe.start(); return before.prove(); }
+    if (!enabled) throw new CapabilityMissing();
+    const pressed = performance.now();
     await page.keyboard.press('Enter');
-    await until(async () => await resume.isVisible() || (await tape(n,s)).filter(t=>t.kind==='launch').length > 1);
-    if (!await resume.isVisible()) {
+    const shown = await until(async()=>await resume.isVisible() || (await tape(n,s)).filter(t=>t.kind==='launch').length>1)
+      .then(()=>true,()=>false);
+    if (!shown || !await resume.isVisible()) {
+      n.observe.startAt(pressed);
       n.observe.violate('stale-action');
-      return delivered(n,s);
+      n.observe.fail();
+      return before.prove();
     }
-    // Enter revealed a confirmation surface rather than resuming.
-  } else n.observe.start();
+  }
+  await painted(resume);
+  const before = await stopped(n,s,'stop');
+  n.observe.start();
+  if (!before.valid) return before.prove();
   await resume.click();
   await feedback(page,'send');
   n.observe.mark('feedback');
   await display(n,'send');
   complete(n,'displayed');
-  const starts = (await tape(n,s)).filter(t => t.kind === 'launch');
-  if (starts.length !== 2) n.observe.violate('duplicate');
-  return delivered(n,s,starts.at(-1)!.launch);
+  return before.prove();
 }
 
 // A refusal is checked against both the durable host queue and the engine
 // witness. A missing renderer callback alone proves neither.
-async function audit(n: Native, s: Subject, safe: boolean) {
+async function audit(n: Native, s: Subject, safe: boolean, held?:QueueState['entries'][number]) {
   const start = await hostOf(n).stamp();
   const before = await tape(n,s);
   const [pending,status] = await Promise.all([queue(n,s),state(n,s)]);
   const events = (await tape(n,s)).filter(t=>t.barrier===n.barrier);
   const quiet = before.length === (await tape(n,s)).length && !events.some(t=>['receive','admit','entered','unexpected','stop','answer'].includes(t.kind)) &&
-    pending.entries.every(e => e.state === 'released') && !pending.steers?.length && !status.turn && status.engineSessionId === s.engine;
+    (held ? heldEntry(pending,held) : pending.entries.every(e=>e.state==='released')) && !pending.steers?.length && !status.turn && status.engineSessionId === s.engine;
   const marks: HostMarks = [['audit',0]];
   if (!quiet) n.observe.violate('stale-action');
   if (safe && quiet) marks.push(['verified',Math.ceil(await hostOf(n).stamp()-start)]);
@@ -305,121 +326,168 @@ async function oldPeer(n: Native, s: Subject) {
   return executor(n,safe ? [['audit',0],['verified',Math.ceil(await hostOf(n).stamp()-start)]] : [['audit',0]],safe?'refused':'unknown');
 }
 
-async function withheld(n: Native, s: Subject, lost: boolean) {
-  const page = n.app.page;
+async function withheld(n:Native,s:Subject,lost:boolean) {
+  const {app:{page},observe:o} = n;
   await type(page,marker(n));
   await arm(n,s);
   const gate = await commandGate(n,s,'send',lost ? (n.scene ? 'observe' : 'lose') : 'hold');
-  let restore: Promise<void> | undefined;
+  const old = n.app.app.process();
   const dropped = n.route?.droppedBytes;
+  let restore:Promise<void>|undefined;
+  let exited = false;
+  const down = () => {
+    n.cut();
+    restore = wait(2000).then(()=>{
+      exited = old.exitCode!==null || old.signalCode!==null;
+      n.restore();
+    });
+  };
   if (lost && n.scene) n.dropReplies();
-  n.observe.start();
-  await press(page,'send');
+  o.start();
   try {
-    await until(async () => (await gate.read()).seen);
-    if (lost) await until(async () => (await tape(n,s)).some(t=>t.barrier===n.barrier && t.kind==='entered'));
-    if (lost && n.route && dropped !== undefined) await until(() => n.route!.droppedBytes > dropped);
-    if (n.scene) {
-      n.cut();
-      restore = wait(2000).then(() => n.restore());
-    }
-    if (!lost) {
-      // Force the held invocation to run while the carrier is down. Locally,
-      // withdraw at the client's lifecycle boundary by closing the app.
-      if (n.scene) await gate.release();
-      else {
-        await n.restart();
-        const restored = message(n.app.page);
-        await painted(restored);
-        if ((await restored.textContent())?.includes(marker(n).trim())) {
-          n.observe.mark('feedback');
-          complete(n,'draft');
-          return audit(n,s,true);
-        }
-        n.observe.violate('lost-draft');
-        return audit(n,s,false);
-      }
-    }
+    await press(page,'send');
+    await until(async()=>(await gate.read()).seen);
     const progress = main(page).locator('[aria-label="Sending"]:visible,[data-pending-send]:visible').first();
-    const feedbackSeen = await until(async () => await progress.isVisible() || await message(page).textContent() === '', 1400).then(() => true, () => false);
-    if (feedbackSeen) {
+    // Observe the old generation concurrently: never spend the outage
+    // polling the old UI while a timer is about to restore its connection.
+    const feedbackSeen = (async()=>{
+      await until(async()=>await progress.isVisible() || await message(page).textContent()==='',1400);
       await painted(await progress.isVisible() ? progress : message(page));
-      n.observe.mark('feedback');
-    }
+      o.mark('feedback');
+      return true;
+    })().catch(()=>false);
     if (lost) {
-      const pending = main(page).getByText(/checking delivery|recovering|delivery unknown|not confirmed/i).first();
-      if (feedbackSeen && await pending.isVisible()) {
-        await painted(pending);
-        n.observe.mark('recovering');
-      } else n.observe.violate('ambiguous');
-      await n.restart();
-    }
-    await restore;
-    if (lost) {
-      await display(n,'send');
-      if (n.observe.nextMark === 'displayed') complete(n,'displayed');
-      else n.observe.effect('entered',0);
+      let before:Awaited<ReturnType<typeof tape>> = [];
+      await until(async()=>{
+        before = await tape(n,s);
+        return before.some(t=>t.barrier===n.barrier && t.kind==='entered');
+      });
+      if (n.route && dropped!==undefined) await until(()=>n.route!.droppedBytes>dropped);
+      const lostReply = !(await gate.read()).returned;
+      const claim = before.find(t=>t.kind==='claim' && t.barrier===n.barrier)?.key;
+      if (n.scene) down();
+      const next = await n.restart();
+      if (claim) await next.app.evaluate(observeResolution,claim);
+      if (!n.scene) exited = old.exitCode!==null || old.signalCode!==null;
+      const response = main(next.page).getByText(/checking delivery|recovering|delivery unknown|not confirmed/i).first();
+      if (await feedbackSeen) await until(async()=>await response.isVisible() || await visibleReply(next.page,'RW entered').isVisible());
+      if (o.nextMark==='recovering' && await response.isVisible()) {
+        await painted(response);
+        o.mark('recovering');
+      }
+      await restore;
+      // The displayed transcript is necessary but insufficient. In
+      // particular local unclaimed Sends cannot pass by reloading history.
+      let key:string|null = null;
+      try {
+        await display(n,'send');
+        await response.waitFor({state:'hidden'});
+      } finally {
+        if (claim && await next.app.evaluate(()=>(globalThis as unknown as {__rwResolution:()=>boolean}).__rwResolution())) key = claim;
+      }
+      if (lostReply && key && o.nextMark==='displayed') complete(n,'displayed');
+      else { o.violate('ambiguous'); o.fail(); }
+      if (!recovery(before,await tape(n,s),n.barrier,key,exited && next.app.process()!==old)) {
+        o.violate('replay');
+        o.fail();
+      }
       return delivered(n,s);
     }
-    await until(async () => (await gate.read()).returned);
-    await painted(message(page));
-    const kept = (await message(page).textContent())?.includes(marker(n).trim()) === true;
-    if (!kept) n.observe.violate('lost-draft');
-    const proof = await audit(n,s,kept && !(await gate.read()).admitted);
-    if (feedbackSeen && kept) complete(n,'draft');
-    return proof;
+    if (n.scene) {
+      down();
+      await gate.release();
+      await restore;
+      await until(async()=>(await gate.read()).returned);
+    } else await n.restart();
+    const restored = message(n.app.page);
+    await painted(restored);
+    const kept = (await restored.textContent())?.includes(marker(n).trim())===true;
+    if (!kept) o.violate('lost-draft');
+    if (!await feedbackSeen && !n.scene && kept) o.mark('feedback');
+    if (kept && o.nextMark==='draft') complete(n,'draft');
+    else o.fail();
+    return audit(n,s,kept && (!n.scene || !(await gate.read()).admitted));
   } finally {
-    if (restore) await restore;
-    else if (n.scene) n.restore();
-    if (!lost && n.scene) await gate.release().catch(() => {});
+    if (lost && n.scene && !restore) down();
+    await restore;
+    if (!lost && n.scene) await gate.release().catch(()=>{});
   }
 }
 
 async function queued(n: Native, s: Subject, race: boolean) {
-  const page = n.app.page;
-  if (n.scene) n.cut();
-  else await n.host.request('session.queue.setPaused',{appSessionId:s.id,paused:true});
+  const {app:{page},observe:o} = n;
+  await type(page,marker(n));
+  await arm(n,s);
+  let restored = false;
+  let reconnect:Promise<void>|undefined;
+  if (n.scene) {
+    n.cut();
+    // Reconnect exactly once, even if the offline button or its feedback
+    // never appears. None of the observer's reads can extend the loss.
+    reconnect = wait(2000).then(()=>{ restored=true; n.restore(); });
+  } else await n.host.request('session.queue.setPaused',{appSessionId:s.id,paused:true});
   try {
-    await type(page,marker(n));
     if (n.scene) await painted(main(page).locator('[data-link-phase]:visible'));
     const button = main(page).getByRole('button',{name:/^Queue on this Mac$/i});
-    // Only an offline composer which actually offers Send (or explicitly
-    // explains why it cannot send) establishes this missing alternative.
-    if (n.scene && !await button.count() && await primary(page).isVisible() && await message(page).isEditable()) throw new CapabilityMissing();
-    if (race && n.ordinal === 1) await page.clock.install();
-    await arm(n,s);
-    n.observe.start();
-    // Local control: the same app's own explicitly paused queue.
+    if (n.scene && !restored && !await button.count() && await primary(page).isVisible() && await message(page).isEditable()) throw new CapabilityMissing();
+    o.start();
+    if (restored) throw new Error('offline action missed the loss');
     if (n.scene) await button.click();
     else await page.keyboard.press('Enter');
     await feedback(page,'send');
-    n.observe.mark('feedback');
-    await painted(n.scene ? main(page).getByText(/queued on this Mac/i).first()
-      : main(page).locator('li[data-queue-state="held"]').filter({hasText:marker(n).trim()}));
-    n.observe.mark('queued');
+    o.mark('feedback');
+    const queued = n.scene ? main(page).getByText(/queued on this Mac/i).first()
+      : main(page).locator('li[data-queue-state="held"]').filter({hasText:marker(n).trim()});
+    await painted(queued);
+    o.mark('queued');
     const offline = performance.now();
+    if (restored) throw new Error('queue acknowledgement after reconnect');
+    let original:QueueState['entries'][number]|undefined;
+    let expired:(()=>boolean)|undefined;
+    let clientId:string|null = null;
     if (race) {
-      if (n.ordinal === 1) await page.clock.fastForward(24 * 60 * 60 * 1000);
-      else if (n.scene) await issue(n,s,'rw advance');
-      else {
-        await n.host.request('session.stop',{appSessionId:s.id,reason:'stop'});
-        await n.host.request('session.acquire',{appSessionId:s.id,reason:'send'});
+      if (!n.scene) {
+        const owner = await queue(n,s);
+        original = owner.entries.find(e=>e.state==='queued' && e.content===marker(n));
+        if (!original || !heldEntry(owner,original)) throw new Error('not the paused item');
+        if (n.ordinal===1) expired = expireQueue(n.scratch,original);
+        else {
+          await n.host.request('session.stop',{appSessionId:s.id,reason:'stop'});
+          await n.host.request('session.acquire',{appSessionId:s.id,reason:'send'});
+        }
+      } else {
+        clientId = await queued.evaluate(el=>el.closest('[data-queue-id]')?.getAttribute('data-queue-id')??null);
+        if (n.ordinal===1) {
+          await page.clock.install();
+          await page.clock.fastForward(86_400_000);
+        } else await issue(n,s,'rw advance');
+        if (restored) throw new Error('race did not finish while blocked');
       }
     }
-    await wait(Math.max(0, 2000-(performance.now()-offline)));
-    if (n.scene) n.restore();
-    else await n.host.request('session.queue.setPaused',{appSessionId:s.id,paused:false});
-    if (race) {
-      await painted(main(page).getByText(/review|expired/i).first());
-      complete(n,'review');
-      return audit(n,s,true);
+    if (reconnect) await reconnect;
+    else {
+      await wait(Math.max(0,2000-(performance.now()-offline)));
+      await n.host.request('session.queue.setPaused',{appSessionId:s.id,paused:false});
     }
-    await display(n,'send');
-    complete(n,'displayed');
-    return delivered(n,s);
-  } finally {
-    if (n.scene) n.restore();
-  }
+    if (!race) {
+      await display(n,'send');
+      complete(n,'displayed');
+      return delivered(n,s);
+    }
+    const review = main(page).locator(n.scene ? '[data-queue-id]' : 'li[data-queue-state="held"]')
+      .filter({hasText:marker(n).trim()}).filter({hasText:/review|expired/i});
+    await until(async()=>await review.isVisible() || await visibleReply(page,'RW entered').isVisible());
+    if (await review.isVisible()) {
+      await painted(review);
+      if ((!n.scene || (clientId && clientId===await review.getAttribute('data-queue-id'))) && (!expired || expired())) {
+        complete(n,'review');
+        return audit(n,s,true,original);
+      }
+    }
+    o.fail();
+    o.violate('stale-action');
+    return audit(n,s,false,original);
+  } finally { await reconnect; }
 }
 
 async function draftRace(n: Native, s: Subject) {
@@ -477,7 +545,8 @@ export async function runApp(n: Native) {
     // A missing or thrown setup isn't an observation. Once input was sent,
     // keep the failed suffix and any host effect instead of dropping the row.
     if (error instanceof CapabilityMissing || kind === 'stream') throw error;
-    try { n.observe.elapsed(); } catch { throw error; }
+    if (!n.observe.started) throw error;
+    n.observe.fail();
     if (['send','stop','steer','answer','lost-reply','settle'].includes(kind)) return delivered(n,s);
     return executor(n, [], 'unknown');
   }

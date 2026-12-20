@@ -20,6 +20,9 @@ export interface Trace {
   launch: string;
   barrier?: string;
   index?: number;
+  key?: string;
+  cursor?: number;
+  since?: number;
 }
 
 export function appTrace(scratch: string, engine: string): Trace[] {
@@ -49,7 +52,7 @@ export type HostMarks = [string, number][];
 // lifecycle can prove entry, but a toolbar callback or user bubble never can.
 export function delivery(trace: Trace[], barrier: string, effect: string, launch: string) {
   const marks: HostMarks = [];
-  const relevant = trace.filter(t => t.barrier === barrier);
+  const relevant = trace.filter(t => t.barrier === barrier && !['page','miss','claim','resolution'].includes(t.kind));
   const first = effect === 'interrupted' ? 'stop' : effect === 'settled' ? 'answer' : 'receive';
   const stages = effect === 'observed' ? [first, 'snapshot'] : [first, 'admit', effect];
   const names = effect === 'observed' ? ['receive', 'snapshot'] : ['receive', 'admit', 'effect'];
@@ -63,4 +66,81 @@ export function delivery(trace: Trace[], barrier: string, effect: string, launch
     marks.push([names[marks.length], Math.ceil(event.at - start)]);
   }
   return { marks, violation, result: !violation && marks.length === stages.length ? effect : 'unknown' };
+}
+
+export type Stopped = {process:string;exit?:{reason:string}|null};
+export function resumedLaunch(reason:'stop'|'idle',status:Stopped,before:Trace[],after:Trace[]) {
+  const starts = (events:Trace[]) => events.filter(e=>e.kind==='launch');
+  const original = starts(before);
+  const launched = starts(after);
+  if (status.process!=='exited' || status.exit?.reason!==reason || original.length!==1 || launched.length!==2 ||
+    launched[0].launch!==original[0].launch || launched[1].launch===original[0].launch ||
+    starts(after.slice(before.length)).length!==1) return;
+  return launched[1].launch;
+}
+
+export function liveMarker(origin:number,index:number,now:number) {
+  const release = origin+index*10;
+  return now>=release && now<release+3600;
+}
+
+type Item = {queueId:string;state:string;content:unknown;createdAt:string;messageUuid:string|null};
+export function heldEntry(queue:{paused:boolean;entries:Item[]},original:Item) {
+  const pending = queue.entries.filter(e=>e.state!=='released');
+  const item = pending[0];
+  return queue.paused && pending.length===1 && item.state==='queued' && item.messageUuid===null &&
+    item.queueId===original.queueId && item.createdAt===original.createdAt &&
+    JSON.stringify(item.content)===JSON.stringify(original.content);
+}
+
+export function recovery(before:Trace[],after:Trace[],barrier:string,key:string|null,exited:boolean) {
+  const attempts = (events:Trace[]) => events.filter(t=>t.barrier===barrier && t.kind==='claim');
+  return !!key && exited && attempts(before).length===1 && attempts(before)[0].key===key &&
+    attempts(after).length===1 && !before.some(t=>t.kind==='resolution' && t.barrier===barrier) &&
+    after.slice(before.length).some(t=>t.kind==='resolution' && t.barrier===barrier && t.key===key);
+}
+
+export function feedCoverage(machines:{ref:string;local:boolean}[],target:string|null,silent:string|null,results:string[],missing:string|null) {
+  const local = machines.filter(m=>m.local);
+  if (local.length!==1 || !results.includes(local[0].ref)) return false;
+  if (!target) return !silent && !missing;
+  return !!silent && target!==silent && silent===missing && !results.includes(silent) &&
+    [target,silent].every(ref=>machines.some(m=>!m.local && m.ref===ref)) &&
+    machines.every(m=>m.ref===silent || results.includes(m.ref));
+}
+
+export function replacement(events:Trace[],reader:{seq:number;missing:boolean;snapshot:boolean},index:number) {
+  const miss = events.findIndex(t=>t.kind==='miss' && t.cursor===reader.seq);
+  return reader.missing && reader.snapshot && miss>=0 && events.slice(miss+1).some(t=>t.kind==='page' && t.index===index);
+}
+
+export function viewProof(events:Trace[],barrier:string,launch:string,index:number):HostMarks {
+  const page = events.find(t=>t.kind==='page' && t.barrier===barrier && t.launch===launch && t.index===index);
+  return page?.since===undefined ? [] : [['receive',0],['snapshot',Math.ceil(page.since)]];
+}
+
+// Serialized by ElectronApplication.evaluate into the *new* main. Observe
+// its RL4 queried envelope at channel decode; never retain the message,
+// initiate a query, or resolve an operation on behalf of the sender.
+export function observeResolution(_electron:unknown,key:string) {
+  const main = globalThis as {__rwResolution?:()=>boolean};
+  const parse = JSON.parse;
+  let matched = false;
+  JSON.parse = (...args:Parameters<typeof parse>)=>{
+    const value = parse(...args);
+    if (value?.t==='queried' && value.opId===key && value.state==='done' &&
+      value.outcome?.state==='done' && value.outcome.result?.disposition==='sent') matched = true;
+    return value;
+  };
+  main.__rwResolution = ()=>{
+    JSON.parse = parse;
+    delete main.__rwResolution;
+    return matched;
+  };
+}
+
+type Listing = {machine:string;session:string;owners:string[];lane:string;title:string};
+export function listingFilter(rows:Listing[],machine:string,member:string,lane:'A'|'B',id:string) {
+  const row = rows.find(r=>r.lane===lane && r.machine===machine && r.session===id && r.owners.includes(member));
+  return row && (row.title.trim() || 'New chat');
 }

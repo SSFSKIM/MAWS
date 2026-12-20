@@ -10,7 +10,7 @@ output is a publishable X1 artifact.
 ## Stage before the booking
 
 Use clean, pinned checkouts of this harness, the MAWS product under test and
-the complete doperpowers X2 tree on both computers. Install locked dependencies
+the complete doperpowers `rw-x2.2` tree on both computers. Install locked dependencies
 and build the product's plain E2E output on its platform beforehand. The Mac
 needs the product checkout's Electron; the target runs its checkout's
 `out/main/mawsd.js` with Node. Provide Node ≥22.15 (including module hooks in
@@ -31,10 +31,19 @@ Separate target admission, load and swap records are still required at RW3.
   or role `target`. Use a fresh common generation per staging, distinct from
   the X1 collection. At entry, the 0700 `p/` holds **only**:
   * Mac client: the independently registered scratch profile's `org/` and
-    `device/`. No running app, existing daemon or shell home.
+    `device/`. The only device file is `keys.json`. The org directory holds
+    registration, chain and access JSON; signing and grants stores, if
+    present, must be settled. Pending registration, rekey, delivery or grant
+    work invalidates staging. Resolve it separately; never remove a pending
+    obligation to force admission.
   * Target: the enrolled scratch profile's `machine.json` and
     `mawsd/endpoint/` with its org-listed machine, current head and grants.
-    No sockets, running daemon or host locks. Preserve private modes.
+    Limit endpoint files to `machine-key.json`, `grants.json`, `org.json`,
+    `enrollment.json`, and optional `legacy.json` and `policy.json`.
+    Pending provisioning or retirement, sockets, existing hosts and locks
+    are refused. Preserve private modes. The runner compares the launched
+    daemon PID and on-disk build ID with the machine welcome, daemon status
+    and X2 endpoint before arming a slot.
   * The client siblings `control/` (launch, restore, cut, queue, lost reply)
     and `responder/` (settlement) have the same minimal layout as `p/`,
     each registered independently as a different device of that member.
@@ -102,11 +111,31 @@ in either manifest.
   exact target producer's generated project and checkout can be bound at
   initiator start. Its synthetic terminal issues `spawnOn`; the target
   consumes both the returned engine and alias. No local spawn fallback.
+  In contrast, `A/resume-send` prepares a stopped seat on the target itself.
+
+  **Only for peer/open**, independently stage a new one-slot Ed25519 fixture
+  keypair. Keep the private PKCS8 PEM exclusively at the destination scratch
+  root as `peer-private.pem`; pin its SPKI public PEM on the initiating host
+  as `peer-public.pem`. Both are 0600 regular files. Never use a machine,
+  device, SSH or other live key. No key travels via the client. The destination
+  declares its fresh checkout through mawsd and checks the returned directory
+  and sminos project ID. It signs that pair, both actors, staging generation,
+  org head and exact collection/slot. The initiator verifies that proof before
+  starting. Neither proof nor key belongs in logs, a manifest or evidence.
+  `peer-claimed` is a one-use marker on both actors: re-stage after any use,
+  even if the run was interrupted.
 
 ## Collect one private native slot
 
 From the Mac harness checkout in an approved measurement window (output
-directory absolute, private and pre-created):
+directory absolute, private and pre-created). Prepare the collection's
+[rig and build declarations](rig-attestation.ts) alongside `header.json`
+beforehand. Obtain hardware fields from the same pinned checkout on each
+actor with `hardware(outputDigest(productRoot))` (exports of `paired.ts`).
+Declare the prior build digest and `oldMaws` when supplied. The operator
+must provide separate matching target and, for peer/open, initiator load
+records for the collection, slot and measurement window. Mac-only quiet
+admission does not qualify a hardware shard for publication.
 
 ```sh
 RW_MODE=paired RW_PAIRED_MANIFEST=/rig/private/client.json \
@@ -130,7 +159,10 @@ private Unix socket leads to the TCP shaper, then the actual endpoint or
 staging hub. TLS, SNI, Access, signed records and sealed application control
 remain the product's. Direct-only rejects that target's alternate dials;
 relay-only additionally uses the product's E2E switch. Five application
-round trips must pass the shaper; the attempt needs traffic on the selected
+round trips follow setup and quiet admission. Settlement calibrates the
+responder, verifies both device legs and counts both until the removal
+paint. Audit and pressure-drain bytes are separate diagnostics, outside the
+measured wire window. The attempt needs traffic on the selected
 carrier and the app's own route witness. A cut resets the TCP streams, not
 the SSH controller. Bulk rows seed and verify files and serve preview on the
 target; no Mac-local substitute. The harness is replay, not a live model.

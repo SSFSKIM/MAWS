@@ -67,6 +67,7 @@ for (const [name,key] of [
   const [trial] = await runNative({cell,ordinal:0,collection:randomBytes(16).toString('hex')},{
     run:n => runTerminal(n,true),
   });
+  console.log(JSON.stringify({outcome:trial.outcome,violations:trial.violations}));
   expect(trial.executor.hops).toMatchObject({bridge:'real',daemon:'real',uplink:'real',endpoint:'real'});
   expect(trial.executor.result).toBe(cell.scene.effect);
   if (name === 'withheld snapshot') expect(trial.outcome).toBe('ok');
@@ -89,3 +90,10 @@ for (const action of ['stop','answer'] as const) for (const successor of [false,
     });
   });
 }
+
+import { checkStaleTurn } from './support/rw/stale-turn';
+
+test('RW1 stale Stop crossing turns in the same launch', async () => {
+  const score = slot(randomBytes(16).toString('hex'), 'B/stop:macos/direct/quick', 0);
+  await runNative(score, journeys, checkStaleTurn);
+});

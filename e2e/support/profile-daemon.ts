@@ -51,6 +51,7 @@ const SERVE_WITHIN_MS = 30_000;
 const SPINE_WITHIN_MS = 30_000;
 
 export interface ProfileDaemon {
+  readonly welcome: {pid:number; build:string};
   userData: string;
   claudeConfigDir: string;
   sminosHome: string; // the question sheet's C6.2: the scratch sminos home it reads, kept across a restart
@@ -159,6 +160,7 @@ export async function startProfileDaemon(opts: ProfileDaemonOptions): Promise<Pr
     userData,
     claudeConfigDir,
     sminosHome,
+    get welcome() { return current.machine.welcome; },
     get pid() {
       return current.child.pid!;
     },

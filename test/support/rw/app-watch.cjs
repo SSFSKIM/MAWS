@@ -1,33 +1,127 @@
-// mawsd preload: count the engine owner's actual session acquisitions on its
-// JSON-line transport. Observe only the armed synthetic session. Hold requests
-// for earlier pages, not the shared socket or responses for the latest page.
-const { appendFileSync, existsSync, readFileSync } = require('node:fs');
-const { Socket } = require('node:net');
-const { join } = require('node:path');
-module.exports = root => {
+/* global module */
+// mawsd's engine-owner socket, not the SSH observer. Match responses only on
+// the socket that sent the armed request; never export the frame or prompt.
+const { appendFileSync, existsSync, readFileSync } = module.require('node:fs');
+const { Socket } = module.require('node:net');
+const { join } = module.require('node:path');
+const { setTimeout } = module.require('node:timers');
+const { hrtime } = module.require('node:process');
+const { StringDecoder } = module.require('node:string_decoder');
+const now = () => Number(hrtime.bigint()/1000n)/1000;
+
+module.exports = (root,expiry,extra) => {
+  if (expiry) {
+    // The paused queue belongs to the detached engine host, not the page
+    // or mawsd. Install the wall clock only in that scratch child.
+    const cp = module.require('node:child_process');
+    const {writeFileSync} = module.require('node:fs');
+    const shim = join(root,'rw-clock.cjs');
+    const clock = JSON.stringify(join(root,'rw-expiry'));
+    writeFileSync(shim,`require(${JSON.stringify(module.filename)}).clock(${clock})\n`);
+    const spawn = cp.spawn;
+    cp.spawn = function(binary,args,options) {
+      if (options?.argv0==='maws-supervisor' && options.env?.MAWS_ENGINE_HOST_SPAWNER==='mawsd' && args.includes('--detached'))
+        args = ['--require',shim,...args];
+      return spawn.call(this,binary,args,options);
+    };
+  }
   const original = Socket.prototype.write;
   const armed = join(root, 'rw-app-watch');
   const output = join(root, 'rw-app-reads');
   appendFileSync(output, '');
-  Socket.prototype.write = function (line, ...args) {
-    if (typeof line === 'string' && line.startsWith('{') && line.slice(0,256).includes('"session.events"') && existsSync(armed)) {
-      let request;
-      try { request = JSON.parse(line); } catch { return original.call(this, line, ...args); }
-      const arm = JSON.parse(readFileSync(armed, 'utf8'));
-      const input = request.input;
-      if (request.t === 'req' && request.name === 'session.events' && input?.appSessionId === arm.id) {
-        const { afterSeq, before, agentId, seek } = input;
-        const range = [afterSeq, before, agentId, seek];
-        const held = !!(before && arm.delayOlder);
-        appendFileSync(output, JSON.stringify({ barrier: arm.barrier, range, held }) + '\n');
-        if (held) {
-          setTimeout(() => {
-            if (this.writable) original.call(this, line, ...args);
-          }, 2000);
-          return true;
+  const sockets = new WeakMap();
+  const claims = new Map();
+  function observe(socket,id,callback) {
+    if (!sockets.has(socket)) {
+      const pending = new Map();
+      sockets.set(socket,pending);
+      let tail = '';
+      const decoder = new StringDecoder();
+      socket.on('data',bytes=>{
+        if (!pending.size) { tail=''; return; }
+        const lines = (tail + decoder.write(bytes)).split('\n');
+        tail = lines.pop();
+        for (const line of lines) {
+          if (!pending.size || !line.startsWith('{"t":"res"')) continue;
+          let reply;
+          try { reply = JSON.parse(line); } catch { continue; }
+          const receive = pending.get(reply.id);
+          pending.delete(reply.id);
+          if (reply.ok) receive?.(reply.value);
         }
+      });
+    }
+    const pending = sockets.get(socket);
+    const prior = pending.get(id);
+    pending.set(id,prior ? value=>{ prior(value); callback(value); } : callback);
+  }
+  Socket.prototype.write = function (line,...args) {
+    const send = () => original.call(this,line,...args);
+    if (typeof line!=='string' || !line.startsWith('{') ||
+      !/"(?:session\.events|fs\.agentEvents|host\.op|host\.opQuery|session\.send)"/.test(line.slice(0,256))) return send();
+    let request;
+    try { request = JSON.parse(line); } catch { return send(); }
+    if (request.t!=='req') return send();
+    if (request.name==='session.events' || request.name==='fs.agentEvents')
+      extra?.(request,reply=>observe(this,request.id,reply));
+    if (!existsSync(armed)) return send();
+    const arm = JSON.parse(readFileSync(armed,'utf8'));
+    const {name,input,id} = request;
+    const start = now();
+    function record(kind,extra) {
+      const at = now();
+      const event = {kind,barrier:arm.barrier,launch:arm.launch,at,since:at-start,...extra};
+      appendFileSync(join(root,arm.engine+'.trace'),JSON.stringify(event)+'\n');
+    }
+    if (arm.barrier.includes(':B/lost-reply:')) {
+      if (name==='host.op' && input.name==='session.send' && input.input?.appSessionId===arm.id) {
+        record('claim',{key:input.opId});
+        claims.set(input.opId,{created:input.opCreated,barrier:arm.barrier});
+      } else if (name==='session.send' && input.appSessionId===arm.id) record('claim',{});
+      else if (name==='host.opQuery') {
+        const claim = claims.get(input.opId);
+        if (claim?.barrier===arm.barrier && claim.created===input.opCreated) observe(this,id,value=>{
+          if (value?.state==='done' && value.target===arm.id && value.name==='session.send' &&
+            value.outcome?.ok && value.outcome.value?.disposition==='sent') record('resolution',{key:input.opId});
+        });
       }
     }
-    return original.call(this, line, ...args);
+    if (!['session.events','fs.agentEvents'].includes(name) || input?.appSessionId!==arm.id) return send();
+    const {afterSeq,before,agentId,seek} = input;
+    const range = [afterSeq,before,agentId,seek];
+    const held = !!(before && arm.delayOlder);
+    appendFileSync(output,JSON.stringify({barrier:arm.barrier,range,held})+'\n');
+    observe(this,id,value=>{
+      if (value?.historyUnavailable && Number.isSafeInteger(afterSeq)) record('miss',{cursor:afterSeq+1});
+      const events = value?.events;
+      if (!Array.isArray(events)) return;
+      if (value.historyUnavailable && afterSeq===null && arm.gap && arm.barrier.includes(':local#') &&
+        events[0]?.seq>arm.gap.seq) record('miss',{cursor:arm.gap.seq});
+      // Retain only the requested synthetic anchor, even on an 8 MiB read.
+      const hit = events.some(e=>e.kind==='assistant.block.complete' && e.block?.text===arm.anchor);
+      if (hit) record('page',{index:arm.index});
+    });
+    if (!held) return send();
+    setTimeout(()=>{ if (this.writable) send(); },2000);
+    return true;
   };
+};
+
+module.exports.clock = flag => {
+  const {writeFileSync} = module.require('node:fs');
+  const Real = Date;
+  let offset = 0;
+  function now() {
+    if (!offset && existsSync(flag)) {
+      const {id,createdAt} = JSON.parse(readFileSync(flag,'utf8'));
+      offset = 86_400_000;
+      if (Real.now()+offset>=createdAt+offset) writeFileSync(flag+'.seen',id);
+    }
+    return Real.now()+offset;
+  }
+  globalThis.Date = new Proxy(Real,{
+    get:(target,key)=>key==='now' ? now : Reflect.get(target,key),
+    construct:(target,args)=>Reflect.construct(target,args.length ? args : [now()]),
+    apply:()=>new Real(now()).toString(),
+  });
 };

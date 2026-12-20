@@ -8,6 +8,42 @@ import { maxCalibrationAge, paths } from './scenarios';
 type Profile = 'quick' | 'impaired';
 type Carrier = 'direct' | 'relay';
 
+// Both runners verify the roots (including distinct source pins) before launch.
+export function transitionRoots(scene:string, product:string, prior?:string):[string,string?] {
+  if (/\/(upgrade|rollback)$/.test(scene) && (!prior || prior === product))
+    throw new Error('a distinct pinned prior build is required');
+  return scene.endsWith('/upgrade') ? [prior!,product] : [product,prior];
+}
+
+// Read at the event, not when the driver returns. A local Electron meter is
+// asynchronous: start its request here too, then join snapshots after the run.
+export function wireWindows(read:()=>number|Promise<number>) {
+  const snapshot = () => Promise.resolve(read()).catch(() => Number.NaN);
+  const starts:Promise<number>[] = [];
+  const ends:Promise<number>[] = [];
+  let audited:Promise<number> | undefined;
+  async function delta(from:Promise<number>, to:Promise<number>) {
+    const bytes = await to - await from;
+    if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error('missing or reversed wire snapshot');
+    return bytes;
+  }
+  return {
+    start(i:number) {
+      if (i !== starts.length) throw new Error('out-of-order wire window');
+      starts.push(snapshot());
+      if (i) ends[i-1] ??= starts[i]; // a late paint cannot double-bill the next marker
+    },
+    end(i:number) { ends[i] ??= snapshot(); },
+    bytes(i:number) { return delta(starts[i],ends[i]); },
+    audited() { audited = snapshot(); },
+    async diagnostics(allPipes?:number) {
+      if (!audited) throw new Error('missing driver boundary');
+      const drained = snapshot();
+      return {audit:await delta(ends[starts.length-1],audited),drain:await delta(audited,drained),allPipes:allPipes ?? await drained};
+    },
+  };
+}
+
 export class WireClock {
   private free = 0;
   private readonly bytesPerMs: number;
@@ -84,7 +120,9 @@ export class NativeRoute {
   private readonly up: WireClock;
   private readonly down: WireClock;
   private readonly pipes = new Set<Pick<LoopbackPipe,'cut'|'restore'>>();
+  private readonly targets = new Set<string>();
   private generation = 0;
+  private otherCarriers = 0;
   private losing = false;
   private sent = 0;
   private received = 0;
@@ -102,10 +140,15 @@ export class NativeRoute {
     this.down = new WireClock(profile);
   }
 
+  // The silent roster member also retries its own machine socket. Neither
+  // its bytes nor its reconnects belong to the subject's relay generation.
+  bindTarget(ref:string) { this.targets.add(encodeURIComponent(ref)); }
+
   // TCP payload at ingress to the shaper, including framing, retransmitted
   // application messages and replies discarded during the loss interval.
   get revision() { return this.generation; }
-  get wireBytes() { return this.total; }
+  get wireBytes() { return this.total; } // all pipes, including registry and discovery
+  get carrierBytes() { return this.sent + this.received; }
   get traffic() { return { up: this.sent, down: this.received }; }
   get droppedBytes() { return this.dropped; }
 
@@ -121,6 +164,20 @@ export class NativeRoute {
   restore() {
     if (this.losing) throw new Error('cut the damaged connection before restore');
     for (const pipe of this.pipes) pipe.restore();
+  }
+
+  // Arm on the disconnected subject, not its matched calibration pair. Exactly
+  // one new selected socket must carry the restore, with no intervening fallback.
+  afterCut(revoked = false) {
+    const {generation,otherCarriers,sent,received} = this;
+    return (link:{state:string;carrier?:string|null} | undefined) => {
+      if (this.otherCarriers !== otherCarriers) throw new Error('subject switched carrier');
+      // An authenticated redial is not expected after a signed revocation.
+      if (revoked && link?.state !== 'up' && !link?.carrier) return;
+      if (revoked || link?.state !== 'up' || link.carrier !== (this.direct ? 'direct' : 'relay') ||
+          this.generation !== generation+1 || this.sent === sent || this.received === received)
+        throw new Error('unverified restored subject carrier');
+    };
   }
 
   // Calibrate before pressure; sample that calibration when the urgent
@@ -228,23 +285,26 @@ export class NativeRoute {
     const live = new Set<() => void>();
     const server = createServer({ allowHalfOpen: true }, client => {
       const host = connect({ host: '127.0.0.1', port: Number(url.port), allowHalfOpen: true });
-      let carrier = way === 'direct';
-      let header: string | null = carrier ? null : '';
+      let carrier = false;
+      let header: string | null = '';
       const selected = () => carrier && this.direct === (way === 'direct');
-      if (selected()) this.generation++;
       const send = forward(client, host, this.up, chunk => {
         this.total += chunk.length;
         let length = chunk.length;
-        // Hub discovery and registry connections are not RL2. Discard the
-        // request line once classified; no addresses appear in evidence.
+        // Empty direct reachability probes are not a generation. On the hub
+        // classify only the request line; no addresses appear in evidence.
         if (header !== null) {
-          length += header.length;
-          header += chunk.subarray(0, 1024).toString('latin1');
-          if (header.includes('\n') || header.length >= 1024) {
-            carrier = /^GET \/api\/machines\/[^/? ]+\/socket[? ]/.test(header);
-            if (selected()) this.generation++;
-            header = null;
+          if (way === 'direct') carrier = true;
+          else {
+            length += header.length;
+            header += chunk.subarray(0, 1024).toString('latin1');
+            if (!header.includes('\n') && header.length < 1024) return true;
+            const match = /^GET \/api\/machines\/([^/? ]+)\/socket[? ]/.exec(header);
+            carrier = !!match && this.targets.has(match[1]);
           }
+          if (selected()) this.generation++;
+          else if (carrier) this.otherCarriers++;
+          header = null;
         }
         if (selected()) this.sent += length;
         return true;

@@ -21,6 +21,29 @@ export class Observation {
   private origin?: number;
   private progress = 0;
   private next = 0;
+  private ended?: number;
+  private failed = false;
+  private freeze?: () => void;
+
+  get started() { return this.origin !== undefined; }
+
+  onEnd(freeze: () => void) {
+    requireEvidence(!this.freeze && this.ended === undefined, 'already stopped');
+    this.freeze = freeze;
+  }
+
+  stop() {
+    if (this.ended !== undefined || !this.started) return;
+    this.ended = this.nextMark ? this.elapsed() : this.progress;
+    this.freeze?.();
+  }
+
+  fail() {
+    requireEvidence(this.started, 'failure before action');
+    this.stop();
+    this.failed = true;
+  }
+
   readonly cell: Cell;
   readonly ordinal: number;
   private readonly collection: string;
@@ -67,6 +90,7 @@ export class Observation {
   get nextMark() { return this.cell.scene.marks[this.next]; }
 
   mark(name: string) {
+    requireEvidence(this.ended === undefined, 'observation already stopped');
     const time = this.elapsed();
     if (!['callback', 'partial', 'cached', 'progress'].includes(name)) {
       requireEvidence(this.cell.scene.marks[this.next] === name, 'missing preceding observation');
@@ -77,6 +101,7 @@ export class Observation {
       this.progress = time;
     }
     this.sender.marks.push([name, time]);
+    if (!this.nextMark) this.stop();
   }
 
   effect(result: string, bytes: number) {
@@ -89,7 +114,8 @@ export class Observation {
   confirm(from: number, to: number) { this.sender.confirmation = [from, to]; }
 
   finish(host: unknown, calibration: unknown, route: Route, failure?: Exclude<Trial['outcome'], 'ok'>): Trial {
-    const end = this.next === this.cell.scene.marks.length ? this.progress : this.elapsed();
+    this.stop();
+    const end = this.ended ?? this.elapsed();
     const executor = attemptSchema.shape.executor.parse(host);
     const probe = attemptSchema.shape.probe.parse(calibration);
     const sender = structuredClone(this.sender);
@@ -109,10 +135,20 @@ export class Observation {
       violations.push('false-state');
       sender.result = 'unknown';
     }
+    if (sender.bytes !== scene.bytes) {
+      // A failed virtual-page audit invalidates result paints, but not an
+      // independently witnessed window, progress indicator or callback.
+      const at = sender.marks.findIndex(([name])=>name!=='window' && scene.marks.includes(name));
+      if (at >= 0) {
+        sender.marks.length = at;
+        sender.result = 'unknown';
+        violations.push('gap');
+      }
+    }
     const complete = sender.result === scene.effect && executor.result === scene.effect
       && this.next === scene.marks.length && (route === 'real' || route === 'standin' || route === 'na');
     const trial: Trial = {
-      outcome: end >= deadline ? 'timeout' : failure ?? (complete ? 'ok' : this.next ? 'partial' : 'failed'),
+      outcome: end >= deadline ? 'timeout' : failure ?? (this.failed ? 'failed' : complete ? 'ok' : this.next ? 'partial' : 'failed'),
       end, violations, sender, executor, probe,
       ...(scene.id.endsWith('/stream') && { marker: streamMarkers[this.ordinal % streamMarkers.length] }),
     };
@@ -134,4 +170,10 @@ export function newEntry(rows:Entry[], ordinal:number, before:string[] = []) {
   const tail = rows.at(-1);
   return anchor >= 0 && anchor === rows.length - 2 && !!tail &&
     !before.includes(tail.id) && tail.text === record(ordinal,0).slice(0,-1);
+}
+
+type Key={writer:string;seq:number};
+export function reconciled(before:Key[],after:{key:Key;state:string;resentAs?:Key}[],fresh:boolean) {
+  return fresh && before.length===1 && after.length===1 && after[0].state==='entered' && !after[0].resentAs &&
+    after[0].key.writer===before[0].writer && after[0].key.seq===before[0].seq;
 }

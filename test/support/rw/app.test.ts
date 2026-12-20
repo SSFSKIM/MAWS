@@ -9,7 +9,8 @@ import { isOwnWriter } from '../../../src/engine-host/fs/holders';
 import { Normalizer } from '../../../src/engine-host/normalizer';
 import { SessionEventSchema, type SessionEvent } from '../../../src/shared/graph/events';
 import type { AppSessionId, SessionId } from '../../../src/shared/graph/ids';
-import { appReplay, appTrace, delivery, diagnoseStale, record, streamText } from './app';
+import { appReplay, appTrace, delivery, diagnoseStale, feedCoverage, heldEntry, listingFilter, liveMarker, observeResolution,
+  record, recovery, replacement, resumedLaunch, streamText, viewProof } from './app';
 
 test('the engine receives exactly the original command, not a rewritten or truncated payload', () => {
   expect(record(7, 23)).toBe('0000000700000023' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.repeat(9) + 'ABCDE\n');
@@ -106,6 +107,12 @@ test('the replay holds the exact request, interrupts active work, and logs launc
     expect(tape.filter(e => e.kind === 'misdirected')).toHaveLength(1);
     expect(tape.filter(e => e.kind === 'stop')).toHaveLength(1);
     expect(JSON.stringify(tape)).not.toContain('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+    const fresh = 'd'.repeat(32) + ':B/switch:local#7';
+    await host.arm('fixture',engine,fresh,7,true);
+    expect(viewProof(await host.trace(engine),fresh,tape[0]!.launch,-1)).toEqual([]);
+    user('rw fresh');
+    expect((await until('result')).result).toBe('RW current '+fresh);
+    expect(viewProof(await host.trace(engine),fresh,tape[0]!.launch,-1)).toHaveLength(2);
     const stream = 'c'.repeat(32) + ':B/stream:local#';
     const triggers = Object.fromEntries(Array.from({length:10}, (_, index) => [1000 + 360*index, stream + index]));
     await host.arm('fixture',engine,stream+'0',0,false,triggers);
@@ -162,4 +169,203 @@ test('the paired host only arms a matching synthetic app/engine and counts repea
   } finally {
     rmSync(dir, {recursive:true,force:true});
   }
+});
+
+test('only a single successor launched after confirmation can own this Send', () => {
+  const first = {kind:'launch', launch:'before', at:0};
+  const next = {kind:'launch', launch:'after', at:10};
+  const status = {process:'exited',exit:{reason:'idle'}};
+  const good = [first,next];
+  expect(resumedLaunch('idle',status,[first],good)).toBe('after');
+  expect(resumedLaunch('idle',status,good,good)).toBeUndefined();
+  expect(resumedLaunch('stop',status,[first],good)).toBeUndefined();
+  expect(resumedLaunch('idle',{...status,process:'ready'},[first],good)).toBeUndefined();
+  expect(resumedLaunch('idle',status,[first],[...good,{...next,launch:'again'}])).toBeUndefined();
+});
+
+test('a late prefix cannot recover a missed presentation window, including the final marker', () => {
+  expect(liveMarker(500,1000,14099)).toBe(true);
+  expect(liveMarker(500,1000,14100)).toBe(false);
+  expect(liveMarker(500,1000,10499)).toBe(false);
+  expect(liveMarker(500,4240,46500)).toBe(false);
+});
+
+test('an empty, released, replaced or unpaused queue is not evidence of a hold', () => {
+  const entry = {queueId:'q',state:'queued',messageUuid:null,content:'A',createdAt:'2026-01-01'};
+  const list = {paused:true,entries:[entry]};
+  expect(heldEntry(list,entry)).toBe(true);
+  expect(heldEntry({...list,entries:[]},entry)).toBe(false);
+  expect(heldEntry({...list,paused:false},entry)).toBe(false);
+  for (const bad of [{queueId:'other'},{state:'released'},{messageUuid:'sent'},{content:'B'},{createdAt:'later'}])
+    expect(heldEntry({...list,entries:[{...entry,...bad}]},entry)).toBe(false);
+});
+
+test('reloaded history is not reconciliation: require the same claim resolved in the successor with no resend', () => {
+  const send = {kind:'claim', at:0,launch:'a',barrier:'one',key:'key'};
+  const done = {...send,kind:'resolution',at:4};
+  expect(recovery([send],[send,done],'one','key',true)).toBe(true);
+  expect(recovery([send],[send],'one','key',true)).toBe(false);
+  expect(recovery([send],[send,done],'one',null,true)).toBe(false);
+  expect(recovery([send],[send,done],'one','wrong',true)).toBe(false);
+  expect(recovery([send],[send,done],'one','key',false)).toBe(false);
+  expect(recovery([send,done],[send,done],'one','key',true)).toBe(false);
+  expect(recovery([send],[send,send,done],'one','key',true)).toBe(false);
+});
+
+test('post-wake coverage needs both staged feeds and the specific missing machine', () => {
+  const machines = [{ref:'local',local:true},{ref:'b',local:false},{ref:'quiet',local:false}];
+  expect(feedCoverage(machines,'b','quiet',['local','b'],'quiet')).toBe(true);
+  expect(feedCoverage(machines,'b','quiet',['b'],'quiet')).toBe(false);
+  expect(feedCoverage(machines,'b','quiet',['local','b'],'other')).toBe(false);
+  expect(feedCoverage(machines,'b','quiet',['local','b','quiet'],'quiet')).toBe(false);
+  expect(feedCoverage(machines.slice(0,2),'b','quiet',['local','b'],'quiet')).toBe(false);
+  expect(feedCoverage(machines.slice(0,1),null,null,['local'],null)).toBe(true);
+});
+
+test('a burst, a replay hit, another cursor or a missing answer without a replacement never prove long recovery', () => {
+  const base = {launch:'engine',at:10,barrier:'slot',since:7};
+  const miss = {...base,kind:'miss',cursor:81};
+  const page = {...base,kind:'page',at:14,index:32799};
+  const reader = {seq:81,missing:true,snapshot:true};
+  expect(replacement([miss,page],reader,32799)).toBe(true);
+  expect(replacement([page],reader,32799)).toBe(false);
+  expect(replacement([miss],reader,32799)).toBe(false);
+  expect(replacement([miss,page],{...reader,seq:82},32799)).toBe(false);
+  expect(replacement([miss,page],{...reader,missing:false},32799)).toBe(false);
+  expect(replacement([miss,page],{...reader,snapshot:false},32799)).toBe(false);
+  expect(replacement([page,miss],reader,32799)).toBe(false);
+  expect(viewProof([page],'slot','engine',32799)).toEqual([['receive',0],['snapshot',7]]);
+  expect(viewProof([page],'slot','engine',32768)).toEqual([]);
+  expect(viewProof([page],'another','engine',32799)).toEqual([]);
+});
+
+test('preload binds successful reads and the remote query result to their actual request on that socket', async () => {
+  const {appHost,prepareApp} = await import('./app-host');
+  const dir = mkdtempSync(join(tmpdir(), 'rw-b-'));
+  const id = randomUUID();
+  const engine = randomUUID();
+  const host = appHost(dir,dir);
+  const barrier = 'a'.repeat(32)+':B/lost-reply:linux/direct/quick#0';
+  try {
+    writeFileSync(join(dir,engine+'.owner'),id);
+    writeFileSync(join(dir,engine+'.trace'),JSON.stringify({kind:'launch',at:0,launch:'engine'})+'\n');
+    const {nodeArgs} = prepareApp(dir);
+    await host.arm(id,engine,barrier,0,false);
+    const op = {opId:'abcdefghabcdefgh',opCreated:'now',name:'session.send',input:{appSessionId:id,content:record(0,0)}};
+    const outcome = {ok:true,value:{messageUuid:randomUUID(),disposition:'sent',queueId:'queue'}};
+    const frames = [
+      {t:'req',id:'1',name:'host.op',input:op},
+      {t:'res',id:'1',ok:true,value:{state:'done',result:outcome}},
+      {t:'req',id:'2',name:'host.opQuery',input:{opId:op.opId,opCreated:op.opCreated}},
+      {t:'res',id:'2',ok:true,value:{state:'done',target:id,name:op.name,outcome}},
+      {t:'req',id:'3',name:'session.events',input:{appSessionId:id,afterSeq:80,limit:500}},
+      {t:'res',id:'3',ok:true,value:{historyUnavailable:true,events:[]}},
+      {t:'req',id:'4',name:'session.events',input:{appSessionId:id,afterSeq:null,limit:null}},
+      {t:'res',id:'9',ok:true,value:{events:[{kind:'assistant.block.complete',block:{text:record(0,2)}}]}},
+      {t:'res',id:'4',ok:true,value:{events:[{kind:'assistant.block.complete',block:{text:record(0,31)}}]}},
+    ];
+    const run = (input:unknown[])=>execFileSync(process.execPath,['-e',`
+      const {Socket} = require('node:net');
+      Socket.prototype.write = () => true;
+      require(process.argv[1]);
+      const socket = new Socket();
+      for (const f of JSON.parse(process.argv[2])) {
+        const line = JSON.stringify(f)+'\\n';
+        if (f.t === 'req') socket.write(line);
+        else {
+          socket.emit('data',Buffer.from(line.slice(0,4)));
+          socket.emit('data',Buffer.from(line.slice(4)));
+        }
+      }
+    `,nodeArgs[1]!,JSON.stringify(input)]);
+    run(frames);
+    const events = (await host.trace(engine)).filter(t=>t.barrier===barrier);
+    expect(events).toMatchObject([{kind:'claim',key:op.opId},{kind:'resolution',key:op.opId},
+      {kind:'miss',cursor:81},{kind:'page',index:31}]);
+    expect(JSON.stringify(events)).not.toContain('ABCDE');
+    const child = 'b'.repeat(32)+':B/child:local#0';
+    await host.arm(id,engine,child,0,false);
+    const block = {text:Array.from({length:4},(_,i)=>record(0,i)).join('')};
+    run([{t:'req',id:'child',name:'fs.agentEvents',input:{appSessionId:id,agentId:'child'}},
+      {t:'res',id:'child',ok:true,value:{events:[{kind:'assistant.block.complete',block}]}}]);
+    expect(viewProof(await host.trace(engine),child,'engine',3)).toHaveLength(2);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('the expiry clock reaches only the scratch detached engine owner, not the daemon or other children', async () => {
+  const {prepareApp,expireQueue} = await import('./app-host');
+  const {roster} = await import('./scenarios');
+  const dir = mkdtempSync(join(tmpdir(), 'rw-b-'));
+  try {
+    const {nodeArgs} = prepareApp(dir,roster.find(c=>c.key==='B/queue-race:local'));
+    const createdAt = new Date().toISOString();
+    expireQueue(dir,{queueId:'q',createdAt});
+    const result = execFileSync(process.execPath,[...nodeArgs,'-e',`
+      const {spawn}=require('node:child_process');
+      const env = {...process.env,MAWS_ENGINE_HOST_SPAWNER:'mawsd'};
+      const child = spawn(process.execPath,['-e','process.stdout.write(String(new Date().getTime()))','--','--detached'],{env,argv0:'maws-supervisor'});
+      child.stdout.pipe(process.stdout,{end:false});
+      child.on('close',()=>console.log(' '+Date.now()));
+    `],{encoding:'utf8'});
+    const [owner,daemon]=result.split(' ').map(Number);
+    expect(owner-Date.parse(createdAt)).toBeGreaterThanOrEqual(86400000);
+    expect(daemon-Date.parse(createdAt)).toBeLessThan(86400000);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('the gap fixture removes only this synthetic launch from replay and restores its journal on audit', async () => {
+  const {mkdirSync} = await import('node:fs');
+  const {appHost,prepareApp} = await import('./app-host');
+  const dir = mkdtempSync(join(tmpdir(), 'rw-b-'));
+  const engine=randomUUID(), app=randomUUID(), launch=randomUUID();
+  const journal = join(dir,'engine-host','journal',app);
+  const file = join(journal,launch+'.jsonl');
+  const barrier = 'a'.repeat(32)+':B/long-drop:local#0';
+  try {
+    mkdirSync(journal,{recursive:true});
+    writeFileSync(file,'rows');
+    writeFileSync(join(dir,engine+'.owner'),app);
+    writeFileSync(join(dir,engine+'.trace'),JSON.stringify({kind:'launch',at:0,launch:'engine'})+'\n');
+    const host = appHost(dir,join(dir,'claude-config'));
+    const {nodeArgs} = prepareApp(dir);
+    execFileSync(process.execPath,[...nodeArgs,'-e','']);
+    await host.arm(app,engine,barrier,0,true,undefined,{launchId:launch,seq:80});
+    expect(existsSync(file)).toBe(false);
+    await host.reads(barrier);
+    expect(readFileSync(file,'utf8')).toBe('rows');
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('successor witness sees the real query answer, not a history record, reply to a different op or refusal', () => {
+  const parse = JSON.parse;
+  const reply = {t:'queried',state:'done',opId:'original',outcome:{state:'done',result:{disposition:'sent'}}};
+  for (const value of [{...reply,t:'done'},{...reply,state:'refused'},{...reply,opId:'other'},{...reply,outcome:{state:'failed'}},reply]) {
+    observeResolution(null,'original');
+    try {
+      expect(JSON.parse(JSON.stringify(value))).toEqual(value);
+    } finally {
+      const main = globalThis as {__rwResolution?:()=>boolean};
+      expect(main.__rwResolution?.()).toBe(value===reply);
+      expect(JSON.parse).toBe(parse);
+    }
+  }
+});
+
+test('sidebar search matches an owned listing beyond the eighth by machine, lane and session', ()=>{
+  const rows = Array.from({length:20},(_,i)=>({machine:'fixture',session:'s'+i,lane:i%2?'A':'B',owners:['me'],title:'Repeated title'}));
+  const row = rows[18];
+  row.title='Session 218';
+  rows.unshift({...row,machine:'other',title:'wrong machine'},{...row,owners:[],title:'not an owner'});
+  expect(listingFilter(rows,'fixture','me','B','s18')).toBe('Session 218');
+  expect(listingFilter(rows,'fixture','me','A','s19')).toBe('Repeated title');
+  expect(listingFilter(rows,'fixture','me','A','s18')).toBeUndefined();
+  row.title='';
+  expect(listingFilter(rows,'fixture','me','B','s18')).toBe('New chat');
+});
+
+test('backfill of the released launch is not mistaken for a misdirected wake command',()=>{
+  const events = ['receive','admit','entered'].map((kind,at)=>({kind,at,barrier:'wake',launch:'successor'}));
+  const old = {kind:'page',at:0,barrier:'wake',launch:'released'};
+  expect(delivery([old,...events],'wake','entered','successor').result).toBe('entered');
+  expect(delivery([{...old,kind:'receive'},...events],'wake','entered','successor').violation).toBe('wrong-target');
 });

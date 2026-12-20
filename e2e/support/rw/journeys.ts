@@ -1,5 +1,6 @@
 // Keep visible tabs distinct from the unselected target: opening the subject
 // for setup would invalidate a cold observation.
+import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import type { Cell } from '../../../test/support/rw/scenarios';
 import { activeMainTab, mainTabs } from '../shell';
@@ -13,7 +14,9 @@ import { enrollSilent } from './machine-silent';
 import type { Driver } from './rig';
 
 export function prepare(scratch:string,cell:Cell,barrier:string) {
-  const app = prepareApp(scratch);
+  const disk = cell.path==='local' && /^A\/(older|search|child)$/.test(cell.scene.id)
+    ? join(__dirname,'../../../test/support/rw/disk.cjs') : undefined;
+  const app = prepareApp(scratch,cell,disk);
   const depth = depthHost(scratch,cell,barrier);
   return {
     env:{...app.env,...depth.env},
@@ -29,7 +32,7 @@ export async function warm(n:Native) {
   const terminal = cell.scene.owner === 'A' || cell.scene.id === 'peer/open';
   const sessionless = cell.scene.owner === 'folder' || cell.protocol === 'machine' && kind !== 'upload';
   const aCount = 10 - Number(terminal);
-  const extra = ['notice','wake-attention','settle','switch'].includes(kind);
+  const extra = ['notice','wake-attention','settle'].includes(kind);
   const bCount = 10 - Number(!terminal && !sessionless) - Number(extra && !terminal);
   const tabs = mainTabs(page).locator('[role="tab"][data-tab-id^="session:"]');
   const openA = cell.protocol === 'agent-browser' ? 10 : 5;

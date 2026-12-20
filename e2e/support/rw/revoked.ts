@@ -4,7 +4,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
-import type { Executor } from '../../../test/support/rw/observation';
+import { watchContent } from '../../../test/support/rw/paint';
+import { record, type Executor } from '../../../test/support/rw/observation';
 import { addressed } from '../address';
 import { sidebarRow } from '../sidebar';
 import { openApp } from './app';
@@ -30,6 +31,8 @@ export async function revokedOffline(n:Native):Promise<Executor> {
   await (await sidebarRow(n.app.page,{appSessionId:own})).click({modifiers:['Meta']});
   await n.app.page.locator(`[data-composer="${local}"]`).waitFor();
   await n.app.page.locator(`[data-tab-id="session:${guarded}"]`).click();
+  const marker = record(n.ordinal,31).slice(0,-1);
+  await painted(n.app.page.locator('[data-region="main"] [data-row-id]').filter({hasText:marker}).last());
   route.cut();
   if (n.ordinal===1) await n.restart(); // pending offline restoration before invalidation
   await scene.org.revokeClient();
@@ -38,6 +41,9 @@ export async function revokedOffline(n:Native):Promise<Executor> {
   writeFileSync(join(dir,'chain.json'),JSON.stringify({
     chain:latest.chain,transitions:latest.transitions,certificates:latest.certificates,
   }));
+  // The local-wire test preload registers this session script before the first
+  // renderer is created, including windows launched before Playwright attaches.
+  writeFileSync(join(n.app.userData,'rw-access.cjs'),watchContent(marker,guarded),{flag:'wx',mode:0o600});
   const before = route.wireBytes;
   const {page} = await n.restart(()=>o.start());
   await painted(page.locator('[data-region="main"]'));
@@ -52,7 +58,11 @@ export async function revokedOffline(n:Native):Promise<Executor> {
     return list.ok && !list.value.machines.some(machine=>machine.ref===ref) &&
       rows.ok && !rows.value.rows.some(row=>row.machine===ref);
   },scene.b.ref);
-  const clean = !seen && inaccessible && await stale.count()===0 && before===route.wireBytes;
+  const exposure = await n.app.app.evaluate(()=>(
+    globalThis as unknown as {__rwAccess?:{armed:boolean;exposed:boolean}}
+  ).__rwAccess);
+  if (!exposure?.armed) throw new Error('missing early document witness');
+  const clean = !exposure.exposed && !seen && inaccessible && await stale.count()===0 && before===route.wireBytes;
   const elapsed = Math.ceil(performance.now()-time);
   if (clean) {
     await expect(stale).toHaveCount(0);

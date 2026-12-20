@@ -9,11 +9,17 @@ export function sources() {
   verifyPin(REPO_ROOT, RW_MAWS_PIN);
   verifyPin(RW_SMINOS_ROOT, RW_SMINOS_PIN);
   if (RW_PRODUCT_ROOT || RW_PRODUCT_PIN) verifyPin(RW_PRODUCT_ROOT ?? '',RW_PRODUCT_PIN ?? '');
-  if (RW_OLD_ROOT || RW_OLD_PIN) verifyPin(RW_OLD_ROOT ?? '',RW_OLD_PIN ?? '');
+  const buildRoot = realpathSync(RW_PRODUCT_ROOT ?? REPO_ROOT);
+  if (RW_OLD_ROOT || RW_OLD_PIN) {
+    verifyPin(RW_OLD_ROOT ?? '',RW_OLD_PIN ?? '');
+    if (!RW_OLD_ROOT || RW_OLD_PIN === (RW_PRODUCT_PIN ?? RW_MAWS_PIN) ||
+        realpathSync(RW_OLD_ROOT) === buildRoot)
+      throw new Error('prior checkout must differ from the candidate');
+  }
   return {
-    oldRoot:RW_OLD_ROOT,
-    buildRoot:RW_PRODUCT_ROOT,
-    attach:(b:Binding) => startProducer(RW_SMINOS_ROOT,RW_SMINOS_PIN,b),
+    oldRoot:RW_OLD_ROOT && realpathSync(RW_OLD_ROOT),
+    buildRoot,
+    attach:(b:Binding,spawned?:Parameters<typeof startProducer>[3]) => startProducer(RW_SMINOS_ROOT,RW_SMINOS_PIN,b,spawned),
   };
 }
 

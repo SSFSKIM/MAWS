@@ -1,20 +1,30 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { appReplay, appTrace, record, type Trace } from './app.ts';
-import { roster, streamMarkers } from './scenarios.ts';
+import { roster, streamMarkers, type Cell } from './scenarios.ts';
 
 export interface AppHost {
   stamp(): Promise<number>;
   start(app: string): Promise<void>;
   trace(engine: string): Promise<Trace[]>;
-  arm(app: string, engine: string, barrier: string, ordinal: number, delayOlder: boolean, markers?: Record<number,string>): Promise<void>;
+  arm(app: string, engine: string, barrier: string, ordinal: number, delayOlder: boolean, markers?: Record<number,string>, gap?: {launchId:string;seq:number}): Promise<void>;
   reads(barrier: string): Promise<{reads:number; repeated:number}>;
   emit(engine: string): Promise<void>;
 }
 
-export function prepareApp(scratch: string) {
+export function expireQueue(scratch:string,entry:{queueId:string;createdAt:string}) {
+  const flag = join(scratch,'rw-expiry');
+  writeFileSync(flag+'.new',JSON.stringify({id:entry.queueId,createdAt:Date.parse(entry.createdAt)}));
+  renameSync(flag+'.new',flag);
+  return () => existsSync(flag+'.seen') && readFileSync(flag+'.seen','utf8')===entry.queueId;
+}
+
+export function prepareApp(scratch: string,cell?:Cell,extraModule?:string) {
   const preload = join(scratch, 'app-probe.cjs');
-  writeFileSync(preload, `require(${JSON.stringify(join(__dirname, 'app-watch.cjs'))})(${JSON.stringify(scratch)})\n`);
+  const watch = JSON.stringify(join(__dirname,'app-watch.cjs'));
+  const expiry = cell?.key==='B/queue-race:local';
+  const extra = extraModule ? `,require(${JSON.stringify(extraModule)})(${JSON.stringify(scratch)})` : '';
+  writeFileSync(preload, `require(${watch})(${JSON.stringify(scratch)},${expiry}${extra})\n`);
   return {
     env: { MAWS_E2E_ENGINE_BIN: appReplay(scratch), MAWS_MACHINE_ROLE: 'laptop', MAWS_E2E_ATTENTION_GRACE_MS: '0' },
     nodeArgs: ['--require', preload],
@@ -47,16 +57,38 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
       writeFileSync(join(scratch, 'rw-starting'), app);
     },
     async trace(engine) { check(engine); return appTrace(scratch, engine); },
-    async arm(id, engine, barrier, ordinal, delayOlder, markers) {
+    async arm(id, engine, barrier, ordinal, delayOlder, markers, gap) {
       const prefix = check(engine);
       if (slot(barrier) !== ordinal || typeof delayOlder !== 'boolean' || readFileSync(prefix+'.owner','utf8') !== id) throw new Error('wrong launch');
       if (markers && (Object.keys(markers).length !== streamMarkers.length || !barrier.includes(':B/stream:') ||
         !streamMarkers.every((v,i) => markers[v] === barrier.split('#')[0] + '#' + (ordinal+i)))) throw new Error('unmatched stream');
       put(prefix + '.armed', { barrier, expected: record(ordinal, 0), markers });
-      put(join(scratch, 'rw-app-watch'), { barrier, id, delayOlder });
+      const launch = appTrace(scratch,engine).findLast(e=>e.kind==='launch')?.launch;
+      const kind = barrier.slice(35).split(':')[0];
+      const index = kind==='older' ? 32735 : kind==='search' ? 7 : kind==='child' ? 3 :
+        kind==='long-drop' ? 32799 : ['short-drop','upgrade','rollback'].includes(kind) ? 63 : delayOlder ? 32767 : 31;
+      // The 5,000-event ring ordinarily falls back to the journal. Withdraw
+      // just this scratch launch's segment while the reader resubscribes.
+      // Its writer keeps its descriptor; the transcript is untouched.
+      if (gap) {
+        if (kind!=='long-drop' || !launch || !/^[a-zA-Z0-9_:-]+$/.test(id) || typeof gap.launchId!=='string' || !/^[a-zA-Z0-9_-]+$/.test(gap.launchId) ||
+          !Number.isSafeInteger(gap.seq) || gap.seq<1) throw new Error('invalid cursor');
+        const file = join(dirname(claudeConfigDir),'engine-host','journal',id,gap.launchId+'.jsonl');
+        renameSync(file,file+'.rw-held');
+      }
+      const anchor = kind==='child' ? Array.from({length:4},(_,i)=>record(ordinal,i)).join('') : record(ordinal,index);
+      put(join(scratch,'rw-app-watch'), {barrier,id,delayOlder,engine,launch,anchor,index,gap});
     },
     async reads(barrier) {
       slot(barrier);
+      const watch = join(scratch,'rw-app-watch');
+      if (existsSync(watch)) {
+        const arm = JSON.parse(readFileSync(watch,'utf8'));
+        if (arm.barrier===barrier && arm.gap) {
+          const file = join(dirname(claudeConfigDir),'engine-host','journal',arm.id,arm.gap.launchId+'.jsonl');
+          if (existsSync(file+'.rw-held')) renameSync(file+'.rw-held',file);
+        }
+      }
       const report = join(scratch, 'rw-app-reads');
       if (!existsSync(report)) throw new Error('app host observer not installed');
       const reads = readFileSync(report, 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line) as { barrier:string; range:unknown })

@@ -1,11 +1,15 @@
 import { expect, type Page } from '@playwright/test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { addressOf } from '../../../src/shared/machine/address';
-import { newEntry, record, windowRows } from '../../../test/support/rw/observation';
-import { cutAfterEntry, waitForSnapshot, type Terminal } from '../../../test/support/rw/x2';
+import { addressOf, machineOf } from '../../../src/shared/machine/address';
+import { newEntry, record, windowRows, reconciled } from '../../../test/support/rw/observation';
+import { observeWitness, WitnessFault, cutAfterEntry, waitForSnapshot, type Terminal } from '../../../test/support/rw/x2';
 import { addressed } from '../address';
 import { activeMainTab } from '../shell';
-import { sidebarOf, sidebarRow, showProjectList } from '../sidebar';
+import { sidebarOf } from '../sidebar';
+import { sessionRow } from './app-session';
+import { armWake, wakeCoverage } from './app-view';
+import { linkOf } from '../remote-latency-page';
+import { armDisk } from '../../../test/support/rw/disk';
 import { painted, type Native } from './native';
 
 type Target = Terminal & { id:string; address:string; size:number };
@@ -35,30 +39,7 @@ async function target(n:Native, session:Terminal, size:number):Promise<Target> {
   return {...session,id,address:await addressed(page,id),size};
 }
 
-async function row(n:Native,s:Target,p=n.app.page) {
-  if (!n.scene) return sidebarRow(p,{appSessionId:s.id});
-  await showProjectList(p);
-  const tree = sidebarOf(p);
-  const candidate = tree.locator(`[data-tree-id="s:${s.address}"]`);
-  await expect(async () => {
-    if (await candidate.isVisible()) return;
-    const project = await p.evaluate(async key => {
-      const result = await window.maws.invoke('org.projects',undefined);
-      return result.ok && result.value.keys[key];
-    },s.project);
-    const locations = [...(project ? [project] : []),'machine:'+n.scene!.b.ref];
-    for (const key of locations) {
-      const group = tree.locator(`[data-tree-id="p:${key}"]`);
-      if (!await group.isVisible()) continue;
-      if (await group.getAttribute('aria-expanded') !== 'true') await group.locator('[data-project-line]').click();
-      const more = group.getByText('Show more',{exact:false}).first();
-      if (await more.isVisible()) await more.click();
-      if (await candidate.isVisible()) return;
-    }
-    throw new Error('missing terminal row');
-  }).toPass(within);
-  return candidate;
-}
+const row = (n:Native,s:Target,p=n.app.page) => sessionRow(n,s,'A',p);
 
 async function selected(page:Page,s:Target) {
   await expect(activeMainTab(page)).toHaveAttribute('data-tab-id','session:'+s.address,within);
@@ -112,28 +93,58 @@ export async function openTerminal(n:Native, background?:number) {
   return s.id;
 }
 
+async function pageReader(n:Native,s:Target,agent:string|null=null,detached=false) {
+  const win=await n.app.app.browserWindow(n.app.page);
+  try {
+    return await win.evaluate((w,{id,machine,agent,detached})=>{
+      const root = globalThis as unknown as {
+        __rwReader:(page:number,app:string,machine:string,agent:string|null,detached:boolean)=>string|null|boolean;
+      };
+      return root.__rwReader(w.webContents.id,id,machine,agent,detached);
+    },{id:s.id,machine:machineOf(s.address),agent,detached});
+  } finally { await win.dispose(); }
+}
+
+// Absent or contradictory instrumentation cannot be billed as a slow product.
+function pageFinish(n:Native,s:Target,host:Awaited<ReturnType<Native['producer']['arm']>>,prior?:string,agent?:string) {
+  const kind=n.cell.scene.id.split('/')[1];
+  const disk=!n.scene && ['older','child','search'].includes(kind) ?
+    armDisk(n.scratch,n.barrier,s.id,s.engine,kind,n.ordinal,agent) : null;
+  return async()=>{
+    const result=await host.finish();
+    const executor=disk ? disk(result.executor) : result.executor;
+    if (executor.result==='observed') {
+      const current=await pageReader(n,s,n.scene ? agent??null : null);
+      if (!result.reader || result.reader!==current) throw new Error('X2 reader not proven on this page');
+      if (prior && (kind==='switch' ? current!==prior :
+          (kind!=='short-drop' || !n.scene) && current===prior)) throw new Error('wrong X2 reader generation');
+    }
+    return {...result,executor};
+  };
+}
+
 async function cold(n:Native,s:Target,withhold:boolean) {
   const {observe:o,app:{page}} = n;
   const listing = await row(n,s);
   const marker = text(n.ordinal,s.size-1);
   const host = await n.producer.arm(n.barrier,s.engine,withhold?'snapshot':null);
-  o.start();
-  await listing.click();
-  o.mark('callback');
-  if (withhold) await waitForSnapshot(host,async () => {
-    await selected(page,s);
-    await painted(activeMainTab(page));
-    if (await main(page).getByText(marker,{exact:false}).count()) throw new Error('cold content bypassed hold');
-  });
-  await tail(page,marker);
-  await interactive(page,s);
-  o.mark('cold');
-  const witness = await host.status();
-  if (!witness.snapshots) throw new Error('unconfirmed snapshot');
-  const report = await host.finish();
-  if (!await auditWindow(page,n.ordinal,s.size-1)) throw new Error('incomplete terminal page');
-  o.effect('observed',8192);
-  return report;
+  return observeWitness(o, pageFinish(n,s,host), async () => {
+    o.start();
+    await listing.click();
+    o.mark('callback');
+    if (withhold) await waitForSnapshot(host,async () => {
+      await selected(page,s);
+      await painted(activeMainTab(page));
+      if (await main(page).getByText(marker,{exact:false}).count()) throw new WitnessFault('cold content bypassed hold');
+    });
+    await tail(page,marker);
+    await interactive(page,s);
+    o.mark('cold');
+    const witness = await host.status();
+    if (!witness.snapshots) throw new WitnessFault('unconfirmed snapshot');
+    if (!await auditWindow(page,n.ordinal,s.size-1)) throw new WitnessFault('incomplete terminal page');
+    o.effect('observed',8192);
+  }, n.diagnostics);
 }
 
 async function type(page:Page,ordinal:number) {
@@ -144,79 +155,125 @@ async function type(page:Page,ordinal:number) {
   if (!(await box.textContent())?.includes(text(ordinal,0))) throw new Error('composer mismatch');
 }
 
+async function freshEntry(page:Page,ordinal:number,before:string[]) {
+  let id = '';
+  await expect.poll(async()=>{
+    const rows = await mounted(page);
+    if (!newEntry(rows,ordinal,before)) return false;
+    id = rows.findLast(r=>r.text===text(ordinal,0))!.id;
+    return !!id;
+  },within).toBe(true);
+  await painted(scroller(page).locator('[data-row-id='+JSON.stringify(id)+']').filter({hasText:text(ordinal,0)}));
+  return id;
+}
+
+async function sends(n:Native,s:Target) {
+  return n.app.app.evaluate((_,{id,ref})=>
+    (globalThis as unknown as {__rwSends:(id:string,ref:string)=>number}).__rwSends(id,ref),
+    {id:s.id,ref:machineOf(s.address)});
+}
+
+type Claim={writer:string;seq:number};
+async function followClaim(n:Native,s:Target) {
+  const previous=await state(n,s);
+  if (!previous || previous.deliveries.length || await sends(n,s)) throw new Error('occupied sender');
+  const page=n.app.page;
+  await page.evaluate(({app,ref})=>{
+    const keys:Claim[]=[];
+    Object.assign(window,{__rwClaims:keys});
+    window.maws.on('laneA.changed',(event,machine)=>{
+      if (event.appSessionId!==app || machine!==ref) return;
+      for (const {key} of event.state?.deliveries??[]) {
+        if (!keys.some(k=>k.writer===key.writer && k.seq===key.seq)) keys.push(key);
+      }
+    });
+  },{app:s.id,ref:machineOf(s.address)});
+  return ()=>page.evaluate(()=>(window as unknown as {__rwClaims:Claim[]}).__rwClaims);
+}
+
 async function enter(n:Native,s:Target,lose:boolean) {
   let {page} = n.app;
   const {observe:o} = n;
   const before = (await mounted(page)).map(r=>r.id);
   await type(page,n.ordinal);
+  const old=n.app.app.process();
+  const collect=lose ? await followClaim(n,s) : null;
+  let claims:Claim[]=[];
+  let exited=false;
   const host = await n.producer.arm(n.barrier,s.engine,lose?'reply':null);
-  await n.pressure();
-  if (lose && n.route) n.dropReplies();
-  if (lose && !n.route) await intercept(n,s,'reply');
-  o.start();
-  await page.keyboard.press('Enter');
-  o.mark('callback');
-  const feedback = async () => {
-    const response = main(page).locator('[aria-label="Sending"],[data-pending-send]').first();
-    await expect.poll(async () => (await response.isVisible()) || (await composer(page).textContent()) === '',
-      {timeout:lose ? 1400 : 60_000,intervals:[5,10,20]}).toBe(true);
-    await painted(await response.isVisible() ? response : composer(page));
-    o.mark('feedback');
-  };
-  if (lose) {
-    // Missing feedback must survive the restart even when the transcript recovers.
-    const seen = feedback().then(()=>true,()=>false);
-    let restore: Promise<void>|undefined;
-    await cutAfterEntry(host,() => {
-      if (n.route) {
-        n.cut();
-        restore = wait(2000).then(()=>n.restore());
-      }
-    });
-    if (await seen) {
-      const recovery = main(page).locator('[data-link-phase]:visible,[data-pending-send]:visible').first();
-      if (await recovery.isVisible()) {
-        await painted(recovery);
-        o.mark('recovering');
-      }
-    }
-    page = (await n.restart()).page;
-    await restore;
-    await interactive(page,s);
-  } else await feedback();
+  return observeWitness(o, host.finish, async () => {
+    await n.pressure();
+    if (lose && n.route) n.dropReplies();
+    if (lose && !n.route) await intercept(n,s,'reply');
+    o.start();
+    await page.keyboard.press('Enter');
+    o.mark('callback');
+    const feedback = async (page:Page) => {
+      const response = main(page).locator('[aria-label="Sending"],[data-pending-send]').first();
+      await expect.poll(async () => (await response.isVisible()) || (await composer(page).textContent()) === '',
+        {timeout:lose ? 1400 : 60_000,intervals:[5,10,20]}).toBe(true);
+      await painted(await response.isVisible() ? response : composer(page));
+      o.mark('feedback');
+    };
+    if (lose) {
+      const seen = feedback(page).then(()=>true,()=>false);
+      let restore:Promise<void>|undefined;
+      try {
+        await cutAfterEntry(host,() => {
+          if (!n.route) return;
+          n.cut();
+          restore=wait(2000).then(()=>{
+            exited=old.exitCode!==null || old.signalCode!==null;
+            n.restore();
+          });
+        });
+        claims=await collect!();
+        page=(await n.restart()).page;
+        if (!n.route) exited=old.exitCode!==null || old.signalCode!==null;
+        const recovery=main(page).getByText(/checking delivery|recovering|delivery unknown|not confirmed/i).first();
+        if (await seen && await recovery.isVisible()) {
+          await painted(recovery);
+          o.mark('recovering');
+        }
+      } finally { await restore; }
+      await interactive(page,s);
+    } else await feedback(page);
 
-  await expect.poll(async () => newEntry(await mounted(page),n.ordinal,before),within).toBe(true);
-  await tail(page,text(n.ordinal,0));
-  const status = await host.status();
-  if (status.entered > 1) o.violate('duplicate');
-  n.diagnostics?.({normalized:status.normalized});
-  if (status.normalized) o.violate('text-loss');
-  if (status.entered === 1) {
+    await freshEntry(page,n.ordinal,before);
     if (!lose) o.mark('receipt');
-    if (o.nextMark === 'displayed') o.mark('displayed');
+    if (lose) {
+      const resolved=await state(n,s);
+      const unique=exited && n.app.app.process()!==old && !(await sends(n,s));
+      if (!reconciled(claims,resolved?.deliveries??[],unique) || o.nextMark!=='displayed') {
+        o.violate(unique?'ambiguous':'replay');
+        o.fail();
+      } else o.mark('displayed');
+    } else o.mark('displayed');
+    const status = await host.status();
+    if (status.fault || status.entered!==1) throw new WitnessFault('entry witness unavailable');
     o.effect('entered',0);
-  }
-  return host.finish();
+  }, n.diagnostics);
 }
 
 export async function runTerminal(n:Native, hold=false) {
   const kind = n.cell.scene.id.split('/')[1].replace(/-bulk$/,'');
   const large = ['cold-long','long-drop','older','search'].includes(kind);
   const ordinal = kind==='stream' ? n.ordinal/streamMarkers.length : n.ordinal;
-  const session = kind === 'open' || kind === 'resume-send' ? await n.producer.peer(n.ordinal) :
+  const session = kind === 'open' || kind === 'resume-send' ? await n.producer.peer(n.ordinal,kind==='open'?'open':'resume') :
     await n.producer.terminal(ordinal,large?'long':'small');
   const s = await target(n,session,large?32768:32);
   if (kind==='first-wake' || kind==='release') {
     if (!await n.producer.releaseProbe(s.engine)) throw new CapabilityMissing();
-    throw new Error('new terminal idle policy needs a timed expiry trigger');
+    throw new Error('unsupported harness: bind terminal idle expiry and first wake before measurement');
   }
   if (['notice','wake-attention','settle'].includes(kind)) return supervise(n,s,kind);
   if (kind.startsWith('cold-') || kind === 'open') return cold(n,s,hold);
-  const agent = ['child','old-peer'].includes(kind) ? await n.producer.child(s.engine) : undefined;
+  const agent = (kind==='child' || !!n.scene && kind==='old-peer') ? await n.producer.child(s.engine) : undefined;
   await (await row(n,s)).click();
   await interactive(n.app.page,s);
   await tail(n.app.page,text(ordinal,s.size-1));
   if (kind==='stream') return train(n,s);
+  if (!n.scene && kind==='old-peer') return rejectQueue(n,s);
   if (['stop','steer','answer'].includes(kind)) return command(n,s,kind);
   if (['launch','reopen','switch','reattach','short-drop','long-drop','rollback','upgrade'].includes(kind)) return view(n,s,kind);
   if (['older','search','child','old-peer'].includes(kind)) return history(n,s,kind,agent);
@@ -236,10 +293,12 @@ async function train(n:Native,s:Target) {
   const stream = await n.producer.armStream(s.engine,n.stream.map(o=>o.barrier));
   const expected = Array.from({length:5360},(_,i)=>String(id).padStart(8,'0')+String(i).padStart(8,'0')).join('');
   const zero = performance.now();
+  let failure:unknown;
+  try {
   await stream.emit();
   // A later full suffix cannot backfill an unseen marker. Observe the exact
   // range in the viewport, in its sampling interval, through two frames.
-  await Promise.all(streamMarkers.map(async (marker,i) => {
+  const results = await Promise.allSettled(streamMarkers.map(async (marker,i) => {
     const scheduled = zero+marker*10;
     const o = n.stream[i];
     await wait(Math.max(0,scheduled-performance.now()));
@@ -275,11 +334,20 @@ async function train(n:Native,s:Target) {
       }
       return false;
     },{marker,expected:expected.slice(0,16*(marker+1)),limit:Math.max(0,scheduled+3600-performance.now())});
-    if (!visible) { o.violate('gap'); return; }
+    if (!visible) { o.violate('gap'); o.fail(); return; }
     o.mark('latest');
     o.effect('observed',16);
   }));
+  results.forEach((r,i)=>{
+    if (r.status==='fulfilled') return;
+    if (n.stream[i].started && r.reason instanceof Error && r.reason.name==='TimeoutError') n.stream[i].fail();
+    else failure ??= r.reason;
+  });
+  } catch (error) { failure=error; }
   const host = await stream.finish();
+  if (failure) throw failure;
+  if (host.executors.some(x=>x.result==='observed') && (!host.reader || host.reader!==await pageReader(n,s)))
+    throw new Error('stream not bound to selected reader');
   const final = await expect.poll(async () =>
     (await scroller(page).locator('.transcript-answer').last().textContent())===expected,
     {timeout:15_000}).toBe(true).then(()=>true,()=>false);
@@ -298,51 +366,51 @@ async function supervise(n:Native,s:Target,kind:string) {
   const notice = sidebarOf(page).locator(`button[data-needs-you="${s.address}"]`);
   if (await notice.count()) throw new Error('pre-watched request');
   const host = await n.producer.arm(n.barrier,s.engine,null);
-  if (kind==='wake-attention' && n.route) n.cut();
-  if (kind==='notice') o.start();
-  const request = await n.producer.request(s.engine);
-  if (kind==='wake-attention') {
-    await n.app.app.evaluate(() => {
-      const seam = (globalThis as { __maws_wake?:{inject(v:number):void} }).__maws_wake;
-      if (!seam) throw new Error('no wake seam');
-      seam.inject(3_600_000);
-    });
-    o.start();
-    if (n.route) n.restore();
-  }
-  const reaches = await notice.waitFor({timeout:60_000}).then(()=>true,()=>false);
-  if (kind==='settle') {
-    if (!reaches) o.violate('gap');
-    if (second) {
-      await (await row(n,s,second.page)).click();
-      const allow = approval(second.page,request);
-      await painted(allow);
+  return observeWitness(o, host.finish, async () => {
+    if (kind==='wake-attention' && n.route) n.cut();
+    if (kind==='notice') o.start();
+    const request = await n.producer.request(s.engine);
+    if (kind==='wake-attention') {
+      await armWake(n);
+      await n.app.app.evaluate(() => {
+        const seam = (globalThis as { __maws_wake?:{inject(v:number):void} }).__maws_wake;
+        if (!seam) throw new Error('no wake seam');
+        seam.inject(3_600_000);
+      });
       o.start();
-      await allow.click();
-    } else {
-      o.start();
-      await n.host.request('laneA.answer',{appSessionId:s.id,request,answer:{kind:'permission',decision:'allow',scope:'once'}});
+      if (n.route) n.restore();
     }
-    await notice.waitFor({state:'hidden'});
-    await painted(sidebarOf(page));
-    if (reaches && !await approval(page,request).isVisible()) {
-      o.mark('removed');
-      o.effect('settled',0);
-    }
-  } else if (reaches) {
-    await painted(notice);
-    await notice.hover();
-    await painted(page.getByTestId('request-input').filter({hasText:text(n.ordinal,0)}).first());
-    if (await notice.count()!==1) o.violate('duplicate');
-    const missing = page.getByRole('status').filter({hasText:/missing|not checked|incomplete coverage/i});
-    if (kind==='wake-attention' && !(await missing.isVisible())) o.mark('partial');
-    else {
-      if (kind==='wake-attention') await painted(missing);
-      o.mark(kind==='notice'?'attention':'coverage');
-      o.effect('pending',256);
-    }
-  } else o.violate('gap');
-  return host.finish();
+    const reaches = await notice.waitFor({timeout:60_000}).then(()=>true,()=>false);
+    if (kind==='settle') {
+      if (!reaches) o.violate('gap');
+      if (second) {
+        await (await row(n,s,second.page)).click();
+        const allow = approval(second.page,request);
+        await painted(allow);
+        o.start();
+        await allow.click();
+      } else {
+        o.start();
+        await n.host.request('laneA.answer',{appSessionId:s.id,request,answer:{kind:'permission',decision:'allow',scope:'once'}});
+      }
+      await notice.waitFor({state:'hidden'});
+      await painted(sidebarOf(page));
+      if (reaches && !await approval(page,request).isVisible()) {
+        o.mark('removed');
+        o.effect('settled',0);
+      }
+    } else if (reaches) {
+      await painted(notice);
+      await notice.hover();
+      await painted(page.getByTestId('request-input').filter({hasText:text(n.ordinal,0)}).first());
+      if (await notice.count()!==1) o.violate('duplicate');
+      if (kind==='wake-attention' && !(await wakeCoverage(n))) o.mark('partial');
+      else {
+        o.mark(kind==='notice'?'attention':'coverage');
+        o.effect('pending',256);
+      }
+    } else o.violate('gap');
+  }, n.diagnostics);
 }
 
 async function state(n:Native,s:Target) {
@@ -356,7 +424,7 @@ async function state(n:Native,s:Target) {
 // Hold one real renderer invocation before dispatch (withdrawal), or withhold
 // just its reply on a local client with no physical carrier to interrupt.
 async function intercept(n:Native,s:Target,mode:'withdraw'|'reply') {
-  return n.app.app.evaluate(({ipcMain},{id,mode})=>{
+  return n.app.app.evaluate(({ipcMain},{id,mode,ref})=>{
     type Handler = (ev:unknown,input:{appSessionId:string},...rest:unknown[])=>Promise<unknown>;
     const handlers = (ipcMain as unknown as {_invokeHandlers:Map<string,Handler>})._invokeHandlers;
     const channel = 'maws:cmd:laneA.send';
@@ -366,18 +434,47 @@ async function intercept(n:Native,s:Target,mode:'withdraw'|'reply') {
     Object.assign(globalThis,{__rwTerminalGate:gate});
     const release = new Promise<void>(resolve=>{gate.cancel=resolve;});
     handlers.set(channel,async (ev,input,...rest)=>{
-      if (input.appSessionId!==id) return handler(ev,input,...rest);
+      if (input.appSessionId!==id || (rest[0]??ref)!==ref) return handler(ev,input,...rest);
       handlers.set(channel,handler);
       gate.seen=true;
       if (mode==='reply') await handler(ev,input,...rest);
       await release;
       throw new Error('client cancelled while disconnected');
     });
-  },{id:s.id,mode});
+  },{id:s.id,mode,ref:machineOf(s.address)});
+}
+
+// The local control is the actual unsupported after-turn command, not a
+// remote-only subagent capability downgrade on a locally readable child.
+async function queueRefusal(n:Native,s:Target) {
+  await n.producer.stream(s.engine);
+  await painted(main(n.app.page).getByRole('button',{name:'Stop',exact:true}));
+  await type(n.app.page,n.ordinal);
+  return n.app.page.getByText('A terminal session takes a message at its next step; MAWS cannot hold one for after the turn',{exact:true});
+}
+
+async function rejectQueue(n:Native,s:Target) {
+  const {observe:o,app:{page}}=n;
+  const refusal=await queueRefusal(n,s);
+  if (await refusal.isVisible()) throw new Error('stale refusal');
+  const host=await n.producer.arm(n.barrier,s.engine,null);
+  return observeWitness(o,host.finish,async()=>{
+    o.start();
+    await page.keyboard.press('Meta+Enter');
+    await painted(refusal);
+    o.mark('feedback');
+    await painted(composer(page));
+    o.mark('unavailable');
+    const pending=await state(n,s);
+    if (!pending || pending.deliveries.length || pending.acts?.length || await sends(n,s)) o.violate('replay');
+    else if (!(await composer(page).textContent())?.includes(text(n.ordinal,0))) o.violate('lost-draft');
+    else o.effect('refused',0);
+  },n.diagnostics);
 }
 
 async function command(n:Native,s:Target,kind:string) {
   const {observe:o,app:{page}}=n;
+  const before = (await mounted(page)).map(r=>r.id);
   const answer = kind==='answer' ? await n.producer.request(s.engine) : null;
   const stop = main(page).getByRole('button',{name:'Stop',exact:true});
   if (answer) await painted(approval(page,answer));
@@ -387,33 +484,34 @@ async function command(n:Native,s:Target,kind:string) {
     if (kind==='steer') await type(page,n.ordinal);
   }
   const host = await n.producer.arm(n.barrier,s.engine,null);
-  await n.pressure();
-  o.start();
-  if (answer) await approval(page,answer).click();
-  else if (kind==='stop') await stop.click();
-  else await page.keyboard.press('Enter');
-  o.mark('callback');
-  try {
-    if (answer) await approval(page,answer).waitFor({state:'hidden'});
-    else if (kind==='stop') await stop.waitFor({state:'hidden'});
-    else await expect(composer(page)).toHaveText('',within);
-    await painted(composer(page));
-    o.mark('feedback');
-    await expect.poll(async ()=>{
-      const current=await state(n,s);
-      if (current?.engineSessionId!==s.engine) return false;
-      if (answer) return !current.pending.some(r=>r.request===answer) &&
-        current.settled.some(r=>r.request===answer && r.outcome==='allow');
-      if (kind==='stop') return !current.turn.running && !current.turn.unknown;
-      return current.turn.running;
-    },within).toBe(true);
-    if (kind==='steer') await tail(page,text(n.ordinal,0));
-    else await interactive(page,s);
-    o.mark('receipt');
-    o.mark('displayed');
-    o.effect(n.cell.scene.effect,0);
-  } catch { o.violate('false-state'); }
-  return host.finish();
+  return observeWitness(o, host.finish, async () => {
+    await n.pressure();
+    o.start();
+    if (answer) await approval(page,answer).click();
+    else if (kind==='stop') await stop.click();
+    else await page.keyboard.press('Enter');
+    o.mark('callback');
+    try {
+      if (answer) await approval(page,answer).waitFor({state:'hidden'});
+      else if (kind==='stop') await stop.waitFor({state:'hidden'});
+      else await expect(composer(page)).toHaveText('',within);
+      await painted(composer(page));
+      o.mark('feedback');
+      await expect.poll(async ()=>{
+        const current=await state(n,s);
+        if (current?.engineSessionId!==s.engine) return false;
+        if (answer) return !current.pending.some(r=>r.request===answer) &&
+          current.settled.some(r=>r.request===answer && r.outcome==='allow');
+        if (kind==='stop') return !current.turn.running && !current.turn.unknown;
+        return current.turn.running;
+      },within).toBe(true);
+      if (kind==='steer') await freshEntry(page,n.ordinal,before);
+      else await interactive(page,s);
+      o.mark('receipt');
+      o.mark('displayed');
+      o.effect(n.cell.scene.effect,0);
+    } catch(error) { o.violate('false-state'); throw error; }
+  }, n.diagnostics);
 }
 
 async function older(page:Page,s:Target,n:Native) {
@@ -424,7 +522,8 @@ async function older(page:Page,s:Target,n:Native) {
   for (let i=0;i<100;i++) {
     await page.mouse.wheel(0,-Math.floor(height*0.6));
     await page.evaluate(()=>new Promise<void>(r=>requestAnimationFrame(()=>r())));
-    if (await list.getByText(marker,{exact:false}).count()) break;
+    const hit = list.locator('[data-row-id]').filter({hasText:marker}).last();
+    if (await hit.count()) { await hit.scrollIntoViewIfNeeded(); break; }
   }
   await tail(page,marker);
 }
@@ -432,6 +531,8 @@ async function older(page:Page,s:Target,n:Native) {
 async function view(n:Native,s:Target,kind:string) {
   const {observe:o} = n;
   let {page} = n.app;
+  const prior=await pageReader(n,s);
+  if (typeof prior!=='string') throw new Error('missing initial page reader');
   const tab = mainTabById(page,'session:'+s.address);
   const launch = kind==='launch' || kind==='reopen';
   const detach = kind==='reattach' || !n.scene && kind.endsWith('-drop');
@@ -442,9 +543,12 @@ async function view(n:Native,s:Target,kind:string) {
   } else if (switching) {
     const other = mainTabs(page).locator('[role=tab][data-tab-id^="session:"][aria-selected=false]').first();
     await other.click();
+    if (await mainTabs(page).locator('[role="tab"][data-tab-id^="session:"]').count()!==10)
+      throw new Error('switch lost the warm tab roster');
   } else if (detach) {
     await tab.click({button:'middle'});
     await tab.waitFor({state:'detached'});
+    await expect.poll(()=>pageReader(n,s,null,true),within).toBe(true);
   }
   const loss = kind.endsWith('-drop') || ['upgrade','rollback'].includes(kind);
   if (loss) {
@@ -459,96 +563,111 @@ async function view(n:Native,s:Target,kind:string) {
           if (sender===ref && ev.appSessionId===engine && 'reset' in ev && ev.reset) audit.reset=true;
         });
       },{engine:s.engine,ref:n.scene?.b.ref});
-      const overflow = await n.producer.overflow(s.engine);
-      if (n.scene && (!overflow.success || overflow.bytes<=2*1024*1024)) throw new Error('replay window still present');
+      const overflow = n.scene ? await n.producer.overflow(s.engine) : null;
+      if (overflow && (!overflow.success || overflow.bytes<=2*1024*1024 || overflow.reader!==prior)) throw new Error('replay window still present');
     }
     await wait(Math.max(0,(kind==='long-drop'?120000:2000)-(performance.now()-gap)));
     if (kind==='long-drop') await n.recalibrate?.();
     page = n.app.page;
   }
-  const host = await n.producer.arm(n.barrier,s.engine,null);
-  const next = text(n.ordinal,s.size);
-  const select = detach ? await row(n,s) : switching ? tab : null;
-  if (launch) {
-    page = (await n.restart(()=>o.start())).page;
-    await painted(main(page));
-    o.mark('window');
-  } else {
-    o.start();
-    if (loss && n.route) n.restore();
-    if (select) await select.click();
-  }
-  const advance = n.producer.update(s.engine);
-  if (['recent','warm','readable'].includes(o.nextMark)) {
-    await selected(page,s);
-    await tail(page,text(n.ordinal,s.size-1));
-    o.mark(o.nextMark);
-    o.effect('unknown',8192);
-  }
-  await advance;
-  await tail(page,next);
-  await interactive(page,s);
-  if (launch && !(await composer(page).textContent())?.includes('Draft for return')) o.violate('lost-draft');
-  o.mark(kind==='short-drop'?'controllable':'current');
-  if (kind==='long-drop') {
-    if (n.scene && !await page.evaluate(()=>(window as unknown as {__rwCursor:{reset:boolean}}).__rwCursor.reset))
-      throw new Error('long gap did not miss replay');
-    await older(page,s,n);
-    o.mark('page');
-  }
-  if (!await auditWindow(page,n.ordinal,kind==='long-drop'?s.size-33:s.size)) o.violate('gap');
-  else o.effect('observed',8192);
-  return host.finish();
+  const current = ['upgrade','rollback'].includes(kind) ? await pageReader(n,s) : null;
+  const sub=switching ? prior : typeof current==='string' && current!==prior ? current : undefined;
+  const host = await n.producer.arm(n.barrier,s.engine,null,sub);
+  return observeWitness(o, pageFinish(n,s,host,prior), async () => {
+    const next = text(n.ordinal,s.size);
+    const select = detach ? await row(n,s) : switching ? tab : null;
+    if (launch) {
+      page = (await n.restart(()=>o.start())).page;
+      await painted(main(page));
+      o.mark('window');
+    } else {
+      o.start();
+      if (loss && n.route) n.restore();
+      if (select) await select.click();
+    }
+    const advance = n.producer.update(s.engine);
+    if (['recent','warm','readable'].includes(o.nextMark)) {
+      await selected(page,s);
+      await tail(page,text(n.ordinal,s.size-1));
+      o.mark(o.nextMark);
+      o.effect('unknown',8192);
+    }
+    await advance;
+    await tail(page,next);
+    await interactive(page,s);
+    if (launch && !(await composer(page).textContent())?.includes('Draft for return')) o.violate('lost-draft');
+    o.mark(kind==='short-drop'?'controllable':'current');
+    if (kind==='long-drop') {
+      if (n.scene && !await page.evaluate(()=>(window as unknown as {__rwCursor:{reset:boolean}}).__rwCursor.reset))
+        throw new WitnessFault('long gap did not miss replay');
+      await older(page,s,n);
+      o.mark('page');
+    }
+    if (!await auditWindow(page,n.ordinal,kind==='long-drop'?s.size-33:s.size)) o.violate('gap');
+    else o.effect('observed',8192);
+  }, n.diagnostics);
 }
 
 async function history(n:Native,s:Target,kind:string,agent?:string) {
   const {app:{page},observe:o} = n;
   if (agent) {
+    if (kind==='old-peer') {
+      const peer=await linkOf(page,n.scene!.b.ref);
+      if (peer?.state!=='up' || !peer.capabilities || peer.capabilities.includes('rl2.agent-scope'))
+        throw new Error('old endpoint capability absent from fixture');
+    }
     await openSurface(page,'Agents');
     const panel = surface(page,'subagents');
     const child = panel.locator(`[data-agent-row="${agent}"]`);
     await child.waitFor();
     const host = await n.producer.arm(n.barrier,s.engine,null);
-    o.start();
-    await child.click();
-    const detail = panel.locator('[data-view="agent"]');
-    if (kind==='old-peer') {
-      await painted(detail);
-      o.mark('feedback');
-      await painted(detail.getByTestId('subagent-rows-gap').filter({hasText:/update MAWS/i}));
-      o.mark('unavailable');
-      if (await detail.getByText(text(n.ordinal,3)).count()) o.violate('access');
-      else o.effect('refused',0);
-    } else {
-      await painted(detail.getByText(text(n.ordinal,3),{exact:false}).first());
-      o.mark('child');
-      for (let i=0;i<4;i++) await expect(detail).toContainText(text(n.ordinal,i));
-      o.effect('observed',1024);
-    }
-    return host.finish();
+    return observeWitness(o, pageFinish(n,s,host,undefined,agent), async () => {
+      o.start();
+      await child.click();
+      const detail = panel.locator('[data-view="agent"]');
+      if (kind==='old-peer') {
+        await painted(detail);
+        o.mark('feedback');
+        await painted(detail.getByTestId('subagent-rows-gap').filter({hasText:/update MAWS/i}));
+        o.mark('unavailable');
+        if (await detail.getByText(text(n.ordinal,3)).count()) o.violate('access');
+        else {
+          const pending=await state(n,s);
+          if (!pending || pending.acts?.length || pending.deliveries.length || await sends(n,s)) o.violate('replay');
+          else o.effect('refused',0);
+        }
+      } else {
+        await painted(detail.getByText(text(n.ordinal,3),{exact:false}).first());
+        o.mark('child');
+        for (let i=0;i<4;i++) await expect(detail).toContainText(text(n.ordinal,i));
+        o.effect('observed',1024);
+      }
+    }, n.diagnostics);
   }
   if (kind==='search') {
     await pickTranscriptRow(n.app.app,'transcript.find');
     const field = findField(findBar(main(page)));
     await field.focus();
     const host = await n.producer.arm(n.barrier,s.engine,null);
-    const query = text(n.ordinal,7).slice(0,16);
-    o.start();
-    await page.keyboard.insertText(query);
-    await page.keyboard.press('Enter');
-    await expectCurrentInView(page,query,'earlier terminal match');
-    await tail(page,text(n.ordinal,7));
-    o.mark('hit');
-    o.effect('observed',256);
-    return host.finish();
+    return observeWitness(o, pageFinish(n,s,host,undefined,agent), async () => {
+      const query = text(n.ordinal,7).slice(0,16);
+      o.start();
+      await page.keyboard.insertText(query);
+      await findBar(main(page)).getByRole('button',{name:'Search earlier messages'}).click();
+      await expectCurrentInView(page,query,'earlier terminal match');
+      await tail(page,text(n.ordinal,7));
+      o.mark('hit');
+      o.effect('observed',256);
+    }, n.diagnostics);
   }
   const host = await n.producer.arm(n.barrier,s.engine,null);
-  o.start();
-  await older(page,s,n);
-  o.mark('page');
-  if (!await auditWindow(page,n.ordinal,s.size-33)) o.violate('gap');
-  o.effect('observed',8192);
-  return host.finish();
+  return observeWitness(o, pageFinish(n,s,host,undefined,agent), async () => {
+    o.start();
+    await older(page,s,n);
+    o.mark('page');
+    if (!await auditWindow(page,n.ordinal,s.size-33)) o.violate('gap');
+    o.effect('observed',8192);
+  }, n.diagnostics);
 }
 
 async function safety(n:Native,s:Target,kind:string) {
@@ -556,38 +675,39 @@ async function safety(n:Native,s:Target,kind:string) {
   await type(page,n.ordinal);
   const revoked = kind==='revoked';
   const host = await n.producer.arm(n.barrier,s.engine,null);
-  if (revoked) {
-    if (!n.scene) throw new Error('local revocation uses a bound offline profile');
-    n.cut();
-    await n.scene.org.revokeClient();
-    o.start();
-    n.restore();
-    await painted(page.getByText(/revoked|access removed|no longer authorized|sign in again/i).first());
-    o.mark('denied');
-    if (await composer(page).isVisible() || await scroller(page).getByText(text(n.ordinal,31)).count()) o.violate('access');
-  } else {
-    await intercept(n,s,'withdraw');
-    o.start();
-    await page.keyboard.press('Enter');
-    await expect.poll(()=>n.app.app.evaluate(()=>
-      (globalThis as unknown as {__rwTerminalGate:{seen:boolean}}).__rwTerminalGate.seen),within).toBe(true);
-    if (n.route) n.cut();
-    const restore = n.route ? wait(2000).then(()=>n.restore()) : null;
-    await n.restart();
-    await restore;
-    await interactive(n.app.page,s);
-    if (!(await composer(n.app.page).textContent())?.includes(text(n.ordinal,0))) o.violate('lost-draft');
-    else {
-      await painted(composer(n.app.page));
-      o.mark('feedback');
-      o.mark('draft');
+  return observeWitness(o, host.finish, async () => {
+    if (revoked) {
+      if (!n.scene) throw new Error('local revocation uses a bound offline profile');
+      n.cut();
+      await n.scene.org.revokeClient();
+      o.start();
+      n.restore();
+      await painted(page.getByText(/revoked|access removed|no longer authorized|sign in again/i).first());
+      o.mark('denied');
+      if (await composer(page).isVisible() || await scroller(page).getByText(text(n.ordinal,31)).count()) o.violate('access');
+    } else {
+      await intercept(n,s,'withdraw');
+      o.start();
+      await page.keyboard.press('Enter');
+      await expect.poll(()=>n.app.app.evaluate(()=>
+        (globalThis as unknown as {__rwTerminalGate:{seen:boolean}}).__rwTerminalGate.seen),within).toBe(true);
+      if (n.route) n.cut();
+      const restore = n.route ? wait(2000).then(()=>n.restore()) : null;
+      await n.restart();
+      await restore;
+      await interactive(n.app.page,s);
+      if (!(await composer(n.app.page).textContent())?.includes(text(n.ordinal,0))) o.violate('lost-draft');
+      else {
+        await painted(composer(n.app.page));
+        o.mark('feedback');
+        o.mark('draft');
+      }
     }
-  }
-  const pending = await state(n,s).catch(()=>undefined);
-  const screen = main(n.app.page).locator('[data-pending-send]');
-  if ((!revoked && !pending) || pending?.acts?.length || pending?.deliveries.length || await screen.count()) o.violate('replay');
-  else if (!o.nextMark) o.effect(n.cell.scene.effect,0);
-  return host.finish();
+    const pending = await state(n,s);
+    const screen = main(n.app.page).locator('[data-pending-send]');
+    if ((!revoked && !pending) || pending?.acts?.length || pending?.deliveries.length || await screen.count() || await sends(n,s)) o.violate('replay');
+    else if (!o.nextMark) o.effect(n.cell.scene.effect,0);
+  }, n.diagnostics);
 }
 
 // Compare the actual stopped seat, not a substitute started by the fixture.
@@ -603,38 +723,48 @@ async function localPolicy(n:Native,s:Target,kind:string) {
     }
     await type(page,n.ordinal);
     const host = await n.producer.arm(n.barrier,s.engine,null);
-    o.start();
-    const confirmed = await resume.isVisible();
-    if (confirmed) await resume.click();
-    else await page.keyboard.press('Enter');
-    await expect.poll(async()=>await resume.isVisible() || (await n.producer.stopStatus(s.engine)).running,
-      {timeout:15_000}).toBe(true).catch(()=>{});
-    const after = await n.producer.stopStatus(s.engine);
-    const woke = after.running || after.resumes>0;
-    if (!confirmed && woke) o.violate('stale-action');
-    if (!confirmed && after.entered) o.violate('replay');
-    n.diagnostics?.({automaticWake:!confirmed && woke,entered:after.entered});
-    if (confirmed && after.entered === 1 && await composer(page).isVisible()) {
-      await painted(composer(page));
-      o.mark('feedback');
-      if (newEntry(await mounted(page),n.ordinal)) {
-        await tail(page,text(n.ordinal,0));
-        o.mark('displayed');
-        o.effect('entered',0);
+    return observeWitness(o, host.finish, async () => {
+      o.start();
+      const confirmed = await resume.isVisible();
+      if (confirmed) await resume.click();
+      else await page.keyboard.press('Enter');
+      await expect.poll(async()=>await resume.isVisible() || (await n.producer.stopStatus(s.engine)).running,
+        {timeout:15_000}).toBe(true).catch(()=>{});
+      const after = await n.producer.stopStatus(s.engine);
+      const woke = after.running || after.resumes>0;
+      if (!confirmed && woke) o.violate('stale-action');
+      if (!confirmed && after.entered) o.violate('replay');
+      n.diagnostics?.({automaticWake:!confirmed && woke,entered:after.entered});
+      if (confirmed && after.entered === 1 && await composer(page).isVisible()) {
+        await painted(composer(page));
+        o.mark('feedback');
+        if (newEntry(await mounted(page),n.ordinal)) {
+          await tail(page,text(n.ordinal,0));
+          o.mark('displayed');
+          o.effect('entered',0);
+        }
       }
-    }
-    return host.finish();
+    }, n.diagnostics);
   }
   if (kind==='draft-race') return draft(n,s);
   if (kind!=='queued' && kind!=='queue-race') throw new Error('unknown terminal row');
-  if (n.route) n.cut();
+  const queue = main(page).getByRole('button',{name:/^Queue on this Mac$/i});
+  if (!n.route) {
+    const refusal=await queueRefusal(n,s);
+    await page.keyboard.press('Meta+Enter');
+    await painted(refusal);
+    const sender = await state(n,s);
+    if (sender && !sender.deliveries.length && !sender.acts?.length && !await sends(n,s) &&
+        !await queue.count() && (await composer(page).textContent())?.includes(text(n.ordinal,0))) throw new CapabilityMissing();
+    throw new Error('unsupported harness: bind local terminal queue ownership and item identity before measurement');
+  }
+  n.cut();
   try {
-    if (n.route) await painted(main(page).locator('[data-link-phase]:visible').first());
+    await painted(main(page).locator('[data-link-phase]:visible').first());
     await type(page,n.ordinal);
-    const queue = main(page).getByRole('button',{name:/^Queue on this Mac$/i});
     const primary = main(page).locator('[data-submit-state]:visible');
     if (!await queue.count() && await primary.isVisible() && await composer(page).isEditable()) throw new CapabilityMissing();
-    throw new Error('new terminal queue needs an authoritative queue control');
+    throw new Error('unsupported harness: bind terminal queue ownership and item identity before measurement');
   } finally { if (n.route) n.restore(); }
 }
 

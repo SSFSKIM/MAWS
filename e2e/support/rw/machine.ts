@@ -142,6 +142,7 @@ async function preparePair(n: Native, replace: boolean) {
   const target = await host.request<MachineIdentity>('machine.identity');
   const { ref } = target;
   if (target.name !== name) throw new Error('wrong fresh daemon');
+  route.bindTarget(ref);
   const pipe = route.direct ? await route.pipe('direct', 'http://127.0.0.1:' + port) : null;
   if (pipe) defer(() => pipe.close());
   let dial = pipe ? Number(new URL(pipe.url).port) : await freePort();

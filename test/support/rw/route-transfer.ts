@@ -23,13 +23,13 @@ export function uploadBytes(ordinal: number) {
   return Buffer.from(Array.from({ length: 32_768 }, (_, i) => record(ordinal, i)).join(''));
 }
 
-export async function uploadFile(t: Transfer, bytes:Buffer = uploadBytes(t.ordinal)) {
+export async function uploadFile(t: Transfer, bytes:Buffer = uploadBytes(t.ordinal), index = 0) {
   const answer = await t.invoke('files.upload', {
     appSessionId: t.session, files: [{ name: 'bulk.txt', bytes: bytes.toString('base64') }],
   }) as {status: string; paths: string[]};
   if (answer.status !== 'ok' || answer.paths.length !== 1 ||
       dirname(answer.paths[0]) !== join(t.directory, '.claude', 'desk-uploads', t.session) ||
-      !(t.pressure ? await t.pressure.verify(t.session,basename(answer.paths[0]),bytes.length) :
+      !(t.pressure ? await t.pressure.verify(t.session,basename(answer.paths[0]),bytes.length,index) :
         (await readFile(answer.paths[0])).equals(bytes))) throw new Error('upload not verified at host');
 }
 
@@ -43,8 +43,8 @@ const frame = (n: number) => {
 };
 
 function partsOf(bytes:Buffer) {
-  const parts = [bytes.subarray(0,prefix)];
-  for (let start = prefix;start < bytes.length;start += page) parts.push(bytes.subarray(start,start+page));
+  const parts = [bytes.subarray(0,prefix),bytes.subarray(prefix,2*prefix)];
+  for (let start = 2*prefix;start < bytes.length;start += page) parts.push(bytes.subarray(start,start+page));
   return parts;
 }
 
@@ -67,13 +67,14 @@ export function pressureHost(cwd:string,ordinal:number,local?:Buffer) {
       source = await frames();
       return {stem,port:source.port};
     },
-    async verify(session:string,name:string,length:number) {
-      if (!bytes || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]*$/.test(session) ||
-        !/^[a-zA-Z0-9_-][a-zA-Z0-9_. ()-]*$/.test(name) || ![prefix,bytes.length-prefix].includes(length))
+    async verify(session:string,name:string,length:number,index = 0) {
+      const expected = bytes && partsOf(bytes)[index];
+      if (!Number.isInteger(index) || !expected || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]*$/.test(session) ||
+        !/^[a-zA-Z0-9_-][a-zA-Z0-9_. ()-]*$/.test(name) || expected.length !== length)
         throw new Error('invalid paired bulk binding');
       const path = join(cwd,'.claude','desk-uploads',session,name);
       if (await realpath(path) !== path) throw new Error('foreign upload');
-      return (await readFile(path)).equals(length === prefix ? bytes.subarray(0,prefix) : bytes.subarray(prefix));
+      return (await readFile(path)).equals(expected);
     },
     async close() {
       await source?.close();
@@ -150,10 +151,9 @@ async function preview(t:Transfer,port:number) {
 const prefix = 64 * 1024;
 const page = 1024 * 1024;
 
-// Split the 8 MiB diff into distinct untracked files, below the RL2 message
-// ceiling. Verify every added line, excluding patch headers from logical bytes.
-// The first 64 KiB each way are a separate pair, so preview/heartbeat traffic
-// cannot release the action. The remaining upload still uses real RL2 parts.
+// Verify each 8 MiB transfer in independently identifiable pages. Keep each
+// diff below the RL2 ceiling and exclude patch headers from logical bytes.
+// Neither preview frames nor other traffic count toward page progress.
 export async function beginTransfers(t: Transfer, route: NativeRoute | null) {
   if (!!route !== (t.machine !== undefined)) throw new Error('pressure route mismatch');
   const bytes = uploadBytes(t.ordinal);
@@ -182,43 +182,58 @@ export async function beginTransfers(t: Transfer, route: NativeRoute | null) {
     const ready = await fixture.prepare();
     stem = ready.stem;
     stream = await preview(t,ready.port);
-    const first = await Promise.allSettled([uploadFile(t, parts[0]), download(0)]);
-    if (first.some(result => result.status === 'rejected')) throw new Error('pressure not established');
     const before = route?.traffic;
-    let ended = false;
-    const complete = () => { ended = true; };
-    const bulk = Promise.allSettled([
-      uploadFile(t, bytes.subarray(prefix)).finally(complete),
-      (async () => { for (let i = 1; i < parts.length; i++) await download(i); })().finally(complete),
-    ]);
-    // An IPC invocation can take appreciable time just to serialize. On a
-    // remote run require both streams back on the carrier before pressing.
-    if (before && route) {
-      const start = performance.now();
-      while (!ended && (route.traffic.up - before.up < prefix || route.traffic.down - before.down < prefix)) {
-        if (performance.now() - start >= deadline) break;
-        await delay(5);
+    const upload = (i:number) => uploadFile(t,parts[i],i);
+    const first = await Promise.allSettled([upload(0),download(0)]);
+    if (first.some(r => r.status === 'rejected')) throw new Error('pressure not established');
+
+    // Pipeline the first remainder page with continued work in its own
+    // direction. A second completed prefix pair followed by *starting* the
+    // remainder would let the action race ahead of its serialization.
+    let failed = false;
+    function transfer(send:(i:number)=>Promise<void>) {
+      let issued = 0;
+      let verified = 0;
+      async function page(i:number) {
+        issued = i;
+        try { await send(i); verified++; } catch { failed = true; }
       }
-      if (ended || performance.now() - start >= deadline) {
-        await bulk;
-        throw new Error('no simultaneous pressure on carrier');
-      }
+      const progress = page(1);
+      const done = (async () => {
+        for (let i = 2; i < parts.length && !failed; i++) await page(i);
+      })();
+      // Require both outstanding work and a page not yet issued. Its later
+      // verification cannot be a delayed callback from before the action.
+      return {progress,done,active:() => verified < issued && issued < parts.length-1};
     }
-    const seen = stream.count();
-    const armed = route?.traffic;
-    return async () => {
+    const streams = [transfer(upload),transfer(download)];
+    const bulk = Promise.all(streams.map(s => s.done));
+    await Promise.all(streams.map(s => s.progress));
+    if (failed || !streams.every(s => s.active())) {
+      await bulk;
+      throw new Error('no simultaneous pressure');
+    }
+    let armed:{seen:number;traffic?:NativeRoute['traffic']} | undefined;
+    const trigger = () => {
+      if (armed || failed || !streams.every(s => s.active())) throw new Error('pressure missed action');
+      armed = {seen:stream!.count(),traffic:route?.traffic};
+      if (before && armed.traffic && (armed.traffic.up-before.up < 2*prefix || armed.traffic.down-before.down < 2*prefix))
+        throw new Error('prefixes bypassed shaped carrier');
+    };
+    const finish = async () => {
       try {
-        const results = await bulk;
-        if (results.some(result => result.status === 'rejected')) throw new Error('incomplete bulk transfer');
-        await stream!.wait(seen);
-        if (before && armed && route) {
+        await bulk;
+        if (!armed || failed) throw new Error('incomplete bulk transfer');
+        await stream!.wait(armed.seen);
+        if (route && before && armed.traffic) {
           const after = route.traffic;
-          if (after.up <= armed.up || after.down <= armed.down) throw new Error('transfer stopped at action');
-          if (after.up - before.up < bytes.length - prefix || after.down - before.down < bytes.length - prefix)
+          if (after.up-before.up < bytes.length || after.down-before.down < bytes.length ||
+              after.up-armed.traffic.up < prefix || after.down-armed.traffic.down < prefix)
             throw new Error('bulk bypassed shaped carrier');
         }
       } finally { await close(); }
     };
+    return Object.assign(finish,{trigger});
   } catch (error) {
     await close();
     throw error;

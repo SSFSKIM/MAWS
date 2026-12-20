@@ -1,9 +1,9 @@
-import { mkdtempSync,rmSync } from 'node:fs';
+import { mkdtempSync,rmSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test,expect } from 'vitest';
-import { schedule, save, slot, opened } from './collection';
-import { roster } from './scenarios';
+import { schedule, save, slot, opened, admission, attest, phases, loadWindow, assemble, readRig, verifyHardware, peerSlot } from './collection';
+import { roster, version } from './scenarios';
 import example from './example.json';
 
 test('rotate paths, schedule faults twice and only start each stream once', () => {
@@ -36,24 +36,145 @@ test('a failed attempt cannot be erased by resuming or by an unrelated barrier',
   } finally { rmSync(path,{recursive:true,force:true}); }
 });
 
-import { admission, attest } from './collection';
-import { version } from './scenarios';
+const ref = 'a'.repeat(40);
+const old = 'b'.repeat(40);
+const pins = {harness:ref,product:ref,sminos:ref};
+const s = slot(example.collection,example.key,0);
+const mac = {platform:'macos',arch:'arm64',cpu:'test',cores:8,memory:8192,release:'test-build'};
+const linux = {...mac,platform:'linux',arch:'x64'};
+const client = {...mac,out:'1'.repeat(64)};
+const target = {...linux,out:'2'.repeat(64)};
+const oldOut = '3'.repeat(64);
+const rig = {client:mac,targets:{linux},initiators:{linux:mac},fixture:ref};
+const header = {version,collection:s.collection,kind:'hardware',topology:'paired',session:'mod-standin',provider:'replay',
+  maws:ref,mawsd:ref,sminos:ref,oldMaws:old,oldSminos:ref,hub:ref,harness:ref,rig:'a7f4ed2826796205b0dc13a173ef993941dfddfd',load:'valid',baseline:null};
+const builds = {collection:s.collection,rig:header.rig,maws:ref,client:client.out,oldOut,
+  targets:{linux:target.out},initiators:{linux:client.out}};
+const verdict = {quiet:true,valid:true,swapouts:0,void:false};
+const window = {id:example.collection,start:120,end:160};
+const remote = {collection:s.collection,key:s.cell.key,ordinal:0,window,target:verdict};
 
-test('a one-machine control cannot certify a hardware route, or substitute a different build or an invalid batch', () => {
-  const ref = 'a'.repeat(40);
-  const s = slot(example.collection,example.key,0);
-  const header = {version,collection:s.collection,kind:'hardware',topology:'paired',session:'mod-standin',provider:'replay',
-    maws:ref,mawsd:ref,sminos:ref,oldMaws:ref,oldSminos:ref,hub:ref,harness:ref,rig:ref,load:'valid',baseline:null};
-  const pins = {harness:ref,product:ref,sminos:ref};
-  const claim = admission(s,header,'paired',pins);
-  expect(() => admission(s,header,'isolated',pins)).toThrow();
-  expect(() => admission(s,header,'paired',{...pins,product:'b'.repeat(40)})).toThrow();
-  expect(() => attest(s,header,{claim,valid:false})).toThrow();
-  expect(() => attest(slot(s.collection,s.cell.key,1),header,{claim,valid:true})).toThrow();
-  expect(() => attest(s,header,{claim,valid:true})).not.toThrow();
+function staged(rigData:unknown=rig,buildData:unknown=builds) {
+  const dir=mkdtempSync(join(tmpdir(),'rw-'));
+  try {
+    writeFileSync(join(dir,'rig.json'),JSON.stringify(rigData));
+    writeFileSync(join(dir,'builds.json'),JSON.stringify(buildData));
+    return readRig(dir,header);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+}
+
+test('the rig is its Git blob, and all slots bind the exact same collection-specific build manifest', () => {
+  const declared=staged();
+  expect(()=>staged({...rig,fixture:old})).toThrow();
+  expect(()=>staged(rig,{...builds,maws:old})).toThrow();
+  expect(()=>staged(rig,{...builds,collection:'a'.repeat(32)})).toThrow();
+  const claim=admission(s,header,'paired',pins,declared);
+  const record={claim,valid:true,window,load:verdict};
+  expect(()=>attest(s,header,declared,record,remote)).not.toThrow();
+  const changed=staged(rig,{...builds,initiators:{linux:oldOut}});
+  expect(()=>attest(s,header,changed,record,remote)).toThrow();
 });
 
-import { phases } from './collection';
+test('same OS is insufficient: require the observed class, OS build and outputs of every actor', () => {
+  const declared=staged();
+  const claim=admission(s,header,'paired',pins,declared);
+  expect(()=>admission(s,header,'isolated',pins,declared)).toThrow();
+  expect(()=>admission(s,header,'paired',{...pins,product:old},declared)).toThrow();
+  expect(()=>verifyHardware(claim,{client,target})).not.toThrow();
+  for (const changed of [{cpu:'other'},{release:'new'},{cores:16},{memory:4096},{out:oldOut}]) {
+    expect(()=>verifyHardware(claim,{client,target:{...target,...changed}})).toThrow();
+    expect(()=>verifyHardware(claim,{client:{...client,...changed},target})).toThrow();
+  }
+  const peer=slot(s.collection,'peer/open:linux/direct/quick',0);
+  const open=admission(peer,header,'paired',pins,declared);
+  expect(()=>verifyHardware(open,{client,target})).toThrow();
+  expect(()=>verifyHardware(open,{client,target,initiator:client})).not.toThrow();
+  const audit={...remote,key:peer.cell.key};
+  const record={claim:open,valid:true,window,load:verdict};
+  expect(()=>attest(peer,header,declared,record,audit)).toThrow();
+  expect(()=>attest(peer,header,declared,record,{...audit,initiator:verdict})).not.toThrow();
+});
+
+test('prior transitions cannot substitute another verified old build, including on local controls', () => {
+  const declared=staged();
+  const swapped=staged(rig,{...builds,oldOut:client.out});
+  const transition=slot(s.collection,'A/upgrade:linux/direct/quick',0);
+  expect(()=>admission(transition,header,'paired',{...pins,oldMaws:old},swapped)).toThrow();
+  for (const key of ['A/rollback:linux/direct/quick','B/upgrade:local','B/old-peer:local']) {
+    const row=slot(s.collection,key,0);
+    const mode=key.endsWith(':local')?'isolated':'paired';
+    expect(()=>admission(row,header,mode,pins,declared)).toThrow();
+    expect(()=>admission(row,header,mode,{...pins,oldMaws:ref},declared)).toThrow();
+    const claim=admission(row,header,mode,{...pins,oldMaws:old},declared);
+    const actors=mode==='paired'?{target}:{};
+    expect(()=>verifyHardware(claim,{...actors,client:{...client,oldOut:target.out}})).toThrow();
+    expect(()=>verifyHardware(claim,{...actors,client:{...client,oldOut}})).not.toThrow();
+  }
+});
+
+test('a Mac verdict cannot publish a missing, invalid, swapping or stale target window', () => {
+  const declared=staged();
+  const claim=admission(s,header,'paired',pins,declared);
+  const record={claim,valid:true,window,load:verdict};
+  for (const invalid of [undefined,{...remote,ordinal:1},{...remote,window:{...window,start:121}},
+    {...remote,window:{...window,id:'2'.repeat(32)}},{...remote,target:{...verdict,quiet:false}},
+    {...remote,target:{...verdict,void:true}},{...remote,target:{...verdict,swapouts:1}}])
+    expect(()=>attest(s,header,declared,record,invalid)).toThrow();
+  expect(()=>attest(s,header,declared,{...record,valid:false},remote)).toThrow();
+  expect(()=>attest(s,header,declared,{...record,load:{...verdict,valid:false}},remote)).toThrow();
+  expect(()=>attest(slot(s.collection,s.cell.key,1),header,declared,record,remote)).toThrow();
+  const local=slot(s.collection,'A/send:local',0);
+  const localClaim=admission(local,header,'isolated',pins,declared);
+  expect(()=>attest(local,header,declared,{...record,claim:localClaim})).not.toThrow();
+});
+
+test('the load guard starts only when setup admits and freezes at the final measurement, before teardown', async () => {
+  const events:string[]=[];
+  const watch=loadWindow(async()=>{
+    events.push('quiet');
+    return ()=>{events.push('read'); return verdict;};
+  });
+  expect(events).toEqual([]);
+  expect(()=>watch.endLoad()).toThrow();
+  await watch.admit();
+  events.push('calibrate','action');
+  watch.endLoad();
+  events.push('audit');
+  const frozen=watch.finish();
+  watch.endLoad(); // a capability probe may have already emitted its stop
+  expect(watch.close()).toBe(frozen);
+  expect(frozen.load).toEqual(verdict);
+  expect(events).toEqual(['quiet','calibrate','action','read','audit']);
+  await expect(watch.admit()).rejects.toThrow();
+});
+
+test('closing an interrupted guard releases the sampler without certifying an incomplete window', async () => {
+  let reads=0;
+  const watch=loadWindow(async()=>()=>{reads++;return verdict;});
+  await watch.admit();
+  expect(()=>watch.finish()).toThrow();
+  expect(watch.close()).toBeUndefined();
+  expect(reads).toBe(1);
+  expect(()=>watch.finish()).toThrow();
+});
+
+test('hardware peers use per-ordinal shards, not bare JSON from diagnostic runs', () => {
+  expect(()=>assemble('',header,[{key:'peer/deliver:local',trials:[]}]).next()).toThrow(/peer/);
+  const row=peerSlot(s.collection,'peer/deliver:local',0);
+  expect(()=>peerSlot(s.collection,'peer/open:local',0)).toThrow();
+  expect(()=>slot(s.collection,row.cell.key,0)).toThrow();
+  const declared=staged();
+  expect(()=>attest(row,header,declared,{valid:true})).toThrow();
+  const claim=admission(row,header,'isolated',pins,declared);
+  const record={claim,valid:true,window,load:verdict};
+  expect(()=>attest(row,header,declared,record)).not.toThrow();
+  expect(()=>attest(peerSlot(s.collection,row.cell.key,1),header,declared,record)).toThrow();
+  const paired=peerSlot(s.collection,'peer/deliver:linux/relay/quick',0);
+  const host=admission(paired,header,'paired',pins,declared);
+  const audit={...remote,key:paired.cell.key,initiator:verdict};
+  expect(()=>attest(paired,header,declared,{...record,claim:host})).toThrow();
+  expect(()=>attest(paired,header,declared,{...record,claim:host},audit)).not.toThrow();
+});
 
 test('operator diagnostics separate setup, the whole timed interval and reset without adding parallel domains', () => {
   const phase = phases(100);

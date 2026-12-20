@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
-import { NativeRoute } from '../../../test/support/rw/route';
+import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
+import { endpointEnv, hardware, outputDigest, type Hardware } from '../../../test/support/rw/paired';
 import { streamMarkers, type Cell } from '../../../test/support/rw/scenarios';
 import { launchMaws, type MawsLaunch } from '../launch';
 import { startProfileDaemon } from '../profile-daemon';
@@ -19,7 +20,22 @@ export type Driver = {
   busy?(n:Native): Promise<string>;
   run(n:Native): Promise<Executor|Executor[]>;
 };
-export type Slot = { cell: Cell; ordinal:number; collection:string; diagnostics?:Native['diagnostics']; timing?:ReturnType<typeof import('../../../test/support/rw/collection').phases> };
+export type Slot = {
+  cell: Cell; ordinal:number; collection:string;
+  diagnostics?:Native['diagnostics'];
+  timing?:ReturnType<typeof import('../../../test/support/rw/collection').phases>;
+  admit?:()=>Promise<void>;
+  endLoad?:()=>void;
+  hardware?:(evidence:{client:Hardware;target?:Hardware;initiator?:Hardware})=>void;
+};
+
+async function cleanup(steps:(()=>Promise<unknown>)[]) {
+  const errors:unknown[] = [];
+  for (const step of steps.reverse()) {
+    try { await step(); } catch(error) { errors.push(error); }
+  }
+  if (errors.length) throw new AggregateError(errors,'native scene cleanup failed');
+}
 
 async function ready(app:MawsLaunch, scene:NonNullable<Native['scene']>, route:NativeRoute) {
   await expect.poll(async () => {
@@ -28,7 +44,8 @@ async function ready(app:MawsLaunch, scene:NonNullable<Native['scene']>, route:N
   },{timeout:60_000,message:'requested native carrier'}).toBe(true);
 }
 
-export async function runNative({cell, ordinal, collection, diagnostics, timing}:Slot, driver:Driver, diagnostic?:(n:Native)=>Promise<void>) {
+export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)=>Promise<void>) {
+  const {cell,ordinal,collection,diagnostics,timing} = slot;
   if (cell.path.startsWith('linux/')) throw new Error('one-Mac rig cannot measure a Linux host');
   const streaming = cell.scene.id.endsWith('/stream');
   if (streaming && ordinal % streamMarkers.length) throw new Error('issue a whole stream');
@@ -37,6 +54,14 @@ export async function runNative({cell, ordinal, collection, diagnostics, timing}
   const {barrier} = observe;
   return isolated(async (scratch,input) => {
     const remote = cell.path.includes('/');
+    const [initialRoot,targetRoot] = transitionRoots(cell.scene.id,input.buildRoot,input.oldRoot);
+    if (!remote && cell.scene.id === 'B/old-peer' && !targetRoot) throw new Error('local old peer requires a prior build');
+    if (slot.hardware) {
+      const out = outputDigest(input.buildRoot);
+      const oldOut = input.oldRoot ? outputDigest(input.oldRoot) : undefined;
+      if (out === oldOut) throw new Error('prior build matches candidate output');
+      slot.hardware({client:hardware(out,oldOut)});
+    }
     const offline = !remote && cell.scene.id.endsWith('/revoked');
     const route = remote ? new NativeRoute(cell.path) : offline ? new NativeRoute('macos/relay/quick') : null;
     const a = join(scratch,'p');
@@ -46,17 +71,18 @@ export async function runNative({cell, ordinal, collection, diagnostics, timing}
     const prepared = driver.prepare?.(scratch,cell,barrier);
     const env = {
       ...scratchHome(scratch,'host'), ...prepared?.env,
-      ...(cell.scene.id === 'A/old-peer' && {MAWS_E2E_ENDPOINT_WITHOUT:'rl2.agent-scope'}),
-      ...(cell.scene.id === 'B/old-peer' && {MAWS_E2E_ENDPOINT_WITHOUT:'rl2.send-now,rl2.session-acts'}),
+      ...endpointEnv(cell.scene.id),
     };
-    const opts = { buildRoot:input.buildRoot, env, nodeArgs:prepared?.nodeArgs };
+    const nodeArgs = [...(prepared?.nodeArgs ?? [])];
+    if (!remote && cell.scene.owner==='A') nodeArgs.push('--require',join(__dirname,'../../../test/support/rw/watch-host.cjs'));
+    const opts = { buildRoot:input.buildRoot, env, nodeArgs };
     const clean: (()=>Promise<unknown>)[] = [];
     try {
       const scene = route ? await startRemoteScene({
         scratch:join(scratch,'scene'), aUserData:a, secondUserData:other, b:{...opts,root:'/tmp'},
         route, silent:driver.silent, attach:input.attach,
       }) : null;
-      if (scene) clean.push(scene.stop);
+      if (scene) { clean.push(scene.stop); route!.bindTarget(scene.b.ref); }
       const host = scene?.b ?? await startProfileDaemon({...opts,userData:a});
       if (!scene) clean.push(() => host.stop());
       const producer = scene?.producer ?? (scene ? null : await input.attach({
@@ -72,11 +98,11 @@ export async function runNative({cell, ordinal, collection, diagnostics, timing}
       if (scene) clean.push(async () => rmSync(clientHome,{recursive:true,force:true}));
       const devOrg = scene && route ? scene.devOrgDir(route.direct) : null;
       let responder: MawsLaunch | undefined;
-      let clientRoot = input.buildRoot;
+      let clientRoot = initialRoot;
       const open = async (second=false) => {
         const launch = await launchMaws({
-          ...((!scene || offline) && {requireFirst:join(__dirname,'../../../test/support/rw/local-wire.cjs')}),
-          root:clientRoot, userData:second ? other : a, keepConfigHome:true, hostReady:cell.scene.start !== 'launch',
+          requireFirst:join(__dirname,'../../../test/support/rw',!scene || offline ? 'local-wire.cjs' : 'watch-main.cjs'),
+          root:clientRoot, privateEvidence:true, userData:second ? other : a, keepConfigHome:true, hostReady:cell.scene.start !== 'launch',
           env:{
             ...(scene && route ? {...scratchHome(scratch,second ? 'responder' : 'client'),
               MAWS_DEV_ORG:second ? scene.devOrgDir(route.direct,'second') : devOrg!} : env),
@@ -92,9 +118,20 @@ export async function runNative({cell, ordinal, collection, diagnostics, timing}
       };
       let app = await open();
       if (scene && route) await ready(app,scene,route);
-      let bulk: (()=>Promise<void>) | undefined;
+      let bulk: Awaited<ReturnType<typeof beginPressure>> | undefined;
       let competing:string|undefined;
       let previous = 0;
+      let closed = false;
+      const clientBytes = () => app.app.evaluate(() =>
+        (globalThis as {__rwWire?:()=>number}).__rwWire!());
+      const wire = wireWindows(() => {
+        if (remote) return route!.carrierBytes;
+        const offset = previous;
+        return closed ? offset : clientBytes().then(bytes => offset + bytes);
+      });
+      let cut = false;
+      let restored:ReturnType<NativeRoute['afterCut']> | undefined;
+      let confirmed:Promise<boolean> | undefined;
       const n:Native = {
         cell,ordinal,barrier,scratch,cwd,project,session:'',scene,route,producer,host,localHost:host,localScene:scene ?? undefined,
         diagnostics,
@@ -102,22 +139,38 @@ export async function runNative({cell, ordinal, collection, diagnostics, timing}
         get app(){ return app; },
         async second(){
           if (!scene) throw new Error('local actions use another daemon client');
-          return responder ??= await open(true);
+          if (!responder) {
+            responder = await open(true);
+            await ready(responder,scene,route!);
+          }
+          return responder;
         },
         async restart(beforeLaunch){
           if (!scene || offline) previous += await clientBytes();
           await app.app.close();
-          beforeLaunch?.();
+          closed = true;
+          await beforeLaunch?.();
           app = await open();
+          closed = false;
           return app;
         },
         async transition(){
-          if (!input.oldRoot) throw new Error('two pinned builds required');
-          clientRoot = clientRoot === input.oldRoot ? input.buildRoot : input.oldRoot;
+          if (!targetRoot || targetRoot === clientRoot) throw new Error('unexpected build transition');
+          clientRoot = targetRoot;
           await n.restart();
         },
-        cut(){ if (!route) throw new Error('local reader has no carrier'); route.cut(); },
-        restore(){ if (!route) throw new Error('local reader has no carrier'); route.restore(); },
+        cut(){
+          if (!route || cut || restored) throw new Error('unexpected route cut');
+          route.cut();
+          cut = true;
+        },
+        restore(){
+          if (!route) throw new Error('local reader has no carrier');
+          if (!cut) return; // a driver may also restore unconditionally during cleanup
+          restored = route.afterCut(cell.scene.id.endsWith('/revoked'));
+          route.restore();
+          cut = false;
+        },
         dropReplies(){ if (!route) throw new Error('local reader has no carrier'); route.dropReplies(); },
         observe,stream,
         async pressure(){
@@ -129,11 +182,13 @@ export async function runNative({cell, ordinal, collection, diagnostics, timing}
       if (diagnostic) { await diagnostic(n); return []; }
       await driver.warm?.(n);
       if (cell.scene.quiet) competing = await driver.busy?.(n);
+      // The responder shares the subject's shaper. A late dial would
+      // invalidate the calibrated generation just before other-answer.
+      if (scene && cell.scene.id.endsWith('/settle')) await n.second();
       const calibration = new Map<string,Trial['probe']>();
-      const origins = new Map<string,number>();
       let control = route;
       let peer = scene;
-      let ping = app;
+      let ping = responder ?? app;
       const interrupt = ['launch','restore','enroll','repair'].includes(cell.scene.start) ||
         /\/(cut-before|queued|queue-race|lost-reply)$/.test(cell.scene.id);
       if (route && !offline && interrupt) {
@@ -144,7 +199,9 @@ export async function runNative({cell, ordinal, collection, diagnostics, timing}
           b:{root:'/tmp',buildRoot:input.buildRoot,env:scratchHome(scratch,'matched-home')},
         });
         clean.push(peer.stop);
-        ping = await launchMaws({root:input.buildRoot,userData,env:{
+        control.bindTarget(peer.b.ref);
+        const calibrationRoot = cell.scene.id.endsWith('/rollback') ? targetRoot : input.buildRoot;
+        ping = await launchMaws({root:calibrationRoot,privateEvidence:true,userData,env:{
           ...scratchHome(scratch,'control-home'),MAWS_MACHINE_NAME:'control',MAWS_DEV_ORG:peer.devOrgDir(control.direct),
         }});
         clean.push(ping.cleanup);
@@ -154,42 +211,50 @@ export async function runNative({cell, ordinal, collection, diagnostics, timing}
       n.recalibrate = async () => {
         if (!offline && control && peer) sample = await calibrate(control,ping.app,peer.b.ref,barrier);
       };
+      await slot.admit?.();
       await n.recalibrate();
       // All ten barriers are registered before the train is emitted. They
       // share one matching five-ping calibration, not fifty independent pings.
-      for (const item of stream) {
+      let remaining = stream.length;
+      for (const [i,item] of stream.entries()) {
         item.onStart(() => {
           const probe = sample?.() ?? {path:cell.path,ageMs:0,rtt:[]};
           calibration.set(item.barrier,{...probe,barrier:item.barrier});
-          if (!offline && route) origins.set(item.barrier,route.wireBytes);
+          bulk?.trigger();
+          wire.start(i);
+        });
+        item.onEnd(() => {
+          wire.end(i);
+          if (remote && restored && route && scene) {
+            const revision = route.revision;
+            confirmed = linkOf(app.page,scene.b.ref).then(restored)
+              .then(() => route.revision === revision, () => false);
+          }
+          remaining--;
+          if (!remaining) slot.endLoad?.();
         });
       }
-      const clientBytes = async () => app.app.evaluate(() =>
-        (globalThis as {__rwWire?:()=>number}).__rwWire!());
-      const startBytes = !offline && (route || cell.protocol === 'terminal-session') ? 0 : await clientBytes();
       let returned: Executor|Executor[];
-      try { returned = await driver.run(n); }
-      finally { if (bulk) await bulk(); }
+      try {
+        returned = await driver.run(n);
+        for (const item of stream) item.stop();
+        wire.audited();
+      } finally { if (bulk) await bulk(); }
+      if (cut || (restored && !await confirmed)) throw new Error('unverified post-cut subject');
       if (cell.scene.quiet && !bulk) throw new Error('missing concurrent pressure');
       const reports = Array.isArray(returned) ? returned : [returned];
       if (reports.length !== stream.length) throw new Error('incomplete host observations');
-      const endBytes = offline ? previous + await clientBytes() : route?.wireBytes ?? (cell.protocol === 'terminal-session' ? 0 : previous + await clientBytes());
-      const trials = reports.map((host,i) => {
+      if (remote || reports.every(host => !('wireBytes' in host)))
+        diagnostics?.({wire:await wire.diagnostics(remote ? route!.wireBytes : undefined)});
+      const trials = await Promise.all(reports.map(async (host,i) => {
         const o = stream[i];
-        const bytes = origins.get(o.barrier) ?? startBytes;
-        const until = origins.get(stream[i+1]?.barrier) ?? endBytes;
-        const executor = 'wireBytes' in host ? host : {...host,wireBytes:until-bytes};
+        // Only a local independent observer can supply its own byte count.
+        const executor = !remote && 'wireBytes' in host ? host : {...host,wireBytes:await wire.bytes(i)};
         return o.finish(executor,calibration.get(o.barrier),remote ? 'real' : 'na');
-      });
+      }));
       trials.forEach((trial,i)=>timing?.observe(stream[i].startedAt,trial.end));
       timing?.collected();
       return trials;
-    } finally {
-      const errors:unknown[] = [];
-      for (const step of clean.reverse()) {
-        try { await step(); } catch(error) { errors.push(error); }
-      }
-      if (errors.length) throw new AggregateError(errors,'native scene cleanup failed');
-    }
+    } finally { await cleanup(clean); }
   });
 }

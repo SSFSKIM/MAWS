@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -5,7 +6,7 @@ import { connect, createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { NativeRoute } from './route';
-import { approvedSsh, checkProfile, fixtureRequest, matchPair, outputDigest, peerBinding, readManifest, readPrivate, serialControl, verifyAttempt, withCleanup } from './paired';
+import { approvedSsh, checkProfile, issueSeat, acceptSeat, hardware, pairedEndpoint, verifySettle, pairedAdmission, requireCoverage, endpointEnv, ownedDepth, checkPeer, fixtureRequest, matchPair, outputDigest, peerBinding, readManifest, readPrivate, serialControl, verifyAttempt, withCleanup } from './paired';
 import { pressureHost, uploadBytes, uploadFile } from './route-transfer';
 
 const roots: string[] = [];
@@ -257,6 +258,11 @@ test('target preflight requires the same isolated enrollment and rejects an exis
   write(endpoint+'enrollment.json',{...enrollment,hub:'https://prod.invalid'});
   expect(() => checkProfile(m,stage)).toThrow();
   write(endpoint+'enrollment.json',enrollment);
+  for (const name of ['provisioning.json','retirement.json','handoff.json','rl10.json']) {
+    write(endpoint+name,{version:1});
+    expect(() => checkProfile(m,stage)).toThrow();
+    rmSync(join(root,endpoint+name));
+  }
   mkdirSync(join(root,'p/supervisor'));
   expect(() => checkProfile(m,stage)).toThrow();
 });
@@ -288,4 +294,116 @@ test('the staged output pin catches different ignored bundles and refuses symlin
   expect(outputDigest(root)).not.toBe(first);
   symlinkSync(join(out,'index.js'),join(out,'link'));
   expect(() => outputDigest(root)).toThrow();
+});
+
+test('preflight refuses every registration, signing or grant obligation that startup can replay', () => {
+  const {root,write,file,registration} = makeManifest();
+  const client = readManifest(file,'client');
+  const clean = {version:1,pending:null,deliveries:[],abandoned:[],lastAsked:null,lastNotified:null};
+  for (const [path,state] of [
+    ['org/registration.json',{...registration,rekey:{device:'replacement'}}],
+    ['device/keys.next.json',{}], ['device/keys.retired.json',{}],
+    ['org/signing.json',{...clean,pending:{}}],['org/signing.json',{...clean,deliveries:[{}]}],
+    ['org/signing.json',{...clean,abandoned:[{}]}],
+    ['org/grants.json',{version:1,issued:[{delivered:'pending'}]}],
+    ['org/grants.json',{version:1,issued:[{delivered:'sending'}]}],
+  ] as const) {
+    write('p/'+path,state);
+    expect(() => checkProfile(client,stage)).toThrow();
+    rmSync(join(root,'p',path));
+    write('p/org/registration.json',registration);
+  }
+  write('p/org/signing.json',clean);
+  write('p/org/grants.json',{version:1,issued:[]});
+  expect(checkProfile(client,stage)).toBe(join(root,'p'));
+});
+
+test('restaging cannot replace the admitted pair; cold pilots need no silent observer', () => {
+  const {root,file,manifest,write} = makeManifest();
+  const admitted = pairedAdmission(file);
+  write('manifest.json',{...manifest,alias:'rw-replaced'});
+  expect(admitted.manifest.alias).toBe('rw-example');
+  expect(admitted.config).toBe(join(root,'ssh_config'));
+  requireCoverage('A/cold-small',admitted.manifest.pair);
+  for (const scene of ['machine/restart','machine/silent','A/wake-attention','B/wake-attention']) {
+    expect(() => requireCoverage(scene,admitted.manifest.pair)).toThrow();
+  }
+  expect(endpointEnv('A/old-peer')).toEqual({MAWS_E2E_ENDPOINT_WITHOUT:'rl2.agent-scope'});
+  expect(endpointEnv('B/old-peer')).toEqual({MAWS_E2E_ENDPOINT_WITHOUT:'rl2.send-now,rl2.session-acts'});
+  expect(endpointEnv('A/cold-small')).toEqual({});
+});
+
+test('a resume seat may be local on the target; peer/open cannot silently become one', () => {
+  checkPeer('A/resume-send',3,{ordinal:3});
+  checkPeer('peer/open',3,{ordinal:3,engine:'engine',alias:'alias'});
+  expect(() => checkPeer('A/resume-send',3,{ordinal:2})).toThrow();
+  expect(() => checkPeer('A/resume-send',3,{ordinal:3,engine:'engine',alias:'alias'})).toThrow();
+  expect(() => checkPeer('peer/open',3,{ordinal:3})).toThrow();
+  expect(() => checkPeer('A/cold-small',3,{ordinal:3})).toThrow();
+});
+
+test('a depth hook can arm only its own seat, and browser binding needs an app-created seat', () => {
+  const seats = new Set(['terminal','app']);
+  const app = new Set(['app']);
+  ownedDepth({op:'arm',session:'terminal'},seats,app);
+  ownedDepth({op:'bind',session:'app'},seats,app);
+  expect(() => ownedDepth({op:'arm',session:'other'},seats,app)).toThrow();
+  expect(() => ownedDepth({op:'bind',session:'terminal'},seats,app)).toThrow();
+});
+
+test('only a destination-issued, one-use binding of this seat can authorize the paired peer', () => {
+  const m = readManifest(makeManifest().file,'client');
+  const pair = {...m.pair,initiator:{name:'sender',ref:'fixture-initiator' as typeof m.pair.ref,pub:'sender-pub',platform:'linux' as const}};
+  const target = scratch(), initiator = scratch();
+  const keys = () => generateKeyPairSync('ed25519',{privateKeyEncoding:{format:'pem',type:'pkcs8'},
+    publicKeyEncoding:{format:'pem',type:'spki'}});
+  const {privateKey,publicKey} = keys();
+  writeFileSync(join(target,'peer-private.pem'),privateKey,{mode:0o600});
+  const reset = (key:string) => writeFileSync(join(initiator,'peer-public.pem'),key,{mode:0o600});
+  const barrier = 'a'.repeat(32)+':peer/open:linux/direct/quick#0';
+  const data = {cwd:'/tmp/rw2-fresh/work',project:'project'};
+  const declared = {id:'local-index-id',directory:data.cwd,org:{smnsId:data.project}};
+  for (const patch of [{directory:'/tmp/rw2-other/work'},{org:{smnsId:'foreign'}},{org:null},{hub:false},{hidden:true}])
+    expect(() => issueSeat(target,pair,stage.org.id,barrier,data,{...declared,...patch})).toThrow();
+  const issued = issueSeat(target,pair,stage.org.id,barrier,data,declared);
+  expect(() => issueSeat(target,pair,stage.org.id,barrier,data,declared)).toThrow();
+  reset(keys().publicKey);
+  const accept = () => acceptSeat(initiator,pair,stage.org.id,barrier,issued);
+  expect(accept).toThrow();
+  reset(publicKey);
+  for (const change of [{generation:'f'.repeat(32)},{name:'replacement'},{initiator:{...pair.initiator,pub:'stale'}}])
+    expect(() => acceptSeat(initiator,{...pair,...change},stage.org.id,barrier,issued)).toThrow();
+  expect(() => acceptSeat(initiator,pair,stage.org.id,barrier+'1',issued)).toThrow();
+  for (const patch of [{cwd:'/tmp/rw2-other/work'},{project:'foreign'}])
+    expect(() => acceptSeat(initiator,pair,stage.org.id,barrier,{...issued,...patch})).toThrow();
+  expect(accept()).toEqual({...data,machine:pair.name,ref:pair.ref,org:stage.org.id});
+  expect(accept).toThrow();
+});
+
+test('the launch, machine welcome and trusted on-disk build must all agree before X2 starts', () => {
+  const welcome = {pid:123,build:'a'.repeat(16)};
+  expect(pairedEndpoint(123,welcome,welcome.build)).toEqual(welcome);
+  expect(() => pairedEndpoint(124,welcome,welcome.build)).toThrow();
+  expect(() => pairedEndpoint(123,welcome,'b'.repeat(16))).toThrow();
+  expect(() => pairedEndpoint(123,welcome,null)).toThrow();
+});
+
+test('paired settle requires the approval upstream and the observing leg downstream, counted once', () => {
+  const path = 'macos/direct/quick';
+  const start = {up:20,down:10,revision:5};
+  const mac = {...start,down:17,stable:true,carrier:'direct'};
+  const responder = {...mac,down:10,up:31};
+  expect(verifySettle(path,start,mac,start,responder)).toBe(18);
+  expect(() => verifySettle(path,start,mac,start,mac)).toThrow();
+  expect(() => verifySettle(path,start,responder,start,responder)).toThrow();
+  expect(() => verifySettle(path,start,mac,start,{...responder,revision:6})).toThrow();
+  expect(() => verifySettle(path,start,mac,start,{...responder,carrier:'relay'})).toThrow();
+});
+
+test('hardware metadata is restricted to class fields and independently verified outputs', () => {
+  const machine = {platform:'macos' as const,arch:'arm64' as const,cpu:'fixture',cores:8,memory:1024,release:'OS-build'};
+  const out = 'a'.repeat(64),oldOut = 'b'.repeat(64);
+  expect(hardware(out,oldOut,()=>machine)).toEqual({...machine,out,oldOut});
+  expect(() => hardware(out,oldOut,()=>({...machine,cores:0}))).toThrow();
+  expect(() => hardware(out,oldOut,()=>({...machine,hostname:'not publishable'}))).toThrow();
 });

@@ -55,7 +55,46 @@ export function seedCheckout(cwd: string, ordinal: number, diff: boolean) {
   return fixture;
 }
 
+type Probe = {
+  name:'files.list'|'files.read'|'files.watch'|'files.write'|'git.diff'|'pty.spawn'|'browser.tabs.open'|'session.create';
+  input:Record<string,unknown>; session?:string;
+};
+
+// Probe the operation under test, with only the missing session omitted.
+// A deliberately stale hash cannot overwrite the seeded file on a capable build.
+export function depthProbe(kind:string,cwd:string,ordinal:number,id?:string):Probe {
+  const seat = id ? {appSessionId:id} : {};
+  const {file} = checkout(cwd,ordinal);
+  switch (kind) {
+    case 'browse': return {name:'files.list',input:{...seat,path:cwd}};
+    case 'file': return {name:'files.read',input:{...seat,path:file}};
+    case 'watch': return {name:'files.watch',input:{...seat,path:cwd}};
+    case 'save':
+    case 'save-race': return {name:'files.write',input:{...seat,path:file,expectedHash:'0'.repeat(64),content:''}};
+    case 'diff': return {name:'git.diff',input:{directory:cwd,scope:'all'},session:id};
+    case 'terminal':
+    case 'terminal-bulk': return {name:'pty.spawn',input:{cwd,label:'rw-probe',cols:80,rows:24}};
+    case 'preview':
+    case 'preview-input': return {name:'browser.tabs.open',input:{url:null,select:true}};
+    case 'chat': return {name:'session.create',input:{projectId:null,location:{kind:'directory',path:cwd}}};
+    default: throw new Error('no operation-specific depth probe');
+  }
+}
+
+export function absenceProof(probe:Probe,reply:{ok:boolean;error?:{code:string;issues?:unknown}}) {
+  if (reply.ok || !reply.error) return false;
+  const {code,issues} = reply.error;
+  const refusal = (issues as {refusal?:string} | null)?.refusal;
+  if (probe.name === 'session.create') return refusal==='act-required' || refusal==='not-offered';
+  if (probe.session || 'appSessionId' in probe.input || probe.name==='git.diff')
+    return refusal==='not-offered' || refusal==='grade' || refusal==='no-target';
+  return code==='invalid_input' && Array.isArray(issues) && issues.length===1 &&
+    issues[0]?.code==='invalid_type' && issues[0]?.path?.length===1 && issues[0].path[0]==='appSessionId';
+}
+
 export interface Request {
+  projectId?:string;
+  location?:{kind:string;path?:string}|null;
   appSessionId?: string;
   path?: string;
   directory?: string;
@@ -65,14 +104,17 @@ export interface Request {
   offset?: number;
 }
 interface Answer {
+  appSessionId?:string;
+  intent?:{projectId:string|null;appSessionId:string;location:{kind:string;path?:string}|null};
   status?: string;
   entries?: {name:string}[];
   content?: string;
   patch?: string;
   paths?: string[];
 }
-export interface Arm { cwd:string; session:string; ordinal:number; uploadHash?:string }
-export interface Evidence { marks: Marks; reads:number; repeated:number; violation?:Violation }
+export type Arm = {cwd:string;ordinal:number;uploadHash?:string} &
+  ({session:string;project?:never}|{project:string;session?:never});
+export interface Evidence { created?:string; marks: Marks; reads:number; repeated:number; violation?:Violation }
 
 export function depthExecutor(cell:Cell,barrier:string,w:Evidence):Executor {
   const required = hostMarks(cell.scene.effect);
@@ -87,13 +129,30 @@ export function depthExecutor(cell:Cell,barrier:string,w:Evidence):Executor {
 
 // At the service handler, below both machine.op and local IPC. Only completed *matching*
 // calls witness the effect; the driver independently checks visible content.
-export function workspaceWitness(kind: string, {cwd, session, ordinal, uploadHash}: Arm) {
+export function workspaceWitness(kind: string, {cwd, session, project, ordinal, uploadHash}: Arm) {
   const f = checkout(cwd, ordinal);
   const marks: Marks = [];
   const seen = new Set<string>();
   const result = {
     marks, reads:0, repeated:0, violation:undefined as Violation | undefined,
+    created:undefined as string|undefined,
     begin(name:string, input:Request) {
+      if (kind==='chat') {
+        if (!project || name!=='session.create' || input.projectId!==project) return;
+        if (marks.length) { result.violation='duplicate'; return; }
+        marks.push(['receive',tick()],['admit',tick()]);
+        return (answer:Answer) => {
+          const {intent,appSessionId} = answer;
+          if (!appSessionId || intent?.appSessionId!==appSessionId || intent.projectId!==project ||
+              intent.location?.kind!=='directory' || intent.location.path!==cwd) {
+            result.violation='wrong-target';
+            return;
+          }
+          result.created = appSessionId;
+          marks.push(['effect',tick()]);
+        };
+      }
+      if (!session) return;
       const diff = kind === 'diff';
       if (diff && !['git.diff','git.changesSince'].includes(name)) return;
       const save = kind === 'save' || kind === 'save-race';

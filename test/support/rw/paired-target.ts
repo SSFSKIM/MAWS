@@ -9,13 +9,17 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { daemonPaths } from '@shared/daemon/files';
+import { currentBuildIdOf } from '../../../src/engine-host/supervisor-files';
 import { reachMachine, type MachineLink } from '../../../src/mawsd/machine-client';
 import { launchEnvironment } from '../../../e2e/support/scratch-env';
 import { writeScratchShellHome } from '../shell-home';
 import { stopHosts, hostDeps } from '../remote-bench-agent';
 import { prepareApp, appHost } from './app-host';
 import { depthHost, prepareDepth } from './depth-paired';
-import { check, fixtureRequest, identity, matchPair, peerBinding, preflight, readManifest, tailAddress, withCleanup } from './paired';
+import {
+  acceptSeat, check, checkPeer, endpointEnv, fixtureRequest, hardware, identity, issueSeat,
+  matchPair, ownedDepth, pairedEndpoint, peerBinding, preflight, readManifest, tailAddress, withCleanup,
+} from './paired';
 import { pressureHost } from './route-transfer';
 import { roster } from './scenarios';
 import { control, fixture, type Binding } from './x2';
@@ -42,8 +46,9 @@ async function start(payload:unknown,add:Add) {
   }
   interfaces();
   const {userData,org} = preflight(m,join(process.cwd(),'maws'));
-  const peerTarget = peer ? peerBinding(m.pair,org,peer) : undefined;
-  check(!peerTarget || cell.scene.id === 'peer/open');
+  check(!peer || cell.scene.id === 'peer/open');
+  const peerTarget = peer ? acceptSeat(m.roots.scratch,m.pair,org,barrier,peer) : undefined;
+  let peerSpawned = false;
 
   const scratch = join(m.roots.scratch,'run');
   mkdirSync(scratch,{mode:0o700});
@@ -53,9 +58,7 @@ async function start(payload:unknown,add:Add) {
   const claudeConfigDir = join(userData,'claude-config');
   mkdirSync(claudeConfigDir,{mode:0o700});
   const paths = daemonPaths(userData,scratch);
-  const binding:Binding = {userData,claudeConfigDir,sminosHome,member:m.pair.member,machine:actor.name,
-    rl10Path:join(paths.endpoint,'rl10.json'),...(peerTarget && {peerTarget})};
-  const app = prepareApp(scratch);
+  const app = prepareApp(scratch,cell);
   const depth = prepareDepth(scratch,cell,barrier);
   const args = [...app.nodeArgs,...(depth.preload ? ['--require',depth.preload] : [])];
   const env = launchEnvironment({
@@ -65,8 +68,10 @@ async function start(payload:unknown,add:Add) {
   },userData,sminosHome);
   Object.assign(env, app.env, depth.env, {MAWS_MACHINE_NAME:actor.name},
     !m.asInitiator && {MAWS_ENDPOINT_DIRECT:'1',MAWS_ENDPOINT_PORT:String(m.pair.port)},
-    cell.scene.id === 'B/old-peer' && {MAWS_E2E_ENDPOINT_WITHOUT:'rl2.send-now,rl2.session-acts'});
-  const daemon = spawn(process.execPath,[...args,join(m.roots.product,'out/main/mawsd.js'),'run','--private','--dir',paths.dir],
+    endpointEnv(cell.scene.id));
+  const entry = join(m.roots.product,'out/main/mawsd.js');
+  const build = currentBuildIdOf(entry);
+  const daemon = spawn(process.execPath,[...args,entry,'run','--private','--dir',paths.dir],
     {cwd:scratch,env,stdio:'ignore'});
   const stopped = new Promise<void>(resolve => {
     daemon.once('error',() => resolve());
@@ -94,6 +99,9 @@ async function start(payload:unknown,add:Add) {
   add(async () => machine.close());
   check(machine.welcome.pid === daemon.pid);
   owned = true;
+  const endpoint = pairedEndpoint(daemon.pid,machine.welcome,build);
+  const binding:Binding = {userData,claudeConfigDir,sminosHome,member:m.pair.member,machine:actor.name,endpoint,
+    rl10Path:join(paths.endpoint,'rl10.json'),...(peerTarget && {peerTarget})};
   const request = async (name:string,input?:unknown) => {
     const result = await machine.request(name,input,30_000);
     check(result.ok);
@@ -103,7 +111,7 @@ async function start(payload:unknown,add:Add) {
   async function verify() {
     interfaces();
     const status = z.object({pid:z.literal(daemon.pid!),machine:z.literal(actor.ref),profile:z.literal(userData),
-      kind:z.literal('private'),build:z.object({commit:z.string().regex(/^[a-f0-9]{8,40}$/)}),
+      kind:z.literal('private'),build:z.object({buildId:z.literal(endpoint.build),commit:z.string().regex(/^[a-f0-9]{8,40}$/)}),
       endpoint:z.object({detail:z.object({
         enrollment:z.literal('org-listed'),name:z.literal(actor.name),org:z.literal(org),headHash:z.literal(m.pair.head),
         hub:z.object({connected:z.boolean(),generation:z.int().optional()}),
@@ -128,7 +136,7 @@ async function start(payload:unknown,add:Add) {
   }));
   add(x.close);
   const application = appHost(scratch,claudeConfigDir);
-  const seats = new Set<string>(), projects = new Set<string>(), started = new Set<string>();
+  const apps = new Set<string>(), seats = new Set<string>(), projects = new Set<string>(), started = new Set<string>();
   add(async () => {
     const stopped = await Promise.allSettled([...started].map(appSessionId =>
       request('session.stop',{appSessionId,reason:'stop'})));
@@ -136,15 +144,15 @@ async function start(payload:unknown,add:Add) {
   });
   let workspace:ReturnType<typeof depthHost>|undefined;
   let pressure:ReturnType<typeof pressureHost>|undefined;
-  let cwd = '';
+  let cwd = '', project = '';
   return {
-    binding,
+    binding,hardware:hardware(m.out),
     async dispatch(op:string,input:Record<string,unknown>) {
       if (op === 'start') {
         const {catalog,version,...supplied} = input;
         check(version === fixture && isDeepStrictEqual(binding,supplied) && !cwd);
         const result = await x.ask(op,{...binding,catalog,version});
-        const {project} = result;
+        project = z.string().parse(result.project);
         cwd = peerBinding(m.pair,org,{cwd:result.cwd,project}).cwd;
         check(realpathSync(cwd) === cwd && result.generation === 1 && await verify());
         writeFileSync(join(claudeConfigDir,'.claude.json'),JSON.stringify({
@@ -159,17 +167,22 @@ async function start(payload:unknown,add:Add) {
         return result;
       }
       check(workspace);
+      if (op === 'peer-seat') {
+        check(!m.asInitiator && cell.scene.id === 'peer/open' && await verify());
+        const declared = await request('session.projects.add',{directory:cwd});
+        return {seat:issueSeat(m.roots.scratch,m.pair,org,barrier,{cwd,project},declared)};
+      }
       if (op === 'bulk-start') { check(pressure); return {value:await pressure.prepare()}; }
       if (op === 'bulk-stop') { check(pressure); await pressure.close(); return {}; }
       if (op === 'bulk-verify') {
-        const {session,name,length} = z.strictObject({session:z.string(),name:z.string(),length:z.int()}).parse(input);
-        check(pressure && seats.has(session));
-        return {value:await pressure.verify(session,name,length)};
+        const {session,name,length,index} = z.strictObject({session:z.string(),name:z.string(),length:z.int(),index:z.int().nonnegative()}).parse(input);
+        check(pressure && apps.has(session));
+        return {value:await pressure.verify(session,name,length,index)};
       }
       if (op === 'verify') { check(await verify()); return {barrier}; }
       if (op === 'request') {
         const {name,params} = z.strictObject({name:z.string(),params:z.unknown().optional()}).parse(input);
-        fixtureRequest(name,params,cwd,seats,projects);
+        fixtureRequest(name,params,cwd,name.startsWith('session.drafts.') ? seats : apps,projects);
         if (name === 'session.start') started.add(z.object({appSessionId:z.string()}).parse(params).appSessionId);
         const value = await request(name,params);
         if (name === 'session.stop') started.delete(z.object({appSessionId:z.string()}).parse(params).appSessionId);
@@ -183,7 +196,11 @@ async function start(payload:unknown,add:Add) {
             })}),
           }).parse(value)};
         }
-        if (name === 'session.create') seats.add(z.object({appSessionId:z.string()}).parse(value).appSessionId);
+        if (name === 'session.create') {
+          const {appSessionId} = z.object({appSessionId:z.string()}).parse(value);
+          seats.add(appSessionId);
+          apps.add(appSessionId);
+        }
         if (name === 'session.projects.add') projects.add(z.object({id:z.string()}).parse(value).id);
         return {value};
       }
@@ -191,21 +208,31 @@ async function start(payload:unknown,add:Add) {
         const {method,args} = z.strictObject({
           method:z.enum(['stamp','start','trace','arm','reads','emit']),args:z.array(z.unknown()),
         }).parse(input);
-        if (method === 'start' || method === 'arm') check(typeof args[0] === 'string' && seats.has(args[0]));
+        if (method === 'start' || method === 'arm') check(typeof args[0] === 'string' && apps.has(args[0]));
         return {value:await Reflect.apply(application[method],application,args)};
       }
-      if (op === 'depth') return {value:await workspace.depth(input as Parameters<typeof workspace.depth>[0])};
+      if (op === 'depth') {
+        ownedDepth(input,cell.scene.owner === 'A' ? seats : apps,apps);
+        return {value:await workspace.depth(input as Parameters<typeof workspace.depth>[0])};
+      }
       check(op === 'x2');
       const {name,params} = z.strictObject({
         name:z.enum(['terminal','peer','child','overflow','stopProbe','stopStatus','releaseProbe','request','update','stream','endStream','armStream','emit',
           'finishStream','member','arm','status','release','finish','spawnOn']),
         params:z.record(z.string(),z.unknown()),
       }).parse(input);
-      if (name === 'spawnOn') check(peerTarget && params.machine === peerTarget.machine && params.ref === peerTarget.ref
-        && params.cwd === peerTarget.cwd && params.project === peerTarget.project);
-      if (name === 'peer') check(!m.asInitiator && cell.scene.id === 'peer/open' &&
-        typeof params.engine === 'string' && typeof params.alias === 'string');
-      if (name === 'member') check(params.cwd === cwd && typeof params.app === 'string' && seats.has(params.app));
+      if (name === 'spawnOn') {
+        check(peerTarget && !peerSpawned && params.machine === peerTarget.machine && params.ref === peerTarget.ref &&
+          params.cwd === peerTarget.cwd && params.project === peerTarget.project && typeof params.caller === 'string' &&
+          seats.has(params.caller) && await verify());
+        peerSpawned = true;
+      }
+      if (name === 'peer') {
+        check(!m.asInitiator && !peerSpawned);
+        checkPeer(cell.scene.id,ordinal,params);
+        peerSpawned = true;
+      }
+      if (name === 'member') check(params.cwd === cwd && typeof params.app === 'string' && apps.has(params.app));
       const result = await x.ask(name,params);
       if (name === 'terminal' || name === 'peer') seats.add(z.string().parse(result.engine));
       return result;
@@ -234,7 +261,7 @@ export async function serve() {
         if (!actor) {
           check(frame.op === 'boot');
           actor = await start(frame.input,add);
-          reply({binding:actor.binding});
+          reply({binding:actor.binding,hardware:actor.hardware});
         } else {
           reply(await actor.dispatch(frame.op,frame.input ?? {}));
         }

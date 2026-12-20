@@ -1,5 +1,8 @@
 // A replay provider, not MAWS's in-process replay transport. The checkout's ordinary
 // engine host launches this over its real pipes. Template rows follow latency-engine-stub.mjs.
+import process from 'node:process';
+import { performance } from 'node:perf_hooks';
+import { setInterval, clearInterval, setTimeout } from 'node:timers';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -20,7 +23,7 @@ function rows(name) {
   return cache.get(name);
 }
 function get(seq, name = 'queue-and-interrupt') {
-  return structuredClone(rows(name).find(row => row.seq === seq).frame);
+  return globalThis.structuredClone(rows(name).find(row => row.seq === seq).frame);
 }
 if (args.includes('--version')) {
   process.stdout.write(get(203).claude_code_version + ' (Claude Code)\n');
@@ -154,7 +157,7 @@ function stream() {
   });
   trace('stream-ready');
 }
-function ask(ordinal) {
+function ask(ordinal,since) {
   // The request id deliberately recurs across launches; only the original launch owns the approval.
   request = 'rw-permission-' + ordinal;
   tool = 'toolu_' + randomUUID();
@@ -168,7 +171,7 @@ function ask(ordinal) {
   Object.assign(prompt.request, { tool_use_id: tool, input, description: input.description });
   write(prompt);
   publish('waiting');
-  trace('pending', { barrier: armed().barrier });
+  trace('pending', { barrier: armed().barrier, since:clock()-since });
 }
 function child(ordinal) {
   for (const seq of [169, 172, 174, 332, 335]) {
@@ -178,6 +181,7 @@ function child(ordinal) {
   }
 }
 function command(frame) {
+  const since = clock();
   const content = frame.message.content;
   const text = typeof content === 'string' ? content : content.map(block => block.text ?? '').join('');
   const [, instruction, number, size] = text.split(' ');
@@ -203,7 +207,14 @@ function command(frame) {
   write(emit(202));
   if (matched) trace('entered', { barrier });
   for (const seq of [203, 204, 205]) write(emit(seq));
-  if (fixture && instruction === 'ask') return ask(ordinal);
+  if (fixture && instruction === 'ask') return ask(ordinal,since);
+  if (fixture && instruction === 'fresh') {
+    if (!barrier) throw new Error('not armed');
+    const marker = 'RW current '+barrier;
+    textBlock(marker);
+    trace('page',{barrier,index:-1,since:clock()-since});
+    return finish(marker);
+  }
   if (fixture && (instruction === 'work' || instruction === 'stream')) {
     write(emit(206));
     write(emit(226));
@@ -224,7 +235,7 @@ function command(frame) {
     textBlock(Array.from({ length: 5360 }, (_, i) => streamText(ordinal, i)).join(''));
     for (const seq of [229, 230, 231]) write(emit(seq));
     finish('RW gap');
-    trace('overflow');
+    trace('burst-finished');
     return;
   }
   if (fixture && instruction === 'seed') {

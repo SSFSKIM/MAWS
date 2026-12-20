@@ -5,12 +5,13 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { depthExecutor, seedCheckout, marker, matchesFrame, startPreview, workspaceWitness, type Request } from './depth';
+import { absenceProof, depthProbe, depthExecutor, seedCheckout, marker, matchesFrame, startPreview, workspaceWitness, type Request } from './depth';
 import { browserReplay } from './depth-browser';
 import { makeEcho, readEcho } from './depth-echo';
 import { writeDepthPreload, armDepth, readDepth } from './depth-preload';
 import { Observation, record } from './observation';
 import { roster } from './scenarios';
+import { validateCommandInput } from '../../../src/shared/ipc/validate';
 
 const scratch: string[] = [];
 function dir() {
@@ -262,4 +263,111 @@ test('a storage claim about a missing file does not become an effect or change t
   expect(() => finish({status:'ok',paths:[join(cwd,'.claude','desk-uploads','s','missing')]})).not.toThrow();
   expect(w.marks.map(([name])=>name)).not.toContain('effect');
   expect(w.violation).toBe('text-loss');
+});
+
+
+test('the reference lacks each sessionless file, terminal and preview API for precisely the missing session', () => {
+  for (const [kind,command] of Object.entries({
+    browse:'files.list',file:'files.read',watch:'files.watch',save:'files.write','save-race':'files.write',
+    terminal:'pty.spawn','terminal-bulk':'pty.spawn',preview:'browser.tabs.open','preview-input':'browser.tabs.open',
+  })) {
+    const probe = depthProbe(kind,'/checkout',1);
+    expect(probe.name).toBe(command);
+    const denied = validateCommandInput(probe.name,probe.input);
+    expect(denied.ok).toBe(false);
+    expect(absenceProof(probe,denied)).toBe(true);
+    expect(absenceProof(probe,{ok:false,error:{code:'timeout'}})).toBe(false);
+    expect(absenceProof(probe,{ok:false,error:{code:'invalid_input',issues:[{path:['path']}]}})).toBe(false);
+    const supported = validateCommandInput(probe.name,{...probe.input,appSessionId:randomUUID()});
+    expect(supported.ok).toBe(true);
+    expect(absenceProof(probe,supported)).toBe(false);
+  }
+});
+
+test('Git and chat do not need an appSessionId in the IPC schema; acceptance is not evidence of absence', () => {
+  const diff = depthProbe('diff','/checkout',0);
+  const chat = depthProbe('chat','/checkout',0);
+  for (const probe of [diff,chat]) {
+    const reply = validateCommandInput(probe.name,probe.input);
+    expect(reply.ok).toBe(true);
+    expect(absenceProof(probe,reply)).toBe(false);
+    expect(absenceProof(probe,{ok:false,error:{code:'host_unavailable'}})).toBe(false);
+  }
+  expect(chat.input).toEqual({projectId:null,location:{kind:'directory',path:'/checkout'}});
+  const act = {ok:false,error:{code:'internal',issues:{refusal:'act-required'}}};
+  expect(absenceProof(chat,act)).toBe(true);
+  expect(absenceProof(diff,act)).toBe(false);
+});
+
+test('each A capability is probed against that engine, never a B checkout or an unrelated refusal', () => {
+  const seat = randomUUID();
+  for (const kind of ['browse','file','watch','save','save-race','diff']) {
+    const probe = depthProbe(kind,'/checkout',1,seat);
+    expect(validateCommandInput(probe.name,probe.input).ok).toBe(true);
+    if (kind==='diff') expect(probe.session).toBe(seat);
+    else expect(probe.input).toMatchObject({appSessionId:seat});
+    expect(absenceProof(probe,{ok:false,error:{code:'internal',issues:{refusal:'no-target'}}})).toBe(true);
+    expect(absenceProof(probe,{ok:false,error:{code:'internal',issues:{refusal:'offline'}}})).toBe(false);
+  }
+});
+
+test('a new chat needs the created intent in the selected folder, not an arbitrary tab or a reused chat', () => {
+  const w = workspaceWitness('chat',{cwd:'/checkout',project:'project',ordinal:0});
+  const request = {projectId:'project',location:null};
+  const intent = {projectId:'project',appSessionId:'new',location:{kind:'directory',path:'/checkout'}};
+  w.begin('session.create',{...request,projectId:'other'})?.({appSessionId:'new',intent});
+  expect(w.marks).toEqual([]);
+  const finish = w.begin('session.create',request)!;
+  finish({appSessionId:'new',intent});
+  expect(w.marks.map(([name]) => name)).toEqual(['receive','admit','effect']);
+  expect(w.created).toBe('new');
+  w.begin('session.create',request)?.({appSessionId:'new',intent});
+  expect(w.violation).toBe('duplicate');
+  const wrong = workspaceWitness('chat',{cwd:'/elsewhere',project:'project',ordinal:0});
+  wrong.begin('session.create',request)?.({appSessionId:'new',intent});
+  expect(wrong.marks.map(([name])=>name)).not.toContain('effect');
+  expect(wrong.violation).toBe('wrong-target');
+});
+
+test('folder setup creates a distinct sessionless checkout and cannot borrow a background session', async () => {
+  const {depthHost} = await import('./depth-paired');
+  for (const kind of ['chat','file','diff','terminal','preview']) {
+    const cell = roster.find(c=>c.key==='folder/'+kind+':local')!;
+    const cwd=dir(), scratch=dir(), barrier='a'.repeat(32)+':'+cell.key+'#0';
+    const host = depthHost({scratch,cwd,cell,ordinal:0,barrier,claudeConfigDir:dir()});
+    try {
+      const {folder} = await host.depth({op:'folder'});
+      expect(folder).toBe(join(cwd,'rw-folder-0'));
+      expect(existsSync(folder!)).toBe(true);
+      await expect(host.depth({op:'arm',session:'background'})).rejects.toThrow();
+      if (kind==='file' || kind==='diff') expect(readFileSync(join(folder!,record(0,0).slice(0,27)+'.txt')).length).toBe(65536);
+      if (kind==='terminal') {
+        await host.depth({op:'echo'});
+        expect(existsSync(join(folder!,'depth-echo.py'))).toBe(true);
+      }
+      if (kind==='preview') expect((await host.depth({op:'preview'})).url).toMatch(/^http:\/\/127\.0\.0\.1:/);
+    } finally { await host.close(); }
+  }
+});
+
+test('the depth preload binds local chat creation to the daemon’s exact persisted intent', () => {
+  const cwd = dir();
+  const preload = writeDepthPreload(cwd,'chat','key');
+  writeFileSync(join(cwd,'services.js'), `
+    exports.startSpine = ({bus}) => {
+      bus.register('session.create', async ({projectId}) => ({
+        appSessionId:'fresh',intent:{projectId,appSessionId:'fresh',location:{kind:'directory',path:process.cwd()}}
+      }));
+    };
+  `);
+  writeFileSync(join(cwd,'daemon.cjs'), `
+    const handlers = new Map();
+    require('./services.js').startSpine({bus:{register:handlers.set.bind(handlers)}});
+    handlers.get('session.create')({projectId:'mine',location:null});
+  `);
+  armDepth(cwd,{cwd:realpathSync(cwd),project:'mine',ordinal:0});
+  execFileSync(process.execPath,['--require',preload,join(cwd,'daemon.cjs')],{cwd});
+  const report = readDepth(cwd,'key');
+  expect(report.created).toBe('fresh');
+  expect(report.marks.map(([name])=>name)).toEqual(['receive','admit','effect']);
 });

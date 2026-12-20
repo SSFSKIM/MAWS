@@ -1,4 +1,5 @@
 import { expect, type Locator } from '@playwright/test';
+import { frameProof } from '../../../test/support/rw/paint';
 import type { AppHost } from './app-host';
 import type { DepthRequest, DepthReply } from '../../../test/support/rw/depth-paired';
 import type { Observation } from '../../../test/support/rw/observation';
@@ -31,13 +32,13 @@ export interface Native {
   appHost?: AppHost;
   depth?(op:DepthRequest): Promise<DepthReply>;
   defer?(step:()=>Promise<unknown>):void;
-  diagnostics?(summary:{lagMs?:(number|null)[];normalized?:number;automaticWake?:boolean;entered?:number}):void;
+  diagnostics?(summary:{lagMs?:(number|null)[];normalized?:number;wire?:{audit:number;drain:number;allPipes:number};automaticWake?:boolean;entered?:number}):void;
   localScene?: RemoteScene;
   localHost?: ProfileDaemon;
   host: Pick<ProfileDaemon,'request' | 'claudeConfigDir'>;
   readonly app: MawsLaunch;
   second(): Promise<MawsLaunch>;
-  restart(beforeLaunch?: () => void): Promise<MawsLaunch>;
+  restart(beforeLaunch?: () => void | Promise<void>): Promise<MawsLaunch>;
   transition(): Promise<void>;
   cut(): void;
   restore(): void;
@@ -52,20 +53,5 @@ export interface Native {
 // element at the same visible position across two compositor opportunities.
 export async function painted(locator:Locator) {
   await locator.waitFor({ state:'visible', timeout:60_000 });
-  await expect.poll(() => locator.evaluate(async el => {
-    const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-    const position = () => {
-      if (!el.isConnected || !el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return null;
-      const {left,top,right,bottom} = el.getBoundingClientRect();
-      const x = (Math.max(left,0) + Math.min(right,innerWidth)) / 2;
-      const y = (Math.max(top,0) + Math.min(bottom,innerHeight)) / 2;
-      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight ||
-        !document.elementsFromPoint(x,y).some(e => e === el || el.contains(e))) return null;
-      return [left,top,right,bottom].join(',');
-    };
-    await frame();
-    const first = position();
-    await frame();
-    return first !== null && first === position();
-  }), { intervals:[0,16,32], timeout:60_000 }).toBe(true);
+  await expect.poll(() => locator.evaluate(frameProof), {intervals:[0,16,32], timeout:60_000}).toBe(true);
 }

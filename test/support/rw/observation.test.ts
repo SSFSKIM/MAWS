@@ -102,3 +102,46 @@ test('train delay includes scheduled trigger lateness but excludes the post-pain
   expect(t.end).toBe(250);
   expect(t.sender.marks).toEqual([['latest',250]]);
 });
+
+test('freeze the meter once at the last foreground mark, before later verification or pressure drain', () => {
+  let t = 0;
+  const calls:number[] = [];
+  const o = new Observation(collection,cell,index,()=>t);
+  o.onEnd(()=>calls.push(t));
+  o.start();
+  o.mark('feedback');
+  t = 50;
+  o.mark('receipt');
+  expect(calls).toEqual([]);
+  t = 78;
+  o.mark('displayed');
+  t = 765;
+  o.stop();
+  expect(calls).toEqual([78]);
+});
+
+test('evidence of a missing displayed page cannot retain an unpriced partial mark',()=>{
+  const cold = roster.find(c=>c.key==='A/cold-small:local')!;
+  const o = new Observation(collection,cold,index);
+  o.start();
+  o.mark('cold');
+  o.fail();
+  const result=o.finish({...executor,barrier:o.barrier,marks:[['receive',0],['snapshot',0]],result:'observed',
+    hops:{endpoint:'na',daemon:'na',bridge:'real',uplink:'na',inbox:'na'}},
+    {barrier:o.barrier,path:'local',ageMs:0,rtt:[]},'na');
+  expect(result.outcome).toBe('failed');
+  expect(result.sender.marks).toEqual([]);
+});
+
+import { reconciled } from './observation';
+test('a new sender must resolve its unique original key, not just reload history or resend',()=>{
+  const key={writer:'local',seq:7};
+  const record={key,state:'entered',uuid:'row'};
+  expect(reconciled([key],[record],true)).toBe(true);
+  expect(reconciled([key],[],true)).toBe(false);
+  expect(reconciled([key],[record],false)).toBe(false);
+  expect(reconciled([], [record],true)).toBe(false);
+  expect(reconciled([key],[{...record,state:'submitted'}],true)).toBe(false);
+  expect(reconciled([key],[{...record,key:{...key,seq:9}}],true)).toBe(false);
+  expect(reconciled([key],[record,{...record,key:{...key,seq:9}}],true)).toBe(false);
+});

@@ -14,7 +14,7 @@ export function install(scratch:string, kind:string, barrier:string) {
   let workspace = false;
   function publish() {
     writeFileSync(result+'.new',JSON.stringify({
-      barrier, workspace, marks:witness?.marks ?? [], reads:witness?.reads ?? 0,
+      barrier, workspace, created:witness?.created, marks:witness?.marks ?? [], reads:witness?.reads ?? 0,
       repeated:witness?.repeated ?? 0, violation:witness?.violation,
     }));
     renameSync(result+'.new',result);
@@ -34,7 +34,7 @@ export function install(scratch:string, kind:string, barrier:string) {
         const register = deps.bus.register;
         const observed:Bus = { ...deps.bus, register(name,handler) {
           workspace ||= /^(workspace\.|folder\.|machine\.workspace|machine\.folders\.open)/.test(name);
-          if (!['files.read','files.list','files.upload','files.write','git.diff','git.changesSince'].includes(name)) {
+          if (!(kind==='chat' && name==='session.create') && !['files.read','files.list','files.upload','files.write','git.diff','git.changesSince'].includes(name)) {
             return register(name,handler);
           }
           register(name,async (input,context) => {

@@ -2,10 +2,10 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type { Page } from '@playwright/test';
 import type { EngineSessionStatus } from '../../../src/shared/engine/status';
 import { addressOf } from '../../../src/shared/machine/address';
-import { delivery, type HostMarks } from '../../../test/support/rw/app';
+import { delivery, listingFilter, viewProof, type HostMarks } from '../../../test/support/rw/app';
 import type { Executor } from '../../../test/support/rw/observation';
 import { addressed } from '../address';
-import { sidebarOf, sidebarRow, showProjectList } from '../sidebar';
+import { sidebarOf } from '../sidebar';
 import { appHost } from './app-host';
 import type { Native } from './native';
 
@@ -31,28 +31,44 @@ export const state = (n: Native, s: Pick<Subject, 'id'>) => n.host.request<Engin
 export const tape = (n: Native, s: Subject) => hostOf(n).trace(s.engine);
 export const notices = (page: Page, s: Subject) => sidebarOf(page).locator(`button[data-needs-you="${s.address}"]`);
 
-export async function row(n: Native, s: Subject, page = n.app.page) {
-  if (!n.scene) return sidebarRow(page, { appSessionId: s.id });
-  await page.waitForFunction(async ({ ref, member, id }) => {
-    const roster = await window.maws.invoke('org.rows', undefined);
-    return roster.ok && roster.value.rows.some(r => r.lane === 'B' && r.machine === ref &&
-      r.session === id && r.owners.includes(member));
-  }, { ref: n.scene.b.ref, member: n.scene.member, id: s.id });
-  await showProjectList(page);
-  const key = await page.waitForFunction(async project => {
-    const response = await window.maws.invoke('org.projects', undefined);
-    return response.ok && response.value.keys[project];
-  }, n.project);
-  const group = sidebarOf(page).locator(`[data-kind="project"][data-tree-id="p:${await key.jsonValue()}"]`);
-  if ((await group.getAttribute('aria-expanded')) !== 'true') await group.locator('[data-project-line]').click();
-  const target = group.locator(`[data-tree-id="s:${s.address}"]`);
-  if (!await target.isVisible()) {
-    const more = group.locator('[data-tree-id^="more:"]').first();
-    if (await more.isVisible()) await more.click();
-  }
-  await target.waitFor({ state: 'visible' });
+// Show more still caps each project at eight. Sidebar search draws all
+// matches without picking, hovering or subscribing to a session. Titles
+// only filter; the addressed tree item alone selects the intended seat.
+export async function sessionRow(n:Native,s:{id:string;address:string},lane:'A'|'B',page=n.app.page) {
+  const tree = sidebarOf(page);
+  const box = tree.getByRole('searchbox',{name:'Search projects and sessions',exact:true});
+  const target = tree.locator(`[role="treeitem"][data-menu="session:${s.address}"]`);
+  const scene = n.scene;
+  let filter = '';
+  await until(async()=>{
+    if (scene) {
+      const rows = await page.evaluate(async()=>{
+        const roster = await window.maws.invoke('org.rows',undefined);
+        return roster.ok ? roster.value.rows : [];
+      });
+      filter = listingFilter(rows,scene.b.ref,scene.member,lane,s.id)??'';
+    } else {
+      filter = await page.evaluate(async id=>{
+        const list = await window.maws.invoke('session.list',{});
+        const record = list.ok && list.value.sessions.find(r=>r.appId===id);
+        return record ? record.directory || record.title.text : '';
+      },s.id);
+    }
+    return !!filter;
+  },60_000);
+  if (await target.isVisible()) return target;
+  // A previously opened listed row may already be drawn as its hydrated
+  // record, matched on its checkout rather than the listing's title.
+  const queries = scene ? [filter,n.cwd] : [filter];
+  let next = 0;
+  await until(async()=>{
+    await box.fill(queries[next++ % queries.length]);
+    return target.waitFor({state:'visible',timeout:1000}).then(()=>true,()=>false);
+  },60_000);
   return target;
 }
+
+export const row = (n:Native,s:Subject,page=n.app.page) => sessionRow(n,s,'B',page);
 
 export async function create(n: Native, size = 32, ordinal = n.ordinal): Promise<Subject> {
   const { host } = n;
@@ -82,8 +98,8 @@ export async function issue(n: Native, s: Subject, content: string) {
   if (result.disposition !== 'sent') throw new Error('fixture turn did not start');
 }
 
-export function arm(n: Native, s: Subject, markers?: Record<number,string>) {
-  return hostOf(n).arm(s.id, s.engine, n.barrier, n.ordinal, s.size > 32, markers);
+export function arm(n: Native, s: Subject, markers?: Record<number,string>, gap?: {launchId:string;seq:number}) {
+  return hostOf(n).arm(s.id, s.engine, n.barrier, n.ordinal, s.size > 32, markers,gap);
 }
 
 export async function executor(n: Native, marks: HostMarks, result: string, barrier = n.barrier): Promise<Executor> {
@@ -100,9 +116,10 @@ export async function delivered(n: Native, s: Subject, launch = s.launch, o = n.
   return executor(n, proof.marks, proof.result, o.barrier);
 }
 
-// Check the running generation, queue and pending set without warming history.
-export async function synchronized(n: Native, s: Subject, pending = false): Promise<Executor> {
-  const start = await hostOf(n).stamp();
+// Audit after paint. The executor interval is the actual page/request event,
+// never the time it takes the observer to inspect the owner over SSH.
+export async function synchronized(n: Native, s: Subject, index:number|'pending', check?:(events:Awaited<ReturnType<typeof tape>>)=>boolean): Promise<Executor> {
+  const pending = index==='pending';
   const [status, queue, requests] = await Promise.all([
     state(n, s), n.host.request<{entries:{state:string}[]}>('session.queue.list', { appSessionId: s.id }),
     n.host.request<{appSessionId:string;state:string}[]>('attention.list'),
@@ -113,9 +130,12 @@ export async function synchronized(n: Native, s: Subject, pending = false): Prom
     count === Number(pending) && queue.entries.every(e => e.state === 'released') &&
     (!pending || events.some(e => e.kind === 'pending' && e.barrier === n.barrier && e.launch === s.launch)) &&
     events.filter(t => t.kind === 'launch').at(-1)?.launch === s.launch;
-  const marks: HostMarks = [['receive', 0]];
-  if (verified) marks.push(['snapshot', Math.ceil(await hostOf(n).stamp() - start)]);
-  return executor(n, marks, verified ? n.cell.scene.effect : 'unknown');
+  const observed = events.filter(e=>e.barrier===n.barrier && e.launch===s.launch);
+  const request = observed.find(e=>e.kind==='pending');
+  const marks:HostMarks = index==='pending' ? request?.since===undefined ? [] :
+    [['receive',0],['snapshot',Math.ceil(request.since)]] : viewProof(observed,n.barrier,s.launch,index);
+  const proven = verified && marks.length===2 && (!check || check(observed));
+  return executor(n, marks, proven ? n.cell.scene.effect : 'unknown');
 }
 
 // At main's normal renderer-command entry, before remote.ts can resolve or
@@ -131,7 +151,7 @@ interface GateGlobal { __rwGate: Invocation }
 
 export async function commandGate(n: Native, s: Subject, command: string, mode: 'observe' | 'hold' | 'lose') {
   const electron = n.app.app;
-  await electron.evaluate(({ ipcMain }, { command, id, mode }) => {
+  await electron.evaluate(({ ipcMain }, { command, id, address, mode }) => {
     type Response = { ok: boolean; value?: { disposition?: string; outcome?: string } };
     type Handler = (event: unknown, input: {appSessionId:string}, ...args: unknown[]) => Promise<Response>;
     const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
@@ -142,7 +162,7 @@ export async function commandGate(n: Native, s: Subject, command: string, mode: 
     (globalThis as unknown as GateGlobal).__rwGate = gate;
     const ready = new Promise<void>(resolve => { gate.release = resolve; });
     handlers.set(channel, async (event, input, ...args) => {
-      if (input?.appSessionId !== id) return handler(event, input, ...args);
+      if (input?.appSessionId !== id && input?.appSessionId !== address) return handler(event, input, ...args);
       handlers.set(channel, handler);
       gate.seen = true;
       if (mode === 'hold') await ready;
@@ -153,7 +173,7 @@ export async function commandGate(n: Native, s: Subject, command: string, mode: 
         command === 'send' ? answer.value?.disposition === 'sent' : true);
       return answer;
     });
-  }, { command, id: s.id, mode });
+  }, { command, id: s.id, address:s.address, mode });
   return {
     read: () => electron.evaluate(() => {
       const { seen, returned, admitted } = (globalThis as unknown as GateGlobal).__rwGate;

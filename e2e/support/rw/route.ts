@@ -66,6 +66,7 @@ export function beginPressure({ route, ...options }: Options & { route: NativeRo
 export async function beginLoad() {
   if (process.platform !== 'darwin') throw new Error('Mac load observer required');
   const admission = await quietWait();
+  if (!admission.quiet) throw new Error('Mac did not reach quiet admission');
   const initial = readVmPaging();
   const read = () => +loadavg()[0].toFixed(2);
   const loads = [read()];

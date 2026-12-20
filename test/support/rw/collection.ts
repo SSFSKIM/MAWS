@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { attemptSchema, readAttempt, requireEvidence } from './evidence.ts';
 import { attempts, catalog, roster, streamMarkers, type Cell } from './scenarios.ts';
 import { headerSchema, packetSchema, readCell } from './run.ts';
+import { attest, readRig } from './rig-attestation.ts';
+export { admission, attest, loadWindow, readRig, verifyHardware } from './rig-attestation.ts';
 
 const width = (cell:Cell) => cell.scene.id.endsWith('/stream') ? streamMarkers.length : 1;
 
@@ -23,13 +25,15 @@ export function schedule() {
   return work;
 }
 
-export function slot(collection:string, key:string, ordinal:number) {
+function ownedSlot(sender:Cell['sender'],collection:string,key:string,ordinal:number) {
   const cell = roster.find(c=>c.key===key);
-  requireEvidence(cell && cell.sender==='mac' && headerSchema.shape.collection.safeParse(collection).success &&
-    Number.isInteger(ordinal) && ordinal>=0 && ordinal<cell.count && ordinal%width(cell)===0,'invalid native slot');
+  requireEvidence(cell && cell.sender===sender && headerSchema.shape.collection.safeParse(collection).success &&
+    Number.isInteger(ordinal) && ordinal>=0 && ordinal<cell.count && ordinal%width(cell)===0,'invalid collection slot');
   return {collection,cell,ordinal};
 }
 
+export const slot=(collection:string,key:string,ordinal:number)=>ownedSlot('mac',collection,key,ordinal);
+export const peerSlot=(collection:string,key:string,ordinal:number)=>ownedSlot('peer',collection,key,ordinal);
 type Slot = ReturnType<typeof slot>;
 const pathOf = (dir:string,{collection,cell,ordinal}:Slot) => join(dir,collection+'-'+roster.indexOf(cell)+'-'+ordinal+'.json');
 export const opened = (dir:string,s:Slot) => existsSync(pathOf(dir,s));
@@ -50,14 +54,16 @@ export function absent(dir:string,s:Slot) {
 }
 
 // RW2 owns the peer-sender packets, not the Mac's peer/open observation.
-export function* assemble(dir:string, rawHeader:unknown, peerPackets:unknown[]) {
+export function* assemble(dir:string, rawHeader:unknown, peerPackets?:unknown[]) {
   const header = headerSchema.parse(rawHeader);
-  const peers = peerPackets.map(raw=>packetSchema.parse(raw));
+  requireEvidence(header.kind!=='hardware' || !peerPackets,'hardware requires attested peer shards');
+  const rig=readRig(dir,header);
+  const peers = peerPackets?.map(raw=>packetSchema.parse(raw));
   yield header;
   let next = 0;
   for (const cell of roster) {
     let packet:unknown;
-    if (cell.sender==='peer') packet=peers[next++];
+    if (cell.sender==='peer' && peers) packet=peers[next++];
     else {
       const trials:unknown[] = [];
       for (let ordinal=0;ordinal<cell.count;ordinal+=width(cell)) {
@@ -66,8 +72,10 @@ export function* assemble(dir:string, rawHeader:unknown, peerPackets:unknown[]) 
           requireEvidence(!existsSync(file),'trials after absence');
           continue;
         }
-        attest({collection:header.collection,cell,ordinal},header,
-          JSON.parse(readFileSync(sidecar(dir,{collection:header.collection,cell,ordinal}),'utf8')));
+        const paired=header.kind==='hardware' && cell.path.includes('/');
+        const metadata=file+'.meta';
+        attest({collection:header.collection,cell,ordinal},header,rig,JSON.parse(readFileSync(metadata,'utf8')),
+          paired ? JSON.parse(readFileSync(metadata+'.target','utf8')) : undefined);
         const shard:unknown = JSON.parse(readFileSync(file,'utf8'));
         if (!Array.isArray(shard)) {
           requireEvidence(ordinal===0 && packetSchema.safeParse(shard).success && shard && typeof shard === 'object' && 'absent' in shard,
@@ -83,30 +91,7 @@ export function* assemble(dir:string, rawHeader:unknown, peerPackets:unknown[]) 
     readCell(cell,packet,header);
     yield packet;
   }
-  requireEvidence(next===peers.length,'extra peer packets');
-}
-
-import { isDeepStrictEqual } from 'node:util';
-
-type Pins = {harness:string;product:string;sminos:string};
-
-export function admission(s:Slot,raw:unknown,mode:'isolated'|'paired',pins:Pins) {
-  const header = headerSchema.parse(raw);
-  requireEvidence(header.collection === s.collection && header.provider==='replay' && header.session==='mod-standin' &&
-    header.maws===pins.product && header.mawsd===pins.product && header.sminos===pins.sminos &&
-    header.harness===pins.harness, 'wrong native source pins');
-  requireEvidence((header.kind==='hardware' && header.topology==='paired') ||
-    (header.kind==='isolated' && header.topology==='one-mac'),'wrong rig class');
-  requireEvidence((header.kind==='hardware' && s.cell.path.includes('/')) === (mode==='paired'),'unmatched hardware route');
-  return {header,mode,key:s.cell.key,ordinal:s.ordinal};
-}
-
-export function attest(s:Slot,raw:unknown,record:unknown) {
-  const header = headerSchema.parse(raw);
-  const expected = admission(s,header,header.kind==='hardware' && s.cell.path.includes('/')?'paired':'isolated',
-    {harness:header.harness,product:header.maws,sminos:header.sminos});
-  requireEvidence(record && typeof record==='object' && 'claim' in record && isDeepStrictEqual(record.claim,expected)
-    && 'valid' in record && record.valid===true,'invalid load or unmatched shard');
+  requireEvidence(!peers || next===peers.length,'extra peer packets');
 }
 
 export const sidecar = (dir:string,s:Slot) => pathOf(dir,s)+'.meta';
