@@ -668,15 +668,18 @@ test("a job on the guest's labels is guest-eligible: e2e_vm with its variant, e2
 // default alone runs the bare set, every spec: more than a guest job holds once the uplink's transfers are counted
 // (run 43435030658, cut at ci-kit's 50-minute guest bound). Beside another e2e group, or one a DefaultBeside names, it
 // runs its own specs and may take the guest.
-test('a bare default (no other e2e group, no DefaultBeside) stays on the exclusive instance, under a Lane: too; beside others it is guest-eligible', () => {
+test('a bare default (no other e2e group, no DefaultBeside) stays on the exclusive instance; beside others it is guest-eligible', () => {
   const lists = { MAC_VM_E2E: 'default widgets' };
   const entry = (outputs) => JSON.parse(outputs.e2e).find((job) => job.group === 'default');
+  // Under Lane: vm too when no class 1 group is there to run beside: its own specs would be every spec.
   for (const lane of ['', '\nLane: vm']) {
     const { outputs, summary } = plan({ ...lists, HEAD_MESSAGE: `ci-gate: test\n\nGates: e2e:default\nRunner: macos${lane}` });
     assert.deepEqual([JSON.parse(entry(outputs).runner), entry(outputs).build, entry(outputs).variant], [mac, true, undefined], lane);
-    assert.deepEqual([outputs.e2e_vm, outputs.e2e_build], ['[]', '[]'], lane);
+    assert.deepEqual([outputs.e2e_vm, outputs.e2e_build, outputs.default_beside], ['[]', '[]', '[]'], lane);
     assert.match(summary, / On MAC_VM_E2E but the bare set \(no other e2e group, no DefaultBeside\), so on the exclusive instance: e2e:default\./, lane);
   }
+  const withClass1 = plan({ ...lists, CLASS1_E2E: 'default widgets', HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:default\nRunner: macos' }).outputs;
+  assert.deepEqual([JSON.parse(entry(withClass1).runner), withClass1.e2e_build, withClass1.default_beside], [mac, '[]', '[]']);
   const beside = plan({ ...lists, HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:default\nRunner: macos\nDefaultBeside: widgets' }).outputs;
   assert.deepEqual([JSON.parse(entry(beside).runner), entry(beside).variant], [soloMac, 'plain']);
   const withOther = plan({ ...lists, HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:default,e2e:widgets\nRunner: macos' }).outputs;
@@ -684,6 +687,66 @@ test('a bare default (no other e2e group, no DefaultBeside) stays on the exclusi
   // A dispatch carries no DefaultBeside: default alone there is the bare set too.
   const dispatched = plan({ ...lists, EVENT: 'workflow_dispatch', INPUT_GATES: 'e2e:default', INPUT_RUNNER: 'macos', HEAD_MESSAGE: 'DefaultBeside: widgets' }).outputs;
   assert.deepEqual(JSON.parse(entry(dispatched).runner), mac);
+});
+
+// Ticket 1184: a session that knows the host is held asks for the guest with Lane: vm, and a push planned while the
+// mini's published verdict holds the host lane (and not the VM lane) would otherwise wait out the hold. The bare set
+// does not fit a guest job, so there default runs its own specs, as inside the whole class 1 set (CLASS1_E2E as its
+// DefaultBeside), restoring e2e-build's plain out/.
+const bareNow = Date.parse('2026-12-19T18:32:00Z');
+const bareScripts = { e2e: 'MAWS_E2E_FOREGROUND=1 playwright test', 'e2e:widgets': 'scripts/e2e-build.sh harness && playwright test', 'e2e:side': 'scripts/e2e-build.sh plain && playwright test', 'e2e:desk-web': 'pnpm --filter desk-web e2e' };
+const barePlan = ({ trailers = '', lanes, now = bareNow, ...extra } = {}) =>
+  planOf({ CLASS1_E2E: 'default widgets side desk-web', MAC_VM_E2E: 'default widgets side', POOL_E2E: 'desk-web', E2E_MINUTES: 'default=45', ...(lanes !== undefined && { MAC_MINI_LANES: JSON.stringify(lanes) }), ...extra, HEAD_MESSAGE: `ci-gate: test\n\nGates: e2e:default\nRunner: macos${trailers}` }, bareScripts, now);
+const bareEntry = (outputs) => JSON.parse(outputs.e2e).find((job) => job.group === 'default');
+const bareShape = (outputs) => [JSON.parse(bareEntry(outputs).runner), bareEntry(outputs).build, bareEntry(outputs).variant, JSON.parse(outputs.e2e_build), JSON.parse(outputs.default_beside)];
+const verdict = (host, vm, extra = {}) => ({ v: 1, at: '2026-12-19T18:31:18Z', host, vm, why: 'quiet window', windows: [], ...extra });
+
+test('ticket 1184: a bare default under Lane: vm takes the guest alone, its own specs beside the class 1 set, with e2e-build plain', () => {
+  for (const [lane, runner] of [['vm', vmMac], ['vm-trial', vmTrialMac]]) {
+    const { outputs, summary, stdout } = barePlan({ trailers: `\nLane: ${lane}` });
+    assert.deepEqual(bareShape(outputs), [runner, false, 'plain', ['plain'], ['widgets', 'side', 'desk-web']], lane);
+    assert.deepEqual(matrix(outputs.e2e_vm), [['default', 'plain', runner]], lane);
+    assert.deepEqual([outputs.e2e_host, bareEntry(outputs).timeout, bareEntry(outputs).test_timeout], ['[]', 80, 45], lane);
+    assert.match(summary, new RegExp(` Lane: ${lane}, on \\[${runner}\\] alone: e2e:default\\.`), lane);
+    assert.match(summary, new RegExp(` The bare set does not fit a guest job, so under Lane: ${lane} e2e:default runs its own specs, as beside the class 1 set \\(CLASS1_E2E\\)\\.`), lane);
+    assert.doesNotMatch(summary, /but the bare set/, lane);
+    assert.match(stdout, /^default beside: widgets side desk-web$/m, lane);
+  }
+  // A dispatch's lane input does the same.
+  const dispatched = planOf({ CLASS1_E2E: 'default widgets', MAC_VM_E2E: 'default widgets', EVENT: 'workflow_dispatch', INPUT_GATES: 'e2e:default', INPUT_RUNNER: 'macos', INPUT_LANE: 'vm' }, bareScripts, bareNow).outputs;
+  assert.deepEqual(bareShape(dispatched), [vmMac, false, 'plain', ['plain'], ['widgets']]);
+});
+
+test('ticket 1184: a bare default with no lane is guest-eligible only while the mini holds the host lane and not the VM lane', () => {
+  const moved = [soloMac, false, 'plain', ['plain'], ['widgets', 'side', 'desk-web']];
+  const kept = [mac, true, undefined, [], []];
+  // The verdict, fresh: the host held and the VM free is the one case that moves.
+  const held = barePlan({ lanes: verdict('held', 'free') });
+  assert.deepEqual(bareShape(held.outputs), moved);
+  assert.equal(bareEntry(held.outputs).timeout, 90);
+  assert.match(held.summary, / The bare set does not fit a guest job, so with the host lane held e2e:default runs its own specs, as beside the class 1 set \(CLASS1_E2E\)\./);
+  assert.match(held.summary, / Solo Mac \(the exclusive instance or the guest, whichever is free\): e2e:default\./);
+  for (const [why, lanes] of [['both free', verdict('free', 'free')], ['both held', verdict('held', 'held')], ['VM alone held', verdict('free', 'held')], ['no value', undefined], ['stale', verdict('held', 'free', { at: '2026-12-19T18:26:59Z' })], ['ahead of the clock', verdict('held', 'free', { at: '2026-12-19T18:33:00Z' })], ['another version', verdict('held', 'free', { v: 2 })], ['no VM verdict', verdict('held', null)], ['an unknown VM verdict', verdict('held', 'busy')], ['an unknown host verdict', verdict('HELD', 'free')]]) {
+    const { outputs, summary } = barePlan({ lanes });
+    assert.deepEqual(bareShape(outputs), kept, why);
+    assert.match(summary, / On MAC_VM_E2E but the bare set \(no other e2e group, no DefaultBeside\), so on the exclusive instance: e2e:default\./, why);
+  }
+  // An explicit Lane: other than the guest's is the run's own choice of where its groups go, and keeps the bare set.
+  for (const trailers of ['\nLane: hosted', '\nLane: no-hosted']) assert.deepEqual(bareShape(barePlan({ lanes: verdict('held', 'free'), trailers }).outputs), kept, trailers);
+  // A window in force is an absolute time, so it counts whatever the value's age; one not yet started does not.
+  const window = (from, lanes) => ({ from, until: '2026-12-19T22:55Z', lanes, why: 'quiet window' });
+  const stale = { at: '2026-12-19T17:00:00Z' };
+  assert.deepEqual(bareShape(barePlan({ lanes: verdict('free', 'free', { ...stale, windows: [window('2026-12-19T18:01Z', ['host'])] }) }).outputs), moved);
+  assert.deepEqual(bareShape(barePlan({ lanes: verdict('free', 'free', { ...stale, windows: [window('2026-12-19T18:01Z', ['host', 'vm'])] }) }).outputs), kept);
+  assert.deepEqual(bareShape(barePlan({ lanes: verdict('free', 'free', { ...stale, windows: [window('2026-12-19T19:00Z', ['host'])] }) }).outputs), kept);
+  assert.deepEqual(bareShape(barePlan({ lanes: verdict('held', 'held', { windows: [window('2026-12-19T18:01Z', ['host'])] }) }).outputs), kept);
+  // A run that cannot take the guest keeps the bare set where it was: default measured or home, a Linux lane.
+  assert.deepEqual(JSON.parse(barePlan({ lanes: verdict('held', 'free'), MEASURED_E2E: 'default' }).outputs.default_beside), []);
+  assert.deepEqual(JSON.parse(barePlan({ lanes: verdict('held', 'free'), MAC_HOME_E2E: 'default' }).outputs.default_beside), []);
+  const linux = planOf({ CLASS1_E2E: 'default widgets', MAC_VM_E2E: 'default widgets', LINUX_E2E: 'default', MAC_MINI_LANES: JSON.stringify(verdict('held', 'free')), HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:default\nRunner: linux' }, bareScripts, bareNow).outputs;
+  assert.deepEqual([JSON.parse(bareEntry(linux).runner), linux.e2e_build, linux.default_beside], ['ubuntu-24.04', '[]', '[]']);
+  // Beside a DefaultBeside, default is guest-eligible already and its derivation's inputs are its own.
+  assert.deepEqual(bareShape(barePlan({ lanes: verdict('held', 'free'), trailers: '\nDefaultBeside: side' }).outputs), [soloMac, false, 'plain', ['plain'], ['side']]);
 });
 
 // A group like desk-web-hub builds and runs in another package: it restores no e2e-build variant.
