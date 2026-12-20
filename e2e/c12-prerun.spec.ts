@@ -218,7 +218,7 @@ test('§10.1 terminal-started sessions show under their projects, the live one f
     await expect.poll(async () => (await digestOf(page, ids.northLive!))?.phase, { timeout: 20_000 }).toBe('foreign');
     const phases = Object.fromEntries(await Promise.all(Object.entries(ids).map(async ([k, id]) => [k, (await digestOf(page, id))?.phase ?? null] as const)));
     const board = (await openOverview(page)).getByRole('list', { name: 'Overview' });
-    await expect(board.locator(`[data-card="${await addressed(page, ids.northLive)}"]`).getByTestId('card-activity')).toHaveText('Running in Terminal'); // W75
+    await expect(board.locator(`[data-overview-row="${await addressed(page, ids.northLive)}"]`).getByTestId('card-activity')).toHaveText('Running in Terminal'); // W75
     rec.note('10.1', {
       projects: { north: northRows.length, south: southRows.length }, phases, liveRowLine: 'Running in Terminal', overviewCard: 'foreign card with the holder line',
       screenshots: await shoot(page, '10.1-overview'),
@@ -263,7 +263,7 @@ test('§10.1 real store, read only', async () => {
     const shellMs = Date.now() - launchedAt;
     // W5: the app opens with no Overview shown; the first card is timed on the panel opened as soon as the shell shows.
     const board = (await openOverview(page)).getByRole('list', { name: 'Overview' });
-    await expect(board.getByRole('article').first()).toBeVisible({ timeout: 120_000 });
+    await expect(board.locator('[data-overview-row]').first()).toBeVisible({ timeout: 120_000 });
     const firstCardMs = Date.now() - launchedAt;
     const projectList = sidebar(page).locator('[data-kind="project"]');
     await expect(projectList.first()).toBeVisible({ timeout: 120_000 });
@@ -288,7 +288,7 @@ test('§10.1 real store, read only', async () => {
     const foreign = ds.filter((d) => d.phase === 'foreign').length;
     await showProjectList(page); // W11: five projects, then the rest behind "Show more"
     const projectRowsShown = await sidebar(page).locator('[data-kind="project"][data-menu^="project:"]').count(); // not a machine's own row (P5 O6 M5)
-    const cards = await board.getByRole('article').count();
+    const cards = await board.locator('[data-overview-row]').count();
     // W11: session rows show inside each expanded project (eight at most), so the foreign glyphs are counted project by
     // project (the machine's own row too), each reached by its row's id, taken once: the list reorders as the owner's sessions
     // work. Each project is collapsed again after its count.
@@ -619,12 +619,16 @@ test('§10.3 from Overview cards: approve P, answer Q; R asks while the window i
 
     const overview = await openOverview(page);
     const board = overview.getByRole('list', { name: 'Overview' });
-    const cardP = board.locator(`[data-card="${await addressed(page, P)}"]`);
-    const cardQ = board.locator(`[data-card="${await addressed(page, Q)}"]`);
+    const p = await addressed(page, P);
+    const q = await addressed(page, Q);
+    const cardP = overview.locator(`[data-card="${p}"]`);
+    const cardQ = overview.locator(`[data-card="${q}"]`);
+    await board.locator(`[data-overview-row="${p}"]`).click();
     await expect(cardP.getByRole('button', { name: 'Allow once', exact: true })).toBeVisible({ timeout: 20_000 });
-    await expect(cardQ.getByRole('button', { name: 'Submit' })).toBeVisible();
     const shotsCards = await shoot(page, '10.3-overview-cards');
     await cardP.getByRole('button', { name: 'Allow once', exact: true }).click();
+    await board.locator(`[data-overview-row="${q}"]`).click();
+    await expect(cardQ.getByRole('button', { name: 'Submit' })).toBeVisible();
     await cardQ.getByRole('radio', { name: 'Red' }).click();
     await cardQ.getByRole('button', { name: 'Submit' }).click();
     await idle(page, P);

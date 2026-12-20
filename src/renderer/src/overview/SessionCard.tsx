@@ -1,24 +1,6 @@
-// One Overview card (§5.2; residue *Overview card*): the title row (glyph, title, the project when the card sits in
-// the Needs-you group, the branch, an unread dot), the activity line, the last answer on its own line, the pending
-// request through the X4 slot (`placement: 'card'`), and its facts (context, cost since seen, running agents), which the
-// word cut (W110) moved from a footer to the card's tooltip and description; an idle card has no activity line (W107). A
-// click opens the session, a ⌘-click opens it in the split. A foreign-live card shows its holder and holds no control
-// but itself (D-12); P5 O9 M6: unless MAWS drives it through its bridge (it has a controls port), when its request is
-// answered from the card as any session's.
-// P5 O7 M6 (M6c fix wave 1): another machine's session with no record (no tab was opened) waiting in Needs you is carded
-// from what the page has, its listing and its item: the glyph, the title, its machine in the project's place, what it
-// waits for and the item's summary; no branch, digest or footer. A click opens it through its lane's opener (M2's pane).
-// The question sheet's C3 M4 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §H; frame 5): where the
-// request the card would mount is a sheet question, the session's sheet stands there instead, compact, once: a stopped
-// session's too, since a sheet is answered without its process (an answer is queued). M4's review: it stays while the
-// sheet holds something the person acted on (`selectSheetHeld`), once no question of it waits, so a queued answer and
-// its Take back, or a note that another surface answered first, read where they were sent.
-// The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md N9, Q12; frame 6): each open
-// blocking task of the session is one bordered line under its last line, with Open, which shows the board at the task
-// (only where that board is this machine's: a listed session's card draws the lines too); the mark and "Task for you"
-// are the glyph's, and the activity line's where the glyph is the task's. A task is no request the card mounts: the
-// request is the oldest of the rest.
-import { useEffect, type KeyboardEvent, type MouseEvent } from 'react';
+// Rows have no action controls. The single inspected article is the focus owner for X4; its Open button
+// is separate from the article so navigating or opening a session can never trigger a request shortcut.
+import { useEffect, type KeyboardEvent } from 'react';
 import { Tip } from '../ui/tip';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -31,145 +13,173 @@ import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 
 import { branchLabel } from '../sessions/branch-label';
 import { workingBranch } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { selectPendingOf, useAttention } from '../stores/attention';
-import { useLayout } from '../stores/layout';
-import { useSessions, type ListedSession } from '../stores/sessions'; // P5 O7 M6: ListedSession
+import { useSessions } from '../stores/sessions';
 import { cardActivity, cardFacts } from './derive';
 import { ReleasedMark } from '../budget/ReleasedMark'; // C12
 import { BUDGET } from '../budget/copy';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { previewLine } from '@shared/owner/preview'; // P5 O7 M6
 import { isActionable } from '@shared/attention/kinds'; // P5 O7 M6
-import { useMachineMark } from '../app/machine-mark'; // P5 O7 M6
-import { openListed } from '../sessions/remote-openers'; // P5 O7 M6
+import { phaseWords, useMachineMark } from '../app/machine-mark'; // P5 O7 M6
 import { isSheetItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
 import { selectSheetHeld, useSheets } from '../stores/sheet';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
-import { waits } from '@shared/attention/kinds'; // the Task Board's B3 M3
 import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 import { BoardLine } from '../attention/BoardLine'; // the Task Board's B3 M3
 
 type PaneIndex = 0 | 1;
 
-export interface SessionCardProps {
-  appSessionId: AppSessionId;
-  paneIndex: PaneIndex;
-  showProject: boolean;
-  stop: boolean; // the board's one tab stop
-  onFocus(): void;
-  onKeyDown(event: KeyboardEvent<HTMLElement>): void;
+// Tasks have their own board lines, even when one predates a request. Held peer messages have no form.
+export function requestFor(pending: AttentionItem[]) {
+  const waiting = waitingItem(pending.filter((item) => !isBoardItem(item.id)));
+  return waiting?.tier === 1 ? waiting.oldest : null;
 }
 
-// A click that lands on a control inside the card (the request slot's buttons) belongs to that control.
-const onControl = (event: MouseEvent<HTMLElement>) =>
-  (event.target as HTMLElement).closest('button, a, input, textarea, select, [role="button"]') !== null && event.target !== event.currentTarget;
-
-export function SessionCard({ appSessionId, paneIndex, showProject, stop, onFocus, onKeyDown }: SessionCardProps) {
+function useOverviewSession(appSessionId: AppSessionId) {
   const record = useSessions((s) => s.records.get(appSessionId));
   const digest = useSessions((s) => s.digests.get(appSessionId) ?? null);
-  const project = useSessions((s) => (record?.projectId ? (s.projects.get(record.projectId)?.name ?? null) : null));
+  const project = useSessions((s) => record?.projectId ? s.projects.get(record.projectId)?.name : null);
+  const listed = useSessions((s) => s.listed.get(appSessionId));
+  const held = useSheets((s) => selectSheetHeld(s, appSessionId));
+  const machine = useMachineMark(appSessionId);
   const pending = useAttention((s) => selectPendingOf(s, appSessionId));
-  const controlled = useSessionControls(appSessionId) !== null; // P5 O9 M6: none for a session held elsewhere with no live bridge
-  const listed = useSessions((s) => s.listed.get(appSessionId)); // P5 O7 M6: a session with no record carded by it; P5 O7 M10: a remote lane B record's state
-  const held = useSheets((s) => selectSheetHeld(s, appSessionId)); // C3 M4's review
-  const actions = useRegisteredActions(); // the Task Board's B3 M3: a task line's Open
-  if (!record) return listed ? <ListedCard listed={listed} showProject={showProject} stop={stop} onFocus={onFocus} onKeyDown={onKeyDown} /> : null;
-
-  const waiting = waitingItem(pending.filter((item) => !isBoardItem(item.id))); // the Task Board's B3 M3: a task is a line of its own
-  const tasks = pending.filter((item) => isBoardItem(item.id) && waits(item));
-  const asked = waiting?.tier === 1 && isSheetItem(waiting.oldest.id) ? waiting.oldest : null; // C3 M4: a sheet question first
-  const request = controlled && waiting?.tier === 1 && asked === null ? waiting.oldest : null;
-  const title = displayTitle(record);
-  const branch = branchLabel(workingBranch(record)); // W9 (H2); UX wave U8c-2: the working folder's
-  // board ticket 815: the released mark's when and why join the card's facts, which keyboard focus shows
+  if (!record && !listed) return null;
+  const request = requestFor(pending);
+  const first = request ?? waitingItem(pending)?.oldest;
+  const glyph = record ? glyphFor(record, digest, pending, listed) : listedGlyph(listed!.state, pending);
+  const activity = record ? cardActivity(record, digest, pending, listed)
+    : first && isActionable(first) && first.kind === 'permission' ? 'Waiting for approval' : glyph.label;
+  const title = record ? displayTitle(record) : listedTitle(listed!);
+  const summary = first?.summary ? previewLine(first.summary, 200) ?? first.summary : null;
   const facts = [...cardFacts(digest), ...(digest?.released ? [BUDGET.markTitle(digest.released)] : [])].join(' · ');
-  const activity = cardActivity(record, digest, pending, listed);
+  return { record, digest, project, held, machine, pending, request, glyph, activity, title, summary, facts, taskSummary: first && isBoardItem(first.id) };
+}
 
+interface RowProps {
+  appSessionId: AppSessionId;
+  needs: boolean;
+  selected: boolean;
+  stop: boolean;
+  onSelect(split: boolean): void;
+  onKeyDown(event: KeyboardEvent<HTMLButtonElement>): void;
+}
+
+export function SessionRow({ appSessionId, needs, selected, stop, onSelect, onKeyDown }: RowProps) {
+  const session = useOverviewSession(appSessionId);
+  if (!session) return null;
+  const { record, digest, project, held, machine, pending, glyph, activity, title, summary, facts } = session;
+  const answer = digest?.lastAssistantLine;
+  const reason = needs ? summary ?? activity ?? glyph.label : null;
+  const place = !machine.local ? machine.name : project;
+  const description = [reason, needs && place, needs && activity, facts].filter(Boolean).join(' · ');
   return (
-    <Tip content={facts} description={facts}>
-      <article
+    <Tip content={facts} description={description}>
+      <button
+        type="button"
+        data-overview-row={appSessionId}
         aria-label={title}
+        aria-current={selected || undefined}
         tabIndex={stop ? 0 : -1}
-        data-card={appSessionId}
-        onFocus={(event) => event.target === event.currentTarget && onFocus()}
         onKeyDown={onKeyDown}
-        onClick={(event) => {
-          if (onControl(event)) return;
-          useLayout.getState().openSession(appSessionId, { split: event.metaKey });
-        }}
-        className="flex min-w-0 cursor-default flex-col gap-1.5 rounded-md border border-border bg-bg-raised p-3 outline-accent hover:border-border-strong focus-visible:outline-2"
+        onClick={(event) => onSelect(event.metaKey)}
+        className={`grid w-full min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 rounded-md px-2.5 py-2 text-left text-ui text-fg outline-accent transition-colors duration-100 focus-visible:outline-2 motion-reduce:transition-none ${selected ? 'bg-bg-active' : 'hover:bg-bg-hover'}`}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <GlyphMark glyph={glyphFor(record, digest, pending, listed)} className="shrink-0" />
-          <span className="truncate font-medium text-fg">{title}</span>
-          {showProject && project && <span className="shrink-0 text-ui-sm text-fg-muted">{project}</span>}
-          {branch && <span className="shrink-0 rounded-sm border border-border px-1.5 text-ui-sm text-fg-muted">⎇ {branch}</span>}
-          <ReleasedMark released={digest?.released} toldByRow /> {/* C12: the memory budget's released mark */}
-          {record.unread && <span role="img" aria-label="Unread" className="ml-auto block size-[5px] shrink-0 rounded-full bg-info" />}
-        </div>
-        {activity !== null && (
-          <p data-testid="card-activity" className="m-0 truncate text-ui-sm text-fg">
-            {activity}
-          </p>
+        <GlyphMark glyph={glyph} />
+        <span className="truncate font-medium">{reason ?? title}</span>
+        <span className="flex items-center gap-1.5 text-ui-sm text-fg-muted">
+          {pending.length > 1 && <span aria-label={`${pending.length} waiting`}>+{pending.length - 1}</span>}
+          <ReleasedMark released={digest?.released} toldByRow />
+          {record?.unread && <span role="img" aria-label="Unread" className="size-1.5 rounded-full bg-info" />}
+        </span>
+        {needs ? (
+          <>
+            <span className="col-span-2 col-start-2 truncate text-ui-sm text-fg-muted">{title}{place && ` · ${place}`}</span>
+            {activity && reason !== activity && <span data-testid="card-activity" className="col-span-2 col-start-2 truncate text-ui-sm text-fg-muted">{activity}</span>}
+          </>
+        ) : (
+          <>
+            {activity && <span data-testid="card-activity" className="col-span-2 col-start-2 truncate text-ui-sm text-fg-muted">{activity}</span>}
+            {held && <span className="col-span-2 col-start-2 truncate text-ui-sm text-info">Question sheet</span>}
+            {answer && <span data-testid="card-answer" className="col-span-2 col-start-2 truncate text-ui-sm text-fg-muted">{answer}</span>}
+          </>
         )}
-        {digest?.lastAssistantLine && (
-          <p data-testid="card-answer" className="m-0 truncate text-ui-sm text-fg-muted">
-            {digest.lastAssistantLine}
-          </p>
-        )}
-        {tasks.map((task) => <BoardLine key={task.id} item={task} local={ipc.localMachine} actions={actions} className="mt-1" />)}
-        {request && <CardRequest item={request} paneIndex={paneIndex} />}
-        {(asked !== null || held) && <SheetInPlace appSessionId={appSessionId} className={REQUEST_FRAME} fallback={asked !== null && controlled && <CardRequest item={asked} paneIndex={paneIndex} />} />}
-      </article>
+      </button>
     </Tip>
   );
 }
 
-// P5 O7 M6: a listed session's card (the comment at the top).
-function ListedCard({ listed, showProject, stop, onFocus, onKeyDown }: Omit<SessionCardProps, 'appSessionId' | 'paneIndex'> & { listed: ListedSession }) {
-  const appSessionId = listed.appId;
-  const pending = useAttention((s) => selectPendingOf(s, appSessionId));
-  const machine = useMachineMark(appSessionId);
+interface SessionCardProps {
+  target: { id: AppSessionId; itemId: AttentionItem['id'] | null; requestId: AttentionItem['request']['requestId'] };
+  paneIndex: PaneIndex;
+  onOpen(split: boolean): void;
+}
+
+export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
+  const appSessionId = target.id;
+  const session = useOverviewSession(appSessionId);
+  const controlled = useSessionControls(appSessionId) !== null;
   const actions = useRegisteredActions();
-  const glyph = listedGlyph(listed.state, pending);
-  const waiting = waitingItem(pending.filter((item) => !isBoardItem(item.id)));
-  const tasks = pending.filter((item) => isBoardItem(item.id) && waits(item));
-  const activity = waiting !== null && isActionable(waiting.oldest) && waiting.oldest.kind === 'permission' ? 'Waiting for approval' : glyph.label;
-  const summary = waiting === null || waiting.oldest.summary === '' ? null : (previewLine(waiting.oldest.summary, 200) ?? waiting.oldest.summary);
-  const title = listedTitle(listed);
+  if (!session) return null;
+  const { record, digest, project, held, machine, pending, request, glyph, activity, title, summary, facts } = session;
+  const tasks = pending.filter((item) => isBoardItem(item.id));
+  const branch = record ? branchLabel(workingBranch(record)) : null;
+  const link = phaseWords(machine.phase, machine.name);
+  // Retire a departing prompt, never replace its buttons under the pointer or inherit the article's keyboard focus.
+  const changed = request !== null && (request.id !== target.itemId || request.request.requestId !== target.requestId);
+  const asked = request !== null && isSheetItem(request.id);
+  const card = record && controlled && request && !changed ? <CardRequest key={request.id} item={request} paneIndex={paneIndex} /> : null;
   return (
-    <article
-      aria-label={title}
-      tabIndex={stop ? 0 : -1}
-      data-card={appSessionId}
-      data-listed-card
-      onFocus={(event) => event.target === event.currentTarget && onFocus()}
-      onKeyDown={onKeyDown}
-      onClick={(event) => {
-        if (onControl(event)) return;
-        if (event.metaKey || !openListed(appSessionId)) useLayout.getState().openSession(appSessionId, { split: event.metaKey });
-      }}
-      className="flex min-w-0 cursor-default flex-col gap-1.5 rounded-md border border-border bg-bg-raised p-3 outline-accent hover:border-border-strong focus-visible:outline-2"
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <GlyphMark glyph={glyph} className="shrink-0" />
-        <span className="truncate font-medium text-fg">{title}</span>
-        {showProject && <span className="shrink-0 text-ui-sm text-fg-muted">{machine.name}</span>}
+    <div className="flex min-h-0 min-w-0 flex-col overflow-auto overscroll-contain">
+      <div className="flex items-start gap-3 px-4 pt-4 pb-3 @[640px]/overview:px-5">
+        <div className="min-w-0 flex-1">
+          <h3 className="m-0 text-prose font-semibold text-fg [overflow-wrap:anywhere]">{title}</h3>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-sm text-fg-muted [overflow-wrap:anywhere]">
+            {project && <span>{project}</span>}
+            <span className={link ? 'text-warning' : ''}>{link ?? machine.name}</span>
+            {branch && <span>⎇ {branch}</span>}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={(event) => onOpen(event.metaKey)}
+          className="shrink-0 rounded-sm border border-border-strong bg-bg-raised px-2.5 py-1.5 text-ui-sm font-medium text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2"
+        >
+          Open session
+        </button>
       </div>
-      <p data-testid="card-activity" className="m-0 truncate text-ui-sm text-fg">
-        {activity}
-      </p>
-      {summary && (
-        <p data-testid="card-summary" className="m-0 truncate text-ui-sm text-fg-muted">
-          {summary}
-        </p>
-      )}
-      {tasks.map((task) => <BoardLine key={task.id} item={task} local={ipc.localMachine} actions={actions} className="mt-1" />)}
-    </article>
+      <article
+        key={JSON.stringify([target.itemId, target.requestId])}
+        aria-label={title}
+        tabIndex={0}
+        data-card={appSessionId}
+        data-overview-detail=""
+        data-listed-card={!record || undefined}
+        className="flex min-w-0 flex-1 flex-col gap-3 px-4 pb-5 outline-accent focus-visible:outline-2 focus-visible:-outline-offset-2 @[640px]/overview:px-5"
+      >
+        <div className="flex items-start gap-2 text-ui-sm text-fg-muted">
+          <GlyphMark glyph={glyph} className="w-4 shrink-0" />
+          <span data-testid={activity ? 'card-activity' : undefined} className="[overflow-wrap:anywhere]">{activity ?? glyph.label}</span>
+          <ReleasedMark released={digest?.released} toldByRow />
+        </div>
+        {changed && <p role="status" className="m-0 rounded-sm bg-bg-hover p-3 text-ui text-fg">The request changed. Select this session again to review it.</p>}
+        {!changed && !card && summary && !session.taskSummary && <p data-testid="card-summary" className="m-0 text-ui text-fg [overflow-wrap:anywhere]">{summary}</p>}
+        {tasks.map((task) => <BoardLine key={task.id} item={task} local={ipc.localMachine} actions={actions} />)}
+        {!asked && card}
+        {record && (asked ? !changed : held) && <SheetInPlace appSessionId={appSessionId} className={REQUEST_FRAME} fallback={asked ? card : null} />}
+        {digest?.lastAssistantLine && (
+          <div className="border-t border-border pt-3">
+            <p className="m-0 mb-1 text-ui-sm text-fg-muted">Last reply</p>
+            <p data-testid="card-answer" className="m-0 text-prose whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{digest.lastAssistantLine}</p>
+          </div>
+        )}
+        {facts && <p className="m-0 text-ui-sm text-fg-muted">{facts}</p>}
+      </article>
+    </div>
   );
 }
 
-const REQUEST_FRAME = 'mt-1 rounded-sm border border-border bg-bg p-2.5';
+const REQUEST_FRAME = 'min-w-0 rounded-md border border-border bg-bg-raised p-3';
 
 function CardRequest({ item, paneIndex }: { item: AttentionItem; paneIndex: PaneIndex }) {
   const Card = useSlot('requestCard');

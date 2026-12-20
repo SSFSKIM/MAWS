@@ -78,7 +78,7 @@ test('a release reads idle and marked, offers resume on Send; over budget with n
     const overview = main.getByRole('dialog', { name: 'Overview' });
     const overviewButton = page.getByRole('banner').getByRole('button', { name: /^Overview/ });
     await overviewButton.click();
-    const card = overview.getByRole('article', { name: RELEASED_TITLE });
+    const card = overview.getByRole('list', { name: 'Overview' }).getByRole('button', { name: RELEASED_TITLE });
     await expect(card.getByText('released', { exact: true })).toBeVisible(); // still on the Overview, idle
     // the word cut (W107): an idle card draws no activity line; its glyph names the state
     await expect(card.getByRole('img', { name: /^Idle(, unread)?$/ })).toBeVisible();

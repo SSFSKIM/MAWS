@@ -446,6 +446,8 @@ test('an ask from a session not shown never switches the main view; when that se
     const approval = overview.getByRole('article').filter({ has: s.page.getByRole('button', { name: 'Allow once', exact: true }) });
     await approval.getByRole('button', { name: 'Allow once', exact: true }).click();
     await expect.poll(async () => ofKind(await s.events(asking), 'maws.ask.opened').length, { timeout: 30_000 }).toBe(1);
+    // The ask succeeds the permission in place: inspect it explicitly, never inherit the grant's target.
+    await overview.locator(`[data-overview-row="${await addressed(s.page, asking)}"]`).click();
     await expect(overview.getByRole('article').filter({ hasText: 'Questions from the agent' })).toHaveCount(1);
     await s.page.keyboard.press('Escape');
 

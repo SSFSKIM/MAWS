@@ -24,7 +24,7 @@ import { END_ROW } from './support/request-keys'; // UX wave U1b
 import { closeProject, openProject, projectLine, projectRow, showProjectList, sidebarRow } from './support/sidebar';
 import { activeMainTab, backToTabs, mainTab, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, settingsDialog, sidebarFooter, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
 import { emptyPaneOverview, expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
-import { expectScreenReaderOnly } from './support/screen-reader-only'; // the word cut (W6, W102, W104)
+import { expectScreenReaderOnly } from './support/screen-reader-only'; // the word cut (W6)
 
 const SHELL_ENV = {
   MAWS_HARNESS: '0',
@@ -1101,7 +1101,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
   const overview = main.getByRole('dialog', { name: 'Overview' });
   const overviewButton = page.getByRole('banner').getByRole('button', { name: /^Overview/ });
   const board = overview.getByRole('list', { name: 'Overview' });
-  const usageCard = board.getByRole('article', { name: 'Usage reset countdown' });
+  const usageCard = board.getByRole('button', { name: 'Usage reset countdown' });
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   const badge = () => app.evaluate(({ app }) => app.dock?.getBadge());
   // One project's sessions: a strip of one place, so no tab names it (U13a) and the labels are the titles alone
@@ -1255,27 +1255,31 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
       [USAGE_PROJECT]: ['Usage reset countdown', 'Settings idle probe'],
       [await localName(page)]: ['Terminal workflow notes'], // P5 O6 M5 (T3): its machine's, in place of "Other sessions"
     });
-    // the word cut: the layer's strip draws its handle and × alone, its title for a screen reader (W102); the Needs-you
-    // group's counted heading likewise (W104), while a project's group keeps its drawn name
-    await expectScreenReaderOnly(header.getByRole('heading', { level: 2, name: 'Overview', exact: true }), 'W102: the Overview’s title is for a screen reader');
-    await expectScreenReaderOnly(board.getByRole('listitem', { name: 'Needs you', exact: true }).getByRole('heading', { level: 2 }), 'W104: the Needs-you heading is for a screen reader');
+    await expect(header.getByRole('heading', { level: 2, name: 'Overview', exact: true })).toBeVisible();
+    await expect(board.getByRole('listitem', { name: 'Needs you', exact: true }).getByRole('heading', { level: 2 })).toBeVisible();
     await expect(board.getByRole('listitem', { name: 'MAWS', exact: true }).getByRole('heading', { level: 2, name: 'MAWS', exact: true })).toBeVisible();
-    const fixCard = board.getByRole('article', { name: FIX });
+    const fixCard = overview.getByRole('article', { name: FIX });
     await expect(fixCard.getByTestId('request-input')).toHaveText('git log --oneline');
     await expect(fixCard.getByRole('heading', { name: 'Run a command' })).toBeVisible(); // U1a §D: what is asked, in place of the tool's name
-    const charterCard = board.getByRole('article', { name: 'Charter + research' });
+    const charterCard = board.getByRole('button', { name: 'Charter + research' });
     await expect(charterCard.getByTestId('card-activity')).toHaveText('Running bun test');
     // the word cut (W110): context, cost since seen and agents are the card's tooltip and description, not drawn on it
     await expect(charterCard).toHaveAccessibleDescription(/ctx 41% · \$0\.00 since seen · 2 agents/);
     for (const fact of ['ctx 41%', 'since seen', '2 agents']) await expect(charterCard, `${fact} is not drawn at rest`).not.toContainText(fact);
     await expect(usageCard.getByTestId('card-activity')).toHaveText('Running curl -sI https://example.com | head -1');
     await expect(usageCard.getByTestId('card-answer')).toHaveText(/^The request succeeded/);
-    const idleCard = board.getByRole('listitem', { name: USAGE_PROJECT }).getByRole('article', { name: 'Settings idle probe' });
+    const idleCard = board.getByRole('listitem', { name: USAGE_PROJECT }).getByRole('button', { name: 'Settings idle probe' });
     await expect(idleCard.getByTestId('card-activity'), 'the word cut (W107): an idle card draws no activity line').toHaveCount(0);
     await expect(idleCard.getByTestId('card-answer')).toHaveText(/^Settings loaded from user/);
-    const foreignCard = board.getByRole('article', { name: 'Somersault terminal run' });
+    const foreignCard = board.getByRole('button', { name: 'Somersault terminal run' });
     await expect(foreignCard.getByTestId('card-activity')).toHaveText('Running in Terminal'); // the word cut (W75): no pid
-    await expect(foreignCard.getByRole('button'), 'a foreign-live card holds no control').toHaveCount(0);
+    await expect(foreignCard.getByRole('button'), 'a foreign-live row holds no control').toHaveCount(0);
+    await board.getByRole('button', { name: SIP, exact: true }).click();
+    await expect(overview.getByRole('article', { name: SIP })).toBeVisible();
+    await expect(fixCard, 'there is only one actionable detail').toHaveCount(0);
+    await page.keyboard.press('ArrowUp');
+    await expect(fixCard).toBeVisible();
+    await expect(overviewButton).toHaveAccessibleName('Overview, 3 waiting');
   });
 
   await test.step('Item 3 (U1a §H): the hover card on a shell command offers Allow once and Deny', async () => {
@@ -1349,7 +1353,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await expect(charterHover.getByRole('button', { name: 'Allow once', exact: true })).toHaveCount(0);
     await closeProject(page, 'MAWS');
     await expect(projectRow(page, 'MAWS').getByLabel('2 waiting')).toBeVisible();
-    await expect(board.getByRole('article', { name: 'Charter + research' }).getByTestId('card-activity')).toHaveText('Continuing');
+    await expect(board.getByRole('button', { name: 'Charter + research' }).getByTestId('card-activity')).toHaveText('Continuing');
     await expect.poll(badge).toBe('3');
   });
 
@@ -1745,7 +1749,7 @@ const overviewGroups = (board: Locator) =>
     Object.fromEntries(
       Array.from(el.querySelectorAll(':scope > [role="listitem"]')).map((group) => [
         group.getAttribute('aria-label'),
-        Array.from(group.querySelectorAll('article')).map((card) => card.getAttribute('aria-label')),
+        Array.from(group.querySelectorAll('[data-overview-row]')).map((card) => card.getAttribute('aria-label')),
       ]),
     ),
   );

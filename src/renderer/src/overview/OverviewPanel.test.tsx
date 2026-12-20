@@ -101,7 +101,7 @@ describe('the floating Overview', () => {
     render(<World />);
     expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
     expect(button().getAttribute('aria-label')).toBe('Overview, 3 waiting');
-    expect(button().textContent).toBe('◐3');
+    expect(button().querySelector('[data-tone]')?.textContent).toBe('3');
     expect(accessibleDescription(button()), 'its chord, beside the name (ticket 815: a named glyph)').toBe('⌘0');
     act(() => button().focus());
     expect(screen.getByRole('tooltip').textContent).toBe('Overview, 3 waiting · ⌘0');
@@ -111,9 +111,8 @@ describe('the floating Overview', () => {
     expect(button().getAttribute('aria-pressed')).toBe('true');
     expect(within(panel()).getByRole('list', { name: 'Overview' })).toBeTruthy(); // the board, unchanged
     expect(within(panel()).getByRole('listitem', { name: 'Needs you' })).toBeTruthy();
-    // the word cut (W102): the strip holds its × alone; the title is for assistive technology
     const strip = panel().querySelector<HTMLElement>('[data-overview-header]')!;
-    expect(within(strip).getByRole('heading', { level: 2, name: 'Overview' }).classList.contains('sr-only')).toBe(true);
+    expect(within(strip).getByRole('heading', { level: 2, name: 'Overview' }).classList.contains('sr-only')).toBe(false);
     expect(within(strip).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close Overview']);
     await user.click(button());
     expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
@@ -127,8 +126,7 @@ describe('the floating Overview', () => {
     act(() => useLayout.getState().setOverviewOpen(true));
     expect(document.activeElement).toBe(panel());
     await user.keyboard('{ArrowDown}');
-    expect(document.activeElement).toBe(within(panel()).getAllByRole('article')[0]);
-    act(() => panel().focus());
+    expect(document.activeElement).toBe(within(panel()).getByRole('button', { name: 'Fix sidebar drag' }));
     await user.keyboard('{Escape}');
     expect(useLayout.getState().overviewOpen).toBe(false);
     expect(document.activeElement).toBe(elsewhere);
@@ -177,7 +175,9 @@ describe('the floating Overview', () => {
     useLayout.getState().openSession(idOf('Settings idle probe'));
     render(<World />);
     act(() => useLayout.getState().setOverviewOpen(true));
-    await user.click(within(panel()).getByText('Charter + research'));
+    await user.click(within(panel()).getByRole('button', { name: 'Charter + research' }));
+    expect(useLayout.getState().overviewOpen).toBe(true);
+    await user.click(within(panel()).getByRole('button', { name: /Open session/ }));
     expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Charter + research') });
     expect(currentSet(useLayout.getState().main).panes[0].tabs.map((t) => t.id)).toEqual([`session:${idOf('Charter + research')}`]);
     expect(useLayout.getState().main.closedTabs.map((t) => t.id)).toEqual([`session:${idOf('Settings idle probe')}`]);
@@ -302,7 +302,9 @@ describe('the floating Overview', () => {
       useLayout.getState().openSession(DRAFT, { how: 'tab' });
       render(<World />);
       act(() => useLayout.getState().setOverviewOpen(true));
-      await user.click(within(panel()).getByText('Charter + research'));
+      await user.click(within(panel()).getByRole('button', { name: 'Charter + research' }));
+      expect(useLayout.getState().overviewOpen).toBe(true);
+      await user.click(within(panel()).getByRole('button', { name: /Open session/ }));
       expect(useLayout.getState().overviewOpen).toBe(false);
       expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Charter + research') });
       await act(async () => release(true));
@@ -318,10 +320,12 @@ describe('the floating Overview', () => {
     useLayout.getState().openSession(idOf('Charter + research'));
     render(<World />);
     act(() => useLayout.getState().setOverviewOpen(true));
-    await user.click(within(panel()).getByText('Charter + research'));
+    await user.click(within(panel()).getByRole('button', { name: 'Charter + research' }));
+    expect(useLayout.getState().overviewOpen).toBe(true);
+    await user.click(within(panel()).getByRole('button', { name: /Open session/ }));
     expect(useLayout.getState().overviewOpen).toBe(false);
     act(() => useLayout.getState().setOverviewOpen(true));
-    within(panel()).getByRole('article', { name: 'Charter + research' }).focus();
+    within(panel()).getByRole('button', { name: 'Charter + research' }).focus();
     await user.keyboard('{Enter}');
     expect(useLayout.getState().overviewOpen).toBe(false);
     expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Charter + research') });
@@ -332,7 +336,7 @@ describe('the floating Overview', () => {
     useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' });
     render(<World />);
     act(() => useLayout.getState().setOverviewOpen(true));
-    fireEvent.click(within(panel()).getByText('Charter + research'), { metaKey: true });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Charter + research' }), { metaKey: true });
     expect(currentSet(useLayout.getState().main).panes.map((p) => p.tabs.map((t) => t.id))).toEqual([[`session:${idOf('Settings idle probe')}`], [`session:${idOf('Charter + research')}`]]);
     expect(useLayout.getState().overviewOpen).toBe(false);
   });
