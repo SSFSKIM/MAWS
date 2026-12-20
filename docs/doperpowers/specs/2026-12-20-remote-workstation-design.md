@@ -18,6 +18,8 @@ The test: open MAWS while one machine sleeps, spot an approval in an unopened te
 
 ## Architecture & Binding Commitments
 
+**[binding — one visible experience and authority model across clients, hosts and releases]** The experience, contracts, owner decisions, state transitions, Acceptance & Verification and Delivery order govern all children. Engineering direction and evidence are advisory. The child owning a seam below settles its exact wire or durable shape before a second producer/consumer depends on it.
+
 ### The experience
 
 **At launch.** Your last view and your projects come back first. Two things are equally urgent: the focused session and an accurate answer to “where am I needed?” Neither waits for background tabs. A small, permission-filtered attention feed covers both kinds of session, including those never opened. Show pending items once, converge after someone answers on another device, and distinguish “nothing waiting” from “two machines haven’t reported.” Never infer that a host is asleep from silence alone. Other hosts appear independently. A remembered view shows when it was last current; no false green status, empty pane in place of known content, or wall of reconnect notices. The session keeps your draft, selection, scroll anchor, expanded work and panel state. A short interruption that affects nothing stays quiet. If it affects an action, the action says what is happening immediately. A sustained problem is shown once at its source, with a useful action: reconnect, sign in, update, resume the session or fix the host service. Details say which step failed and which are still unchecked.
@@ -101,6 +103,116 @@ A virtual-clock experiment on `413dfcb7b` isolated waits even before dialing: wi
 2. Prove one end-to-end slice: start or wake the app, open a real remote session, read, send, lose the connection, recover the outcome and switch back during a large transfer. In parallel, an unopened terminal session requests approval, one host stays silent and a second device answers. Verify attention, partial coverage and the action’s disappearance without opening that session. Show both session kinds and a mixed-version fallback. Review the experience before expanding it.
 3. Extend across the full set of supervision and cold-history flows, remote folders, Git, terminal, previews, machine setup and agent peer controls. Keep the fast path under pressure as scope grows.
 4. Prove upgrade compatibility, interruption safety, privacy, resource bounds and daily-use polish. Retire superseded work. Treat future mobile as a client of the resulting contracts, not a requirement to build now.
+
+## Parent-Level Acceptance
+
+**[binding — one busy workstation, not independent component demos]** Repeat the combined proof in Delivery order on the integrated builds, with real direct and relayed routes, a Mac and a Linux host and an unavailable host. Start from a paired Mac, relaunch, work in a host folder before opening a chat, act on an unopened terminal request alongside a streaming MAWS session, interrupt a transfer, cross a network change, use both kinds of session from a second device and reconcile a lost reply after a restart. Include agent-to-machine work on that same busy host, an intentional stop, an idle release, a competing edit and revoked access. Check both what was painted and what executed. Compare against the frozen baseline by journey. Apply all of Acceptance & Verification, including working signed out locally, daily use, and no loss of supervision under load. An unavailable host is not an invalid run; it is part of the test. Report gaps, never convert “not measured” into success.
+
+## Children
+
+**[binding — delivery responsibilities and edges]** All children are required. Each inherits Purpose, the applicable experience and state rules, scope, parent acceptance and verification. Edges below name all immediate predecessors; the reverse edges are in Ordering. The Tracking Map owns status. Each delivery cites `docs/doperpowers/specs/2026-12-20-remote-workstation-design.md` and its RW id. A child spanning repositories pins both trees and their release order. For cross-repository work, merge compatible readers before a producer, and publish activation only after proving the negotiated combination. Record any new precise shared contract at its owner’s gate before other children build on it. A later `decomposing` child is an intent, not permission to defer a contract. Evidence tooling may land before a measured result; production changes may not skip the baseline gate.
+
+### RW0 · Define and test the measurement contract — direct (MAWS)
+
+**Purpose.** Make a slow, failed or misleading journey count even if a socket or a median looks good. **Acceptance.** Publish a runnable, versioned baseline contract and deterministic evaluator covering every journey and target above. Prove it on known traces including partial views, client vs host clocks, old-version absence, repeated reads, withheld results and timeouts. Freeze the scenario set, clocks, sample validity, minimum useful result, noise and slow-path rules, failure accounting, privacy and comparison arithmetic before any candidate is timed. Reject missing, reordered or incompatible evidence rather than silently reducing the sample. Include commands and a non-sensitive example result. **Edges:** none. **Contracts:** owns X1; inherits Measurement and Polish in Acceptance & Verification. No production behavior change.
+
+### RW1 · Native journeys and controllable routes — direct (MAWS)
+
+**Purpose.** Run a real window against isolated machines and observe where the person waits. **Acceptance.** On unchanged behavior, produce X1 evidence for startup/repair, cold and warm views, attention, actions, transfers, checkout tools, terminal and preview. Compare signed-out local, direct and relay with both quick and impaired paths, busy and quiet, visible and background work, a second responder and a silent host. Distinguish a callback, an actual painted result, host admission and a confirmed effect. Demonstrate the same fixture can run on the reference and changed builds. Use real shell and transport where this measures them; a stand-in provider must not be called a live agent. Keep the existing latency and wake gates. **Blocked-by:** RW0. **Contracts:** X1, owns the app side of X2; inherits both supervision and depth.
+
+### RW2 · Terminal and peer journeys — direct (doperpowers)
+
+**Purpose.** Separate real sminos delay from link and app cost. **Acceptance.** Feed the same X1 scenarios through an isolated real daemon, uplink, local endpoint protocol and bridge path; supply reproducible fixture/correlation support for RW1. Exercise a new and a long session, first snapshot, request while unopened, subsequent updates, send through actual delivery evidence, held work, release, first wake and concurrent target operations. Recheck the failures reported in #801–803 of doperpowers by behavior, not a stale version assumption. Separate a synthetic session, an endpoint stand-in, a real bridge and a real two-host result in evidence. Nothing uses a live home. **Blocked-by:** RW0. **Contracts:** X1, owns sminos side of X2; inherits Process ownership. No performance changes yet.
+
+### RW3 · Establish the matched baseline — spike (integrated)
+
+**Purpose.** Determine where the waits really are before optimizing. **Acceptance.** Commit findings under `docs/doperpowers/ledgers/` with exact reference pins and rerun commands, workload and hardware, private-safe aggregate distributions and failures, attribution by stage and confidence. Run RW1 and RW2 together through both real producers. Compare host work, route establishment, freshness, queuing and rendering; separate cached first view from current. Publish the predeclared set of bad paths and quantitative or absolute bars, plus any unsupported-before paths (new capabilities take absolute and behavioral checks). Reproduce with controlled faults and validate on isolated real hardware. Promote supported hypotheses, discard contradicted ones. Do not wait for a user’s live incident to prove a reproducible fault. A missing required baseline blocks the affected comparison; it is not a reason to change the goal. **Blocked-by:** RW1, RW2; **external:** authorized measured hardware, paired test hosts and isolated network access for the real runs. **Contracts:** X1, X2. Inherits all empirical unknowns; this is the baseline gate, not code. Use the pre-change product for later comparisons; hold its measurement build and scripts reproducible even if hardware availability forces a rerun.
+
+### RW4 · Shared remote runtime and fast attachment — spec (MAWS)
+
+**Purpose.** Make the connected machine usable without serial discovery or competing reconnects. **Acceptance.** With an already enrolled host prove one connection owner across views, verified route selection on launch and wake, a stale packet that cannot satisfy a fresh probe, seamless replacement and truthful failure localization. Show old peers, a failed or revoked route, delayed callbacks and a hanging host cannot cause false readiness, block another host or produce a second writer. Deliver X3 interfaces and capability/compatibility evidence before dependent children use them. **Blocked-by:** RW3. **Contracts:** X1–X3 (owns X3), supplies the adapter for later X6. Inherits Host authority, Cutover and private routes. No new network exposure.
+
+### RW5 · Open and supervise both kinds of session — spec (MAWS + sminos)
+
+**Purpose.** Present the latest useful view and accurate attention without replaying a workspace. **Acceptance.** One focused session of either kind plus an unopened terminal request; show the view, cards, pending items, actions available and continuation even while older history is slow. Prove gap-free refresh, explicit incomplete coverage, two-device settlement, fast re-entry and encrypted recent-view restoration only where authorized. Reconcile branch changes, history gaps, revoked shares, a client crash and a host restart. Verify no durable excluded payload or exported host checkpoint, no attention starvation and no viewer held solely for caching. **Blocked-by:** RW4. **Contracts:** X1–X4, owns X4; consumes X6 at integration. Inherits A small current view, Authority versus availability and recent-session privacy. Coordinate the host-side window with #1176; no dependency on shipping a new index unless the evidence requires it.
+
+### RW6 · One intention, one disposition — spec (MAWS + sminos)
+
+**Purpose.** Send to the session you saw and learn the result through failure. **Acceptance.** Exercise the whole Send/Stop/answer lifecycle on both producers, explicit local queue, mixed-version refusal, eligible wake, deliberate restart and two-device draft conflict. Prove declined, cancelled and invalidated work cannot leak through an earlier pending path, late delivery checks follow the ordered handoff, and the client can recover results without acting twice after a crash. Include revocation and expiry during a blocked executor, lost receipts and recovery too late to know. **Blocked-by:** RW4 and RW5’s X4 contract gate (identity, context and eligibility usable by both producers). **Contracts:** X1–X5; owns X5 and consumes X6 at integration. Inherits all trust, draft, stop and queue rules. No new hub custody.
+
+### RW7 · Keep interactive work moving — direct (MAWS, sminos where measured)
+
+**Purpose.** Prevent history, uploads, diffs and previews from delaying visible changes, controls and terminal input. **Acceptance.** Compare the same interactive flows with and without bulk traffic over each route. Show the latency and resource bars, fairness and bounded queues; no reordered effects, text loss, cursor errors or silent omission on fallback. Measure framed sizes and time before committing to replay or a bulk path. If a protocol or trust-boundary redesign beyond X3/X6 is indicated, settle it jointly before changing it. **Blocked-by:** RW4. **Contracts:** X1–X3, owns X6. Inherits Foreground first and Compatibility. Changes to the view or operation vocabulary stay with RW5/RW6.
+
+### RW8 · First integrated proof — direct (MAWS + sminos)
+
+**Purpose.** Find seams that fast isolated paths conceal. **Acceptance.** Run Delivery order item 2 as one repeatable journey with both producers, fault injection, the supported old-peer path and competing work. Supply before/after evidence for every applicable target and what the person saw on the way, including recovered outcomes, not just final state. Resolve misses or obtain an explicit owner ruling before expanding. **Blocked-by:** RW5, RW6, RW7. **Contracts:** X1–X6. Inherits the full first proof. This is the expansion gate, not parent close.
+
+### RW9 · A folder before a chat — decomposing (MAWS)
+
+Own the host workspace independently of a session. **Blocked-by:** RW8. **Contracts:** X1, X3–X6, owns X7. Inherits Host workspace and Workspace access. Close on the owner opening and returning to the right folder, watches and conflict-safe file operations, Git and review, terminal, previews, browser interaction and creation of a chat there. Prove the same host identity, authorization, recovery and latency under contention, including path replacement and interruption. No fake sessions or new sharing rights.
+
+### RW10 · Complete daily supervision, depth and peer work — decomposing (MAWS + sminos)
+
+**Blocked-by:** RW8. **Contracts:** X1–X6; coordinate X7 for shared file/preview entry points. Inherits all conversation and supervision rules. Bring the full surface beyond the proof to local quality: projects, search, large and older history, attention, child agents, handoff, card and panel parity, and all supported session controls. Verify sminos discovery, agent delivery, wake, spawn, stop and retire across hosts, including mixed versions and another operation in progress. Close gaps or expose true capability limits, never a misleading Retry. No attempt to grant a terminal bridge powers it lacks.
+
+### RW11 · Add, diagnose and repair hosts — direct (MAWS)
+
+**Blocked-by:** RW8. **Contracts:** X1, X3, X4, X5, X7. Inherits At the machine and Authority versus availability. From a fresh profile pair a Mac and Linux host once, revisit working locations, recognize missing or outdated components, repair or safely re-enroll, and distinguish route, permission, service, bridge and view failures. Verify no routine SSH, no repeated setup for a working host, no stale access or accidental target change. The entry point to a folder consumes X7 at integration; RW9 owns the actual workspace.
+
+### RW12 · Integration, transition and real use — direct (both repositories)
+
+**Blocked-by:** RW9, RW10, RW11; **external:** authorized real-host verification and owner daily-use assessment. **Contracts:** X1–X7. Inherits all acceptance. Exercise new/old combinations and interrupted update in both directions, bound retained state and background cost, verify standalone local work, retire superseded paths only with compatibility evidence. Record an integrated verdict for each journey and unresolved limits; supply the end-to-end record for parent recomposition.
+
+## Cross-Child Contracts
+
+**[binding — an independently shipped peer must interpret the same state the same way]** Owner delivers the contract at its named child’s gate, before consumption. Exact shapes live in the owning versioned contract and examples, not repeated by each client. No child revises a shared meaning privately. Additive changes retain the existing safe behavior on older peers until the joint cutover. Promote X3–X7 to the respective permanent protocol, service and UI contracts at close; keep X1–X2 with the long-lived benchmarks.
+
+| ID | Owner and delivery | Shared obligation |
+|---|---|---|
+| X1 | RW0, frozen before RW1/RW2 | Workload and outcome identity, clock domains, comparison and privacy rules, validity, failure and counted intervention definitions. RW3 pins before results; every later measurement cites them. No content or identifying telemetry. |
+| X2 | RW1 owns scene and assembly; RW2 owns producer fixtures; RW0 fixes the evidence exchange in X1 | Same scenario IDs, barriers and terminal milestones across both trees. Distinguish fake, real, skipped and failed per hop. RW3 consumes both; no producer can certify the other end’s paint or receipt. |
+| X3 | RW4, runtime contract | Verified machine and enrollment, one connection generation and negotiated abilities, resource readiness and reasons distinct from transport. Cancellation, authorization change and generation invalidation reach every consumer, even in a quiet background tab. |
+| X4 | RW5, first land its context and eligibility gate, then its view gate | The destination’s evidence of owner, permissions and continuity, not a client guess. Stable conversation vs exact process target, view plus gap-free continuation, coverage and actionable request identity. Bind cache and recovery state to these facts; no handoff of a pending act to a successor. |
+| X5 | RW6, operation contract | One disposition from draft or explicit queue through original dispatch, host admission, ordered effect and outcome. Cancellation, retry, lost evidence, draft bases and device conflicts follow Where state changes hands. No second outbox or newly minted retry of an uncertain effect. |
+| X6 | RW7, service guarantees; RW4 supplies the existing safe transport adapter before RW7 | Bound foreground delay and resource use on both directions and at the real bottleneck. Preserve stream order, control responsiveness, backpressure, loss notification and mixed-version handling. RW5–RW7 can build against existing transport; all meet on the integrated path in RW8. |
+| X7 | RW9, workspace contract | Host-bound, authorized location and resource version, with checkout continuity independent of chats. No local fallback, silent changed-file overwrite or input to an unverified target. RW10 and RW11 integrate through RW9’s contract, not independent folder implementations. |
+
+## Ordering & Dependency Map
+
+**[binding — the first proof protects both experiences from a piecemeal rewrite]** RW0 → (RW1 ∥ RW2) → RW3 → RW4 → (RW5 ∥ RW7); RW6 may start once RW5’s X4 context gate is landed. RW5 + RW6 + RW7 → RW8 → (RW9 ∥ RW10 ∥ RW11) → RW12. RW10 and RW11 can start independently of RW9 but their X7 integrations wait for RW9’s workspace contract. Land changes to shared adapters through their owner before a dependent feature relies on them. The parent runs the final checks below. Splitting by repository alone would let a fast ACK or snapshot mask a stalled screen; designing the full folder and tool rollout before the proof would fix the architecture before measuring it.
+
+## Verification and recomposition
+
+The architectural review of the common design is recorded in Progress. Apply Acceptance & Verification to each delivery, plus an architectural read for each `spec` child. Before closure, for every dispatched child run `git log -p <Base-SHA>.. -- docs/doperpowers/specs/2026-12-20-remote-workstation-design.md` from MAWS. Show every later binding revision is incorporated, irrelevant or needs a corrective child. Perform a scoped cross-repo integration review of the actual child ranges and shared behavior, excluding unrelated intervening merges, then verify Parent-Level Acceptance on the integrated heads. Any required gap keeps the parent open.
+
+## Risks & Mitigations
+
+A quiet local test cannot certify network or UI latency. Separate deterministic fault tests, booked macOS measurements, Linux host evidence and ordinary use. Keep load and swap protections, no production sessions or personal state in fixtures. Coordinate host availability before a measured run. An unverified platform is not equivalent to its simulated profile. Evidence on old versions is a lead, not an acceptance verdict. Keep current peer and transcript work in view: #943 and #1163 concern identity across handoff or branch return; #605 and #1092 the unopened request and stopped terminal thread; #429 and #435 the draft and responding device. Verify overlap before claiming or closing issues. Do not take over another initiative’s internal indexes, hosted store or attention UI.
+
+## Deferred / Out of Scope
+
+Full session control and review from mobile or web is later, not this delivery; no Fleet Web changes. Existing sharing remains, not folder sharing. No arbitrary desktop streaming, provider rewrite, standalone SSH work mode, ordinary-LAN listener, new hub custody, or machine provisioning product. Keep the original local and signed-out experience intact.
+
+## Tracking Map
+
+> **Approved design baseline:** `ced1919dd` (2026-12-20). **Review:** `c52283291`. Base SHA is the MAWS composite commit at dispatch, even for doperpowers work. Record each child’s actual artifact and both release pins when relevant. Track the parent here, never by editing this file on parallel feature branches.
+
+| Child | Grain | Base SHA | Artifact / PR | Status | Notes |
+|---|---|---|---|---|---|
+| RW0 | direct | — | — | not-dispatched | first |
+| RW1 | direct | — | — | not-dispatched | RW0 |
+| RW2 | direct | — | — | not-dispatched | RW0 |
+| RW3 | spike | — | — | not-dispatched | RW1 + RW2; measured access |
+| RW4 | spec | — | — | not-dispatched | RW3 |
+| RW5 | spec | — | — | not-dispatched | RW4 |
+| RW6 | spec | — | — | not-dispatched | RW4 + X4 context |
+| RW7 | direct | — | — | not-dispatched | RW4 |
+| RW8 | direct | — | — | not-dispatched | RW5–7 |
+| RW9 | decomposing | — | — | not-dispatched | RW8 |
+| RW10 | decomposing | — | — | not-dispatched | RW8 |
+| RW11 | direct | — | — | not-dispatched | RW8 |
+| RW12 | direct | — | — | not-dispatched | RW9–11; real use |
 
 ## Outcomes & Retrospective
 
