@@ -304,6 +304,15 @@ violation codes separately report whether the new sender recovered the
 claim. These are regression probes, never latency samples. Keep every artifact,
 trace, fixture control, raw failure and host detail on the private rig.
 
+Run just [the two-endpoint peer check](../../../e2e/rw.peer.ts) with
+`-g 'X2: loopback peer'` under the same config. Two separate scratch daemons
+and their sminos producers share a local test hub. Require a projected
+checkout, one remote spawn claim, the exact running seat and signed membership
+imported at the opposite endpoint in each direction. A local listing alone
+cannot establish replication. This does not measure peer latency or open the
+seat in a Mac window. `RW_PEER` phase names mark **entry**; only `pass` after
+teardown and a successful test exit establish the check.
+
 For a candidate, point `RW_PRODUCT_ROOT` and `RW_PRODUCT_PIN` at its own clean
 MAWS checkout with an independently built app and mawsd. Keep this harness,
 the corpus and X1/X2 frozen. An interrupted transition additionally requires
