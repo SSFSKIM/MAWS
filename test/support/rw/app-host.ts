@@ -6,7 +6,7 @@ import { roster, streamMarkers, type Cell } from './scenarios.ts';
 
 export interface AppHost {
   stamp(): Promise<number>;
-  start(app: string, historyOrdinal?: number): Promise<void>;
+  start(app: string, historyOrdinal?: number, awaitListing?: boolean): Promise<void>;
   trace(engine: string): Promise<Trace[]>;
   arm(app: string, engine: string, barrier: string, ordinal: number, delayOlder: boolean, markers?: Record<number,string>, gap?: {launchId:string;seq:number}): Promise<void>;
   reads(barrier: string): Promise<{reads:number; repeated:number}>;
@@ -52,11 +52,11 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
   }
   return {
     async stamp() { return performance.now(); },
-    async start(app,historyOrdinal) {
+    async start(app,historyOrdinal,awaitListing=false) {
       if (typeof app !== 'string' || !/^[a-zA-Z0-9_:-]{1,128}$/.test(app)) throw new Error('bad app');
       if (historyOrdinal!==undefined) {
-        if (!Number.isInteger(historyOrdinal) || historyOrdinal<0 || historyOrdinal>=40) throw new Error('invalid history');
-        put(join(scratch,'rw-history'),{app,ordinal:historyOrdinal,
+        if (typeof awaitListing!=='boolean' || !Number.isInteger(historyOrdinal) || historyOrdinal<0 || historyOrdinal>=40) throw new Error('invalid history');
+        put(join(scratch,'rw-history'),{app,ordinal:historyOrdinal,awaitListing,
           target:Array.from({length:32},(_,i)=>record(historyOrdinal,olderEnd-31+i))});
       }
       writeFileSync(join(scratch, 'rw-profile'), claudeConfigDir);

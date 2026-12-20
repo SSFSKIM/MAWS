@@ -94,3 +94,40 @@ test('older navigation yields to real wheel input on every prepend and brackets 
   expect(item(olderEnd).getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
   expect(item(olderEnd).getBoundingClientRect().bottom).toBeLessThanOrEqual(root.clientHeight);
 });
+
+import { runApp } from '../../../e2e/support/rw/app';
+import { Observation } from './observation';
+import { roster } from './scenarios';
+
+test('a renderer failure after the host sent the cold window keeps its interval but never earns a paint',async()=>{
+  const cell=roster.find(c=>c.key==='B/cold-long:local')!;
+  const observe=new Observation('a'.repeat(32),cell,0);
+  const {barrier}=observe;
+  const launch='expected';
+  const events:import('./app').Trace[]=[{kind:'launch',launch,at:0},{kind:'seeded',launch,at:1}];
+  const id='session';
+  vi.stubGlobal('window',{maws:{invoke:async(name:string)=>name==='machine.identity' ? {ok:true,value:{ref}} :
+    {ok:true,value:{sessions:[{appId:id,directory:seat.cwd}]}}}});
+  const sidebar={getByRole:()=>({}),locator:()=>({isVisible:()=>true,click:async()=>{
+    const answer={kind:'page',launch,at:42,since:17.3,barrier,index:32767};
+    events.push({...answer,launch:'replaced',since:1},{...answer,barrier:'another',since:2},{...answer,index:31,since:3},answer);
+    throw new Error('renderer closed before paint');
+  }})};
+  const native={cell,ordinal:0,observe,barrier,scene:null,cwd:seat.cwd,
+    app:{page:{evaluate,locator:()=>sidebar}},
+    host:{request:async(name:string)=>{
+      if(name==='session.projects.add') return {id:'project'};
+      if(name==='session.create') return {appSessionId:id};
+      if(name==='session.start') return {status:'started'};
+      if(name==='session.status') return {engineSessionId:seat.engine,process:'ready',turn:null};
+      if(!['machineSettings.set','session.intent.patch'].includes(name)) throw new Error('unexpected request '+name);
+    }},
+    appHost:{start:async()=>{},trace:async()=>events,arm:async()=>{},reads:async()=>({reads:1,repeated:0})},
+  } as unknown as Native;
+  const host=await runApp(native);
+  const trial=observe.finish({...host,wireBytes:0},{barrier,path:'local',rtt:[],ageMs:0},'na');
+  expect(trial.outcome).toBe('failed');
+  expect(trial.sender.marks).toEqual([]);
+  expect(trial.executor.result).toBe('unknown');
+  expect(trial.executor.marks).toEqual([['receive',0],['snapshot',18]]);
+});

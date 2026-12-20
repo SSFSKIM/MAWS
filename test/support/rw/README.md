@@ -285,6 +285,7 @@ scripts/e2e-build.sh plain
 export RW_MAWS_PIN="$(git rev-parse HEAD)"
 export RW_SMINOS_PIN="$(git -C "$RW_SMINOS_ROOT" rev-parse HEAD)"
 pnpm exec playwright test -c e2e/rw.config.ts -g 'X2:'
+pnpm exec playwright test -c e2e/rw.config.ts -g 'RW1 history:'
 pnpm exec playwright test -c e2e/rw.config.ts -g 'RW1 stale'
 ```
 
@@ -331,6 +332,12 @@ agent; the selected reader must match X2, including across a reset. Reader
 identities stay private. Missing instrumentation blocks credit. A known
 host write that fails to reach the page retains the host evidence and
 charges the missing sender suffix.
+
+`RW1 history:` exercises the same native driver and background roster as
+collection, without hardware admission or a verdict. It opens a cold long
+app session locally and over loopback relay, and separately reaches the
+older window on each owner (local plus direct terminal or relayed app).
+The read and repeat counts are diagnostic, not latency measurements.
 
 For both owners and builds, the older window is records 24544–24575,
 beyond the newest 2 MiB even before framing. Navigate through the native

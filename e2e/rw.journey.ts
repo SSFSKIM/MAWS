@@ -78,6 +78,24 @@ import { peerSlot, slot } from '../test/support/rw/collection';
 import { runStaleApp } from './support/rw/app';
 import { journeys } from './support/rw/journeys';
 
+// Functional only. A visible tail does not establish that the client can
+// leave the live launch and actually read its on-disk ancestors.
+for (const key of [
+  'A/older:local','A/older:macos/direct/quick',
+  'B/cold-long:local','B/cold-long:macos/relay/quick',
+  'B/older:local','B/older:macos/relay/quick',
+]) test('RW1 history: '+key,async()=>{
+  const score=slot(randomBytes(16).toString('hex'),key,0);
+  const [trial]=await runNative(score,journeys);
+  const {outcome,violations,executor,sender}=trial;
+  console.log(JSON.stringify({outcome,violations,reads:executor.reads,repeated:executor.repeated}));
+  expect(outcome).toBe('ok');
+  expect(violations).toEqual([]);
+  expect(executor.result).toBe('observed');
+  expect(sender.result).toBe('observed');
+  expect(sender.bytes).toBe(8192);
+});
+
 for (const action of ['stop','answer'] as const) for (const successor of [false,true]) {
   test('RW1 stale '+action+(successor?' with successor':' without successor'),async () => {
     const score = slot(randomBytes(16).toString('hex'),'B/'+action+':macos/direct/quick',0);

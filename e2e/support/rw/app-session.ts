@@ -76,7 +76,8 @@ export async function create(n: Native, size = 32, ordinal = n.ordinal): Promise
   const project = await host.request<{id:string}>('session.projects.add', { directory: n.cwd });
   const { appSessionId: id } = await host.request<{appSessionId:string}>('session.create', { projectId: project.id, location: null });
   await host.request('session.intent.patch', { appSessionId: id, patch: { gateway: 'direct' } });
-  if (size===32768) await hostOf(n).start(id,ordinal);
+  const needsHistory = size===32768 && ['B/older','B/search','B/long-drop'].includes(n.cell.scene.id);
+  if (size===32768) await hostOf(n).start(id,ordinal,needsHistory);
   else await hostOf(n).start(id);
   const seed = `rw seed ${ordinal} ${size}`;
   const started = await host.request<{status:string}>('session.start', { appSessionId: id, message: { content: seed, display: seed }, options: {} });
@@ -89,6 +90,9 @@ export async function create(n: Native, size = 32, ordinal = n.ordinal): Promise
   await until(ready, 60_000);
   const engine = (await state(n, { id })).engineSessionId!;
   const launch = (await hostOf(n).trace(engine)).find(t => t.kind === 'launch')!.launch;
+  // A live turn can end before discovery has listed its transcript. Only
+  // journeys that navigate history need that listing before opening the tab.
+  if (needsHistory) await until(async () => (await hostOf(n).trace(engine)).some(t => t.kind === 'listed' && t.launch === launch), 60_000);
   if (n.scene) await n.scene.sminos.list({ app: id, engine, project: n.project, cwd: n.cwd, owners: [n.scene.member], title: 'Session ' + ordinal });
   const address = n.scene ? addressOf(n.scene.b.ref, id) : await addressed(n.app.page, id);
   return { id, engine, address, launch, ordinal, size };

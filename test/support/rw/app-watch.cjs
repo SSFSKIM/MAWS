@@ -34,17 +34,39 @@ module.exports = (root,expiry,extra) => {
   appendFileSync(output, '');
   const sockets = new WeakMap();
   const claims = new Map();
-  function observe(socket,id,callback) {
+  // fs.sessionChanged follows insertion in the engine host's listing. A
+  // summary may precede fs.bind: then require that same socket's successful
+  // bind reply as well. Never request a page to test the history cursor.
+  function listed(state,history) {
+    state.listing = null;
+    const event = {kind:'listed',launch:history.launch,at:now()};
+    appendFileSync(join(root,history.engine+'.trace'),JSON.stringify(event)+'\n');
+  }
+  function discovery(state,{appSessionId,summary}) {
+    const history = JSON.parse(readFileSync(staged,'utf8'));
+    if (history.app!==state.listing.app || !history.leafUuid || summary.sessionId!==history.engine) return;
+    state.listing.unbound = null;
+    if (summary.transcriptPath!==history.transcript || summary.leafUuid!==history.leafUuid) return;
+    if (appSessionId===history.app) listed(state,history);
+    else if (appSessionId===null) state.listing.unbound = history;
+  }
+  function observer(socket) {
     if (!sockets.has(socket)) {
       const pending = new Map();
-      sockets.set(socket,pending);
+      const state = {pending,listing:null};
+      sockets.set(socket,state);
       let tail = '';
       const decoder = new StringDecoder();
       socket.on('data',bytes=>{
-        if (!pending.size) { tail=''; return; }
+        if (!pending.size && !state.listing) { tail=''; return; }
         const lines = (tail + decoder.write(bytes)).split('\n');
         tail = lines.pop();
         for (const line of lines) {
+          if (state.listing && line.startsWith('{"t":"evt","name":"fs.sessionChanged"')) {
+            let event;
+            try { event = JSON.parse(line); } catch { continue; }
+            discovery(state,event.payload);
+          }
           if (!pending.size || !line.startsWith('{"t":"res"')) continue;
           let reply;
           try { reply = JSON.parse(line); } catch { continue; }
@@ -54,14 +76,17 @@ module.exports = (root,expiry,extra) => {
         }
       });
     }
-    const pending = sockets.get(socket);
+    return sockets.get(socket);
+  }
+  function observe(socket,id,callback) {
+    const {pending} = observer(socket);
     const prior = pending.get(id);
     pending.set(id,prior ? value=>{ prior(value); callback(value); } : callback);
   }
   Socket.prototype.write = function (line,...args) {
     const send = () => original.call(this,line,...args);
     if (typeof line!=='string' || !line.startsWith('{') ||
-      !/"(?:session\.events|fs\.agentEvents|host\.op|host\.opQuery|session\.send)"/.test(line.slice(0,256))) return send();
+      !/"(?:session\.launch|fs\.bind|session\.events|fs\.agentEvents|host\.op|host\.opQuery|session\.send)"/.test(line.slice(0,256))) return send();
     let request;
     try { request = JSON.parse(line); } catch { return send(); }
     if (request.t!=='req') return send();
@@ -69,6 +94,17 @@ module.exports = (root,expiry,extra) => {
       extra?.(request,reply=>observe(this,request.id,reply));
     const arm = existsSync(armed) ? JSON.parse(readFileSync(armed,'utf8')) : null;
     const {name,input,id} = request;
+    if (name==='session.launch' && existsSync(staged)) {
+      const history = JSON.parse(readFileSync(staged,'utf8'));
+      if (history.awaitListing && history.app===input.spec.appSessionId) observer(this).listing = {app:history.app};
+    }
+    if (name==='fs.bind' && sockets.get(this)?.listing) {
+      const state = sockets.get(this);
+      observe(this,id,()=>{
+        const history = state.listing?.unbound;
+        if (history && input.bindings.some(b=>b.sessionId===history.engine && b.appSessionId===history.app)) listed(state,history);
+      });
+    }
     // A background fetch could complete after the gesture. Classify it by
     // request time, and reject the run rather than price a warm cache hit.
     if (name==='session.events' && !arm?.window && existsSync(staged)) {
