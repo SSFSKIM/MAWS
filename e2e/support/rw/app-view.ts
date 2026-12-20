@@ -1,9 +1,9 @@
 import { setTimeout as wait } from 'node:timers/promises';
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { feedCoverage, liveMarker, record, replacement, streamText, viewProof } from '../../../test/support/rw/app';
 import { olderEnd } from '../../../test/support/rw/observation';
-import { streamMarkers } from '../../../test/support/rw/scenarios';
-import { expectCurrentInView, findBar, findField, pickTranscriptRow } from '../find';
+import { deadline, streamMarkers } from '../../../test/support/rw/scenarios';
+import { currentMatch, findBar, findField, pickTranscriptRow } from '../find';
 import { arm, card, create, delivered, hostOf, issue, main, message, primary, row, state, synchronized, tape, until, type Subject } from './app-session';
 import { activeMainTab, mainTabs } from '../shell';
 import { painted, type Native } from './native';
@@ -130,6 +130,19 @@ export function viewIndex(kind:string,s:Subject) {
   return s.size-1;
 }
 
+export async function searchEarlier(page:Page,query:string,o:Native['observe']) {
+  await page.keyboard.insertText(query);
+  await findBar(main(page)).getByRole('button',{name:'Search earlier messages'}).click();
+  // Walking the long history can take seconds. Charge input time too, and
+  // keep sampling near frame cadence so poll backoff does not price the hit.
+  const timeout = deadline-o.elapsed();
+  if (timeout<=0) throw new Error('earlier search expired');
+  await expect.poll(async()=>{
+    const seen = await currentMatch(page);
+    return seen?.text===query && !seen.outside.length;
+  },{timeout,intervals:[16,32],message:'the earlier match is in view'}).toBe(true);
+}
+
 export async function views(n: Native, kind: string, s: Subject) {
   let page = n.app.page;
   const o = n.observe;
@@ -177,9 +190,7 @@ export async function views(n: Native, kind: string, s: Subject) {
       const query = record(s.ordinal, 7).slice(0, 16);
       await field.focus();
       await start();
-      await page.keyboard.insertText(query);
-      await findBar(main(page)).getByRole('button',{name:'Search earlier messages'}).click();
-      await expectCurrentInView(page, query, 'the earlier match is in view');
+      await searchEarlier(page,query,o);
       await painted(scroller(page).locator('[data-kind="assistant_text"]').filter({hasText:record(s.ordinal, 7).trim()}).first());
     } else if (kind === 'child') {
       await issue(n, s, 'rw child ' + n.ordinal);

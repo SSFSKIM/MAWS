@@ -131,3 +131,108 @@ test('a renderer failure after the host sent the cold window keeps its interval 
   expect(trial.executor.result).toBe('unknown');
   expect(trial.executor.marks).toEqual([['receive',0],['snapshot',18]]);
 });
+
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { synchronized } from '../../../e2e/support/rw/app-session';
+import { appHost } from './app-host';
+import { replacement } from './app';
+import { readAttempt } from './evidence';
+
+test.each(['during replacement','after the gesture'])('an older prefetch returning %s costs only the page after a proven long-gap recovery',async when=>{
+  const dir=mkdtempSync(join(tmpdir(),'rw-b-prefetch-'));
+  try {
+    const cell=roster.find(c=>c.key==='B/long-drop:local')!;
+    const collection='b'.repeat(32);
+    let time=0;
+    const observe=new Observation(collection,cell,0,()=>time);
+    const {barrier}=observe;
+    const id=randomUUID(), engine=randomUUID(), launch=randomUUID();
+    const journal=join(dir,'engine-host','journal',id);
+    mkdirSync(journal,{recursive:true});
+    const file=join(journal,launch+'.jsonl');
+    writeFileSync(file,'rows');
+    writeFileSync(join(dir,engine+'.owner'),id);
+    const trace=[
+      {kind:'launch',launch,at:0},
+      {kind:'miss',launch,at:10,barrier,cursor:80},
+      {kind:'page',launch,at:20,barrier,index:32799,since:7},
+    ];
+    writeFileSync(join(dir,engine+'.trace'),trace.map(row=>JSON.stringify(row)+'\n').join(''));
+    writeFileSync(join(dir,'rw-app-reads'),JSON.stringify({barrier,range:[79,null,null,null]})+'\n');
+    const host=appHost(dir,join(dir,'claude-config'));
+    const native={cell,observe,barrier,scene:null,appHost:host,host:{request:async(name:string)=>{
+      if (name==='session.status') return {process:'ready',turn:null,engineSessionId:engine};
+      if (name==='session.queue.list') return {entries:[]};
+      if (name==='attention.list') return [];
+      throw new Error(name);
+    }}} as unknown as Native;
+    await host.arm(id,engine,barrier,0,true,undefined,{launchId:launch,seq:80});
+    expect(existsSync(file)).toBe(false);
+    observe.start();
+    observe.mark('readable');
+    time=25;
+    observe.mark('current');
+    observe.effect('observed',8192);
+    // app-watch writes the flag at reply time for a request it saw before arm.
+    const reply=()=>writeFileSync(join(dir,'rw-early-page'),'1');
+    if (when==='during replacement') {
+      reply();
+      await expect(host.arm(id,engine,barrier,0,true)).rejects.toThrow(/before/);
+      observe.violate('gap');
+      observe.fail();
+    } else {
+      await host.arm(id,engine,barrier,0,true);
+      time=55;
+      observe.mark('page');
+      reply();
+    }
+    const executor=await synchronized(native,{id,engine,launch,ordinal:0,size:32800,address:ref+'/'+id},32799,
+      events=>replacement(events,{seq:80,missing:true,snapshot:true},32799));
+    expect(readFileSync(file,'utf8')).toBe('rows');
+    expect(existsSync(file+'.rw-held')).toBe(false);
+    const trial=observe.finish({...executor,wireBytes:0},{barrier,path:'local',ageMs:0,rtt:[]},'na');
+    expect(trial.executor).toMatchObject({marks:[['receive',0],['snapshot',7]],result:'observed',reads:1,repeated:0});
+    expect(trial.sender.marks).toEqual([['readable',0],['current',25]]);
+    expect(readAttempt(cell,0,trial,collection)).toMatchObject({
+      outcome:'failed',violations:['gap'],elapsed:{current:25,page:60_000},
+    });
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+import { searchEarlier } from '../../../e2e/support/rw/app-view';
+import { expectCurrentInView } from '../../../e2e/support/find';
+
+test('earlier search allows a six-second walk but not clipped hits or a fresh minute after input',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
+  try {
+    const query=record(0,7).slice(0,16);
+    let submitted=0;
+    const button={click:async()=>{submitted=performance.now();}};
+    const page={
+      keyboard:{insertText:async()=>{}},
+      locator:()=>({locator:()=>({getByRole:()=>button})}),
+      evaluate:async()=>{
+        const elapsed=performance.now()-submitted;
+        return elapsed<6000 ? null : {text:query,outside:elapsed<7000 ? ['clipped'] : []};
+      },
+    } as unknown as Parameters<typeof expectCurrentInView>[0];
+    const run=async(spent:number)=>{
+      const o=new Observation('c'.repeat(32),roster.find(c=>c.key==='A/search:local')!,0);
+      o.startAt(performance.now()-spent);
+      const result=searchEarlier(page,query,o).then(()=>performance.now()-submitted,()=>null);
+      await vi.advanceTimersByTimeAsync(8000);
+      return result;
+    };
+    const hit=await run(0);
+    expect(hit).toBeGreaterThanOrEqual(7000);
+    expect(hit).toBeLessThan(7100); // no second-long polling backoff in the measured interval
+    expect(await run(53_500)).toBeNull();
+    submitted=performance.now();
+    const unrelated=expectCurrentInView(page,query,'ordinary find').then(()=>true,()=>false);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(await unrelated).toBe(false);
+  } finally { vi.useRealTimers(); }
+});

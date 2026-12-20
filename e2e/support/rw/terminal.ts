@@ -7,7 +7,7 @@ import { addressed } from '../address';
 import { activeMainTab } from '../shell';
 import { sidebarOf } from '../sidebar';
 import { sessionRow } from './app-session';
-import { armWake, wakeCoverage } from './app-view';
+import { armWake, searchEarlier, wakeCoverage } from './app-view';
 import { linkOf } from '../remote-latency-page';
 import { armDisk } from '../../../test/support/rw/disk';
 import { painted, type Native } from './native';
@@ -302,7 +302,7 @@ export async function runTerminal(n:Native, hold=false) {
 
 import { deadline, streamMarkers } from '../../../test/support/rw/scenarios';
 import { CapabilityMissing } from './native';
-import { findBar, findField, expectCurrentInView, pickTranscriptRow } from '../find';
+import { findBar, findField, pickTranscriptRow } from '../find';
 import { mainTabs, mainTabById, openSurface, surface } from '../shell';
 
 async function train(n:Native,s:Target) {
@@ -714,9 +714,7 @@ async function history(n:Native,s:Target,kind:string,agent?:string) {
     return observeWitness(o, pageFinish(n,s,host,undefined,agent), async () => {
       const query = text(n.ordinal,7).slice(0,16);
       o.start();
-      await page.keyboard.insertText(query);
-      await findBar(main(page)).getByRole('button',{name:'Search earlier messages'}).click();
-      await expectCurrentInView(page,query,'earlier terminal match');
+      await searchEarlier(page,query,o);
       await tail(page,text(n.ordinal,7));
       o.mark('hit');
       o.effect('observed',256);

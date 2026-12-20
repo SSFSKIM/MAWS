@@ -9,7 +9,7 @@ export interface AppHost {
   start(app: string, historyOrdinal?: number, awaitListing?: boolean): Promise<void>;
   trace(engine: string): Promise<Trace[]>;
   arm(app: string, engine: string, barrier: string, ordinal: number, delayOlder: boolean, markers?: Record<number,string>, gap?: {launchId:string;seq:number}): Promise<void>;
-  reads(barrier: string): Promise<{reads:number; repeated:number}>;
+  reads(barrier: string): Promise<{reads:number; repeated:number; earlyPage?:boolean}>;
   emit(engine: string): Promise<void>;
 }
 
@@ -74,8 +74,8 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
       // The long-gap reader requests a replacement first. A prefetch
       // during that opening cannot pay for the later explicit navigation.
       const older = kind==='older' || (kind==='long-drop' && !gap);
+      if (older && kind==='long-drop') await this.reads(barrier); // restore the journal even on a rejected page
       if (older && existsSync(join(scratch,'rw-early-page'))) throw new Error('older page read before gesture');
-      if (older && kind==='long-drop') await this.reads(barrier); // release the withheld journal
       const index = older ? olderEnd : kind==='search' ? 7 : kind==='child' ? 3 :
         kind==='long-drop' ? 32799 : ['short-drop','upgrade','rollback'].includes(kind) ? 63 : delayOlder ? 32767 : 31;
       // The 5,000-event ring ordinarily falls back to the journal. Withdraw
@@ -103,13 +103,15 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
           if (existsSync(file+'.rw-held')) renameSync(file+'.rw-held',file);
         }
       }
-      if (existsSync(join(scratch,'rw-early-page')) && /:B\/(older|long-drop):/.test(barrier))
-        throw new Error('older page read before gesture');
       const report = join(scratch, 'rw-app-reads');
       if (!existsSync(report)) throw new Error('app host observer not installed');
       const reads = readFileSync(report, 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line) as { barrier:string; range:unknown })
         .filter(r => r.barrier === barrier);
-      return { reads:reads.length, repeated:reads.length - new Set(reads.map(r => JSON.stringify(r.range))).size };
+      // A request made before the gesture can reply after it. At final audit
+      // this disqualifies only the page, not the entire released attempt.
+      const earlyPage = /:B\/(older|long-drop):/.test(barrier) && existsSync(join(scratch,'rw-early-page'));
+      return { reads:reads.length, repeated:reads.length - new Set(reads.map(r => JSON.stringify(r.range))).size,
+        ...(earlyPage && {earlyPage}) };
     },
     async emit(engine) {
       const path = check(engine) + '.emit';
