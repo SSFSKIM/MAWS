@@ -43,7 +43,7 @@ function fixture(scene:string,calibration=false) {
       case 'rpcPlan':return {plan};
       case 'rpcArm':case 'rpcBusy':case 'rpcHeld':return {barrier:params.barrier??plan.barrier};
       case 'rpcInvoke':return {...reply,privateText:'not for the client'};
-      case 'rpcFinish':return audit;
+      case 'rpcFinish':return {...audit,confirmedSeat:cold?seat:null};
       default:throw new Error('unplanned command');
     }
   });
@@ -81,8 +81,10 @@ function fixture(scene:string,calibration=false) {
   return {slot:{cell,ordinal,collection:'f'.repeat(32)},a,b,ask,prepare,ready,member,meter,readLoad,verify,log,barrier,plan,probe,reply,audit};
 }
 
-test.each(['spawn','retire','busy-query'])('the coordinator and both %s actors agree on release and post-load audit',async action=>{
+test.each(['spawn','retire','busy-query','wrong-seat'])('the coordinator and both %s actors agree on release and post-load audit',async scenario=>{
+  const action=scenario==='wrong-seat'?'spawn':scenario;
   const subject=fixture(action), control=action==='spawn'?fixture(action,true):undefined;
+  if(scenario==='wrong-seat') subject.reply.seat={...seat,engine:'aa07ce89-fb42-40a6-9954-fca9eea06bc6'};
   const participants=[subject.a,subject.b,...(control?[control.a,control.b]:[])];
   let now=0, finish:Promise<unknown>|undefined;
   function connect(f:ReturnType<typeof fixture>){
@@ -104,6 +106,15 @@ test.each(['spawn','retire','busy-query'])('the coordinator and both %s actors a
     },
     endLoad(){finish=Promise.all(participants.map(actor=>actor.finish()));},
   });
+  if(scenario==='wrong-seat') {
+    expect(result).toMatchObject({outcome:'partial',end:41,sender:{marks:[],result:'unknown'},
+      executor:{result:'started',wireBytes:190,marks:[['receive',0],['admit',1],['effect',2]]}});
+    expect(result.violations).toContain('wrong-target');
+    expect(subject.log).not.toContain('peer');
+    expect(subject.member.imported).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(result)).not.toContain(seat.engine);
+    return;
+  }
   expect(result.outcome).toBe('ok');
   expect(result.executor.wireBytes).toBe(190);
   expect(result.end).toBe(41);

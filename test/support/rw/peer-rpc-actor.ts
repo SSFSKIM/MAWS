@@ -50,7 +50,7 @@ export const planSchema=z.strictObject({
 const shape=attemptSchema.shape;
 const report={outcome:shape.outcome,violations:shape.violations};
 const receipt=z.object({...report,sender:shape.sender,end:shape.end,seat:seatSchema.nullable()});
-const audit=z.object({...report,executor:shape.executor.omit({wireBytes:true}),holdMs:z.int().gte(2000).nullable()});
+const audit=z.object({...report,confirmedSeat:seatSchema.nullable(),executor:shape.executor.omit({wireBytes:true}),holdMs:z.int().gte(2000).nullable()});
 
 type Config={
   cell:Cell;barrier:string;ordinal:number;source:string;target:string;calibration?:boolean;
@@ -122,11 +122,19 @@ export function peerRpcActor(config:Config) {
       const {seat}=z.strictObject({seat:seatSchema.nullable()}).parse(input);
       check(!seat || (cold && seat.alias===plan.alias && seat.engine!==plan.caller));
       done=true;
-      const result=audit.parse(await ask('rpcFinish',{barrier}));
+      const {confirmedSeat,...result}=audit.parse(await ask('rpcFinish',{barrier}));
       const {executor,holdMs,outcome}=result;
       check(executor.barrier===barrier && executor.owner==='peer' && !!holdMs===busy &&
         !Object.values(executor.hops).includes('standin'));
+      check(cold ? outcome!=='ok' || confirmedSeat : !confirmedSeat);
       if(seat && outcome==='ok') {
+        // A contradictory receipt is a product failure. Never ask X2 to
+        // attach that seat: its binding refusal would discard the trial.
+        if(seat.engine!==confirmedSeat?.engine || seat.alias!==confirmedSeat.alias) {
+          result.outcome='partial';
+          result.violations.push('wrong-target');
+          return result;
+        }
         await attach(seat);
         if(!await member.listed({cwd,project,...seat})) {
           result.outcome='partial';
