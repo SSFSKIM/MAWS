@@ -201,6 +201,7 @@
   // tsconfig.web.json. P3-D M4: the design system's React and DOM (the apply API's scopes, the page), likewise. P3-C M4:
   // the slide canvas and the deck editor, likewise (M9: `canvas/css.ts` stays in, since the exporters in main write it).
   "exclude": [
+    "test/support/rw/target.test.ts", // imports the DOM-typed terminal driver; checked in tsconfig.e2e.json
     // P5 O13 M7: the staging phone run drives desk-web's cards client and device code (DOM-typed), so it is typechecked
     // by apps/desk-web/tsconfig.node.json, as desk-web's own harness over the endpoint (test/local/endpoint.ts) is
     "test/endpoint/staging/**/*",

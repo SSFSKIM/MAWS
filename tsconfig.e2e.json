@@ -8,6 +8,8 @@
     // relative imports carry `.ts` extensions; as in tsconfig.node.json, this option admits them
     "rewriteRelativeImportExtensions": true
   },
+  // The Node Vitest case that imports the real renderer driver. Explicit roots bypass the RW suite exclusion.
+  "files": ["test/support/rw/target.test.ts"],
   "include": [
     "playwright.config.ts",
     "playwright.dashboard.config.ts", // P3-E (E2 M6): the dashboard acceptance invocation's own config
