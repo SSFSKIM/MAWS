@@ -1,4 +1,4 @@
-// UX1 D7: titles own the row; worktree at left, status and age at right, detail in the hover card. P5 O6 M5 (P5 Decision
+// UX1 D7: titles own the row; worktree at left, status leading and age at right, detail in the hover card. P5 O6 M5 (P5 Decision
 // Log 28): another machine's row carries `@<name>` after its title (T1); an offline machine's greys in place, "offline"
 // where the chip was (T2). P5 O8 M5: a record at a listed address names the listing's owners after its title when they
 // aren't you alone. P5 O8 M6b: its reach mark (a lock for Private, a people mark for wider access or shares). UX wave U7
@@ -31,7 +31,7 @@ const sessionsStore = readable(useSessions); // perf-under-load M7: the store as
 export const SESSION_DRAG_TYPE = 'application/x-maws-session';
 
 // The left inset: one step for each of nested under its lineage parent and indented under the Hidden row (UX wave U7).
-export const rowInset = (nested: boolean, indented: boolean): string => ['px-[7px]', 'pr-[7px] pl-[30px]', 'pr-[7px] pl-[53px]'][Number(nested) + Number(indented)];
+export const rowInset = (nested: boolean, indented: boolean): string => ['pr-1 pl-3.5', 'pr-1 pl-[30px]', 'pr-1 pl-[46px]'][Number(nested) + Number(indented)];
 
 export function SessionRow({ record: ranked, level, nested, indented = false }: { record: SessionRecord; level: number; nested: boolean; indented?: boolean }) {
   const id = ranked.appId;
@@ -83,7 +83,7 @@ export function SessionRow({ record: ranked, level, nested, indented = false }: 
         // I2: a click replaces the focused pane's session; ⌘-click and a middle-click open a tab of its own (Chrome's rule)
         onClick={(event) => useLayout.getState().openSession(id, event.metaKey ? { how: 'tab' } : {})}
         onAuxClick={(event) => event.button === 1 && useLayout.getState().openSession(id, { how: 'tab' })}
-        className={`group/session relative flex h-(--row-h) [content-visibility:auto] [contain-intrinsic-size:auto_var(--row-h)] cursor-default items-center gap-[5px] rounded-sm ${rowInset(nested, indented)} outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 ${selected ? 'bg-bg-active' : ''}`}
+        className={`group/session relative flex h-(--row-h) [content-visibility:auto] [contain-intrinsic-size:auto_var(--row-h)] cursor-default items-center gap-1 rounded-sm ${rowInset(nested, indented)} outline-focus select-none focus-visible:outline-2 focus-visible:-outline-offset-2 ${selected ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}
       >
         {workingWorktree(record) !== null && <span data-testid="row-branch" role="img" aria-label="Worktree" className="shrink-0 text-ui-sm text-fg-faint">⎇</span>}
         {/* E3 */}
@@ -93,10 +93,10 @@ export function SessionRow({ record: ranked, level, nested, indented = false }: 
           </span>
         )}
         <RowTitle title={title} owners={owners} offline={machine.offline} />
-        <MachineChip address={id} className="max-w-[35%]" />
+        <MachineChip address={id} className="max-w-[30%] shrink!" />
         {/* E3: the lineage caption takes the branch's place; a nested side thread shares its parent's branch */}
         {caption !== null && (
-          <span data-testid="row-lineage" title={caption} className={`max-w-[45%] shrink-0 truncate text-ui-sm text-fg-muted`}>
+          <span data-testid="row-lineage" title={caption} className={`max-w-[32%] truncate text-ui-sm text-fg-muted`}>
             {caption}
           </span>
         )}
@@ -106,13 +106,13 @@ export function SessionRow({ record: ranked, level, nested, indented = false }: 
         <ReachMark address={id} />
         {record.pinned && (
           <span role="img" aria-label="Pinned" className={`shrink-0 text-fg-faint`}>
-            <PinIcon className="size-[11px]" />
+            <PinIcon className="size-3.5" />
           </span>
         )}
-        <GlyphMark glyph={glyph} className="w-[12px] shrink-0" />
-        <RowHideButton appSessionId={id} /* UX wave U7, O-16: shown with the three dots, it takes its 27 px from the title alone */ />
+        <GlyphMark glyph={glyph} className="order-first mr-0.5 w-4 shrink-0 text-ui" />
+        <RowHideButton appSessionId={id} /* UX wave U7, O-16: shown with the three dots, the name yields first */ />
         {/* Approved mockup: overflow replaces age in one fixed slot, never the title or unread target. */}
-        <span className="relative flex h-[22px] w-[26px] shrink-0 items-center justify-end [&:has([data-state=open])>[data-session-age]]:invisible">
+        <span className="relative flex h-6 w-8 shrink-0 items-center justify-end [&:has([data-state=open])>[data-session-age]]:invisible">
           <span data-session-age className="text-ui-sm text-fg-muted tabular-nums group-hover/session:invisible group-focus-within/session:invisible">{sessionAge(record, digest, now, seenAt, listing)}</span>
           <span className="absolute inset-0 flex items-center justify-end"><SessionOverflow appSessionId={id} title={title} /></span>
         </span>
@@ -120,7 +120,7 @@ export function SessionRow({ record: ranked, level, nested, indented = false }: 
           onClick={(event) => { event.stopPropagation(); void setSessionUnread(id, !record.unread); }}
           className="flex size-4 shrink-0 items-center justify-center rounded-sm outline-accent focus-visible:outline-2">
           <span role={record.unread ? 'img' : undefined} aria-label={record.unread ? 'Unread' : undefined} aria-hidden={!record.unread}
-            className={`size-[5px] rounded-full ${record.unread ? 'bg-info' : 'bg-fg-faint opacity-0 group-hover/session:opacity-100'}`} />
+            className={`size-1.5 rounded-full ${record.unread ? 'bg-info' : 'bg-fg-faint opacity-0 group-hover/session:opacity-100'}`} />
         </button>
       </div>
     </SessionHoverCard>

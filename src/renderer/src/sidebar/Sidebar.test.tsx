@@ -84,6 +84,54 @@ afterEach(() => {
 });
 
 describe('sidebar destination search', () => {
+  it('puts local results ahead of unrelated waits and enters the first match, not an older selection', () => {
+    fillStores(nine);
+    render(<Sidebar />);
+    const field = screen.getByRole('searchbox');
+    const scroller = screen.getByTestId('sidebar-tree');
+    scroller.scrollTop = 240;
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: 'north star' } });
+    const status = within(screen.getByRole('navigation')).getByRole('status');
+    expect(status.textContent).toContain('1 session');
+    expect(scroller.scrollTop).toBe(0);
+    const match = row('Workstation north star');
+    expect(match.compareDocumentPosition(screen.getByRole('list', { name: 'Needs you' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.keyDown(field, { key: 'ArrowDown', isComposing: true });
+    expect(document.activeElement).toBe(field);
+    fireEvent.keyDown(field, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(match);
+  });
+
+  it('offers search recovery at the input when there are no matches and never steps into a waiting session', async () => {
+    fillStores(nine);
+    render(<Sidebar />);
+    const field = screen.getByRole('searchbox');
+    await userEvent.type(field, 'no result');
+    const destinations = within(screen.getByRole('navigation'));
+    expect(destinations.getByRole('status').textContent).toContain('No projects match');
+    await userEvent.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(field);
+    await userEvent.click(destinations.getByRole('button', { name: 'Clear search' }));
+    expect(document.activeElement).toBe(field);
+    expect(projectRows()).toHaveLength(4);
+  });
+
+  it('keeps Escape local while composing or clearing, then lets the surrounding sidebar close', () => {
+    fillStores(nine);
+    const close = vi.fn();
+    render(<div onKeyDown={(event) => { if (event.key === 'Escape') close(); }}><Sidebar /></div>);
+    const field = screen.getByRole('searchbox');
+    fireEvent.change(field, { target: { value: '하' } });
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+    expect((field as HTMLInputElement).value).toBe('하');
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect((field as HTMLInputElement).value).toBe('');
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it('filters locally, carries the query on Enter or the palette accelerator, and clears on Escape', async () => {
     fillStores(nine);
     render(<Sidebar />);
@@ -354,6 +402,27 @@ describe('Needs you across projects', () => {
   const waiting = () => screen.getByRole('list', { name: 'Needs you' });
   const buttons = () => within(waiting()).getAllByRole('button');
 
+  it('shows the action before session identity, distinguishing requests without opening the hover card', () => {
+    fillStores(nine);
+    render(<Sidebar />);
+    const [permission, question] = buttons();
+    expect(permission.textContent).toMatch(/Review.*git log --oneline.*Fix sidebar drag/);
+    expect(question.textContent).toMatch(/Which color do you prefer\?.*Sidebar interaction pass/);
+  });
+
+  it('holds the waiting order under a pointer while updating reasons, then settles on leave', () => {
+    fillStores(nine);
+    render(<Sidebar />);
+    const first = buttons()[0];
+    fireEvent.pointerOver(first);
+    const id = idOf('Fix sidebar drag');
+    act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [pageItem(bareIdOf('Fix sidebar drag'), 'interrupted', '2026-10-03T10:00:00Z')] }, TEST_MACHINE));
+    expect(buttons()[0]).toBe(first);
+    expect(first.textContent).toContain('Interrupted');
+    fireEvent.pointerOut(first, { relatedTarget: document.body });
+    expect(buttons().at(-1)).toBe(first);
+  });
+
   it('shows every waiting session in wait order, with project, title and reason, unaffected by search or hidden projects', async () => {
     fillStores({ ...nine, projects: nine.projects.map((p) => ({ ...p, hidden: p.name === 'MAWS' })) });
     render(<Sidebar />);
@@ -423,7 +492,7 @@ describe('Needs you across projects', () => {
     expect(buttons().filter((b) => b.tabIndex === 0)).toHaveLength(1);
   });
 
-  it('keeps a surviving row focused through reordering and uses its new neighbour when it retires', () => {
+  it('keeps a focused wait in place through reordering and focuses its neighbour when it retires', () => {
     fillStores(nine);
     render(<Sidebar />);
     const id = idOf('Fix sidebar drag');
@@ -431,9 +500,9 @@ describe('Needs you across projects', () => {
     act(() => focused.focus());
     act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [pageItem(bareIdOf('Fix sidebar drag'), 'interrupted', '2026-10-03T10:00:00Z')] }, TEST_MACHINE));
     expect(document.activeElement).toBe(focused);
-    expect(buttons().at(-1)).toBe(focused);
+    expect(buttons()[0]).toBe(focused);
     act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [] }, TEST_MACHINE));
-    expect(document.activeElement).toBe(buttons().at(-1));
+    expect(document.activeElement).toBe(buttons()[0]);
   });
 
   it.each(['session pane', 'search', 'project tree', 'sort control'])('does not reclaim focus from the %s when waiting rows retire', (place) => {

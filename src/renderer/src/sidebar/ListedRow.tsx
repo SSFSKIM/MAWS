@@ -66,14 +66,14 @@ export function ListedRow({ listed, level, indented = false }: { listed: ListedS
           event.preventDefault();
           activate();
         }}
-        className={`group/session relative flex h-(--row-h) [content-visibility:auto] [contain-intrinsic-size:auto_var(--row-h)] cursor-default items-center gap-[5px] rounded-sm ${rowInset(false, indented)} outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 ${tree.selected === id ? 'bg-bg-active' : ''}`}
+        className={`group/session relative flex h-(--row-h) [content-visibility:auto] [contain-intrinsic-size:auto_var(--row-h)] cursor-default items-center gap-1 rounded-sm ${rowInset(false, indented)} outline-focus select-none focus-visible:outline-2 focus-visible:-outline-offset-2 ${tree.selected === id ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}
       >
         <RowTitle title={title} owners={owners} offline={machine.offline} />
-        <MachineChip address={id} className="max-w-[35%]" />
+        <MachineChip address={id} className="max-w-[30%] shrink!" />
         <ReachMark address={id} />
-        <GlyphMark glyph={glyph} className="w-[12px] shrink-0" />
-        <RowHideButton appSessionId={id} /* UX wave U7, O-16: shown with the three dots, it takes its 27 px from the title alone */ />
-        <span className="relative flex h-[22px] w-[26px] shrink-0 items-center justify-end [&:has([data-state=open])>[data-session-age]]:invisible">
+        <GlyphMark glyph={glyph} className="order-first mr-0.5 w-4 shrink-0 text-ui" />
+        <RowHideButton appSessionId={id} /* UX wave U7, O-16: shown with the three dots, the name yields first */ />
+        <span className="relative flex h-6 w-8 shrink-0 items-center justify-end [&:has([data-state=open])>[data-session-age]]:invisible">
           <span data-session-age className="text-ui-sm text-fg-muted tabular-nums group-hover/session:invisible group-focus-within/session:invisible">{Number.isFinite(issued) ? formatAge(now - issued) : null}</span>
           <span className="absolute inset-0 flex items-center justify-end"><SessionOverflow appSessionId={id} title={title} /></span>
         </span>

@@ -41,7 +41,7 @@ export function AddProject() {
   const q = query.trim().toLowerCase();
   const found = groups.map((group) => ({ ...group, projects: group.projects.filter((p) => `${p.name} ${p.directory}`.toLowerCase().includes(q)) })).filter((group) => group.projects.length > 0);
   return <Dialog.Root open={open} onOpenChange={(next) => { setOpen(next); if (next) { setQuery(''); setError(null); } }}>
-    <Dialog.Trigger asChild><IconButton label="Add project" className="size-[22px]"><PlusIcon className="size-[13px]" /></IconButton></Dialog.Trigger>
+    <Dialog.Trigger asChild><IconButton label="Add project" className="size-6!"><PlusIcon className="size-4" /></IconButton></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay asChild><Backdrop className="fixed inset-0 z-50" /></Dialog.Overlay>
       <Dialog.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[80vh] w-[min(480px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-md border border-border-strong bg-bg-overlay p-4 text-ui text-fg shadow-float">

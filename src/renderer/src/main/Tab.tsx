@@ -9,7 +9,7 @@ import { ContextMenu } from 'radix-ui';
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Strip, TabRef } from '@shared/ipc/schema/layout';
-import { FileIcon, PinIcon, useChordHint } from '../app/IconButton';
+import { FileIcon, Icon, PinIcon, useChordHint } from '../app/IconButton';
 import { BRIDGED_LINE, heldLine } from '../attention/derive'; // P5 O9
 import { GlyphMark } from '../attention/GlyphMark';
 import { Tip } from '../ui/tip';
@@ -178,9 +178,10 @@ export function Tab({ tab, pane, domId, active, place = null, stop, onKeyDown }:
   const lines = [holderMark?.title ?? (tab.kind === 'file' ? tab.path : null), tab.pinned ? PINNED_HINT : null].filter((line) => line !== null);
   const tip = lines.length > 0 ? lines.join(' · ') : null;
   const pointed = holderMark ? holderRegion : tab.pinned && tab.kind !== 'file' ? pinRegion : undefined;
-  // Keep plain tabs compact, but reserve each nonshrinking mark plus its gap before truncating the title. The place
-  // reserves nothing: it gives way first (U13a).
-  const minWidth = Math.max(active ? 24 : 16, 16 + (label.glyph ? 4 : 0) + (label.file ? 4 : 0) + (tab.pinned ? 4 : 0) + (dirty ? 4 : 0) + (label.secondary ? 20 : 0) + (holderMark ? 16 : 0));
+  // Inactive tabs yield first. Keep a recognizable name beside the permanent marks and close target;
+  // even the shortest file still has a stem. The selected tab instead takes its natural width up to
+  // the visible strip (or the title cap), so opening Files scrolls neighbours away before cutting it.
+  const minWidth = Math.max(26, 18 + (label.glyph || label.file ? 5 : 0) + (tab.pinned ? 5 : 0) + (dirty ? 4 : 0) + (label.secondary ? 16 : 0) + (holderMark ? 5 : 0));
 
   const onAuxClick = (event: MouseEvent) => {
     if (event.button === 1) void requestCloseTab(tab.id);
@@ -208,16 +209,16 @@ export function Tab({ tab, pane, domId, active, place = null, stop, onKeyDown }:
       onAuxClick={onAuxClick}
       onKeyDown={onKeyDown}
       style={{ minWidth: `calc(var(--spacing) * ${minWidth})` }}
-      className={`group/tab relative flex max-w-60 shrink cursor-default items-center gap-1.5 border-r border-border px-2.5 text-ui-sm whitespace-nowrap outline-accent select-none focus-visible:outline-2 focus-visible:-outline-offset-2 ${
-        active ? 'bg-bg-raised text-fg shadow-[inset_0_-2px_0_0_var(--accent)]' : 'text-fg-muted hover:bg-bg-hover hover:text-fg'
+      className={`group/tab relative my-1.5 flex cursor-default items-center gap-1.5 rounded-sm px-2 text-ui-sm whitespace-nowrap outline-focus select-none focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+        active ? 'max-w-[min(100%,18rem)] shrink-0 bg-bg-active font-medium text-fg' : 'max-w-60 shrink text-fg-muted hover:bg-bg-hover hover:text-fg'
       }`}
     >
       {label.glyph && <GlyphMark glyph={label.glyph} className="shrink-0" />}
-      {label.file && <FileIcon className="size-[12px] shrink-0 text-fg-muted" /> /* W13: the extension is in the name beside it */}
+      {label.file && <FileIcon className="size-4 shrink-0 text-fg-muted" /> /* W13: the extension is in the name beside it */}
       {/* E11 F2b (plan 2.5): a pin you can see, saying what it does */}
       {tab.pinned && (
         <span ref={pinRegion} aria-label="Pinned" role="img" className="inline-flex shrink-0 text-fg-muted">
-          <PinIcon className="size-[11px]" />
+          <PinIcon className="size-3.5" />
         </span>
       )}
       {dirty && <DirtyMark />}{/* E5 */}
@@ -234,7 +235,7 @@ export function Tab({ tab, pane, domId, active, place = null, stop, onKeyDown }:
         ) : (
           <span className={`max-w-full shrink-0 truncate ${offline ? 'text-fg-faint' : ''}`}>{label.title}</span>
         )}
-        {place && <small data-tab-place className="max-w-max min-w-0 grow basis-[5em] truncate text-fg-muted">{place}</small>}
+        {place && <small data-tab-place className="max-w-max min-w-0 grow basis-[5em] truncate text-ui-sm font-normal text-fg-muted">{place}</small>}
       </span>
       <span ref={holderRegion} className="contents">
         {holderMark && ( // P5 O9 (Q1); the word cut (W10): the glyph, its word its name, the holder's line the tab's tip
@@ -254,11 +255,11 @@ export function Tab({ tab, pane, domId, active, place = null, stop, onKeyDown }:
           event.stopPropagation();
           void requestCloseTab(tab.id);
         }}
-        className={`-mr-1 ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-fg-muted hover:bg-bg-active hover:text-fg ${
+        className={`-mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted hover:bg-bg-active hover:text-fg ${
           active ? '' : 'invisible group-hover/tab:visible group-focus-visible/tab:visible'
         }`}
       >
-        <span aria-hidden>×</span>
+        <Icon className="size-3.5"><path d="m4 4 8 8m0-8-8 8" /></Icon>
       </NamedGlyph>
     </div>
   );

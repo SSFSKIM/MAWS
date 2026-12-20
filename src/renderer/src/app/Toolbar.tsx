@@ -121,7 +121,12 @@ export function Toolbar() {
   // Preserve a usable, scrolling strip (including New chat) before allocating optional chrome controls.
   const zoom = useZoom((s) => s.factor); // UX wave U6b-5b
   const leading = Math.max(geometry.sidebar || 150, leadingFloor(zoom));
-  const stripRoom = split ? 240 : 180;
+  // Spend surplus over the lights on naming Overview without moving the strip or its drag clearance.
+  const overviewRoom = leading - Math.ceil(LIGHTS_CLEAR_PT / zoom) - 28 - 4 - 12;
+  const countRoom = waiting > 0 ? (waiting > 99 ? 36 : waiting > 9 ? 28 : 20) : 0;
+  const namedOverview = overviewRoom >= 72 + countRoom;
+  const showBoard = !namedOverview || overviewRoom >= 94 + countRoom;
+  const stripRoom = split ? 400 : 252;
   const controlsRoom = geometry.chrome - leading - 16 - stripRoom;
   const surfaceIcons = Math.max(0, Math.floor((controlsRoom - 28 - USAGE_RING_ROOM) / 30));
   const Usage = useSlot('topBarEnd');
@@ -129,7 +134,7 @@ export function Toolbar() {
   return (
     <header data-toolbar className={`${geometry.mainHidden || destination !== null ? 'col-start-1 col-span-3' : 'col-span-2'} row-start-1 flex h-(--toolbar-h) min-w-0 items-center border-b border-border bg-bg select-none [-webkit-app-region:drag]`}>
       <div
-        className="flex h-full shrink-0 items-center justify-end gap-2 pr-3 pl-[calc(78px/var(--app-zoom,1))]"
+        className={`flex h-full shrink-0 items-center justify-end pr-3 pl-[calc(78px/var(--app-zoom,1))] ${geometry.sidebar ? 'bg-rail' : ''}`}
         style={{ width: leading }}
       >
         <div className="flex items-center gap-1">
@@ -141,12 +146,13 @@ export function Toolbar() {
             action="tab.overview"
             pressed={overviewOpen}
             onClick={() => useLayout.getState().setOverviewOpen(!overviewOpen)}
-            className="relative"
+            className={namedOverview ? 'relative w-auto! gap-1 px-1 text-ui-sm font-medium' : 'relative'}
           >
-            <BoardIcon />
+            {showBoard && <BoardIcon />}
+            {namedOverview && <span aria-hidden>Overview</span>}
             {waiting > 0 && (
-              <span aria-hidden data-tone={tone} className={`absolute -right-1 -bottom-1 rounded-sm bg-bg-raised px-0.5 text-ui-sm leading-none tabular-nums ${WAITING_TONE_CLASS[tone]}`}>
-                ◐{waiting}
+              <span aria-hidden data-tone={tone} className={`inline-flex min-w-4 items-center justify-center rounded-full px-1 text-ui-sm leading-4 tabular-nums ${namedOverview ? 'bg-bg-active' : 'absolute -right-1.5 -bottom-1 bg-bg-raised'} ${WAITING_TONE_CLASS[tone]}`}>
+                {waiting > 99 ? '99+' : waiting}
               </span>
             )}
           </IconButton>

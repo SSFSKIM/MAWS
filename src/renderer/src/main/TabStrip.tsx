@@ -8,7 +8,7 @@
 // names its own (`tab-place.ts`), here and in the All tabs menu.
 import { DropdownMenu } from 'radix-ui';
 import type { TabRef } from '@shared/ipc/schema/layout';
-import { Icon, IconButton } from '../app/IconButton';
+import { Icon, IconButton, PlusIcon } from '../app/IconButton';
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { NEW_CHAT, newChat, requestCloseTab, useSessionCreatorRegistered } from '../keymap/actions-runtime';
@@ -76,6 +76,8 @@ export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(element);
+    // A renamed title or a newly selected tab can change the fit without resizing the strip.
+    element.querySelectorAll('[role="tab"]').forEach((tab) => observer?.observe(tab));
     return () => observer?.disconnect();
   }, [state?.tabs]);
 
@@ -169,7 +171,7 @@ export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean
   const stop = tabs.some((t) => t.id === state.activeTabId) ? state.activeTabId : tabs[0]?.id;
 
   return (
-    <div className="relative flex h-full min-w-0 items-stretch [-webkit-app-region:no-drag]">
+    <div className="relative flex h-full min-w-0 items-stretch pl-1 [-webkit-app-region:no-drag]">
       <div
         ref={strip}
         role="tablist"
@@ -227,9 +229,7 @@ function NewSessionButton({ pane }: { pane: Pane }) {
   return (
     // board ticket 815: the named glyph; greyed, it keeps Tab and says why
     <NamedGlyph label={NEW_CHAT} unavailable={canCreate ? null : 'Not available here'} onClick={() => void newChat({ pane })} className={`${GLYPH_BUTTON} mx-1 self-center`}>
-      <span aria-hidden className="text-ui leading-none">
-        +
-      </span>
+      <PlusIcon />
     </NamedGlyph>
   );
 }
@@ -239,6 +239,6 @@ function OverflowTab({ tab, place }: { tab: TabRef; place: string | null }) {
   const label = useTabLabel(tab);
   const after = place ?? label.secondary;
   return <DropdownMenu.RadioItem value={tab.id} aria-label={tabName(label, place)} className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-ui outline-none data-highlighted:bg-bg-hover data-[state=checked]:bg-bg-active">
-    <span>{label.title}{after && <small className="ml-2 text-fg-muted">{after}</small>}</span>
+    <span className="min-w-0 wrap-anywhere">{label.title}{after && <small className="ml-2 text-ui-sm text-fg-muted">{after}</small>}</span>
   </DropdownMenu.RadioItem>;
 }

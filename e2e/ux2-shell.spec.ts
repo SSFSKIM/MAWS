@@ -701,7 +701,11 @@ test('UX2: at 900 the sidebar yields; at 620 a surface is a dismissible sheet', 
   expect((await box(main(page))).width, 'the temporary sidebar overlays without squeezing main').toBe(beforeOverlay.width);
   await expect(page.getByRole('button', { name: 'Close sidebar overlay', exact: true })).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await shot(maws, info, 'narrow-sidebar-overlay');
-  await sidebar(page).getByRole('searchbox').focus();
+  const search = sidebar(page).getByRole('searchbox');
+  await search.fill('Harness');
+  await page.keyboard.press('Escape');
+  await expect(search, 'clear the filter before leaving the overlay').toBeFocused();
+  await expect(search).toHaveValue('');
   await page.keyboard.press('Escape');
   await expect(sidebar(page)).toHaveJSProperty('inert', true);
 
@@ -1041,6 +1045,18 @@ test('Acceptance: overflowing tabs remain reachable and F6 visits cards and surf
     await page.getByRole('menuitemradio', { name: 'Diagnostics', exact: true }).click();
     await expect(page.locator('[data-chrome-tabs]').getByRole('tab', { name: 'Diagnostics', exact: true })).toHaveAttribute('aria-selected', 'true');
   }
+
+  // Files used to squeeze even this short selected name down to a handful of letters.
+  await size(maws, 1280, 820);
+  await page.getByRole('button', { name: 'All tabs', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: /^Harness A(?: ·|$)/ }).click();
+  await openSurface(page, 'Files');
+  const title = activeMainTab(page).getByText('Harness A', { exact: true });
+  await expect.poll(() => title.evaluate((el) => {
+    const bounds = el.closest('[role="tablist"]')!.getBoundingClientRect();
+    const name = el.getBoundingClientRect();
+    return name.left >= bounds.left - 1 && name.right <= bounds.right + 1 && el.scrollWidth <= el.clientWidth + 1;
+  }), { message: 'the full selected session name stays in the strip beside Files' }).toBe(true);
   expect(maws.consoleErrors()).toEqual([]);
 });
 

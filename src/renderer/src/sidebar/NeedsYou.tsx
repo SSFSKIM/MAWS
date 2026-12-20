@@ -1,4 +1,4 @@
-// M2 (§2 O1): cross-project attention stays above the tree, independent of its search and hidden projects.
+// Cross-project attention leads the tree while browsing and follows the matches while searching.
 // The attention store supplies one wait-ordered row per session; the existing hover card supplies the request preview.
 // P5 O7 M6 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M6): another machine's session with no record is
 // drawn from its listed row (its title, its machine for a project, the listing's hover card) and opens through its lane's
@@ -6,7 +6,7 @@
 // live ones, drawn muted with the reason in their label, and the heading counts only the live ones.
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { headingOf } from '@shared/attention/headings';
-import { localTaskOf } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { isBoardItem, localTaskOf } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { waitsOnAnswer } from '@shared/attention/kinds'; // UX wave U1b
 import type { AppSessionId } from '@shared/graph/ids'; // P2-C
 import type { SessionRecord } from '@shared/graph/session'; // P5 O7 M6
@@ -97,6 +97,25 @@ interface NeedsYouItemProps {
   onKeyDown(event: KeyboardEvent<HTMLButtonElement>): void;
 }
 
+// Name the decision before the session. These are the same item and summary the hover preview
+// opens, never a guess from transcript text. Keep the canonical heading in the accessible name.
+function waitLine(item: NeedsYouRow['oldest']): string {
+  const summary = item.summary.trim();
+  const heading = headingOf(item).text;
+  if (item.kind === 'plan') return 'Review plan';
+  if (!summary || summary === heading) return heading;
+  if (isBoardItem(item.id)) return `Task · ${summary}`;
+  switch (item.kind) {
+    case 'question':
+    case 'async_input':
+      return summary;
+    case 'permission':
+      return `Review ${summary}`;
+    default:
+      return `${heading} · ${summary}`;
+  }
+}
+
 // P5 O6 M5 (P5 Decision Log 28): a row marks its machine as the tree's session rows do, `@<name>` for another machine's
 // (T1), its title greyed with "offline" in that place while the machine is offline (T2); a session of no project is
 // labelled with its machine's name, as its machine's own row is (T3). P5 O7 M6: a listed session's row is labelled with
@@ -142,6 +161,7 @@ function NeedsYouItem({ row, labels, selected, tabStop, onFocus, onBlur, onKeyDo
           data-offline={machine.offline || undefined}
           data-greyed={greyed || undefined}
           aria-label={why === null ? label : `${label}, ${why}`}
+          aria-description={row.oldest.summary === reason ? undefined : row.oldest.summary}
           aria-current={selected ? 'page' : undefined}
           tabIndex={tabStop ? 0 : -1}
           onFocus={onFocus}
@@ -149,13 +169,20 @@ function NeedsYouItem({ row, labels, selected, tabStop, onFocus, onBlur, onKeyDo
           onKeyDown={onKeyDown}
           onClick={(event) => open(event.metaKey ? { how: 'tab' } : {})}
           onAuxClick={(event) => event.button === 1 && open({ how: 'tab' })}
-          className={`flex h-(--row-h) w-full cursor-default items-center gap-[7px] rounded-sm px-[9px] text-left outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 ${selected ? 'bg-bg-active' : ''}`}
+          className={`flex w-full cursor-default items-start gap-2 rounded-sm px-2 py-1.5 text-left outline-focus select-none focus-visible:outline-2 focus-visible:-outline-offset-2 ${selected ? 'bg-bg-active' : 'hover:bg-bg-hover'}`}
         >
-          {/* the question sheet's C3 M4 (L5): a row whose waiting items are all sheet questions is calm, its mark in the info tone */}
-          <span aria-hidden data-tone={greyed ? 'greyed' : row.calm ? 'calm' : 'warning'} className={`shrink-0 ${greyed ? 'text-fg-faint' : row.calm ? 'text-info' : 'text-warning'}`}>◐</span>
-          <span className={`min-w-0 flex-1 truncate text-ui ${greyed ? 'text-fg-muted' : machine.offline ? 'text-fg-faint' : 'text-fg'}`}>{title}</span>
-          <MachineChip address={row.appSessionId} className="max-w-[25%]" />
-          <span className="max-w-[30%] truncate text-ui-sm text-fg-muted">{project}</span>
+          <span aria-hidden data-tone={greyed ? 'greyed' : row.calm ? 'calm' : 'warning'}
+            className={`w-[18px] shrink-0 text-center text-ui font-medium leading-5 ${greyed ? 'text-fg-muted' : row.calm ? 'text-info' : 'text-warning'}`}>
+            {isBoardItem(row.oldest.id) ? '◐' : headingOf(row.oldest).char}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className={`block truncate text-ui font-medium leading-5 ${greyed || machine.offline ? 'text-fg-muted' : 'text-fg'}`}>{waitLine(row.oldest)}</span>
+            <span className="flex items-baseline gap-1.5 text-ui-sm leading-[18px] text-fg-muted">
+              <span className={`min-w-0 flex-1 truncate ${machine.offline ? 'text-fg-faint' : ''}`}>{title}</span>
+              <span className="max-w-[35%] truncate">{project}</span>
+              <MachineChip address={row.appSessionId} className="max-w-[30%]" />
+            </span>
+          </span>
         </button>
       </RowCard>
     </li>

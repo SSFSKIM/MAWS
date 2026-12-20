@@ -1,11 +1,11 @@
-// The sidebar (§5.1 as amended 2026-10-01, W11; C5 execution document, M3): Codex's flat tree under the New chat row and
+// The sidebar (§5.1 as amended 2026-10-01, W11; C5 execution document, M3): the project tree under the New chat row and
 // one search field. The project rows (P5 O6 M5: org projects, each holding every machine's sessions of it), most recently
 // active first, five of them and then "Show more" for the rest, with each machine's own row last (its sessions with no
 // checkout, in place of "Other sessions"); each expands in place to its sessions (`ProjectRow.tsx`), and which are expanded persists in the
 // `regions` layout key (`expandedProjects`), so a relaunch shows what the person left; the search and the "Show more"
 // reveals do not persist. The search filters every project (by name, or holding a matching session) and shows each
-// listed project open on its matching sessions without changing what is expanded. M2 restores Needs you above the
-// tree, independent of search and hidden projects, from the same attention table as the Overview. One context menu
+// listed project open on its matching sessions without changing what is expanded. Needs you follows local results during a
+// search and otherwise leads the tree, from the same attention table as the Overview. One context menu
 // serves every row, and the tree is one roving tab stop (`tree.ts`). A project removed from the sidebar (I5) is listed
 // nowhere, its sessions with it, and "Hidden projects…" at the end offers it back. P5 O8 M2: other machines' listed
 // sessions the member owns join their rows' sessions (`projectItems`), under the same caps and search. P5 O8 M5: other
@@ -210,7 +210,26 @@ function SidebarBody() {
       items: holdOrder(entry.items, previous.get(entry.key)?.items ?? [], sidebarSessionId),
     }));
   }, [rankedEntries, settledOrder, holding]);
+  const [settledWaits, setSettledWaits] = useState(rows);
+  if (!holding && settledWaits !== rows) setSettledWaits(rows);
+  const waitingRows = useMemo(() => holding ? holdOrder(rows, settledWaits, (row) => row.appSessionId) : rows, [holding, rows, settledWaits]);
   const searching = query.trim() !== '';
+  // Start each search at the top, without losing the browsing position or scrolling on live updates.
+  const beforeSearch = useRef<number | null>(null);
+  const changeQuery = (value: string) => {
+    if (!searching && value.trim()) beforeSearch.current = scroller.current?.scrollTop ?? null;
+    setQuery(value);
+  };
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (query.trim()) {
+      el.scrollTop = 0;
+    } else if (beforeSearch.current !== null) {
+      el.scrollTop = beforeSearch.current;
+      beforeSearch.current = null;
+    }
+  }, [query]);
   const matches = useMemo(() => sessionMatcher(query, projects), [query, projects]);
   const itemMatches = useMemo(() => {
     const matchesListed = listedMatcher(query);
@@ -466,6 +485,8 @@ function SidebarBody() {
   const tree = { tabStop, selected, onFocusItem: setFocused, onPick: (id: AppSessionId) => setPicked({ id, over: selectedTab }), onHideAct: hideAct };
   const selectedKey = everyEntry.find((entry) => entry.machine === null && selected !== null && entry.sessions.some((r) => r.appId === selected))?.key ?? null; // the filter's own: an org row's
   const listEmpty = everyEntry.length === 0;
+  const needsYou = <NeedsYou rows={waitingRows} greyed={greyedRows} selected={selected} onEmptyFocus={() => search.current?.querySelector('input')?.focus()} />;
+  const matchCount = searching ? shown.reduce((count, group) => count + group.sessions.length, 0) : 0;
   const moreProjects = <ShowMoreRow id={MORE_PROJECTS} level={1} onShow={() => showMore(null)} />;
 
   return (
@@ -479,15 +500,24 @@ function SidebarBody() {
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) { focusOwner.current = null; setFocusWithin(false); }
         }}>
-        <SidebarDestinations>
+        <SidebarDestinations searching={searching}>
           <div ref={search}>
-            <Search value={query} onChange={setQuery} label="Search projects and sessions" onSearch={openPalette} chord={searchChord} onLeave={() => {
+            <Search value={query} onChange={changeQuery} label="Search projects and sessions" onSearch={openPalette} chord={searchChord} onLeave={() => {
+              if (searching) {
+                const first = nodes.find((node) => node.kind === 'session' || node.kind === 'listed') ?? nodes[0];
+                if (first) focusItem(first.id);
+                return;
+              }
               const waiting = scroller.current?.querySelector<HTMLButtonElement>('[data-needs-you][tabindex="0"]');
               if (waiting) waiting.focus();
               else if (tabStop) focusItem(tabStop);
             }} />
+            <div role={searching ? 'status' : undefined} aria-live="polite" className="px-2 text-ui-sm text-fg-muted">
+              {searching && (listed.length === 0 ? 'No projects match' :
+                `${listed.length} project${listed.length === 1 ? '' : 's'} · ${matchCount} session${matchCount === 1 ? '' : 's'}`)}
+            </div>
             {searching && <button type="button" onClick={() => openConversationSearch(query.trim())}
-              className="mb-1 w-full rounded-sm px-[9px] py-1.5 text-left text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2">
+              className="mb-1 w-full rounded-sm px-[9px] py-1.5 text-left text-ui-sm text-fg-muted outline-focus hover:bg-bg-hover focus-visible:outline-2">
               {SEARCH_IN_CONVERSATIONS}
             </button>}
           </div>
@@ -505,16 +535,14 @@ function SidebarBody() {
               }}
               className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2.5 [scrollbar-width:thin]"
             >
-              <NeedsYou rows={rows} greyed={greyedRows} selected={selected} onEmptyFocus={() => search.current?.querySelector('input')?.focus()} />
+              {!searching && needsYou}
               <SectionHeading title="Projects" status={reconnecting ? RECONNECTING : ''}>
                 <ProjectFilter projects={allKnownProjects} index={index} current={selectedKey} selected={projectFilter} onChange={setProjectFilter} />
                 <SortMenu sort={sidebar.sort} />
                 <AddProject />
               </SectionHeading>
-              {listEmpty && !reconnecting && <EmptyProjects /* ticket 407: not while this Mac's read is refused */ />}
-              {listed.length === 0 ? (
-                searching && <p className="m-0 px-[9px] py-1.5 text-ui-sm text-fg-faint">No projects match</p>
-              ) : (
+              {listEmpty && !searching && !reconnecting && <EmptyProjects /* ticket 407: not while this Mac's read is refused */ />}
+              {listed.length > 0 && (
                 <div role="tree" aria-label="Projects" onKeyDown={onTreeKeyDown} onClickCapture={() => setPicked(null)} /* a listed row picks itself after this */ className="flex flex-col gap-px">
                   {shown.map((group, i) => (
                     <Fragment key={group.entry.key}>
@@ -525,11 +553,12 @@ function SidebarBody() {
                   {moreAt === shown.length && moreProjects}
                 </div>
               )}
+              {searching && needsYou}
               {(hiddenProjects.length > 0 || registry.removals.length > 0) && !searching && (
                 <button
                   type="button"
                   onClick={() => openDialog({ kind: 'hiddenProjects' })}
-                  className="mt-1 flex h-(--row-h) w-full cursor-default items-center rounded-sm pr-[9px] pl-[30px] text-left text-ui-sm text-fg-muted outline-accent select-none hover:bg-bg-hover hover:text-fg focus-visible:outline-2"
+                  className="mt-1 flex h-(--row-h) w-full cursor-default items-center rounded-sm pr-[9px] pl-[30px] text-left text-ui-sm text-fg-muted outline-focus select-none hover:bg-bg-hover hover:text-fg focus-visible:outline-2"
                 >
                   Hidden projects…
                 </button>
@@ -539,7 +568,7 @@ function SidebarBody() {
                 <button
                   type="button"
                   onClick={() => openDialog({ kind: 'archived', projectId: null })}
-                  className="mt-1 flex h-(--row-h) w-full cursor-default items-center rounded-sm pr-[9px] pl-[30px] text-left text-ui-sm text-fg-muted opacity-0 outline-accent select-none group-focus-within/sidebar:opacity-100 group-hover/sidebar:opacity-100 hover:bg-bg-hover hover:text-fg focus-visible:outline-2"
+                  className="mt-1 flex h-(--row-h) w-full cursor-default items-center rounded-sm pr-[9px] pl-[30px] text-left text-ui-sm text-fg-muted opacity-0 outline-focus select-none group-focus-within/sidebar:opacity-100 group-hover/sidebar:opacity-100 hover:bg-bg-hover hover:text-fg focus-visible:outline-2"
                 >
                   Archived sessions…
                 </button>
@@ -571,8 +600,8 @@ function SortMenu({ sort }: { sort: SidebarSort }) {
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
-        <IconButton label="Sort sessions" className="size-[22px]">
-          <SortIcon className="size-[13px]" />
+        <IconButton label="Sort sessions" className="size-6!">
+          <SortIcon className="size-4" />
         </IconButton>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -597,17 +626,20 @@ function SortMenu({ sort }: { sort: SidebarSort }) {
   );
 }
 
-// New chat (M2): directly under the sidebar wordmark, above the search and tree, as Codex's first nav row sits above its
-// projects (readable/chatgpt-26.928.40906/renderer/app/app-initial-27bc4044d9e8.js:519957-519987, 520284-520293). It
-// is `newChat` (U13a): in the current project, else in none ("Choose a project").
-function SidebarDestinations({ children }: { children: ReactNode }) {
-  return <nav aria-label="App destinations" className="shrink-0 px-2.5 pt-2.5 pb-1">
+// Keep the keyboard route from Search through the destinations to the waiting list while browsing.
+// When narrowing, use that space for the results; the toolbar's Overview and New chat stay in reach.
+function SidebarDestinations({ children, searching = false }: { children: ReactNode; searching?: boolean }) {
+  return <nav aria-label="App destinations" className="shrink-0 px-2.5 pt-2 pb-1 [&>[data-tasks-row]>svg]:size-[18px] [&>[data-tasks-row]]:gap-2">
     {children}
-    <NewChatRow />
-    <TasksRow /* the Task Board's B3 M2 (N1): drawn while the board is on */ />
-    <DestinationRow kind="projects" />
-    <ArtifactsRow />
-    <DestinationRow kind="customize" />
+    {!searching && (
+      <>
+        <NewChatRow />
+        <TasksRow />
+        <DestinationRow kind="projects" />
+        <ArtifactsRow />
+        <DestinationRow kind="customize" />
+      </>
+    )}
   </nav>;
 }
 
@@ -619,12 +651,12 @@ function DestinationRow({ kind }: { kind: 'projects' | 'customize' }) {
   const label = { projects: 'Projects', customize: 'Customize' }[kind];
   const open = () => { if (kind === 'projects') openProjects(); else openCustomize(); };
   return <button type="button" aria-current={current ? 'page' : undefined} onClick={open}
-    className={`flex h-(--row-h) w-full cursor-default items-center gap-[7px] rounded-sm pr-1 pl-[9px] text-ui text-fg outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 ${current ? 'bg-bg-active' : ''}`}>
-    {kind === 'projects' ? <FolderIcon className="size-[13px]" /> : <CustomizeIcon />}
+    className={`flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none focus-visible:outline-2 ${current ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}>
+    {kind === 'projects' ? <FolderIcon className="size-[18px]" /> : <CustomizeIcon />}
     <span className="min-w-0 flex-1 truncate text-left">{label}</span>
   </button>;
 }
-const CustomizeIcon = () => <svg viewBox="0 0 16 16" aria-hidden className="size-[13px] shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-width:1.5]">
+const CustomizeIcon = () => <svg viewBox="0 0 16 16" aria-hidden className="size-[18px] shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-width:1.3]">
   <path d="M2 4h3m4 0h5M2 12h7m4 0h1" /><circle cx="7" cy="4" r="2" /><circle cx="11" cy="12" r="2" />
 </svg>;
 
@@ -640,9 +672,9 @@ function NewChatRow() {
         type="button"
         aria-label={NEW_CHAT}
         onClick={() => void newChat()}
-        className={`group/new flex h-(--row-h) w-full cursor-default items-center gap-[7px] rounded-sm pr-1 pl-[9px] text-ui text-fg outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 ${UNAVAILABLE_LOOK}`}
+        className={`group/new flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none hover:bg-bg-hover focus-visible:outline-2 ${UNAVAILABLE_LOOK}`}
       >
-        <NewChatIcon className="size-[13px]" />
+        <NewChatIcon className="size-[18px]" />
         <span className="min-w-0 flex-1 truncate text-left">{NEW_CHAT}</span>
         {chord && <kbd className="font-ui text-ui-sm text-fg-faint opacity-0 group-hover/new:opacity-100 group-focus-visible/new:opacity-100">{chord}</kbd>}
       </button>
@@ -654,7 +686,7 @@ const NOT_HERE = 'Not available here'; // a greyed control's reason, its tip and
 
 // A pencil over a square, the new-chat glyph (tokens only: it draws in the current colour).
 const NewChatIcon = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 16 16" aria-hidden className={`shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.5] ${className ?? ''}`}>
+  <svg viewBox="0 0 16 16" aria-hidden className={`shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.3] ${className ?? ''}`}>
     <path d="M7 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V9" />
     <path d="M11.5 2.5l2 2L8 10H6V8z" />
   </svg>
@@ -670,9 +702,9 @@ function ArtifactsRow() {
       type="button"
       aria-current={current ? 'page' : undefined}
       onClick={openArtifacts}
-      className={`flex h-(--row-h) w-full cursor-default items-center gap-[7px] rounded-sm pr-1 pl-[9px] text-ui text-fg outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 ${current ? 'bg-bg-active' : ''}`}
+      className={`flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none focus-visible:outline-2 ${current ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}
     >
-      <ArtifactsIcon className="size-[13px]" />
+      <ArtifactsIcon className="size-[18px]" />
       <span className="min-w-0 flex-1 truncate text-left">Artifacts</span>
     </button>
   );
@@ -680,7 +712,7 @@ function ArtifactsRow() {
 
 // A grid of four squares, the library's glyph (tokens only: it draws in the current colour).
 const ArtifactsIcon = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 16 16" aria-hidden className={`shrink-0 fill-none stroke-current [stroke-linejoin:round] [stroke-width:1.5] ${className ?? ''}`}>
+  <svg viewBox="0 0 16 16" aria-hidden className={`shrink-0 fill-none stroke-current [stroke-linejoin:round] [stroke-width:1.3] ${className ?? ''}`}>
     <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
     <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
     <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
@@ -722,7 +754,7 @@ function Footer() {
         shortcut={chord}
         unavailable={settings ? null : NOT_HERE}
         onClick={() => runAction('settings.open')}
-        className="ml-auto inline-flex size-7 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2"
+        className="ml-auto inline-flex size-7 items-center justify-center rounded-sm text-fg-muted outline-focus hover:bg-bg-hover hover:text-fg focus-visible:outline-2"
       >
         <GearIcon />
       </NamedGlyph>

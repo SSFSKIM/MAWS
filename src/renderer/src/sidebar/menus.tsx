@@ -236,7 +236,7 @@ export function RowHideButton({ appSessionId }: { appSessionId: AppSessionId }) 
         event.stopPropagation();
         act();
       }}
-      className="hidden size-[22px] shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent group-hover/session:inline-flex group-focus-within/session:inline-flex hover:bg-bg-active hover:text-fg focus-visible:outline-2">
+      className="hidden size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-focus group-hover/session:inline-flex group-focus-within/session:inline-flex hover:bg-bg-active hover:text-fg focus-visible:outline-2">
       {hidden ? <EyeIcon /> : <EyeOffIcon />}
     </NamedGlyph>
   );
@@ -244,13 +244,13 @@ export function RowHideButton({ appSessionId }: { appSessionId: AppSessionId }) 
 
 // An eye, and the eye struck through (lucide's `eye` and `eye-off` redrawn on the 16px grid), in the current colour.
 const EyeIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden className="size-[13px] shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.5]">
+  <svg viewBox="0 0 16 16" aria-hidden className="size-4 shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.5]">
     <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" />
     <circle cx="8" cy="8" r="2" />
   </svg>
 );
 const EyeOffIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden className="size-[13px] shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.5]">
+  <svg viewBox="0 0 16 16" aria-hidden className="size-4 shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.5]">
     <path d="M6.6 3.7A6.6 6.6 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.6 2.1M4.3 4.9A11 11 0 0 0 1.5 8S3.9 12.5 8 12.5c1.3 0 2.4-.4 3.3-1M6.6 6.6a2 2 0 0 0 2.8 2.8M2 2l12 12" />
   </svg>
 );
@@ -429,8 +429,8 @@ export function SessionOverflow({ appSessionId, title }: { appSessionId: AppSess
   return <DropdownMenu.Root modal={false}>
     <DropdownMenu.Trigger asChild>
       <button type="button" tabIndex={-1} aria-label={`Actions for ${title}`} onClick={(e) => e.stopPropagation()}
-        className="hidden size-[22px] shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent group-hover/session:inline-flex group-focus-within/session:inline-flex hover:bg-bg-active focus-visible:outline-2 data-[state=open]:inline-flex">
-        <svg viewBox="0 0 16 16" aria-hidden className="size-[13px] fill-current"><circle cx="3" cy="8" r="1" /><circle cx="8" cy="8" r="1" /><circle cx="13" cy="8" r="1" /></svg>
+        className="hidden size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-focus group-hover/session:inline-flex group-focus-within/session:inline-flex hover:bg-bg-active focus-visible:outline-2 data-[state=open]:inline-flex">
+        <svg viewBox="0 0 16 16" aria-hidden className="size-4 fill-current"><circle cx="3" cy="8" r="1" /><circle cx="8" cy="8" r="1" /><circle cx="13" cy="8" r="1" /></svg>
       </button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={4} onClick={(e) => e.stopPropagation()} onCloseAutoFocus={keepMovedFocus}

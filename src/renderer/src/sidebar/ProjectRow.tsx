@@ -1,13 +1,6 @@
-// One project in Codex's flat tree (§5.1 as amended 2026-10-01, W11, I4 and I8): a 36px disclosure row (Codex's is 30px;
-// the owner asked for a little taller) with a folder that opens while expanded and no chevron, the name, the waiting (◐,
-// warning) and working (●, accent) counts while collapsed, and its actions on hover in their place (Codex's hover swaps
-// the collapsed status for its actions: readable/chatgpt-26.928.40906/renderer/app/app-initial-27bc4044d9e8.js:543909-
-// 543917 for the folders, :544150 and :466180 for the swap). A click, Enter or Space expands it in place with the shared
-// disclosure motion (`ui/disclosure.tsx`, Codex's group motion at :377892-377927), no slide. Expanded, its sessions in
-// one flat list of 30px rows (pinned first, worktree sessions marked by their ⎇ branch), their titles under the
-// project's name as Codex's leading slot sets them (:437865-437867), at most five, then "Show more" to eight; a gap
-// after the group (Codex's `pb-2`, :377821). A project's hover card is `ProjectHoverCard.tsx` (I6). The pre-W5 group
-// (`ProjectGroup.tsx` at 6d50bf26^) is the template. P5 O6 M5 (P5 Decision Log 28): a row is an org project's, its
+// A project is a disclosure. Its folder is also the hint for the chevron on hover; counts give way to
+// the same quick actions on hover or keyboard focus. Search results are already open and stay open.
+// P5 O6 M5 (P5 Decision Log 28): a row is an org project's, its
 // sessions from every machine, and it names no machine (T4); its actions act on its checkout (`entry.project`), and New
 // chat only on this machine's (another machine's is O7's picker). Each machine's own row (T3: its name, after the
 // projects) is the same row without hover actions or a card, with a context menu for its archived sessions. A row whose
@@ -94,12 +87,19 @@ export function ProjectRow({ entry, open, sessions, more, hidden = NO_HIDDEN, ma
     <div
       data-project-line
       onClick={() => onToggle(key)}
-      className="group/line flex h-9 [content-visibility:auto] [contain-intrinsic-size:auto_36px] cursor-default items-center gap-[7px] rounded-sm pr-1 pl-[9px] select-none hover:bg-bg-hover group-focus-visible/project:outline-2 group-focus-visible/project:-outline-offset-2 group-focus-visible/project:outline-accent"
+      className="group/line flex h-9 [content-visibility:auto] [contain-intrinsic-size:auto_36px] cursor-default items-center gap-2 rounded-sm pr-1 pl-2 select-none hover:bg-bg-hover group-focus-visible/project:outline-2 group-focus-visible/project:-outline-offset-2 group-focus-visible/project:outline-focus"
     >
-      {open ? <FolderOpenIcon className={`size-[13px] ${project ? 'text-fg-muted' : 'text-fg-faint'}`} /> : <FolderIcon className={`size-[13px] ${project ? 'text-fg-muted' : 'text-fg-faint'}`} />}
-      <span className={`min-w-0 flex-1 truncate text-ui ${offline ? 'text-fg-faint' : project ? 'text-fg' : 'text-fg-muted'}`}>{name}</span>
+      <span className="relative flex size-[18px] shrink-0 items-center justify-center text-fg-muted">
+        <span className={matchCount === undefined ? 'group-hover/line:invisible group-focus-visible/project:invisible' : ''}>
+          {open ? <FolderOpenIcon className="size-[18px]" /> : <FolderIcon className="size-[18px]" />}
+        </span>
+        {matchCount === undefined && (
+          <ChevronDownIcon className={`invisible absolute size-4 transition-transform group-hover/line:visible group-focus-visible/project:visible motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
+        )}
+      </span>
+      <span className={`min-w-0 flex-1 truncate text-ui font-medium ${offline ? 'text-fg-faint' : project ? 'text-fg' : 'text-fg-muted'}`}>{name}</span>
       {machinesLine !== null && (
-        <span data-row-machines title={machinesLine} className="max-w-[45%] shrink-0 truncate text-ui-sm text-fg-faint group-hover/line:hidden group-focus-visible/project:hidden">
+        <span data-row-machines title={machinesLine} className="max-w-[36%] truncate text-ui-sm text-fg-muted group-hover/line:hidden group-focus-visible/project:hidden">
           {machinesLine}
         </span>
       )}
@@ -193,7 +193,7 @@ export function ProjectRow({ entry, open, sessions, more, hidden = NO_HIDDEN, ma
 }
 
 const ACTION =
-  'inline-flex size-[22px] shrink-0 items-center justify-center rounded-sm text-fg-muted hover:bg-bg-active hover:text-fg disabled:text-fg-faint disabled:hover:bg-transparent';
+  'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted hover:bg-bg-active hover:text-fg disabled:text-fg-faint disabled:hover:bg-transparent';
 
 const NOT_HERE = 'Not available here'; // a greyed action's reason, its tip and its description (board ticket 815)
 
@@ -213,7 +213,7 @@ function PeopleAction({ rowKey, name, people }: { rowKey: ProjectKey; name: stri
       }}
       className={`${ACTION} aria-pressed:bg-bg-active aria-pressed:text-fg`}
     >
-      <PeopleIcon className="size-[13px]" />
+      <PeopleIcon className="size-4" />
     </NamedGlyph>
   );
 }
@@ -248,7 +248,7 @@ function ProjectActions({ projectId, rowKey, name, people, registry }: { project
         }}
         className={ACTION}
       >
-        <SearchIcon className="size-[13px]" />
+        <SearchIcon className="size-4" />
       </NamedGlyph>
       <NamedGlyph
         tabIndex={-1}
@@ -261,7 +261,7 @@ function ProjectActions({ projectId, rowKey, name, people, registry }: { project
         }}
         className={ACTION}
       >
-        <Icon className="size-[13px]"><path d="M3 8h10" /></Icon>
+        <Icon className="size-4"><path d="M3 8h10" /></Icon>
       </NamedGlyph>
       <NamedGlyph
         tabIndex={-1}
@@ -273,7 +273,7 @@ function ProjectActions({ projectId, rowKey, name, people, registry }: { project
         }}
         className={ACTION}
       >
-        <PlusIcon className="size-[13px]" />
+        <PlusIcon className="size-4" />
       </NamedGlyph>
     </span>
   );
@@ -293,7 +293,7 @@ export function ShowMoreRow({ id, level, onShow }: { id: string; level: 1 | 2; o
       data-kind="more"
       onFocus={(event) => event.target === event.currentTarget && tree.onFocusItem(id)}
       onClick={onShow}
-      className="flex h-(--row-h) cursor-default items-center rounded-sm pr-[9px] pl-[30px] text-ui-sm text-fg-muted outline-accent select-none hover:bg-bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2"
+      className="flex h-(--row-h) cursor-default items-center rounded-sm pr-[9px] pl-[30px] text-ui-sm text-fg-muted outline-focus select-none hover:bg-bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2"
     >
       Show more
     </div>
@@ -316,7 +316,7 @@ export function HiddenRow({ id, count, open, onToggle }: { id: string; count: nu
       data-kind="hidden"
       onFocus={(event) => event.target === event.currentTarget && tree.onFocusItem(id)}
       onClick={onToggle}
-      className="flex h-(--row-h) cursor-default items-center gap-[5px] rounded-sm pr-[9px] pl-[30px] text-ui-sm text-fg-muted outline-accent select-none hover:bg-bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2"
+      className="flex h-(--row-h) cursor-default items-center gap-[5px] rounded-sm pr-[9px] pl-[30px] text-ui-sm text-fg-muted outline-focus select-none hover:bg-bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2"
     >
       {HIDDEN.row(count)}
       <ChevronDownIcon className={`size-[11px] shrink-0 transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
@@ -332,7 +332,7 @@ const PeopleIcon = ({ className }: { className?: string }) => (
   </Icon>
 );
 
-// A folder with its front swung open (Codex's `folder-open` beside `folder` for an expanded project).
+// Expanded project.
 const FolderOpenIcon = ({ className }: { className?: string }) => (
   <Icon className={className}>
     <path d="M2 13V4h5l1.5 2H13v1.5M2 13l1.6-5.5H15L13.4 13z" />
