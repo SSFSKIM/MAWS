@@ -66,6 +66,54 @@ describe('session visibility', () => {
     expect(fake.invoked('attention.viewing').at(-1)).toEqual({ appSessionId: A });
   });
 
+  it('keeps a split conversation floated in its open card mounted under Overview without reading it', () => {
+    useLayout.getState().openSession(A);
+    useLayout.getState().openSession(B, { split: true });
+    floatSplit(`session:${A}`);
+    expect(sent()).toHaveLength(2);
+    useLayout.getState().setOverviewOpen(true);
+    expect(sent().slice(2)).toEqual(expect.arrayContaining([
+      { appSessionId: A, visible: false },
+      { appSessionId: B, visible: false },
+    ]));
+    expect(sent()).toHaveLength(4);
+    expect(fake.invoked('attention.onScreen').at(-1)).toEqual({ shown: [A, B].sort() });
+    useSessions.setState({ records: new Map([[A, record(A, { unread: true })], [B, record(B)]]) });
+    expect(sent()).toHaveLength(4);
+    useLayout.getState().setOverviewOpen(false);
+    expect(sent().slice(4)).toEqual(expect.arrayContaining([
+      { appSessionId: A, visible: true },
+      { appSessionId: B, visible: true },
+    ]));
+    expect(sent()).toHaveLength(6);
+  });
+
+  // Opening Overview docks a maximized or floating side column in the same write that covers main, so no subscriber
+  // sees main uncovered for a moment and a conversation hidden throughout is never reported read.
+  it('reports nothing transient when Overview opens over a maximized side column or a floating chat pill', () => {
+    useLayout.getState().openSession(A);
+    showSurface(A, 'terminal');
+    useLayout.getState().setPanel({ maximized: true });
+    expect(sent()).toEqual([
+      { appSessionId: A, visible: true },
+      { appSessionId: A, visible: false },
+    ]);
+    const viewing = fake.invoked('attention.viewing').length;
+    useLayout.getState().setOverviewOpen(true);
+    expect(useLayout.getState().regions.panel.maximized).toBe(false);
+    expect(sent()).toHaveLength(2);
+    expect(fake.invoked('attention.viewing')).toHaveLength(viewing);
+    useLayout.getState().setOverviewOpen(false);
+    expect(sent().slice(2)).toEqual([{ appSessionId: A, visible: true }]);
+
+    useLayout.getState().setPanel({ floating: true });
+    closeCard();
+    expect(sent().slice(3)).toEqual([{ appSessionId: A, visible: false }]);
+    useLayout.getState().setOverviewOpen(true);
+    expect(useLayout.getState().regions.panel.floating).toBe(false);
+    expect(sent()).toHaveLength(4);
+  });
+
   it('leaves a remote arrival unread while reviewing requests', () => {
     const remote = addressOf(OTHER_MACHINE, 'app-overview' as AppSessionId);
     useSessions.setState({ records: new Map([[remote, record(remote)]]), listedMachines: new Set([OTHER_MACHINE]) });

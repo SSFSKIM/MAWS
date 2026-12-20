@@ -487,7 +487,7 @@ export function createLayoutStore() {
     // architect's ruling on M5): while the Overview is over the main region, the side column is docked. The Overview
     // opened over a page docks nothing (the page writes nothing of the side column), so a write that closes the page
     // under the Overview docks the column then.
-    const commit = (nextMain: Strip, nextRegions: LayoutRegions, also?: Partial<Pick<LayoutState, 'destination' | 'settings'>>) => {
+    const commit = (nextMain: Strip, nextRegions: LayoutRegions, also?: Partial<Pick<LayoutState, 'destination' | 'settings' | 'overviewOpen'>>) => {
       const docks = also?.destination === null && get().destination !== null && get().overviewOpen;
       if (docks && !get().hydrated) earlyRegions.push(docked);
       const next = reconcileFold(get().main, { main: model.titleTabs(nextMain, titleOf), regions: docks ? docked(nextRegions) : nextRegions });
@@ -922,8 +922,12 @@ export function createLayoutStore() {
         // Overview lives over main, so opening it restores main, including when regions are still hydrating. UX wave
         // U7b: it opens over a page, which stays, and closes the Settings dialog; over a page it docks nothing until the
         // page closes under it (`commit`).
-        if (overviewOpen && get().destination === null) get().revealMain();
-        set({ overviewOpen, ...(overviewOpen && get().settings !== null ? { settings: null } : {}) });
+        // The docking and the flag land in one write, so no subscriber sees main uncovered between them (a conversation
+        // hidden under a maximized or floating column would be reported read).
+        const also = { overviewOpen, ...(overviewOpen && get().settings !== null ? { settings: null } : {}) };
+        if (!(overviewOpen && get().destination === null)) return set(also);
+        if (!get().hydrated) earlyRegions.push(docked);
+        commit(get().main, docked(get().regions), also);
       },
       setOverviewRect: (overview) => regions((r) => ({ ...r, overview })),
       setPanelTabPinned(appSessionId, tabId, pinned) {

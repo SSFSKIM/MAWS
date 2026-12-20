@@ -28,7 +28,7 @@ import { showRemote } from '../lane-b/remote-reading'; // P5 O8 M6a
 import { sideChildrenShown, useSidePane } from '../side/store'; // E3
 import { useCommentCard } from '../side/card/store'; // P2-E1
 import { panelInMain } from '../app/regions'; // P3-G
-import { openCardSession, useFloatingCard } from '../shell/floating'; // P3-G
+import { cardHost, openCardSession, useFloatingCard } from '../shell/floating'; // P3-G
 
 export function visibleSessions(
   layout: LayoutState,
@@ -65,9 +65,11 @@ export function visibleSessions(
   // P2-E1 end
   // Peers M3: the peers whose conversation a Peers drill-in draws on screen (it publishes one only then)
   for (const peer of useCommentCard.getState().shownPeers.keys()) if (records.has(peer)) visible.add(peer);
-  // P3-G start: the session the open floating card draws (either card, P4-B3)
+  // P3-G start: the session the open floating card draws (either card, P4-B3). The split's card holds a main
+  // conversation, so under Overview it stays mounted but is not read, as the panes are.
   const floating = openCardSession(layout);
-  if (floating !== null && records.has(floating)) visible.add(floating);
+  const coveredSplit = purpose === 'reading' && layout.overviewOpen && cardHost(layout) === 'split';
+  if (floating !== null && !coveredSplit && records.has(floating)) visible.add(floating);
   // P3-G end
   return visible;
 }
