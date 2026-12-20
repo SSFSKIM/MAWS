@@ -1,18 +1,15 @@
 import { createReadStream, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
-import { roster, version, deadline, streamMarkers } from './scenarios.ts';
-import { applicability, hostMarks, readAttempt, requireEvidence, EvidenceError } from './evidence.ts';
-import { headerSchema, packetSchema, evaluate } from './run.ts';
+import { roster } from './scenarios.ts';
+import { readAttempt, requireEvidence, EvidenceError } from './evidence.ts';
+import { headerSchema, exportCatalog, evaluate } from './run.ts';
 
 const lines = (path: string) => createInterface({ input: createReadStream(path), crlfDelay: Infinity });
 
 async function main([verb, file, other, extra]: string[]) {
   if (verb === 'catalog' && !file) {
-    return {
-      version, deadline, streamMarkers, header: z.toJSONSchema(headerSchema), packet: z.toJSONSchema(packetSchema),
-      roster: roster.map(row => ({ ...row, hops: applicability(row), host: hostMarks(row.scene.effect) })),
-    };
+    return exportCatalog();
   }
   if (verb === 'inspect' && file && !other) {
     const example = z.strictObject({ collection: headerSchema.shape.collection, key: z.string(), index: z.int().nonnegative(), trial: z.unknown() })
