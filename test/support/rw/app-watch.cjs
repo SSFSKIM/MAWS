@@ -29,6 +29,8 @@ module.exports = (root,expiry,extra) => {
   const original = Socket.prototype.write;
   const armed = join(root, 'rw-app-watch');
   const output = join(root, 'rw-app-reads');
+  const staged = join(root, 'rw-history');
+  const rowText=e=>e.kind==='user.message' ? e.content : e.block?.text;
   appendFileSync(output, '');
   const sockets = new WeakMap();
   const claims = new Map();
@@ -65,9 +67,17 @@ module.exports = (root,expiry,extra) => {
     if (request.t!=='req') return send();
     if (request.name==='session.events' || request.name==='fs.agentEvents')
       extra?.(request,reply=>observe(this,request.id,reply));
-    if (!existsSync(armed)) return send();
-    const arm = JSON.parse(readFileSync(armed,'utf8'));
+    const arm = existsSync(armed) ? JSON.parse(readFileSync(armed,'utf8')) : null;
     const {name,input,id} = request;
+    // A background fetch could complete after the gesture. Classify it by
+    // request time, and reject the run rather than price a warm cache hit.
+    if (name==='session.events' && !arm?.window && existsSync(staged)) {
+      const history=JSON.parse(readFileSync(staged,'utf8'));
+      if (history.app===input?.appSessionId && !input.agentId) observe(this,id,value=>{
+        if (value?.events?.some(e=>history.target.includes(rowText(e)))) appendFileSync(join(root,'rw-early-page'),'1');
+      });
+    }
+    if (!arm) return send();
     const start = now();
     function record(kind,extra) {
       const at = now();
@@ -102,13 +112,14 @@ module.exports = (root,expiry,extra) => {
         if (name!=='session.events' || !before || agentId || seek || value.historyUnavailable ||
           value.omitted || value.provisional) return;
         const rows = events.filter(e=>e.kind==='assistant.block.complete' || e.kind==='user.message');
-        const matches = rows.map(e=>arm.window.indexOf(e.block?.text));
+        const matches = rows.map(e=>arm.window.indexOf(rowText(e)));
         const first = matches.findIndex(i=>i>=0);
         if (first<0) return;
         const last = matches.findLastIndex(i=>i>=0);
         const slice = rows.slice(first,last+1);
-        if (!slice.every((e,i)=>e.kind==='assistant.block.complete' && e.block?.type==='text' && !e.aborted &&
-          e.sessionId===arm.engine && e.agentId===null && e.messageUuid && matches[first+i]===matches[first]+i)) return;
+        if (!slice.every((e,i)=>e.sessionId===arm.engine && e.agentId===null && e.seq===null && e.messageUuid &&
+          matches[first+i]===matches[first]+i && (matches[first+i]%2===0 ? e.kind==='user.message' :
+            e.kind==='assistant.block.complete' && e.block?.type==='text' && !e.aborted))) return;
         const ids = slice.map(e=>createHash('sha256').update(e.messageUuid).digest('hex'));
         record('older',{index:matches[first],ids});
         return;

@@ -63,11 +63,35 @@ publish('idle');
 process.once('exit', () => rmSync(presence, { force:true }));
 process.once('SIGTERM', () => process.exit(0));
 let parentUuid = existsSync(transcript) ? JSON.parse(readFileSync(transcript, 'utf8').trimEnd().split('\n').at(-1)).uuid : null;
-function persist(frame) {
+function lineOf(frame) {
   const line = { type: frame.type, message: frame.message, uuid: frame.uuid, parentUuid, sessionId: session, cwd: process.cwd(),
     entrypoint:OWN_ENTRYPOINT, isSidechain: false, userType: 'external', timestamp: new Date().toISOString(), version };
-  appendFileSync(transcript, JSON.stringify(line) + '\n');
   parentUuid = frame.uuid;
+  return JSON.stringify(line) + '\n';
+}
+function persist(frame) { appendFileSync(transcript,lineOf(frame)); }
+
+// A live launch's journal is read from its first event. Only messages
+// preceding that launch belong to the engine's older-history cursor.
+// Stage those ancestors before initialization; never replay them on stdout.
+const historyFile = join(root,'rw-history');
+const history = existsSync(historyFile) ? JSON.parse(readFileSync(historyFile,'utf8')) : null;
+let staged;
+if (history?.app===app && parentUuid===null) {
+  staged=history.ordinal;
+  const answer=get(228).message;
+  const batch=[];
+  for (let i=0;i<32768-32;i++) {
+    const text=record(staged,i);
+    const uuid=randomUUID();
+    const frame=i%2===0 ? {type:'user',uuid,message:{role:'user',content:text}} :
+      {type:'assistant',uuid,message:{...answer,id:'msg_'+uuid,stop_reason:'end_turn',content:[{type:'text',text}]}};
+    batch.push(lineOf(frame));
+    if (batch.length===256 || i===32768-33) {
+      appendFileSync(transcript,batch.join(''),{mode:0o600});
+      batch.length=0;
+    }
+  }
 }
 const controls = {
   initialize: ['init', 50], set_max_thinking_tokens: ['p4/p4-tool-summaries-thinking-edits', 100],
@@ -239,9 +263,11 @@ function command(frame) {
     return;
   }
   if (fixture && instruction === 'seed') {
-    const offset = Number(text.split(' ')[4] ?? 0);
-    if (![32, 32768].includes(Number(size))) throw new Error('unknown seed size');
-    for (let i = 0; i < Number(size); i++) textBlock(record(ordinal, offset + i));
+    const long=Number(size)===32768;
+    if (long ? staged!==ordinal : Number(size)!==32) throw new Error('unstaged seed');
+    const offset = long ? 32768-32 : Number(text.split(' ')[4] ?? 0);
+    staged=undefined;
+    for (let i = 0; i < 32; i++) textBlock(record(ordinal, offset + i));
     finish('RW seeded');
     trace('seeded');
     return;

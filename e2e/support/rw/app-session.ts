@@ -76,7 +76,8 @@ export async function create(n: Native, size = 32, ordinal = n.ordinal): Promise
   const project = await host.request<{id:string}>('session.projects.add', { directory: n.cwd });
   const { appSessionId: id } = await host.request<{appSessionId:string}>('session.create', { projectId: project.id, location: null });
   await host.request('session.intent.patch', { appSessionId: id, patch: { gateway: 'direct' } });
-  await hostOf(n).start(id);
+  if (size===32768) await hostOf(n).start(id,ordinal);
+  else await hostOf(n).start(id);
   const seed = `rw seed ${ordinal} ${size}`;
   const started = await host.request<{status:string}>('session.start', { appSessionId: id, message: { content: seed, display: seed }, options: {} });
   if (started.status === 'needs_trust') throw new Error('scratch checkout not trusted');
