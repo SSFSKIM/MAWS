@@ -1935,6 +1935,18 @@ describe('review tool', () => {
     expect(document.querySelector<HTMLElement>('[data-review]')!.dataset.mode).toBe('split');
   });
 
+  it('opens a turn in its originating conversation even while another session is focused', async () => {
+    useSessions.setState((s) => ({ records: new Map(s.records).set(B, record(B, { directory: '/repo-b' })) }));
+    await attachTranscript(journalToEvents(loadSyntheticJournal('edit-and-receipt')));
+    const divider = changedTurn();
+    act(() => useLayout.getState().openSession(B));
+    act(() => codeTranscriptActions.reviewChanges(divider.turnId!, undefined, A));
+    expect(panelOf(A)?.tabs.map((tab) => tab.toolId) ?? []).toContain('review');
+    expect(panelOf(B)?.tabs.some((tab) => tab.toolId === 'review')).not.toBe(true);
+    render(<TestHost />);
+    await waitFor(() => expect(paths()).toEqual(divider.files.map((file) => file.path)));
+  });
+
   it('shows Last turn from divider metadata and C6’s activity, the same with the turn collapsed and expanded', async () => {
     main().state.status = statusOf({ dirty: false }); // a clean tree: C8a's git store reads no diff either
     await attachTranscript(journalToEvents(loadSyntheticJournal('edit-and-receipt')));

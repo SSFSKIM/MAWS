@@ -1683,9 +1683,9 @@ test('a browser call’s time shows on pointing along its line and on its phrase
 });
 
 // Acceptance 1 (O-18; decision 4, R1 to R5, R19, R23): a slash command's output is a dim line led by `⎿` under its
-// command, in the line's own type (12 px at 1.5), with 16 px under it. A one-line output sits on the bubble's side as wide
+// command, in the line's own type (13 px at 1.5), with 16 px under it. A one-line output sits on the bubble's side as wide
 // as its words; one with a line end is a block from the column's left edge after the mark, and opening it moves nothing
-// sideways. Closed, the one drawing is cut at the bottom of its second drawn line (36 px for a paragraph, 40 px for a
+// sideways. Closed, the one drawing is cut at the bottom of its second drawn line (39 px for a paragraph, 43 px for a
 // heading over a line), under a fade of at most a third of a line that ends at the bound; "Show more" opens the same
 // text, each source line on a line of its own. Inside it markdown is drawn at the line's scale; a terminal's grid is
 // preformatted, scrolls sideways and never wraps; an error is in `--danger`; a line standing alone names its command in
@@ -1744,7 +1744,7 @@ test('a command’s output is a dim line under its command, cut at the bottom of
   const renamed = await measure(row('Session renamed to: north gauges'));
   const renameBubble = await boxOf(page.locator('[data-kind="user"]').filter({ hasText: '/rename north gauges' }).locator('[data-bubble]'));
   expect(renamed.text).toBe('Session renamed to: north gauges');
-  expect(renamed.type, 'R1: the line’s type, muted').toMatchObject({ size: '12px', lineHeight: 18, color: muted });
+  expect(renamed.type, 'R1: the line’s type, muted').toMatchObject({ size: '13px', lineHeight: 19.5, color: muted });
   expect(renamed.mark.color, 'the lead mark is faint').toBe(faint);
   expect(renamed.under, '16 px under the line').toBe(16);
   expect(renamed.block, 'R2: one line of text is no block').toBe(false);
@@ -1774,11 +1774,11 @@ test('a command’s output is a dim line under its command, cut at the bottom of
   await cost.getByRole('button', { name: 'Show less' }).click();
   expectNear((await measure(cost)).output.height, 2 * closed.type.lineHeight, 'closed again');
 
-  // markdown at the line's scale (/context): a heading over a line is cut at 40 px; open, the heading is the line's size
+  // markdown at the line's scale (/context): a heading over a line is cut at 43 px; open, the heading is the line's size
   // in bold, the blocks stand 4 px apart and the table's text is the line's size; no heading marker is drawn
   const context = row('Context Usage').filter({ has: page.locator('table') });
   const shut = await measure(context);
-  expectNear(shut.output.height, 2 * shut.type.lineHeight + 4, 'R19 and R1: a heading over a line, 4 px apart, comes to 40 px');
+  expectNear(shut.output.height, 2 * shut.type.lineHeight + 4, 'R19 and R1: a heading over a line, 4 px apart, comes to 43 px');
   await context.getByRole('button', { name: 'Show more' }).click();
   await mounted(page, context);
   const drawn = await context.locator('.transcript-command-output').evaluate((output) => {
@@ -1795,9 +1795,9 @@ test('a command’s output is a dim line under its command, cut at the bottom of
       text: output.textContent ?? '',
     };
   });
-  expect(drawn.heading, 'R1: the heading is the line’s size in bold').toEqual({ size: '12px', lineHeight: '18px', weight: '600' });
+  expect(drawn.heading, 'R1: the heading is the line’s size in bold').toEqual({ size: '13px', lineHeight: '19.5px', weight: '600' });
   expect(drawn.gaps, 'R1: blocks stand 4 px apart').toEqual(drawn.gaps.map(() => 4));
-  expect(new Set(drawn.cells), 'R1: the table’s text is the line’s size').toEqual(new Set(['12px']));
+  expect(new Set(drawn.cells), 'R1: the table’s text is the line’s size').toEqual(new Set(['13px']));
   expect(drawn.text, 'drawn, not its source').not.toContain('##');
   expect(drawn.text, 'one drawing: opening shows the closed state’s text').toBe(shut.text);
 

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTranscriptStore } from '../../../stores/transcript';
+import { NO_ACTIONS } from '../context';
 import { cellId } from '../../model/keys';
 import { BASH_RESULT, builder, tool } from '../../model/test-events';
 import { renderRow, rowOf, storeWith } from './test-support';
@@ -27,6 +28,7 @@ describe('divider row', () => {
     const divider = rowOf(store.rows(), 'divider');
     const jumpTo = vi.spyOn(useTranscriptStore.getState(), 'jumpTo');
     renderRow(divider, { storeKey: store.key });
+    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull();
     const toggle = screen.getByRole('button', { name: /^2m 14s · Ran a command/ }); // UX wave U2 (O-15): the denied call is no part; the word cut (T1): no "Worked for"
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(screen.getByRole('link', { name: '1 denied' }));
@@ -150,7 +152,7 @@ describe('divider row', () => {
     expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull();
   });
 
-  it('reviews the selected older turn from its summary without starting a restore', async () => {
+  it.each(['inline', 'summary'])('reviews the selected older turn (%s) without folding or starting a restore', async (route) => {
     const b = builder();
     for (const id of ['older', 'latest']) {
       b.turn(id);
@@ -163,12 +165,30 @@ describe('divider row', () => {
     expect(divider.turnId).toBe('turn:older');
     const rewind = { canUndo: vi.fn(async () => ({ ok: true, reason: null, files: ['/p/older.ts'] })), undo: vi.fn(async () => {}) };
     const { actions } = renderRow(divider, { storeKey: store.key, rewind });
-    fireEvent.click(screen.getByRole('button', { name: 'Turn summary' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
-    expect(actions.reviewChanges).toHaveBeenCalledExactlyOnceWith('turn:older');
+    if (route === 'summary') {
+      fireEvent.click(screen.getByRole('button', { name: 'Turn summary' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Review changes in 1 file' }));
+    }
+    expect(rowOf(store.rows(), 'divider').expanded).toBe(divider.expanded);
+    expect(actions.reviewChanges).toHaveBeenCalledExactlyOnceWith('turn:older', undefined, store.key);
     expect(rewind.canUndo).not.toHaveBeenCalled();
     expect(rewind.undo).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('does not offer a dead review action on mounts without a review tool', async () => {
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('e1', 'Edit', { file_path: '/p/a.ts', old_string: 'a', new_string: 'b' });
+    b.result('e1', 'done');
+    b.end(['u1']);
+    const store = await storeWith(b.events);
+    renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key, actions: NO_ACTIONS });
+    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Turn summary' }));
+    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull();
   });
 
   describe('while the turn works', () => {

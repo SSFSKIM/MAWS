@@ -15,6 +15,7 @@ import { ANSWER_ACTIONS } from '../../model/copy';
 import type { Row } from '../../model/rows';
 import { useRowSession, useTranscriptContext, type TranscriptActions } from '../context';
 import { copyText } from './parts';
+import { CopyIcon, ForkIcon } from './icons';
 
 const NOTHING = () => () => {};
 
@@ -32,7 +33,7 @@ export function AnswerActions({ row }: { row: Extract<Row, { kind: 'assistant_te
   return (
     <div className="transcript-answer-actions" data-find-skip="">
       <button type="button" onClick={copy}>
-        {ANSWER_ACTIONS.copy}
+        <CopyIcon />{ANSWER_ACTIONS.copy}
       </button>
       {forkFrom && <ForkButton forkFrom={forkFrom} appSessionId={session!} entry={entry} />}
       <span>{formatClock(Date.parse(row.at))}</span>
@@ -60,7 +61,7 @@ function ForkButton({ forkFrom, appSessionId, entry }: { forkFrom: NonNullable<T
   return (
     <UnavailableButton reason={unavailable}>
       <button type="button" disabled={busy} aria-busy={busy || undefined} onClick={() => void fork()}>
-        {ANSWER_ACTIONS.fork}
+        <ForkIcon />{ANSWER_ACTIONS.fork}
       </button>
     </UnavailableButton>
   );

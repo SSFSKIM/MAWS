@@ -251,8 +251,10 @@ export function sessionOfTurn(turnId: TurnId): AppSessionId | null {
 // person opens from the transcript (a path link, a Read or Edit chip, a prompt's anchor chip) opens as a kept tab of its
 // own (`apart`), so the file in the preview tab stays beside the chat.
 export const codeTranscriptActions: Pick<TranscriptActions, 'reviewChanges' | 'openFile'> = {
-  reviewChanges(turnId, path) {
-    const appSessionId = shownSession() ?? sessionOfTurn(turnId);
+  reviewChanges(turnId, path, rowSession) {
+    // The focused pane may have changed since the summary opened. The turn alone is
+    // ambiguous across forks; prefer the session whose transcript supplied it.
+    const appSessionId = rowSession ?? shownSession() ?? sessionOfTurn(turnId);
     if (appSessionId === null) return;
     panelHost.addTool('review', { appSessionId, params: { scope: 'turn', turnId, ...(path ? { path } : {}) } });
   },

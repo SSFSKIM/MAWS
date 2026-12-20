@@ -17,7 +17,7 @@ import { latestPluginLine } from '../../model/plugins';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useSpinnerText } from '../../../engine-surface/spinner'; // R2
 import type { CellId, Row, RowId, TurnId } from '../../model/rows';
-import { rowElementId, useTranscriptContext, useWorkMotion } from '../context';
+import { NO_ACTIONS, rowElementId, useRowSession, useTranscriptContext, useWorkMotion } from '../context';
 import { Chevron, LineCounts } from './parts';
 import { useSecondClock } from '../../../app/second-clock'; // perf-under-load M7
 import { CLOSE_MOTION, OPEN_MOTION } from '../../../ui/disclosure';
@@ -91,10 +91,10 @@ function TurnLine({ row }: { row: DividerRowData }) {
   const { durationMs, label } = useDividerSummary(row, false);
   return (
     <>
-      <div className="transcript-divider">
+      <div className="transcript-divider" data-state={row.state}>
         <span className="transcript-turn-line">
           <span className="transcript-chevron" aria-hidden="true" />
-          {label}
+          <span className="transcript-turn-caption">{label}</span>
         </span>
         <DividerDetails row={row} durationMs={durationMs} />
       </div>
@@ -112,7 +112,7 @@ function FoldingDividerRow({ row }: { row: DividerRowData }) {
   const store = useTranscriptStore.getState();
   return (
     <>
-      <div className="transcript-divider">
+      <div className="transcript-divider" data-state={row.state}>
         <button
           type="button"
           className="transcript-disclosure"
@@ -130,7 +130,7 @@ function FoldingDividerRow({ row }: { row: DividerRowData }) {
           }}
         >
           <Chevron />
-          {label}
+          <span className="transcript-turn-caption">{label}</span>
         </button>
         <DividerDetails row={row} durationMs={durationMs} />
       </div>
@@ -186,10 +186,16 @@ const tokensOf = (usage: DividerRowData['summary']['usage']) =>
 
 function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: number }) {
   const { storeKey, rewind, actions } = useTranscriptContext();
+  const session = useRowSession();
   const [files, setFiles] = useState<string[] | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const count = row.files?.length ?? 0;
+  const { turnId } = row;
+  const review = count > 0 && turnId && actions.reviewChanges !== NO_ACTIONS.reviewChanges
+    ? () => { actions.reviewChanges(turnId, undefined, session); setMenuOpen(false); }
+    : null;
   const receipt = rowId.receipt(row.turnId!);
   const restoreState = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.receipts.get(receipt)?.state ?? 'applied');
   const working = useWhileShown(transcriptStore, (state) => [...(state.entries[storeKey]?.state.turns.values() ?? [])].some((turn) => turn.state === 'open'));
@@ -225,6 +231,15 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
   };
   return (
     <>
+    {review && (
+      <button type="button" className="transcript-review" data-find-skip="" onClick={review}>
+        Review changes
+        <span className="sr-only"> in {count} {count === 1 ? 'file' : 'files'}</span>
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4 12 12 4M5 4h7v7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+    )}
     <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
       <Popover.Trigger className="transcript-divider-summary" aria-label="Turn summary">
         <svg viewBox="0 0 12 12" aria-hidden="true">
@@ -236,9 +251,9 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
       <Popover.Portal>
         <Popover.Content className="transcript-popover" side="bottom" align="start" sideOffset={6}>
           <SummaryText row={row} durationMs={durationMs} />
-          {(row.files?.length ?? 0) > 0 && <button type="button" className="transcript-button" onClick={() => { actions.reviewChanges(row.turnId!); setMenuOpen(false); }}>Review changes</button>}
+          {review && <button type="button" className="transcript-button" onClick={review}>Review changes</button>}
           {/* ticket 815: greyed for a reason, it keeps the keyboard, its reason its tip and description */}
-          {rewind && (row.files?.length ?? 0) > 0 && <UnavailableButton reason={restoreState === 'undone' ? null : (rewind.unavailable ?? null)}>
+          {rewind && count > 0 && <UnavailableButton reason={restoreState === 'undone' ? null : (rewind.unavailable ?? null)}>
             <button type="button" className="transcript-button" disabled={working || busy || restoreState === 'undone'} onClick={() => void preview()}>
               {restoreState === 'undone' ? 'Files restored' : checking ? 'Checking files…' : 'Restore files to before this turn'}
             </button>
