@@ -18,9 +18,12 @@ import { prepareApp, appHost } from './app-host';
 import { depthHost, prepareDepth } from './depth-paired';
 import {
   acceptSeat, check, checkPeer, endpointEnv, fixtureRequest, hardware, identity, issueSeat,
-  matchPair, ownedDepth, pairedEndpoint, peerBinding, preflight, readManifest, tailAddress, withCleanup,
+  matchPair, ownedDepth, pairedEndpoint, peerBinding, preflight, readManifest, readPrivate, tailAddress, withCleanup,
 } from './paired';
 import { actorSampler } from './actor-load';
+import { isPeerRpcSlot, needsHalt, peerRpcActor, requireHaltPolicy, rpcObserver } from './peer-rpc-actor';
+import { startPeerRpcMeter } from './peer-rpc-meter';
+import { NativeRoute } from './route';
 import { pressureHost } from './route-transfer';
 import { roster } from './scenarios';
 import { control, fixture, type Binding } from './x2';
@@ -33,11 +36,14 @@ const hello = z.strictObject({pair:z.unknown(),key:z.string(),ordinal:z.int().no
 async function start(payload:unknown,add:Add) {
   const {pair,key,ordinal,collection,peer} = hello.parse(payload);
   const cell = roster.find(c => c.key === key);
-  check(cell && cell.sender === 'mac' && ordinal < cell.count);
+  check(cell && ordinal < cell.count);
   const barrier = collection + ':' + key + '#' + ordinal;
   const m = readManifest(join(process.cwd(),'target.json'),'target');
   matchPair(m.pair,pair,cell.path);
-  check(m.pair.harness === __PAIRED_PIN__ && !!m.asInitiator === !!peer);
+  const rpc = isPeerRpcSlot(cell,m.pair.calibration);
+  check(rpc ? m.pair.initiator : cell.sender === 'mac' && !m.pair.calibration);
+  check(m.pair.harness === __PAIRED_PIN__ && !!m.asInitiator === (peer !== undefined));
+  check(peer === undefined || (peer && (rpc || cell.scene.id === 'peer/open')));
   const actor = identity(m);
   function interfaces() {
     if (m.asInitiator) return;
@@ -46,8 +52,9 @@ async function start(payload:unknown,add:Add) {
     check(isDeepStrictEqual([...new Set(addresses)].sort(),[m.pair.address,...(m.pair.alternates ?? [])].sort()));
   }
   interfaces();
-  const {userData,org} = preflight(m,join(process.cwd(),'maws'));
-  check(!peer || cell.scene.id === 'peer/open');
+  const {userData,org,host} = preflight(m,join(process.cwd(),'maws'));
+  if (rpc && !m.asInitiator && needsHalt(cell))
+    requireHaltPolicy(readPrivate(join(userData,'mawsd','endpoint','policy.json')));
   const peerTarget = peer ? acceptSeat(m.roots.scratch,m.pair,org,barrier,peer) : undefined;
   let peerSpawned = false;
 
@@ -70,10 +77,24 @@ async function start(payload:unknown,add:Add) {
   Object.assign(env, app.env, depth.env, {MAWS_MACHINE_NAME:actor.name},
     !m.asInitiator && {MAWS_ENDPOINT_DIRECT:'1',MAWS_ENDPOINT_PORT:String(m.pair.port)},
     endpointEnv(cell.scene.id));
-  const entry = join(m.roots.product,'out/main/mawsd.js');
+  const bundle = join(m.roots.product,'out/main');
+  const route = rpc && peerTarget ? new NativeRoute(cell.path) : undefined;
+  if (route) {
+    const socket = join(scratch,'peer-meter.sock');
+    const pipe = await route.pairedPipe(socket,host,443);
+    add(pipe.close);
+    const preload = join(scratch,'peer-meter.cjs');
+    const modulePath = join(__dirname,'peer-rpc-actor-preload.cjs');
+    const config = {bundle,hub:'https://'+host,ref:m.pair.ref,socket};
+    writeFileSync(preload,`require(${JSON.stringify(modulePath)}).install(${JSON.stringify(config)})\n`,
+      {flag:'wx',mode:0o600});
+    args.push('--require',preload);
+    env.MAWS_E2E_PEER_METER = '1';
+  }
+  const entry = join(bundle,'mawsd.js');
   const build = currentBuildIdOf(entry);
   const daemon = spawn(process.execPath,[...args,entry,'run','--private','--dir',paths.dir],
-    {cwd:scratch,env,stdio:'ignore'});
+    {cwd:scratch,env,stdio:route ? ['ignore','ignore','ignore','ipc'] : 'ignore'});
   const stopped = new Promise<void>(resolve => {
     daemon.once('error',() => resolve());
     daemon.once('close',() => resolve());
@@ -148,6 +169,8 @@ async function start(payload:unknown,add:Add) {
   let workspace:ReturnType<typeof depthHost>|undefined;
   let pressure:ReturnType<typeof pressureHost>|undefined;
   let cwd = '', project = '';
+  let dispatchPeer:ReturnType<typeof peerRpcActor>|undefined;
+  let declaredSeat = false;
   return {
     binding,hardware:hardware(m.out),
     async dispatch(op:string,input:Record<string,unknown>) {
@@ -161,6 +184,16 @@ async function start(payload:unknown,add:Add) {
         writeFileSync(join(claudeConfigDir,'.claude.json'),JSON.stringify({
           hasCompletedOnboarding:true,projects:{[cwd]:{hasTrustDialogAccepted:true}},
         }),{flag:'wx',mode:0o600});
+        if (rpc) {
+          const {initiator,ref,calibration} = m.pair;
+          check(initiator);
+          dispatchPeer = peerRpcActor({cell,ordinal,barrier,cwd,project,source:initiator.ref,target:ref,
+            calibration,verify,load,ask:x.ask,
+            ...(route && peerTarget && {initiator:{
+              destination:peerTarget,meter:startPeerRpcMeter(route,barrier,rpcObserver(daemon)),
+            }}),
+          });
+        }
         workspace = depthHost({scratch,cwd,ordinal,barrier,cell,claudeConfigDir});
         add(workspace.close);
         if (cell.scene.quiet) {
@@ -170,16 +203,24 @@ async function start(payload:unknown,add:Add) {
         return result;
       }
       check(workspace);
+      if (op === 'verify') { check(await verify()); return {barrier}; }
+      if (op === 'peer-seat') {
+        check(!m.asInitiator && !declaredSeat && (rpc || cell.scene.id === 'peer/open') && await verify());
+        z.strictObject({}).parse(input);
+        const declared = await request('session.projects.add',{directory:cwd});
+        const seat = issueSeat(m.roots.scratch,m.pair,org,barrier,{cwd,project},declared);
+        declaredSeat = true;
+        return {seat};
+      }
+      if (dispatchPeer) {
+        check(peerTarget || declaredSeat);
+        return dispatchPeer(op,input);
+      }
       if (op === 'load') {
         if (input.phase === 'arm') check(await verify());
         const reading = load.read(input);
         if (input.phase === 'finish') check(await verify());
         return {reading};
-      }
-      if (op === 'peer-seat') {
-        check(!m.asInitiator && cell.scene.id === 'peer/open' && await verify());
-        const declared = await request('session.projects.add',{directory:cwd});
-        return {seat:issueSeat(m.roots.scratch,m.pair,org,barrier,{cwd,project},declared)};
       }
       if (op === 'bulk-start') { check(pressure); return {value:await pressure.prepare()}; }
       if (op === 'bulk-stop') { check(pressure); await pressure.close(); return {}; }
@@ -188,7 +229,6 @@ async function start(payload:unknown,add:Add) {
         check(pressure && apps.has(session));
         return {value:await pressure.verify(session,name,length,index)};
       }
-      if (op === 'verify') { check(await verify()); return {barrier}; }
       if (op === 'request') {
         const {name,params} = z.strictObject({name:z.string(),params:z.unknown().optional()}).parse(input);
         fixtureRequest(name,params,cwd,name.startsWith('session.drafts.') ? seats : apps,projects);
