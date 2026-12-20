@@ -11,6 +11,7 @@ import { armWake, wakeCoverage } from './app-view';
 import { linkOf } from '../remote-latency-page';
 import { armDisk } from '../../../test/support/rw/disk';
 import { painted, type Native } from './native';
+import { frameProof } from '../../../test/support/rw/paint';
 
 type Target = Terminal & { id:string; address:string; size:number };
 const main = (p:Page) => p.locator('[data-region="main"]');
@@ -299,7 +300,7 @@ export async function runTerminal(n:Native, hold=false) {
   return localPolicy(n,s,kind);
 }
 
-import { streamMarkers } from '../../../test/support/rw/scenarios';
+import { deadline, streamMarkers } from '../../../test/support/rw/scenarios';
 import { CapabilityMissing } from './native';
 import { findBar, findField, expectCurrentInView, pickTranscriptRow } from '../find';
 import { mainTabs, mainTabById, openSurface, surface } from '../shell';
@@ -534,49 +535,54 @@ async function command(n:Native,s:Target,kind:string) {
   }, n.diagnostics);
 }
 
-// A large upward gesture detaches the native tail follower. Further jumps
-// use the scrollport (not a store or a paging RPC). Each upper boundary asks
-// the product for the preceding page. Once we bracket the fixed marker,
-// bisect the virtualized list by the actual rendered ordinal, not row height.
+// The native pager restores the previous anchor after every prepend. A
+// wheel yields that hold to the reader; assigning scrollTop fights it.
 export async function olderWindow(page:Page,ordinal:number) {
   const list=scroller(page);
-  await list.hover();
-  await page.mouse.wheel(0,-await list.evaluate(el=>el.scrollHeight));
   const marker=text(ordinal,olderEnd);
-  const reached=await list.evaluate(async (root,{marker,last})=>{
-    const deadline=performance.now()+60_000;
-    const prefix=marker.slice(0,8);
-    let low=0,high=0;
-    while (performance.now()<deadline) {
+  const target=list.locator('[data-row-id]').filter({hasText:marker}).last();
+  const until=performance.now()+deadline;
+  await list.hover();
+  let bracketed=false;
+  let low=0,high=Infinity;
+  while (performance.now()<until) {
+    const view=await list.evaluate(async (root,marker)=>{
       await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
       const rows=Array.from(root.querySelectorAll('[data-row-id]'));
-      const hit=rows.find(row=>row.textContent?.includes(marker));
+      const prefix=marker.slice(0,8);
       const numbers=rows.flatMap(row=>{
         const match=row.textContent?.match(/\d{16}[A-Z]{239}/)?.[0];
         return match?.startsWith(prefix) ? [Number(match.slice(8,16))] : [];
       });
-      if (!numbers.length) continue;
-      const first=Math.min(...numbers);
-      // Fetch the leading page as well if the 32 records straddle a boundary.
-      if (first<=last-31) low=root.scrollTop;
-      if (hit && (low>0 || first<=last-31 || high>0)) {
-        hit.scrollIntoView({block:'center'});
-        return true;
-      }
-      if (!high && first>last-31) {
-        root.scrollTop=0;
-        continue;
-      }
-      if (!high) high=root.scrollHeight-root.clientHeight;
-      if (first>last) high=root.scrollTop;
-      else low=root.scrollTop;
-      if (high-low<2) { low=0; high=0; }
-      root.scrollTop=Math.round((low+high)/2);
+      if (!numbers.length) return null;
+      const hit=rows.find(row=>row.textContent?.includes(marker))?.getBoundingClientRect();
+      const viewport=root.getBoundingClientRect();
+      const center=hit ? (hit.top+hit.bottom-viewport.top-viewport.bottom)/2 : null;
+      return {first:Math.min(...numbers),top:root.scrollTop,max:root.scrollHeight-root.clientHeight,
+        height:root.clientHeight,center};
+    },marker);
+    if (!view) continue;
+    const {first,top,max,height,center}=view;
+    // A split target can show its last marker one page too early. Reach
+    // the leading edge first, then bisect by actual mounted ordinals.
+    if (first<=olderEnd-31) bracketed=true;
+    if (!bracketed) {
+      if (top>0) await page.mouse.wheel(0,-Math.ceil(top));
+      continue;
     }
-    return false;
-  },{marker,last:olderEnd},{timeout:65_000});
-  if (!reached) throw new WitnessFault('older range not presented');
-  await tail(page,marker);
+    if (center!==null) {
+      if (Math.abs(center)>height/4) await page.mouse.wheel(0,Math.round(center));
+      else if (await target.evaluate(frameProof,undefined,{timeout:Math.max(1,Math.ceil(until-performance.now()))})) return;
+      continue;
+    }
+    if (first>olderEnd) high=top;
+    else low=top;
+    // A prepend can move both bounds while the virtualizer measures.
+    if (Math.min(high,max)-low<2) { low=0; high=max; }
+    const delta=Math.round((low+Math.min(high,max))/2-top);
+    if (delta) await page.mouse.wheel(0,delta);
+  }
+  throw new WitnessFault('older range not presented');
 }
 
 async function view(n:Native,s:Target,kind:string) {
