@@ -19,22 +19,29 @@ const scroller = (p:Page) => main(p).locator('[data-transcript-scroller]:visible
 const text = (o:number,i:number) => record(o,i).slice(0,-1);
 const within = {timeout:60_000,intervals:[10,20,50]};
 
-async function target(n:Native, session:Terminal, size:number):Promise<Target> {
+export async function target(n:Native, session:Terminal, size:number):Promise<Target> {
   const {scene,app:{page}} = n;
   if (scene) {
     const address = addressOf(scene.b.ref,session.engine);
-    await page.waitForFunction(async ({ref,member,id}) => {
+    await expect.poll(()=>page.evaluate(async ({ref,member,id}) => {
       const r = await window.maws.invoke('org.rows',undefined);
       return r.ok && r.value.rows.some(row => row.lane === 'A' && row.machine === ref &&
         row.session === id && row.owners.includes(member));
-    },{ref:scene.b.ref,member:scene.member,id:session.engine});
+    },{ref:scene.b.ref,member:scene.member,id:session.engine}),{...within,message:'authorized terminal listing'}).toBe(true);
     return {...session,id:session.engine,address,size};
   }
-  const found = await page.waitForFunction(async engine => {
-    const result = await window.maws.invoke('session.list',{});
-    return result.ok && result.value.sessions.find(r => r.engineSessionId === engine)?.appId;
-  },session.engine);
-  const id = await found.jsonValue();
+  // waitForFunction sees a truthy Promise before IPC resolves. The disk
+  // record and its terminal holder can also arrive on separate passes.
+  let id:string|undefined;
+  await expect.poll(async()=>{
+    id=await page.evaluate(async engine=>{
+      const result=await window.maws.invoke('session.list',{});
+      if (!result.ok) throw new Error('terminal session list unavailable');
+      return result.value.sessions.find(r=>r.engineSessionId===engine &&
+        (r.holder.kind==='terminal' || r.holder.kind==='background_job'))?.appId;
+    },session.engine);
+    return !!id;
+  },{...within,message:'terminal record and holder'}).toBe(true);
   if (!id) throw new Error('terminal has no local record');
   return {...session,id,address:await addressed(page,id),size};
 }
