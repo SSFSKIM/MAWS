@@ -1,0 +1,241 @@
+// RW1: the isolated scene's actual TCP carriers, below the WebSocket and sealed RL2 traffic.
+// A one-way link serializes bytes across connections, not once per socket. Propagation is
+// pipelined: sleeping once per packet would silently throttle the impaired profile.
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
+import { pipeTo, type LoopbackPipe } from '../loopback-pipe';
+import { maxCalibrationAge, paths } from './scenarios';
+
+type Profile = 'quick' | 'impaired';
+type Carrier = 'direct' | 'relay';
+
+export class WireClock {
+  private free = 0;
+  private readonly bytesPerMs: number;
+  readonly latency: number;
+
+  constructor(profile: Profile) {
+    this.bytesPerMs = profile === 'quick' ? 12_500 : 1_250;
+    this.latency = profile === 'quick' ? 20 : 100;
+  }
+
+  due(now: number, length: number) {
+    this.free = Math.max(this.free, now) + length / this.bytesPerMs;
+    return this.free + this.latency;
+  }
+
+  reset() { this.free = 0; }
+}
+
+// Keep at least one bandwidth-delay product in flight; propagate backpressure to
+// the real sender rather than draining a whole transfer into the harness.
+function forward(from: Socket, to: Socket, clock: WireClock, accept: (chunk: Buffer) => boolean) {
+  const queue: { due: number; chunk: Buffer }[] = [];
+  let pending = 0;
+  let timer: NodeJS.Timeout | undefined;
+  let ended = false;
+  let blocked = false;
+
+  function drain() { blocked = false; pump(); }
+  function pump() {
+    timer = undefined;
+    while (queue.length) {
+      const { due, chunk } = queue[0];
+      const wait = due - performance.now();
+      if (wait > 0) {
+        timer = setTimeout(pump, Math.ceil(wait));
+        return;
+      }
+      queue.shift();
+      pending -= chunk.length;
+      if (!to.write(chunk)) {
+        blocked = true;
+        from.pause();
+        to.once('drain', drain);
+        return;
+      }
+      if (pending < 256 * 1024) from.resume();
+    }
+    if (ended) to.end();
+    else from.resume();
+  }
+
+  from.on('data', (chunk: Buffer) => {
+    if (!accept(chunk)) return;
+    queue.push({ due: clock.due(performance.now(), chunk.length), chunk });
+    pending += chunk.length;
+    if (pending >= 512 * 1024) from.pause();
+    if (!timer && !blocked) pump();
+  });
+  from.on('end', () => {
+    ended = true;
+    if (!timer && !blocked) pump();
+  });
+  return () => {
+    clearTimeout(timer);
+    queue.length = 0;
+    to.off('drain', drain);
+  };
+}
+
+export class NativeRoute {
+  readonly direct: boolean;
+  readonly path: string;
+  private readonly now: () => number;
+  private readonly up: WireClock;
+  private readonly down: WireClock;
+  private readonly pipes = new Set<LoopbackPipe>();
+  private generation = 0;
+  private losing = false;
+  private sent = 0;
+  private received = 0;
+  private dropped = 0;
+  private total = 0;
+  private busy = false;
+
+  constructor(path: string, now = () => performance.now()) {
+    if (!paths.includes(path) || !path.includes('/')) throw new Error('expected a remote X1 path');
+    this.direct = path.includes('/direct/');
+    this.path = path;
+    this.now = now;
+    const profile = path.endsWith('/quick') ? 'quick' : 'impaired';
+    this.up = new WireClock(profile);
+    this.down = new WireClock(profile);
+  }
+
+  // TCP payload at ingress to the shaper, including framing, retransmitted
+  // application messages and replies discarded during the loss interval.
+  get wireBytes() { return this.total; }
+  get traffic() { return { up: this.sent, down: this.received }; }
+  get droppedBytes() { return this.dropped; }
+
+  // Arm BEFORE the action. Wait for separate host admission, then cut both
+  // paths to end the corrupted stream; never resume in the middle of a frame.
+  dropReplies() { this.losing = true; }
+  cut() {
+    for (const pipe of this.pipes) pipe.cut();
+    this.up.reset();
+    this.down.reset();
+    this.losing = false;
+  }
+  restore() {
+    if (this.losing) throw new Error('cut the damaged connection before restore');
+    for (const pipe of this.pipes) pipe.restore();
+  }
+
+  // Calibrate before pressure; sample that calibration when the urgent
+  // action is actually released. Do not accept a reconnect as continued load.
+  claimPressure() {
+    if (this.busy || this.losing) throw new Error('route already occupied');
+    this.busy = true;
+    const generation = this.generation;
+    return () => {
+      this.busy = false;
+      if (generation !== this.generation || this.losing) throw new Error('route changed under pressure');
+    };
+  }
+
+  async calibrate(barrier: string, ping: () => Promise<{ carrier: string; rtt: number } | null>) {
+    const carrier = this.direct ? 'direct' : 'relay';
+    const path = this.path;
+    if (!barrier.split('#')[0].endsWith(':' + path)) throw new Error('calibration path mismatch');
+    const generation = this.generation;
+    const start = this.now();
+    const rtt: number[] = [];
+    const check = () => {
+      if (generation !== this.generation || this.losing) throw new Error('route changed during calibration');
+    };
+    for (let i = 0; i < 5; i++) {
+      check();
+      if (this.busy) throw new Error('cannot calibrate under pressure');
+      const { sent, received } = this;
+      const pong = await ping();
+      check();
+      if (this.busy || pong?.carrier !== carrier || sent === this.sent || received === this.received ||
+          !Number.isFinite(pong.rtt) || Math.ceil(pong.rtt) < 2 * this.up.latency - 1)
+        throw new Error('unverified carrier round trip');
+      rtt.push(Math.ceil(pong.rtt));
+    }
+    return () => {
+      check();
+      const ageMs = Math.ceil(this.now() - start);
+      if (ageMs < 0 || ageMs > maxCalibrationAge) throw new Error('expired calibration');
+      return { barrier, path, rtt, ageMs };
+    };
+  }
+
+  // Keep loopback-pipe's cut/stall/hold semantics. Its upstream is our shaper;
+  // reset also cancels bytes still in flight at the instant of the cut.
+  async pipe(way: Carrier, target: string): Promise<LoopbackPipe> {
+    const url = new URL(target);
+    if (url.hostname !== '127.0.0.1' || !url.port) throw new Error('loopback target required');
+    const live = new Set<() => void>();
+    const server = createServer({ allowHalfOpen: true }, client => {
+      const host = connect({ host: '127.0.0.1', port: Number(url.port), allowHalfOpen: true });
+      let carrier = way === 'direct';
+      let header: string | null = carrier ? null : '';
+      const selected = () => carrier && this.direct === (way === 'direct');
+      if (selected()) this.generation++;
+      const send = forward(client, host, this.up, chunk => {
+        this.total += chunk.length;
+        let length = chunk.length;
+        // Hub discovery and registry connections are not RL2. Discard the
+        // request line once classified; no addresses appear in evidence.
+        if (header !== null) {
+          length += header.length;
+          header += chunk.subarray(0, 1024).toString('latin1');
+          if (header.includes('\n') || header.length >= 1024) {
+            carrier = /^GET \/api\/machines\/[^/? ]+\/socket[? ]/.test(header);
+            if (selected()) this.generation++;
+            header = null;
+          }
+        }
+        if (selected()) this.sent += length;
+        return true;
+      });
+      const receive = forward(host, client, this.down, chunk => {
+        this.total += chunk.length;
+        if (selected()) this.received += chunk.length;
+        if (!this.losing || !carrier) return true;
+        this.dropped += chunk.length;
+        return false;
+      });
+      const reset = () => {
+        if (!live.delete(reset)) return;
+        if (selected()) this.generation++;
+        send();
+        receive();
+        client.destroy();
+        host.destroy();
+      };
+      live.add(reset);
+      for (const socket of [client, host]) {
+        socket.on('error', reset);
+        socket.once('close', reset);
+      }
+    });
+    await new Promise<void>((ok, fail) => {
+      server.once('error', fail);
+      server.listen(0, '127.0.0.1', ok);
+    });
+    const front = await pipeTo('http://127.0.0.1:' + (server.address() as AddressInfo).port)
+      .catch(error => { server.close(); throw error; });
+    const reset = () => {
+      this.generation++;
+      for (const close of live) close();
+    };
+    const pipe: LoopbackPipe = {
+      ...front,
+      cut: () => { front.cut(); reset(); },
+      stall: () => { front.stall(); reset(); },
+      hold: () => { front.hold(); reset(); },
+      close: async () => {
+        this.pipes.delete(pipe);
+        reset();
+        await front.close();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      },
+    };
+    this.pipes.add(pipe);
+    return pipe;
+  }
+}

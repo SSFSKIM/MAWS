@@ -40,8 +40,15 @@ export class Observation {
     };
   }
 
+  private release?: () => void;
+  onStart(release: () => void) {
+    requireEvidence(!this.release && this.origin === undefined, 'already armed');
+    this.release = release;
+  }
+
   start() {
     requireEvidence(this.origin === undefined, 'duplicate trigger');
+    this.release?.();
     this.origin = this.clock();
   }
 
@@ -103,4 +110,19 @@ export class Observation {
     readAttempt(this.cell, this.ordinal, trial, this.collection);
     return trial;
   }
+}
+
+type Entry = { id:string; text:string };
+export function windowRows(rows:Entry[], ordinal:number, last:number) {
+  return rows.length === 32 && new Set(rows.map(r => r.id)).size === 32 &&
+    rows.every(({text},i) => text === record(ordinal,last - 31 + i).slice(0,-1));
+}
+
+// The delivery and record zero have identical text. Require a *new* rendered row
+// in conversation order after the last seeded assistant, not just any match.
+export function newEntry(rows:Entry[], ordinal:number, before:string[] = []) {
+  const anchor = rows.findLastIndex(r => r.text === record(ordinal,31).slice(0,-1));
+  const tail = rows.at(-1);
+  return anchor >= 0 && anchor === rows.length - 2 && !!tail &&
+    !before.includes(tail.id) && tail.text === record(ordinal,0).slice(0,-1);
 }

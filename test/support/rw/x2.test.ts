@@ -53,3 +53,27 @@ test('loss must occur after a confirmed single entry and before releasing its re
   await expect(cutAfterEntry({...x,status:async()=>({held:true,entered:2})}, () => events.push('oops'))).rejects.toThrow();
   expect(events).not.toContain('oops');
 });
+
+test('local wire witness counts both sides of a real profile socket and survives disconnect', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { createServer } = await import('node:net');
+  const root = mkdtempSync('/tmp/wire-');
+  const endpoint = resolve(root,'machine.sock');
+  const server = createServer(socket => socket.once('data', () => socket.end('world')));
+  try {
+    await new Promise<void>(ok=>server.listen(endpoint,ok));
+    const child = spawn(process.execPath,['-r',resolve(__dirname,'local-wire.cjs'),'-e',`
+      const net=require('node:net');
+      const c=net.connect(process.argv[1],()=>c.write('abc'));
+      c.resume();
+      c.once('close',()=>console.log(global.__rwWire()));
+    `,endpoint]);
+    let data='';
+    child.stdout.on('data', b=>{ data+=b; });
+    await new Promise<void>(ok=>child.once('close',()=>ok()));
+    expect(data.trim()).toBe('8');
+  } finally {
+    server.close();
+    rmSync(root,{recursive:true,force:true});
+  }
+});

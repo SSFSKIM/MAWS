@@ -58,3 +58,29 @@ test('do not report sender progress on a callback without real visible feedback'
   expect(() => o.mark('receipt')).toThrow();
   expect(o.finish(executor,probe,'real').outcome).not.toBe('ok');
 });
+
+import { record, windowRows, newEntry } from './observation';
+
+test('a repeated Send marker cannot match the seed, a duplicate, another launch row, or a partial page', () => {
+  const row = (j:number) => ({id:'r'+j,text:record(4,j).slice(0,-1)});
+  const seed = Array.from({length:32},(_,i) => row(i));
+  expect(windowRows(seed,4,31)).toBe(true);
+  expect(windowRows(seed.slice(1),4,31)).toBe(false);
+  expect(windowRows([...seed.slice(0,8),row(6),...seed.slice(9)],4,31)).toBe(false);
+  const matched = {...row(0),id:'next'};
+  expect(newEntry(seed,4)).toBe(false);
+  expect(newEntry([row(31),matched],4)).toBe(true);
+  expect(newEntry([row(31),row(0)],4,seed.map(r=>r.id))).toBe(false);
+  expect(newEntry([row(31),matched,{...matched,id:'again'}],4)).toBe(false);
+});
+
+test('actual trigger snapshots calibration and wire origin once, including across restart', () => {
+  let runs=0;
+  const o = new Observation(collection,cell,index);
+  o.onStart(()=>runs++);
+  expect(runs).toBe(0);
+  o.start();
+  expect(runs).toBe(1);
+  expect(()=>o.start()).toThrow();
+  expect(runs).toBe(1);
+});
