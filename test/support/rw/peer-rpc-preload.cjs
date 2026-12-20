@@ -18,9 +18,9 @@ function start({bundle,hub,ref,socket}) {
       (!secure && (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port)))
     throw new Error('expected isolated private peer meter');
 
-  let dialed = false, ended = false, invalid = false, overlap = false;
-  let calls = 0, active = 0, completed = 0, probes = 0;
-  let send, pending;
+  let ended = false, invalid = false, overlap = false, broken = false;
+  let calls = 0, exchanges = 0, completed = 0, probes = 0;
+  let send, pending, dialedAt, blockerAt;
   function poison() {
     invalid = true;
     pending?.reject(new Error('invalid peer calibration'));
@@ -32,26 +32,36 @@ function start({bundle,hub,ref,socket}) {
     }
   }
   const hook = install({bundle,host:url.hostname,socket,peerDial(tls,host,port,path) {
-    check(!dialed && tls===secure && host===url.hostname && port===Number(url.port||443) &&
+    // Recovery may redial the same target. It must be a new pool call, and
+    // cannot turn a broken generation into verified success.
+    check(dialedAt!==calls && tls===secure && host===url.hostname && port===Number(url.port||443) &&
       path==='/machine/peer/'+encodeURIComponent(ref));
-    dialed = true;
+    if (dialedAt!==undefined) broken = true;
+    dialedAt = calls;
   }});
 
   // Peer pongs have no echoed nonce: no competing exchange, retry, or
   // replacement can be admitted after a probe has become ambiguous.
   function witness(event) {
     if (typeof event === 'function') {
-      if (!dialed || send || calls!==1) return poison();
-      send = event;
+      if (dialedAt===undefined) return poison();
+      if (calls===1 && !send) send = event;
+      else broken = true;
     } else if (event==='enter') {
       if (pending || (probes && probes<5)) return poison();
       calls++;
-      overlap = active>0;
+      // The target hold starts after this pool entry. Its independently
+      // witnessed two seconds cannot have elapsed before this local bound.
+      // A reply still in flight after that bound is not contention proof.
+      if (calls===2) blockerAt = performance.now();
+      if (calls===3) overlap = !broken && probes===5 && exchanges===2 && completed===1 && performance.now()-blockerAt<2000;
     } else if (event==='exchange') {
-      active++;
+      exchanges++;
     } else if (event==='finish') {
-      if (--active<0) return poison();
       completed++;
+    } else if (event==='closed') {
+      if (pending || (probes && calls===1)) return poison();
+      broken = true;
     } else if (event==='pong' && pending && !pending.received) {
       pending.received = true;
       pending.resolve(performance.now()-pending.start);
@@ -60,10 +70,10 @@ function start({bundle,hub,ref,socket}) {
   events.subscribe(witness);
   function read() {
     check(true);
-    return {calls,overlap,idle:completed===calls,ready:!!send};
+    return {calls,overlap,idle:completed===calls,ready:!!send && !broken};
   }
   async function ping() {
-    check(!pending && send && calls===1 && completed===1 && probes<5);
+    check(!pending && send && !broken && calls===1 && exchanges===1 && completed===1 && probes<5);
     const timeout = setTimeout(poison,10_000);
     try {
       const rtt = await new Promise((resolve,reject)=>{
@@ -86,8 +96,10 @@ function start({bundle,hub,ref,socket}) {
     events.unsubscribe(witness);
     hook.deregister();
     try {
-      check(!pending && completed+active===calls &&
-        (completed===calls || (calls===3 && overlap && completed===2)));
+      check(!pending && dialedAt!==undefined);
+      // A timed-out queued caller may never exchange; a failed dial may
+      // finish before peer-ready. Keep counts, but never certify success.
+      if (exchanges!==calls || (completed!==calls && !(calls===3 && overlap && completed===2))) broken = true;
       return read();
     } finally {
       ended = true;
