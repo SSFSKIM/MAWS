@@ -1,0 +1,106 @@
+// The Playwright process survives both app and service restarts. It owns only the Mac clock.
+import { attemptSchema, hostMarks, readAttempt, requireEvidence } from './evidence.ts';
+import { deadline, streamMarkers, type Cell } from './scenarios.ts';
+import type { z } from 'zod';
+
+export type Trial = z.infer<typeof attemptSchema>;
+export type Executor = Omit<Trial['executor'], 'wireBytes'>;
+export type Intervention = keyof Trial['sender']['interventions'];
+export type Violation = Trial['violations'][number];
+type Route = Trial['sender']['hops']['route'];
+
+export function record(ordinal: number, row: number) {
+  return String(ordinal).padStart(8, '0') + String(row).padStart(8, '0') + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.repeat(10).slice(0,239) + '\n';
+}
+
+export class Observation {
+  readonly barrier: string;
+  private readonly sender: Trial['sender'];
+  private readonly violations: Violation[] = [];
+  private readonly clock: () => number;
+  private origin?: number;
+  private progress = 0;
+  private next = 0;
+  readonly cell: Cell;
+  readonly ordinal: number;
+  private readonly collection: string;
+
+  constructor(collection: string, cell: Cell, ordinal: number, clock = () => performance.now()) {
+    requireEvidence(/^[0-9a-f]{32}$/.test(collection) && cell.sender === 'mac'
+      && Number.isInteger(ordinal) && ordinal >= 0 && ordinal < cell.count, 'bad native slot');
+    this.collection = collection;
+    this.cell = cell;
+    this.ordinal = ordinal;
+    this.clock = clock;
+    this.barrier = collection + ':' + cell.key + '#' + ordinal;
+    this.sender = {
+      clock: 'mac', barrier: this.barrier, start: cell.scene.start, result: 'unknown', bytes: 0, marks: [],
+      confirmation: null, interventions: { retries: 0, stalls: 0, flaps: 0, disruptions: 0, retypes: 0, clicks: 0 },
+      hops: { window: 'real', route: 'na' },
+    };
+  }
+
+  start() {
+    requireEvidence(this.origin === undefined, 'duplicate trigger');
+    this.origin = this.clock();
+  }
+
+  elapsed() {
+    requireEvidence(this.origin !== undefined, 'missing trigger');
+    return Math.ceil(this.clock() - this.origin);
+  }
+
+  mark(name: string) {
+    const time = this.elapsed();
+    if (!['callback', 'partial', 'cached', 'progress'].includes(name)) {
+      requireEvidence(this.cell.scene.marks[this.next] === name, 'missing preceding observation');
+      this.next++;
+    }
+    if (name !== 'callback') {
+      if (time - this.progress >= 1000) this.intervene('stalls');
+      this.progress = time;
+    }
+    this.sender.marks.push([name, time]);
+  }
+
+  effect(result: string, bytes: number) {
+    this.sender.result = result;
+    this.sender.bytes = bytes;
+  }
+
+  violate(name: Violation) { this.violations.push(name); }
+  intervene(name: Intervention) { this.sender.interventions[name]++; }
+  confirm(from: number, to: number) { this.sender.confirmation = [from, to]; }
+
+  finish(host: unknown, calibration: unknown, route: Route, failure?: Exclude<Trial['outcome'], 'ok'>): Trial {
+    const end = this.elapsed();
+    const executor = attemptSchema.shape.executor.parse(host);
+    const probe = attemptSchema.shape.probe.parse(calibration);
+    const sender = structuredClone(this.sender);
+    sender.hops.route = route;
+    const violations = [...this.violations];
+    const { scene } = this.cell;
+    if (this.next < scene.marks.length && end - this.progress >= 1000) sender.interventions.stalls++;
+    // An uncorroborated paint is a violation, not a valid nested X1 interval.
+    const required = hostMarks(scene.effect);
+    const fresh = scene.marks.includes('current') ? 'current' : scene.marks.at(-1)!;
+    const seen = new Set(executor.marks.map(([name]) => name));
+    const unproven = sender.marks.findIndex(([name]) =>
+      (name === 'receipt' && !seen.has('admit')) ||
+      (name === fresh && (!seen.has(required.at(-1)!) || executor.result !== scene.effect)));
+    if (unproven >= 0) {
+      sender.marks.length = unproven;
+      violations.push('false-state');
+      sender.result = 'unknown';
+    }
+    const complete = sender.result === scene.effect && executor.result === scene.effect
+      && this.next === scene.marks.length && (route === 'real' || route === 'standin' || route === 'na');
+    const trial: Trial = {
+      outcome: end >= deadline ? 'timeout' : failure ?? (complete ? 'ok' : this.next ? 'partial' : 'failed'),
+      end, violations, sender, executor, probe,
+      ...(scene.id.endsWith('/stream') && { marker: streamMarkers[this.ordinal % streamMarkers.length] }),
+    };
+    readAttempt(this.cell, this.ordinal, trial, this.collection);
+    return trial;
+  }
+}
