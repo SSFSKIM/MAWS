@@ -109,41 +109,45 @@ export function actorSampler(binding:Binding,reader=system()) {
 }
 
 export type LoadActor={pid:number;ask(op:string,input:Record<string,unknown>):Promise<unknown>};
-export type Actors={target:LoadActor;initiator?:LoadActor};
+export type Actors={target:LoadActor;initiator?:LoadActor;control?:{target:LoadActor;initiator:LoadActor}};
 
 export function pairedLoad(slot:{collection:string;cell:{key:string};ordinal:number},id:string,actors:Actors) {
   const {collection,cell:{key},ordinal}=slot;
   const barrier=collection+':'+key+'#'+ordinal;
-  requireEvidence(!!actors.initiator===key.startsWith('peer/open:'),'wrong actor set');
+  const {target,initiator,control}=actors;
+  requireEvidence(!!initiator===key.startsWith('peer/') && !!control===key.startsWith('peer/spawn:'),'wrong actor set');
+  if(control) requireEvidence(new Set([target,initiator,control.target,control.initiator]).size===4,'shared calibration actor');
   async function send(role:Role,actor:LoadActor,phase:Phase) {
     const pid=actor.pid;
     const reply=await actor.ask('load',{phase,id,barrier,role,pid});
     return z.object({phase:z.literal(phase),id:z.literal(id),barrier:z.literal(barrier),role:z.literal(role),pid:z.literal(pid),
       under:z.boolean().optional(),load:samples.optional()}).parse(reply);
   }
-  const {target,initiator}=actors;
-  const both=(phase:Phase)=>Promise.all([
+  const sample=(phase:Phase)=>Promise.all([
     send('target',target,phase),
     ...(initiator ? [send('initiator',initiator,phase)] : []),
+    ...(control ? [send('target',control.target,phase),send('initiator',control.initiator,phase)] : []),
   ]);
-  let finished:Promise<Awaited<ReturnType<typeof both>>|null>|undefined;
+  let finished:Promise<Awaited<ReturnType<typeof sample>>|null>|undefined;
   return {
-    async quiet(){ return (await both('quiet')).every(reply=>reply.under===true); },
-    async arm(){ await both('arm'); },
+    async quiet(){ return (await sample('quiet')).every(reply=>reply.under===true); },
+    async arm(){ await sample('arm'); },
     // Enqueue immediately after the local stop, before the audit or SSH
     // teardown. The observer never awaits a remote reply at the paint.
-    end(){ finished ??= both('finish').catch(()=>null); },
+    end(){ finished ??= sample('finish').catch(()=>null); },
     async record(window:{id:string;start:number;end:number}) {
       const reports=await finished;
       requireEvidence(reports && window.id===id && window.end>=window.start,'missing actor load or stale window');
-      const [target,initiator]=reports;
+      const [target,initiator,host,source]=reports;
       return {collection,key,ordinal,window,target:measured(target.load),
-        ...(initiator && {initiator:measured(initiator.load)})};
+        ...(initiator && {initiator:measured(initiator.load)}),
+        ...(control && {control:{target:measured(host.load),initiator:measured(source.load)}})};
     },
   };
 }
 
 export function saveActorLoad(metadata:string,record:Awaited<ReturnType<ReturnType<typeof pairedLoad>['record']>>) {
   writeFileSync(metadata+'.target',JSON.stringify(record),{flag:'wx',mode:0o600});
-  requireEvidence(record.target.valid && (!record.initiator || record.initiator.valid),'invalid actor load window');
+  requireEvidence(record.target.valid && (!record.initiator || record.initiator.valid) &&
+    (!record.control || record.control.target.valid && record.control.initiator.valid),'invalid actor load window');
 }
