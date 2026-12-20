@@ -516,8 +516,9 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
       )}
       {view === 'effort' && gatewayNote}
       {status && <p className="m-0 px-2 text-ui-sm text-fg-muted">{status}</p>}
-      {view === 'effort' && wait && (
-        <div className="flex px-2">
+      {/* Keep the quiet timer running as the catalogue folds; never restart the wait on navigation. */}
+      {wait && (
+        <div className={view === 'effort' ? 'flex px-2' : 'hidden'} hidden={view !== 'effort'}>
           <QuietSpinner label={wait} />
         </div>
       )}
