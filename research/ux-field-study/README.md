@@ -10,13 +10,19 @@ MAWS의 장점은 여러 프로젝트를 감독하다가 한 세션에서 코드
 
 Claude Desktop에서 가져올 것은 로고나 색상이 아니라 **시선이 가는 순서**다. 처음에는 쓰는 곳, 작업 중에는 진행 중인 일과 멈출 방법, 끝나면 답과 바뀐 파일이 먼저 보여야 한다. MAWS는 여기에 한 가지를 더 잘해야 한다. 다른 세션에서 대기 중인 요청을 살피는 동안에도 원래 세션의 초안, 읽던 줄, 열어 둔 파일이 그대로 있어야 한다.
 
-- [대화와 코드 검토](depth.png) — 파일을 열어도 제목과 실행 위치를 읽을 수 있고, 답에서 해당 변경으로 바로 간다.
-- [여러 세션 감독](decision.png) — 왼쪽에서 다섯 요청을 비교하고 오른쪽에서 하나만 깊게 본다. ‘다음’은 승인이나 거절이 아니다.
-- [새 세션과 모델 선택](options.png) — 검색창처럼 보이던 빈 입력란을 글을 쓰는 공간으로 바꾼다. 적용 대상과 현재 모델, 강도를 한 곳에서 확인한다.
+## 실제 앱에서 재생한 세 장면
+
+아래 이미지는 초기 시안 대신 **ux-renewal 브랜치의 Electron 앱**을 캡처한 것이다. [행동별 대조와 구현 범위](../../docs/doperpowers/specs/2026-12-21-workstation-ux-design.md)에서 제안과 이번 구현을 구분한다.
+
+- [새 대화](draft.png) · [모델과 강도](options.png) — Harbour를 선택하고 한영 초안을 썼다. 모델 목록과 권한을 확인한 뒤에도 보내지 않았다.
+- [답변과 파일](depth.png) — 기록된 대화의 질문 내역을 접었다 펴고, 언급된 README.md를 열었다. 파일 트리는 미리보기 오른쪽에 있다.
+- [다른 세션의 요청](decision.png) — 승인을 기다리는 명령과 질문을 오가고 아무 결정도 하지 않은 채 초안의 커서로 돌아갔다.
+
+[Replay instructions and assertions](../../e2e/ux-shots.rig.ts) · The before build is `b9a33444d`. The transcript comes from the first three turns of the scrubbed [sheet session](../../test/fixtures/sheet-live/session.jsonl). The two outstanding requests use separate recorded protocol journals. Projects, titles, auxiliary history, files, unread flags and the unsent draft are staged in a scratch profile. This is not an owner's workspace or a live engine run. Each build is captured at 1440×900 and 960×760 in both themes. The model menu is an extra shot on the branch.
 
 ## A working cut, not a second implementation
 
-[Open the interaction study](index.html) in a modern desktop browser. No build, account, model or data needed. To reproduce the tested route, serve **just this directory** with `python3 -I -m http.server 49567 --bind 127.0.0.1` and visit `http://127.0.0.1:49567/`. The images here are **renders of the proposal**, not captures of either app.
+[Open the interaction study](index.html) in a modern desktop browser. No build, account, model or data needed. To reproduce the tested route, serve **just this directory** with `python3 -I -m http.server 49567 --bind 127.0.0.1` and visit `http://127.0.0.1:49567/`. This interactive illustration uses example data. The screenshots in this document show the implemented branch, not the illustration. The original concept pictures remain in commit `fa381dfb3`.
 
 1. Click **Review 2 files**, type a mixed-language reply and move the caret left. Leave the change pane open.
 2. Click **Overview**. Compare the five requests with ↓ and ↑. See what the second would permit and where; the fifth is offline. Nothing executes. Switch to Working, then **Return**. Check the caret and split. Reopen Overview: it remembers the filter.
@@ -24,7 +30,7 @@ Claude Desktop에서 가져올 것은 로고나 색상이 아니라 **시선이 
 
 This deliberately models one thread, one draft, a sample patch, local title search and a cross-project preview. Other rows open previews, not engines. The location is illustrative and fixed, and choices are examples, not a model support matrix. It omits the wide tab strip, live changes, actual approvals, attachments, and most tools. It tests composition and the cost of a detour, not feature parity or throughput.
 
-![Reading the answer with the diff open](depth.png)
+![Replay: reading the answer with the file open](depth.png)
 
 ## Where the current experience breaks
 
@@ -50,7 +56,7 @@ The center answers **what I'm working on**. Preserve tabs, pinning, keyboard and
 
 **Overview** is an all-project workspace that can stay open, not just a pop-up for approvals. It spans the available window, not the shrinking chat pane. The normal entry resumes its filter and position. The attention shortcut starts a pass over requests. The same details support a short peek without taking over the underlying session. Include Working, Unread results, idle/live work, failures and held receipts even on a day with zero waits. Show the last meaningful action, outcome or reason for delay. Support opening the relevant evidence and coming back to the same request. Never show a “finished” result just because a tool stopped.
 
-![One request selected above a retained workspace](decision.png)
+![Replay: one request selected above a retained workspace](decision.png)
 
 For the pass, snapshot **request identities**, including several in one session. Respect actionability and wait age, distinguish unavailable hosts, and show arrivals separately until the next pass. “2 of 5” means position, not two resolved. Moving past leaves a request open. A remote resolution replaces the detail with a receipt, not another live button under the pointer. A failed reply keeps its text. Row activation inspects; a separate deliberate action answers. No default approval. Esc first dismisses the innermost transient surface and never decides on the way out. Do not count merely covered text as read. **Return to [title]** restores the actual split, reading anchor and editor selection; closing the review must not unwind five visits. If the source disappeared, say why and offer its nearest surviving location.
 
@@ -60,7 +66,7 @@ Let the first line read **Start in Atlas**, or **Choose where to work** when the
 
 Put attachments, add, voice and submit inside one soft rectangle. Separate **Attach files** (message content) from **Grant folder access** (scope) and **Insert command**. Use icons, leading verbs and the actual configured key equivalents. Keep permission mode visible. The model menu starts on the current selection with effort in the same view. Place the provider or distinguishing alias where it resolves ambiguity; expose full identifiers on demand. Show “Requested X · still using Y” only if Y is known; unknown never masquerades as the active selection. Separate capacity, cost and account quota by name, scope and freshness.
 
-![New draft with session-specific model and effort](options.png)
+![Replay: new draft with model and effort controls](options.png)
 
 | Situation | Promise at the point of action |
 |---|---|

@@ -35,9 +35,7 @@ footer { padding: 10px 16px }
 .spacer { flex: 1 }
 svg { width: 17px; height: 17px; flex: none; display: block; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7 }
 i svg { width: 14px; height: 14px }
-.mark { width: 20px; height: 20px; display: inline-block; background: var(--clay); clip-path: polygon(0 88%,17% 12%,41% 12%,50% 52%,67% 12%,91% 12%,100% 88%,79% 88%,74% 45%,57% 88%,39% 88%,31% 45%,21% 88%) }
 aside { background: var(--rail); border-right: 1px solid var(--line) }
-aside header { letter-spacing: .04em; padding-left: 20px }
 aside nav, #projects { padding: 4px 12px }
 aside nav button,#projects button { justify-content: start; width: 100%; gap: 11px; min-height: 34px; padding-inline: 10px }
 aside nav svg { width: 19px; height: 19px }
@@ -76,8 +74,7 @@ summary::-webkit-details-marker { display: none }
 .del { color: var(--red) }
 .add,.del { font-variant-numeric: tabular-nums; font-size: 13px }
 #welcome { display: none }
-.start #welcome { display: flex; gap: 12px; align-items: center; margin: 0 0 23px 6px }
-.start .mark { width: 30px; height: 30px }
+.start #welcome { margin: 0 0 23px 6px; display: block }
 h1 { font: 400 35px/1.15 Georgia,serif; letter-spacing: -.035em }
 .start #dock { margin-block: auto; padding-bottom: 9vh }
 .start #history,[hidden] { display: none !important }
