@@ -24,6 +24,7 @@ test('RW1 native slot',async () => {
   if (reserved.cell.sender==='peer' && !(reserved.cell.path==='local' && RW_MODE==='isolated' ||
       RW_MODE==='paired' && isPeerRpcSlot(reserved.cell)))
     throw new Error('remote peer measurements require their own verified carrier');
+  if (isPeerRpcSlot(reserved.cell)) test.setTimeout(1_500_000); // post-timeout host settlement is outside the X1 clock
   if (opened(RW_OUTPUT,reserved)) throw new Error('attempt already recorded');
   if (RW_MODE!=='paired' && RW_MODE!=='isolated') throw new Error('explicit RW_MODE required');
   const metadata = sidecar(RW_OUTPUT,reserved);

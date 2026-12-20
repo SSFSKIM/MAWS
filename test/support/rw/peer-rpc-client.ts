@@ -10,7 +10,7 @@ import { maxCalibrationAge, type Cell } from './scenarios';
 
 type Ask=(op:string,input?:Record<string,unknown>)=>Promise<Record<string,unknown>>;
 type Pair={source:Ask;target:Ask};
-type Rig={pair:Pair;control?:Pair;admit():Promise<void>;endLoad():void;now():number};
+type Rig={clientQuiet():boolean;pair:Pair;control?:Pair;admit():Promise<void>;endLoad():void;now():number};
 const shape=attemptSchema.shape;
 const report={outcome:shape.outcome,violations:shape.violations};
 const response=z.object({...report,sender:shape.sender,end:shape.end,seat:seatSchema.nullable(),probe:shape.probe.nullable(),
@@ -31,19 +31,26 @@ export async function rpcTrial(slot:ReturnType<typeof peerSlot>,rig:Rig):Promise
   }
   const verify=()=>Promise.all(actors.map(ask=>ack(ask,'verify')));
   async function prepare({source,target}:Pair,calibration:boolean) {
-    const {plan,seat}=z.object({plan:planSchema.nullable(),seat:seatSchema.nullable()}).parse(await ack(source,'rpc-prepare'));
+    const prepared=await ack(source,'rpc-prepare');
+    const {plan,seat}=z.object({plan:planSchema.nullable(),seat:seatSchema.nullable()}).parse(prepared);
     check((calibration ? plan===null : plan?.barrier===barrier) && !!seat===(calibration || !cold));
-    await ack(target,'rpc-prepare',{plan,seat});
+    const origin=cold&&!calibration ? z.strictObject({project:z.uuid(),cwd:z.string()}).parse(prepared.origin) : undefined;
+    check(origin!==undefined || prepared.origin===undefined);
+    await ack(target,'rpc-prepare',{plan,seat,...(origin && {origin})});
   }
   await verify();
-  await prepare(pair,false);
-  if(control) await prepare(control,true);
+  // No relay dial before quiet: a single high sample can make admission
+  // outlive the pool's 60 s idle expiry. Only the cold caller has no dial.
+  if(control) await prepare(pair,false);
   await rig.admit();
-  const start=rig.now();
   let sample:Trial['probe']|null=null;
   let raw:Record<string,unknown>;
   let elapsed:number;
   try {
+    await prepare(control??pair,!!control);
+    const checks=await Promise.all(actors.map(ask=>ack(ask,'rpc-quiet')));
+    check(checks.every(reply=>reply.under===true) && rig.clientQuiet());
+    const start=rig.now();
     const reply=await ack((control??pair).source,'rpc-calibrate');
     if(control) {
       sample=shape.probe.parse(reply.probe);
@@ -59,7 +66,9 @@ export async function rpcTrial(slot:ReturnType<typeof peerSlot>,rig:Rig):Promise
   } finally { rig.endLoad(); }
   const receipt=response.parse(raw);
   const {sender,end,wireBytes,seat}=receipt;
-  check(receipt.calls===(cold?1:busy?3:2) && receipt.overlap===busy &&
+  const base=cold?1:busy?3:2;
+  const extra=receipt.outcome==='ok'?0:sender.interventions.retries;
+  check(receipt.calls>=base && receipt.calls<=base+extra && receipt.overlap===busy &&
     !!seat===(cold && receipt.outcome==='ok') && (receipt.probe===null)===cold);
   const probe=sample??receipt.probe;
   check(probe && elapsed+1>=end);
@@ -67,6 +76,11 @@ export async function rpcTrial(slot:ReturnType<typeof peerSlot>,rig:Rig):Promise
   // is contained in the round trip; absolute clock origins are unrelated.
   probe.ageMs=Math.max(probe.ageMs,Math.ceil(elapsed-end)+1);
   const host=audit.parse(await pair.target('rpc-audit',{seat}));
+  if(seat && host.outcome==='ok') {
+    const {imported}=await ack(pair.source,'rpc-confirm');
+    check(typeof imported==='boolean');
+    if(!imported) host.outcome='partial';
+  }
   await verify();
   const {executor}=host;
   check(!!host.holdMs===busy);
@@ -84,6 +98,12 @@ export async function rpcTrial(slot:ReturnType<typeof peerSlot>,rig:Rig):Promise
   const outcome=receipt.outcome!=='ok'?receipt.outcome:host.outcome;
   const trial={sender,end,executor:{...executor,wireBytes},probe,outcome,violations:[...violations]};
   const evidence=readAttempt(cell,ordinal,trial,collection);
+  // X1's shared snapshot validator applies transit to cold views only.
+  // This snapshot is an invoked query, never unsolicited state.
+  if(cell.scene.id==='peer/busy-query') {
+    const found=sender.marks.find(([name])=>name==='found');
+    if(found) check(evidence.host.snapshot+(cell.path.endsWith('/impaired')?200:40)<=found[1]+1);
+  }
   requireEvidence(!Object.values(evidence.hops).includes('standin'),'simulated peer RPC');
   return trial;
 }

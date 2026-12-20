@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { networkInterfaces } from 'node:os';
+import { loadavg, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { expect } from '@playwright/test';
@@ -22,6 +22,7 @@ import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support
 import type { Pressure } from '../../../test/support/rw/route-transfer';
 import { streamMarkers } from '../../../test/support/rw/scenarios';
 import { attachControl, control, type Binding } from '../../../test/support/rw/x2';
+import { QUIET_LOAD_BELOW } from '../quiet';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from '../launch';
 import type { Native } from './native';
 import { journeys, warm } from './journeys';
@@ -402,6 +403,7 @@ export async function runPairedRpc(slot:Slot,subject:ReturnType<typeof pairedAdm
       await warm(n);
       await expect.poll(ready,{timeout:60_000,message:'peer background coverage'}).toBe(true);
       trials.push(await rpcTrial(slot,{pair:primary.pair,control:matched?.pair,now:()=>performance.now(),
+        clientQuiet:()=>+loadavg()[0].toFixed(2)<QUIET_LOAD_BELOW,
         admit:()=>admit({...primary.actors,control:matched?.actors}),endLoad}));
       check(await ready());
     },m);

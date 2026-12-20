@@ -5,8 +5,7 @@ import type { Client } from './paired';
 import { matchRpcClients, rpcTrial } from './peer-rpc-client';
 import example from './example.json';
 
-function fixture(action='stop') {
-  const path='linux/relay/quick';
+function fixture(action='stop',path='linux/relay/quick') {
   const slot=peerSlot(example.collection,`peer/${action}:${path}`,1);
   const barrier=`${example.collection}:${slot.cell.key}#1`;
   const cold=action==='spawn', busy=action.startsWith('busy-');
@@ -17,7 +16,7 @@ function fixture(action='stop') {
   const probe={barrier,path,ageMs:210,rtt:[40,40,41,42,40]};
   const sender={...example.trial.sender,barrier,clock:'peer',start:'invoke',result:slot.cell.scene.effect,
     marks:[[slot.cell.scene.marks[0],100]],bytes:slot.cell.scene.bytes,hops:{window:'na',route:'real'}};
-  const {wireBytes,...host}=example.trial.executor;
+  const {wireBytes,...host}=structuredClone(example.trial.executor);
   const executor={...host,barrier,owner:'peer',result:sender.result,
     hops:{...host.hops,bridge:'na'},marks:action==='busy-query'?[['receive',900],['snapshot',904]]:host.marks};
   const receipt={sender,end:100,outcome:'ok',violations:[] as string[],seat:cold?seat:null,
@@ -25,7 +24,7 @@ function fixture(action='stop') {
   const audit={executor,outcome:'ok',violations:[] as string[],holdMs:busy?2000:null};
   const order:string[]=[];
   let time=0;
-  const options={delay:0,stale:false,changed:false};
+  const options={delay:0,stale:false,changed:false,under:true,mac:true,imported:true,wait:0};
   function pair(calibration:boolean) {
     function side(role:string) {
       let verified=false;
@@ -38,10 +37,13 @@ function fixture(action='stop') {
           return head;
         }
         if(op==='rpc-prepare') {
-          const payload={plan:calibration?null:plan,seat:calibration||!cold?seat:null};
+          const payload={plan:calibration?null:plan,seat:calibration||!cold?seat:null,
+            ...(cold&&!calibration&&{origin:{cwd:'/tmp/rw2-origin/work',project:'24f97ee4-143b-4165-b90d-6a133127e072'}})};
           if(role==='target') { expect(input).toEqual(payload);return head; }
           return {...head,...payload,barrier:options.stale?'stale':barrier};
         }
+        if(op==='rpc-quiet') return {...head,under:options.under};
+        if(op==='rpc-confirm' && role==='source' && cold && !calibration) return {...head,imported:options.imported};
         if(op==='rpc-calibrate' && role==='source') {
           time+=220+options.delay;
           return calibration?{...head,probe}:head;
@@ -57,7 +59,7 @@ function fixture(action='stop') {
     return {source:side('source'),target:side('target')};
   }
   const rig={pair:pair(false),control:cold?pair(true):undefined,now:()=>time,
-    async admit(){order.push('admit');},endLoad(){order.push('freeze');}};
+    clientQuiet:()=>options.mac,async admit(){order.push('admit');time+=options.wait;},endLoad(){order.push('freeze');}};
   return {slot,rig,order,receipt,audit,probe,options,run:()=>rpcTrial(slot,rig)};
 }
 
@@ -66,7 +68,8 @@ test('a busy query has real overlap, separate host clock, and an audit outside t
   const result=await f.run();
   expect(result.sender).toEqual(f.receipt.sender);
   expect(result.executor).toEqual({...f.audit.executor,wireBytes:f.receipt.wireBytes});
-  expect(f.order.filter(x=>!x.endsWith(':verify'))).toEqual(['source:rpc-prepare','target:rpc-prepare','admit',
+  expect(f.order.filter(x=>!x.endsWith(':verify'))).toEqual(['admit','source:rpc-prepare','target:rpc-prepare',
+    'source:rpc-quiet','target:rpc-quiet',
     'source:rpc-calibrate','source:rpc-busy','target:rpc-held','source:rpc-invoke','freeze','target:rpc-audit']);
 });
 
@@ -146,4 +149,56 @@ test('a cold calibration requires independently staged identities but the same h
     const m=client(2);change(m);
     expect(()=>matchRpcClients(cell,subject,m)).toThrow();
   }
+});
+
+test('quiet admission can exceed the idle lifetime without opening or retrying the setup route',async()=>{
+  for(const action of ['busy-stop','spawn']) {
+    const f=fixture(action);
+    f.options.wait=120000;
+    expect((await f.run()).outcome).toBe('ok');
+    const open=action==='spawn'?'control-source:rpc-prepare':'source:rpc-prepare';
+    expect(f.order.filter(x=>x===open)).toHaveLength(1);
+    expect(f.order.indexOf(open)).toBeGreaterThan(f.order.indexOf('admit'));
+    if(action==='spawn') expect(f.order.indexOf('source:rpc-prepare')).toBeLessThan(f.order.indexOf('admit'));
+  }
+  for(const key of ['under','mac'] as const) {
+    const f=fixture();f.options[key]=false;
+    await expect(f.run()).rejects.toThrow();
+    expect(f.order).not.toContain('source:rpc-invoke');
+    expect(f.order.at(-1)).toBe('freeze');
+  }
+});
+
+test('a missing signed reverse membership invalidates the claimed spawn, not the actual execution',async()=>{
+  const f=fixture('spawn');f.options.imported=false;
+  expect(await f.run()).toMatchObject({outcome:'partial',violations:['false-state'],executor:{result:'started'}});
+  expect(f.order.indexOf('source:rpc-confirm')).toBeGreaterThan(f.order.indexOf('target:rpc-audit'));
+});
+
+test('an actual failed recovery may include another exchange, never credit an unrelated call',async()=>{
+  const f=fixture();
+  Object.assign(f.receipt,{calls:3,outcome:'unknown',violations:['ambiguous']});
+  Object.assign(f.receipt.sender,{marks:[],result:'unknown',interventions:{...f.receipt.sender.interventions,retries:1}});
+  expect(await f.run()).toMatchObject({outcome:'unknown',violations:['ambiguous'],executor:{result:'stopped'}});
+  f.receipt.calls=4;
+  await expect(f.run()).rejects.toThrow();
+});
+
+test('a query snapshot requires a full shaped round trip, including in a failed prefix',async()=>{
+  const f=fixture('busy-query');
+  f.receipt.sender.marks=[['found',42]];
+  await expect(f.run()).rejects.toThrow();
+  f.receipt.sender.marks=[['found',43]];
+  expect((await f.run()).outcome).toBe('ok');
+});
+
+test('an impaired query cannot use the quick-path floor',async()=>{
+  const f=fixture('busy-query','linux/relay/impaired');
+  f.probe.rtt=[200,201,200,200,201];
+  f.receipt.sender.marks=[['found',100]];
+  await expect(f.run()).rejects.toThrow();
+  f.receipt.sender.marks=[['found',203]];
+  f.receipt.end=203;
+  f.options.delay=1000;
+  expect((await f.run()).outcome).toBe('ok');
 });
