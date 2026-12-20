@@ -66,7 +66,7 @@ test('the long corpus precedes a 32-record live tail and the older target is rea
       while (cursor && found.length<32 && pages<16) {
         const page=await follow.snapshot({before:cursor});
         const payload=page.events.flatMap(e=>e.kind==='user.message' && typeof e.content==='string' ? [e.content] :
-          e.kind==='assistant.block.complete' && e.block.type==='text' ? [e.block.text] : []);
+          e.kind==='assistant.block.complete' && e.block.type==='text' && typeof e.block.text==='string' ? [e.block.text] : []);
         if (!pages) expect(payload.at(-1)).toBe(record(ordinal,32735));
         found.unshift(...payload.filter(text=>{
           const i=Number(text.slice(8,16));
