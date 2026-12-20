@@ -108,9 +108,10 @@ export function arm(n: Native, s: Subject, markers?: Record<number,string>, gap?
 }
 
 export async function executor(n: Native, marks: HostMarks, result: string, barrier = n.barrier): Promise<Executor> {
-  const counts = await hostOf(n).reads(barrier);
+  const {reads,repeated,earlyPage} = await hostOf(n).reads(barrier);
+  if (earlyPage) n.observe.unproven('page');
   return {
-    clock: 'host', barrier, owner: 'B', marks, result, ...counts,
+    clock: 'host', barrier, owner: 'B', marks, result, reads, repeated,
     hops: { endpoint: n.scene && n.cell.scene.effect !== 'not-sent' ? 'real' : 'na', daemon: 'na', uplink: 'na', bridge: 'na', inbox: 'na' },
   };
 }
