@@ -46,8 +46,8 @@ function seed(root: string, config: string) {
   writeFileSync(join(harbour, 'routes.csv'), 'route,from,to\nR1,North Quay,Isle Pier\n');
 
   const [timetable, , review] = seedTranscripts(config, harbour, ['Weekend timetable', 'Clean up route names', REVIEW]);
-  const [palette, , question] = seedTranscripts(config, orchard, ['Compare label colours', 'Preview the picker', QUESTION]);
-  const [, , approval] = seedTranscripts(config, relay, ['Retry failed uploads', 'Trace a dropped event', APPROVAL]);
+  const [palette, , question] = seedTranscripts(config, orchard, ['Compare label colours', 'Preview the picker', 'Compare picker layouts']);
+  const [, , approval] = seedTranscripts(config, relay, ['Retry failed uploads', 'Trace a dropped event', 'Check queue limits']);
   const transcript = readFileSync(join(REPO_ROOT, 'test/fixtures/sheet-live/session.jsonl'), 'utf8').trim().split('\n');
   const end = transcript.findIndex((line) => line.includes('Withdraw q4 from your sheet'));
   if (end < 1) throw new Error('sheet-live: expected the turn boundary before the withdrawal');
@@ -140,6 +140,7 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
   const draftTab = await activeMainTab(page).getAttribute('data-tab-id');
   const pane = page.locator('[data-region="main"] [data-pane="0"]');
   const editor = pane.locator('[data-composer] [contenteditable="true"]').first();
+  if (!BUILD) await expect(editor).toBeFocused();
   await editor.click();
   await page.keyboard.insertText(DRAFT);
   const checkDraft = async () => {
@@ -152,6 +153,8 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
     await pane.getByRole('button', { name: /^Model / }).click();
     await expect(page.locator('[data-model-selector="model"]')).toBeVisible();
     await expect(page.getByRole('menuitemradio').first()).toBeVisible();
+    const selected = page.getByRole('menuitemradio', { checked: true });
+    await expect(selected).not.toHaveAccessibleName(/1M context\) 1M/);
     await page.screenshot({ path: join(OUT, 'models.png'), scale: 'css', animations: 'disabled' });
     await page.keyboard.press('Escape');
     await pane.getByRole('button', { name: /^Permission mode / }).click();
@@ -179,6 +182,17 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
     await waitForRequest(page, approval, 'permission');
     await waitForRequest(page, question, 'question');
   });
+  if (!BUILD) {
+    // Keep the two grant scopes together when both fit on a line.
+    const once = await overview.getByRole('button', { name: 'Allow once', exact: true }).boundingBox();
+    const lasting = await overview.getByRole('button', { name: 'Always allow in Relay' }).boundingBox();
+    if (!once || !lasting || Math.abs(once.y - lasting.y) > 1) throw new Error('Separate deny and allow groups before splitting grant scopes');
+    await requestRow.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(overview.locator(`[data-card="${await addressed(page, question)}"]`)).toBeVisible();
+    await page.keyboard.press('ArrowUp');
+    await expect(overview.locator(`[data-card="${permissionId}"]`)).toBeVisible();
+  }
   await page.keyboard.press('Escape');
   await expect(overview).toBeHidden();
   await checkDraft();
@@ -192,6 +206,15 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
   await openSession(page, review);
   const answer = pane.locator('[data-transcript-scroller]').getByText('which files the beta commit should include', { exact: false }).last();
   await expect(answer).toBeVisible();
+  if (!BUILD) {
+    const call = pane.locator('[data-sheet-call] button[aria-expanded]').last();
+    await expect(call).toHaveAttribute('aria-expanded', 'true');
+    await call.click();
+    await expect(call).toHaveAttribute('aria-expanded', 'false');
+    await call.click();
+    await expect(call).toHaveAttribute('aria-expanded', 'true');
+    await expect(answer).toBeVisible();
+  }
   await menu(app, 'surface.files');
   const files = page.locator('[data-region="panel"]:not([inert]) [data-surface="files"]');
   const tree = files.locator('[role="treeitem"][data-kind="root"]').first();

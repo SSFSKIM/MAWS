@@ -366,7 +366,7 @@ function ModelItem({ entry, position, checked, proposed, pending, locked, choose
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
           <span className="truncate font-medium">{entry.displayName}</span>
-          {entry.oneM && <span className="shrink-0 rounded-sm border border-border px-1 text-ui-sm text-fg-muted">{MODEL.oneM}</span>}
+          {entry.oneM && !/\b1M\b/i.test(entry.displayName) && <span className="shrink-0 rounded-sm border border-border px-1 text-ui-sm text-fg-muted">{MODEL.oneM}</span>}
         </span>
         {entry.description && <span className="truncate text-ui-sm text-fg-muted" title={entry.description}>{entry.description}</span>}
         {entry.cannotHoldAuto && <span className="text-ui-sm text-fg-faint">{MODEL.cannotHoldAuto}</span>}

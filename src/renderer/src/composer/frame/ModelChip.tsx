@@ -72,7 +72,7 @@ export function ModelChip({ appSessionId, binding, onOpen, onClosed }: { appSess
             event.preventDefault();
             if (!keyboardTaken()) onClosed?.(); // a menu opened from this one keeps the keyboard (close-focus.ts)
           }}
-          className="z-50 max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[var(--radix-popover-content-available-width)] overflow-y-auto rounded-lg border border-border bg-bg-overlay text-ui text-fg shadow-float"
+          className="z-50 max-h-[var(--radix-popover-content-available-height)] w-96 max-w-[var(--radix-popover-content-available-width)] overflow-y-auto rounded-lg border border-border bg-bg-overlay text-ui text-fg shadow-float"
         >
           {open && Widget && <Widget key={`${open.name}:${open.nonce}`} appSessionId={appSessionId} args={open.args} close={() => closeChipWidget(appSessionId)} />}
         </Popover.Content>

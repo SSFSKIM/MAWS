@@ -141,37 +141,39 @@ export function PermissionBody({ item, request, busy, submit, bindKeys, capabili
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
         </span>
-        {lasting !== null && lastingGate !== null && (
-          <CardButton disabled={busy} unavailable={lastingGate.reason} chord={lastingKey && chordOf('request.allowLasting')} onClick={() => allow(lasting.scope)}>
-            {lasting.label}
-          </CardButton>
-        )}
         {policy !== 'none' && (
-          <span className="flex">
-            <CardButton tone="primary" disabled={busy} unavailable={onceGate.reason} chord={onceKey && chordOf('request.allowOnce')} onClick={() => allow('once')} className={entry === null ? '' : 'rounded-r-none'}>
-              Allow once
-            </CardButton>
-            {entry !== null && entryGate !== null && (
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild>
-                  <CardButton tone="primary" disabled={busy} aria-label="More allow options" className="rounded-l-none border-l-bg px-1.5">
-                    ▾
-                  </CardButton>
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
-                    {entryGate.reason !== null ? (
-                      <RefusedMenuItem kit={DropdownMenu} label={entry.label} reason={entryGate.reason} className={MENU_ITEM} />
-                    ) : (
-                      <DropdownMenu.Item onSelect={() => allow(entry.scope)} className={MENU_ITEM}>
-                        {entry.label}
-                      </DropdownMenu.Item>
-                    )}
-                  </DropdownMenu.Content>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Root>
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+            {lasting !== null && lastingGate !== null && (
+              <CardButton className="min-w-0 whitespace-normal! [overflow-wrap:anywhere]" disabled={busy} unavailable={lastingGate.reason} chord={lastingKey && chordOf('request.allowLasting')} onClick={() => allow(lasting.scope)}>
+                {lasting.label}
+              </CardButton>
             )}
-          </span>
+            <span className="flex">
+              <CardButton tone="primary" disabled={busy} unavailable={onceGate.reason} chord={onceKey && chordOf('request.allowOnce')} onClick={() => allow('once')} className={entry === null ? '' : 'rounded-r-none'}>
+                Allow once
+              </CardButton>
+              {entry !== null && entryGate !== null && (
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger asChild>
+                    <CardButton tone="primary" disabled={busy} aria-label="More allow options" className="rounded-l-none border-l-bg px-1.5">
+                      ▾
+                    </CardButton>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
+                      {entryGate.reason !== null ? (
+                        <RefusedMenuItem kit={DropdownMenu} label={entry.label} reason={entryGate.reason} className={MENU_ITEM} />
+                      ) : (
+                        <DropdownMenu.Item onSelect={() => allow(entry.scope)} className={MENU_ITEM}>
+                          {entry.label}
+                        </DropdownMenu.Item>
+                      )}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              )}
+            </span>
+          </div>
         )}
       </Controls>
       {/* F5 (the owner's ruling, W4): the one control that writes into the person's own files says which file */}
