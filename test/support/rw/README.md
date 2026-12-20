@@ -290,7 +290,7 @@ pnpm exec playwright test -c e2e/rw.config.ts -g 'RW1 stale'
 ```
 
 Use a producer with both peer extensions for the full `X2:` selection
-(doperpowers `a5b9a341932b8d779d7cc74d2251ff843cafab29` includes both).
+(doperpowers `e4de082a880dcc083e0e3b1c68f1e676842af115` includes both).
 These are opt-in and fail if the other source is missing. X2 first reconnects
 the supervised producer on an empty and a populated endpoint; the latter must
 deliver a **new** ordinary request on that engine's authorized watch, not
