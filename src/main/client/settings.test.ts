@@ -108,7 +108,7 @@ describe('theme switching in main', () => {
     expect(electron.theme.themeSource).toBe('light');
     expect(settings.state()).toEqual(state('light', 'light'));
     expect(electron.win.sent).toEqual([changed('light', 'light')]);
-    expect(electron.win.backgrounds).toEqual(['#faf9f6']);
+    expect(electron.win.backgrounds).toEqual(['#fdfcf9']);
     await expect(invoke('settings.get')).resolves.toEqual({ ok: true, value: state('light', 'light') });
   });
 
@@ -117,7 +117,7 @@ describe('theme switching in main', () => {
     clearRecords();
     await expect(invoke('settings.set', { theme: 'dark' })).resolves.toEqual({ ok: true, value: state('dark', 'dark') });
     expect(electron.theme.themeSource).toBe('dark');
-    expect(electron.win.backgrounds).toEqual(['#131313']);
+    expect(electron.win.backgrounds).toEqual(['#20201f']);
     expect(electron.win.sent).toEqual([changed('dark', 'dark')]);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...clientSettingsDefaults(), theme: 'dark' }); // P5 O3-A: the client file
     await expect(invoke('settings.get')).resolves.toEqual({ ok: true, value: state('dark', 'dark') });
@@ -150,7 +150,7 @@ describe('theme switching in main', () => {
     const settings = start();
     expect(electron.theme.themeSource).toBe('dark');
     expect(settings.state().resolvedTheme).toBe('dark');
-    expect(electron.win.backgrounds).toEqual(['#131313']);
+    expect(electron.win.backgrounds).toEqual(['#20201f']);
   });
 
   it('system follows the OS, and an OS change re-emits settings.changed', () => {
@@ -163,7 +163,7 @@ describe('theme switching in main', () => {
     electron.theme.osDark = false;
     electron.theme.fireUpdated();
     expect(electron.win.sent).toEqual([changed('system', 'light')]);
-    expect(electron.win.backgrounds).toEqual(['#faf9f6']);
+    expect(electron.win.backgrounds).toEqual(['#fdfcf9']);
   });
 
   it('an OS change that does not move the resolved theme emits nothing', () => {

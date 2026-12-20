@@ -27,10 +27,10 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   return <NamedGlyph ref={ref} shortcut={chord} className={`${GLYPH_BUTTON} ${className}`} {...glyph} />;
 });
 
-// The mockup's 16 px stroke icons (mockups/01-shell.html), drawn in currentColor.
-export function Icon({ children, className = 'size-4' }: { children: ReactNode; className?: string }) {
+// A slightly larger optical size for standalone actions; inline callers set their own size.
+export function Icon({ children, className = 'size-4.5' }: { children: ReactNode; className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden className={`${className} shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.5]`}>
+    <svg viewBox="0 0 16 16" aria-hidden className={`${className} shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.4]`}>
       {children}
     </svg>
   );
@@ -83,12 +83,12 @@ export const ChevronLeftIcon = ({ className }: { className?: string }) => (
 );
 export const FolderIcon = ({ className }: { className?: string }) => (
   <Icon className={className}>
-    <path d="M2 4h5l1.5 2H14v7H2z" />
+    <path d="M1.5 5a1.5 1.5 0 0 1 1.5-1.5h3.6l1.7 2H13A1.5 1.5 0 0 1 14.5 7v4.5A1.5 1.5 0 0 1 13 13H3a1.5 1.5 0 0 1-1.5-1.5z" />
   </Icon>
 );
 export const FileIcon = ({ className }: { className?: string }) => (
   <Icon className={className}>
-    <path d="M3.5 2h6l3 3v9h-9zM9.5 2v3h3" />
+    <path d="M5 1.5h4l3.5 3.6V13A1.5 1.5 0 0 1 11 14.5H5A1.5 1.5 0 0 1 3.5 13V3A1.5 1.5 0 0 1 5 1.5ZM9 2v3.5h3" />
   </Icon>
 );
 export const SearchIcon = ({ className }: { className?: string }) => (

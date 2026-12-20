@@ -24,6 +24,8 @@
    self-references; tokens.css must stay unlayered so its declarations win the cascade over them. */
 @theme inline {
   --color-bg: var(--bg);
+  --color-rail: var(--rail);
+  --color-focus: var(--focus);
   --color-bg-raised: var(--bg-raised);
   --color-bg-overlay: var(--bg-overlay);
   --color-bg-hover: var(--bg-hover);
@@ -56,7 +58,9 @@
   --font-mono: var(--font-mono);
 
   --text-ui: var(--text-ui);
+  --text-ui--line-height: 1.43;
   --text-ui-sm: var(--text-ui-sm);
+  --text-ui-sm--line-height: 1.4;
   --text-prose: var(--text-prose);
   --text-code: var(--text-code);
 
@@ -114,6 +118,18 @@
     font-family: var(--font-ui);
     font-size: var(--text-ui);
     -webkit-font-smoothing: antialiased;
+    accent-color: var(--accent);
+  }
+
+  /* An instant pressed state and a short release, without moving hit targets or
+     applying a transition to every virtualized row in the workspace. */
+  .glyph-control:enabled:active:not([aria-disabled="true"]) {
+    background: var(--bg-active);
+    color: var(--fg);
+    transition-duration: 0s;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .glyph-control { transition: background-color 110ms ease-out, color 110ms ease-out; }
   }
 }
 
