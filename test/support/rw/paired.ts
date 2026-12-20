@@ -22,7 +22,7 @@ export function tailAddress(ip:string) {
     (isIPv6(ip) && ip.startsWith('fd7a:115c:a1e0:'));
 }
 const common = z.strictObject({
-  initiator:machine.optional(), silent:MachineRefSchema.optional(),
+  initiator:machine.optional(), silent:MachineRefSchema.optional(), calibration:z.literal(true).optional(),
   generation:z.string().regex(/^[a-f0-9]{32}$/),
   harness:pin, product:pin, sminos:pin,
   member:id, ref:MachineRefSchema, name:z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/),
@@ -367,7 +367,9 @@ function seatMessage(pair:Pair,org:string,barrier:string,seat:Seat) {
   const initiator = pair.initiator;
   check(initiator && initiator.ref !== pair.ref && initiator.name !== pair.name && initiator.pub !== pair.pub);
   const {cwd,project} = peerBinding(pair,org,seat);
-  return Buffer.from(JSON.stringify(['rw-peer/open.1',barrier,pair.generation,org,pair.head,pair.member,
+  // A control and its cold subject deliberately share an X1 barrier.
+  const purpose = pair.calibration ? 'rw-peer/calibration.1' : 'rw-peer/open.1';
+  return Buffer.from(JSON.stringify([purpose,barrier,pair.generation,org,pair.head,pair.member,
     pair.ref,pair.name,pair.pub,initiator.ref,initiator.name,initiator.pub,cwd,project]));
 }
 function claim(root:string) {
