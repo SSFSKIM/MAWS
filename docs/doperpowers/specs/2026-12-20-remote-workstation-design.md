@@ -12,7 +12,7 @@ The test: open MAWS while one machine sleeps, spot an approval in an unopened te
 
 - [x] (2026-12-20) Owner approved the design, scope and targets after the design critique.
 - [x] (2026-12-20) Approved baseline `ced1919dd`; architectural review folded.
-- [ ] Cross-repository roadmap.
+- [x] (2026-12-20) Owner approved the cross-repository roadmap `a46a95e24`, proof before expansion.
 - [ ] Matched baseline and first integrated proof before broad implementation.
 - [ ] Full journeys, compatibility, resource and daily-use verification.
 
@@ -196,11 +196,11 @@ Full session control and review from mobile or web is later, not this delivery; 
 
 ## Tracking Map
 
-> **Approved design baseline:** `ced1919dd` (2026-12-20). **Review:** `c52283291`. Base SHA is the MAWS composite commit at dispatch, even for doperpowers work. Record each child’s actual artifact and both release pins when relevant. Track the parent here, never by editing this file on parallel feature branches.
+> **Approved design baseline:** `ced1919dd` (2026-12-20). **Review:** `c52283291`. **Approved composite:** `a46a95e24` (2026-12-20, proof first). Base SHA is the MAWS composite commit at dispatch, even for doperpowers work. Record each child’s actual artifact and both release pins when relevant. Track the parent here, never by editing this file on parallel feature branches.
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| RW0 | direct | — | — | not-dispatched | first |
+| RW0 | direct | `a46a95e24` | MAWS `rw0-measurement` | in-flight | X1 |
 | RW1 | direct | — | — | not-dispatched | RW0 |
 | RW2 | direct | — | — | not-dispatched | RW0 |
 | RW3 | spike | — | — | not-dispatched | RW1 + RW2; measured access |
