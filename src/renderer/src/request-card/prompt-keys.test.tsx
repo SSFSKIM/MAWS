@@ -6,6 +6,7 @@
 // prompt's geometry; every command, question and id is invented.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -26,11 +27,13 @@ import { registerSlashWidget } from '../composer/mentions/widgets';
 import { resetTakeBack } from '../composer/queue/take-back';
 import { resetSurfaceRegistry } from '../engine-surface/registry';
 import { connectKeys } from '../keymap/dispatcher';
+import { OverviewLayer } from '../overview/OverviewPanel';
 import { resetLaneAStore } from '../stores/lane-a';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { resetComposerStore } from '../stores/composer';
 import { useHosts } from '../stores/hosts';
 import { useLayout } from '../stores/layout';
+import { activeTab } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
 import { resetQueueStore } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
@@ -471,6 +474,92 @@ describe('Stop while a subagent’s prompt waits (probe 8)', () => {
     arm();
     await act(async () => void within(childPrompt()).getByRole('button', { name: 'Allow once' }).click());
     await waitFor(() => expect(answered()).toEqual([{ requestId: asked.requestId, answer: ALLOW_ONCE }]));
+  });
+});
+
+describe('Overview above an armed transcript permission', () => {
+  async function openBoard() {
+    const { prompt } = scene();
+    const asked = builder().emit('question.requested', { requestId: request('board'), toolUseId: tool('board'), questions: QUESTIONS });
+    requests.set(asked.requestId, asked);
+    const question = itemFor(asked, OTHER);
+    const page = addressing.output('session.get').lift(record(bareOf(OTHER)), TEST_MACHINE)! as SessionRecord;
+    useSessions.setState({ loaded: true, records: new Map([[OTHER, page]]) });
+    await mount([question, prompt]);
+    arm();
+    render(<OverviewLayer />);
+    act(() => useLayout.getState().setOverviewOpen(true));
+    const panel = screen.getByRole('dialog', { name: 'Overview' });
+    const other = await within(panel).findByRole('radio', { name: 'Other…' });
+    const row = within(panel).getByRole('button', { name: bareOf(OTHER) });
+    return { panel, row, other, question };
+  }
+
+  it.each(['body', 'row'])('Escape closes Overview instead of denying the underlying prompt from %s', async (where) => {
+    await openBoard();
+    const target = where === 'row' ? endRow() : document.body;
+    if (where === 'body') focusNothing();
+    else focusOn(target);
+    await press(target, ESCAPE);
+    expect(answered()).toEqual([]);
+    expect(useLayout.getState().overviewOpen).toBe(false);
+    focusNothing();
+    await press(document.body, ESCAPE);
+    await waitFor(() => expect(answered()).toEqual([{ requestId: 'rp', answer: DENY }]));
+  });
+
+  it('leaves the focused editor’s own Escape handler alone instead of denying the covered permission', async () => {
+    await openBoard();
+    focusOn(editor()!);
+    await press(editor()!, ESCAPE);
+    expect(answered()).toEqual([]);
+  });
+
+  it('does not let a covered prompt claim the approval chords when focus falls to body', async () => {
+    await openBoard();
+    focusNothing();
+    await press(document.body, CMD_ENTER);
+    await press(document.body, SHIFT_CMD_ENTER);
+    expect(answered()).toEqual([]);
+  });
+
+  it.each(['row', 'control'])('returns to the panel when a peer removes the focused %s, not to another request', async (where) => {
+    const { panel, row, other, question } = await openBoard();
+    const target = where === 'row' ? row : other;
+    focusOn(target);
+    const next = itemFor(permission(), OTHER);
+    act(() => useAttention.getState().applyChanged({ appSessionId: question.appSessionId, items: where === 'row' ? [] : [next] }, TEST_MACHINE));
+    expect(target.isConnected).toBe(false);
+    expect(document.activeElement).toBe(panel);
+    await press(panel, ESCAPE);
+    expect(answered()).toEqual([]);
+    expect(useLayout.getState().overviewOpen).toBe(false);
+  });
+
+  it('keeps the selected article’s own Escape binding', async () => {
+    const { panel } = await openBoard();
+    const article = within(panel).getByRole('article');
+    focusOn(article);
+    await press(article, ESCAPE);
+    await waitFor(() => expect(answered()).toEqual([{ requestId: 'board', answer: DENY }]));
+    expect(useLayout.getState().overviewOpen).toBe(true);
+  });
+
+  it('focuses Other on explicit choice but not when arrowing back to its saved draft; Enter opens the session', async () => {
+    const user = userEvent.setup();
+    const { panel, row, other } = await openBoard();
+    await user.click(other);
+    const box = () => within(panel).getByRole('textbox', { name: /Other answer/ }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(box());
+    await user.keyboard('Teal');
+    focusOn(row);
+    await user.keyboard('{ArrowDown}{ArrowUp}');
+    expect(box().value).toBe('Teal');
+    expect(document.activeElement).toBe(row);
+    await user.keyboard('{Enter}');
+    expect(answered()).toEqual([]);
+    expect(activeTab(useLayout.getState().main)).toMatchObject({ appSessionId: OTHER });
+    expect(useLayout.getState().overviewOpen).toBe(false);
   });
 });
 

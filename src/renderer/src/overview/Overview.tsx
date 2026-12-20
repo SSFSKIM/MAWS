@@ -1,6 +1,6 @@
 // Overview is a live projection, not a queue of commands. A selected session and its exact request are
 // captured together on inspection. Neither a reorder nor another request arriving can advance the target.
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { UNAVAILABLE_LOOK, UnavailableButton } from '../ui/tip';
 import { useShallow } from 'zustand/react/shallow';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -55,6 +55,15 @@ export function Overview({ paneIndex, onSessionCreated }: { paneIndex: PaneIndex
     records: sessions.records, digests: sessions.digests, projects: sessions.projects, rows, local, machineName: (m) => machineName(machines, m, local), listed: sessions.listed,
     held: (appSessionId) => held.has(appSessionId),
   });
+  // A peer settling a request can remove either the row or a control in its detail without
+  // a focus transfer. Return to the panel's neutral ArrowDown stop, never to a successor.
+  const focusOwner = useRef<{ target: HTMLElement; panel: HTMLElement } | null>(null);
+  useLayoutEffect(() => {
+    const owner = focusOwner.current;
+    if (!owner || owner.target.isConnected) return;
+    focusOwner.current = null;
+    if (document.activeElement === document.body) owner.panel.focus({ preventScroll: true });
+  });
   if (!sessions.loaded || !attention.loaded) return null;
   if (groups.length === 0) return <EmptyBoard indexing={sessions.indexing} onSessionCreated={onSessionCreated} />;
 
@@ -65,7 +74,16 @@ export function Overview({ paneIndex, onSessionCreated }: { paneIndex: PaneIndex
     Unread: matching(groups, (id) => sessions.records.get(id)?.unread === true),
   };
   return (
-    <div className="@container/overview flex h-full flex-col">
+    <div
+      className="@container/overview flex h-full flex-col"
+      onFocusCapture={(event) => {
+        const panel = event.currentTarget.closest<HTMLElement>('[data-overview-panel]');
+        if (panel) focusOwner.current = { target: event.target, panel };
+      }}
+      onBlurCapture={(event) => {
+        if (event.relatedTarget) focusOwner.current = null;
+      }}
+    >
       {sessions.indexing && <IndexingNote indexing={sessions.indexing} className="px-4 pt-2" />}
       <Board scopes={scopes} paneIndex={paneIndex} held={held} />
     </div>

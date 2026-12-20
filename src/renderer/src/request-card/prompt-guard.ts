@@ -212,6 +212,9 @@ const paneOf = (pane: HTMLElement): string | undefined => (pane.dataset.pane ===
  * takes the composer's and no focus's presses), has the first case only.
  */
 export function promptFocused(row: HTMLElement, appSessionId: AppSessionId, from: 'pane' | 'row' = 'pane'): boolean {
+  // Overview is not an OPEN_OVERLAY: its own inspected article still takes request keys. The
+  // transcript beneath it must not claim them, even while a disappearing row leaves focus on body.
+  if (useLayout.getState().overviewOpen) return false;
   const focused = document.activeElement;
   const pane = from === 'pane' ? row.closest<HTMLElement>('[data-pane]') : null;
   if (focused === null || focused === document.body) return pane !== null && paneOf(pane) === String(currentSet(useLayout.getState().main).focusedPane);
