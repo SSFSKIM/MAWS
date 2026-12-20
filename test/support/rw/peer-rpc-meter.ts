@@ -2,6 +2,7 @@
 // peer-rpc-preload in that same actor. No other traffic shares this meter.
 import type { NativeRoute } from './route';
 import { roster } from './scenarios';
+import { attemptSchema } from './evidence';
 
 export type RpcState = {ready:boolean;idle:boolean;calls:number;overlap:boolean};
 export type RpcObserver = {
@@ -37,20 +38,36 @@ export function startPeerRpcMeter(route:NativeRoute, barrier:string, observer:Rp
   function read() {
     if (from || ended || (!sample && (started || !spawn || route.revision!==0)))
       throw new Error('invalid peer release');
+    const probe = sample ? sample() : null;
     from = route.traffic;
-    return sample ? sample() : null;
+    return probe;
   }
 
-  async function end() {
+  async function end(receipt?:{outcome:string;retries:number}) {
     const to = route.traffic;
     ended = true;
     const {calls,overlap,ready,idle} = await observer.end();
-    // With concurrent dispatch the foreground may finish before the blocker.
-    if (!from || ready!==true || (!busy && idle!==true) || route.revision!==1 || route.droppedBytes ||
-        calls!==(spawn?1:busy?3:2) || overlap!==busy)
+    const control = spawn && !!sample;
+    const base = spawn ? 1 : busy ? 3 : 2;
+    const failed = receipt && receipt.outcome!=='ok';
+    if (!from || overlap!==busy || !Number.isSafeInteger(calls) || calls<base || route.droppedBytes ||
+        (receipt && (control || !attemptSchema.shape.outcome.safeParse(receipt.outcome).success ||
+          !Number.isSafeInteger(receipt.retries) || receipt.retries<0)))
       throw new Error('unverified peer exchange');
     const up = to.up-from.up, down = to.down-from.down;
-    if (spawn && sample ? up!==0 || down!==0 : up<=0 || down<=0)
+    // A sender retry counts a door request, which can fail before pool entry.
+    // Preserve actual failure traffic (even a one-way request), not a pass:
+    // every additional dial still needs a corresponding observed recovery.
+    if (failed) {
+      if (calls>base+receipt.retries || route.revision<1 || route.revision>2*(1+calls-base) ||
+          up<0 || down<0 || up+down<=0)
+        throw new Error('unverified failed peer invocation');
+      return {wireBytes:up+down,calls,overlap};
+    }
+    // With concurrent dispatch the foreground may finish before the blocker.
+    if (ready!==true || (!busy && idle!==true) || route.revision!==1 || calls!==base || receipt?.retries)
+      throw new Error('unverified peer exchange');
+    if (control ? up!==0 || down!==0 : up<=0 || down<=0)
       throw new Error('unverified peer traffic');
     return {wireBytes:up+down,calls,overlap};
   }

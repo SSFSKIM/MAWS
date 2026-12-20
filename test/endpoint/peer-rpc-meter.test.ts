@@ -210,3 +210,93 @@ test.each(['control','expired','no overlap','unrelated call','generation change'
   if (cause==='generation change') (route as unknown as {generation:number}).generation++;
   await expect(meter.end()).rejects.toThrow();
 });
+
+async function warm(scene='stop') {
+  vi.useFakeTimers();
+  const {route,call}=subject();
+  const meter=startPeerRpcMeter(route,barrier(scene),observe());
+  await call();
+  const measuring=meter.calibrate();
+  await vi.advanceTimersByTimeAsync(205);
+  await measuring;
+  return {route,call,meter};
+}
+
+test('a late busy foreground cannot use the blocker’s outstanding reply as gate overlap',async()=>{
+  const {call,meter}=await warm('busy-query');
+  let release!:()=>void;
+  const blocked=call(new Promise<void>(ok=>{ release=ok; }));
+  await vi.advanceTimersByTimeAsync(2000);
+  meter.read();
+  const foreground=call();
+  release();
+  await Promise.all([foreground,blocked]);
+  await expect(meter.end({outcome:'failed',retries:0})).rejects.toThrow();
+});
+
+test('preserve the foreground overlap when recovery runs after the busy gate',async()=>{
+  const {call,meter}=await warm('busy-stop');
+  let release!:()=>void;
+  const blocked=call(new Promise<void>(ok=>{ release=ok; }));
+  await vi.advanceTimersByTimeAsync(1999);
+  meter.read();
+  const foreground=call();
+  release();
+  await Promise.all([foreground,blocked]);
+  await call();
+  expect(await meter.end({outcome:'failed',retries:1})).toEqual({wireBytes:56,calls:4,overlap:true});
+});
+
+test.each(['failed','ok'])('retain one-way wire after foreground closure only on failure (%s)',async outcome=>{
+  const {call,meter,route}=await warm();
+  meter.read();
+  await expect(call(Promise.reject(new Error('no answer')))).rejects.toThrow('no answer');
+  (route as unknown as {generation:number}).generation++;
+  const result=meter.end({outcome,retries:0});
+  if (outcome==='failed') expect(await result).toEqual({wireBytes:10,calls:2,overlap:false});
+  else await expect(result).rejects.toThrow();
+});
+
+test.each([0,1,2])('same-target redial counts only within the failed sender retry budget (%i)',async retries=>{
+  const {call,meter,route}=await warm();
+  meter.read();
+  await expect(call(Promise.reject(new Error('no answer')))).rejects.toThrow('no answer');
+  transport.removeAllListeners();
+  await call();
+  (route as unknown as {generation:number}).generation+=2;
+  const result=meter.end({outcome:'timeout',retries});
+  if (!retries) await expect(result).rejects.toThrow();
+  else expect(await result).toEqual({wireBytes:32,calls:3,overlap:false});
+});
+
+test.each(['missing invocation','missing traffic','preflight closure','unrelated call','unverified success'])(
+  'failure accounting cannot excuse %s',async cause=>{
+    const {call,meter,route}=await warm();
+    if (cause==='preflight closure') transport.emit('close');
+    meter.read();
+    if (cause==='preflight closure') await expect(call()).rejects.toThrow();
+    else if (cause!=='missing invocation') await call();
+    if (cause==='missing traffic') {
+      const ingress=route as unknown as {sent:number;received:number};
+      ingress.sent-=10;
+      ingress.received-=12;
+    }
+    if (cause==='unrelated call' || cause==='unverified success') await call();
+    await expect(meter.end({outcome:cause==='unverified success'?'ok':'failed',retries:cause==='unverified success'?1:0})).rejects.toThrow();
+  });
+
+test('a failed cold dial before peer-ready can count, but missing daemon instrumentation cannot',async()=>{
+  const {call,route}=subject(entry,'anotherMachine123');
+  const meter=startPeerRpcMeter(route,barrier('spawn'),observe());
+  expect(meter.read()).toBeNull();
+  await expect(call()).rejects.toThrow('peer-ready');
+  // Only handshake traffic; the application exchange was never reached.
+  Object.assign(route,{generation:2,sent:32,received:6});
+  expect(await meter.end({outcome:'failed',retries:0})).toEqual({wireBytes:38,calls:1,overlap:false});
+
+  const noMeter=startPeerRpcMeter(route,barrier('spawn'),observe());
+  Object.assign(route,{generation:0});
+  noMeter.read();
+  Object.assign(route,{generation:2,sent:64,received:12});
+  await expect(noMeter.end({outcome:'failed',retries:0})).rejects.toThrow();
+});
