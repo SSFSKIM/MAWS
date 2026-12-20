@@ -38,9 +38,10 @@ const cell = (key: string) => roster.find(row => row.key === key)!;
 const send = cell('A/send:linux/direct/quick');
 const cold = cell('B/cold-long:macos/relay/quick');
 
-function trial(row: Cell, i = 0, end = 90, run = collection) {
+function trial(row: Cell, i = 0, end = row.path.endsWith('impaired') ? 260 : 90, run = collection) {
   const barrier = run + ':' + row.key + '#' + i;
   const remote = row.path.includes('/');
+  const transit = !remote ? 0 : row.path.endsWith('impaired') ? 200 : 40;
   const bridge = row.protocol === 'terminal-session' || row.scene.owner === 'peer';
   const peer = row.scene.owner === 'peer' && row.scene.id !== 'peer/open';
   const action = row.scene.effect !== 'observed' && row.scene.effect !== 'pending';
@@ -52,7 +53,8 @@ function trial(row: Cell, i = 0, end = 90, run = collection) {
     outcome: 'ok', end, violations: [] as string[],
     sender: {
       barrier, clock: peer ? 'peer' : 'mac', start: row.scene.start,
-      marks: row.scene.marks.map((mark, idx) => [mark, idx === row.scene.marks.length - 1 ? end : 10 + 5 * idx]),
+      marks: row.scene.marks.map((mark, idx) => [mark, idx === row.scene.marks.length - 1 ? end
+        : mark === 'receipt' ? transit + 15 : ['submitted', 'entered', 'current'].includes(mark) ? transit + 20 + 5 * idx : 10 + 5 * idx]),
       bytes: row.scene.bytes, result: row.scene.effect, confirmation: null as number[] | null,
       interventions: { retries: 0, stalls: 0, flaps: 0, disruptions: 0, retypes: 0, clicks: 0 },
       hops: { window: peer ? 'na' : 'real', route: remote ? 'real' : 'na' },
@@ -61,7 +63,7 @@ function trial(row: Cell, i = 0, end = 90, run = collection) {
       barrier, clock: 'host', owner: row.scene.owner, result: row.scene.effect,
       marks: audit ? [['audit', 900], ['verified', 920]] : action ? [['receive', 900], ['admit', 910], ['effect', 920]] : [['receive', 900], ['snapshot', 920]],
       reads: 1, repeated: 0, wireBytes: row.scene.bytes + 50,
-      hops: { endpoint: remote && !offline ? 'real' : 'na', daemon: bridge && !offline ? 'real' : 'na',
+      hops: { endpoint: remote && !offline ? 'real' : 'na', daemon: bridge && (remote || peer) && !offline ? 'real' : 'na',
         bridge: bridge && !audit && !peer ? 'real' : 'na', inbox: inbox ? 'real' : 'na',
         uplink: bridge && remote && !offline ? 'real' : 'na' },
     },
@@ -221,7 +223,7 @@ const header = {
   collection, version: 'rw-x1.1', kind: 'fixture', topology: 'one-mac', session: 'synthetic', provider: 'replay', maws: pin, mawsd: pin, sminos: pin, hub: pin, oldMaws: pin,
   oldSminos: pin, rig: pin, harness: pin, load: 'valid', baseline: null as string | null,
 };
-const packet = (row: Cell, run = collection) => ({ key: row.key, trials: Array.from({ length: row.count }, (_, i) => trial(row, i, 90, run)) });
+const packet = (row: Cell, run = collection) => ({ key: row.key, trials: Array.from({ length: row.count }, (_, i) => trial(row, i, undefined, run)) });
 
 async function* lines(rows: unknown[]) {
   for (const row of rows) yield JSON.stringify(row);
@@ -370,10 +372,12 @@ it('requires the correct clustered stream marker and a fresh calibration at each
 });
 
 it('allows proven absence for terminal lifecycle operations, but not supported peer RPC', () => {
-  for (const name of ['A/release', 'A/resume-send']) {
+  for (const name of ['A/release', 'A/resume-send', 'B/resume-send']) {
     const row = cell(name + ':linux/relay/quick');
     expect(readCell(row, { key: row.key, absent: 'capability-missing' }, header)).toBeNull();
   }
+  const local = cell('B/resume-send:local');
+  expect(readCell(local, { key: local.key, absent: 'capability-missing' }, header)).toBeNull();
   const retire = cell('peer/retire:linux/relay/quick');
   expect(() => readCell(retire, { key: retire.key, absent: 'capability-missing' }, header)).toThrow();
 });
@@ -382,10 +386,10 @@ it('requires host evidence through the last credited peer milestone, even if an 
   const row = cell('peer/deliver:linux/relay/quick');
   const t = trial(row);
   t.outcome = 'withheld';
-  t.sender.marks = [['submitted', 30], ['entered', 45]];
+  t.sender.marks = [['submitted', 55], ['entered', 65]];
   t.executor.marks = [['receive', 500], ['admit', 504], ['submitted', 510], ['entered', 515]];
   t.sender.result = t.executor.result = 'entered';
-  expect(readAttempt(row, 0, t).elapsed).toEqual({ submitted: 30, entered: 45, answered: 60_000 });
+  expect(readAttempt(row, 0, t).elapsed).toEqual({ submitted: 55, entered: 65, answered: 60_000 });
   t.executor.marks.pop();
   t.executor.result = 'submitted';
   expect(() => readAttempt(row, 0, t)).toThrow();
@@ -395,7 +399,7 @@ it('rejects impossible causal durations without comparing clock origins', () => 
   const t = trial(send);
   t.executor.marks[2][1] = 68_900;
   expect(() => readAttempt(send, 0, t)).toThrow();
-  t.executor.marks = [['receive', 500_000], ['admit', 500_060], ['effect', 500_080]];
+  t.executor.marks = [['receive', 500_000], ['admit', 500_030], ['effect', 500_040]];
   expect(() => readAttempt(send, 0, t)).toThrow();
   t.sender.marks[1][1] = 70;
   expect(readAttempt(send, 0, t).elapsed.displayed).toBe(90);
@@ -431,7 +435,7 @@ it('counts repeated acquisition of a range separately from fetching a distinct p
 });
 
 it('limits remote capability exceptions by path and keeps the pre-opened pressure control measurable', () => {
-  for (const name of ['A/file', 'A/watch', 'A/preview', 'A/search', 'A/draft-race', 'B/resume-send']) {
+  for (const name of ['A/file', 'A/watch', 'A/diff', 'A/search', 'A/draft-race']) {
     const row = cell(name + ':macos/direct/quick');
     const local = localFor(row);
     expect(readCell(row, { key: row.key, absent: 'capability-missing' }, header)).toBeNull();
@@ -454,4 +458,51 @@ it('observes a spawned peer in the native tab, discovery via presence, and a rel
   const button = trial(release);
   button.sender.start = 'press';
   expect(() => readAttempt(release, 0, button)).toThrow();
+});
+
+it('requires the forwarded service on both lanes separately from controlling the B agent browser', () => {
+  for (const lane of ['A', 'B']) for (const name of ['preview', 'preview-input']) {
+    const forward = cell(lane + '/' + name + ':linux/direct/quick');
+    expect(() => readCell(forward, { key: forward.key, absent: 'capability-missing' }, header)).toThrow();
+    expect(forward.protocol).toBe('forward');
+  }
+  const browser = cell('B/browser-input:linux/direct/quick');
+  expect(browser.protocol).toBe('agent-browser');
+  expect(roster.some(c => c.scene.id === 'A/browser-input')).toBe(false);
+});
+
+it('accepts the actual local bridge without inventing a daemon hop', () => {
+  for (const path of ['local', 'signed-out']) {
+    const row = cell('A/send:' + path);
+    const t = trial(row);
+    t.executor.hops.daemon = 'na';
+    expect(readAttempt(row, 0, t).hops.bridge).toBe('real');
+  }
+  const remote = trial(send);
+  remote.executor.hops.daemon = 'na';
+  expect(() => readAttempt(send, 0, remote)).toThrow();
+});
+
+it('requires fresh results, including on a failed suffix, to follow their host synchronization point', () => {
+  const slow = trial(cold);
+  slow.executor.marks[1][1] = 5900;
+  expect(() => readAttempt(cold, 0, slow)).toThrow();
+  const row = cell('A/long-drop:linux/relay/quick');
+  const t = trial(row);
+  t.outcome = 'partial';
+  t.executor.result = 'unknown';
+  t.executor.marks.pop();
+  t.sender.marks.pop();
+  expect(() => readAttempt(row, 0, t)).toThrow();
+  t.sender.marks.pop();
+  expect(readAttempt(row, 0, t).elapsed).toMatchObject({ readable: 10, current: 60_000, page: 60_000 });
+});
+
+it('will not accept locally timed receipts on a shaped remote route', () => {
+  const row = cell('A/send:macos/relay/impaired');
+  const t = trial(row, 0, 300);
+  t.sender.marks = [['feedback', 10], ['receipt', 70], ['displayed', 280]];
+  expect(() => readAttempt(row, 0, t)).toThrow();
+  t.sender.marks[1][1] = 210;
+  expect(readAttempt(row, 0, t).elapsed.receipt).toBe(210);
 });

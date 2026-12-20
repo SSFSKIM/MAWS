@@ -64,10 +64,10 @@ The private run inputs and build manifests stay with the measurement rig.
   capability probe proving absence. No absence for a slow, unreliable or untested supported
   operation. The candidate still owes the behavior, deadline and applicable absolute bars;
   no invented speedup. Missing comparable evidence blocks a comparison. Eligibility depends
-  on the path. For example, probe missing A checkout and preview APIs on remote paths; never
+  on the path. For example, probe missing A checkout APIs on remote paths; never
   use a B checkout or an agent diff, and still measure the local operation. Test whether
-  ordinary Send incorrectly resumes a deliberately stopped session separately even when the
-  explicit Resume & send affordance is absent. Record unsafe equivalents, not just absences.
+  ordinary Send incorrectly resumes a deliberately stopped session both locally and remotely
+  even when the explicit Resume & send affordance is absent. Record unsafe equivalents, not just absences.
 - Schedule by block and ordinal, interleaving matched local, quiet, busy and carrier trials,
   rotating the starting path by ordinal. Reset to the stated condition before each. Save shards
   by cell and ordinal, preserving failed attempts. Resume missing work, not failed work; assemble
@@ -86,8 +86,8 @@ The private run inputs and build manifests stay with the measurement rig.
 Give every run (including reruns) its own random non-identifying 32-lowercase-hex header
 `collection`; resume only untouched slots within it. Each observer records
 `collection + ":" + key + "#" + ordinal` (zero-based), not a joiner's retrospective label.
-Exchange this barrier out of band before arming the clocks; only the designated action releases it. The sender, executor and calibration must
-each return that barrier. In Python, for example, the executor returns an object equivalent to:
+Exchange this barrier out of band before arming the clocks; only the designated action releases it.
+The sender, executor and calibration must each return that barrier. In Python, for example, the executor returns an object equivalent to:
 
 ```python
 {"barrier": collection + ":" + row["key"] + "#" + str(i), "clock": "host", "owner": "A",
@@ -105,11 +105,15 @@ event. Include trigger transit, no remote-clock point estimate. Exclude only a r
 decision on answer, the witnessed [presented, confirmed] interval, and only from receipt.
 Still report raw time through the displayed effect. No host stamp is subtracted from a client
 stamp, even on one computer. When a sender milestone witnesses a nested executor action,
-that host interval must fit inside its raw sender time, allowing 1 ms for independent rounding.
+the nested host interval must fit within the sender interval (net of required confirmation
+for receipt), allowing 1 ms for independent rounding. Include the configured minimum transit
+for mandatory round trips, not the observed ping. Fresh views require the matching executor
+synchronization point (`snapshot`), even if an older page fails later. Cached paints do not.
 For delivery, each side records the last result it verified (submitted, entered or answered),
 even when the next result was withheld. A late audit is not a sender observation.
 
-The lane B executor is mawsd's engine owner; lane A is the sminos authority behind the endpoint.
+The lane B executor is mawsd's engine owner. Remote lane A goes through the endpoint and
+sminos uplink; the local driver reaches the bridge socket without a daemon hop.
 Use the workspace service for checkout tools, not the session bridge. A peer's project-log
 delivery uses the recipient **inbox**, not the human bridge; peer RPC targets another machine
 over relay, never self. `executor` observes actual processing, admission and effect independently
@@ -118,8 +122,8 @@ means inspection of the authoritative history and outstanding work after the rac
 admission. No unobserved effect counts as verified absence. `reads` counts logical acquisitions
 including repeats; `repeated` counts only re-acquisitions of the same range in this attempt
 (a current window and its distinct older page are two reads, no repeat). `wireBytes` counts
-total framed bidirectional traffic including replay. Hops are real / standin / skipped / failed, or na where the roster excludes
-them; only applicable, completed hops can support success.
+total framed bidirectional traffic including replay. Hops are real / standin / skipped / failed,
+or na where the roster excludes them; only applicable, completed hops can support success.
 
 Marks are ordered [name, time] pairs. Optional sender observations: callback, partial, cached,
 progress. Optional executor stages: queued, socketRead, dispatch, bridgeConnect, firstSnapshot,
@@ -158,14 +162,18 @@ use one ASCII letter. Use synthetic scratch profiles and isolated projects, not 
   launches; the empirical percentiles are not confidence bounds.
 - Inject one 256 B request in an unopened session during focused work. Attention is its first
   actionable card, once. No pre-watch or sheet-question substitute. Missing ordinary
-  approval on a supported session is a supervision failure, not an absent capability. Coverage after wake requires every reachable host's results and explicit
+  approval on a supported session is a supervision failure, not an absent capability.
+  Coverage after wake requires every reachable host's results and explicit
   missing coverage for the silent one. Have the second device answer; removed means no stale
   actionable prompt. A partial roster or dead socket cannot establish all-clear.
 - Use a 256 B ordinary Send, steering during streaming, answer to the exact request, and Stop
   during work. Stop here interrupts the current turn (both lanes), not the process.
   Feedback = visible local response; receipt = shown host admission on a ready
   session; displayed = shown, independently verified effect on the intended target. Release
-  via controlled idle expiry with no viewer interest (not a button), then send to wake once; after intentional stop require explicit resume. Exercise peer
+  via controlled idle expiry with no viewer interest (not a button), then send to wake once.
+  For B use a checkout E2E daemon with idle release enabled; a packaged private daemon
+  disables this policy (`engineHostIdleReleaseOff` in `src/mawsd/daemon.ts`).
+  After intentional stop require explicit resume. Exercise peer
   discovery, spawn, open, held work, delivery through an actual reply, wake, stop and retire
   (retire uses the existing peer.stop mode, not a new RPC). Start discovery at a controlled
   presence change and read the result via the sender's projected ListEnv; the executor witness
@@ -193,8 +201,11 @@ use one ASCII letter. Use synthetic scratch profiles and isolated projects, not 
   the conflict and editor. Observe a watched edit, create a chat in the chosen folder. Send
   one key to a real pre-opened machine PTY with explicit fixture working directory and time
   the painted host echo. Test default launch separately; the pressure control needs no new
-  folder surface. Open a remote preview, click, and
-  verify distinct 128 × 64 RGBA frames carrying the fixture marker, never client localhost.
+  folder surface. For preview, open a fixture loopback link over the machine's forward
+  (both lanes) or from the sessionless folder, then click it. Separately open and control
+  the B agent's browser via its authorized screencast. Verify distinct 128 × 64 RGBA marker
+  frames at the correct origin before and after each click. No client-side substitute or
+  credit for one surface from the other.
 - Quick: shape the selected carrier to 100 Mbit/s each way with 20 ms added each way.
   Impaired: 10 Mbit/s, 100 ms each way. Keep natural latency; calibrate on the actual route.
   Idle controls have no competing bulk. For bulk, keep 8 MiB upload and 8 MiB history/diff

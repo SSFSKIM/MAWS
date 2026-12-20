@@ -68,8 +68,9 @@ export function applicability(cell: Cell) {
   const peer = cell.sender === 'peer';
   const audit = hostMarks(cell.scene.effect)[0] === 'audit';
   const offline = cell.scene.effect === 'not-sent';
-  const daemon = !offline && (peer || cell.protocol === 'terminal-session');
-  const bridge = daemon && !peer && !audit;
+  const terminal = cell.protocol === 'terminal-session';
+  const daemon = !offline && (peer || (remote && terminal));
+  const bridge = terminal && !audit;
   const inbox = ['peer/deliver', 'peer/wake', 'peer/lost-reply'].includes(cell.scene.id);
   return { window: !peer, route: remote, endpoint: remote && !offline, daemon, bridge, inbox, uplink: daemon && remote };
 }
@@ -120,10 +121,16 @@ export function readAttempt(cell: Cell, index: number, raw: unknown, collection:
   requireEvidence(!useful || sender.bytes === scene.bytes, 'different logical result');
   // Nested intervals can be compared even when their clocks have unrelated origins.
   // Allow 1 ms for independently rounded observations at the two ends.
-  function witnessed(mark: string, cause: string) {
-    if (mark in elapsed) requireEvidence(host[cause] <= elapsed[mark] + 1, 'unconfirmed or impossible ' + mark);
+  const roundTrip = ['press', 'key', 'invoke', 'save', 'confirm-resume', 'create'].includes(scene.start);
+  function witnessed(mark: string, cause: string, transit = roundTrip) {
+    const floor = remote && transit ? minimumRTT : 0;
+    if (mark in elapsed) requireEvidence(host[cause] + floor <= elapsed[mark] + 1, 'unconfirmed or impossible ' + mark);
   }
-  witnessed('receipt', 'admit');
+  if (required.at(-1) === 'snapshot') {
+    // Current is the synchronization point, not the later older page or an earlier cached paint.
+    const fresh = scene.marks.includes('current') ? 'current' : scene.marks.at(-1)!;
+    witnessed(fresh, 'snapshot', fresh === 'cold');
+  }
   if (scene.effect === 'answered') {
     for (const side of [sender, executor]) {
       const marks = side === sender ? elapsed : host;
@@ -148,6 +155,8 @@ export function readAttempt(cell: Cell, index: number, raw: unknown, collection:
       'invalid human confirmation interval');
     if ('receipt' in elapsed) elapsed.receipt -= to - from;
   }
+
+  witnessed('receipt', 'admit');
 
   // A real earlier milestone still counts; the unproven result never enters a survivor-only percentile.
   const status = end >= deadline ? 'timeout' : outcome;

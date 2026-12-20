@@ -55,7 +55,7 @@ for (const owner of ['A', 'B'] as const) {
   const lifecycle = { newCapability: owner === 'A' };
   add('release', 'idle-expiry', 'displayed', 'released', 0, lifecycle);
   add('first-wake', 'press', 'feedback displayed', 'entered', 0, lifecycle);
-  add('resume-send', 'confirm-resume', 'feedback displayed', 'entered', 0, lifecycle);
+  add('resume-send', 'confirm-resume', 'feedback displayed', 'entered', 0, { newCapability: true });
   add('lost-reply', 'press', 'feedback recovering displayed', 'entered');
   add('cut-before', 'press', 'feedback draft', 'not-sent');
   add('queued', 'queue', 'feedback queued displayed', 'entered', 0, { newCapability: true });
@@ -89,6 +89,8 @@ for (const owner of ['folder', 'A', 'B'] as const) {
   tool('preview', 'open', 'frame', 'observed', 32768, options);
   tool('preview-input', 'press', 'updated-frame', 'applied', 32768, options);
 }
+group('B')('browser', 'open', 'frame', 'observed', 32768);
+group('B')('browser-input', 'press', 'updated-frame', 'applied', 32768);
 group('folder')('chat', 'create', 'opened', 'started', 0, { newCapability: true });
 const peer = group('peer');
 peer('discover', 'presence-change', 'found', 'observed', 256);
@@ -106,7 +108,7 @@ peer('lost-reply', 'invoke', 'recovering reported', 'entered');
 
 // A protocol is a *workload*, not necessarily a route through the current product.
 // The local control invokes the corresponding authority on this Mac, never a peer RPC to self.
-const tools = new Set(['browse', 'file', 'diff', 'save', 'save-race', 'watch', 'terminal', 'terminal-bulk', 'preview', 'preview-input']);
+const tools = new Set(['browse', 'file', 'diff', 'save', 'save-race', 'watch', 'terminal', 'terminal-bulk']);
 const safety = new Set(['upgrade', 'rollback', 'revoked', 'draft-race', 'save-race', 'queue-race', 'cut-before']);
 const stress = new Set(['cold-long', 'cold-small', 'short-drop', 'long-drop', 'reopen', 'switch', 'stream', 'notice',
   'wake-attention', 'terminal', 'send', 'steer', 'answer', 'stop', 'lost-reply', 'busy-stop', 'busy-query']);
@@ -119,6 +121,8 @@ const analogues: Record<string, string> = {
 
 export function protocolOf(scene: Scene) {
   const name = scene.id.split('/')[1];
+  if (name === 'preview' || name === 'preview-input') return 'forward';
+  if (name === 'browser' || name === 'browser-input') return 'agent-browser';
   if (scene.id === 'peer/open') return 'terminal-session';
   if (scene.id === 'peer/discover') return 'presence';
   if (scene.owner === 'peer') return ['deliver', 'held', 'wake', 'lost-reply'].includes(name) ? 'project-log' : 'peer-rpc';
@@ -138,8 +142,8 @@ export const roster = catalog.flatMap(scene => {
   const count = safety.has(name) ? 2 : attempts;
   const control = scene.id === 'peer/open' ? 'open-local-peer'
     : analogues[name] ?? (scene.owner === 'peer' ? 'local-daemon-' + name : 'same-operation');
-  const remoteOnly = scene.id === 'B/resume-send' || (scene.owner === 'A' &&
-    (['search', 'draft-race'].includes(name) || (tools.has(name) && !name.startsWith('terminal'))));
+  const remoteOnly = scene.owner === 'A' &&
+    (['search', 'draft-race'].includes(name) || (tools.has(name) && !name.startsWith('terminal')));
   return paths.filter(path => {
     if (path === 'signed-out') return scene.signedOut;
     if (scene.owner === 'peer' && scene.id !== 'peer/open' && path.includes('/direct/')) return false;
