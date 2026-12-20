@@ -20,8 +20,9 @@ import {
   acceptSeat, check, checkPeer, endpointEnv, fixtureRequest, hardware, identity, issueSeat,
   matchPair, ownedDepth, pairedEndpoint, peerBinding, preflight, readManifest, readPrivate, tailAddress, withCleanup,
 } from './paired';
-import { actorSampler } from './actor-load';
-import { isPeerRpcSlot, needsHalt, peerRpcActor, requireHaltPolicy, rpcObserver } from './peer-rpc-actor';
+import { actorSampler, system } from './actor-load';
+import { peerMembership } from './peer-membership';
+import { checkOpenSpawn, isPeerRpcSlot, needsHalt, peerRpcActor, requireHaltPolicy, rpcObserver } from './peer-rpc-actor';
 import { startPeerRpcMeter } from './peer-rpc-meter';
 import { NativeRoute } from './route';
 import { pressureHost } from './route-transfer';
@@ -157,7 +158,8 @@ async function start(payload:unknown,add:Add) {
     cwd:userData,env:{PATH:process.env.PATH,HOME:sminosHome,TMPDIR:userData,PYTHONNOUSERSITE:'1'},
   }));
   add(x.close);
-  const load = actorSampler({barrier,role:m.asInitiator ? 'initiator':'target',pid:endpoint.pid});
+  const reader = system();
+  const load = actorSampler({barrier,role:m.asInitiator ? 'initiator':'target',pid:endpoint.pid},reader);
   add(async () => load.close());
   const application = appHost(scratch,claudeConfigDir);
   const apps = new Set<string>(), seats = new Set<string>(), projects = new Set<string>(), started = new Set<string>();
@@ -172,7 +174,7 @@ async function start(payload:unknown,add:Add) {
   let dispatchPeer:ReturnType<typeof peerRpcActor>|undefined;
   let declaredSeat = false;
   return {
-    binding,hardware:hardware(m.out),
+    rpc,binding,hardware:hardware(m.out),
     async dispatch(op:string,input:Record<string,unknown>) {
       if (op === 'start') {
         const {catalog,version,...supplied} = input;
@@ -187,8 +189,11 @@ async function start(payload:unknown,add:Add) {
         if (rpc) {
           const {initiator,ref,calibration} = m.pair;
           check(initiator);
+          const other = m.asInitiator ? m.pair : initiator;
+          const member = peerMembership({machine:actor.name,ref:actor.ref,daemon:{userData,sminosHome}},
+            {machine:other.name,ref:other.ref},org,m.pair.member);
           dispatchPeer = peerRpcActor({cell,ordinal,barrier,cwd,project,source:initiator.ref,target:ref,
-            calibration,verify,load,ask:x.ask,
+            calibration,verify,load,ask:x.ask,member,readLoad:reader.load,
             ...(route && peerTarget && {initiator:{
               destination:peerTarget,meter:startPeerRpcMeter(route,barrier,rpcObserver(daemon)),
             }}),
@@ -271,9 +276,9 @@ async function start(payload:unknown,add:Add) {
         params:z.record(z.string(),z.unknown()),
       }).parse(input);
       if (name === 'spawnOn') {
-        check(peerTarget && !peerSpawned && params.machine === peerTarget.machine && params.ref === peerTarget.ref &&
-          params.cwd === peerTarget.cwd && params.project === peerTarget.project && typeof params.caller === 'string' &&
-          seats.has(params.caller) && await verify());
+        check(peerTarget && !peerSpawned);
+        checkOpenSpawn(params,peerTarget,seats);
+        check(await verify());
         peerSpawned = true;
       }
       if (name === 'peer') {
@@ -294,7 +299,8 @@ const envelope = z.strictObject({id:z.int().positive(),op:z.string(),input:z.rec
 export async function serve() {
   const lines = createInterface({input:process.stdin,crlfDelay:Infinity});
   const stop = () => {lines.close();process.stdin.destroy();};
-  const timer = setTimeout(stop, 15*60_000);
+  const began = performance.now();
+  let timer = setTimeout(stop, 15*60_000);
   process.once('SIGHUP',stop);
   process.once('SIGTERM',stop);
   process.stdout.on('error',stop);
@@ -310,6 +316,11 @@ export async function serve() {
         if (!actor) {
           check(frame.op === 'boot');
           actor = await start(frame.input,add);
+          if (actor.rpc) {
+            // Leave room for admission, the trigger and X2's durable audit.
+            clearTimeout(timer);
+            timer = setTimeout(stop, 25*60_000 - (performance.now()-began));
+          }
           reply({binding:actor.binding,hardware:actor.hardware});
         } else {
           reply(await actor.dispatch(frame.op,frame.input ?? {}));
