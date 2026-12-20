@@ -83,7 +83,7 @@ export class NativeRoute {
   private readonly now: () => number;
   private readonly up: WireClock;
   private readonly down: WireClock;
-  private readonly pipes = new Set<LoopbackPipe>();
+  private readonly pipes = new Set<Pick<LoopbackPipe,'cut'|'restore'>>();
   private generation = 0;
   private losing = false;
   private sent = 0;
@@ -104,6 +104,7 @@ export class NativeRoute {
 
   // TCP payload at ingress to the shaper, including framing, retransmitted
   // application messages and replies discarded during the loss interval.
+  get revision() { return this.generation; }
   get wireBytes() { return this.total; }
   get traffic() { return { up: this.sent, down: this.received }; }
   get droppedBytes() { return this.dropped; }
@@ -161,6 +162,62 @@ export class NativeRoute {
       if (ageMs < 0 || ageMs > maxCalibrationAge) throw new Error('expired calibration');
       return { barrier, path, rtt, ageMs };
     };
+  }
+
+  // The paired preload classified the exact ws dial before TLS. No HTTP
+  // recorder here: relay traffic remains opaque to both ends of this pipe.
+  async pairedPipe(path:string, host:string, port:number) {
+    let blocked = false;
+    const live = new Set<() => void>();
+    const server = createServer({allowHalfOpen:true}, client => {
+      if (blocked) return void client.destroy();
+      const upstream = connect({host,port,allowHalfOpen:true});
+      this.generation++;
+      const send = forward(client,upstream,this.up, chunk => {
+        this.sent += chunk.length;
+        this.total += chunk.length;
+        return true;
+      });
+      const receive = forward(upstream,client,this.down,chunk => {
+        this.received += chunk.length;
+        this.total += chunk.length;
+        if (!this.losing) return true;
+        this.dropped += chunk.length;
+        return false;
+      });
+      const close = () => {
+        if (!live.delete(close)) return;
+        this.generation++;
+        send();
+        receive();
+        client.destroy();
+        upstream.destroy();
+      };
+      live.add(close);
+      for (const socket of [client,upstream]) {
+        socket.on('error',close);
+        socket.once('close',close);
+      }
+    });
+    await new Promise<void>((resolve,reject) => {
+      server.once('error',reject);
+      server.listen(path,resolve);
+    });
+    const pipe = {
+      cut: () => {
+        blocked = true;
+        this.generation++;
+        for (const close of live) close();
+      },
+      restore: () => { blocked = false; },
+      close: async () => {
+        this.pipes.delete(pipe);
+        pipe.cut();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      },
+    };
+    this.pipes.add(pipe);
+    return pipe;
   }
 
   // Keep loopback-pipe's cut/stall/hold semantics. Its upstream is our shaper;

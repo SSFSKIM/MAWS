@@ -1,0 +1,140 @@
+# RW1 · paired operator run
+
+This is a test harness for **already authorized, isolated staging devices**.
+It never signs in, enrolls, repairs or drops a machine, or changes a grant.
+The Mac launches an unpackaged MAWS app. A different Mac or Linux account runs
+the pinned private mawsd, replay engine and X2 producer. SSH is a private
+fixture-control pipe only. No trace, recording, manifest or raw Playwright
+output is a publishable X1 artifact.
+
+## Stage before the booking
+
+Use clean, pinned checkouts of this harness, the MAWS product under test and
+the complete doperpowers X2 tree on both computers. Install locked dependencies
+and build the product's plain E2E output on its platform beforehand. The Mac
+needs the product checkout's Electron; the target runs its checkout's
+`out/main/mawsd.js` with Node. Provide Node ≥22.15 (including module hooks in
+Electron), Python 3.12 as `python3`, git and ordinary Unix tools. The target
+helper's PATH is `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
+The Mac runner must have passed the existing booking/load and swap checks.
+Separate target admission, load and swap records are still required at RW3.
+
+* Use the staging host, org and genesis named by the pinned harness's
+  `apps/desk-hub/deploy/staging.json`, never the production hub. Only a
+  fixture-only staging account and authorized scratch projects are suitable.
+  Use supported login and enrollment outside this runner; each client device
+  needs its own valid Access session. A stand-in dev session won't work.
+* Each actor needs its own fresh 0700 canonical scratch root, e.g.
+  `/private/tmp/rw-abcdef` on macOS or `/tmp/rw-abcdef` on Linux
+  (suffix 6–20 letters, digits, hyphens or underscores). Its 0600
+  `binding.json` is exactly `{"generation":"<32 lower hex>","role":"client"}`
+  or role `target`. Use a fresh common generation per staging, distinct from
+  the X1 collection. At entry, the 0700 `p/` holds **only**:
+  * Mac client: the independently registered scratch profile's `org/` and
+    `device/`. No running app, existing daemon or shell home.
+  * Target: the enrolled scratch profile's `machine.json` and
+    `mawsd/endpoint/` with its org-listed machine, current head and grants.
+    No sockets, running daemon or host locks. Preserve private modes.
+  * The client siblings `control/` (launch, restore, cut, queue, lost reply)
+    and `responder/` (settlement) have the same minimal layout as `p/`,
+    each registered independently as a different device of that member.
+* At each target, the dedicated account's **private** `$HOME/.rw-paired/`
+  holds the clean harness checkout as `maws/`, `target.json` and the fixed
+  `paired-target.cjs`. From that checkout, run
+  `node test/support/rw/paired-stage.cjs` to build the helper after pinning.
+  It is a single stdin/stdout program, not a daemon. The program refuses a
+  different harness revision. No client-supplied executable runs there.
+* Use a dedicated, noninteractive preconfigured SSH alias. Beside the client's
+  private manifest, put a private 0600 `ssh_config` with e.g.
+  `Host rw-example` then `  HostName fixture.invalid` on its own line.
+  Only literal `Host rw-...`, `HostName`, `User`, `Port`, `IdentityFile`,
+  `IdentitiesOnly`, `UserKnownHostsFile` and comments are supported; no
+  proxies, includes or commands. Provide trusted host keys in advance. The
+  runner disables forwarding, doesn't inherit an SSH agent, and never prompts.
+
+## Private manifests
+
+Illustrative **synthetic** client shape (not working pins). Use 0600 files,
+canonical absolute paths and a private parent. No secret or credential goes
+in either manifest.
+
+```json
+{
+  "version":"rw-paired.1", "role":"client", "alias":"rw-example",
+  "roots":{"scratch":"/private/tmp/rw-abcdef","harness":"/rig/harness","product":"/rig/build","sminos":"/rig/producer"},
+  "out":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "device":"fixture-device", "control":"fixture-control", "responder":"fixture-second",
+  "pair":{
+    "generation":"11111111111111111111111111111111",
+    "harness":"2222222222222222222222222222222222222222",
+    "product":"3333333333333333333333333333333333333333",
+    "sminos":"4444444444444444444444444444444444444444",
+    "platform":"linux", "member":"fixture-member", "name":"rw-machine",
+    "ref":"abcdefghijklmnop", "pub":"fixture-public-key", "head":"fixture-state-hash",
+    "address":"100.65.0.1", "alternates":["fd7a:115c:a1e0::12"], "port":48761,
+    "silent":"fixture-silent-ref"
+  }
+}
+```
+
+* `pair` must match exactly on all actors: 40-hex Git commits, target OS
+  (`linux` or `macos`), enrolled member ID and machine's immutable ref,
+  display name, public key and signed registry head hash. Name every other
+  bound tailnet IP in `alternates`; omit if none. Use a dedicated, permitted
+  private endpoint port. The measured direct address is the designated
+  tailnet IPv4. The target rechecks its interface set and hub generation.
+  `silent` is a separate, enrolled, unavailable machine ref; required for
+  coverage and machine launch rows. Never mark absence from the roster as
+  evidence of unavailability.
+* For `target.json` use exactly `version`, `role:"target"`, `roots`, `out`
+  and `pair`. Supply paths and build digest **local to that actor**. To
+  obtain `out` from the pinned harness (not a source pin substitute):
+  ```sh
+  node --experimental-strip-types --input-type=module -e \
+    "import {outputDigest} from './test/support/rw/paired.ts'; console.log(outputDigest(process.argv[1]))" /rig/build
+  ```
+* Omit optional client devices if not needed. Client upgrade/rollback adds
+  `old: {root,pin,out}` for the prior build. It does not update a host.
+  For `peer/open` add `pair.initiator: {name,ref,pub,platform}` and the
+  client's `initiatorAlias`. Stage a different enrolled scratch endpoint on
+  that alias, with the same `pair` and an additional `asInitiator:true` in
+  its target manifest. Both machines must already allow peer RPC. Only the
+  exact target producer's generated project and checkout can be bound at
+  initiator start. Its synthetic terminal issues `spawnOn`; the target
+  consumes both the returned engine and alias. No local spawn fallback.
+
+## Collect one private native slot
+
+From the Mac harness checkout in an approved measurement window (output
+directory absolute, private and pre-created):
+
+```sh
+RW_MODE=paired RW_PAIRED_MANIFEST=/rig/private/client.json \
+RW_KEY='A/cold-small:linux/direct/quick' \
+RW_COLLECTION=0123456789abcdef0123456789abcdef RW_ORDINAL=0 \
+RW_OUTPUT=/rig/private/evidence \
+pnpm exec playwright test -c e2e/rw.config.ts -g 'native slot'
+```
+
+Pilot a fresh `A/lost-reply:linux/relay/quick` separately. Use the actual
+catalog OS and path for each slot. Keep the collection constant across its
+schedule, never reuse a failed ordinal. Re-stage fresh profiles for the next
+slot; the operator owns the enrolled state, not the harness. The fixture
+closes its apps, pressure origin, producer and owned daemon/hosts and removes
+its run directories. On disconnect the SSH helper also stops on EOF or its
+15-minute lifetime. Treat teardown failure as an invalid run; inspect only
+the booked profiles for leftovers before continuing.
+
+The test preload changes only the selected bundled WebSocket dial. Its
+private Unix socket leads to the TCP shaper, then the actual endpoint or
+staging hub. TLS, SNI, Access, signed records and sealed application control
+remain the product's. Direct-only rejects that target's alternate dials;
+relay-only additionally uses the product's E2E switch. Five application
+round trips must pass the shaper; the attempt needs traffic on the selected
+carrier and the app's own route witness. A cut resets the TCP streams, not
+the SSH controller. Bulk rows seed and verify files and serve preview on the
+target; no Mac-local substitute. The harness is replay, not a live model.
+Missing calibration, credential, route, control or process evidence is a
+setup/collection gap, never a pass. Pairing, re-enrollment, repair and access
+revocation need separately authorized demonstrations; this runner refuses
+those real service/account changes.
