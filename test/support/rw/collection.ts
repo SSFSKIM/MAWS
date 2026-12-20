@@ -66,6 +66,8 @@ export function* assemble(dir:string, rawHeader:unknown, peerPackets:unknown[]) 
           requireEvidence(!existsSync(file),'trials after absence');
           continue;
         }
+        attest({collection:header.collection,cell,ordinal},header,
+          JSON.parse(readFileSync(sidecar(dir,{collection:header.collection,cell,ordinal}),'utf8')));
         const shard:unknown = JSON.parse(readFileSync(file,'utf8'));
         if (!Array.isArray(shard)) {
           requireEvidence(ordinal===0 && packetSchema.safeParse(shard).success && shard && typeof shard === 'object' && 'absent' in shard,
@@ -83,3 +85,28 @@ export function* assemble(dir:string, rawHeader:unknown, peerPackets:unknown[]) 
   }
   requireEvidence(next===peers.length,'extra peer packets');
 }
+
+import { isDeepStrictEqual } from 'node:util';
+
+type Pins = {harness:string;product:string;sminos:string};
+
+export function admission(s:Slot,raw:unknown,mode:'isolated'|'paired',pins:Pins) {
+  const header = headerSchema.parse(raw);
+  requireEvidence(header.collection === s.collection && header.provider==='replay' && header.session==='mod-standin' &&
+    header.maws===pins.product && header.mawsd===pins.product && header.sminos===pins.sminos &&
+    header.harness===pins.harness, 'wrong native source pins');
+  requireEvidence((header.kind==='hardware' && header.topology==='paired') ||
+    (header.kind==='isolated' && header.topology==='one-mac'),'wrong rig class');
+  requireEvidence((header.kind==='hardware' && s.cell.path.includes('/')) === (mode==='paired'),'unmatched hardware route');
+  return {header,mode,key:s.cell.key,ordinal:s.ordinal};
+}
+
+export function attest(s:Slot,raw:unknown,record:unknown) {
+  const header = headerSchema.parse(raw);
+  const expected = admission(s,header,header.kind==='hardware' && s.cell.path.includes('/')?'paired':'isolated',
+    {harness:header.harness,product:header.maws,sminos:header.sminos});
+  requireEvidence(record && typeof record==='object' && 'claim' in record && isDeepStrictEqual(record.claim,expected)
+    && 'valid' in record && record.valid===true,'invalid load or unmatched shard');
+}
+
+export const sidecar = (dir:string,s:Slot) => pathOf(dir,s)+'.meta';

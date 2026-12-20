@@ -35,3 +35,20 @@ test('a failed attempt cannot be erased by resuming or by an unrelated barrier',
     expect(()=>slot(collection,'A/send:local',40)).toThrow();
   } finally { rmSync(path,{recursive:true,force:true}); }
 });
+
+import { admission, attest } from './collection';
+import { version } from './scenarios';
+
+test('a one-machine control cannot certify a hardware route, or substitute a different build or an invalid batch', () => {
+  const ref = 'a'.repeat(40);
+  const s = slot(example.collection,example.key,0);
+  const header = {version,collection:s.collection,kind:'hardware',topology:'paired',session:'mod-standin',provider:'replay',
+    maws:ref,mawsd:ref,sminos:ref,oldMaws:ref,oldSminos:ref,hub:ref,harness:ref,rig:ref,load:'valid',baseline:null};
+  const pins = {harness:ref,product:ref,sminos:ref};
+  const claim = admission(s,header,'paired',pins);
+  expect(() => admission(s,header,'isolated',pins)).toThrow();
+  expect(() => admission(s,header,'paired',{...pins,product:'b'.repeat(40)})).toThrow();
+  expect(() => attest(s,header,{claim,valid:false})).toThrow();
+  expect(() => attest(slot(s.collection,s.cell.key,1),header,{claim,valid:true})).toThrow();
+  expect(() => attest(s,header,{claim,valid:true})).not.toThrow();
+});
