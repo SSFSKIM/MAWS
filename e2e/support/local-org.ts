@@ -34,6 +34,7 @@ export interface LocalOrg {
   admin: { member: string; email: string };
   /** Lists `device` among the admin member's devices, a `native-mac` with software keys endorsed by the admin's device,
    * in a successor the admin signs. */
+  revokeClient(): Promise<void>;
   listDevice(device: { id: string; channelPub: string; stepUpPub: string }): Promise<void>;
   /** The org's chain from its genesis as the hub serves it now (its transitions and certificates beside it), and the
    * genesis's root as an app pins it. */
@@ -77,8 +78,16 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
   const hub = await startLocalHub(options);
   try {
     const member = await hub.admin(); // the org's genesis, signed by the admin's device
+    let client: string | undefined;
     return {
       url: hub.url,
+      async revokeClient() {
+        await member.amend('remove first scratch device', state => {
+          const own = state.members.find(m => m.id === member.id);
+          if (!client || !own?.devices.some(d => d.id === client)) throw new Error('missing scratch device');
+          own.devices = own.devices.filter(d => d.id !== client);
+        });
+      },
       async enroll(name, run) {
         const issued = await member.code();
         const running = run(issued.code);
@@ -94,6 +103,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
       },
       admin: { member: member.id, email: LOCAL_ADMIN },
       async listDevice(device) {
+        client ??= device.id;
         // A device new to a member who has devices carries an endorsement by one of theirs (org-state.ts, `endorsed`)
         const entry = { id: device.id, class: 'native-mac', keyStorage: 'software', channelPub: device.channelPub, stepUpPub: device.stepUpPub };
         const endorsement = await endorseDevice(member.admin.org, member.id, entry, member.device.stepUp.privateKey, member.device.stepUp.pub);
