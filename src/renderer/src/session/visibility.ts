@@ -35,13 +35,16 @@ export function visibleSessions(
   records: ReadonlyMap<AppSessionId, SessionRecord>,
   windowActive: boolean,
   sideChildren: ReadonlyMap<AppSessionId, AppSessionId> = new Map(), // E3: parent → the child its Side pane draws
+  purpose: 'reading' | 'mounted' = 'reading',
 ): Set<AppSessionId> {
   const visible = new Set<AppSessionId>();
   if (!windowActive || pageOpen(layout)) return visible;
   const { main, regions } = layout;
   const context = surfaceSession(layout);
   const surfaces = surfaceTabs(layout, context);
-  if (surfaces.length === 0 || !panelInMain(regions)) {
+  // Overview covers the main conversations, not independent side threads. Keep the underlying
+  // feed warm, but neither report it as viewed nor mark an arrival read until the user returns.
+  if ((purpose === 'mounted' || !layout.overviewOpen) && (surfaces.length === 0 || !panelInMain(regions))) {
     const set = currentSet(main); // W12: the strips show the current set
     const floated = floatingPane(set); // P4-B3: a pane that yielded into the split's card is not on screen; its card is
     set.panes.forEach((pane, i) => {
@@ -98,7 +101,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
     const { main } = layout;
     const windowActive = document.hasFocus() && document.visibilityState === 'visible';
     const next = visibleSessions(layout, stores.sessions.getState().records, windowActive, sideChildrenShown(stores.side.getState()));
-    tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()))); // board 951: focused or not
+    tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()), 'mounted')); // board 951: focused or not
     // P5 O8 M6a (Task 3's review, H2): the set is published before any send, since a send can change what this follows (a
     // remote session shown read at once is a records change) and the nested update must find it reported already
     const before = reported;
@@ -116,7 +119,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
   };
 
   const offLayout = stores.layout.subscribe((state, before) => {
-    if (state.main !== before.main || state.regions !== before.regions || state.panelPinned !== before.panelPinned || state.panelBySession !== before.panelBySession || state.panelActiveNoSession !== before.panelActiveNoSession || state.panelSurfaces !== before.panelSurfaces || state.knownSession !== before.knownSession || state.destination !== before.destination) update();
+    if (state.overviewOpen !== before.overviewOpen || state.main !== before.main || state.regions !== before.regions || state.panelPinned !== before.panelPinned || state.panelBySession !== before.panelBySession || state.panelActiveNoSession !== before.panelActiveNoSession || state.panelSurfaces !== before.panelSurfaces || state.knownSession !== before.knownSession || state.destination !== before.destination) update();
   });
   const offSessions = stores.sessions.subscribe((state, before) => state.records !== before.records && update());
   const offSide = stores.side.subscribe((state, before) => state.panes !== before.panes && update()); // E3

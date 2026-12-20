@@ -45,6 +45,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   stop();
+  resetRemoteReadMarks();
   vi.restoreAllMocks();
   useSidePane.setState({ panes: new Map() }); // E3
   useCommentCard.setState({ open: null, shownThread: null }); // P2-E1
@@ -52,6 +53,30 @@ afterEach(() => {
 });
 
 describe('session visibility', () => {
+  it('does not read the conversation behind Overview, but keeps it mounted until return', () => {
+    useLayout.getState().openSession(A);
+    useLayout.getState().setOverviewOpen(true);
+    expect(sent().at(-1)).toEqual({ appSessionId: A, visible: false });
+    expect(fake.invoked('attention.viewing').at(-1)).toEqual({ appSessionId: null });
+    expect(fake.invoked('attention.onScreen').at(-1)).toEqual({ shown: [A] });
+    useSessions.setState({ records: new Map([[A, record(A, { unread: true })]]) });
+    expect(sent()).toHaveLength(2);
+    useLayout.getState().setOverviewOpen(false);
+    expect(sent().at(-1)).toEqual({ appSessionId: A, visible: true });
+    expect(fake.invoked('attention.viewing').at(-1)).toEqual({ appSessionId: A });
+  });
+
+  it('leaves a remote arrival unread while reviewing requests', () => {
+    const remote = addressOf(OTHER_MACHINE, 'app-overview' as AppSessionId);
+    useSessions.setState({ records: new Map([[remote, record(remote)]]), listedMachines: new Set([OTHER_MACHINE]) });
+    useLayout.getState().openSession(remote);
+    useLayout.getState().setOverviewOpen(true);
+    useSessions.setState({ records: new Map([[remote, record(remote, { unread: true })]]) });
+    expect(useRemoteReadMarks.getState().visible.has(remote)).toBe(false);
+    useLayout.getState().setOverviewOpen(false);
+    expect(useRemoteReadMarks.getState().visible.has(remote)).toBe(true);
+  });
+
   it('tracks a Side slot in remembered document context and re-reports when only the surface stack changes', () => {
     const CHILD = at('app-child' as AppSessionId);
     useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
