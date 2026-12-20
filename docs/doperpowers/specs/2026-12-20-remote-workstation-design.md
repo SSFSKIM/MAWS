@@ -13,6 +13,7 @@ The test: open MAWS while one machine sleeps, spot an approval in an unopened te
 - [x] (2026-12-20) Owner approved the design, scope and targets after the design critique.
 - [x] (2026-12-20) Approved baseline `ced1919dd`; architectural review folded.
 - [x] (2026-12-20) Owner approved the cross-repository roadmap `a46a95e24`, proof before expansion.
+- [x] (2026-12-20) RW0: [X1 measurement contract](../../../test/support/rw/README.md) landed in #1192. Synthetic checks only; no performance result.
 - [ ] Matched baseline and first integrated proof before broad implementation.
 - [ ] Full journeys, compatibility, resource and daily-use verification.
 
@@ -171,7 +172,7 @@ Own the host workspace independently of a session. **Blocked-by:** RW8. **Contra
 | ID | Owner and delivery | Shared obligation |
 |---|---|---|
 | X1 | RW0, frozen before RW1/RW2 | Workload and outcome identity, clock domains, comparison and privacy rules, validity, failure and counted intervention definitions. RW3 pins before results; every later measurement cites them. No content or identifying telemetry. |
-| X2 | RW1 owns scene and assembly; RW2 owns producer fixtures; RW0 fixes the evidence exchange in X1 | Same scenario IDs, barriers and terminal milestones across both trees. Distinguish fake, real, skipped and failed per hop. RW3 consumes both; no producer can certify the other end’s paint or receipt. |
+| [X2](2026-12-20-remote-workstation-interfaces.md) | RW1 owns scene and assembly; RW2 owns producer fixtures; RW0 fixes the evidence exchange in X1 | Same scenario IDs, barriers and terminal milestones across both trees. Distinguish fake, real, skipped and failed per hop. RW3 consumes both; no producer can certify the other end’s paint or receipt. |
 | X3 | RW4, runtime contract | Verified machine and enrollment, one connection generation and negotiated abilities, resource readiness and reasons distinct from transport. Cancellation, authorization change and generation invalidation reach every consumer, even in a quiet background tab. |
 | X4 | RW5, first land its context and eligibility gate, then its view gate | The destination’s evidence of owner, permissions and continuity, not a client guess. Stable conversation vs exact process target, view plus gap-free continuation, coverage and actionable request identity. Bind cache and recovery state to these facts; no handoff of a pending act to a successor. |
 | X5 | RW6, operation contract | One disposition from draft or explicit queue through original dispatch, host admission, ordered effect and outcome. Cancellation, retry, lost evidence, draft bases and device conflicts follow Where state changes hands. No second outbox or newly minted retry of an uncertain effect. |
@@ -190,6 +191,10 @@ The architectural review of the common design is recorded in Progress. Apply Acc
 
 A quiet local test cannot certify network or UI latency. Separate deterministic fault tests, booked macOS measurements, Linux host evidence and ordinary use. Keep load and swap protections, no production sessions or personal state in fixtures. Coordinate host availability before a measured run. An unverified platform is not equivalent to its simulated profile. Evidence on old versions is a lead, not an acceptance verdict. Keep current peer and transcript work in view: #943 and #1163 concern identity across handoff or branch return; #605 and #1092 the unopened request and stopped terminal thread; #429 and #435 the draft and responding device. Verify overlap before claiming or closing issues. Do not take over another initiative’s internal indexes, hosted store or attention UI.
 
+**Measurement pitfalls for RW1–RW3.** A fixture that replaces a real producer with a stand-in after restart cannot prove recovery. Trace the producer across restart. For terminal sessions the diagnostic bridge arrival time includes the wait before dispatch; observe the socket read, dispatch and first snapshot separately. An unreadable bridge can stop blocking a pending-set update without becoming readable, so restatement is not proof of attention coverage. Use an ordinary unopened approval, not a watched session or a sheet question.
+
+A stale control can start a replacement process even when the final response says nothing was pending (isolated adapter check, simulated engine at `da40faf1b`). Delay an interrupt or answer invoked while enabled past the original launch’s exit, both with and without a successor running. Count process starts and identify the launch reached independently of the result; the adapter check alone does not establish what a person can trigger.
+
 ## Deferred / Out of Scope
 
 Full session control and review from mobile or web is later, not this delivery; no Fleet Web changes. Existing sharing remains, not folder sharing. No arbitrary desktop streaming, provider rewrite, standalone SSH work mode, ordinary-LAN listener, new hub custody, or machine provisioning product. Keep the original local and signed-out experience intact.
@@ -200,9 +205,9 @@ Full session control and review from mobile or web is later, not this delivery; 
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| RW0 | direct | `a46a95e24` | MAWS `rw0-measurement` | in-flight | X1 |
-| RW1 | direct | — | — | not-dispatched | RW0 |
-| RW2 | direct | — | — | not-dispatched | RW0 |
+| RW0 | direct | `a46a95e24` | MAWS #1192 `c4e72377e` | landed | `rw-x1.1` at `15be05fb8`; [gate](https://github.com/SSFSKIM/MAWS/actions/runs/50579269195) |
+| RW1 | direct | `1bce13f54` | MAWS `rw1-native-journeys` | in-flight | X2 scene and assembly; starts at `c4e72377e` |
+| RW2 | direct | `1bce13f54` | doperpowers `rw2-terminal-peer` | in-flight | X2 producers; starts at `ebcf37d2e` against MAWS `c4e72377e` |
 | RW3 | spike | — | — | not-dispatched | RW1 + RW2; measured access |
 | RW4 | spec | — | — | not-dispatched | RW3 |
 | RW5 | spec | — | — | not-dispatched | RW4 |
