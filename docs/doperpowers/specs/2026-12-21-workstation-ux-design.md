@@ -1,0 +1,46 @@
+# The working session · desktop redesign
+
+Parent: docs/charter.md at b9a33444d (C5–C8, C10–C11, X7). This is the first production cut of research/ux-field-study/README.md and its evidence, not a second mockup. Owner direction 2026-12-21: implement on a branch, compare the earlier observations, use real session replay, take mature Claude Desktop patterns broadly, preserve useful MAWS affordances and remove the logo.
+
+## Purpose
+
+Start a session knowing which project and machine it targets. Read an answer and inspect the work beside it without losing session identity. Inspect a queue of interruptions and return without accidentally answering or losing one's draft. These three scenes must work together in the actual app, including when busy and in dark mode.
+
+## Progress
+
+- [x] Owner accepted the direction with the constraints above.
+- [ ] Architectural review, integrated renderer, replay pictures, branch review and gates.
+
+## Design
+
+Use Claude Desktop Code 19.39161.4 as the primary starting point throughout: distinct neutral rail, restrained selected fills, deliberate whitespace between turns, crisp stateful controls, generous start field, quieter compact reply, task-first secondary panels. Use MAWS tokens and our own implementation. No in-window logo, mascot or replacement wordmark. This does not remove the macOS app icon. Keep the light default, dark parity, focus visibility, reduced motion and current keyboard routes. Treat the study's pictures as a hypothesis; keep more utility than the picture shows.
+
+### Reconciling the older observations by action
+
+| When I… | Earlier observation and today's tension | Direction for this branch |
+|---|---|---|
+| start and choose | November 27: pre-session model confusion; December notes: compact reply, gateway models under more. Study: blank pill and effort-first. | Visible task prompt, natural project heading with no branding, room to write initially, compact integrated reply. Make the model list directly reachable first. Preserve pending/unknown model truth, permission, route, effort, isolation, location, voice, add and context. No change to providers or default privileges. |
+| find or switch | Older notes: keep multi-tab and project grouping, hide irrelevant noise; study: unreadable titles, search displaced by waits. | Tinted rail, quiet project hierarchy, named Overview and legible reasons. Prioritize the current tab under pressure; keep useful actions, pins, splits, quick replies and keyboard names. No forced accordion or timed hold. |
+| read and inspect | November 12/22: compact folded activity, order, spacing and smooth disclosure. December: files, preview, tree toggle, compact environment, context, connectors. | Keep exact history, report mode, existing grouping/exceptions. Distinct reading rhythm, unobtrusive summaries, discoverable per-turn review when available, less framing around tools. Keep preview/source/copy, tree, tool tabs and ownership. Don't substitute a mock diff. |
+| supervise | December 17: triage across projects, see what's working even apart from requests. Study: grid wastes space, interruptions displace work. | A named, navigable list and selected detail for Overview, retaining live/unread/held work, direct request forms, sheet receipts and tasks. Make inspection distinct from resolution, selection by identity not array position. Keep return to work cheap. Do not infer a request from prose. |
+| scan at a glance | #769, #720 and #770: word economy, warm paper, system face, rounded named tabs, quiet marks, glass. | Adopt restraint, warmth, geometry and selective lift, not a second glass renderer, persistent animation or hidden essential text. Use an optical hierarchy, not just recoloring. |
+
+Earlier notes are evidence, not blanket approval for unrelated features. Defer snooze persistence, multi-device search/index changes, delivery/permission policy changes and global shortcut remapping to separate work. Preserve the existing engine, data, session, tab, accessibility and native browser contracts. No copying reference assets. No owner data in fixtures, captures or commits.
+
+### Shared seams
+
+Existing stores remain authoritative; no duplicate app, production demo route, invented state or new persistence. Keep one active action target for a given request; inspecting a row cannot trigger an engine action. A change of list position must not silently retarget a user's decision. Preserve partially written answers, gestures, narrow access and escape from the layer. Mounted inputs retain drafts across temporary overlays. Tools continue to run when hidden, and opening changes targets the originating turn. Existing panel and keyboard mechanisms survive; this cut does not redefine the scope of a grant or the meaning of a queued message.
+
+Use existing semantic colors plus rail, selection, focus and surface roles as needed. Starting sizes, not fixed contracts: 14/20 controls, 13 secondary and code, 15/23 prose, 32–34 rail rows, 16–20 icons, 14–17 writing corners. Preserve virtualization geometry and user size preferences. Separate ownership of foundations, navigator, composer, conversation and Overview; use existing token names across these areas. Tune against the same replays rather than global pixel inflation.
+
+## Acceptance & Verification
+
+- Photograph the production renderer in isolation using recorded repository session data and scratch state. The three pictures must actually reach a targeted draft, readable populated conversation beside an inspection tool, and a populated Overview. Document what is recording vs staged and how to reproduce. Compare baseline and branch with the same input. Check both themes and narrower layout. Never use a live approval or owner's history for proof.
+- New chat focuses the editor with a visible cue. Inspect model and permission, compose a mixed-language draft, and revisit it. Check suggestions, direct model access, toolbar actions, and that the target stays legible under compression.
+- Read a real answer, expand activity and inspect changes or a file in context. Verify the selected session remains identifiable and restoring the pane works. Keep existing disabled, failure, no-edit and focus semantics.
+- Inspect several distinct waits without resolving them, including a question and a task where fixtures allow. Check keyboard and pointer navigation, work beyond waits, identity under updates and return without losing the underlying draft or split. Validate native coverage where the affected layer crosses a browser.
+- One architectural read and doperpowers:review-code high on the integrated branch; focused behavior tests during iteration, then scripts/ci-gate.sh <worktree> --gates static,unit,probes on committed code. Use a Mac under the load rule for actual renderer checks. No merge as part of this branch request.
+
+## Outcomes & Retrospective
+
+Pending.
