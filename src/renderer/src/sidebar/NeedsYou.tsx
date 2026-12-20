@@ -178,7 +178,7 @@ function NeedsYouItem({ row, labels, selected, tabStop, onFocus, onBlur, onKeyDo
           <span className="min-w-0 flex-1">
             <span className={`block truncate text-ui font-medium leading-5 ${greyed || machine.offline ? 'text-fg-muted' : 'text-fg'}`}>{waitLine(row.oldest)}</span>
             <span className="flex items-baseline gap-1.5 text-ui-sm leading-[18px] text-fg-muted">
-              <span className={`min-w-0 flex-1 truncate ${machine.offline ? 'text-fg-faint' : ''}`}>{title}</span>
+              <span className={`min-w-0 flex-1 truncate ${!greyed && machine.offline ? 'text-fg-faint' : 'text-fg-muted'}`}>{title}</span>
               <span className="max-w-[35%] truncate">{project}</span>
               <MachineChip address={row.appSessionId} className="max-w-[30%]" />
             </span>
