@@ -28,7 +28,7 @@ export function linuxReaders(read:(file:string)=>string) {
   };
 }
 
-function system():LoadReader {
+export function system():LoadReader {
   requireEvidence(process.platform==='linux' || process.platform==='darwin','unsupported load observer');
   return {
     now:()=>performance.now(),

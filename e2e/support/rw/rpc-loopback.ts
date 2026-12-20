@@ -10,6 +10,7 @@ import { currentBuildIdOf } from '../../../src/engine-host/supervisor-files';
 import type { ProjectRecord } from '../../../src/shared/ipc/schema/session';
 import { peerSlot } from '../../../test/support/rw/collection';
 import { check, withCleanup } from '../../../test/support/rw/paired';
+import { peerMembership } from '../../../test/support/rw/peer-membership';
 import { peerRpcActor, rpcObserver } from '../../../test/support/rw/peer-rpc-actor';
 import { rpcTrial } from '../../../test/support/rw/peer-rpc-client';
 import { startPeerRpcMeter } from '../../../test/support/rw/peer-rpc-meter';
@@ -25,7 +26,7 @@ import { isolated, scratchHome } from './source';
 type Action = 'retire' | 'busy-query' | 'spawn';
 export type Phase = 'pins' | 'hub' | 'control-hub' | 'target' | 'source' | 'shaper' | 'target-x2' | 'source-x2' |
   'declare' | 'projection' | 'verify' | 'prepare-source' | 'prepare-target' | 'idle' | 'arm' | 'rpc-calibrate' |
-  'rpc-busy' | 'rpc-held' | 'rpc-invoke' | 'rpc-audit' | 'proof' | 'cleanup' | 'child-error' | 'pass';
+  'rpc-quiet' | 'rpc-busy' | 'rpc-held' | 'rpc-invoke' | 'rpc-audit' | 'rpc-confirm' | 'proof' | 'cleanup' | 'child-error' | 'pass';
 type Step = (phase: Phase) => void;
 type Add = (cleanup: () => Promise<unknown>) => void;
 type Slot = ReturnType<typeof peerSlot>;
@@ -127,6 +128,8 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
     const dispatch = peerRpcActor({
       cell, ordinal, barrier, source: source.ref, target: target.ref, cwd, project, calibration, verify, ask: x.ask,
       initiator: peerTarget && { destination: peerTarget, meter },
+      member: peerMembership({ machine, ref, daemon }, peerTarget ? target : source, org, hub.admin.member),
+      readLoad: () => 0, // Functional-only gate, never a load observation.
       load: { read(input) {
         const { phase } = z.strictObject({ phase: z.enum(['arm', 'finish']) }).parse(input);
         return { phase, id: collection, role, pid: endpoint.pid, barrier };
@@ -138,7 +141,8 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
         return { barrier };
       }
       if (op === 'rpc-prepare') step(peerTarget ? 'prepare-source' : 'prepare-target');
-      else if (op === 'rpc-calibrate' || op === 'rpc-busy' || op === 'rpc-held' || op === 'rpc-invoke' || op === 'rpc-audit') step(op);
+      else if (op === 'rpc-quiet' || op === 'rpc-calibrate' || op === 'rpc-busy' || op === 'rpc-held' ||
+        op === 'rpc-invoke' || op === 'rpc-audit' || op === 'rpc-confirm') step(op);
       else throw new Error('unexpected RPC phase');
       return dispatch(op, input);
     }
@@ -186,9 +190,11 @@ export async function exerciseRpc(action: Action, step: Step) {
         return subject.target(op, input);
       } },
       control: calibration,
+      clientQuiet: () => true,
       async admit() {
-        // The real quiet checks are this far apart. Exercise that much
-        // inactivity without a keepalive, and require the very same channel.
+        // Exercise the real gap before the warm setup dial. Neither pair
+        // may already have an authenticated peer channel at admission.
+        check(subject.route.revision === 0 && (!calibration || calibration.route.revision === 0));
         step('idle');
         await delay(QUIET_READ_EVERY_MS);
         step('arm');
