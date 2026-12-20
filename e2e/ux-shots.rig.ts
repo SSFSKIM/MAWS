@@ -148,7 +148,22 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
     await expect(editor).toHaveText(DRAFT);
   };
   await photograph(maws, 'draft', checkDraft);
+  if (!BUILD) {
+    await pane.getByRole('button', { name: /^Model / }).click();
+    await expect(page.locator('[data-model-selector="model"]')).toBeVisible();
+    await expect(page.getByRole('menuitemradio').first()).toBeVisible();
+    await page.screenshot({ path: join(OUT, 'models.png'), scale: 'css', animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await pane.getByRole('button', { name: /^Permission mode / }).click();
+    await expect(page.getByRole('dialog', { name: 'Permission mode' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await checkDraft();
+    await editor.focus();
+    await page.keyboard.press('ArrowLeft');
+  }
 
+  const caret = () => page.evaluate(() => document.getSelection()?.anchorOffset);
+  const beforeOverview = await caret();
   await menu(app, 'tab.overview');
   const overview = page.locator('[data-overview-panel]');
   await expect(overview).toBeVisible();
@@ -167,6 +182,12 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
   await page.keyboard.press('Escape');
   await expect(overview).toBeHidden();
   await checkDraft();
+  if (!BUILD) {
+    await expect(editor).toBeFocused();
+    await expect.poll(caret).toBe(beforeOverview);
+    await waitForRequest(page, approval, 'permission');
+    await waitForRequest(page, question, 'question');
+  }
 
   await openSession(page, review);
   const answer = pane.locator('[data-transcript-scroller]').getByText('which files the beta commit should include', { exact: false }).last();
@@ -182,6 +203,13 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
     await expect(heading).toHaveText('Harbour timetable');
     await expect(heading).toBeInViewport();
     await expect(answer).toBeInViewport();
+    if (!BUILD) {
+      const title = activeMainTab(page).getByText(REVIEW, { exact: true });
+      await expect.poll(() => title.evaluate((el) => el.clientWidth >= el.scrollWidth), { message: 'active thread title fits beside Files' }).toBe(true);
+      const treeBox = await files.locator('[data-files-tree]').boundingBox();
+      const fileBox = await heading.boundingBox();
+      if (!fileBox || !treeBox || treeBox.x <= fileBox.x) throw new Error('File should be beside the answer, tree on its right');
+    }
   });
 }
 

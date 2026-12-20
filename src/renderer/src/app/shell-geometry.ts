@@ -22,9 +22,11 @@ export function shellGeometry(regions: LayoutRegions, width: number, hasSurface:
   const preferred = (wide ? widths.wide : widths.narrow) ?? automatic;
   const panel = !open ? 0 : mainHidden ? room : sheet ? Math.max(280, width - 24) : Math.max(280, Math.min(panelMax, preferred));
   const columns = mainHidden ? `${sidebar}px 0px minmax(0, 1fr)` : `${sidebar}px minmax(0, 1fr) ${sheet ? 0 : panel}px`;
-  // A normal surface owns the full-height right column; sheets and expanded surfaces leave the chrome across the window.
-  const chrome = sheet || mainHidden ? width : width - panel;
-  return { sidebar, sidebarAside, sheet, mainHidden, panel, panelMax, columns, chrome };
+  // With no rail to absorb the traffic lights a short header clips even the active title.
+  // Stack the dock below the window header instead of taking width from either reading pane.
+  const sharedHeader = mainHidden || (open && !sheet && width - panel < 480);
+  const chrome = sheet || sharedHeader ? width : width - panel;
+  return { sidebar, sidebarAside, sheet, mainHidden, panel, panelMax, columns, chrome, sharedHeader };
 }
 
 // UX wave U8b (UC-9; its execution document, Interfaces §C.2): whether the card column is shown. Pure, a function of the

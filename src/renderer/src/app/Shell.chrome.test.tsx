@@ -77,10 +77,11 @@ describe('the chrome yields to the tab strip', () => {
 
   it('uses the header width left by a wide surface, not the window width, and keeps overflow keyboard accessible', async () => {
     const user = userEvent.setup();
-    setWidth(900);
+    setWidth(1100);
+    useLayout.getState().setSidebar({ width: 440 });
     useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('review:aaaaaaaa')], activeTabId: 'review:aaaaaaaa' }]]) });
     renderShell();
-    expect(document.querySelector('[data-shell]')!.getAttribute('style')).toContain('540px');
+    expect(document.querySelector('[data-shell]')!.getAttribute('style')).toContain('300px');
     const row = within(chrome()).getByRole('toolbar', { name: 'Session surfaces' });
     expect(within(row).queryByRole('button', { name: 'terminal' })).toBeNull();
     expect(within(chrome()).queryByRole('button', { name: 'Session actions' })).toBeNull();
@@ -94,7 +95,10 @@ describe('the chrome yields to the tab strip', () => {
     await user.keyboard('{Enter}');
     expect(useLayout.getState().effectivePanelTabs(A).some((tab) => tab.toolId === 'terminal')).toBe(true);
 
-    act(() => setWidth(1440));
+    act(() => {
+      useLayout.getState().setSidebar({ width: 240 });
+      setWidth(1440);
+    });
     expect(['terminal', 'review', 'browser', 'files'].map((name) => within(row).getByRole('button', { name }).getAttribute('aria-label'))).toEqual(['terminal', 'review', 'browser', 'files']);
   });
 
@@ -102,7 +106,8 @@ describe('the chrome yields to the tab strip', () => {
     const user = userEvent.setup();
     // UX wave U8b (M2): its tab is drawn in the strip, which reads what an Artifacts instance shows (here, its list)
     offs.push(registerPanelTool(probeTool('artifacts', { multiInstance: false, createState: (init) => ({ id: init.instanceId, init, snapshot: () => ({ view: { kind: 'list' } }) }) }).tool));
-    setWidth(700);
+    setWidth(1100);
+    useLayout.getState().setSidebar({ width: 440 });
     useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('artifacts:aaaaaaaa')], activeTabId: 'artifacts:aaaaaaaa' }]]) });
     renderShell();
     expect(within(chrome()).queryByRole('button', { name: 'artifacts' })).toBeNull();

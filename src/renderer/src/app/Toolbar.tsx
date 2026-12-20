@@ -126,13 +126,13 @@ export function Toolbar() {
   const countRoom = waiting > 0 ? (waiting > 99 ? 36 : waiting > 9 ? 28 : 20) : 0;
   const namedOverview = overviewRoom >= 72 + countRoom;
   const showBoard = !namedOverview || overviewRoom >= 94 + countRoom;
-  const stripRoom = split ? 400 : 252;
+  const stripRoom = split ? 400 : 284;
   const controlsRoom = geometry.chrome - leading - 16 - stripRoom;
   const surfaceIcons = Math.max(0, Math.floor((controlsRoom - 28 - USAGE_RING_ROOM) / 30));
   const Usage = useSlot('topBarEnd');
 
   return (
-    <header data-toolbar className={`${geometry.mainHidden || destination !== null ? 'col-start-1 col-span-3' : 'col-span-2'} row-start-1 flex h-(--toolbar-h) min-w-0 items-center border-b border-border bg-bg select-none [-webkit-app-region:drag]`}>
+    <header data-toolbar className={`${geometry.sharedHeader || destination !== null ? 'col-start-1 col-span-3' : 'col-span-2'} row-start-1 flex h-(--toolbar-h) min-w-0 items-center border-b border-border bg-bg select-none [-webkit-app-region:drag]`}>
       <div
         className={`flex h-full shrink-0 items-center justify-end pr-3 pl-[calc(78px/var(--app-zoom,1))] ${geometry.sidebar ? 'bg-rail' : ''}`}
         style={{ width: leading }}
