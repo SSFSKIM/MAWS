@@ -8,10 +8,10 @@ export { admission, attest, loadWindow, readRig, verifyHardware } from './rig-at
 
 const width = (cell:Cell) => cell.scene.id.endsWith('/stream') ? streamMarkers.length : 1;
 
-export function schedule() {
+export function schedule(sender:Cell['sender']='mac') {
   const work:{key:string;ordinal:number}[] = [];
   const groups = catalog.filter(c=>!c.quiet).map(scene => roster.filter(c =>
-    c.sender === 'mac' && (c.scene === scene || c.scene.quiet === scene.id)));
+    c.sender === sender && (c.scene === scene || c.scene.quiet === scene.id)));
   for (let ordinal=0;ordinal<attempts;ordinal++) {
     for (const group of groups) {
       if (!group.length || ordinal % width(group[0])) continue;

@@ -373,6 +373,17 @@ and unpaired hardware substitutions. It cannot create a full baseline from
 an isolated diagnostic, mixed topologies or missing peer coverage. A broken
 setup invalidates its collection; do not retry and select the better result.
 
+For the peer-sender schedule use `collect.ts peer-schedule` instead. The
+same slot entry accepts `RW_MODE=isolated` and a local peer key, e.g.
+`RW_KEY=peer/stop:local`. This requires the companion `peer_local.py` in the
+pinned sminos test tree. The Mac prepares the local machine scene's ten
+background tabs and twenty sessions, without restarting it or submitting
+a Mac action. A separate scratch process arms the real daemon control before
+load admission. Only the peer measures the action. The Mac samples load
+through its return; no pipe time is used for the peer's latency. A hardware
+collection requires these per-ordinal shards and the real paired peer
+trials. The local caller rejects remote keys; it cannot certify a relay.
+
 [Paired staging and invocation](paired.md) specifies the separate operator
 bindings. No operator login, grant or service changes are licensed by this
 test. A paired revocation, enrollment, re-enrollment or repair needs separate
