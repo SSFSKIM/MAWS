@@ -21,9 +21,10 @@ import { displayTitle, listedTitle } from '../sessions/title';
 import { previewLine } from '@shared/owner/preview'; // P5 O7 M6
 import { isActionable } from '@shared/attention/kinds'; // P5 O7 M6
 import { phaseWords, useMachineMark } from '../app/machine-mark'; // P5 O7 M6
-import { isSheetItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
+import { machineOf } from '@shared/machine/address';
+import { questionOfItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
-import { selectSheetHeld, useSheets } from '../stores/sheet';
+import { selectSheetHeld, sheetKey, useSheets } from '../stores/sheet';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 import { BoardLine } from '../attention/BoardLine'; // the Task Board's B3 M3
@@ -127,8 +128,13 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
   const link = phaseWords(machine.phase, machine.name);
   // Retire a departing prompt, never replace its buttons under the pointer or inherit the article's keyboard focus.
   const changed = request !== null && (request.id !== target.itemId || request.request.requestId !== target.requestId);
-  const asked = request !== null && isSheetItem(request.id);
-  const card = record && controlled && request && !changed ? <CardRequest key={request.id} item={request} paneIndex={paneIndex} /> : null;
+  // Pin the storage record even after attention settles: a queued answer's Take back belongs there too.
+  const question = target.itemId === null ? null : questionOfItem(target.itemId);
+  const chosen = question && sheetKey(machineOf(appSessionId), question.session, ipc.localMachine);
+  const showSheet = record && !changed && (question ? request !== null || held : target.itemId === null && held);
+  const card = record && controlled && request && !changed && !question ? <CardRequest key={request.id} item={request} paneIndex={paneIndex} /> : null;
+  // A missing sheet may leave its summary, never an actionable request or a different record.
+  const summaryLine = !changed && !card && summary && !session.taskSummary && <p data-testid="card-summary" className="m-0 text-ui text-fg [overflow-wrap:anywhere]">{summary}</p>;
   return (
     <div className="flex min-h-0 min-w-0 flex-col overflow-auto overscroll-contain">
       <div className="flex items-start gap-3 px-4 pt-4 pb-3 @[640px]/overview:px-5">
@@ -163,10 +169,10 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
           <ReleasedMark released={digest?.released} toldByRow />
         </div>
         {changed && <p role="status" className="m-0 rounded-sm bg-bg-hover p-3 text-ui text-fg">The request changed. Select this session again to review it.</p>}
-        {!changed && !card && summary && !session.taskSummary && <p data-testid="card-summary" className="m-0 text-ui text-fg [overflow-wrap:anywhere]">{summary}</p>}
+        {!showSheet && summaryLine}
         {tasks.map((task) => <BoardLine key={task.id} item={task} local={ipc.localMachine} actions={actions} />)}
-        {!asked && card}
-        {record && (asked ? !changed : held) && <SheetInPlace appSessionId={appSessionId} className={REQUEST_FRAME} fallback={asked ? card : null} />}
+        {card}
+        {showSheet && <SheetInPlace appSessionId={appSessionId} chosen={chosen} className={REQUEST_FRAME} fallback={summaryLine} />}
         {digest?.lastAssistantLine && (
           <div className="border-t border-border pt-3">
             <p className="m-0 mb-1 text-ui-sm text-fg-muted">Last reply</p>
