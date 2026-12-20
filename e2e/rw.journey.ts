@@ -2,6 +2,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
+import { launchMaws } from './support/launch';
+import { linkOf } from './support/remote-latency-page';
 import { isolated, scratchHome } from './support/rw/source';
 import { startRemoteScene } from './support/remote-scene';
 
@@ -13,15 +15,60 @@ for (const target of ['empty','terminal']) test('X2: endpoint restart reconnects
     });
     try {
       if (!scene.producer) throw new Error('no X2 producer');
-      if (target === 'terminal') {
+      if (target === 'empty') return await scene.b.restart();
+      {
         const { engine, project } = await scene.producer.terminal(0, 'small');
         const file = join(scene.b.userData,'mawsd','endpoint','listings.json');
         await expect.poll(() => {
           const fields = existsSync(file) && JSON.parse(readFileSync(file,'utf8'))[engine]?.record.body.fields;
           return fields?.project === project && fields.owners.includes(scene.member);
         },{ timeout: 60_000, message:'first terminal listing with correct owner' }).toBe(true);
+        const revision = () => JSON.parse(readFileSync(file,'utf8'))[engine].revision;
+        const before = revision();
+        await scene.b.restart();
+        const unchanged = revision() === before;
+        const client = await launchMaws({root:input.buildRoot,userData:join(root,'a'),
+          env:{...scratchHome(root,'client'),MAWS_MACHINE_NAME:'A',MAWS_DEV_ORG:scene.devOrgDir(false)}});
+        try {
+          await expect.poll(async () => (await linkOf(client.page,scene.b.ref))?.state,{timeout:60_000}).toBe('up');
+          await client.page.evaluate(async ({engine,machine}) => {
+            const heard = new Map<string,string[]>();
+            window.maws.on('laneA.plane',(event,ref) => {
+              if (ref === machine && event.appSessionId === engine && 'messages' in event) {
+                const rows = heard.get(event.watch) ?? [];
+                rows.push(JSON.stringify(event.messages));
+                heard.set(event.watch,rows);
+              }
+            });
+            const r = await window.maws.invoke('laneA.watch',{appSessionId:engine},machine);
+            if (!r.ok) throw new Error('new endpoint refused authorized watch');
+            Object.assign(window,{receivedAfterRestart:(marker:string)=>heard.get(r.value.watch)?.some(row=>row.includes(marker))});
+          },{machine:scene.b.ref,engine});
+          const request = await scene.producer.request(engine);
+          await expect.poll(() => client.page.evaluate(marker =>
+            (window as unknown as {receivedAfterRestart(s:string):boolean}).receivedAfterRestart(marker),request),
+            {timeout:60_000,message:unchanged ? 'unchanged revision, missing fresh marker' : 'new revision, missing fresh marker'}).toBe(true);
+        } finally { await client.cleanup(); }
       }
-      await scene.b.restart();
     } finally { await scene.stop(); }
   });
+});
+
+import { randomBytes } from 'node:crypto';
+import { roster } from '../test/support/rw/scenarios';
+import { runNative } from './support/rw/rig';
+import { runTerminal } from './support/rw/terminal';
+
+for (const [name,key] of [
+  ['withheld snapshot','A/cold-small:macos/direct/quick'],
+  ['interrupted Send','A/lost-reply:macos/relay/quick'],
+]) test('X2: '+name, async () => {
+  const cell = roster.find(c=>c.key===key)!;
+  const [trial] = await runNative({cell,ordinal:0,collection:randomBytes(16).toString('hex')},{
+    run:n => runTerminal(n,true),
+  });
+  expect(trial.executor.hops).toMatchObject({bridge:'real',daemon:'real',uplink:'real',endpoint:'real'});
+  expect(trial.executor.result).toBe(cell.scene.effect);
+  if (name === 'withheld snapshot') expect(trial.outcome).toBe('ok');
+  else expect(trial.sender.result).toBe('entered');
 });

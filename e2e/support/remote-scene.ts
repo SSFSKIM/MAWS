@@ -294,15 +294,19 @@ export async function startRemoteScene(opts: {
       await expect.poll(() => readFileSync(rl10Path, 'utf8') !== before, { timeout: ENDPOINT_WITHIN_MS, message: `the new B's rl10.json\n${daemon.log().slice(-4000)}` }).toBe(true);
       if (producer) {
         await producer.reconnected();
+        // A byte-identical report need not be re-signed. Check authority here;
+        // the restart journey additionally requires a new post-restart marker on RL2.
         await expect.poll(() => {
           const now = kept();
-          return [...producer.listed].every(id => {
+          for (const id of producer.listed) {
             const item = now[id];
-            return item && item.revision > (listedBefore[id]?.revision ?? -1)
-              && item.record.body.fields.project === producer.project
-              && item.record.body.fields.owners.includes(org.admin.member);
-          });
-        }, {timeout: ENDPOINT_WITHIN_MS, message:'endpoint restatement with owner'}).toBe(true);
+            if (!item) return 'missing row';
+            if (item.record.body.fields.project !== producer.project) return 'incorrect project';
+            if (!item.record.body.fields.owners.includes(org.admin.member)) return 'incorrect owner';
+            if (item.revision < (listedBefore[id]?.revision ?? -1)) return 'revision regressed';
+          }
+          return 'listed';
+        }, {timeout: ENDPOINT_WITHIN_MS, message:'endpoint restatement with owner'}).toBe('listed');
         return;
       }
       fake = await attachFake();

@@ -4,12 +4,14 @@ import { startProducer, verifyPin, type Binding } from '../../../test/support/rw
 import { REPO_ROOT } from '../launch';
 
 export function sources() {
-  const { RW_MAWS_PIN, RW_SMINOS_ROOT, RW_SMINOS_PIN, RW_PRODUCT_ROOT, RW_PRODUCT_PIN } = process.env;
+  const { RW_MAWS_PIN, RW_SMINOS_ROOT, RW_SMINOS_PIN, RW_PRODUCT_ROOT, RW_PRODUCT_PIN, RW_OLD_ROOT, RW_OLD_PIN } = process.env;
   if (!RW_MAWS_PIN || !RW_SMINOS_ROOT || !RW_SMINOS_PIN) throw new Error('set RW_MAWS_PIN, RW_SMINOS_ROOT and RW_SMINOS_PIN');
   verifyPin(REPO_ROOT, RW_MAWS_PIN);
   verifyPin(RW_SMINOS_ROOT, RW_SMINOS_PIN);
   if (RW_PRODUCT_ROOT || RW_PRODUCT_PIN) verifyPin(RW_PRODUCT_ROOT ?? '',RW_PRODUCT_PIN ?? '');
+  if (RW_OLD_ROOT || RW_OLD_PIN) verifyPin(RW_OLD_ROOT ?? '',RW_OLD_PIN ?? '');
   return {
+    oldRoot:RW_OLD_ROOT,
     buildRoot:RW_PRODUCT_ROOT,
     attach:(b:Binding) => startProducer(RW_SMINOS_ROOT,RW_SMINOS_PIN,b),
   };

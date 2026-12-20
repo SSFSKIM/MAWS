@@ -115,6 +115,11 @@ export async function startProducer(root:string, pin:string, binding:Binding) {
   const child = spawn('python3',['-B',join(root,'sminos/tests/rw2/producer.py')], {
     cwd: userData, env: { PATH:process.env.PATH, HOME:sminosHome, TMPDIR:userData, PYTHONNOUSERSITE:'1' },
   });
+  return attachProducer(child,binding);
+}
+
+export async function attachProducer(child:ChildProcessWithoutNullStreams, binding:Binding, spawned?:{engine:string;alias:string}) {
+  const local = binding.rl10Path === null;
   const {ask,close} = control(child);
   try {
     const start = await ask('start',{...binding,version:fixture,catalog:exportCatalog()});
@@ -128,6 +133,32 @@ export async function startProducer(root:string, pin:string, binding:Binding) {
         requireEvidence(session.project === project && session.cwd === cwd, 'terminal not in fixture');
         listed.add(session.engine);
         return session;
+      },
+      async peer(ordinal:number) {
+        const session = terminal.parse(await ask('peer',{ordinal,...spawned}));
+        requireEvidence(session.project === project && session.cwd === cwd &&
+          (!spawned || (session.engine === spawned.engine && session.alias === spawned.alias)),'foreign peer listing');
+        listed.add(session.engine);
+        return session;
+      },
+      async request(engine:string) { return label.parse((await ask('request',{engine})).request); },
+      async update(engine:string) { await ask('update',{engine}); },
+      async stream(engine:string) { await ask('stream',{engine}); },
+      async endStream(engine:string) { await ask('endStream',{engine}); },
+      async armStream(engine:string, barriers:string[]) {
+        await ask('armStream',{engine,barriers});
+        return {
+          async emit() { await ask('emit',{engine}); },
+          async finish() {
+            const host = attemptSchema.shape.executor;
+            const result = z.object({
+              executors:z.array(local ? host : host.omit({wireBytes:true})).length(barriers.length),
+              count,verified:z.boolean(),lagMs:z.array(z.number()).length(barriers.length),
+            }).parse(await ask('finishStream',{engine}));
+            requireEvidence(result.executors.every((e,i) => e.barrier === barriers[i]),'stream barrier mismatch');
+            return result;
+          },
+        };
       },
       async member(engine:string,app:string) {
         await ask('member',{engine,app,cwd});

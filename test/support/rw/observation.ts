@@ -57,6 +57,8 @@ export class Observation {
     return Math.ceil(this.clock() - this.origin);
   }
 
+  get nextMark() { return this.cell.scene.marks[this.next]; }
+
   mark(name: string) {
     const time = this.elapsed();
     if (!['callback', 'partial', 'cached', 'progress'].includes(name)) {

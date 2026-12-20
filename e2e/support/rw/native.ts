@@ -17,10 +17,15 @@ export interface Native {
   cwd: string;
   project: string;
   session: string;
-  scene: RemoteScene | null;
+  scene: {
+    member: string;
+    b: Pick<RemoteScene['b'],'ref'>;
+    sminos: Pick<RemoteScene['sminos'],'list'>;
+    org: Pick<RemoteScene['org'],'revokeClient'>;
+  } | null;
   route: NativeRoute | null;
   producer: Producer;
-  host: ProfileDaemon;
+  host: Pick<ProfileDaemon,'request' | 'claudeConfigDir'>;
   readonly app: MawsLaunch;
   second(): Promise<MawsLaunch>;
   restart(beforeLaunch?: () => void): Promise<MawsLaunch>;
