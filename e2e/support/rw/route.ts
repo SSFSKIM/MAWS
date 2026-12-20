@@ -63,10 +63,11 @@ export function beginPressure({ route, ...options }: Options & { route: NativeRo
 
 // One guard per matched batch, after setup. Never turn a missing Mac read
 // into a quiet sample. This is additional to the measured runner's host guard.
-export async function beginLoad() {
+export async function beginLoad(peers?:{quiet():Promise<boolean>;arm():Promise<void>}) {
   if (process.platform !== 'darwin') throw new Error('Mac load observer required');
-  const admission = await quietWait();
-  if (!admission.quiet) throw new Error('Mac did not reach quiet admission');
+  const admission = await quietWait({alsoQuiet:peers?.quiet});
+  if (!admission.quiet) throw new Error(peers ? 'paired actors did not reach quiet admission' : 'Mac did not reach quiet admission');
+  if (peers) await peers.arm(); // acknowledged before this Mac's first measurement
   const initial = readVmPaging();
   const read = () => +loadavg()[0].toFixed(2);
   const loads = [read()];

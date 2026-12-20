@@ -446,7 +446,8 @@ actors for pilots and oldOut when no prior build is staged.
 
 For hardware, assemble with `collect.ts assemble SHARD_DIR HEADER.json`
 (no loose peer packets). All senders need attested per-ordinal shards.
-For each paired window RW3 supplies `<shard>.meta.target` with
+The native paired runner writes `<shard>.meta.target` automatically; a
+peer-sender collector must supply its own matching record. The shape is
 `{collection,key,ordinal,window,target,initiator?}`. Match the private
 sidecar window exactly (ID and client UTC boundaries in milliseconds);
 cover the whole interval independently, without subtracting clocks.

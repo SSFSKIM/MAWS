@@ -17,7 +17,8 @@ needs the product checkout's Electron; the target runs its checkout's
 Electron), Python 3.12 as `python3`, git and ordinary Unix tools. The target
 helper's PATH is `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
 The Mac runner must have passed the existing booking/load and swap checks.
-Separate target admission, load and swap records are still required at RW3.
+Each target needs read-only access to the system load and swap counters:
+`vm_stat` on macOS, `/proc/loadavg` and `/proc/vmstat` on Linux.
 
 * Use the staging host, org and genesis named by the pinned harness's
   `apps/desk-hub/deploy/staging.json`, never the production hub. Only a
@@ -132,10 +133,17 @@ directory absolute, private and pre-created). Prepare the collection's
 [rig and build declarations](rig-attestation.ts) alongside `header.json`
 beforehand. Obtain hardware fields from the same pinned checkout on each
 actor with `hardware(outputDigest(productRoot))` (exports of `paired.ts`).
-Declare the prior build digest and `oldMaws` when supplied. The operator
-must provide separate matching target and, for peer/open, initiator load
-records for the collection, slot and measurement window. Mac-only quiet
-admission does not qualify a hardware shard for publication.
+Declare the prior build digest and `oldMaws` when supplied.
+
+After setup, the Mac and all participating actors sample quiet together.
+Each needs two consecutive one-minute loads under 5 at least 30 s apart.
+Each actor arms on its own clock before the Mac's measurement window opens;
+the final paint freezes the Mac window before the finish requests go out.
+The same private control pipes return the target and, for peer/open, initiator
+readings for `<shard>.meta.target`. No manual verdicts or clock subtraction.
+Keep this file private: it includes admission and interval samples, the
+terminal reading, Rule B result and swap-out delta. Missing evidence, a
+void window or any swap-out invalidates the slot.
 
 ```sh
 RW_MODE=paired RW_PAIRED_MANIFEST=/rig/private/client.json \

@@ -20,6 +20,7 @@ import {
   acceptSeat, check, checkPeer, endpointEnv, fixtureRequest, hardware, identity, issueSeat,
   matchPair, ownedDepth, pairedEndpoint, peerBinding, preflight, readManifest, tailAddress, withCleanup,
 } from './paired';
+import { actorSampler } from './actor-load';
 import { pressureHost } from './route-transfer';
 import { roster } from './scenarios';
 import { control, fixture, type Binding } from './x2';
@@ -135,6 +136,8 @@ async function start(payload:unknown,add:Add) {
     cwd:userData,env:{PATH:process.env.PATH,HOME:sminosHome,TMPDIR:userData,PYTHONNOUSERSITE:'1'},
   }));
   add(x.close);
+  const load = actorSampler({barrier,role:m.asInitiator ? 'initiator':'target',pid:endpoint.pid});
+  add(async () => load.close());
   const application = appHost(scratch,claudeConfigDir);
   const apps = new Set<string>(), seats = new Set<string>(), projects = new Set<string>(), started = new Set<string>();
   add(async () => {
@@ -167,6 +170,12 @@ async function start(payload:unknown,add:Add) {
         return result;
       }
       check(workspace);
+      if (op === 'load') {
+        if (input.phase === 'arm') check(await verify());
+        const reading = load.read(input);
+        if (input.phase === 'finish') check(await verify());
+        return {reading};
+      }
       if (op === 'peer-seat') {
         check(!m.asInitiator && cell.scene.id === 'peer/open' && await verify());
         const declared = await request('session.projects.add',{directory:cwd});

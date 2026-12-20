@@ -40,14 +40,19 @@ const SYSTEM: QuietClock = {
 };
 
 /** Waits for two consecutive reads, each at least 30 s after the one before, under load 5; no read after `budgetMs`. */
-export async function quietWait({ budgetMs = QUIET_BUDGET_MS, clock = SYSTEM }: { budgetMs?: number; clock?: QuietClock } = {}): Promise<QuietAdmission> {
+export async function quietWait({ budgetMs = QUIET_BUDGET_MS, clock = SYSTEM, alsoQuiet }: {
+  budgetMs?: number; clock?: QuietClock; alsoQuiet?: () => Promise<boolean>;
+} = {}): Promise<QuietAdmission> {
   const start = clock.now();
   const reads: QuietAdmission['reads'] = [];
   let under = 0; // the consecutive reads under the load so far
   for (;;) {
     const read = { atMs: clock.now() - start, load: clock.load() };
     reads.push(read);
-    under = read.load < QUIET_LOAD_BELOW ? under + 1 : 0;
+    // Probe every actor even when this Mac is busy. The next 30 s wait
+    // starts after every reply, so slow control pipes cannot compress reads.
+    const peers = alsoQuiet ? await alsoQuiet() : true;
+    under = peers && read.load < QUIET_LOAD_BELOW ? under + 1 : 0;
     if (under >= 2 || read.atMs + QUIET_READ_EVERY_MS > budgetMs) break;
     await clock.sleep(QUIET_READ_EVERY_MS);
     if (clock.now() - start > budgetMs) break; // a sleep that woke past the budget: no read after it
