@@ -121,15 +121,11 @@
     accent-color: var(--accent);
   }
 
-  /* An instant pressed state and a short release, without moving hit targets or
-     applying a transition to every virtualized row in the workspace. */
+  /* Change ink and ground together: a release transition also animates theme swaps,
+     leaving light icons on dark paper (or the reverse) for the first frame. */
   .glyph-control:enabled:active:not([aria-disabled="true"]) {
     background: var(--bg-active);
     color: var(--fg);
-    transition-duration: 0s;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .glyph-control { transition: background-color 110ms ease-out, color 110ms ease-out; }
   }
 }
 
