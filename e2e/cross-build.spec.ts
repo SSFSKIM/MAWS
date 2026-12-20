@@ -3796,23 +3796,23 @@ test('(document page, both ways) this build sets a document’s page and leaves 
 // open for every session" pins the first Files ref of the session, which can hold a file. One scene, both ways, runs
 // only with a peer from before this landing (no src/renderer/src/tools/code/files/tabs.ts); a skipped scene is not
 // evidence, and the run of record is the one whose peer is F (`--peer-exact f1852de3a`), on M1's head before M2 starts.
-// M3 adds Files' tree at the left of every Files tab, its state the session's, stored under a key of its own,
+// M3 adds Files' tree at the right of every Files tab, its state the session's, stored under a key of its own,
 // `files.tree`, which F's renderer never names and its main keeps through its own writes.
 //   (files beside the chat, both ways)  this build opens three files beside the first session's chat from Files' tree
 //                                       (the first two kept by a double-click on their tab, the third the preview),
-//                                       opens a folder in the tree at the third's left and widens that tree, and opens
+//                                       opens a folder in the tree at the third's right and widens that tree, and opens
 //                                       one file beside the second session's chat, the only Files tab there; the peer
 //                                       draws its Files surface with its tree, refuses no layout value, pins Files from
 //                                       its icon's menu under the second session, and then opens the first file from
 //                                       its tree as a main tab, `files.tree` kept whole in what it wrote; this build
 //                                       shows the two files left beside the first chat, the third still the preview,
-//                                       the first as a main tab only, the tree at the file's left with the width and the
+//                                       the first as a main tab only, the tree at the file's right with the width and the
 //                                       open folder as stored, and one pinned Files tab, the tree alone, under both
 //                                       sessions, holding no file in what it wrote back; `files.tree` read back whole.
 const opensFilesBeside = (build: Build) => existsSync(join(build.root ?? REPO_ROOT, 'src/renderer/src/tools/code/files/tabs.ts'));
 const opensFilesBesideWhy = (peer: Build) => `the peer (wire ${wireOf(peer)}) has src/renderer/src/tools/code/files/tabs.ts: it opens files beside the chat as this build does; UC-14's round trip is with build F, --peer-exact f1852de3a`;
 const FILE_TEXT = (name: string) => `An invented file, ${name}, for the cross-build scene.\n`;
-const TREE_WIDTH_DEFAULT = 220; // this build's width of Files' tree at a file's left, while none is stored (tools/code/files/tree-state.ts)
+const TREE_WIDTH_DEFAULT = 220; // this build's width of Files' tree at a file's right, while none is stored (tools/code/files/tree-state.ts)
 type StoredTree = { version: number; sessions: Record<string, { width: number | null; folded: boolean; expanded: string[] }> };
 // Files' tree beside the file in view, and its divider (this build's words, tools/code/copy.ts)
 const treeBeside = (page: Page) => sideColumn(page).locator('[data-files-tree][data-place="beside"]');
@@ -3885,12 +3885,12 @@ test('(files beside the chat, both ways) three files beside one chat and one bes
     await expect
       .poll(() => filesBeside(s, address).map((tab) => [tab.file, tab.preview]), { timeout: 20_000, message: `${here.label} wrote three Files tabs beside the first chat` })
       .toEqual([[third, true], [other, false], [first, false]]);
-    // M3: the tree at the third file's left; a folder opened in it, and the tree widened from its divider
-    await expect(treeBeside(run.page), 'the tree at the file\u2019s left (a column wide enough for both)').toBeVisible({ timeout: 20_000 });
+    // M3: the tree at the third file's right; a folder opened in it, and the tree widened from its divider
+    await expect(treeBeside(run.page), 'the tree at the file\u2019s right (a column wide enough for both)').toBeVisible({ timeout: 20_000 });
     await treeRow(run.page, folder).click();
     await expect(treeRow(run.page, folder), 'the folder open').toHaveAttribute('aria-expanded', 'true');
     await treeDivider(run.page).focus();
-    await treeDivider(run.page).press('Shift+ArrowRight');
+    await treeDivider(run.page).press('Shift+ArrowLeft');
     const width = TREE_WIDTH_DEFAULT + 32; // the divider's large step (app/Resizer.tsx)
     await expect(treeDivider(run.page), 'the tree widened').toHaveAttribute('aria-valuenow', String(width));
     const treeAt = () => (layoutJson(s)['files.tree'] as StoredTree | undefined)?.sessions[address] ?? null;
@@ -3947,7 +3947,7 @@ test('(files beside the chat, both ways) three files beside one chat and one bes
     await expect.poll(() => titlesIn(back.page, 'upper'), { message: 'the pinned tree and the two files' }).toEqual(['Files', 'third.txt', 'second.txt']);
     await expect(sideColumn(back.page).locator('[data-side-strip] [data-tab-id][data-preview="true"]'), 'the third the preview').toHaveText(/^third\.txt/);
     await sideTab(sideColumn(back.page), 'second.txt').click();
-    await expect(treeBeside(back.page), 'the tree at the file\u2019s left').toBeVisible({ timeout: 20_000 });
+    await expect(treeBeside(back.page), 'the tree at the file\u2019s right').toBeVisible({ timeout: 20_000 });
     await expect(treeDivider(back.page), 'the tree\u2019s width as stored').toHaveAttribute('aria-valuenow', String(width));
     await expect(treeRow(back.page, folder), 'the folder open as stored').toHaveAttribute('aria-expanded', 'true', { timeout: 20_000 });
     for (const [session, sessionAddress] of [[id, address], [id2, address2]] as const) {

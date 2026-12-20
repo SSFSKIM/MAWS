@@ -6,7 +6,7 @@
 // is reached through Review's `Open file ↗` on a hunk at that line (the product's own path to a line), and a diff tab
 // is opened by writing it into layout.json and reloading (C5's restore path). UX wave U6b-1
 // (docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, Interfaces §G): a file a session opens is a tab of
-// its side column, beside the chat, with Files' tree at its left; the main strip gains a file tab only on ⌘-click.
+// its side column, beside the chat, with Files' tree at its right; the main strip gains a file tab only on ⌘-click.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -601,10 +601,10 @@ test.describe('the product in stub mode over a scratch repository', () => {
       const strip = await stripIds(p.page);
       await treeRow(p, p.scratch.path('src/app.ts')).click();
       // UX wave U6b-1 (A1): the file opens beside the chat, in the tab the tree was drawn in (its preview, the title in
-      // italics), the tree at its left; the main strip holds the session's tab alone, still in front
+      // italics), the tree at its right; the main strip holds the session's tab alone, still in front
       const app = p.scratch.path('src/app.ts');
       await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${app}"] [data-file-viewer][data-path="${app}"]`)).toBeVisible();
-      await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${app}"] [data-files-tree][data-place="beside"]`), 'the tree at the file’s left').toBeVisible();
+      await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${app}"] [data-files-tree][data-place="beside"]`), 'the tree at the file’s right').toBeVisible();
       await expect(sideFileTab(p.page, 'app.ts')).toHaveAttribute('data-preview', 'true');
       await expect(sideFileTab(p.page, 'app.ts').getByRole('tab').getByText('app.ts', { exact: true }), 'the preview’s title in italics').toHaveCSS('font-style', 'italic');
       expect(await stripIds(p.page), 'the main strip gains nothing').toEqual(strip);
@@ -1808,7 +1808,7 @@ test.describe('the product over a session discovered from its transcript', () =>
 // docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, Interfaces §G. A session discovered from a
 // transcript of invented rows in a scratch engine store, its reply linking two files of its folder, over a scratch
 // repository with one change for Review. No engine runs. Every open is read on what the screen shows: the file's tab of
-// the side column with Files' tree at its left, the main strip as it was, the session's tab in front and the reply in view.
+// the side column with Files' tree at its right, the main strip as it was, the session's tab in front and the reply in view.
 
 test.describe('UX wave U6b-1: a file opens beside the chat', () => {
   test('a file opens beside the chat: from a path link, from Review and from the tree; the preview tab is reused, a double-click keeps it, ⌘-click opens a main tab', async () => {
@@ -1851,7 +1851,7 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
       const titleOf = (name: string) => sideFileTab(page, name).getByRole('tab').getByText(name, { exact: true });
       const besideTheChat = async (name: string, by: string) => {
         await expect(holding(name).locator(`[data-file-viewer][data-path="${repo.path(name)}"]`), `${name} beside the chat, from ${by}`).toBeVisible({ timeout: 20_000 });
-        await expect(holding(name).locator('[data-files-tree][data-place="beside"]'), 'Files’ tree at its left').toBeVisible();
+        await expect(holding(name).locator('[data-files-tree][data-place="beside"]'), 'Files’ tree at its right').toBeVisible();
         expect(await stripIds(page), 'the main strip gains nothing').toEqual(strip);
         await expect(activeMainTab(page), 'the session’s tab still in front').toHaveAttribute('data-tab-id', sessionTab);
         await expect(link('alpha.txt'), 'the transcript keeps its place').toBeVisible();

@@ -1,5 +1,5 @@
 // The Files tool (C8c execution document, M2): the tree's pure model, the listing store over a fake X2 client, and the
-// tool over C8a's host. UX wave U6b-1 (M2): a file beside the chat as an editor; (M3) the tree at the file's left.
+// tool over C8a's host. UX wave U6b-1 (M2): a file beside the chat as an editor; (M3) the tree at the file's right.
 import { isolateHistory, undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -492,7 +492,7 @@ describe('files tool', () => {
     expect(screen.queryByText('src')).toBeNull();
   });
 
-  // UX wave U6b-1: a file opens beside the chat; the first one takes the session's tree-only tab (the tree at its left
+  // UX wave U6b-1: a file opens beside the chat; the first one takes the session's tree-only tab (the tree at its right
   // is M3's), and nothing opens in the main area
   it('opens a clicked file beside the chat in the tree-only tab, the main area unchanged; a symlink opens nothing', async () => {
     render(<TestHost />);
@@ -859,7 +859,7 @@ describe('files tool', () => {
   });
 });
 
-// ---- the tree at the file's left (UX wave U6b-1, M3) -------------------------------------------------------------------
+// ---- the tree at the file's right (UX wave U6b-1, M3) -------------------------------------------------------------------
 // Every Files tab draws the tree in a column at the left of its file, and a tab with no file the tree alone. The tree is
 // the session's (`tree-state.ts`): the same folders open, the same width and fold in every tab of the session, and after a
 // relaunch. A row's click opens the file in the preview tab, a double-click keeps it, ⌘-click opens a main tab. The row of
@@ -1009,7 +1009,7 @@ describe('the Files list’s menu (U6e)', () => {
   });
 });
 
-describe('the tree at the file’s left', () => {
+describe('the tree at the file’s right', () => {
   const APP = '/r/src/app.ts';
   const STAGED = '/r/src/staged.ts';
   const WIDE = 700;
@@ -1075,7 +1075,7 @@ describe('the tree at the file’s left', () => {
     await waitFor(() => expect(filesTab().getAttribute('data-file')).toBe(path));
   };
 
-  it('every Files tab draws the tree at the left of its file, and a tab with no file the tree alone', async () => {
+  it('every Files tab draws the tree at the right of its file, and a tab with no file the tree alone', async () => {
     render(<TestHost />);
     act(() => void panelHost.addTool('files', { appSessionId: A }));
     await shown('/r/src');
@@ -1091,7 +1091,7 @@ describe('the tree at the file’s left', () => {
     expect(tree.style.width).toBe(`${TREE_WIDTH_DEFAULT}px`);
     const viewer = document.querySelector<HTMLElement>('[data-file-viewer]')!;
     expect(viewer.getAttribute('data-path')).toBe(APP);
-    expect(tree.compareDocumentPosition(viewer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // the tree at the file's left
+    expect(tree.compareDocumentPosition(viewer) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy(); // the tree at the file's right
     expect(row(STAGED)).not.toBeNull(); // the same tree: src still open
     const button = within(viewer).getByRole('button', { name: FILES_COPY.hideTree });
     expect(button.hasAttribute('data-files-tree-toggle')).toBe(true);
@@ -1108,7 +1108,7 @@ describe('the tree at the file’s left', () => {
     await shown('/r/src');
     fireEvent.click(row('/r/src')!);
     await shown(APP);
-    fireEvent.keyDown(divider(), { key: 'ArrowRight' });
+    fireEvent.keyDown(divider(), { key: 'ArrowLeft' });
     expect(treeColumn()!.style.width).toBe(`${TREE_WIDTH_DEFAULT + 8}px`);
     act(() => panelHost.selectTab(first.id));
     await waitFor(() => expect(filesTab().getAttribute('data-file')).toBe(APP));

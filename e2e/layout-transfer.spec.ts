@@ -785,7 +785,7 @@ test('a relaunch brings back the files beside the chat, the preview tab and the 
     await expect(sideFileTab(page, 'README.md'), 'the second, in a tab of its own, the preview').toHaveAttribute('data-preview', 'true');
     const divider = sideColumn(page).getByRole('separator', { name: 'Resize files', exact: true });
     await divider.focus();
-    await divider.press('Shift+ArrowRight');
+    await divider.press('Shift+ArrowLeft');
     const width = 220 + 32; // the tree's default width (tools/code/files/tree-state.ts), then the divider's large step (app/Resizer.tsx)
     await expect(divider, 'the tree widened').toHaveAttribute('aria-valuenow', String(width));
 
@@ -812,7 +812,7 @@ test('a relaunch brings back the files beside the chat, the preview tab and the 
     await expect(sideFileTab(page, 'README.md'), 'the preview still the preview').toHaveAttribute('data-preview', 'true');
     await expect(sideFileTab(page, 'app.ts'), 'the kept tab still kept').not.toHaveAttribute('data-preview');
     await expect(fileViewer(sideColumn(page), readme), 'its file beside the chat').toBeVisible({ timeout: 15_000 });
-    await expect(sideColumn(page).locator('[data-files-tree][data-place="beside"]'), 'the tree at the file’s left').toBeVisible();
+    await expect(sideColumn(page).locator('[data-files-tree][data-place="beside"]'), 'the tree at the file’s right').toBeVisible();
     await expect(sideColumn(page).getByRole('separator', { name: 'Resize files', exact: true }), 'the tree’s width as stored').toHaveAttribute('aria-valuenow', String(width));
     await expect(treeRow(page, src), 'the folder open as stored').toHaveAttribute('aria-expanded', 'true', { timeout: 15_000 });
     expect(await stored(page), 'the read rewrote nothing of it').toEqual(expected);

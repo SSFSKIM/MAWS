@@ -28,7 +28,7 @@ export const FILES_COPY = {
   empty: 'Empty directory',
   truncated: `Showing ${FILES_LIST_MAX_ENTRIES.toLocaleString('en-US')} of many entries`,
   // UX wave U6b-4b: a listing that failed reads the notice's sentences for a folder (NOTICE_COPY below)
-  // UX wave U6b-1 (M3): the tree at the file's left, its button in the file's bar and its divider
+  // UX wave U6b-1 (M3): the tree at the file's right, its button in the file's bar and its divider
   hideTree: 'Hide files',
   showTree: 'Show files',
   resizeTree: 'Resize files',

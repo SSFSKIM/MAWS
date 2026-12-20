@@ -12,7 +12,7 @@
 // (`reuse`), and adds one only when it has none. The reveal of `params.path`, which nothing in the window asked for,
 // is gone with its two waiting states. M2: a tab that holds a file closes as a main file tab closes, asking about unsaved
 // edits (`beforeClose`), and its viewer is where ⌘S and Comment on this line act while it holds the keyboard.
-// M3 (Interfaces §C): every Files tab draws the tree in a column at the left of its file, where `treePlace` says (the
+// M3 (Interfaces §C): every Files tab draws the tree in a column at the right of its file, where `treePlace` says (the
 // owner's answer on card R8: in a tab too narrow for both, the button shows the tree in the file's place), and the tree's
 // state is the session's (`tree-state.ts`), so the tool's instance keeps nothing. A row's click opens the file in the
 // preview tab, a double-click keeps it, ⌘-click opens a main tab; the row of the file in view is marked.
@@ -128,7 +128,7 @@ function TreeIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinejoin="round">
       <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
-      <path d="M6 2.5v11" />
+      <path d="M10 2.5v11" />
     </svg>
   );
 }
@@ -160,7 +160,7 @@ const keyboardAsked = new WeakMap<FilesState, number>();
 
 const treeBar = 'flex min-h-8 shrink-0 items-center gap-x-2 border-b border-border bg-bg px-3 py-1 text-ui-sm';
 
-// A Files tab: the tree alone when it holds no file; with a file, the tree in a column at the file's left, folded away,
+// A Files tab: the tree alone when it holds no file; with a file, the tree in a column at the file's right, folded away,
 // or in the file's place (`treePlace`). The file is drawn as a main file tab draws it (law 3): the same viewer and its bar,
 // under the key the file's main tab would have, with the tree's button at the bar's start. While the tab is visible the
 // file's own column is where the keyboard can hold the file (R4); the tree beside it is not. While the tree stands in the
@@ -248,11 +248,13 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
           {column}
         </div>
       ) : null}
+      {held ? (
+        <div ref={setFileColumn} hidden={place === 'instead'} inert={place === 'instead'} className="h-full min-h-0 min-w-0 flex-1">
+          <FileViewer tab={{ id: fileKey(machine, held.file), kind: 'file', path: held.file, line: held.line, appSessionId, machine, pinned: false }} start={button} end={<MoveToMain tabId={tabId} />} host="side" inView={inView} agent={held.agent === true} />
+        </div>
+      ) : null}
       {place === 'beside' ? (
         <>
-          <div id={treeId} data-files-tree data-place={place} className="flex h-full min-h-0 shrink-0 flex-col border-r border-border" style={{ width: treeWidth }}>
-            {column}
-          </div>
           <Resizer
             label={FILES_COPY.resizeTree}
             controls={treeId}
@@ -262,8 +264,12 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
             defaultValue={TREE_WIDTH_DEFAULT}
             onChange={(width) => useTreeState.getState().setWidth(appSessionId, width)}
             onReset={() => useTreeState.getState().setWidth(appSessionId, null)}
-            className="-ml-1.5 shrink-0"
+            grow={-1}
+            className="-mr-1.5 z-10 shrink-0"
           />
+          <div id={treeId} data-files-tree data-place={place} className="flex h-full min-h-0 shrink-0 flex-col border-l border-border bg-bg" style={{ width: treeWidth }}>
+            {column}
+          </div>
         </>
       ) : null}
       {place === 'instead' ? (
@@ -273,11 +279,6 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
             <span className="truncate text-fg-muted">{FILES_COPY.title}</span>
           </div>
           {column}
-        </div>
-      ) : null}
-      {held ? (
-        <div ref={setFileColumn} hidden={place === 'instead'} inert={place === 'instead'} className="h-full min-h-0 min-w-0 flex-1">
-          <FileViewer tab={{ id: fileKey(machine, held.file), kind: 'file', path: held.file, line: held.line, appSessionId, machine, pinned: false }} start={button} end={<MoveToMain tabId={tabId} />} host="side" inView={inView} agent={held.agent === true} />
         </div>
       ) : null}
     </div>
