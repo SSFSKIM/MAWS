@@ -521,10 +521,10 @@ test('the slash palette opens above a started session’s composer and moves not
 });
 
 // W11 at scale (many-sessions.json: three projects of 120 sessions, a third of MAWS's in a managed and a sibling
-// worktree): Codex's flat tree, 36px project rows expanding in place to 30px session rows, five and then eight at most,
+// worktree): Codex's flat tree, 36px project rows expanding in place to 32px session rows, five and then eight at most,
 // one flat list with a worktree mark at left; only the hover card names its branch and folder; ArrowLeft
 // steps out to the project.
-test('sidebar at scale: the flat tree, 36px project rows, 30px session rows, five then eight', async () => {
+test('sidebar at scale: the flat tree, 36px project rows, 32px session rows, five then eight', async () => {
   const maws = await launchMaws({ env: { MAWS_SESSION_SOURCE: 'stub:test/fixtures/shell/many-sessions.json', MAWS_SCENARIO_CLOCK: 'manual' } });
   try {
     const { app, page } = maws;
@@ -538,7 +538,7 @@ test('sidebar at scale: the flat tree, 36px project rows, 30px session rows, fiv
     const maWS = projectRow(page, 'MAWS');
     const rows = maWS.locator('[data-kind="session"]');
     await expect(rows, 'five sessions first').toHaveCount(5);
-    expect(await heights(rows), 'session rows are 30px').toEqual([30]);
+    expect(await heights(rows), 'session rows are 32px').toEqual([32]);
     await expect(maWS.getByRole('group'), 'one flat list: no Main or worktree groups').toHaveCount(1);
     await maWS.getByRole('treeitem', { name: 'Show more' }).click();
     await expect(rows, 'eight at most').toHaveCount(8);
@@ -1060,7 +1060,7 @@ async function assertToolbarPlacement(page: Page): Promise<void> {
   expect(collapsedToggle.x).toBeGreaterThanOrEqual(78);
   await sidebar.click();
   await expect(toolbar).toHaveCSS('height', '44px');
-  await expect(overview).toHaveCSS('width', '28px');
+  await expect(overview.getByText('Overview', { exact: true }), 'named in the expanded rail').toBeVisible();
   await expect(overview).toHaveCSS('height', '28px');
   await expect(overview).toHaveCSS('-webkit-app-region', 'no-drag');
   await expect(usage).toHaveCSS('-webkit-app-region', 'no-drag');
@@ -1118,9 +1118,9 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     for (const name of ['sidebar', 'main']) await expect(page.locator(`[data-region="${name}"]`)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('banner').getByRole('button', { name: 'Toggle sidebar' })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    // UX2 approved mockup mock.css:84: the sidebar shares main's base tone. The approved sidebar is 240px;
+    // The sidebar has its own neutral ground, distinct from main in each theme;
     // the optional-surfaces ruling leaves no summary column beside empty main.
-    expect(await regionBackground(page)).toBe(tokens.light['--bg']);
+    expect(await regionBackground(page)).toBe(tokens.light['--rail']);
     const separators = page.locator('[role="separator"][aria-orientation="vertical"]');
     await expect(separators).toHaveCount(1);
     expect(await separators.evaluateAll((els) => els.map((el) => [el.getAttribute('aria-label'), el.getAttribute('aria-valuenow')]))).toEqual([
@@ -1133,7 +1133,11 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     // Pinned section. M2 restores cross-project Needs you above it, independent of expansions.
     await expect(sidebar.getByRole('heading', { name: 'Needs you · 3' })).toBeVisible();
     const needsYou = sidebar.getByRole('list', { name: 'Needs you' }).getByRole('button');
-    await expect(needsYou).toHaveText([`◐${FIX}MAWS`, `◐${SIP}MAWS`, `◐${QUOTA}codex_somersault`]);
+    await expect(needsYou).toHaveText([
+      /Review.*git log --oneline.*Fix sidebar drag.*MAWS/,
+      /Which color do you prefer\?.*Sidebar interaction pass.*MAWS/,
+      /Review plan.*Quota reset recovery.*codex_somersault/,
+    ]);
     for (const [index, label] of [`MAWS · ${FIX} · Approval needed`, `MAWS · ${SIP} · Question`, `codex_somersault · ${QUOTA} · Plan review`].entries()) {
       await expect(needsYou.nth(index), 'compact rows retain their attention reason for assistive technology').toHaveAccessibleName(label);
     }
@@ -1197,7 +1201,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await expect(foreignCard.getByTestId('hover-activity')).toHaveText('Running in Terminal'); // the word cut (W75): no pid
     await unhover(page, foreignCard);
     const foreign = await sidebarRow(page, 'Somersault terminal run');
-    expect((await foreign.boundingBox())!.height, 'a 30px row').toBe(30);
+    expect((await foreign.boundingBox())!.height, 'a 32px row').toBe(32);
     await foreign.click({ button: 'right' });
     await expect(page.getByRole('menu')).toBeVisible();
     expect(await page.getByRole('menuitem').allTextContents(), 'a foreign-live session offers only the opens (I2) with Open in (UX wave U6b-4a), then Hide (UX wave U7, O-16)').toEqual(['Open', 'Open in new tab', 'Open in', 'Hide']);
@@ -1288,7 +1292,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
   await test.step('Item 7: dark switches the whole shell', async () => {
     await menu(app, 'theme.dark');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await expect.poll(() => regionBackground(page)).toBe(tokens.dark['--bg']);
+    await expect.poll(() => regionBackground(page)).toBe(tokens.dark['--rail']);
     await assertToolbarPlacement(page);
     await page.screenshot({ path: testInfo.outputPath('toolbar-dark.png') });
     expect(await noLeftovers(page, tokens.light), 'no light colour in the dark theme (regions, rows, cards)').toEqual([]);
@@ -1386,7 +1390,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
 
     await menu(app, 'theme.light');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await expect.poll(() => regionBackground(page)).toBe(tokens.light['--bg']);
+    await expect.poll(() => regionBackground(page)).toBe(tokens.light['--rail']);
   });
 
   await test.step('Item 5: tabs, the split, drags', async () => {
@@ -1499,10 +1503,10 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
       if (chord) expect(text, `${id} is listed with its chord`).toContain(formatChord(chord));
     }
     await menu(app, 'theme.dark');
-    await expect.poll(() => regionBackground(page)).toBe(tokens.dark['--bg']);
+    await expect.poll(() => regionBackground(page)).toBe(tokens.dark['--rail']);
     expect(await noLeftovers(page, tokens.light), 'no light colour in the dark theme (palette)').toEqual([]);
     await menu(app, 'theme.light');
-    await expect.poll(() => regionBackground(page)).toBe(tokens.light['--bg']);
+    await expect.poll(() => regionBackground(page)).toBe(tokens.light['--rail']);
     expect(await noLeftovers(page, tokens.dark), 'no dark colour after switching back to light').toEqual([]);
 
     await page.keyboard.type('north');
@@ -1800,7 +1804,7 @@ async function dragBy(page: Page, resizer: Locator, dx: number): Promise<void> {
 // ---- themes ----------------------------------------------------------------------------------------------------------------
 
 const COLOUR_TOKENS = [
-  '--bg', '--bg-raised', '--bg-overlay', '--bg-hover', '--bg-active', '--border', '--border-strong', '--fg', '--fg-muted', '--fg-faint',
+  '--bg', '--rail', '--bg-raised', '--bg-overlay', '--bg-hover', '--bg-active', '--border', '--border-strong', '--fg', '--fg-muted', '--fg-faint',
   '--accent', '--accent-soft', '--success', '--warning', '--danger', '--info', '--diff-add-bg', '--diff-del-bg',
 ] as const;
 type Palette = Record<(typeof COLOUR_TOKENS)[number], string>;
@@ -1826,7 +1830,7 @@ async function themeTokens(page: Page): Promise<{ light: Palette; dark: Palette 
   }, COLOUR_TOKENS);
 }
 
-// UX2 approved mockup mock.css:84: sidebar and main share --bg in either theme (architect-confirmed ruling).
+// Resolve the actual rail surface, not a descendant or the page behind it.
 const regionBackground = (page: Page) => page.evaluate(() => getComputedStyle(document.querySelector('[data-region="sidebar"]')!).backgroundColor);
 
 // Elements (portals included: menus, the hover card, the palette, toasts) whose background, text or border colour is a
