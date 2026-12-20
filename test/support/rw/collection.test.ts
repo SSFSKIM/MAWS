@@ -52,3 +52,14 @@ test('a one-machine control cannot certify a hardware route, or substitute a dif
   expect(() => attest(slot(s.collection,s.cell.key,1),header,{claim,valid:true})).toThrow();
   expect(() => attest(s,header,{claim,valid:true})).not.toThrow();
 });
+
+import { phases } from './collection';
+
+test('operator diagnostics separate setup, the whole timed interval and reset without adding parallel domains', () => {
+  const phase = phases(100);
+  phase.observe(540,35);
+  phase.observe(620,10);
+  phase.collected(665);
+  expect(phase.finish(735)).toEqual({setupMs:440,measurementMs:90,auditMs:35,teardownMs:70});
+  expect(phases(100).finish(300)).toEqual({incompleteMs:200});
+});

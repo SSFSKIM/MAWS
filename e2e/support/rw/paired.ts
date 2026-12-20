@@ -287,6 +287,8 @@ export async function runPaired(slot:Slot,driver:Driver):Promise<Trial[]> {
       return stream[i].finish({...report,wireBytes},probes[i],'real');
     });
     check((await target.ask('verify')).barrier === barrier);
+    trials.forEach((trial,i)=>slot.timing?.observe(stream[i].startedAt,trial.end));
+    slot.timing?.collected();
     return trials;
   }));
 }

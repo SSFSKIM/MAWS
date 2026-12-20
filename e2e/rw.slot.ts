@@ -1,7 +1,7 @@
 import { test } from '@playwright/test';
 import { lstatSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { admission, sidecar, opened, slot, save, absent } from '../test/support/rw/collection';
+import { phases, admission, sidecar, opened, slot, save, absent } from '../test/support/rw/collection';
 import { CapabilityMissing, type Native } from './support/rw/native';
 import { readManifest } from '../test/support/rw/paired';
 import { runNative } from './support/rw/rig';
@@ -26,9 +26,10 @@ test('RW1 native slot',async () => {
     {harness:process.env.RW_MAWS_PIN!,product:process.env.RW_PRODUCT_PIN ?? process.env.RW_MAWS_PIN!,sminos:process.env.RW_SMINOS_PIN!};
   const claim = admission(reserved,header,RW_MODE,pins);
   const facts:Parameters<NonNullable<Native['diagnostics']>>[0][] = [];
-  const entry = {...reserved, diagnostics:(d:typeof facts[number])=>{facts.push(d);}};
-  const lifecycle = entry.cell.protocol==='machine' && entry.cell.scene.id!=='machine/upload';
   const endLoad = await beginLoad();
+  const timing = phases();
+  const entry = {...reserved,timing, diagnostics:(d:typeof facts[number])=>{facts.push(d);}};
+  const lifecycle = entry.cell.protocol==='machine' && entry.cell.scene.id!=='machine/upload';
   writeFileSync(metadata,JSON.stringify({claim,valid:false}),{flag:'wx',mode:0o600});
   try {
     const attempts = await (RW_MODE==='paired' ? runPaired(entry,lifecycle ? {...journeys,run:machine} : journeys) :
@@ -39,7 +40,7 @@ test('RW1 native slot',async () => {
     absent(RW_OUTPUT,reserved);
   } finally {
     const load = endLoad();
-    writeFileSync(metadata,JSON.stringify({claim,facts,load,valid:load.valid}),{mode:0o600});
+    writeFileSync(metadata,JSON.stringify({claim,facts,load,valid:load.valid,phases:timing.finish()}),{mode:0o600});
     if (!load.valid) throw new Error('discard matched batch: invalid load');
   }
 });

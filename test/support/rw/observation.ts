@@ -54,6 +54,11 @@ export class Observation {
     this.origin = origin;
   }
 
+  get startedAt() {
+    requireEvidence(this.origin !== undefined, 'missing trigger');
+    return this.origin;
+  }
+
   elapsed() {
     requireEvidence(this.origin !== undefined, 'missing trigger');
     return Math.ceil(this.clock() - this.origin);

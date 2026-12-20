@@ -19,7 +19,7 @@ export type Driver = {
   busy?(n:Native): Promise<string>;
   run(n:Native): Promise<Executor|Executor[]>;
 };
-export type Slot = { cell: Cell; ordinal:number; collection:string; diagnostics?:Native['diagnostics'] };
+export type Slot = { cell: Cell; ordinal:number; collection:string; diagnostics?:Native['diagnostics']; timing?:ReturnType<typeof import('../../../test/support/rw/collection').phases> };
 
 async function ready(app:MawsLaunch, scene:NonNullable<Native['scene']>, route:NativeRoute) {
   await expect.poll(async () => {
@@ -28,7 +28,7 @@ async function ready(app:MawsLaunch, scene:NonNullable<Native['scene']>, route:N
   },{timeout:60_000,message:'requested native carrier'}).toBe(true);
 }
 
-export async function runNative({cell, ordinal, collection, diagnostics}:Slot, driver:Driver, diagnostic?:(n:Native)=>Promise<void>) {
+export async function runNative({cell, ordinal, collection, diagnostics, timing}:Slot, driver:Driver, diagnostic?:(n:Native)=>Promise<void>) {
   if (cell.path.startsWith('linux/')) throw new Error('one-Mac rig cannot measure a Linux host');
   const streaming = cell.scene.id.endsWith('/stream');
   if (streaming && ordinal % streamMarkers.length) throw new Error('issue a whole stream');
@@ -174,13 +174,16 @@ export async function runNative({cell, ordinal, collection, diagnostics}:Slot, d
       const reports = Array.isArray(returned) ? returned : [returned];
       if (reports.length !== stream.length) throw new Error('incomplete host observations');
       const endBytes = offline ? previous + await clientBytes() : route?.wireBytes ?? (cell.protocol === 'terminal-session' ? 0 : previous + await clientBytes());
-      return reports.map((host,i) => {
+      const trials = reports.map((host,i) => {
         const o = stream[i];
         const bytes = origins.get(o.barrier) ?? startBytes;
         const until = origins.get(stream[i+1]?.barrier) ?? endBytes;
         const executor = 'wireBytes' in host ? host : {...host,wireBytes:until-bytes};
         return o.finish(executor,calibration.get(o.barrier),remote ? 'real' : 'na');
       });
+      trials.forEach((trial,i)=>timing?.observe(stream[i].startedAt,trial.end));
+      timing?.collected();
+      return trials;
     } finally {
       const errors:unknown[] = [];
       for (const step of clean.reverse()) {

@@ -378,3 +378,34 @@ hardware collection still run in isolated mode on its Mac.
   endpoint or carrier evidence can diagnose but never claim paired
   performance. Only fixed synthetic, aggregate shapes cross the evidence
   boundary. Archives and operating-system traces remain private.
+
+### Cost and reset boundary
+
+The single-slot entry is the isolation control and pilot, **not** a proposal
+to pay a full setup per cell in steady state. Its private metadata reports
+`setupMs` from admitted fixture start through the action, `measurementMs`
+through the final observation (whole interval for a train), `auditMs` for
+subsequent validation and `teardownMs` for cleanup and writing. A setup or
+observation that never reaches collection has only `incompleteMs`. Measure
+external operator staging and queue time separately. None of these costs
+changes an X1 origin, deadline or denominator.
+
+The pinned builds, installed helpers and immutable fixture corpus are
+reusable. An operator-managed enrollment may outlive a trial **only** if the
+same actor remains entitled and the profile can be reset through supported
+operations without restoring old authority, operation or replay state.
+The current paired runner requires clean, quiescent, independently staged
+profiles before a new slot. It neither re-enrolls them nor implements that
+reset; where provisioning cannot guarantee one, stop and report the gap.
+Never clone enrolled state to simulate multiple devices.
+
+Pilot setup and reset costs before booking a block. A warm service/link,
+unrelated busy session and fixed background roster are candidates for reuse
+within a block only after proving no previous viewer, queued work, draft,
+claim, cache, delayed response or pressure can leak into the next target.
+Each stream train already amortizes one setup over its ten marks. Cold,
+release, wake, replacement, loss, authority and version cases retain their
+specified resets. The app or endpoint restarts when that is the subject;
+a new barrier alone never creates a cold state. Recheck route generation
+and load even if a calibration is still young. The scheduler and operational
+reuse decision belong to RW3, not a smaller sample or a weaker workload.

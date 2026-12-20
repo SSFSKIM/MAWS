@@ -110,3 +110,21 @@ export function attest(s:Slot,raw:unknown,record:unknown) {
 }
 
 export const sidecar = (dir:string,s:Slot) => pathOf(dir,s)+'.meta';
+
+// Same-process only. Keep phase costs out of X1, including the time
+// spent auditing a virtualized page or cleaning up a pressure run.
+export function phases(start = performance.now()) {
+  let first = Infinity, last = -Infinity, end = 0;
+  return {
+    observe(origin:number, elapsed:number) {
+      first = Math.min(first,origin);
+      last = Math.max(last,origin+elapsed);
+    },
+    collected(at = performance.now()) { end = at; },
+    finish(now = performance.now()) {
+      if (!end || !Number.isFinite(first)) return {incompleteMs:Math.ceil(now-start)};
+      return {setupMs:Math.ceil(first-start), measurementMs:Math.ceil(last-first),
+        auditMs:Math.max(0,Math.ceil(end-last)),teardownMs:Math.ceil(now-end)};
+    },
+  };
+}
