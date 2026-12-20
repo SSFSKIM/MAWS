@@ -1,6 +1,7 @@
 import { loadavg } from 'node:os';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { readVmPaging } from '../../../test/support/daemon-idle';
+import { completeCadence } from '../../../test/support/rw/actor-load';
 import { loadVerdict } from '../../../test/support/remote-latency';
 import type { NativeRoute } from '../../../test/support/rw/route';
 import { beginTransfers, uploadFile, type Transfer } from '../../../test/support/rw/route-transfer';
@@ -70,12 +71,17 @@ export async function beginLoad(peers?:{quiet():Promise<boolean>;arm():Promise<v
   if (peers) await peers.arm(); // acknowledged before this Mac's first measurement
   const initial = readVmPaging();
   const read = () => +loadavg()[0].toFixed(2);
+  const times = [performance.now()];
   const loads = [read()];
-  const timer = setInterval(() => loads.push(read()), QUIET_READ_EVERY_MS);
+  const timer = setInterval(() => {
+    times.push(performance.now());
+    loads.push(read());
+  }, QUIET_READ_EVERY_MS);
   return () => {
     clearInterval(timer);
+    const complete = completeCadence(times,performance.now());
     const verdict = loadVerdict(loads, read());
     const swapouts = readVmPaging().swapouts - initial.swapouts;
-    return { valid: admission.quiet && !verdict.void && swapouts === 0, quiet: admission.quiet, swapouts, ...verdict };
+    return { valid: complete && admission.quiet && !verdict.void && swapouts === 0, quiet: admission.quiet, swapouts, ...verdict };
   };
 }

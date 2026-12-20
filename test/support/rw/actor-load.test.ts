@@ -211,3 +211,25 @@ test('a switched or compressed actor at finish cannot publish a slot',async()=>{
     expect(a.running()).toBe(false);
   }
 });
+
+test.each(['first','middle','last'])('a missing %s interval invalidates even a quiet load series', missed=>{
+  const a=fake('target');
+  a.arm();
+  if (missed !== 'first') a.sample(1);
+  a.state.now+=30_000; // event loop stalled: the scheduled callback never ran
+  if (missed !== 'last') a.sample(1);
+  a.state.now+=5_000;
+  expect(()=>a.read('finish')).toThrow();
+  expect(a.running()).toBe(false);
+});
+
+test('ordinary timer jitter and a partial final interval still permit a quiet verdict',()=>{
+  const a=fake('target');
+  a.arm();
+  a.state.now+=95;
+  a.sample(2);
+  a.state.now-=62;
+  a.sample(3);
+  a.state.now+=29_980;
+  expect(a.read('finish').load).toMatchObject({valid:true,loads:[1,2,3]});
+});

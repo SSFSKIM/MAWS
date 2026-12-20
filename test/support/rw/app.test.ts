@@ -289,6 +289,23 @@ test('preload binds successful reads and the remote query result to their actual
     run([{t:'req',id:'child',name:'fs.agentEvents',input:{appSessionId:id,agentId:'child'}},
       {t:'res',id:'child',ok:true,value:{events:[{kind:'assistant.block.complete',block}]}}]);
     expect(viewProof(await host.trace(engine),child,'engine',3)).toHaveLength(2);
+    const older = 'c'.repeat(32)+':B/older:local#0';
+    await host.arm(id,engine,older,0,false);
+    const read = (indices:number[],other=false)=>{
+      const rows = indices.map(i=>({kind:'assistant.block.complete',sessionId:other?'other':engine,agentId:null,
+        messageUuid:String(i),block:{type:'text',text:record(0,i)}}));
+      run([{t:'req',id:'read',name:'session.events',input:{appSessionId:id,afterSeq:null,before:'cursor',limit:null}},
+        {t:'res',id:'read',ok:true,value:{events:rows}}]);
+    };
+    const indices = Array.from({length:32},(_,i)=>24544+i);
+    const proof = async()=>viewProof(await host.trace(engine),older,'engine',24575);
+    read(indices,true);
+    read([24574,24572,24575]);
+    read(indices.slice(12));
+    read(indices.slice(0,11));
+    expect(await proof()).toEqual([]);
+    read(indices.slice(0,12));
+    expect(await proof()).toHaveLength(2);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 

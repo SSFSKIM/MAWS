@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { addressOf, machineOf } from '../../../src/shared/machine/address';
-import { newEntry, record, windowRows, reconciled } from '../../../test/support/rw/observation';
+import { newEntry, record, windowRows, reconciled, olderEnd } from '../../../test/support/rw/observation';
 import { observeWitness, WitnessFault, cutAfterEntry, waitForSnapshot, type Terminal } from '../../../test/support/rw/x2';
 import { addressed } from '../address';
 import { activeMainTab } from '../shell';
@@ -105,19 +105,29 @@ async function pageReader(n:Native,s:Target,agent:string|null=null,detached=fals
   } finally { await win.dispose(); }
 }
 
-// Absent or contradictory instrumentation cannot be billed as a slow product.
-function pageFinish(n:Native,s:Target,host:Awaited<ReturnType<Native['producer']['arm']>>,prior?:string,agent?:string) {
+// A missing preload is invalid setup. A written result that never arrives
+// at this window is a lost delivery: retain the independent host evidence.
+function pageFinish(n:Native,s:Target,host:Awaited<ReturnType<Native['producer']['arm']>>,prior?:string,agent?:string,afterCurrent?:()=>ReturnType<typeof armDisk>|undefined) {
   const kind=n.cell.scene.id.split('/')[1];
   const disk=!n.scene && ['older','child','search'].includes(kind) ?
     armDisk(n.scratch,n.barrier,s.id,s.engine,kind,n.ordinal,agent) : null;
   return async()=>{
     const result=await host.finish();
-    const executor=disk ? disk(result.executor) : result.executor;
-    if (executor.result==='observed') {
+    const read=disk??afterCurrent?.();
+    const executor=read ? read(result.executor) : result.executor;
+    if (n.observe.started && (kind==='long-drop' || kind==='older') &&
+        !(read ? read.proven() : result.olderComplete)) n.observe.unproven('page');
+    if (executor.result==='observed' && n.observe.started) {
       const current=await pageReader(n,s,n.scene ? agent??null : null);
-      if (!result.reader || result.reader!==current) throw new Error('X2 reader not proven on this page');
-      if (prior && (kind==='switch' ? current!==prior :
-          (kind!=='short-drop' || !n.scene) && current===prior)) throw new Error('wrong X2 reader generation');
+      const marks=n.cell.scene.marks;
+      const fresh=marks.includes('current') ? 'current' : marks.at(-1)!;
+      const missing=n.observe.nextMark && marks.indexOf(n.observe.nextMark)<=marks.indexOf(fresh);
+      if (current===null || missing) n.observe.unproven(fresh);
+      else {
+        if (!result.reader || result.reader!==current) throw new Error('X2 reader not proven on this page');
+        if (prior && (kind==='switch' ? current!==prior :
+            (kind!=='short-drop' || !n.scene) && current===prior)) throw new Error('wrong X2 reader generation');
+      }
     }
     return {...result,executor};
   };
@@ -346,8 +356,11 @@ async function train(n:Native,s:Target) {
   } catch (error) { failure=error; }
   const host = await stream.finish();
   if (failure) throw failure;
-  if (host.executors.some(x=>x.result==='observed') && (!host.reader || host.reader!==await pageReader(n,s)))
-    throw new Error('stream not bound to selected reader');
+  if (host.executors.some(x=>x.result==='observed')) {
+    const current=await pageReader(n,s);
+    if (current===null || n.stream.every(o=>o.nextMark==='latest')) for (const o of n.stream) o.unproven('latest');
+    else if (!host.reader || host.reader!==current) throw new Error('stream not bound to selected reader');
+  }
   const final = await expect.poll(async () =>
     (await scroller(page).locator('.transcript-answer').last().textContent())===expected,
     {timeout:15_000}).toBe(true).then(()=>true,()=>false);
@@ -514,17 +527,48 @@ async function command(n:Native,s:Target,kind:string) {
   }, n.diagnostics);
 }
 
-async function older(page:Page,s:Target,n:Native) {
-  const list = scroller(page);
-  const marker = text(n.ordinal,s.size-33);
+// A large upward gesture detaches the native tail follower. Further jumps
+// use the scrollport (not a store or a paging RPC). Each upper boundary asks
+// the product for the preceding page. Once we bracket the fixed marker,
+// bisect the virtualized list by the actual rendered ordinal, not row height.
+export async function olderWindow(page:Page,ordinal:number) {
+  const list=scroller(page);
   await list.hover();
-  const height = await list.evaluate(el=>el.clientHeight);
-  for (let i=0;i<100;i++) {
-    await page.mouse.wheel(0,-Math.floor(height*0.6));
-    await page.evaluate(()=>new Promise<void>(r=>requestAnimationFrame(()=>r())));
-    const hit = list.locator('[data-row-id]').filter({hasText:marker}).last();
-    if (await hit.count()) { await hit.scrollIntoViewIfNeeded(); break; }
-  }
+  await page.mouse.wheel(0,-await list.evaluate(el=>el.scrollHeight));
+  const marker=text(ordinal,olderEnd);
+  const reached=await list.evaluate(async (root,{marker,last})=>{
+    const deadline=performance.now()+60_000;
+    const prefix=marker.slice(0,8);
+    let low=0,high=0;
+    while (performance.now()<deadline) {
+      await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
+      const rows=Array.from(root.querySelectorAll('[data-row-id]'));
+      const hit=rows.find(row=>row.textContent?.includes(marker));
+      const numbers=rows.flatMap(row=>{
+        const match=row.textContent?.match(/\d{16}[A-Z]{239}/)?.[0];
+        return match?.startsWith(prefix) ? [Number(match.slice(8,16))] : [];
+      });
+      if (!numbers.length) continue;
+      const first=Math.min(...numbers);
+      // Fetch the leading page as well if the 32 records straddle a boundary.
+      if (first<=last-31) low=root.scrollTop;
+      if (hit && (low>0 || first<=last-31 || high>0)) {
+        hit.scrollIntoView({block:'center'});
+        return true;
+      }
+      if (!high && first>last-31) {
+        root.scrollTop=0;
+        continue;
+      }
+      if (!high) high=root.scrollHeight-root.clientHeight;
+      if (first>last) high=root.scrollTop;
+      else low=root.scrollTop;
+      if (high-low<2) { low=0; high=0; }
+      root.scrollTop=Math.round((low+high)/2);
+    }
+    return false;
+  },{marker,last:olderEnd},{timeout:65_000});
+  if (!reached) throw new WitnessFault('older range not presented');
   await tail(page,marker);
 }
 
@@ -573,7 +617,8 @@ async function view(n:Native,s:Target,kind:string) {
   const current = ['upgrade','rollback'].includes(kind) ? await pageReader(n,s) : null;
   const sub=switching ? prior : typeof current==='string' && current!==prior ? current : undefined;
   const host = await n.producer.arm(n.barrier,s.engine,null,sub);
-  return observeWitness(o, pageFinish(n,s,host,prior), async () => {
+  let pageRead:ReturnType<typeof armDisk>|undefined;
+  return observeWitness(o, pageFinish(n,s,host,prior,undefined,()=>pageRead), async () => {
     const next = text(n.ordinal,s.size);
     const select = detach ? await row(n,s) : switching ? tab : null;
     if (launch) {
@@ -600,11 +645,15 @@ async function view(n:Native,s:Target,kind:string) {
     if (kind==='long-drop') {
       if (n.scene && !await page.evaluate(()=>(window as unknown as {__rwCursor:{reset:boolean}}).__rwCursor.reset))
         throw new WitnessFault('long gap did not miss replay');
-      await older(page,s,n);
+      o.effect('observed',8192);
+      if (!n.scene) pageRead=armDisk(n.scratch,n.barrier,s.id,s.engine,kind,n.ordinal);
+      await olderWindow(page,n.ordinal);
       o.mark('page');
     }
-    if (!await auditWindow(page,n.ordinal,kind==='long-drop'?s.size-33:s.size)) o.violate('gap');
-    else o.effect('observed',8192);
+    if (!await auditWindow(page,n.ordinal,kind==='long-drop'?olderEnd:s.size)) {
+      if (kind==='long-drop') o.unproven('page');
+      else o.violate('gap');
+    } else o.effect('observed',8192);
   }, n.diagnostics);
 }
 
@@ -663,10 +712,10 @@ async function history(n:Native,s:Target,kind:string,agent?:string) {
   const host = await n.producer.arm(n.barrier,s.engine,null);
   return observeWitness(o, pageFinish(n,s,host,undefined,agent), async () => {
     o.start();
-    await older(page,s,n);
+    await olderWindow(page,n.ordinal);
     o.mark('page');
-    if (!await auditWindow(page,n.ordinal,s.size-33)) o.violate('gap');
-    o.effect('observed',8192);
+    if (!await auditWindow(page,n.ordinal,olderEnd)) o.unproven('page');
+    else o.effect('observed',8192);
   }, n.diagnostics);
 }
 

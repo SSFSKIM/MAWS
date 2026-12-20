@@ -269,7 +269,7 @@ and [X2](../../../docs/doperpowers/specs/2026-12-20-remote-workstation-interface
 MAWS `06d4ef1ab`, implement the approved `a46a95e24` composite (dispatch
 `1bce13f54`). Reference X1: `c4e72377e78ec5d6ce45005c25a7db243709f0f1`.
 The corresponding doperpowers fixture is
-`4a0aaa4b89cee1edd5ee3ca4b1c5b1c594b946f3` or a compatible, explicitly
+`e28b0d462d80c739cf25d4c7396dcbd139818217` or a compatible, explicitly
 pinned reader-aware `rw-x2.2` revision. Install the MAWS reader before activating the joint producer.
 No production behavior changes. The legacy latency and wake gates do not call
 this two-tree rig or certify its observations.
@@ -326,7 +326,18 @@ older reference). Only the scratch daemon preload tags a page's bridge GET.
 Unmarked state feeds never prove a page. The Mac binds the successful watch
 reply and plane to the requesting window, machine, session and optional
 agent; the selected reader must match X2, including across a reset. Reader
-identities stay private. No observer or an ambiguous binding blocks credit.
+identities stay private. Missing instrumentation blocks credit. A known
+host write that fails to reach the page retains the host evidence and
+charges the missing sender suffix.
+
+For both owners and builds, the older window is records 24544–24575,
+beyond the newest 2 MiB even before framing. Navigate through the native
+scrollport. Require actual post-trigger acquisition of all 32 records,
+including contiguous split pages, and audit the exact painted rows. On
+long-drop, an unproven page does not erase a proven current view. The
+private X2 `finish` field `olderComplete` is mandatory; only remote
+terminal older or long-drop can set it. Local terminal reads and lane B
+have separate owner-side disk or engine-host witnesses.
 
 Absence applies to a demonstrated reference gap only. Before measuring a
 change that enables one of these paths, add and freeze its native adapter

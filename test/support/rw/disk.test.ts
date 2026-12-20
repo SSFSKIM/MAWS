@@ -34,7 +34,7 @@ function fixture(kind:string) {
     const input={appSessionId:app,...(child?{agentId:agent}:{afterSeq:null,limit:null,before:'cursor'}),...change};
     let respond:((value:unknown)=>void)|undefined;
     watch({t:'req',id:'1',name,input},accept=>{respond=accept;});
-    return (events:unknown[])=>respond?.({events,complete:true,...(!child && {lastSeq:0})});
+    return (events:unknown[],earlier?:string)=>respond?.({events,earlier,complete:true,...(!child && {lastSeq:0})});
   }
   function rows(start:number,count:number,o=ordinal) {
     const ctx=createBackfillContext({sessionId:engine as SessionId,
@@ -57,10 +57,10 @@ function fixture(kind:string) {
 test('local older requires a complete ordered 32-row witness, retaining real bridge and read costs',()=>{
   const {arm,ask,rows,host}=fixture('older');
   const finish=arm();
-  const page=rows(32600,150);
+  const page=rows(24440,150);
   ask()(page);
   ask({before:'second-cursor'})(page);
-  ask()(rows(32640,32));
+  ask()(rows(32704,32));
   const report=finish(host);
   expect(report).toMatchObject({...host,marks:[['receive',0],['snapshot',expect.any(Number)]],
     result:'observed',reads:4,repeated:1});
@@ -70,13 +70,14 @@ test('local older requires a complete ordered 32-row witness, retaining real bri
 test('no credit for an anchor alone, an out-of-order range, duplicate identities or the wrong generation',()=>{
   const {arm,ask,rows,host}=fixture('older');
   const finish=arm();
-  ask()(rows(32735,1));
-  ask()(rows(32704,32).reverse());
-  ask()(rows(32704,32).map(r=>({...r,messageUuid:'same'})));
-  ask()(rows(32704,32,4));
-  ask()(rows(32704,32).map(r=>({...r,sessionId:'other'})));
-  ask({appSessionId:'other'})(rows(32704,32));
-  ask({before:undefined})(rows(32704,32));
+  ask()(rows(32704,32));
+  ask()(rows(24575,1));
+  ask()(rows(24544,32).reverse());
+  ask()(rows(24544,32).map(r=>({...r,messageUuid:'same'})));
+  ask()(rows(24544,32,4));
+  ask()(rows(24544,32).map(r=>({...r,sessionId:'other'})));
+  ask({appSessionId:'other'})(rows(24544,32));
+  ask({before:undefined})(rows(24544,32));
   const report=finish(host);
   expect(report.result).not.toBe('observed');
   expect(report.marks.some(([name])=>name==='snapshot')).toBe(false);
@@ -144,4 +145,44 @@ test('the app preload correlates fragmented successful replies with the requesti
     }
   `,JSON.stringify(request),JSON.stringify(value)]);
   expect(finish(host)).toMatchObject({result:'observed',reads:2,repeated:0});
+});
+
+test('a split page requires one ordered walk through the returned cursors, not a bag of rows',()=>{
+  const {arm,ask,rows,host}=fixture('older');
+  const finish=arm();
+  ask()(rows(24566,30),'cursor-b');
+  ask({before:'cursor-b'})(rows(24555,11),'cursor-c');
+  ask({before:'cursor-c'})(rows(24530,25));
+  expect(finish(host)).toMatchObject({reads:4,result:'observed'});
+  expect(finish.proven()).toBe(true);
+  for (const flaw of ['disconnected','overlap','gap','stale','id']) {
+    const bad=arm();
+    const early=ask({before:'cursor-b'});
+    ask()(rows(24560,24),'cursor-b');
+    const answer=flaw==='stale'?early:ask({before:flaw==='disconnected'?'wrong':'cursor-b'});
+    const part=rows(24544,flaw==='overlap'?17:flaw==='gap'?15:16);
+    answer(flaw==='id'?part.map(e=>'messageUuid' in e && e.messageUuid==='row-24544'?{...e,messageUuid:'row-24560'}:e):part);
+    expect(bad(host).result,flaw).toBe('unknown');
+    expect(bad.proven()).toBe(false);
+  }
+});
+
+test('a long drop keeps the original current snapshot, but bills page success only after the new arm',()=>{
+  const {arm,ask,rows,host}=fixture('long-drop');
+  const current:Executor={...host,result:'observed',marks:[['receive',0],['snapshot',300]]};
+  const early=ask();
+  const missing=arm();
+  early(rows(24544,32));
+  ask({before:undefined})(rows(24544,32));
+  expect(missing(current)).toEqual(current);
+  expect(missing.proven()).toBe(false);
+  const success=arm();
+  expect(success.proven()).toBe(false);
+  ask()(rows(24544,32));
+  expect(success(current)).toEqual({...current,reads:2});
+  expect(success.proven()).toBe(true);
+  const noCurrent=arm();
+  ask()(rows(24544,32));
+  expect(noCurrent(host)).toEqual({...host,reads:2});
+  expect(noCurrent.proven()).toBe(false);
 });

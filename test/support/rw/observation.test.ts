@@ -145,3 +145,39 @@ test('a new sender must resolve its unique original key, not just reload history
   expect(reconciled([key],[{...record,key:{...key,seq:9}}],true)).toBe(false);
   expect(reconciled([key],[record,{...record,key:{...key,seq:9}}],true)).toBe(false);
 });
+
+test('an unwitnessed page loses only the suffix, not a corroborated long-gap current snapshot',()=>{
+  const lane=roster.find(c=>c.key==='A/long-drop:local')!;
+  let t=0;
+  const o=new Observation(collection,lane,0,()=>t);
+  o.start();
+  o.mark('readable');
+  t=25;
+  o.mark('current');
+  o.effect('observed',8192);
+  t=55;
+  o.mark('page');
+  o.unproven('page');
+  const result=o.finish({...executor,barrier:o.barrier,marks:[['receive',0],['snapshot',1]],result:'observed',
+    hops:{endpoint:'na',daemon:'na',bridge:'real',uplink:'na',inbox:'na'}},
+    {barrier:o.barrier,path:'local',ageMs:0,rtt:[]},'na');
+  expect(result.outcome).toBe('failed');
+  expect(result.sender.marks).toEqual([['readable',0],['current',25]]);
+  expect(result.executor.marks).toEqual([['receive',0],['snapshot',1]]);
+});
+
+test('a written stream marker is not presented when the installed probe saw no matching page',()=>{
+  const lane=roster.find(c=>c.key==='A/stream:local')!;
+  const o=new Observation(collection,lane,0);
+  o.start();
+  o.mark('latest');
+  o.effect('observed',16);
+  o.unproven('latest');
+  const result=o.finish({...executor,barrier:o.barrier,marks:[['receive',0],['snapshot',0]],result:'observed',
+    hops:{endpoint:'na',daemon:'na',bridge:'real',uplink:'na',inbox:'na'}},
+    {barrier:o.barrier,path:'local',ageMs:0,rtt:[]},'na');
+  expect(result.outcome).toBe('failed');
+  expect(result.sender.marks).toEqual([]);
+  expect(result.sender.result).toBe('unknown');
+  expect(result.executor.result).toBe('observed');
+});

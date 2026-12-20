@@ -113,7 +113,7 @@ test('a status fault stays collectable; duplicates after status come from the fi
       if (op==='finish') {
         const {wireBytes,...executor}=trial.executor;
         expect(wireBytes).toBeGreaterThan(0);
-        return {...ok,executor,reader:null,final:{entered:2,normalized:0,fault:'witness'}};
+        return {...ok,executor,reader:null,olderComplete:false,final:{entered:2,normalized:0,fault:'witness'}};
       }
       if (op==='arm') expect(params?.barrier).toBe(barrier);
       return ok;
@@ -126,6 +126,7 @@ test('a status fault stays collectable; duplicates after status come from the fi
   const o=new Observation(collection,roster.find(c=>c.key===key)!,0);
   o.start();
   const result=await witness.finish();
+  expect(result.olderComplete).toBe(false);
   billFinal(o,result.final);
   const report=o.finish({...result.executor,wireBytes:555},trial.probe,'real');
   expect(report.outcome).toBe('failed');

@@ -39,6 +39,16 @@ function system():LoadReader {
   };
 }
 
+// Rule B assumes the arm and one sample per nominal 30 s interval.
+// Allow a second of timer jitter, never a skipped tick, including when
+// finish runs before a long-blocked callback can report the gap.
+export function completeCadence(times:readonly number[],finish:number) {
+  const jitter=1000;
+  const elapsed=finish-times[0];
+  return finish>=times.at(-1)! && elapsed<=times.length*QUIET_READ_EVERY_MS+jitter &&
+    times.every((time,i)=>Math.abs(time-times[0]-i*QUIET_READ_EVERY_MS)<=jitter);
+}
+
 const samples=z.object({
   admission:z.array(load.lt(QUIET_LOAD_BELOW)).length(2),spacingMs:z.number().gte(QUIET_READ_EVERY_MS),
   loads:z.array(load).min(1),terminal:load,swapouts:count,
@@ -58,7 +68,7 @@ export function actorSampler(binding:Binding,reader=system()) {
   let id:string|undefined, previous:number|undefined, cancel:(()=>void)|undefined;
   let spacingMs=0, initial=0, closed=false, bad=false;
   const admission:number[]=[];
-  const loads:number[]=[];
+  const loads:number[]=[], times:number[]=[];
   const close=()=>{closed=true;cancel?.();cancel=undefined;};
   function read(input:unknown):z.infer<typeof request> & {under?:boolean;load?:ReturnType<typeof measured>} {
     const msg=request.parse(input);
@@ -67,7 +77,7 @@ export function actorSampler(binding:Binding,reader=system()) {
     if(msg.phase==='finish'){
       requireEvidence(cancel,'actor not armed');
       close();
-      requireEvidence(!bad,'lost actor sample');
+      requireEvidence(!bad && completeCadence(times,reader.now()),'lost actor sample');
       return {...msg,load:measured({admission,spacingMs,loads,terminal:reader.load(),swapouts:count.parse(reader.swapouts())-initial})};
     }
     requireEvidence(!cancel,'already armed');
@@ -85,9 +95,13 @@ export function actorSampler(binding:Binding,reader=system()) {
     requireEvidence(admission.length===2 && current<QUIET_LOAD_BELOW && previous!==undefined &&
       now>=previous && now-previous<QUIET_READ_EVERY_MS,'actor not quiet');
     initial=count.parse(reader.swapouts());
+    times.push(now);
     loads.push(current);
     cancel=reader.every(QUIET_READ_EVERY_MS,()=>{
-      try { loads.push(load.parse(reader.load())); } catch { bad=true; }
+      try {
+        times.push(reader.now());
+        loads.push(load.parse(reader.load()));
+      } catch { bad=true; }
     });
     return msg;
   }

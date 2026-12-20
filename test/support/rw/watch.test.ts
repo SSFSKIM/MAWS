@@ -43,3 +43,41 @@ test('a plane on a different window, machine, agent, response watch or subscript
   Reflect.apply(page.send,page,['maws:evt:laneA.plane',{watch:'mine',appSessionId:'s',reset:true},'A']);
   expect(read(1,'s','A',null)).toBeNull();
 });
+
+test('end retires a page before or after the invoke reply; a reset does not',async()=>{
+  const app=new EventEmitter(),page={id:2,send(){}},handlers=new Map();
+  const ipcMain={handle:(name:string,fn:unknown)=>handlers.set(name,fn)};
+  const read=probe.observe({app,ipcMain});
+  app.emit('web-contents-created',null,page);
+  let watch='early';
+  const send=(data:object)=>Reflect.apply(page.send,page,['maws:evt:laneA.plane',{watch,appSessionId:'s',...data},'A']);
+  ipcMain.handle('maws:cmd:laneA.watch',()=>{
+    if (watch==='early') send({ended:'gone'});
+    return {ok:true,value:{watch}};
+  });
+  const open=()=>handlers.get('maws:cmd:laneA.watch')({sender:page},{appSessionId:'s'},'A');
+  await open();
+  expect(read(2,'s','A',null,true)).toBe(true);
+  watch='later';
+  await open();
+  send({reset:true});
+  expect(read(2,'s','A',null,true)).toBe(false);
+  send({messages:[{sub:'replacement'},{sub:null}]});
+  expect(read(2,'s','A',null)).toBe('replacement');
+  send({ended:'gone'});
+  expect(read(2,'s','A',null,true)).toBe(true);
+});
+
+test('only the pinned private daemon of the scratch main inherits the watch observer on replacement',()=>{
+  const entry='/build/out/main/mawsd.js',userData='/scratch/profile';
+  const opts={argv0:'mawsd',env:{MAWS_USER_DATA:userData,MAWS_E2E:'1'}};
+  const args=['--disable-sigusr1',entry,'run','--private','--dir',userData+'/mawsd'];
+  const child:{spawn:(binary:string,args:string[],options:unknown)=>string[]}={spawn:(_,argv)=>argv};
+  probe.replacements(child,{entry,userData,executable:'/node',preload:'/watch.cjs'});
+  expect(child.spawn('/node',args,opts)).toEqual(['--disable-sigusr1','--require','/watch.cjs',...args.slice(1)]);
+  expect(child.spawn('/node',args,{...opts,argv0:'maws-supervisor'})).toBe(args);
+  expect(child.spawn('/node',args,{...opts,env:{...opts.env,MAWS_E2E:'0'}})).toBe(args);
+  expect(child.spawn('/node',args,{...opts,env:{...opts.env,MAWS_USER_DATA:'/other'}})).toBe(args);
+  const unrelated=args.map(x=>x===entry ? '/other/mawsd.js':x);
+  expect(child.spawn('/node',unrelated,opts)).toBe(unrelated);
+});

@@ -14,7 +14,7 @@ import { enrollSilent } from './machine-silent';
 import type { Driver } from './rig';
 
 export function prepare(scratch:string,cell:Cell,barrier:string) {
-  const disk = cell.path==='local' && /^A\/(older|search|child)$/.test(cell.scene.id)
+  const disk = cell.path==='local' && /^A\/(older|long-drop|search|child)$/.test(cell.scene.id)
     ? join(__dirname,'../../../test/support/rw/disk.cjs') : undefined;
   const app = prepareApp(scratch,cell,disk);
   const depth = depthHost(scratch,cell,barrier);

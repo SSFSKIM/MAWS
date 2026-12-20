@@ -280,7 +280,9 @@ export async function attachControl({ask,close}:ReturnType<typeof control>,bindi
             const host = attemptSchema.shape.executor;
             const witness = (local ? host : host.omit({wireBytes:true})).parse(result.executor);
             requireEvidence(witness.barrier === barrier,'wrong executor barrier');
-            return {executor:witness,reader:label.nullable().parse(result.reader),final:finalSchema.parse(result.final)};
+            const olderComplete=z.boolean().parse(result.olderComplete);
+            requireEvidence(!olderComplete || (!local && /:A\/(older|long-drop):/.test(barrier)), 'irrelevant page proof');
+            return {executor:witness,olderComplete,reader:label.nullable().parse(result.reader),final:finalSchema.parse(result.final)};
           },
         };
       },
