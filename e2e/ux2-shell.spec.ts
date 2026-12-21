@@ -15,7 +15,7 @@ import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { goToFileRow } from './support/go-to-file'; // UX wave U6b-3b
 import { expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
-import { expectScreenReaderOnly } from './support/screen-reader-only'; // the word cut (W6)
+import { expectDrawn } from './support/screen-reader-only';
 import { sidebarRow } from './support/sidebar';
 import { activeMainTab, backToTabs, hideSurface, mainTab, mountedTab, mountedTabs, moveSideTab, openAppDestination, openSurface, pageRegion, pageTitle, sessionCard, settingsDialog, sideColumn, sideGroup, sideTab, sideTabNames, unfoldSessionCard } from './support/shell';
 import { formatChord } from '../src/shared/keymap/chord'; // UX wave U6b-5a
@@ -294,7 +294,7 @@ test('Chrome: live Customize keeps scopes on the head’s two rows and loaded fe
       await chooseCustomize(page, { show: 'Plugins' }); // the sidebar opens All; the loaded line is Plugins'
       // UX wave U7b (O-40): Customize is a page; its name is the title bar's heading, and the content is measured against
       // the page's box. The word cut (W6): that heading is for a screen reader, drawn nowhere
-      await expectScreenReaderOnly(pageTitle(page).getByRole('heading', { level: 1, name: 'Customize', exact: true }), 'W6: Customize’s title is for a screen reader');
+      await expectDrawn(pageTitle(page).getByRole('heading', { level: 1, name: 'Customize', exact: true }), 'Customize draws its title');
       const header = customizeHead(page);
       const viewRow = header.locator('[data-customize-row="view"]');
       const showRow = header.locator('[data-customize-row="show"]');

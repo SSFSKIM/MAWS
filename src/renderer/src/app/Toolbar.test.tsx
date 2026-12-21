@@ -67,19 +67,19 @@ describe('the title bar left of the tabs', () => {
   });
 });
 
-// the word cut (W6, the owner's ruling of 2026-11-20): a page's name is drawn in the title bar on the Projects page alone;
-// Customize and Artifacts keep it as a hidden heading, which still labels the page
+// every page draws its name in the title bar, the heading that labels the page (the owner's ruling of 2026-12-22)
 describe('the title bar over a page', () => {
   it.each([
-    [{ kind: 'projects' }, 'Projects', true],
-    [{ kind: 'customize', view: 'mine', show: 'all' }, 'Customize', false],
-    [{ kind: 'library' }, 'Artifacts', false],
-  ] satisfies [Destination, string, boolean][])('on %o, its name %s is a level-1 heading, drawn: %s', (destination, name, drawn) => {
+    [{ kind: 'projects' }, 'Projects'],
+    [{ kind: 'customize', view: 'mine', show: 'all' }, 'Customize'],
+    [{ kind: 'library' }, 'Artifacts'],
+    [{ kind: 'taskBoard', task: null }, 'Tasks'],
+  ] satisfies [Destination, string][])('on %o, its name %s is a drawn level-1 heading', (destination, name) => {
     render(<Toolbar />);
     act(() => useLayout.getState().openDestination(destination));
     const heading = within(toolbar()).getByRole('heading', { level: 1, name });
     expect(heading.id).toBe(PAGE_TITLE_ID);
-    expect(heading.classList.contains('sr-only')).toBe(!drawn);
+    expect(heading.classList.contains('sr-only')).toBe(false);
     expect(within(toolbar()).getByRole('button', { name: 'Back' })).toBeTruthy();
   });
 });

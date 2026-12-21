@@ -26,7 +26,6 @@ import { workingBranch } from '@shared/sessions/working-folder'; // UX wave U8c-
 import { selectListRecords, useSessions, type ListedSession } from '../stores/sessions';
 import { OverviewIcon } from '../ui/workspace-icons';
 import { ChevronLeftIcon, IconButton, SidebarIcon } from './IconButton';
-import { HiddenHeading } from '../ui/hidden-heading';
 import { NamedGlyph } from '../ui/glyph';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { DESTINATION } from '../destination/copy';
@@ -175,12 +174,8 @@ export function Toolbar() {
   );
 }
 
-// UX wave U7b: Back and the page's name; Back leaves the page (U6b's history takes it over when it lands). The word cut
-// (W6, the owner's ruling of 2026-11-20): the name is drawn on the Projects page alone; Customize and Artifacts keep it as
-// a hidden heading, which still labels the page's region. The Task Board's B3 M2 (N3): the board's page reads "Tasks"
-// beside Back, as the owner's frame draws it.
-const NAMED_PAGES: ReadonlySet<Destination['kind']> = new Set(['projects', 'taskBoard']);
-
+// UX wave U7b: Back and the page's name; Back leaves the page (U6b's history takes it over when it lands). Every page
+// draws its name, which labels the page's region (the owner's ruling of 2026-12-22, over the word cut's W6).
 function PageTitle({ destination }: { destination: Destination }) {
   const name = DESTINATION.names[destination.kind];
   return (
@@ -188,11 +183,7 @@ function PageTitle({ destination }: { destination: Destination }) {
       <NamedGlyph label={DESTINATION.back} shortcut={DESTINATION.backChord} onClick={() => useLayout.getState().closeDestination()}>
         <ChevronLeftIcon />
       </NamedGlyph>
-      {NAMED_PAGES.has(destination.kind) ? (
-        <h1 id={PAGE_TITLE_ID} className="m-0 min-w-0 truncate text-ui font-semibold text-fg">{name}</h1>
-      ) : (
-        <HiddenHeading level={1} id={PAGE_TITLE_ID}>{name}</HiddenHeading>
-      )}
+      <h1 id={PAGE_TITLE_ID} className="m-0 min-w-0 truncate text-ui font-semibold text-fg">{name}</h1>
     </div>
   );
 }
