@@ -285,7 +285,7 @@ export function producerPython(candidates: readonly string[] = ['python3',
   ...(process.platform === 'darwin' ? ['/Library/Frameworks/Python.framework/Versions/3.12/bin/python3'] : [])]) {
   for (const python of candidates) {
     try {
-      const version = execFileSync(python,['-I','-S','-c','import sys;print(*sys.version_info[:2])'],
+      const version = execFileSync(python,['-I','-B','-S','-c','import sys;print(*sys.version_info[:2])'],
         {encoding:'utf8',env:{PATH:process.env.PATH},stdio:['ignore','pipe','ignore'],timeout:10_000});
       if (version.trim() === '3 12') return python;
     } catch { /* Absent or failing: only the next fixed candidate. */ }

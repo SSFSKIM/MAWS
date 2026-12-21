@@ -23,6 +23,8 @@ test.each([
   expect(process.exitCode).toBe(1);
   // Only a boot frame reaches the profile and the daemon launch.
   expect(stdin.readableDidRead).toBe(false);
+  // Even a rejected Python can cache startup imports outside the scratch profile.
+  for (const [,args] of child.execFileSync.mock.calls) expect(args).toContain('-B');
   expect(child.spawn).not.toHaveBeenCalled();
   expect(replies).not.toHaveBeenCalled();
 });
