@@ -10,7 +10,7 @@ Start a session knowing which project and machine it targets. Read an answer and
 
 - [x] Owner accepted the direction with the constraints above.
 - [x] Baseline 69846e9e8, architectural read folded: request identity across replacement and reading vs mounting.
-- [ ] Integrated renderer, replay pictures, branch review and gates.
+- [x] Integrated renderer, replay pictures, branch review and gates.
 
 ## Design
 
@@ -44,4 +44,10 @@ Use existing semantic colors plus rail, selection, focus and surface roles as ne
 
 ## Outcomes & Retrospective
 
-Pending.
+The [action comparison and pictures](../../../research/ux-field-study/README.md) distinguish the work on this branch from the original proposal. No engine changes, live approvals or migration.
+
+- **Replay.** The [isolated walk](../../../e2e/ux-shots.rig.ts) passed on macOS with the same inputs against `b9a33444d` and `b81ef46be`: three scenes × two widths × two themes per build, plus the model menu. After inspecting both waits the editor retained its text, focus and caret offset; neither wait settled. The reading path folded and reopened recorded activity, then checked that the viewer was beside the answer and the tree beyond it.
+- **What changed on contact.** Prioritizing the title alone still cut it to four letters at 960px beside Files. Sharing the header when space runs out preserves the reading panes and remembered widths. A worktree row lost 12px of title space until we adjusted insets and the age slot. The shell's palette check caught old-theme ink during a switch; press and disclosure motion no longer animates theme colours.
+- **Review.** The architectural read separated mounted from read and bound the inspection to a specific request. The high code review exposed lost focus and restored free text claiming decision keys, draft loss, sheet record ambiguity and two transient read paths. All six findings were fixed, with tests using the real dispatcher and both local and remote sheet addresses.
+- **Coverage.** Focused Mac checks exercised model selection, narrow composer controls and plugin labels, transcript disclosure and receipts, and search over 785 matches. The [native browser job](https://github.com/SSFSKIM/MAWS/actions/runs/50695546862/job/156432501529) passed at `5b765af02` before the remaining queued jobs in that run were cancelled. The [workflow timer duplicate](../../tech-debt-tracker.md) seen in a later unit run is outside this change; the next [static, unit and protocol run](https://github.com/SSFSKIM/MAWS/actions/runs/50697140053) passed.
+- **Final gate.** [Run 50698426888](https://github.com/SSFSKIM/MAWS/actions/runs/50698426888) at `b81ef46be` passed static checks, all four unit shards, protocol probes and 27 macOS layout scenarios. Only pictures and documentation changed afterwards. This is a branch review, not a full release gate or an installation.
