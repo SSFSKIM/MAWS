@@ -16,6 +16,7 @@ import { launchMaws } from './support/launch';
 import { installToHumanPlugin } from '../test/support/to-human-plugin'; // P4-R7z
 import { sessionJournal } from './support/live-turns';
 import { clearToasts, metaEvents } from './support/maws-tools';
+import { expectDrawn } from './support/screen-reader-only';
 import { sidebarRow } from './support/sidebar';
 import { SUMMARY, summaryJournal, SUPPLEMENT, supplementJournal, TO_HUMAN, toHumanJournal, toHumanSessionId } from './support/to-human-replay';
 import { foldsFileOf } from '../src/shared/owner/folds'; // UX wave U2b: the mod's file of fold summaries, by session
@@ -81,7 +82,7 @@ test('legacy mark text stays unboxed; attention jumps and owner-channel read/ans
     await expect(question).toContainText(TO_HUMAN.question);
     await expect.poll(turn).not.toBeNull();
 
-    // Leaving the tab: the row's glyph is the question's; the compact Needs-you row names the oldest item for assistive tech.
+    // Leaving the tab: the row's glyph is the question's; Needs you leads with the oldest item, in sight as well as in its name.
     await (await sidebarRow(page, { appSessionId: other })).click();
     await page.mouse.move(700, 450);
     await expect(pane.locator(`[data-composer="${await addressed(page, other)}"]`)).toBeVisible();
@@ -89,7 +90,7 @@ test('legacy mark text stays unboxed; attention jumps and owner-channel read/ans
     await page.mouse.move(700, 450);
     const needs = page.getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page, asking)}"]`);
     await expect(needs).toHaveAccessibleName(`repo · a session that asks · Must read — ${TO_HUMAN.essential}`);
-    await expect(needs).not.toContainText(TO_HUMAN.essential);
+    await expectDrawn(needs.getByText(`Must read — ${TO_HUMAN.essential}`, { exact: true }));
 
     // The Needs-you row opens the session at the mark, in the report. P3-F (tracker row 199, the must-read): a focus that
     // never lands reports the page's focus timeline, its frame rate and the window's state.
@@ -121,6 +122,7 @@ test('legacy mark text stays unboxed; attention jumps and owner-channel read/ans
     value(await invoke(page, 'ownerChannel.markRead', { appSessionId: asking as never, markIds: [essential.id] }));
     await expect.poll(async () => (await ownerState()).marks.find((mark) => mark.id === essential.id)?.essential?.state).toBe('read');
     await expect(needs).toHaveAccessibleName(`repo · a session that asks · Question — ${TO_HUMAN.question}`);
+    await expectDrawn(needs.getByText(`Question — ${TO_HUMAN.question}`, { exact: true }));
     await expect(question.getByRole('button')).toHaveCount(0);
 
     await composer.click();

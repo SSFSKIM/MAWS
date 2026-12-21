@@ -150,6 +150,7 @@ describe('the surfaces', () => {
     render(<Sidebar />);
     const row = within(screen.getByRole('list', { name: 'Needs you' })).getAllByRole('button').find((b) => b.dataset.needsYou === APP)!;
     expect(row.getAttribute('aria-label')).toContain('Must read — The README is unverified.');
+    expect(within(row).getByText('Must read — The README is unverified.')).toBeTruthy();
     fireEvent.click(row);
     expect(active()).toMatchObject({ appSessionId: APP });
     expect(useTranscriptStore.getState().entries[APP]!.jump).toMatchObject({ rowId: expect.stringContaining('m2') });

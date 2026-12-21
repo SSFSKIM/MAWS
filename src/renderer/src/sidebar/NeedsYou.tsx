@@ -109,6 +109,7 @@ function waitLine(item: NeedsYouRow['oldest']): string {
   switch (item.kind) {
     case 'question':
     case 'async_input':
+    case 'essential_unread': // owner summaries already include the heading
       return summary;
     case 'permission':
       return `Review ${summary}`;
