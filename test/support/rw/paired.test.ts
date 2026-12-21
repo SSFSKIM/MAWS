@@ -5,6 +5,12 @@ import { createRequire } from 'node:module';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
+import { generateSigningKey, NO_CERTIFICATES, stateHash } from 'org-protocol';
+import { genesis, memberId, newDevice, successor } from '../../endpoint/org-fixtures';
+import { writeEnrollment, promoteIfListed, type EnrollContext } from '../../../src/endpoint/enroll';
+import { EndpointOrg } from '../../../src/endpoint/org-sync';
+import { readOrMintMachineRef } from '../../../src/shared/machine/identity-file';
+import { EndpointState } from '../../../src/endpoint/state/store';
 import { NativeRoute } from './route';
 import { approvedSsh, checkProfile, issueSeat, acceptSeat, hardware, pairedEndpoint, verifySettle, pairedAdmission, requireCoverage, endpointEnv, ownedDepth, checkPeer, fixtureRequest, matchPair, outputDigest, peerBinding, readManifest, readPrivate, serialControl, verifyAttempt, withCleanup } from './paired';
 import { pressureHost, uploadBytes, uploadFile } from './route-transfer';
@@ -74,6 +80,8 @@ const pair = {
   head:'x'.repeat(43), pub:'y'.repeat(43), address:'100.64.1.7', port:5678,
 };
 const stage = {host:'stage.invalid',org:{id:'test-org'},orgGenesis:'genesis'};
+const member = {id:pair.member,role:'member',devices:[{id:'fixture-device',class:'native-mac'}]};
+const machine = {ref:pair.ref,name:pair.name,pub:pair.pub,owners:[pair.member]};
 function makeManifest() {
   const root = scratch();
   const write = (p:string, data:unknown) => writeFileSync(join(root,p),JSON.stringify(data),{mode:0o600});
@@ -90,7 +98,7 @@ function makeManifest() {
   const registration = {version:1,signedOut:false,hub:'https://stage.invalid',org:'test-org',member:{id:pair.member},
     device:manifest.device, anchor:{genesis:'genesis',head:pair.head}};
   write('p/org/registration.json',registration);
-  write('p/org/chain.json',{chain:[{state:{org:'test-org',machines:[{ref:pair.ref,name:pair.name,pub:pair.pub,owners:[pair.member]}]}}]});
+  write('p/org/chain.json',{chain:[{state:{org:'test-org',members:[member],machines:[machine]}}]});
   return {root,file,manifest,write,registration};
 }
 
@@ -124,6 +132,24 @@ test('the staged device, owner, generation, signed target and staging origin mus
   expect(() => checkProfile(m,stage)).toThrow();
   write('binding.json',{generation:pair.generation,role:'client'});
   symlinkSync('/tmp',join(root,'p/claude-config'));
+  expect(() => checkProfile(m,stage)).toThrow();
+});
+
+test('paired staging needs current membership, the selected native device and effective machine ownership', () => {
+  const {root,file,write} = makeManifest();
+  const m = readManifest(file,'client');
+  const head = (members:unknown[], owners:'org'|string[]) => write('p/org/chain.json',{
+    chain:[{state:{org:stage.org.id,members,machines:[{...machine,owners}]}}],
+  });
+  head([member],'org');
+  expect(() => checkProfile(m,stage)).toThrow();
+  head([{...member,role:'admin'}],'org');
+  expect(checkProfile(m,stage)).toBe(join(root,'p'));
+  for (const members of [[],[{...member,devices:[]}],[{...member,devices:[{id:'fixture-device',class:'web-cards'}]}]]) {
+    head(members,[pair.member]);
+    expect(() => checkProfile(m,stage)).toThrow();
+  }
+  head([member],['another']);
   expect(() => checkProfile(m,stage)).toThrow();
 });
 
@@ -233,38 +259,65 @@ test('paired load is generated and attested at the host, never by reading a same
   } finally { await pressure.close(); }
 });
 
-test('target preflight requires the same isolated enrollment and rejects an existing supervisor or wrong key', () => {
+test('target preflight accepts a fresh enrollment but not a different authority, key or pending work', async () => {
   const root = scratch();
   const write = (p:string, data:unknown) => writeFileSync(join(root,p),JSON.stringify(data),{mode:0o600});
   const endpoint = 'p/mawsd/endpoint/';
   mkdirSync(join(root,endpoint),{mode:0o700,recursive:true});
-  write('target.json',{version:'rw-paired.1',role:'target',pair,out:'a'.repeat(64),
+  const ref = readOrMintMachineRef(join(root,'p'));
+  const owner = memberId(), admin = await newDevice('fixture-admin');
+  const key = await generateSigningKey(true);
+  const first = await genesis(stage.org.id,owner,admin,await generateSigningKey());
+  const head = await successor(first,[admin],s => {
+    s.machines.push({name:pair.name,ref,pub:key.pub,owners:[owner]});
+    s.machineNames.push({name:pair.name,ref});
+  });
+  const expected = {...stage,orgGenesis:await stateHash(first.state)};
+  const bound = {...pair,ref,member:owner,pub:key.pub,head:await stateHash(head.state)};
+  write('target.json',{version:'rw-paired.1',role:'target',pair:bound,out:'a'.repeat(64),
     roots:{scratch:root,harness:'/build/rw',product:'/build/product',sminos:'/build/producer'}});
   write('binding.json',{generation:pair.generation,role:'target'});
-  write('p/machine.json',{ref:pair.ref});
-  write(endpoint+'machine-key.json',{});
-  write(endpoint+'grants.json',{});
-  const enrollment = {state:'org-listed',org:stage.org.id,hub:'https://stage.invalid',ref:pair.ref,name:pair.name};
-  const org = (pub:string) => ({org:stage.org.id,hashes:[stage.orgGenesis,pair.head],head:{state:{
-    org:stage.org.id,machines:[{name:pair.name,ref:pair.ref,pub,owners:[pair.member]}],
-  }}});
-  write(endpoint+'org.json',org(pair.pub));
-  write(endpoint+'enrollment.json',enrollment);
+  const state = EndpointState.open(join(root,endpoint));
+  const log = () => {};
+  const org = new EndpointOrg(state,{log});
+  const ctx:EnrollContext = {state,org,ref,log,recordsMoved(){},keyChanged(){},lifecycle:run=>run(),
+    deps:{now:Date.now,fetch:async()=>{throw new Error('no network');},sleep:async()=>{}}};
+  const hub = 'https://stage.invalid';
+  const {keys:roots,recoveryPub} = first.state.root;
+  await writeEnrollment(ctx,key,false,{version:1,state:'hub-confirmed',org:stage.org.id,hub,ref,name:pair.name,
+    enrollment:'synthetic',credentials:{clientId:'fixture',clientSecret:'fixture'},at:first.state.issued},{roots,recoveryPub});
+  await org.sync(async since => ({head,chain:[first,head].slice(since),transitions:[],certificates:NO_CERTIFICATES,more:false}));
+  expect(await promoteIfListed(ctx)).toBe(true);
   const m = readManifest(join(root,'target.json'),'target');
-  expect(checkProfile(m,stage)).toBe(join(root,'p'));
-  write(endpoint+'org.json',org('different'));
-  expect(() => checkProfile(m,stage)).toThrow();
-  write(endpoint+'org.json',org(pair.pub));
-  write(endpoint+'enrollment.json',{...enrollment,hub:'https://prod.invalid'});
-  expect(() => checkProfile(m,stage)).toThrow();
-  write(endpoint+'enrollment.json',enrollment);
+  const checkTarget = () => checkProfile(m,expected);
+  expect(checkTarget()).toBe(join(root,'p'));
+  const marker = endpoint+'records-authority.json';
+  const actual = {version:1,org:stage.org.id,hub,recoveryPub};
+  expect(readPrivate(join(root,marker))).toEqual(actual);
+  for (const patch of [{org:'other'},{hub:'https://other.invalid'},{recoveryPub:'other'},{version:2}]) {
+    write(marker,{...actual,...patch});
+    expect(checkTarget).toThrow();
+  }
+  rmSync(join(root,marker));
+  expect(checkTarget).toThrow();
+  write(marker,actual);
+  write(endpoint+'org.json',{...state.org,head:{...head,state:{...head.state,root:{...head.state.root,recoveryPub:'other'}}}});
+  expect(checkTarget).toThrow();
+  write(endpoint+'org.json',{...state.org,pinned:{roots,recoveryPub:'other'}});
+  expect(checkTarget).toThrow();
+  write(endpoint+'org.json',state.org);
+  expect(() => checkProfile({...m,pair:{...bound,pub:'different'}},expected)).toThrow();
+  write(endpoint+'enrollment.json',{...state.enrollment,hub:'https://prod.invalid'});
+  expect(checkTarget).toThrow();
+  write(endpoint+'enrollment.json',state.enrollment);
+  expect(checkTarget()).toBe(join(root,'p'));
   for (const name of ['provisioning.json','retirement.json','handoff.json','rl10.json']) {
     write(endpoint+name,{version:1});
-    expect(() => checkProfile(m,stage)).toThrow();
+    expect(checkTarget).toThrow();
     rmSync(join(root,endpoint+name));
   }
   mkdirSync(join(root,'p/supervisor'));
-  expect(() => checkProfile(m,stage)).toThrow();
+  expect(checkTarget).toThrow();
 });
 
 test('a named silent host has to be enrolled and distinct from the selected target', () => {
