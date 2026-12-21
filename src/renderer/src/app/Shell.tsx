@@ -25,6 +25,7 @@ import { COLLAPSE_THRESHOLD_PX, SIDEBAR_BOUNDS } from './regions';
 import { CARD_COLUMN_ROOM } from './shell-geometry';
 import { useCardColumn, useShellGeometry, useShellView } from './shell-view';
 import { Resizer } from './Resizer';
+import { connectSelectAll } from './select-all';
 import { ToastHost } from './ToastHost';
 import { Toolbar } from './Toolbar';
 import { holdCover } from '../tools/browser/covering';
@@ -46,6 +47,7 @@ export function Shell() {
   const yieldCards = edgeDrag && !split;
   // Wide cards reserve a column below; explicitly opened narrow cards overlay main's native pages.
   const cardsCover = cards && !yieldCards && room < CARD_COLUMN_ROOM;
+  useEffect(() => connectSelectAll(), []);
   useEffect(() => cardsCover ? holdCover() : undefined, [cardsCover]);
   // UX wave U7b: an in-app browser's native views yield for as long as a page covers the panes that place them.
   useEffect(() => page ? holdCover() : undefined, [page]);
@@ -57,7 +59,7 @@ export function Shell() {
     <div data-shell className="relative grid h-full grid-rows-[var(--toolbar-h)_auto_minmax(0,1fr)] bg-bg text-fg" style={{ gridTemplateColumns: geometry.columns }}>
       <Toolbar />
       <BannerHost className={`${page || geometry.sharedHeader ? 'col-start-1 col-span-3' : 'col-span-2'} row-start-2`} />
-      {geometry.sidebarAside && overlay && <button aria-label="Close sidebar overlay" onClick={() => useShellView.setState({ sidebarOverlay: false })} className="absolute inset-0 top-(--toolbar-h) z-30 bg-fg/10" />}
+      {geometry.sidebarAside && overlay && <button aria-label="Close sidebar overlay" onClick={() => useShellView.setState({ sidebarOverlay: false })} className="absolute inset-0 top-(--toolbar-h) z-30 bg-scrim" />}
       <SidebarRegion />
       <section id={MAIN_REGION_ID} data-region="main" aria-label="Main" inert={!page && (geometry.mainHidden || geometry.sheet)} className="relative col-start-2 row-start-3 flex min-h-0 min-w-0 flex-col overflow-hidden">
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={placed && !yieldCards && room >= CARD_COLUMN_ROOM ? { paddingRight: 304 } : undefined}>

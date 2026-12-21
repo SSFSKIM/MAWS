@@ -24,7 +24,7 @@ import { END_ROW } from './support/request-keys'; // UX wave U1b
 import { closeProject, openProject, projectLine, projectRow, showProjectList, sidebarRow } from './support/sidebar';
 import { activeMainTab, backToTabs, mainTab, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, settingsDialog, sidebarFooter, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
 import { emptyPaneOverview, expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
-import { expectScreenReaderOnly } from './support/screen-reader-only'; // the word cut (W6)
+import { expectDrawn } from './support/screen-reader-only';
 
 const SHELL_ENV = {
   MAWS_HARNESS: '0',
@@ -728,6 +728,18 @@ test('Settings is a dialog', async () => {
     await expect(composer).toBeFocused();
     const tabs = await tabLabels(page, 'Open tabs');
 
+    // Edit ▸ Select All with a sidebar button holding the keyboard takes the conversation, none of the app around it
+    await page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name: 'Projects', exact: true }).focus();
+    await menu(app, 'edit.selectAll');
+    await expect.poll(() => page.evaluate(() => {
+      const selection = getSelection()!;
+      const conversation = document.querySelector('[data-region="main"] [data-transcript-scroller]')!;
+      return selection.rangeCount > 0 && conversation.contains(selection.getRangeAt(0).commonAncestorContainer);
+    }), { message: 'Select All keeps to the conversation' }).toBe(true);
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    await composer.click();
+    await expect(composer).toBeFocused();
+
     // ⌘, over the session: what was showing stays drawn behind the dialog, and the strip gains no tab
     const dialog = await openSettings(app, page);
     await expect(mainTabs(page)).toBeVisible();
@@ -904,7 +916,7 @@ test('a page beside the sidebar', async () => {
     try {
       await expect(pageRegion(second.page), 'the page comes back').toHaveAttribute('data-destination', 'customize', { timeout: 20_000 });
       // the word cut (W6): Customize's title is a screen-reader heading, drawn nowhere (the Projects page alone draws its own)
-      await expectScreenReaderOnly(pageTitle(second.page).getByRole('heading', { level: 1, name: 'Customize', exact: true }), 'W6: Customize’s title is for a screen reader');
+      await expectDrawn(pageTitle(second.page).getByRole('heading', { level: 1, name: 'Customize', exact: true }), 'Customize draws its title');
       // the dialog opened over it, then the window quit
       await openSettings(second.app, second.page);
       await second.app.close();
