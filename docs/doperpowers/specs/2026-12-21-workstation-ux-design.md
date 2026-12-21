@@ -59,3 +59,12 @@ The owner asked for a new in-app icon set. In the [same replay before and after]
 [Run 50711003797](https://github.com/SSFSKIM/MAWS/actions/runs/50711003797) passed static, unit, protocol and macOS layout checks at `e7a558857`. Independent review caught a hidden status character interfering with menu typeahead. A regression test reproduced it before the fix. The isolated Mac walk passed again at `417b8366f`; the pictures above now use that build.
 
 [Run 50712381337](https://github.com/SSFSKIM/MAWS/actions/runs/50712381337) at `417b8366f` passed static checks, all four unit shards (including the typeahead fix) and macOS layout. Only research images and documentation changed afterwards. This is a branch review, not a full release gate or an installation.
+
+### Replacement readiness · 21 December
+
+The owner accepted the design at `95484830e` and asked to prepare it to replace MAWS. Integrate current master without changing the engine, wire, stored draft or layout formats. An installation is a separate decision: an ordinary launch of a packaged copy against the default profile can change the machine daemon, even from outside Applications. Keep the existing bundle and the live profile out of the rehearsal.
+
+- [Upgrade and back](../../../e2e/ux-upgrade.rig.ts) exercises the installed generation, the candidate, then the installed generation on one disposable profile. Keep two tabs, the selected session, multilingual draft and its new quotation; the older composer must still be able to remove the quotation by itself. Exercise Files while Overview covers the composer as well as after returning. Record the two bundle revisions externally: both report the same app version.
+- [The three scenes and the file-to-draft walk](../../../e2e/ux-shots.rig.ts) take a packaged candidate, not just the unpacked renderer. Check focus, actual requests waiting through inspection, file identity, themes and narrow widths. Do not use a live session or a real prompt.
+- [Readable secondary text](../../../src/renderer/src/styles/contrast.test.ts) checks the contrast on the selected rail, active source line and tinted diff rows; testing foregrounds against the page alone missed the difference. This is not an accessibility certification.
+- Keep release evidence on the candidate PR: revisions, ordinary checks, cross-build against the installed revision, packaged tests, and any failures or unavailable checks. Use the gated tree for integration; do not promote a preview bundle or infer approval to replace an installation from a passing run.

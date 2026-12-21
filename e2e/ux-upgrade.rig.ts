@@ -11,7 +11,7 @@
 // the candidate is this checkout's out/. HOME, the engine store and the profile are scratch under /private/tmp; the
 // launches are launchMaws's (MAWS_E2E=1, which refuses the default profile), and every process they start ends with them.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AppSessionId } from '../src/shared/graph/ids';
@@ -35,7 +35,7 @@ interface Build { label: string; packaged: boolean; executable?: string; root?: 
 function buildOf(label: string, path: string | undefined): Build {
   if (path === undefined) return { label, packaged: false };
   if (!isAbsolute(path) || !existsSync(path)) throw new Error(`${label}: use an absolute path that exists (${path})`);
-  if (path.endsWith('.app')) return { label, packaged: true, executable: join(path, 'Contents/MacOS', basename(path, '.app')) };
+  if (path.endsWith('.app')) return { label, packaged: true, executable: join(path, 'Contents/MacOS/MAWS') };
   if (statSync(path).isFile()) return { label, packaged: true, executable: path };
   if (existsSync(join(path, 'out/main/index.js'))) return { label, packaged: false, root: path };
   throw new Error(`${label}: ${path} is neither a packaged app nor a built checkout`);
@@ -68,10 +68,10 @@ async function launch(build: Build, s: Scratch): Promise<MawsLaunch> {
       },
     });
     try {
-      const [userData, packaged, version] = await maws.app.evaluate(({ app }) => [app.getPath('userData'), app.isPackaged, app.getVersion()] as const);
+      const [userData, packaged, executable] = await maws.app.evaluate(({ app }) => [app.getPath('userData'), app.isPackaged, app.getPath('exe')] as const);
       expect(userData, `${build.label} runs on the scratch profile`).toBe(s.profile);
       expect(packaged, `${build.label} is the build named`).toBe(build.packaged);
-      test.info().annotations.push({ type: build.label, description: `${version} ${build.executable ?? build.root ?? 'this checkout'}` });
+      if (build.executable) expect(realpathSync(executable)).toBe(realpathSync(build.executable));
       maws.page.setDefaultTimeout(15_000);
       return maws;
     } catch (error) {
@@ -174,9 +174,21 @@ test('ux upgrade: an existing build’s workspace and draft survive the renewal 
       await expect(viewer.locator('.cm-content')).toContainText('export const rows');
       await viewer.locator('.cm-content').click();
       await page.keyboard.press('Meta+ArrowUp');
-      await viewer.locator('[data-source-to-chat]').click();
-
+      const add = viewer.locator('[data-source-to-chat]');
       const chips = editor.locator('[data-pasted]');
+
+      // Files is still interactive beside Overview. Its shortcut must not put Enter in the covered draft.
+      await menu(app, 'tab.overview');
+      const overview = page.locator('[data-overview-panel]');
+      await expect(overview).toBeVisible();
+      await add.click();
+      await expect(editor).not.toBeFocused();
+      await expect(chips).toHaveCount(0);
+      await expect(page.getByText(/^Reference not added/).first()).toBeVisible();
+      await overview.getByRole('button', { name: 'Close Overview' }).click();
+      await expect(overview).toBeHidden();
+      await clearToasts(page);
+      await add.click();
       await expect(chips).toHaveCount(1);
       await expect(chips.first()).toContainText('store.ts:1');
       await expect(editor).toContainText(DRAFT + EDIT);

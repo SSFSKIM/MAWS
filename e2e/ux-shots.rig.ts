@@ -2,7 +2,8 @@
 // On a Mac, pnpm install and scripts/e2e-build.sh plain in each checkout. From the checkout with this rig:
 //   UX_BUILD=/absolute/before-checkout UX_OUT=/absolute/before pnpm exec playwright test -c playwright.ux.config.ts
 //   UX_OUT=/absolute/after pnpm exec playwright test -c playwright.ux.config.ts
-// UX_BUILD selects another built checkout's app, not its fixtures. Use a fresh output directory for each run.
+// UX_BUILD selects another checkout as a before build. UX_CANDIDATE=/absolute/MAWS.app instead runs every
+// renewal assertion on the package. Use a fresh output directory for each run.
 // One scratch profile, production renderer and index, no live engine. Project names, sidebar titles, extra one-line
 // histories, unread marks and unsent draft are staged. Recorded input: the first three turns of sheet-live (including
 // the North Quay answer), plus two protocol journals with C7's handshake adaptations. Neither request is answered.
@@ -179,6 +180,8 @@ async function referenceWalk(maws: MawsLaunch, sessionId: AppSessionId, cwd: str
 }
 
 async function resize({ app, page }: MawsLaunch, width: number, height: number) {
+  // macOS clamps a window to the work area (896 high on a 14-inch display). Keep the exact column widths.
+  height = Math.min(height, await page.evaluate(() => screen.availHeight));
   const win = await app.browserWindow(page);
   await win.evaluate((window, size) => window.setContentSize(size.width, size.height), { width, height });
   await win.dispose();
@@ -360,6 +363,10 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
 test(REFERENCES ? 'workstation: reference recorded edits and unsaved source in the same draft' : 'workstation: target a project, inspect waits and read beside the file', async () => {
   if (!isAbsolute(OUT) || (BUILD !== undefined && !isAbsolute(BUILD))) throw new Error('Use an absolute UX_OUT and, optionally, absolute UX_BUILD');
   if (process.env.MAWS_E2E_ENGINE_BIN || process.env.MAWS_E2E_EXECUTABLE) throw new Error('Unset executable overrides; this rig uses only the replay stub and a local build');
+  const candidate = process.env.UX_CANDIDATE;
+  if (candidate !== undefined && (BUILD !== undefined || !isAbsolute(candidate) || !candidate.endsWith('.app'))) {
+    throw new Error('UX_CANDIDATE needs an absolute .app path instead of UX_BUILD');
+  }
   mkdirSync(OUT, { recursive: true });
   if (readdirSync(OUT).length) throw new Error('Choose an empty UX_OUT so pictures cannot mix builds');
   const root = mkdtempSync('/private/tmp/maws-ux-');
@@ -367,6 +374,7 @@ test(REFERENCES ? 'workstation: reference recorded edits and unsaved source in t
     const home = join(root, 'home');
     mkdirSync(home);
     let data: ReturnType<typeof seed>;
+    if (candidate) process.env.MAWS_E2E_EXECUTABLE = join(candidate, 'Contents/MacOS/MAWS');
     const maws = await launchMaws({
       root: BUILD,
       env: { HOME: home, PATH, MAWS_MACHINE_NAME: 'studio', MAWS_SESSION_SOURCE: 'index', MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_FOREGROUND: '0' },
@@ -376,11 +384,13 @@ test(REFERENCES ? 'workstation: reference recorded edits and unsaved source in t
       },
     });
     try {
+      expect(maws.packaged).toBe(Boolean(candidate));
       await journey(maws, root, data!);
     } finally {
       await maws.cleanup();
     }
   } finally {
+    if (candidate) delete process.env.MAWS_E2E_EXECUTABLE;
     rmSync(root, { recursive: true, force: true });
   }
 });
