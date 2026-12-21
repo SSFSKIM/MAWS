@@ -206,7 +206,7 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
         const tab = held.find((tab) => tab.toolId === id);
         const opened = !state.regions.panel.collapsed && visible.some((tab) => tab.toolId === id);
         return <SurfaceContext key={id} toolId={id}>
-          <IconButton label={tool.title} action={SURFACE_ACTIONS[id]} pressed={opened} unavailable={!session && !tab ? COPY.toolNoSession : null} onClick={() => toggleSurface(id)}><ToolIcon className="size-5" /></IconButton>
+          <IconButton label={tool.title} action={SURFACE_ACTIONS[id]} pressed={opened} unavailable={!session && !tab ? COPY.toolNoSession : null} onClick={() => toggleSurface(id)}><ToolIcon className="size-4.5" /></IconButton>
         </SurfaceContext>;
       })}
       <DropdownMenu.Root modal={false}>
@@ -216,13 +216,13 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
           {overflow.map((tool) => (
             <SurfaceContext key={tool.id} toolId={tool.id}>
               <DropdownMenu.Item disabled={!session && !held.some((tab) => tab.toolId === tool.id)} className={ITEM} textValue={tool.title} onSelect={() => toggleSurface(tool.id)}>
-                <tool.icon className="size-4.5 text-fg-muted" />
+                <tool.icon className="size-4 text-fg-muted" />
                 {tool.title}
                 <Shortcut action={SURFACE_ACTIONS[tool.id]} />
               </DropdownMenu.Item>
             </SurfaceContext>
           ))}
-          {!cardsIcon && <DropdownMenu.Item disabled={!hasSessionTab} className={ITEM} onSelect={toggleSessionCards} textValue="Session cards"><CardsIcon className="size-4.5 text-fg-muted" />Session cards<Shortcut action="panel.toggle" /></DropdownMenu.Item>}
+          {!cardsIcon && <DropdownMenu.Item disabled={!hasSessionTab} className={ITEM} onSelect={toggleSessionCards} textValue="Session cards"><CardsIcon className="size-4 text-fg-muted" />Session cards<Shortcut action="panel.toggle" /></DropdownMenu.Item>}
           {overflowControls}
           {held.filter((tab) => !tools.has(tab.toolId)).map((tab) => <DropdownMenu.Sub key={tab.id}>
             <DropdownMenu.SubTrigger onPointerLeave={preserveSubmenuPointer} className={ITEM}>{tab.toolId} (unavailable)</DropdownMenu.SubTrigger>

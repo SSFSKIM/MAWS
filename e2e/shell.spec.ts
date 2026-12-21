@@ -538,7 +538,7 @@ test('sidebar at scale: the flat tree, 36px project rows, 32px session rows, fiv
     const maWS = projectRow(page, 'MAWS');
     const rows = maWS.locator('[data-kind="session"]');
     await expect(rows, 'five sessions first').toHaveCount(5);
-    expect(await heights(rows), 'session rows are 32px').toEqual([32]);
+    expect(await heights(rows), 'session rows are 30px').toEqual([30]);
     await expect(maWS.getByRole('group'), 'one flat list: no Main or worktree groups').toHaveCount(1);
     await maWS.getByRole('treeitem', { name: 'Show more' }).click();
     await expect(rows, 'eight at most').toHaveCount(8);
@@ -1213,7 +1213,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await expect(foreignCard.getByTestId('hover-activity')).toHaveText('Running in Terminal'); // the word cut (W75): no pid
     await unhover(page, foreignCard);
     const foreign = await sidebarRow(page, 'Somersault terminal run');
-    expect((await foreign.boundingBox())!.height, 'a 32px row').toBe(32);
+    expect((await foreign.boundingBox())!.height, 'a 30px row').toBe(30);
     await foreign.click({ button: 'right' });
     await expect(page.getByRole('menu')).toBeVisible();
     expect(await page.getByRole('menuitem').allTextContents(), 'a foreign-live session offers only the opens (I2) with Open in (UX wave U6b-4a), then Hide (UX wave U7, O-16)').toEqual(['Open', 'Open in new tab', 'Open in', 'Hide']);

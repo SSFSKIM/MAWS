@@ -318,14 +318,14 @@ export function ProjectRow({ binding, directories = [], appSessionId }: { bindin
           </Popover.Root>
           {appSessionId !== undefined && <MachineMenu appSessionId={appSessionId} projectId={binding.projectId} projectKey={projectKey} disabled={binding.disabled} />}
           {binding.branch !== null && there === null && (
-            <span aria-label={`Branch ${binding.branch}`} title={binding.branch} className="inline-flex h-8 min-w-0 max-w-48 items-center gap-1.5 px-2 text-ui-sm text-fg-muted">
+            <span aria-label={`Branch ${binding.branch}`} title={binding.branch} className="inline-flex h-7.5 min-w-0 max-w-48 items-center gap-1.5 px-2 text-ui-sm text-fg-muted">
               <BranchIcon className="size-4" />
               <span className="truncate">{binding.branch}</span>
             </span>
           )}
         </div>
         {binding.worktree !== null && there === null && (
-          <label ref={worktreeLabel} className="relative ml-auto flex h-8 shrink-0 items-center gap-2 pe-2 text-ui-sm text-fg-muted select-none">
+          <label ref={worktreeLabel} className="relative ml-auto flex h-7.5 shrink-0 items-center gap-2 pe-2 text-ui-sm text-fg-muted select-none">
             Worktree
             {/* board ticket 815: greyed by the gate, the box keeps Tab and says why; else its helper sentence */}
             <Tip content={binding.disabled ?? WORKTREE_HINT} description={binding.disabled ?? WORKTREE_HINT} pointedWithin={worktreeLabel} {...unavailableClickProps(binding.disabled)}>

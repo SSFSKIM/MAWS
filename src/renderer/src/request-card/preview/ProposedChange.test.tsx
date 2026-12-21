@@ -82,7 +82,7 @@ describe('the diff', () => {
     const region = document.querySelector<HTMLElement>('[data-proposed-diff]')!;
     expect(region.dataset.proposedDiff).toBe('collapsed');
     expect(region.className.split(' ')).toEqual(expect.arrayContaining([...LIFTS_INNER_BOUND.split(' '), 'overflow-y-hidden']));
-    expect(region.style.maxHeight).toBe('calc(12 * 1.75 * var(--text-code) + 2px)');
+    expect(region.style.maxHeight).toBe('calc(12 * 1.76 * var(--text-code) + 2px)');
     await userEvent.setup().click(showAll()!);
     expect(region.dataset.proposedDiff).toBe('whole');
     expect(region.className.split(' ')).toEqual(expect.arrayContaining([...LIFTS_INNER_BOUND.split(' '), 'max-h-[60vh]', 'overflow-auto']));

@@ -4,7 +4,7 @@ import { Mark } from './Mark';
 // The glyph table and request headings supply the text equivalent. Keep its advance and baseline
 // (also in auto-sized tabs and multiline headings); the drawing never changes the size of a line.
 // The parent owns the accessible name, tone and motion.
-export function AttentionSymbol({ char, pulse = false, className = 'size-[15px]' }: { char: string; pulse?: boolean; className?: string }) {
+export function AttentionSymbol({ char, pulse = false, className = 'size-3.5' }: { char: string; pulse?: boolean; className?: string }) {
   const art = drawing(char, pulse);
   if (art === null) return <span aria-hidden>{char}</span>;
   return (

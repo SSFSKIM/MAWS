@@ -102,10 +102,10 @@ function OpenBar({ controller, focusRequest, takeFocus, list, onClose, state }: 
           {told && <span className="sr-only">{count.spoken}</span>}
         </span>
         <NamedGlyph label={FIND.previous} tip={FIND.previousTip} onClick={() => controller.step(-1)}>
-          <ChevronDownIcon className="size-4.5 rotate-180" />
+          <ChevronDownIcon className="size-4 rotate-180" />
         </NamedGlyph>
         <NamedGlyph label={FIND.next} tip={FIND.nextTip} onClick={() => controller.step(1)}>
-          <ChevronDownIcon className="size-4.5" />
+          <ChevronDownIcon className="size-4" />
         </NamedGlyph>
         <NamedGlyph label={FIND.close} tip={FIND.closeTip} onClick={onClose}>
           <CloseIcon className="size-4" />

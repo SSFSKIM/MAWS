@@ -49,7 +49,7 @@ export function Frame({ appSessionId, bindings, cwd, unstarted = false, machine,
             <div className={bar ? 'min-w-0 flex-1 py-3' : unstarted ? 'min-w-0 px-1 pt-2 [--writing-height:min(20vh,80px)]' : 'min-w-0 px-1 pt-1'}>
               {editor}
             </div>
-            <div className={bar ? 'mb-1.5 flex shrink-0' : 'flex min-w-0 items-end gap-1'}>
+            <div className={bar ? 'mb-1.75 flex shrink-0' : 'flex min-w-0 items-end gap-1'}>
               <DraftShownContext.Provider value={!bar && !isDocked}>
                 <div hidden={bar} className="min-w-0 flex-1">
                   <Toolbar appSessionId={appSessionId} bindings={bindings} cwd={cwd} editor={editorHandle} onOpen={onOpen} ring={ring} />

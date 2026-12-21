@@ -272,7 +272,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
   background: var(--bg-raised);
 }
 .transcript-prose [data-streamdown="code-block"] { background: color-mix(in srgb, var(--fg) 3%, var(--bg-raised)); }
-.transcript-prose [data-streamdown="code-block-body"] { font-size: var(--text-code); line-height: 1.55; }
+.transcript-prose [data-streamdown="code-block-body"] { font-size: var(--text-code); line-height: 1.6; }
 .transcript-prose pre code { font-size: inherit; }
 .transcript-prose th { font-weight: 600; background: var(--bg-hover); }
 .transcript-prose :is(th, td) { font-size: var(--text-ui); line-height: 1.5; }
@@ -718,7 +718,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 /* The word cut (T18): the copy glyph; beside the command and over the output's corner it shows while its part is
    pointed at or holds focus, and stays in the Tab order */
 .transcript-shell .transcript-copy-glyph { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; }
-.transcript-answer-actions .transcript-icon, .transcript-copy-glyph .transcript-icon { width: 16px; height: 16px; }
+.transcript-answer-actions .transcript-icon, .transcript-copy-glyph .transcript-icon { width: 15px; height: 15px; }
 .transcript-copy-glyph[data-on-hover] { opacity: 0; }
 @media (hover: none) { .transcript-copy-glyph[data-on-hover] { opacity: 1; } } /* a pointer that cannot point: always drawn */
 .transcript-shell-heading:hover > .transcript-copy-glyph, .transcript-shell-heading:focus-within > .transcript-copy-glyph,
@@ -733,7 +733,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-edit { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .transcript-diff { align-self: stretch; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); }
 .transcript-diff-hunk + .transcript-diff-hunk { border-top: 1px dashed var(--border); }
-.transcript-diff-line { display: flex; gap: 8px; padding: 0 8px; font-family: var(--font-mono); font-size: var(--text-code); line-height: 1.75; white-space: pre; }
+.transcript-diff-line { display: flex; gap: 8px; padding: 0 8px; font-family: var(--font-mono); font-size: var(--text-code); line-height: 1.76; white-space: pre; }
 /* Consecutive rows form one rail per run, without spending another column or hiding +/- . */
 .transcript-diff-line[data-diff="add"] { background: var(--diff-add-bg); box-shadow: inset 2px 0 var(--success); }
 .transcript-diff-line[data-diff="del"] { background: var(--diff-del-bg); box-shadow: inset 2px 0 var(--danger); }

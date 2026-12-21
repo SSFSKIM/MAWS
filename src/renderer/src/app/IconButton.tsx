@@ -27,8 +27,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   return <NamedGlyph ref={ref} shortcut={chord} className={`${GLYPH_BUTTON} ${className}`} {...glyph} />;
 });
 
-// A slightly larger optical size for standalone actions; inline callers set their own size.
-export function Icon({ children, className = 'size-4.5' }: { children: ReactNode; className?: string }) {
+// The default size for standalone actions; inline callers set their own.
+export function Icon({ children, className = 'size-4' }: { children: ReactNode; className?: string }) {
   return (
     <svg viewBox="0 0 16 16" aria-hidden className={`${className} shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.4]`}>
       {children}

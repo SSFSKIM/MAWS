@@ -21,7 +21,7 @@ type PermissionEvent = Extract<SessionEvent, { kind: 'permission.requested' }>;
 // cells (and the Markdown module behind their `Truncated`) into the app's entry, which `transcript/lazy.tsx` keeps out.
 const EditDiff = lazy(() => import('../../transcript/view/cells/EditDetail').then((module) => ({ default: module.EditDiff })));
 
-// Collapsed, the diff shows this many lines (`.transcript-diff-line` is 1.75 × --text-code tall, transcript.css) and
+// Collapsed, the diff shows this many lines (`.transcript-diff-line` is 1.76 × --text-code tall, transcript.css) and
 // clips the rest; the borders around and between its hunks are a pixel each. The region below holds the bound, never
 // `.transcript-diff`'s own 240 px: transcript.css declares that outside any cascade layer, where it outranks every normal
 // (layered) utility, so the card lifts it with important utilities, scoped to this region; the transcript's own drawing
@@ -40,7 +40,7 @@ function Diff({ request, hunks, change }: { request: PermissionEvent; hunks: Hun
       <div
         data-proposed-diff={whole ? 'whole' : 'collapsed'}
         className={`${LIFTS_INNER_BOUND} ${whole ? 'max-h-[60vh] overflow-auto' : 'overflow-x-auto overflow-y-hidden'}`}
-        style={whole ? undefined : { maxHeight: `calc(${COLLAPSED_LINES} * 1.75 * var(--text-code) + ${hunks.length + 1}px)` }}
+        style={whole ? undefined : { maxHeight: `calc(${COLLAPSED_LINES} * 1.76 * var(--text-code) + ${hunks.length + 1}px)` }}
       >
         <Suspense fallback={<FileEdits request={request} />}>
           <EditDiff hunks={hunks} cell={null} whole={whole} />

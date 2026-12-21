@@ -148,7 +148,7 @@ export function Toolbar() {
             onClick={() => useLayout.getState().setOverviewOpen(!overviewOpen)}
             className={namedOverview ? 'relative w-auto! gap-1 px-1 text-ui-sm font-medium' : 'relative'}
           >
-            {showBoard && <OverviewIcon className="size-[18px]" />}
+            {showBoard && <OverviewIcon className="size-4" />}
             {namedOverview && <span aria-hidden>Overview</span>}
             {waiting > 0 && (
               <span aria-hidden data-tone={tone} className={`inline-flex min-w-4 items-center justify-center rounded-full px-1 text-ui-sm leading-4 tabular-nums ${namedOverview ? 'bg-bg-active' : 'absolute -right-1.5 -bottom-1 bg-bg-raised'} ${WAITING_TONE_CLASS[tone]}`}>
