@@ -160,4 +160,5 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'triage.act': NO_RULE,
   'triage.undo': NO_RULE,
   'triage.takeHidden': NO_RULE,
+  'triage.folders': NO_RULE,
 };

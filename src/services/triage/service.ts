@@ -9,10 +9,11 @@ import { coversOf, owesReminder, placeInputOf, placeOf, type PlaceInput } from '
 import { COVERS_NOTHING, type Covers } from '@shared/triage/state';
 import type { TriageEntry } from '@shared/ipc/schema/triage';
 import type { Index } from '../index/index';
+import { goneFolders } from './folders';
 import { Handovers, type Handover } from './handover';
 
 export interface TriageDeps {
-  index: Pick<Index, 'triage' | 'sessions'>;
+  index: Pick<Index, 'triage' | 'sessions' | 'projects'>;
   attention(id: AppSessionId): readonly AttentionItem[]; // the session's items, of any state
   register: ServicesBus['register'];
   emit: ServicesBus['emit'];
@@ -57,6 +58,7 @@ export function startTriage(deps: TriageDeps): TriageService {
   deps.register('triage.list', () => ({ entries: store.list() }));
   deps.register('triage.act', ({ session, state, until, covers }) => store.act({ session, state, until: state === 'snoozed' ? until : null, covers }, time(), holding(session, covers)));
   deps.register('triage.undo', ({ session, revision }) => store.undo(session, revision, time()));
+  deps.register('triage.folders', async () => ({ gone: await goneFolders(index.projects.list().filter((project) => !project.hidden)) }));
   deps.register('triage.takeHidden', ({ sessions }) => {
     const at = time();
     // Whatever failed before was hidden with the session, though its transcript may not be read yet at an upgrade

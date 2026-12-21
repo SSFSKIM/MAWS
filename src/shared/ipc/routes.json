@@ -632,6 +632,7 @@
   "taskBoard.state",
   "taskBoard.task",
   "triage.act",
+  "triage.folders",
   "triage.list",
   "triage.takeHidden",
   "triage.undo"

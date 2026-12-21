@@ -8,4 +8,5 @@ export const grades = {
   'triage.act': { floor: 'approve', byEffect: true },
   'triage.undo': { floor: 'approve', byEffect: true },
   'triage.takeHidden': { floor: 'approve', byEffect: true },
+  'triage.folders': { floor: 'view', byEffect: true },
 } as const satisfies CommandGrades<'triage'>;

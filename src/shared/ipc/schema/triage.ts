@@ -3,6 +3,7 @@
 // by `session`, a plain string the codec lifts nothing in: this machine's by its bare app id, another's by its address
 // (`triageKey`), so an act on another machine's session needs no record of it here, and is never sent there.
 import * as z from 'zod';
+import { ProjectIdSchema } from '../../graph/ids';
 import { CoversSchema, TriageSchema } from '../../triage/state';
 import type { CommandSpec } from './common';
 
@@ -32,6 +33,9 @@ export const commands = {
   // The sessions an earlier build hid until their next turn (`sidebar.hidden`): each snoozed until the person wakes it,
   // where nothing is kept of it yet, and only the first time any window asks (`taken`).
   'triage.takeHidden': { input: z.strictObject({ sessions: z.array(SessionKeySchema).max(5_000) }), output: z.strictObject({ taken: z.boolean() }), owner: 'machine' },
+  // Which of this machine's projects have lost their folder, read from the disk at each call. One that cannot be told (its
+  // volume is not mounted, it may not be read) is not among them.
+  'triage.folders': { input: z.void(), output: z.strictObject({ gone: z.array(ProjectIdSchema) }), owner: 'machine' },
 } as const satisfies Record<`triage.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
