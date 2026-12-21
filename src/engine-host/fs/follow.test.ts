@@ -2,24 +2,78 @@ import { spawn } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
+import { FOLLOW_RECOVERED } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, SessionId } from '@shared/graph/ids';
 import type { HostEmit } from '@shared/host/runtime';
 import { endableClientRef } from '@shared/ipc/client'; // P5 O7 M8
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import type { ReadRange } from '../../../test/support/memory-reader';
+import { MemoryFileReader, type ReadRange } from '../../../test/support/memory-reader';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { ChainFollower, type FileReader } from './chain-follower';
 import { Follow, FsFileReader } from './follow';
+import { decodeCheckpoint, type CheckpointResult } from './fold-checkpoint';
 import { followClientTag, FsService } from './service';
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
 
 const S1 = '11111111-1111-4111-8111-111111111111';
 const SIDECARS = join(FIXTURE_DIR, 'subagent-sidecars');
 const WORKFLOW_DISK = join(FIXTURE_DIR, 'pass2/workflow-disk');
+
+// IX-18: a supplied exit is delivered in the same turn as the end-of-read report. Recovery
+// runs a microtask later; no first window means no intervening following, on either path.
+describe.each(['fast', 'cold'])('the supplied exit of a %s first read', (path) => {
+  it.each(['add', 'endBatch'])('an index fault in %s sends only the recovery stop after backfilling', async (fault) => {
+    const reader = new MemoryFileReader('{"type":"user","uuid":"u","parentUuid":null,"cwd":"/w","message":{"role":"user","content":"hello"}}\n');
+    const options = { reader, sessionId: S1 as SessionId, appSessionId: 'app' as AppSessionId, agent: null, index: true };
+    const reports: CheckpointResult[] = [];
+    if (path === 'fast') {
+      const first = new Follow({ ...options, holders: () => 1, emit: () => true, checkpoint: { minBytes: 1, report: (r) => reports.push(r) } });
+      await first.answerable;
+      first.stop();
+      expect(reports).toMatchObject([{ kind: 'checkpoint' }]);
+    }
+    const saved = reports[0];
+    const resume = saved?.kind === 'checkpoint' ? decodeCheckpoint(saved, saved.sections) : undefined;
+    const sent: unknown[] = [];
+    const loads: string[] = [];
+    const follower = new Follow({
+      ...options, resume, onLoad: (load) => loads.push(load.cause),
+      emit: (name, payload) => { sent.push({ name, payload }); return true; },
+      onIndexLost: () => follower.stop(FOLLOW_RECOVERED),
+    });
+    const index = resume?.index ?? follower.transcriptIndex!;
+    const add = index.add.bind(index);
+    const end = index.endBatch.bind(index);
+    let exit = false;
+    index.add = (event, origin) => {
+      exit = event.kind === 'process.exited';
+      if (exit && fault === 'add') throw new Error('exit add');
+      add(event, origin);
+    };
+    index.endBatch = () => {
+      if (exit && fault === 'endBatch') throw new Error('exit end');
+      end();
+    };
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await follower.started;
+      expect(exit).toBe(true);
+      expect(loads).toEqual(path === 'fast' ? ['fast'] : []);
+      expect(sent).toMatchObject([
+        { name: 'fs.followState', payload: { state: 'backfilling', chainLength: 0, leafUuid: null } },
+        { name: 'fs.followState', payload: { state: 'stopped', message: FOLLOW_RECOVERED, chainLength: 0, leafUuid: null } },
+      ]);
+      expect(follower.backfillDone).toBe(false);
+    } finally {
+      log.mockRestore();
+      follower.stop();
+    }
+  });
+});
 
 describe('the fs FileReader opens the file per read', () => {
   let fixture: StoreFixture;
@@ -40,7 +94,11 @@ describe('the fs FileReader opens the file per read', () => {
     const path = await fixture.addTranscript('/work/a', S1, ['{"a":1}', '{"b":2}']);
     expect(path).toBe(located);
     const first = await reader.stat();
-    expect(first).toEqual({ ino: expect.any(Number), size: 16 });
+    const stat = statSync(path, { bigint: true });
+    expect(first).toEqual({
+      dev: Number(stat.dev), ino: Number(stat.ino), size: 16,
+      birthtimeNs: String(stat.birthtimeNs), mtimeNs: String(stat.mtimeNs), ctimeNs: String(stat.ctimeNs),
+    });
     expect((await reader.read(8, 8)).toString()).toBe('{"b":2}\n');
     expect((await reader.read(13, 100)).toString()).toBe('2}\n'); // a read past the end returns what there is
 

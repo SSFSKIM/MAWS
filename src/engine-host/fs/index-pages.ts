@@ -48,6 +48,7 @@ export interface IndexSource {
 /** What an answer read of the file (§10's `bytesRead`): every byte its rows' reads returned. */
 export interface ReadStats {
   bytesRead: number;
+  prefix?: { end: number; report: { prefixRowBytes: number } }; // SB-4: a load's first usable window
   cacheHits?: number; // occurrences the page cache answered (§10's `from: 'cache'` only when it answered some and nothing was read)
   // the epoch of the reading whose rows failed their check (B-8) in this answer: a read of the file that failed, not one a
   // reload under way left unread (M4: a first window's two failed readings, §5)
@@ -380,6 +381,7 @@ export class IndexPages {
         throw new RowReadError(error);
       });
       stats.bytesRead += bytes.length;
+      if (stats.prefix && start < stats.prefix.end) stats.prefix.report.prefixRowBytes += Math.min(bytes.length, stats.prefix.end - start);
       countProbe('fs.index.bytesRead', bytes.length);
       for (; i < j; i++) {
         const { uuid, place } = rows[i]!;
