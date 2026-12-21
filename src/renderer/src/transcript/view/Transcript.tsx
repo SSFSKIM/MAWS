@@ -298,7 +298,13 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     // Anchoring and explicit row jumps remain the virtualiser's; remember their clamped DOM offset immediately.
     scrollToFn: (offset, options, instance) => {
       readScroll(instance.getTotalSize());
-      elementScroll(offset, options, instance);
+      // A floating pane has an outer scroller for reaching the composer. Virtual's end is
+      // clamped to integer CSS pixels; even half a pixel left over consumes the next wheel
+      // gesture in the transcript. Let Chromium clamp a following end to its actual extent.
+      const el = scrollRef.current;
+      const cardEnd = followingRef.current && options.adjustments === undefined && el?.closest('[data-pane="card"]') &&
+        offset === el.scrollHeight - el.clientHeight;
+      elementScroll(cardEnd ? el.scrollHeight : offset, options, instance);
       remember();
     },
   });
