@@ -24,11 +24,15 @@ export class HandoverDrain {
   constructor(
     private readonly rows: readonly DrainingRow[],
     // `detached` (P5 O16 M3c fix wave 2): every row's detach has ended, after the settle
-    private readonly opts: { log: (line: string) => void; settled: () => void; detached?: () => void },
+    private readonly opts: { log: (line: string) => void; settled: () => void; detached?: () => void; storeStopped?: Promise<void> },
   ) {
-    this.draining = rows.length;
-    for (const row of rows) {
-      void row.drained().then(() => {
+    // SB-17: stop at the freeze, even without a hosted row. No detach (or successor's purge) can overtake
+    // the bounded drain of the old host's writer. A deferred handover never reopens that writer.
+    const waits = rows.map((row) => row.drained());
+    if (opts.storeStopped) waits.push(opts.storeStopped);
+    this.draining = waits.length;
+    for (const wait of waits) {
+      void wait.then(() => {
         this.draining -= 1;
         if (this.draining === 0) this.settle();
       });

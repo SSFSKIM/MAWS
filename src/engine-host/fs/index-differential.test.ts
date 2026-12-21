@@ -5,14 +5,13 @@
 // none before M2); and the shadow check itself. Its other files: reloads and reads (index-differential-reloads), the
 // generator (index-differential-generator), the mapping's context (index-differential-mapping); their helpers are
 // test/support/index-differential.ts. MAWS_INDEX_SWEEP=1 widens it: every probe transcript, and more generated runs.
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import { collectCounts } from '@shared/perf/counters';
-import { FIXTURE_DIR, TEST_FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { assistantRow, compared, coverIndexSources, durationRow, GEN_SESSION, joinLines, linesIn, LONG, LONG_WINDOW, sessionOf, shadowRun, SWEEP, TestReader, userRow, base, withAndWithoutCache } from '../../../test/support/index-differential';
+import { RECORDED, SYNTHETIC, PROBE_SAMPLE } from '../../../test/support/index-transcripts';
+import { assistantRow, compared, coverIndexSources, durationRow, GEN_SESSION, joinLines, linesIn, LONG, LONG_WINDOW, sessionOf, shadowRun, TestReader, userRow, base, withAndWithoutCache } from '../../../test/support/index-differential';
 import { seeded, SHADOW_BUDGETS, shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
 import { LONG_SESSION } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
@@ -20,37 +19,6 @@ import { Follow, IndexShadowError } from './follow';
 
 coverIndexSources('fixtures');
 
-const jsonl = (dir: string): string[] => readdirSync(dir).filter((name) => name.endsWith('.jsonl')).sort().map((name) => join(dir, name));
-const transcriptsIn = (dir: string): string[] => jsonl(dir).filter((file) => /"uuid":/.test(readFileSync(file, 'utf8').slice(0, 4096)));
-const RECORDED = jsonl(TRANSCRIPT_FIXTURE_DIR);
-const SYNTHETIC = [...transcriptsIn(TEST_FIXTURE_DIR), ...transcriptsIn(join(TEST_FIXTURE_DIR, 'sheet', 'transcripts'))];
-// Every transcript the probes recorded (a file of records, not a journal of frames), under any pass's folder
-function probeTranscripts(dir: string): string[] {
-  const out: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const file = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...probeTranscripts(file));
-    else if (entry.name.endsWith('.jsonl')) {
-      const text = readFileSync(file, 'utf8');
-      const first = text.slice(0, text.indexOf('\n') === -1 ? text.length : text.indexOf('\n')).replace(/^\0+/, '');
-      let record: unknown;
-      try {
-        record = JSON.parse(first);
-      } catch {
-        continue;
-      }
-      if (typeof record === 'object' && record !== null && !('direction' in record) && !('seq' in record) && typeof (record as { type?: unknown }).type === 'string' && text.includes('"parentUuid":')) out.push(file);
-    }
-  }
-  return out.sort();
-}
-const PROBES = probeTranscripts(FIXTURE_DIR);
-// every probe transcript under the sweep; otherwise every one outside the UX wave's many, every twentieth of those (so
-// the unit lane's run stays short), and the runs that hold shapes no other default case does (a terminal's cron fire,
-// the bridge's wake and steer, MAWS's answer envelope beside the person's words, which the split cuts apart), found by
-// the U-3 reading
-const PROBE_CHOSEN = ['u3-terminal-cron-r1', 'u1c-t-esc-1', 'u3-sminos-r2-bridge', 'u3-sminos-r1-maws', 'u704-end-prompt-first-1'].map((name) => `/uxwave/${name}.transcript.jsonl`);
-const PROBE_SAMPLE = SWEEP ? PROBES : PROBES.filter((file, i) => !file.includes('/uxwave/') || i % 20 === 0 || PROBE_CHOSEN.some((chosen) => file.endsWith(chosen)));
 const short = (file: string) => file.slice(file.lastIndexOf('/', file.lastIndexOf('/') - 1) + 1);
 
 withAndWithoutCache('the index answers as the log does (the differential suite, M1b)', () => {

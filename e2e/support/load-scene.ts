@@ -25,7 +25,7 @@ import { createGitRunner } from '../../src/services/git/runner';
 import { trustKeyOf } from '../../src/services/sessions/trust';
 import { writeLatencyEngine } from '../../test/support/latency-engine';
 import { PROFILE_FIXTURE, toolFileOf } from '../../test/support/load-profile.mjs';
-import { attemptReadThrough, eventFollowFigures, followEnded, followReleaseEnv, indexEvictEnv, openTiming, type ReleaseLine, type RowClick, type StateSeen } from '../../test/support/load-release';
+import { attemptReadThrough, eventFollowFigures, followEnded, followReleaseEnv, indexEvictEnv, INDEX_STORE_REQUEST_FILE, openTiming, reopensEvidence, storeReadingsEnv, storeSwitchedAfter, storeWriteBefore, writeRequest, type ReleaseLine, type RowClick, type StateSeen } from '../../test/support/load-release';
 import { writeLoadTranscript } from '../../test/support/load-transcript';
 import { unanswered, type LoadConfig, type StubCounts, type SurfaceFacts } from '../../test/support/load';
 import { writeSpineFixture } from '../../test/support/spine-fixture';
@@ -148,6 +148,10 @@ export interface SceneInput {
   followShadow?: boolean; // the transcript index's shadow launch (e2e/support/load-shadow.ts): every history read compared and counted
   indexEvict?: boolean; // the transcript index's eviction seam (IX-24), armed in the follow-release step's own launch only
   diskTranscript?: boolean; // the transcript index's shadow launch: one more transcript, shown and never started (DISK_TRANSCRIPT)
+  // the stored index's M4 readings (docs/doperpowers/specs/2026-12-19-stored-index-design.md, Acceptance 5): the store's
+  // runtime seam and the per-open CPU hook armed (load-release.ts storeReadingsEnv), in e2e:load-diag's follow-release
+  // launch only; every other launch leaves both unarmed
+  storeReadings?: boolean;
 }
 
 // The retention replay's sessions (Design §1): five discovered transcripts in each of eight folders of their own, so each
@@ -227,6 +231,8 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
       // the transcript index's eviction seam, in the follow-release launch only (service.ts indexEvictSeamOf): armed, it
       // drops a dormant index only when followRelease's eviction cycle asks for it
       ...indexEvictEnv(o.indexEvict),
+      // the stored index's runtime seam and per-open CPU hook, in e2e:load-diag's follow-release launch only
+      ...storeReadingsEnv(o.storeReadings),
     },
     // the checkout trusted under its key and the default mode `default`, so a start asks no trust question and a launch
     // runs no trust bootstrap and no auto-mode fallback
@@ -307,6 +313,13 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
   return scene;
 }
 
+/** The file of the scene's long transcript of `mib` MiB, which a resumed session resumes from (the stored index's M4 appends to it). */
+export function longTranscriptPath(scene: Scene, mib: number): string {
+  const t = LONG_TRANSCRIPTS.find((x) => x.bytes === mib * 1_048_576);
+  if (t === undefined) throw new Error(`the scene writes no ${mib} MiB transcript`);
+  return join(scene.configHome, 'projects', slugOf(scene.checkout), `${t.sessionId}.jsonl`);
+}
+
 // ---- building the load -----------------------------------------------------------------------------------------------
 
 const until = (page: Page, id: AppSessionId) =>
@@ -370,7 +383,7 @@ interface EventReadRecorder {
  * within 180 s of its click, or its follow has not ended within 120 s of its tab's close, so an empty or confounded run
  * never reads as one.
  */
-export async function eventFollowStep(scene: Scene, o: { count: number; bytes: number; quietMs: number }) {
+export async function eventFollowStep(scene: Scene, o: { count: number; bytes: number; quietMs: number; reopen?: { labels: Map<string, string> } }) {
   const { page } = scene;
   const writeFrom = Date.now();
   const written = Array.from({ length: o.count }, (_, i) => {
@@ -406,6 +419,7 @@ export async function eventFollowStep(scene: Scene, o: { count: number; bytes: n
   });
   const recorded = () => page.evaluate(() => (window as unknown as { __eventRead: EventReadRecorder }).__eventRead);
   const opens = [];
+  let lastClosedAt = 0;
   for (const [n, { session, transcriptBytes }] of sessions.entries()) {
     await sleep(o.quietMs);
     const since = Date.now();
@@ -429,6 +443,7 @@ export async function eventFollowStep(scene: Scene, o: { count: number; bytes: n
       backfill = throughOf();
     }
     const closedAt = Date.now();
+    lastClosedAt = closedAt;
     await menu(scene.app, 'tab.close');
     await expect(mainTabById(page, `session:${session.address}`)).toHaveCount(0, { timeout: 10 * SEC });
     session.tab = false;
@@ -447,7 +462,15 @@ export async function eventFollowStep(scene: Scene, o: { count: number; bytes: n
     }
     opens.push({ transcriptBytes, clickToBackfillingMs: timing.clickToBackfillingMs, clickToFollowingMs: timing.clickToFollowingMs, backfill: backfill === null ? null : { ms: backfill.ms, bytesRead: backfill.bytesRead ?? null, pid: backfill.pid }, restarted: timing.restarted, ended });
   }
+  // the stored index's M4 (only under `reopen`, e2e:load-diag's): after IX-31's figures, the first session reopened with the
+  // store on and again with it off (reopenStep); a failure there loses none of the figures above
+  let reopen: ReturnType<typeof reopensEvidence> | { error: string } | undefined;
+  if (o.reopen !== undefined) {
+    sessions.forEach(({ session }, n) => o.reopen!.labels.set(session.id, `disk-${n + 1}`));
+    reopen = await reopenStep(scene, sessions.map((s) => s.session), recorded, { lastClosedAt, quietMs: o.quietMs }).catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
+  }
   return {
+    ...(reopen !== undefined && { reopen }),
     figure: "IX-31 as amended: sessions read from disk and never started, each opened in turn once the one before it was let go; from the one ⌘-click to the first fs.followState following, timed in the page, the same measure on a head and on master (the bar is the spec's); an open whose first attempt restarted is kept and left out of the medians",
     count: o.count,
     transcriptMiB: o.bytes / 1_048_576,
@@ -455,6 +478,63 @@ export async function eventFollowStep(scene: Scene, o: { count: number; bytes: n
     writeMs, // what writing the transcripts added to the step
     ...eventFollowFigures(opens),
   };
+}
+
+/**
+ * The stored index's M4 (its spec, Acceptance 5: the fast load and the CPU per open). The last IX-31 open's follow waited
+ * out, so nothing follows any of the sessions; the first session's events checkpoint reported written, and the store's
+ * writes settled (the seam's `on` acknowledged after it); then that session reopened, which must load the checkpoint
+ * (fast: the file is as its first open left it), closed and its follow waited out; the store switched off (acknowledged);
+ * the same session reopened again, a read from nothing, and closed; the store switched back on. Each reopen after
+ * `quietMs` with nothing asked, timed in the page from its one click to its `following` (openTiming). Answers the
+ * reopens' evidence (load-release.ts reopensEvidence), which scripts/index-reading.mjs judges. Throws when a reopen is not
+ * following within 180 s or a follow has not ended within 120 s of its tab's close.
+ */
+async function reopenStep(scene: Scene, sessions: readonly SceneSession[], recorded: () => Promise<EventReadRecorder>, o: { lastClosedAt: number; quietMs: number }) {
+  const target = sessions[0]!;
+  const last = sessions.at(-1)!;
+  const lines = () => probeLines(scene.probeDir) as unknown as ReleaseLine[];
+  const waitFor = async <T>(read: () => T | null | Promise<T | null>, timeoutMs: number, what: string): Promise<T> => {
+    for (const deadline = Date.now() + timeoutMs; ; ) {
+      const found = await read();
+      if (found !== null) return found;
+      if (Date.now() > deadline) throw new Error(`the stored index's reopens: ${what}`);
+      await sleep(SEC);
+    }
+  };
+  const ended = (session: SceneSession, since: number) => waitFor(async () => followEnded(lines(), (await recorded()).states, session.id, since), 120 * SEC, 'a follow was neither released nor stopped within 120 s of its tab\'s close');
+  // the seam: `on` or `off` written, then its acknowledgement after the request, once the store's queued writes settled
+  const switchStore = async (enabled: boolean) => {
+    const askedAt = Date.now();
+    writeRequest(scene.probeDir, INDEX_STORE_REQUEST_FILE, enabled ? 'on' : 'off');
+    await waitFor(() => storeSwitchedAfter(lines(), enabled, askedAt), 30 * SEC, `the store was not acknowledged ${enabled ? 'on' : 'off'} within 30 s`);
+    return askedAt;
+  };
+  const reopen = async (session: SceneSession) => {
+    await sleep(o.quietMs);
+    const since = Date.now();
+    await openTabOnce(scene.page, session);
+    const timing = await waitFor(async () => {
+      const { clicks, states } = await recorded();
+      return openTiming(clicks, states, session.address, session.id, since - SEC);
+    }, 180 * SEC, 'a reopen was not following within 180 s of its click');
+    await sleep(1_500); // a probe period past the following, so the engine host's lines hold the reopen on both sides
+    const closedAt = Date.now();
+    await menu(scene.app, 'tab.close');
+    await expect(mainTabById(scene.page, `session:${session.address}`)).toHaveCount(0, { timeout: 10 * SEC });
+    session.tab = false;
+    return { open: { clickAt: timing.clickAt, followingAt: timing.followingAt, clickToFollowingMs: timing.clickToFollowingMs, restarted: timing.restarted }, closedAt };
+  };
+  await ended(last, o.lastClosedAt);
+  // writes settled first: the reopened session's checkpoint reported, then every queued write through
+  await waitFor(() => storeWriteBefore(lines(), target.id, 'events', Date.now()), 60 * SEC, "the reopened session's events checkpoint was not reported written within 60 s of its first read").catch(() => null);
+  await switchStore(true);
+  const on = await reopen(target);
+  await ended(target, on.closedAt);
+  const offAskedAt = await switchStore(false);
+  const off = await reopen(target);
+  await switchStore(true);
+  return reopensEvidence(lines(), target.id, { on: on.open, off: off.open, offAskedAt });
 }
 
 /**

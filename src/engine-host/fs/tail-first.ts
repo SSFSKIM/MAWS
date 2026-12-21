@@ -9,7 +9,7 @@
 // since the earliest of them (`recent`), not from a listing of every agent the session ever started.
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
 import type { SubagentLookup } from './backfill';
-import type { FileReader } from './chain-follower';
+import type { FileReader, FileStat } from './chain-follower';
 import type { Follow } from './follow';
 
 const MIB = 1024 * 1024;
@@ -111,14 +111,14 @@ class FrozenReader implements FileReader {
 
   constructor(
     private readonly inner: FileReader,
-    private readonly at: { ino: number; size: number },
+    private readonly at: FileStat,
   ) {}
 
   get path(): string | undefined {
     return this.inner.path;
   }
 
-  async stat(): Promise<{ ino: number; size: number } | null> {
+  async stat(): Promise<FileStat | null> {
     const now = await this.inner.stat();
     if (now === null || now.ino !== this.at.ino || now.size < this.at.size) this.changed = true;
     return this.at;
