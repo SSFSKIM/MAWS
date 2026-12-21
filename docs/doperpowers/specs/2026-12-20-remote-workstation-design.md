@@ -15,6 +15,7 @@ The test: open MAWS while one machine sleeps, spot an approval in an unopened te
 - [x] (2026-12-20) Owner approved the cross-repository roadmap `a46a95e24`, proof before expansion.
 - [x] (2026-12-20) RW0: [X1 measurement contract](../../../test/support/rw/README.md) landed in #1192. Synthetic checks only; no performance result.
 - [x] (2026-12-21) RW1/RW2 fixture code landed, reader before producer on both releases. [X2 release pins and scope](2026-12-20-remote-workstation-interfaces.md#release-pair). Landing the tools does not close the hardware checks.
+- [x] (2026-12-21) Owner approved parallel development of isolated candidates after reproduction. [Delivery order](#delivery-order) retains the full baseline before product merges.
 - [ ] Matched baseline and first integrated proof before broad implementation.
 - [ ] Full journeys, compatibility, resource and daily-use verification.
 
@@ -101,6 +102,8 @@ A virtual-clock experiment on `413dfcb7b` isolated waits even before dialing: wi
 
 ## Delivery order
 
+**[binding — preserve a clean comparison without making diagnostic work wait on hardware]** After reproducing a problem on the pinned original, build and functionally test a fix on an isolated branch while the baseline proceeds. Keep [both reference builds](2026-12-20-remote-workstation-interfaces.md#release-pair) unchanged. This is not delivery of a child, approval of a new contract, or a performance verdict. The dependency map governs integration: complete and freeze the full RW3 baseline before merging any product change or timing a candidate for comparison. No speedup claim without matched evidence. All safety, performance and expansion gates still apply.
+
 1. Establish evidence on real user paths; include host timing, renderer timing and route time without collecting transcript contents. Reproduce failures before choosing the transport work.
 2. Prove one end-to-end slice: start or wake the app, open a real remote session, read, send, lose the connection, recover the outcome and switch back during a large transfer. In parallel, an unopened terminal session requests approval, one host stays silent and a second device answers. Verify attention, partial coverage and the action’s disappearance without opening that session. Show both session kinds and a mixed-version fallback. Review the experience before expanding it.
 3. Extend across the full set of supervision and cold-history flows, remote folders, Git, terminal, previews, machine setup and agent peer controls. Keep the fast path under pressure as scope grows.
@@ -128,7 +131,7 @@ A virtual-clock experiment on `413dfcb7b` isolated waits even before dialing: wi
 
 ### RW3 · Establish the matched baseline — spike (integrated)
 
-**Purpose.** Determine where the waits really are before optimizing. **Acceptance.** Commit findings under `docs/doperpowers/ledgers/` with exact reference pins and rerun commands, workload and hardware, private-safe aggregate distributions and failures, attribution by stage and confidence. Run RW1 and RW2 together through both real producers. Compare host work, route establishment, freshness, queuing and rendering; separate cached first view from current. Publish the predeclared set of bad paths and quantitative or absolute bars, plus any unsupported-before paths (new capabilities take absolute and behavioral checks). Reproduce with controlled faults and validate on isolated real hardware. Promote supported hypotheses, discard contradicted ones. Do not wait for a user’s live incident to prove a reproducible fault. A missing required baseline blocks the affected comparison; it is not a reason to change the goal. **Blocked-by:** RW1, RW2; **external:** authorized measured hardware, paired test hosts and isolated network access for the real runs. **Contracts:** X1, X2. Inherits all empirical unknowns; this is the baseline gate, not code. Use the pre-change product for later comparisons; hold its measurement build and scripts reproducible even if hardware availability forces a rerun.
+**Purpose.** Determine where the waits really are before choosing which optimizations to integrate. **Acceptance.** Commit findings under `docs/doperpowers/ledgers/` with exact reference pins and rerun commands, workload and hardware, private-safe aggregate distributions and failures, attribution by stage and confidence. Run RW1 and RW2 together through both real producers. Compare host work, route establishment, freshness, queuing and rendering; separate cached first view from current. Publish the predeclared set of bad paths and quantitative or absolute bars, plus any unsupported-before paths (new capabilities take absolute and behavioral checks). Reproduce with controlled faults and validate on isolated real hardware. Promote supported hypotheses, discard contradicted ones. Do not wait for a user’s live incident to prove a reproducible fault. A missing required baseline blocks the affected comparison; it is not a reason to change the goal. **Blocked-by:** RW1, RW2; **external:** authorized measured hardware, paired test hosts and isolated network access for the real runs. **Contracts:** X1, X2. Inherits all empirical unknowns; this is the baseline gate, not code. Use the pre-change product for later comparisons; hold its measurement build and scripts reproducible even if hardware availability forces a rerun.
 
 ### RW4 · Shared remote runtime and fast attachment — spec (MAWS)
 
@@ -217,7 +220,7 @@ Full session control and review from mobile or web is later, not this delivery; 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
 | RW0 | direct | `a46a95e24` | MAWS #1192 `c4e72377e` | landed | `rw-x1.1` at `15be05fb8`; [gate](https://github.com/SSFSKIM/MAWS/actions/runs/50579269195) |
-| RW1 | direct | `1bce13f54` | MAWS #1195, #1201, #1200 | verification open | Native reader `b9a33444d`, continuation regression `2f5f735eb`, peer reader `2b7999e61`; hardware and route coverage outstanding |
+| RW1 | direct | `1bce13f54` | MAWS #1195, #1201, #1200, #1206 | verification open | Native reader `b9a33444d`, continuation regression `2f5f735eb`, peer reader `2b7999e61`, paired preflight `8b22e58b6`; hardware and route coverage outstanding |
 | RW2 | direct | `1bce13f54` | [doperpowers #925](https://github.com/SSFSKIM/doperpowers/pull/925), [#929](https://github.com/SSFSKIM/doperpowers/pull/929) | verification open | Terminal producer `fd3bc71e9`, peer producer `c26fb9d61`; two-host evidence outstanding |
 | RW3 | spike | — | — | not-dispatched | RW1 + RW2; measured access |
 | RW4 | spec | — | — | not-dispatched | RW3 |
