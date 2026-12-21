@@ -3,7 +3,7 @@ import type { SetupIntent } from '../sessions/intent';
 import { awaitsChatFolder, inChatFolder } from './chat-folder';
 import { coversHome } from './machine-home';
 
-const HOME = '/Users/kim';
+const HOME = '/Users/me';
 
 describe('the folder of a chat in no project', () => {
   it('is told by its shape, itself and all inside it; its parent and any other folder there are not one', () => {
