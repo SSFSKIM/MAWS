@@ -1,0 +1,85 @@
+The attention sidebar: /complete and /snooze in a terminal session, from a mod
+(docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Commands" and "Empirical unknowns"; mods/maws-triage;
+scenarios/pass3/attention-triage-mod.mjs; fixtures/uxwave/attention-triage-*-2.1.337.json; tests in
+attention-triage-mod.test.mjs; engine 2.1.337, the scripted Messages API stand-in, nothing spent; 2026-12-22)
+
+Questions. (a) Does a mod's registered command run in a terminal session while a turn runs, and what does it leave in the
+transcript? (b) Which documented route installs a local mod for the person's own sessions and removes it cleanly, and
+what does it touch? (c) What does the mod do in a session MAWS runs?
+
+Verdict.
+  (a) Yes, with `immediate: true` on the registration. The command runs at once in the middle of a turn, in a terminal
+      and in a background job through `claude attach`; it starts no turn and sends no request. It leaves two `system`
+      rows. While a turn runs, the engine neither draws nor writes them until the turn ends.
+  (b) The skills folder: copy the mod to `<config home>/skills/maws-triage`, delete that folder to undo. One folder is
+      touched and nothing else. The marketplace route works too, but leaves traces in settings.json and `plugins/`.
+  (c) Nothing: with `isTerminalOnly: true` a headless engine neither lists nor runs either command.
+
+(a) The run and its rows.
+  1. Idle, two rows, the second the child of the first:
+       {"type":"system","subtype":"local_command","isMeta":false,"level":"info","content":
+        "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>2h</command-args>"}
+       {"type":"system","subtype":"local_command","isMeta":false,"level":"info","isDisplayOnly":true,
+        "commandRun":{"command":"snooze","args":"2h","plugin":"maws-triage"},
+        "content":"<local-command-stdout>maws-triage: Snoozed until today at 10:11.</local-command-stdout>"}
+     No `user` row, no caveat row, no `origin`, no `promptSource`, no `turn_duration`. (`/clear` in the same runs writes
+     the older form: a caveat and a `user` row holding `<command-name>`.) The command in an empty session writes the
+     transcript too, so a file can hold these rows and no prompt.
+  2. While a turn runs the act's file is written at once, but the rows are not. They come after the turn's last
+     `assistant` row and before its `turn_duration`, with the times at which the commands ran, so they are older than the
+     rows above them. Their output row has no `isDisplayOnly`.
+  3. The rows are always a little later than the act's own `at` (0.01 to 0.8 s here). A reader that took the command's
+     row for a prompt of the person's would undo the act it belongs to.
+  4. The answer is not on screen until the turn ends, so the mod also raises it as a toast then.
+  5. The model. No request's tools or skill listing names either command. The next prompt's request does carry the
+     `<command-name>` row of each command run since, as for every local command, and the answer only of one that ran
+     during a turn (`isTextDisplayOnly` is honoured on an idle run alone).
+  6. The typed arguments are in the rows only while the module has a single `command.run` hook. With two, the engine
+     writes `<command-args></command-args>` and `args: ""`, so the mod answers both commands in one hook.
+  7. `$.session.id()` read at the run is the conversation's: the new one after `/clear`. Also checked, not kept: plan
+     mode, don't-ask mode and the sandbox do not stop the file from being written. Keys typed while a permission dialog
+     is open go to the dialog, as for any command.
+
+(b) The install. Every file of settings.json, plugins/ and skills/ was compared before and after each step.
+  1. The skills folder (documented: code.claude.com/docs/en/plugins/loading.md, "Find where a plugin came from": a plugin
+     directory with a `.claude-plugin/plugin.json` under `~/.claude/skills/` loads as `<name>@skills-dir`).
+       Install: copy the folder. Added: its own four files. Changed: nothing. `claude plugin list --json` then lists
+         maws-triage@skills-dir, scope user, enabled. It is no skill: no listing the model gets names it.
+       Remove: delete the folder. Changed: nothing. A new session answers "Unknown command: /snooze".
+       Left: an empty `skills/` when there was none before.
+       A session that was started with the mod follows the folder: on deletion it unloads the mod, on return it loads it
+         again, each time with one `system` row (`informational`, "maws-triage: hooks.json changed ..."). One started
+         without it was not tried; the documentation says the next session loads it.
+       The engine loads the folder in place and wrote nothing into it. It may be blocked by an organization's managed
+         settings (`strictPluginOnlyCustomization`, `strictKnownMarketplaces`), without an error. A person can switch it
+         off themselves with `"maws-triage@skills-dir": false` under `enabledPlugins`.
+  2. A marketplace: a folder with `.claude-plugin/marketplace.json` listing the mod by a relative source, then
+       claude plugin marketplace add <folder>
+       claude plugin install maws-triage@maws --scope user
+     and to undo
+       claude plugin uninstall maws-triage@maws --scope user
+       claude plugin marketplace remove maws
+     Install writes settings.json (`extraKnownMarketplaces`, `enabledPlugins`), plugins/known_marketplaces.json,
+     plugins/installed_plugins.json and a copy under plugins/cache/. After the undo the person's other settings are as
+     they were, but there remain `"extraKnownMarketplaces": {}`, both plugins/ records emptied, and the cached copy with
+     an `.orphaned_at` mark (documented: swept after 14 days, and only while another plugin is installed). The mod is
+     still read from the marketplace's folder, so that folder has to stay.
+  3. Not a way to install: `--plugin-dir` and CLAUDE_CODE_PLUGIN_DIRS. The first is for one session, and an interactive
+     one writes `tsconfig.json` and `.claude-plugin/types/` into the folder, so it must not name the folder inside the
+     signed app or a checkout; the second is one variable the person may have set already.
+  So: MAWS copies the folder to `<config home>/skills/maws-triage`, replaces the copy when its own is newer, and deletes
+  only a folder there whose plugin.json is named maws-triage.
+
+(c) The engine as MAWS runs it (stream-json, `--setting-sources user,project,local`, CLAUDE_CODE_ENTRYPOINT sdk-ts), in a
+  home with the mod in its skills folder. system/init lists the plugin (maws-triage@skills-dir), and neither command in
+  `slash_commands`, `skills` or initialize's `commands`. A prompt that is `/complete` or `/snooze 2h` reaches no hook, writes
+  no file and sends no request: the engine answers "/complete isn't available in this environment." and a result with
+  num_turns 0. MAWS's composer takes both names itself, so it does not get that far.
+
+Method. The arms are terminal, background, skills, marketplace and headless. Each has a scratch HOME, CLAUDE_CONFIG_DIR and
+  working folder and an environment of its own, the API on loopback, and no official marketplace, updater or other
+  traffic. The interactive engine runs in tmux on a server of its own; the background arm's supervisor is that scratch
+  home's (cold start transient, no service installed) and is stopped at the end. 2.1.337 is the npm package's binary. The
+  same arms on 2.1.354, the release of the day, gave the same rows, files and answers (not kept).
+  A trap: a working folder below the person's home makes the engine read that home's `.claude/skills` and CLAUDE.md as a
+  project's, whatever CLAUDE_CONFIG_DIR says. The scenario's is under /tmp.
