@@ -20,7 +20,7 @@ import { useSettings } from '../../stores/settings';
 import { useNotices } from '../../stores/notices'; // E3
 import { useTranscriptStore } from '../../stores/transcript';
 import { registerSlashWidget } from '../mentions/widgets'; // C11
-import { attachmentsOf, docOf, hardBreak, paragraph, pastedNode, textNode } from './doc';
+import { attachmentsOf, docOf, hardBreak, mentionNode, paragraph, pastedNode, textNode } from './doc';
 import { DRAFT_DELAY_MS } from './drafts';
 import { Editor, type DraftPort, type EditorHandle } from './Editor';
 import { UNAVAILABLE_TITLE } from './nodes/Pasted';
@@ -74,6 +74,14 @@ it('accents just a recognized leading text command, even when the catalogue arri
     act(() => void handle.current!.fill(text, 'replace'));
     expect(accent()).toEqual([]);
   }
+  const command = textNode('/plugin:check');
+  const file = mentionNode({ kind: 'file', id: 'a.ts', label: 'a.ts' });
+  act(() => handle.current!.replaceDoc(docOf([paragraph(command, file)])));
+  expect(accent()).toEqual([]);
+  const chip = pastedNode({ id: 'quoted', kind: 'text', name: 'Excerpt', lines: 1, text: 'check this' });
+  act(() => handle.current!.replaceDoc(docOf([paragraph(command, chip)])));
+  expect(handle.current!.serialize().content).toMatch(/^\/plugin:check\n\n[\s\S]*check this/);
+  expect(accent()).toEqual(['/plugin:check']);
   act(() => void handle.current!.fill('/plugin:check\nnotes', 'replace'));
   expect(accent()).toEqual(['/plugin:check']);
   act(() => useCatalogStore.getState().apply(APP, { ...catalog, revision: 2, terminalOnly: ['plugin:check'] }));

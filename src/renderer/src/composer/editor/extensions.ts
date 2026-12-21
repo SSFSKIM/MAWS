@@ -82,8 +82,12 @@ const SlashCommand = (env: () => EditorEnv) =>
               if (!paragraph || !text?.startsWith('/')) return null;
               const token = /^\/\S+/.exec(text)?.[0];
               if (!token) return null;
-              // A mention or pasted atom touching the name is not a token boundary.
-              if (token.length === text.length && paragraph.childCount > 1 && paragraph.child(1).type.name !== 'hardBreak') return null;
+              // A framed paste starts with newlines on the wire. A mention runs straight into the name.
+              if (token.length === text.length && paragraph.childCount > 1) {
+                const next = paragraph.child(1);
+                const framed = next.type.name === PASTED && next.attrs.kind === 'text' && typeof next.attrs.text === 'string';
+                if (next.type.name !== 'hardBreak' && !framed) return null;
+              }
               const { catalog, widgets } = env();
               if (cached?.catalog !== catalog || cached.widgets !== widgets) {
                 const names = new Set(slashItems(catalog, widgets).filter((item) => item.action.kind === 'text').map((item) => item.name));
