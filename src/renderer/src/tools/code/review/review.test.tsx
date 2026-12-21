@@ -1973,12 +1973,12 @@ describe('review tool', () => {
   it.each([
     ['/repo/README.md', '/repo/README.md', 'something else'],
     ['src/README.md', '/repo/src/README.md', 'the change'],
-    ['~/README.md', '/home/person/README.md', 'the change'],
+    ['~/README.md', '/home/user/README.md', 'the change'],
     ['./~/README.md', '/repo/~/README.md', 'the change'],
   ])('checks the recorded edit against the current line and returns to the reported path: %s', async (file, resolved, current) => {
     const roster = useMachines.getState();
     offs.push(() => useMachines.setState(roster));
-    roster.applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-11-16T10:00:00.000Z', generation: 0, home: '/home/person' }]);
+    roster.applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-11-16T10:00:00.000Z', generation: 0, home: '/home/user' }]);
     const b = builder();
     b.turn('user');
     b.toolUse('edit', 'Edit', { file_path: file, old_string: 'old', new_string: 'the change' }, 'm1', 0);
