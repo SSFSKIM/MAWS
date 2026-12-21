@@ -55,6 +55,7 @@ export async function prestartLaunch(s: Setup, intent: SetupIntent, browserSocke
   const verdict = await judgeIntent(s, intent, { startAnyway: false, relay: 'cached' });
   if (verdict.kind === 'rejected') return { skip: `${verdict.outcome.status}: a start would be refused` };
   if (verdict.kind === 'card') return { skip: `${verdict.outcome.status}: a start would show its card` };
+  if (verdict.ownFolder) return { skip: 'own_folder: the chat’s folder is made at Send' };
   const gate = await s.launchGate();
   if (gate !== null) return { skip: `launch_gate: ${gate.reason}` };
   const served = await servedSet(s, wantedSet(s, intent));

@@ -26,6 +26,7 @@ import { homedir } from 'node:os';
 import type { AppSessionId, MessageUuid, ProjectId, SessionId } from '@shared/graph/ids';
 import type { LaunchedBy, Lineage, SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
+import { inChatFolder } from '@shared/machine/chat-folder';
 import { branchName } from '@shared/sessions/branch';
 import type { Holder, TranscriptSummary } from '@shared/wire/store';
 import type { Db, Value } from './db';
@@ -496,8 +497,8 @@ export class SessionStore {
       const kept = existing !== null && summary.relocatedCwd === null && summary.directory === null ? existing : null;
       const location = kept === null ? locate(summary.relocatedCwd ?? summary.directory) : null;
       // New chat (2026-10-01): the home directory is no project, so a chat that works in no project lists under Other
-      // sessions (a project already made for it stays)
-      const projectId = location === null ? ((kept?.project_id ?? null) as ProjectId | null) : this.projects.projectAt(location, summary.hasMessages && location.projectDirectory !== homeDirectory());
+      // sessions (a project already made for it stays); nor is the folder such a chat gets (2026-12-22), or one inside it
+      const projectId = location === null ? ((kept?.project_id ?? null) as ProjectId | null) : this.projects.projectAt(location, summary.hasMessages && location.projectDirectory !== homeDirectory() && !inChatFolder(location.projectDirectory ?? ''));
       // W9 (H2): the branch is what the transcript's latest record names, `HEAD` and empty being none. It is not kept from
       // the previous summary: a branch the engine stopped naming (a non-repository's `HEAD`, a detached checkout) must not
       // outlive it, and migration 3 cleared the `HEAD` an earlier summary stored.

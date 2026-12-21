@@ -22,7 +22,9 @@ import { runIntentSetup } from './setup';
 import { resumeRouteOf } from './launch-mapping'; // P5 O7 M9
 import { guardMachineRoute, newWorktreeSettings, relayHealthOf, type SettingsSite } from './machine-route'; // P5 O7 M9
 import type { Setup } from './setup-steps';
-import { trustStateOf } from './trust';
+import { homeOf, trustStateOf } from './trust';
+import { awaitsChatFolder } from '@shared/machine/chat-folder';
+import { ChatFolderRefused, makeChatFolder, mayTrustUnasked } from './chat-folders';
 
 export type Guarded = [StartOutcome, (() => Promise<void>) | null];
 type Rejection = Extract<StartOutcome, { status: 'invalid' | 'missing_directory' | 'refused' }>;
@@ -36,7 +38,7 @@ export interface GuardContext {
   adopting?(appSessionId: AppSessionId): boolean; // ticket 851: whether this spine asked a prestart for the intent (taken once)
 }
 
-export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: SetupIntent, args: { message: FirstMessage | null; options: StartOptions }): Promise<Guarded> {
+export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: SetupIntent, args: { message: FirstMessage | null; options: StartOptions; inHome?: true }): Promise<Guarded> {
   const appSessionId = intentIn.appSessionId;
   // P3-H (Decision Log 88): a start that must run no turn, refused before anything is written while a message would go
   if (args.options.requireEmptyMessage && (args.message !== null || intentIn.message !== null)) return [pendingMessageRefusal(appSessionId), null];
@@ -50,10 +52,29 @@ export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: Se
   intent = await ctx.bindTrust(intent, true, args.options.trust);
   intent = await ctx.putIntent(intent);
 
-  const verdict = await judgeIntent(s, intent, { startAnyway: args.options.startAnyway === true, relay: 'probe' });
+  const verdict = await judgeIntent(s, intent, { startAnyway: args.options.startAnyway === true, relay: 'probe', inHome: args.inHome });
   if (verdict.kind === 'rejected') return [await ctx.rejectIntent(appSessionId, verdict.outcome), null];
   if (verdict.kind === 'card') return [verdict.outcome, null];
   const { route, directFallback } = verdict;
+  // a chat in no project: its folder, made once nothing else would stop the start, and its location from here on, so a
+  // retry goes back to it; trusted without a question here alone, in the start that made it (chat-folders.ts)
+  let madeFolder: string | undefined;
+  if (verdict.ownFolder) {
+    let path: string;
+    try {
+      path = await makeChatFolder(s.chatFolders);
+    } catch (error) {
+      if (!(error instanceof ChatFolderRefused)) throw error;
+      return [await ctx.rejectIntent(appSessionId, { status: 'invalid', appSessionId, field: 'location', message: error.message }), null];
+    }
+    const declined = intent.trust === 'declined';
+    intent = await ctx.putIntent({ ...intent, location: { kind: 'directory', path }, trust: 'unanswered', trustKey: null, progress: { ...intent.progress, trustRecorded: false }, updatedAt: s.now() });
+    const trust = await trustStateOf(path, { git: s.git, env: s.env });
+    if (!trust.trusted) {
+      if (declined || !(await mayTrustUnasked(path, s.chatFolders, trust))) return [{ status: 'needs_trust', appSessionId, trust }, null];
+      madeFolder = path;
+    }
+  }
 
   // guards passed: the pin is minted once and kept across retries; a bootstrap an interrupted attempt left goes
   let progress = intent.progress.lastFailure === null ? intent.progress : { ...intent.progress, lastFailure: null }; // a new attempt
@@ -62,7 +83,7 @@ export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: Se
   if (progress !== intent.progress) await ctx.putIntent({ ...intent, progress, updatedAt: s.now() });
   // ticket 851 (D4): an intent whose prestart this spine asked offers the host its engine
   const adopt = ctx.adopting?.(appSessionId) === true;
-  return [{ status: 'starting', appSessionId }, () => runIntentSetup(s, appSessionId, { route, directFallback, ...(adopt && { adopt }) })];
+  return [{ status: 'starting', appSessionId }, () => runIntentSetup(s, appSessionId, { route, directFallback, ...(adopt && { adopt }), ...(madeFolder !== undefined && { madeFolder }) })];
 }
 
 // What an intent's start guards answer of the intent as the start has written it, writing nothing: a rule's rejection
@@ -70,9 +91,9 @@ export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: Se
 // Ticket 851 (docs/doperpowers/plans/2026-11-24-prestart-engine.md, D8): the prestart asks the same with `relay:
 // 'cached'`: the relay's last health is read, never a fresh probe; one known down is the relay's card, with no fallback
 // to the direct route, and a cold cache (no fresh check) judges nothing.
-export type IntentVerdict = { kind: 'rejected'; outcome: Rejection } | { kind: 'card'; outcome: StartOutcome } | { kind: 'passed'; route: Route; directFallback: boolean };
+export type IntentVerdict = { kind: 'rejected'; outcome: Rejection } | { kind: 'card'; outcome: StartOutcome } | { kind: 'passed'; route: Route; directFallback: boolean; ownFolder: boolean /* a chat in no project whose folder is made next, its trust not judged yet */ };
 
-export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAnyway: boolean; relay: 'probe' | 'cached' }): Promise<IntentVerdict> {
+export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAnyway: boolean; relay: 'probe' | 'cached'; inHome?: true }): Promise<IntentVerdict> {
   const appSessionId = intent.appSessionId;
   const reject = (outcome: Rejection): IntentVerdict => ({ kind: 'rejected', outcome });
   const verdict = await checkLocation(s, intent, { forStart: true });
@@ -80,7 +101,8 @@ export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAn
     return reject(verdict.kind === 'invalid' ? { status: 'invalid', appSessionId, field: verdict.field, message: verdict.message } : { status: 'missing_directory', appSessionId, directory: verdict.directory });
   }
   const location = intent.location!; // checkLocation refuses a New chat with no project chosen
-  const dirs = await checkAdditionalDirectories(intent, await sessionDirectoryOf(s, location));
+  const ownFolder = opts.inHome !== true && awaitsChatFolder(intent, homeOf(s.env));
+  const dirs = await checkAdditionalDirectories(intent, ownFolder ? null : await sessionDirectoryOf(s, location));
   if (!dirs.ok && dirs.kind === 'invalid') return reject({ status: 'invalid', appSessionId, field: dirs.field, message: dirs.message });
   if (intent.kind === 'fork') {
     // E3: a side thread forks a parent with a turn running, which is the moment it exists for (Design §3)
@@ -103,8 +125,8 @@ export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAn
   if (machine !== null && 'refused' in machine) return reject({ status: 'invalid', appSessionId, ...machine.refused });
 
   // the card outcomes: the message stays with the intent until the card's continuation, a release or the handoff
-  const trust = await trustStateOf(trustDirectoryOf(location), { git: s.git, env: s.env });
-  if (!trust.trusted && intent.trust === 'unanswered') return { kind: 'card', outcome: { status: 'needs_trust', appSessionId, trust } };
+  const trust = ownFolder ? null : await trustStateOf(trustDirectoryOf(location), { git: s.git, env: s.env });
+  if (trust !== null && !trust.trusted && intent.trust === 'unanswered') return { kind: 'card', outcome: { status: 'needs_trust', appSessionId, trust } };
   if (machine !== null) return { kind: 'card', outcome: { status: 'relay_unreachable', appSessionId, health: machine.relay } };
   let directFallback = false;
   if (route === 'gateway') {
@@ -118,7 +140,7 @@ export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAn
       }
     }
   }
-  return { kind: 'passed', route, directFallback };
+  return { kind: 'passed', route, directFallback, ownFolder };
 }
 
 // P3-H (P3 Decision Log 88): a `requireEmptyMessage` start meeting a first message, in the request or retained (an

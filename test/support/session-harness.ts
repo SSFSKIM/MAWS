@@ -114,6 +114,7 @@ export class SessionHarness {
       intents: gatedIntents(new FileIntentStore(join(this.userData, 'sessions', 'intents')), this.gate),
       bootstraps: new BootstrapNotes(join(this.userData, 'sessions', 'bootstraps')),
       userData: this.userData,
+      chatFolders: join(this.home, 'MAWS'),
       env: this.env,
       emit: (name, payload) => this.record(name, payload),
       trash: async (path) => {

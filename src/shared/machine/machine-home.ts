@@ -9,6 +9,7 @@
 import { realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { sep } from 'node:path';
+import { inChatFolder } from './chat-folder';
 
 let real: string | null = null;
 let homes: readonly string[] | null = null;
@@ -43,11 +44,13 @@ export function machineHomes(): readonly string[] {
 }
 
 /**
- * Whether `root` (a realpath) is one of the homes or an ancestor of one: a root that reaches a whole home tree. Both are
+ * Whether `root` (a realpath) is one of the homes or an ancestor of one: a root that reaches a whole home tree; or the
+ * folder of a chat in no project, or in one (2026-12-22: such a chat worked in the home, and stays as far out of reach). Both are
  * compared in one Unicode form (NFC, the trust key's), so a home named in decomposed form is still the home.
  */
 export function coversHome(root: string, home: string | readonly string[] = machineHomes()): boolean {
   const at = root.normalize('NFC');
+  if (inChatFolder(at)) return true;
   const prefix = at.endsWith(sep) ? at : at + sep;
   return (typeof home === 'string' ? [home] : home).some((h) => {
     const real = h.normalize('NFC');

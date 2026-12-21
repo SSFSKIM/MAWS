@@ -117,6 +117,7 @@ import { createSpineView } from './sessions/spine-view';
 import { stopParts, type Part } from './stop-parts';
 import { allSettling, Work, type Settling } from './work';
 import { startYield } from './sessions/yield';
+import { chatFoldersParent } from './sessions/chat-folders';
 import { keptEnds, startReleaseEnder } from './sessions/release-end'; // MAWS #974
 import { startHeldReader } from './sessions/held-reader'; // MAWS #974
 import { HELD_TAKEN_FILE, readHeldTaken, serializeHeldTaken } from './sheet/held'; // MAWS #974
@@ -697,6 +698,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       intents,
       bootstraps: new BootstrapNotes(join(sessionsDir, 'bootstraps')),
       userData: profile,
+      chatFolders: chatFoldersParent({ profile, env: deps.env, home: deps.home, platform: process.platform }),
       env: engineEnv,
       emit: bus.emit,
       trash: trashFor(deps.env, deps.trash), // the e2e seam (MAWS_E2E_TRASH_DIR) or the OS trash

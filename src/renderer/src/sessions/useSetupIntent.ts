@@ -4,6 +4,7 @@
 // the intent is C10's whole `SetupIntent` (C7 reads a subset) and `patch` takes C10's patch (C7 writes a subset).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
+import { awaitsChatFolder } from '@shared/machine/chat-folder';
 import type { UserEngineDefaults } from '@shared/ipc/schema/settings';
 import type { PermissionMode } from '@shared/graph/enums';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -15,6 +16,7 @@ import { defaultBranchName, type WorktreeInfo } from '@shared/sessions/worktree'
 import type { ModelInfo, ModelListOrigin, SetupIntentHook as ComposerSetupIntentHook, SetupProject } from '../composer/setup-intent';
 import { ipc } from '../ipc/client';
 import { useCommand } from '../ipc/query';
+import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { useSettings } from '../stores/settings'; // W3
 import { patchIntent, startIntent, type HookResult } from './setup-actions';
@@ -89,6 +91,8 @@ function checkoutOf(worktrees: readonly WorktreeInfo[], path: string): WorktreeI
 }
 
 const NO_PROJECT_LABEL = 'No project';
+// Where a chat in no project works (the owner's ruling of 2026-12-22): a folder of its own, made at Send.
+export const OWN_FOLDER = 'This chat gets a new folder of its own when you send the first message';
 
 // What the project row shows of an intent, from the project the index knows and what git reported about the location's
 // repository (null while it is read): the chip's words and tooltip path, the read-only branch, and the Worktree
@@ -327,9 +331,12 @@ export function useSetupIntent(appSessionId: AppSessionId): SetupIntentHook | nu
   // P5 O7 M4: the machine the tab's machine menu chose, where Send spawns it (null: the intent's own)
   const target = useSpawnTarget(appSessionId, project?.org?.key ?? null);
   const { options, facts, trustError, recheck } = useSetupOptions(appSessionId, intent, target);
+  const home = useMachines((s) => s.machines.get(ipc.localMachine)?.home ?? null);
   return useMemo(() => {
     if (intent === null || started) return null;
-    const shown = projectFacts(intent, project, facts);
+    const described = projectFacts(intent, project, facts);
+    const ownFolder = home !== null && awaitsChatFolder(intent, home);
+    const shown = ownFolder ? { ...described, path: OWN_FOLDER, ownFolder } : described;
     return {
       intent,
       options,
@@ -352,5 +359,5 @@ export function useSetupIntent(appSessionId: AppSessionId): SetupIntentHook | nu
         },
       },
     };
-  }, [appSessionId, intent, started, event, project, options, facts, trustError, recheck]);
+  }, [appSessionId, intent, started, event, project, options, facts, trustError, recheck, home]);
 }
