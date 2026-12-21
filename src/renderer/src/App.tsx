@@ -34,6 +34,9 @@ import { connectVisibility } from './session/visibility';
 import { persistLayout } from './stores/layout';
 import { useSettings } from './stores/settings';
 import { usePeople } from './stores/people'; // P5 O8 M5
+import { connectTriageUndo } from './triage/acts';
+import { SnoozeMenuHost } from './triage/SnoozeMenu';
+import { connectTriage } from './triage/store';
 import { connectHidden } from './stores/hidden'; // UX wave U7, O-16
 import { connectTranscript } from './transcript/shell'; // C6
 // C8a start
@@ -233,6 +236,8 @@ export function App() {
   }, []);
   useEffect(() => connectPanelEvents(), []); // the summary's git.changed and fs.workflowChanged
   useEffect(() => void usePeople.getState().load(), []); // P5 O8 M5: the sidebar's People toggles, read once
+  useEffect(() => connectTriage(ipc), []); // the attention sidebar: what the person did with each session
+  useEffect(() => connectTriageUndo(), []);
   useEffect(() => connectHidden(), []); // UX wave U7, O-16: the sidebar's hidden sessions, read once and looked at as sessions change
   // Tool registration is the panel host's line (ruling O2). Never unregistered: a registration's disposer closes the
   // tool's tabs, which StrictMode's effect replay would do on every mount.
@@ -425,6 +430,7 @@ export function App() {
       {/* C7 end */}
       {/* C10 start: the small sheets (rename, fork, archive, delete, cleanup, archived sessions) */}
       <SessionDialogs />
+      <SnoozeMenuHost />{/* the attention sidebar */}
       {/* C10 end */}
       {/* C11 start: the route switch's confirm and pickDirectModel's dialog */}
       <GatewayDialogs />

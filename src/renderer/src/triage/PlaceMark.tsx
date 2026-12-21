@@ -1,0 +1,68 @@
+// The mark before a session's title in every list that places sessions
+// (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar"): what it waits for in the glyphs the
+// rest of the app draws (attention/glyph.ts), a dot for a message to the person, a turning ring while it runs, a hollow
+// one while it is open and nothing runs, a clock and a tick for what was put away.
+import type { ReactNode } from 'react';
+import { readable, useWhileShown } from '../app/shown';
+import { glyphFor, listedGlyph } from '../attention/glyph';
+import { GlyphMark } from '../attention/GlyphMark';
+import { selectPendingOf, useAttention } from '../stores/attention';
+import { useSessions } from '../stores/sessions';
+import { Mark } from '../ui/Mark';
+import type { Listing } from './places';
+
+const sessionsStore = readable(useSessions);
+const attentionStore = readable(useAttention);
+
+interface Drawn { label: string; tone: string; art: ReactNode; spin?: boolean }
+const DOT = <circle cx="10" cy="10" r="5" fill="currentColor" stroke="none" />;
+const RING = <circle cx="10" cy="10" r="5.2" strokeWidth="1.8" />;
+const ORBIT = <path d="M10 2.9a7.1 7.1 0 1 1-7.1 7.1" strokeWidth="2.4" />;
+const CLOCK = (
+  <g strokeWidth="1.8">
+    <circle cx="10" cy="10" r="7" />
+    <path d="M10 6v4l2.7 1.8" />
+  </g>
+);
+const TICK = <path d="m3.5 10.3 4.2 4.2 8.8-9" strokeWidth="2.1" />;
+const SHIELD = <path d="M10 2.1 3 4.9v4.2c0 4.2 2.8 7 7 8.9 4.2-1.9 7-4.7 7-8.9V4.9Z" strokeWidth="1.8" />;
+const ERROR = (
+  <>
+    <path d="M8.5 3.6a1.7 1.7 0 0 1 3 0l6.4 11a1.7 1.7 0 0 1-1.5 2.6H3.6a1.7 1.7 0 0 1-1.5-2.6Z" fill="currentColor" fillOpacity=".1" />
+    <path d="M10 7.4v3.7M10 14h.01" strokeWidth="1.9" />
+  </>
+);
+
+function drawn({ placed, running }: Listing, unknown: boolean): Drawn {
+  switch (placed.place) {
+    case 'completed':
+      return { label: 'Completed', tone: 'text-success', art: TICK };
+    case 'snoozed':
+      return { label: placed.quiet ? 'Quiet' : 'Snoozed', tone: 'text-fg-faint', art: CLOCK };
+    case 'attention':
+      if (placed.why === 'error') return { label: 'Stopped on an error', tone: 'text-danger', art: ERROR };
+      if (placed.why === 'reminder') return { label: 'Back from snooze', tone: 'text-info', art: CLOCK };
+      if (placed.why === 'addressed') return { label: 'Wrote to you', tone: 'text-info', art: DOT };
+      return { label: 'Needs you', tone: 'text-warning', art: SHIELD };
+    default:
+      if (running) return { label: 'Running', tone: 'text-accent', art: ORBIT, spin: true };
+      return { label: unknown ? 'Open elsewhere, its state not known' : 'Open, nothing running', tone: 'text-fg-faint', art: RING };
+  }
+}
+
+export function PlaceMark({ listing, className = '' }: { listing: Listing; className?: string }) {
+  const { id, placed } = listing;
+  const record = useWhileShown(sessionsStore, (s) => s.records.get(id));
+  const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, id));
+  const word = useWhileShown(sessionsStore, (s) => s.listed.get(id)?.state);
+  if (placed.why === 'blocked' && pending.length > 0) {
+    const glyph = record !== undefined ? glyphFor(record, null, pending) : listedGlyph(word ?? 'waiting', pending);
+    if (glyph.tone !== 'faint' && glyph.char !== '⌁') return <GlyphMark glyph={{ ...glyph, pulse: false }} className={`w-4 shrink-0 ${className}`} />;
+  }
+  const { label, tone, art, spin } = drawn(listing, record?.held?.state === 'unknown');
+  return (
+    <span role="img" aria-label={label} className={`inline-grid w-4 shrink-0 place-items-center ${tone} ${className}`}>
+      <Mark className={`size-3.5 ${spin === true ? 'animate-spin motion-reduce:animate-none' : ''}`}>{art}</Mark>
+    </span>
+  );
+}

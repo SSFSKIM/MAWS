@@ -15,6 +15,9 @@ import { useLayout } from '../stores/layout';
 import { EMPTY_REGISTRY } from '../stores/registry';
 import { useSessions } from '../stores/sessions';
 import { resetHidden } from '../stores/hidden'; // UX wave U7, O-16
+import { resetPlaces } from '../triage/places'; // the attention sidebar
+import { useShownHolds } from '../triage/shown';
+import { useTriage } from '../triage/store';
 import { TEST_FIXTURE_DIR } from '../../../../test/support/fixtures';
 import { loadScenario, type Scenario } from '../../../../test/support/scenario';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
@@ -78,6 +81,9 @@ export function resetShellStores(): void {
   projectReveal.setState({ pending: null });
   fillStores({ projects: [], sessions: [], digests: [], engine: [], attention: [], timeline: [] }, { loaded: false });
   useSessions.setState({ indexing: null, reconnecting: false, listed: new Map(), listedMachines: new Set(), members: new Map(), member: null, turnsSeen: new Map(), acted: new Map() }); // P5 O8 M2, M5: no other machine's rows; P5 O7 M10: no turns seen; UX wave U7 (ticket 407): no refused read; the UX wave, U9: nothing this window did
+  useTriage.setState({ loaded: true, unavailable: false, entries: new Map(), acting: new Map(), gone: new Set() }); // the attention sidebar: nothing done with any session
+  useShownHolds.setState({ holds: new Map(), left: new Map() });
+  resetPlaces();
   resetHidden(); // UX wave U7, O-16: nothing hidden, and the key not read yet
   useSessions.getState().applyRegistry(EMPTY_REGISTRY, TEST_MACHINE); // the project registry's M11: signed out, no registry record
   // P5 O6 M4: the store's per-machine reconciliation (revisions, tombstones) is no state `setState` reaches, and a

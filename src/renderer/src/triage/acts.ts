@@ -1,0 +1,153 @@
+// What the person does with a session from any list, and taking it back
+// (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Stored state" and "The sidebar"). Each act says in
+// a toast what it did, with Undo; ⌘Z undoes the last one still standing while no text field has the keyboard. An act
+// covers what the window showed of the session when it was made, so a later question brings the session back and the one
+// that was open does not.
+import type { AppSessionId } from '@shared/graph/ids';
+import type { CommandInput } from '@shared/ipc/schema';
+import { COVERS_NOTHING, type Triage } from '@shared/triage/state';
+import { ipc } from '../ipc/client';
+import { registerWindowUndo } from '../keymap/edit-claimants';
+import { openDialog } from '../sessions/dialogs';
+import { archiveSession, onAnotherMachine } from '../sessions/record-ops';
+import { toast } from '../stores/notices';
+import { useSessions } from '../stores/sessions';
+import { titleOf, TOLD } from './copy';
+import { coveredNow, inputOf, placesStore } from './places';
+import { applyEntry, keyOf, useTriage } from './store';
+
+type Undo = { id: AppSessionId; title: string; back(): Promise<boolean> }; // false: it had changed since
+const UNDO_MAX = 20;
+let undos: Undo[] = [];
+
+const say = (text: string, undo?: Undo) =>
+  toast({ id: 'triage', level: 'info', text, actions: undo === undefined ? [] : [{ label: TOLD.undo, run: () => void takeBack(undo) }], dismissible: true });
+const fail = (text: string) => toast({ level: 'danger', text, actions: [], dismissible: true });
+
+function remember(undo: Undo): Undo {
+  undos = [...undos, undo].slice(-UNDO_MAX);
+  return undo;
+}
+async function takeBack(undo: Undo): Promise<void> {
+  if (!undos.includes(undo)) return;
+  undos = undos.filter((other) => other !== undo);
+  if (!(await undo.back())) say(TOLD.changedSince(undo.title));
+}
+/** ⌘Z: the last act still to undo; false with none. */
+export function undoLast(): boolean {
+  const last = undos.at(-1);
+  if (last === undefined) return false;
+  void takeBack(last);
+  return true;
+}
+
+// The act this window sees still holding the session where it put it: repeated, it changes nothing. Of another machine's
+// session the service cannot tell that by itself.
+function standingOf(id: AppSessionId): number | null {
+  const kept = useTriage.getState().entries.get(id);
+  const placed = placesStore.getState().of.get(id)?.placed;
+  return kept !== undefined && placed !== undefined && !placed.quiet && placed.place === kept.state ? kept.revision : null;
+}
+
+async function act(id: AppSessionId, wanted: Pick<Triage, 'state' | 'until'> & { state: 'snoozed' | 'completed' | 'open' }, covers: Triage['covers'], text: (title: string) => string, unchanged?: (title: string) => string): Promise<boolean> {
+  const title = titleOf(id);
+  if (useTriage.getState().unavailable) {
+    fail(TOLD.older);
+    return false;
+  }
+  const standing = standingOf(id);
+  const end = useTriage.getState().begin(id, { ...wanted, at: new Date().toISOString(), covers });
+  const input: CommandInput<'triage.act'> = { session: keyOf(id, ipc.localMachine), ...wanted, covers, standing };
+  const result = await ipc.invoke('triage.act', input);
+  if (!result.ok) {
+    end();
+    fail(result.error.code === 'unknown_command' ? TOLD.older : result.error.message);
+    return false;
+  }
+  applyEntry(result.value.entry, ipc);
+  end();
+  if (!result.value.changed) {
+    if (unchanged) say(unchanged(title));
+    return true;
+  }
+  const { revision } = result.value.entry;
+  say(text(title), remember({
+    id, title,
+    back: async () => {
+      const undone = await ipc.invoke('triage.undo', { session: keyOf(id, ipc.localMachine), revision });
+      if (!undone.ok) {
+        fail(undone.error.message);
+        return true; // said already
+      }
+      if (undone.value.entry !== null) applyEntry(undone.value.entry, ipc);
+      return undone.value.undone;
+    },
+  }));
+  return true;
+}
+
+/** Puts the session away until `until` (ms), or until the person wakes it. */
+export const snooze = (id: AppSessionId, until: number | null): Promise<boolean> =>
+  act(id, { state: 'snoozed', until: until === null ? null : new Date(until).toISOString() }, coveredNow(id), (title) => TOLD.snoozed(title, until, Date.now()));
+
+export const complete = (id: AppSessionId): Promise<boolean> => act(id, { state: 'completed', until: null }, coveredNow(id), TOLD.completed, TOLD.alreadyCompleted);
+
+/** Back from snoozed, quiet or completed: whatever it said and the person has not read needs attention again. */
+export const wake = (id: AppSessionId): Promise<boolean> => act(id, { state: 'open', until: null }, COVERS_NOTHING, TOLD.back);
+
+/** Why the session cannot be moved to Working; null when it can. */
+export function workingRefusal(id: AppSessionId): string | null {
+  const input = inputOf(id);
+  if (input === null) return null;
+  return input.waits.length > 0 ? TOLD.waits : input.errorAt !== null ? TOLD.failed : null;
+}
+/** Files what the session said as dealt with, its transcript staying unread; refused while it waits for an answer. */
+export function moveToWorking(id: AppSessionId): Promise<boolean> {
+  const refusal = workingRefusal(id);
+  if (refusal !== null) {
+    say(refusal);
+    return Promise.resolve(false);
+  }
+  return act(id, { state: 'open', until: null }, coveredNow(id), TOLD.toWorking);
+}
+
+/** Archives the session, the existing sheet asking first while it runs or may run: that ends its process. */
+export async function archive(id: AppSessionId): Promise<boolean> {
+  const title = titleOf(id);
+  if (inputOf(id)?.running !== false) {
+    openDialog({ kind: 'archive', appSessionId: id });
+    return false;
+  }
+  const answer = await archiveSession(id);
+  if (!('archived' in answer)) {
+    fail('error' in answer ? answer.error : answer.skipped);
+    return false;
+  }
+  say(TOLD.archived(title), remember({
+    id, title,
+    back: async () => {
+      const result = await ipc.invoke('session.update', { appSessionId: id, patch: { archived: false } });
+      if (!result.ok) fail(result.error.message);
+      else if (onAnotherMachine(id)) useSessions.getState().noteUnarchived(id);
+      return true;
+    },
+  }));
+  return true;
+}
+
+/** `⌃X`, and the row's second button: complete, and once completed, archive. */
+export const completeOrArchive = (id: AppSessionId): Promise<boolean> => (placesStore.getState().of.get(id)?.placed.place === 'completed' ? archive(id) : complete(id));
+
+const TEXT = 'input, textarea, select, iframe, [contenteditable]:not([contenteditable="false"])';
+/** Edit › Undo takes back the last act while the keyboard is in no text field. */
+export function connectTriageUndo(): () => void {
+  const off = registerWindowUndo({
+    claims: (active) => undos.length > 0 && active.closest(TEXT) === null,
+    undo: () => void undoLast(),
+    redo: () => {},
+  });
+  return () => {
+    off();
+    undos = [];
+  };
+}
