@@ -258,6 +258,12 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-prose :is(h4, h5, h6) { font-size: var(--text-prose); }
 .transcript-prose strong { font-weight: 600; }
 .transcript-prose li::marker { color: var(--fg-muted); }
+/* A list's marks hang beside its text, so a line that wraps starts under the text (Streamdown sets them inside the line).
+   Numbers take the room their longest needs, since a hanging mark has none of its own. */
+.transcript-prose :is(ul, ol) { list-style-position: outside; padding-inline-start: 1.4em; }
+.transcript-prose ol { padding-inline-start: 1.7em; }
+.transcript-prose ol:is([start], :has(> li:nth-child(10))) { padding-inline-start: 2.3em; }
+.transcript-prose ol:has(> li:nth-child(100)) { padding-inline-start: 3em; }
 .transcript-prose blockquote { border-inline-start: 2px solid var(--border-strong); padding-inline-start: 14px; color: var(--fg-muted); }
 .transcript-prose :is([data-streamdown="table-wrapper"], [data-streamdown="code-block"]) {
   max-width: 100%;

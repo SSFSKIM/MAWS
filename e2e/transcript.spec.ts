@@ -1525,6 +1525,45 @@ test('a long token in prose wraps in a narrow transcript', async ({ harness }) =
   expect(harness.consoleErrors()).toEqual([]);
 });
 
+// A list item that wraps starts its next line under its text, not under its mark, at every depth and for a two-digit
+// number, with the mark inside the column. The items are put in an answer's prose with the classes Streamdown gives them.
+test('a wrapped list item hangs its mark beside its text', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, 'transcript/edit-and-receipt');
+  const items = await page.evaluate(async () => {
+    const block = document.querySelector('[data-transcript-scroller] .transcript-answer .transcript-prose > *')!;
+    const list = (tag: 'ul' | 'ol', depth: number): HTMLElement => {
+      const element = document.createElement(tag);
+      element.className = `list-inside ${tag === 'ul' ? 'list-disc' : 'list-decimal'} whitespace-normal [li_&]:pl-6`;
+      for (let i = 0; i < (tag === 'ol' ? 12 : 1); i++) {
+        const item = document.createElement('li');
+        item.className = 'py-1 [&>p]:inline';
+        item.append('Open the installed app and check that every session is still there. '.repeat(6));
+        if (depth > 0) item.append(list('ul', depth - 1));
+        element.append(item);
+      }
+      return element;
+    };
+    const lists = [list('ul', 1), list('ol', 0)];
+    block.append(...lists);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return lists.flatMap((element) => [...element.querySelectorAll('li')]).map((item) => {
+      const range = document.createRange();
+      range.selectNodeContents(item.firstChild!);
+      const lefts = [...range.getClientRects()].map((rect) => Math.round(rect.left));
+      return { lines: lefts.length, spread: Math.max(...lefts) - Math.min(...lefts), room: Math.round(lefts[0]! - item.parentElement!.getBoundingClientRect().left) };
+    });
+  });
+  expect(items).toHaveLength(14);
+  for (const item of items) {
+    expect(item.lines, 'the item wraps').toBeGreaterThan(1);
+    expect(item.spread, 'every line starts where the text does').toBeLessThanOrEqual(1);
+    expect(item.room, 'the mark has room inside the column').toBeGreaterThanOrEqual(18);
+  }
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
 // ---- UX wave U3b, landing 1 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, M6) -------------
 // The rows' pixels, which happy-dom cannot hold: the unit tests pin each row's structure, these scenes its widths,
 // heights and overlaps, what hovering moves and what the clipboard gets, on three fixtures written for them
