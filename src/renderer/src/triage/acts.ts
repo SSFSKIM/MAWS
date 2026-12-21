@@ -16,7 +16,7 @@ import { titleOf, TOLD } from './copy';
 import { coveredNow, inputOf, placesStore } from './places';
 import { applyEntry, keyOf, useTriage } from './store';
 
-type Undo = { id: AppSessionId; title: string; back(): Promise<boolean> }; // false: it had changed since
+export interface Undo { title: string; back(): Promise<boolean> } // false: it had changed since
 const UNDO_MAX = 20;
 let undos: Undo[] = [];
 
@@ -33,6 +33,8 @@ async function takeBack(undo: Undo): Promise<void> {
   undos = undos.filter((other) => other !== undo);
   if (!(await undo.back())) say(TOLD.changedSince(undo.title));
 }
+/** Says what was done, with an Undo that ⌘Z runs too, for an act on the lists that is made elsewhere (removing projects). */
+export const sayUndoable = (text: string, undo: Undo): void => void say(text, remember(undo));
 /** ⌘Z: the last act still to undo; false with none. */
 export function undoLast(): boolean {
   const last = undos.at(-1);
@@ -72,7 +74,7 @@ async function act(id: AppSessionId, wanted: Pick<Triage, 'state' | 'until'> & {
   }
   const { revision } = result.value.entry;
   say(text(title), remember({
-    id, title,
+    title,
     back: async () => {
       const undone = await ipc.invoke('triage.undo', { session: keyOf(id, ipc.localMachine), revision });
       if (!undone.ok) {
@@ -124,7 +126,7 @@ export async function archive(id: AppSessionId): Promise<boolean> {
     return false;
   }
   say(TOLD.archived(title), remember({
-    id, title,
+    title,
     back: async () => {
       const result = await ipc.invoke('session.update', { appSessionId: id, patch: { archived: false } });
       if (!result.ok) fail(result.error.message);

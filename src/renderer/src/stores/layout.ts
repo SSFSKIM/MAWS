@@ -22,6 +22,7 @@ import {
   PanelParamsSchema,
   PanelPinnedSchema,
   MAIN_CARD_PREFIX,
+  OpenProjectSchema,
   pageAtStart,
   PanelSessionStateSchema,
   StoredDestinationSchema,
@@ -260,6 +261,11 @@ export const frontOf = (state: Pick<LayoutState, 'main'>): string => model.activ
 
 /** The logical answer the readers of §N ask: a page is open, so nothing behind it is on screen. It decides the size of nothing and unmounts nothing a page hides: what is hidden stays mounted at its box (M5, decision 2). */
 export const pageOpen = (state: Pick<LayoutState, 'destination'>): boolean => state.destination !== null;
+
+// The Projects page at one project's list, which is stored beside the page (`projects.open`) and not in it.
+const openProjectOf = (page: Destination | null): string | null => (page?.kind === 'projects' ? (page.project ?? null) : null);
+const withProject = <T extends Destination | null>(page: T, project: string | null): T | Destination =>
+  page?.kind === 'projects' ? { kind: 'projects', ...(project !== null && { project }) } : page;
 
 /** What the person is looking at: 'settings', 'page:<kind>', or `frontOf(state)`. */
 export function placeOf(state: Pick<LayoutState, 'main' | 'destination' | 'settings'>): string {
@@ -617,11 +623,12 @@ export function createLayoutStore() {
           : [];
         // UX wave U8b (Interfaces §A): the three keys of the side column; a profile without `panelTools.groups` is read
         // for the first time by this build (below).
-        const [storedGroups, storedWidths, storedCards, storedPage] = await Promise.all([
+        const [storedGroups, storedWidths, storedCards, storedPage, storedProject] = await Promise.all([
           readHeld('panelTools.groups', PanelGroupsSchema, PANEL_GROUPS_DEFAULT),
           readHeld('panelTools.widths', PanelWidthsSchema.nullable(), null),
           readHeld('cards.open', CardsOpenSchema, { version: 1, open: [...CARDS_OPEN_DEFAULT] }),
           readHeld('destination', StoredDestinationSchema.nullable(), null), // UX wave U7b: read only where the file holds it
+          readHeld('projects.open', OpenProjectSchema.nullable(), null),
         ]);
         const [persistedRegions, persistedMain, panelPinned, storedParams, storedNoSession, storedSurfaces, ...panels] = await Promise.all([
           read('regions', storedRegionsSchema(local), LAYOUT_DEFAULTS.regions), // W5: a version-1 value is migrated
@@ -733,7 +740,7 @@ export function createLayoutStore() {
         // Rules 3 and 4 ask it of the stored value: a `main.tabs` that is absent or does not parse is not of that shape,
         // though the default put in its place is, and has no tab in front.
         const shaped = canonical && readAs.has('main.tabs');
-        const destination = pageEarly ? get().destination : shownEarly ? null : pageAtStart({ rawMain: readAs.get('main.tabs'), canonical: shaped, stored: storedPage?.destination ?? null });
+        const destination = pageEarly ? get().destination : shownEarly ? null : withProject(pageAtStart({ rawMain: readAs.get('main.tabs'), canonical: shaped, stored: storedPage?.destination ?? null }), storedProject?.project ?? null);
         set({ regions, main: hydratedMain, ...hydratedPanels, panelParams, panelWidths, cardsOpen, firstReadPending, destination, hydrated: true });
         // A first launch writes the defaults of the keys it lacks, so layout.json always holds the renderer's three
         // fixed keys (acceptance item 6 lists them). Tabs replayed over the saved ones differ from what layout.json holds,
@@ -763,6 +770,8 @@ export function createLayoutStore() {
         // UX wave U7b: `destination` is written, or deleted, where what hydration opened differs from the file; a stored
         // value that does not parse (warned once above) is left in the file until the next page is opened or closed.
         if (readAs.has('destination') ? !sameJson(storedValue('destination', destination), readAs.get('destination')) : destination !== null) unsaved.add('destination');
+        const openProject = openProjectOf(destination);
+        if (readAs.has('projects.open') ? !sameJson(storedValue('projects.open', openProject), readAs.get('projects.open')) : openProject !== null) unsaved.add('projects.open');
         // A read of `main.tabs` that failed says nothing of the file (R9): no page opens by rule 4, and none is deleted,
         // unless the person opened, closed or left one before the read (rules 1 and 2).
         if (failed.includes('main.tabs') && !pageEarly && !shownEarly) unsaved.delete('destination');
@@ -771,7 +780,7 @@ export function createLayoutStore() {
         const values: Partial<Record<LayoutKey, unknown>> = {
           regions, 'main.tabs': storedMain(get().main), 'panel.pinned': panelPinned, 'panelTools.surfaces': get().panelSurfaces,
           'panelTools.groups': get().panelGroups, 'panelTools.widths': panelWidths, 'cards.open': storedValue('cards.open', cardsOpen),
-          'panelTools.params': storedValue('panelTools.params', panelParams), destination: storedValue('destination', destination),
+          'panelTools.params': storedValue('panelTools.params', panelParams), destination: storedValue('destination', destination), 'projects.open': storedValue('projects.open', openProject),
           ...Object.fromEntries([...prunedPanels, ...repairedFiles].map((id) => [`panel.${id}`, get().panelBySession.get(id)])),
         };
         for (const key of unsaved) {
@@ -1077,6 +1086,7 @@ function persistedKeys(state: LayoutState): Map<LayoutKey, unknown> {
     ['panelTools.widths', state.panelWidths],
     ['cards.open', state.cardsOpen],
     ['destination', state.destination], // UX wave U7b: null while no page is open, which deletes the key
+    ['projects.open', openProjectOf(state.destination)],
   ]);
   for (const [id, panel] of state.panelBySession) keys.set(`panel.${id}`, panel);
   return keys;
@@ -1104,7 +1114,8 @@ function storedValue(key: LayoutKey, slice: unknown): unknown {
   if (key === 'panelTools.params') return { version: 1, params: slice };
   if (key === 'panelTools.activeNoSession') return { version: 1, activeTabId: slice };
   if (key === 'cards.open') return { version: 1, open: slice }; // UX wave U8b
-  if (key === 'destination') return slice === null ? null : { version: 1, destination: slice }; // UX wave U7b
+  if (key === 'destination') return slice === null ? null : { version: 1, destination: withProject(slice as Destination, null) }; // UX wave U7b
+  if (key === 'projects.open') return slice === null ? null : { version: 1, project: slice };
   return slice;
 }
 
