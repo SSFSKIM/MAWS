@@ -18,7 +18,7 @@ import { prepareApp, appHost } from './app-host';
 import { depthHost, prepareDepth } from './depth-paired';
 import {
   acceptSeat, check, checkPeer, endpointEnv, fixtureRequest, hardware, identity, issueSeat,
-  matchPair, ownedDepth, pairedEndpoint, peerBinding, preflight, readManifest, readPrivate, tailAddress, withCleanup,
+  matchPair, ownedDepth, pairedEndpoint, peerBinding, preflight, producerPython, readManifest, readPrivate, tailAddress, withCleanup,
 } from './paired';
 import { actorSampler, system } from './actor-load';
 import { peerMembership } from './peer-membership';
@@ -34,7 +34,7 @@ type Add = (step:()=>Promise<unknown>)=>void;
 const hello = z.strictObject({pair:z.unknown(),key:z.string(),ordinal:z.int().nonnegative(),
   collection:z.string().regex(/^[a-f0-9]{32}$/),peer:z.unknown().optional()});
 
-async function start(payload:unknown,add:Add) {
+async function start(payload:unknown,add:Add,python:string) {
   const {pair,key,ordinal,collection,peer} = hello.parse(payload);
   const cell = roster.find(c => c.key === key);
   check(cell && ordinal < cell.count);
@@ -154,7 +154,7 @@ async function start(payload:unknown,add:Add) {
     await wait(200);
   }
   await request('session.list',{});
-  const x = control(spawn('python3',['-B',join(m.roots.sminos,'sminos/tests/rw2/producer.py')],{
+  const x = control(spawn(python,['-B',join(m.roots.sminos,'sminos/tests/rw2/producer.py')],{
     cwd:userData,env:{PATH:process.env.PATH,HOME:sminosHome,TMPDIR:userData,PYTHONNOUSERSITE:'1'},
   }));
   add(x.close);
@@ -297,6 +297,14 @@ async function start(payload:unknown,add:Add) {
 const envelope = z.strictObject({id:z.int().positive(),op:z.string(),input:z.record(z.string(),z.unknown()).optional()});
 
 export async function serve() {
+  // Settled before the first frame, so a refusal opens no profile and launches no daemon.
+  let python:string;
+  try { python = producerPython(); }
+  catch (error) {
+    process.stderr.write((error as Error).message+'\n');
+    process.exitCode = 1;
+    return;
+  }
   const lines = createInterface({input:process.stdin,crlfDelay:Infinity});
   const stop = () => {lines.close();process.stdin.destroy();};
   const began = performance.now();
@@ -315,7 +323,7 @@ export async function serve() {
         if (frame.op === 'close') return true;
         if (!actor) {
           check(frame.op === 'boot');
-          actor = await start(frame.input,add);
+          actor = await start(frame.input,add,python);
           if (actor.rpc) {
             // Leave room for admission, the trigger and X2's durable audit.
             clearTimeout(timer);
