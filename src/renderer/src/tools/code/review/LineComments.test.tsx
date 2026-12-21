@@ -40,6 +40,10 @@ import { useBranchReads } from './branch-read';
 import { reviewTool } from './ReviewTool';
 import { accessibleDescription, accessibleText } from '../../../test-support/accessible-text';
 
+// Observe the Review → ordinary draft boundary, independent of a mounted composer.
+const addLineToChat = vi.hoisted(() => vi.fn<typeof import('../add-line-to-chat').addLineToChat>(() => true));
+vi.mock('../add-line-to-chat', () => ({ addLineToChat }));
+
 // The highlighter would load shiki's grammars; the diff paints plain until it is ready, which here is never.
 vi.mock('@git-diff-view/shiki', () => ({ getDiffViewHighlighter: () => new Promise(() => {}) }));
 // The library measures text on a canvas, which happy-dom does not draw.
@@ -241,6 +245,7 @@ describe('comments on lines in Review', () => {
     useViewer.getState().reset();
     resetPlaceNotes();
     useCommentCard.setState({ open: null });
+    addLineToChat.mockClear();
     main = commentsMain();
     useSessions.setState((s) => ({
       records: new Map(s.records).set(A, record(A, { directory: '/repo', title: { text: 'Berth import', source: 'user' } })),
@@ -259,6 +264,85 @@ describe('comments on lines in Review', () => {
     resetPlaceNotes();
     useBranchReads.getState().reset(); // UX wave U5b-2: a case that serves the reads holds the branch read
     vi.restoreAllMocks();
+  });
+
+  // The ordinary comment scenarios below run without a roster, using git.diff.
+  function serveGitReads() {
+    const before = useMachines.getState();
+    offs.push(() => useMachines.setState(before));
+    act(() => useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: T0, generation: 0, capabilities: ['rl2.git-reads'] }]));
+  }
+
+  it('adds either side of a renamed file in a commit to the draft without opening a comment or sending', async () => {
+    serveGitReads();
+    const commit = 'abcdef0123456789abcdef0123456789abcdef01';
+    main.state.files = [{ ...FILES()[0], oldPath: 'src/plain.ts' }];
+    main.state.patch = REPORT().replaceAll('a/src/report.ts', 'a/src/plain.ts').replace('index 1..2 100644', 'rename from src/plain.ts\nrename to src/report.ts');
+    render(<DiffTab tab={{ id: `diff:${A}:commit:${commit}`, kind: 'diff', appSessionId: A, ref: `commit:${commit}`, pinned: false }} />);
+    await drawn('src/report.ts');
+    const body = bodyOf('src/report.ts')!;
+    for (const side of ['old', 'new'] as const) {
+      fireEvent.mouseMove(body.querySelector(`[data-line-${side}-num="12"]`)!);
+      fireEvent.click(within(body).getByRole('button', { name: 'Add to chat' }));
+    }
+    expect(addLineToChat.mock.calls).toEqual([
+      [A, { path: 'src/plain.ts', from: 12, side: 'old', scope: `Commit ${commit}`, quote: 'return value;' }],
+      [A, { path: 'src/report.ts', from: 12, side: 'new', scope: `Commit ${commit}`, quote: 'return quoted(value);' }],
+    ]);
+    expect(pass()).toBeNull();
+    expect(main.callsOf('session.send')).toEqual([]);
+  });
+
+  it.each([['staged', 'Staged'], ['branch', 'This branch since origin/main']])('keeps the %s comparison scope over a context line on either side', async (ref, scope) => {
+    serveGitReads();
+    render(<DiffTab tab={{ id: `diff:${A}:${ref}`, kind: 'diff', appSessionId: A, ref, pinned: false }} />);
+    await drawn('src/report.ts');
+    const body = bodyOf('src/report.ts')!;
+    for (const side of ['old', 'new'] as const) {
+      fireEvent.mouseMove(body.querySelector(`[data-line-${side}-num="10"]`)!);
+      fireEvent.click(within(body).getByRole('button', { name: 'Add to chat' }));
+      expect(addLineToChat).toHaveBeenLastCalledWith(A, { path: 'src/report.ts', from: 10, side, scope, quote: 'function cell(value) {' });
+    }
+  });
+
+  it.each([false, true])('lets the keyboard and pointer pick either side in Split, with a single Add to chat stop per block (wrap: %s)', async (wrap) => {
+    useViewer.getState().setWrap(wrap);
+    const user = userEvent.setup();
+    await mountReview();
+    await user.click(screen.getByRole('button', { name: 'View' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Split' }));
+    const body = bodyOf('src/report.ts')!;
+    await painted(() => body.querySelector('.split-diff-view [data-line-num="12"]') !== null);
+    const action = within(body).getByRole('button', { name: 'Add to chat' });
+    act(() => sectionOf('src/report.ts')!.querySelector<HTMLButtonElement>('[data-open-file]')!.focus());
+    await user.tab();
+    expect(document.activeElement).toBe(action);
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowLeft}{Enter}');
+    expect(addLineToChat).toHaveBeenLastCalledWith(A, { path: 'src/report.ts', from: 12, side: 'old', scope: 'Uncommitted', quote: 'return value;' });
+    await user.keyboard('{ArrowRight}{Enter}');
+    expect(addLineToChat).toHaveBeenLastCalledWith(A, { path: 'src/report.ts', from: 12, side: 'new', scope: 'Uncommitted', quote: 'return quoted(value);' });
+    act(() => action.blur());
+    for (const side of ['old', 'new'] as const) {
+      const row = lineRow('src/report.ts', side, 12)!;
+      fireEvent.mouseMove(row.querySelector(`.diff-line-${side}-content`)!);
+      fireEvent.click(action);
+      expect(addLineToChat).toHaveBeenLastCalledWith(A, expect.objectContaining({ side, from: 12 }));
+    }
+    expect(addLineToChat).toHaveBeenCalledTimes(4);
+  });
+
+  it('retires a keyboard target when the diff is replaced, even if the new line has the same number', async () => {
+    await mountReview();
+    const body = bodyOf('src/report.ts')!;
+    const action = within(body).getByRole('button', { name: 'Add to chat' });
+    act(() => action.focus());
+    await reread(REPORT_GONE() + OTHER(), FILES());
+    await painted(() => body.textContent?.includes('escaped(value)') ?? false);
+    expect(document.activeElement).not.toBe(action);
+    expect(addLineToChat).not.toHaveBeenCalled();
+    fireEvent.mouseMove(body.querySelector('[data-line-new-num="12"]')!);
+    fireEvent.click(within(body).getByRole('button', { name: 'Add to chat' }));
+    expect(addLineToChat).toHaveBeenCalledWith(A, { path: 'src/report.ts', from: 12, side: 'new', scope: 'Uncommitted', quote: 'return escaped(value);' });
   });
 
   it('opens the card under a line of either side with “Send to main” ticked; the anchor is the absolute path and the line, with side old for a removed line', async () => {
@@ -959,7 +1043,22 @@ describe('comments on lines in Review', () => {
       act(() => void panelHost.addTool('review', { appSessionId: A, params: { scope: 'turn', turnId: divider.turnId as TurnId } }));
       render(<TestHost />);
       await painted(() => (bodyOf(file)?.querySelectorAll('[data-review-block] table').length ?? 0) === 2);
+      return divider.turnId;
     }
+
+    it('distinguishes identical context lines shown for successive edits of a turn', async () => {
+      const path = '/repo/two.ts';
+      const turnId = await lastTurn(path);
+      for (const block of bodyOf(path)!.querySelectorAll<HTMLElement>('[data-review-block]')) {
+        fireEvent.mouseMove(block.querySelector('[data-line-new-num="9"]')!);
+        fireEvent.click(within(block).getByRole('button', { name: 'Add to chat' }));
+      }
+      expect(addLineToChat.mock.calls).toEqual([
+        [A, { path, from: 9, side: 'new', scope: `Recorded ${turnId}, edit 1`, quote: 'l9' }],
+        [A, { path, from: 9, side: 'new', scope: `Recorded ${turnId}, edit 2`, quote: 'l9' }],
+      ]);
+    });
+
     // A line's add button in one block, pressed as the library listens for it.
     function addIn(path: string, block: number, line: number): void {
       const cell = bodyOf(path)?.querySelector(`[data-review-block="${block}"] [data-line-new-num="${line}"]`);

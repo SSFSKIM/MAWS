@@ -16,9 +16,12 @@ import { CARD_WIDTH } from '../../../side/card/placement';
 import { discardComment, editComment, passKey, useCommentCard, type PassComment } from '../../../side/card/store';
 import { SIDE_COPY } from '../../../side/copy';
 import { Tip } from '../../../ui/tip';
+import { addLineToChat } from '../add-line-to-chat';
 import { openCommentComposer } from '../anchor/anchor';
+import { REVIEW_COPY } from '../copy';
 import { anchorPathOf, cardOffset, isUnplaced, lineText, placementOf, reviewLineAnchor, sectionStateOf, type LinePlace, type LineSide, type ScopeLines, type Unplaced } from './comment-place';
 import { reviewLayout } from './measure';
+import type { ReviewScope } from './review-model';
 import type { StackSection } from './Stack';
 
 // An unsent comment and where it is drawn.
@@ -34,6 +37,7 @@ export interface LineCommentsValue {
   rowsOf(path: string): readonly PlacedComment[]; // every other comment of the file, under its line
   addable(path: string): boolean; // whether a comment on the file can be made: its add button is drawn only then
   add(path: string, block: number, side: LineSide, line: number): void; // the add button on a line
+  addToChat(path: string, block: number, side: LineSide, line: number): void;
   setRow(element: HTMLElement | null): void; // the row the card is drawn in, handed to the host
 }
 
@@ -61,8 +65,8 @@ export interface UnplacedComment {
  * are the stack's while `state` is `ready`. A file's absolute identity needs no `repoRoot` (Last turn is listed before Git
  * answers, and outside Git); a relative one is placed and commented on only once the root is known.
  */
-export function useLineComments(input: { appSessionId: AppSessionId; hostId: string; repoRoot: string | null; commit?: string | null; state: ScopeLines['state']; sections: readonly StackSection[] }) {
-  const { appSessionId, hostId, repoRoot, commit = null, state, sections } = input;
+export function useLineComments(input: { appSessionId: AppSessionId; hostId: string; repoRoot: string | null; commit?: string | null; scope?: ReviewScope | null; branch?: string | null; turnId?: string | null; state: ScopeLines['state']; sections: readonly StackSection[] }) {
+  const { appSessionId, hostId, repoRoot, commit = null, scope, branch, turnId, state, sections } = input;
   const key = passKey('review', appSessionId, appSessionId);
   const pass = useCommentCard((s) => s.passes.get(key) ?? null);
   const open = useCommentCard((s) => s.open);
@@ -113,7 +117,28 @@ export function useLineComments(input: { appSessionId: AppSessionId; hostId: str
     [sections, repoRoot, commit, appSessionId, hostId, key],
   );
 
-  return { key, card: placed.card, waiting: placed.waiting, unplaced: placed.unplaced, opened: ours, holdPath: placed.holdPath, rows: placed.rows, addable, add };
+  // Use the exact displayed block, including a diff held still under a comment. The two
+  // sides of a rename refer to different paths; recorded edits can repeat coordinates.
+  const addToChat = useCallback(
+    (path: string, block: number, side: LineSide, line: number) => {
+      const section = sections.find((each) => each.file.path === path);
+      if (!section || !scope) return;
+      const quote = lineText(section.blocks[block] ?? [], side, line);
+      if (quote === null) return;
+      let comparison: string = REVIEW_COPY.scopes[scope];
+      if (scope === 'turn') {
+        if (!turnId) return;
+        comparison = `Recorded ${turnId}, edit ${block + 1}`;
+      } else if (scope === 'commit') {
+        if (!commit) return;
+        comparison = `Commit ${commit}`;
+      } else if (scope === 'branch' && branch) comparison += ` since ${branch}`;
+      addLineToChat(appSessionId, { path: side === 'old' ? (section.file.oldPath ?? path) : path, from: line, side, scope: comparison, quote });
+    },
+    [sections, scope, turnId, commit, branch, appSessionId],
+  );
+
+  return { key, card: placed.card, waiting: placed.waiting, unplaced: placed.unplaced, opened: ours, holdPath: placed.holdPath, rows: placed.rows, addable, add, addToChat };
 }
 
 /**
