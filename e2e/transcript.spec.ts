@@ -1551,10 +1551,10 @@ test('a wrapped list item hangs its mark beside its text', async ({ harness }) =
     const lists = [list('ul', 1), list('ol', 0)];
     block.append(...lists);
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return lists.flatMap((element) => [...element.querySelectorAll('li')]).map((item) => {
+    return lists.flatMap((element) => Array.from(element.querySelectorAll('li'))).map((item) => {
       const range = document.createRange();
       range.selectNodeContents(item.firstChild!);
-      const lefts = [...range.getClientRects()].map((rect) => Math.round(rect.left));
+      const lefts = Array.from(range.getClientRects()).map((rect) => Math.round(rect.left));
       return { lines: lefts.length, spread: Math.max(...lefts) - Math.min(...lefts), room: Math.round(lefts[0]! - item.parentElement!.getBoundingClientRect().left) };
     });
   });
