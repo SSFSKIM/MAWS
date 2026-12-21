@@ -8,7 +8,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isIPv4, isIPv6 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { canonicalize } from '../../../apps/org-protocol/src/canonical.ts';
+import { canonicalize } from 'org-protocol';
 import { MachineRefSchema } from '../../../src/shared/machine/ref.ts';
 import { paths } from './scenarios.ts';
 import { verifyPin, type control } from './x2.ts';

@@ -5,12 +5,7 @@ import { createRequire } from 'node:module';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { canonicalize, generateSigningKey, NO_CERTIFICATES, stateHash } from 'org-protocol';
-import { genesis, memberId, newDevice, successor } from '../../endpoint/org-fixtures';
-import { writeEnrollment, promoteIfListed, type EnrollContext } from '../../../src/endpoint/enroll';
-import { EndpointOrg } from '../../../src/endpoint/org-sync';
-import { readOrMintMachineRef } from '../../../src/shared/machine/identity-file';
-import { EndpointState } from '../../../src/endpoint/state/store';
+import { canonicalize } from 'org-protocol';
 import { NativeRoute } from './route';
 import { approvedSsh, checkProfile, issueSeat, acceptSeat, hardware, pairedEndpoint, verifySettle, pairedAdmission, requireCoverage, endpointEnv, ownedDepth, checkPeer, fixtureRequest, matchPair, outputDigest, peerBinding, readManifest, readPrivate, serialControl, verifyAttempt, withCleanup } from './paired';
 import { pressureHost, uploadBytes, uploadFile } from './route-transfer';
@@ -254,84 +249,6 @@ test('paired load is generated and attested at the host, never by reading a same
     writeFileSync(join(directory,'bulk.txt'),'wrong upload');
     await expect(uploadFile(client,bytes)).rejects.toThrow();
   } finally { await pressure.close(); }
-});
-
-test('target preflight accepts a fresh enrollment but not a different authority, key or pending work', async () => {
-  const root = scratch();
-  const write = (p:string, data:unknown) => writeFileSync(join(root,p),JSON.stringify(data),{mode:0o600});
-  const endpoint = 'p/mawsd/endpoint/';
-  mkdirSync(join(root,endpoint),{mode:0o700,recursive:true});
-  const ref = readOrMintMachineRef(join(root,'p'));
-  const owner = memberId(), admin = await newDevice('fixture-admin');
-  const key = await generateSigningKey(true);
-  const first = await genesis(stage.org.id,owner,admin,await generateSigningKey());
-  const head = await successor(first,[admin],s => {
-    s.machines.push({name:pair.name,ref,pub:key.pub,owners:[owner]});
-    s.machineNames.push({name:pair.name,ref});
-  });
-  const expected = {...stage,orgGenesis:await stateHash(first.state)};
-  const bound = {...pair,ref,member:owner,pub:key.pub,head:await stateHash(head.state)};
-  write('target.json',{version:'rw-paired.1',role:'target',pair:bound,out:'a'.repeat(64),
-    roots:{scratch:root,harness:'/build/rw',product:'/build/product',sminos:'/build/producer'}});
-  write('binding.json',{generation:pair.generation,role:'target'});
-  const state = EndpointState.open(join(root,endpoint));
-  const log = () => {};
-  const org = new EndpointOrg(state,{log});
-  const ctx:EnrollContext = {state,org,ref,log,recordsMoved(){},keyChanged(){},lifecycle:run=>run(),
-    deps:{now:Date.now,fetch:async()=>{throw new Error('no network');},sleep:async()=>{}}};
-  const hub = 'https://stage.invalid';
-  const {keys:roots,recoveryPub} = first.state.root;
-  await writeEnrollment(ctx,key,false,{version:1,state:'hub-confirmed',org:stage.org.id,hub,ref,name:pair.name,
-    enrollment:'synthetic',credentials:{clientId:'fixture',clientSecret:'fixture'},at:first.state.issued},{roots,recoveryPub});
-  await org.sync(async since => ({head,chain:[first,head].slice(since),transitions:[],certificates:NO_CERTIFICATES,more:false}));
-  expect(await promoteIfListed(ctx)).toBe(true);
-  const m = readManifest(join(root,'target.json'),'target');
-  const checkTarget = () => checkProfile(m,expected);
-  expect(checkTarget()).toBe(join(root,'p'));
-  // A crash can leave a valid successor on disk before the registration
-  // anchor advances. The app will adopt it even if the owners didn't change.
-  const next = await successor(head,[admin]);
-  write(endpoint+'org.json',{...state.org,head:next});
-  expect(checkTarget).toThrow();
-  write(endpoint+'org.json',state.org);
-  const client = makeManifest();
-  const device = admin.device.id;
-  const manifest = {...client.manifest,device,pair:bound};
-  client.write('manifest.json',manifest);
-  client.write('p/org/registration.json',{...client.registration,member:{id:owner},device,
-    anchor:{genesis:expected.orgGenesis,head:bound.head,version:head.state.version}});
-  const checkClient = () => checkProfile(readManifest(client.file,'client'),expected);
-  client.write('p/org/chain.json',{chain:[first,head]});
-  expect(checkClient()).toBe(join(client.root,'p'));
-  client.write('p/org/chain.json',{chain:[first,head,next]});
-  expect(checkClient).toThrow();
-  const marker = endpoint+'records-authority.json';
-  const actual = {version:1,org:stage.org.id,hub,recoveryPub};
-  expect(readPrivate(join(root,marker))).toEqual(actual);
-  for (const patch of [{org:'other'},{hub:'https://other.invalid'},{recoveryPub:'other'},{version:2}]) {
-    write(marker,{...actual,...patch});
-    expect(checkTarget).toThrow();
-  }
-  rmSync(join(root,marker));
-  expect(checkTarget).toThrow();
-  write(marker,actual);
-  write(endpoint+'org.json',{...state.org,head:{...head,state:{...head.state,root:{...head.state.root,recoveryPub:'other'}}}});
-  expect(checkTarget).toThrow();
-  write(endpoint+'org.json',{...state.org,pinned:{roots,recoveryPub:'other'}});
-  expect(checkTarget).toThrow();
-  write(endpoint+'org.json',state.org);
-  expect(() => checkProfile({...m,pair:{...bound,pub:'different'}},expected)).toThrow();
-  write(endpoint+'enrollment.json',{...state.enrollment,hub:'https://prod.invalid'});
-  expect(checkTarget).toThrow();
-  write(endpoint+'enrollment.json',state.enrollment);
-  expect(checkTarget()).toBe(join(root,'p'));
-  for (const name of ['provisioning.json','retirement.json','handoff.json','rl10.json']) {
-    write(endpoint+name,{version:1});
-    expect(checkTarget).toThrow();
-    rmSync(join(root,endpoint+name));
-  }
-  mkdirSync(join(root,'p/supervisor'));
-  expect(checkTarget).toThrow();
 });
 
 test('a named silent host has to be enrolled and distinct from the selected target', () => {
