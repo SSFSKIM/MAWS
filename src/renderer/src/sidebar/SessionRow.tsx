@@ -31,7 +31,7 @@ const sessionsStore = readable(useSessions); // perf-under-load M7: the store as
 export const SESSION_DRAG_TYPE = 'application/x-maws-session';
 
 // The left inset: one step for each of nested under its lineage parent and indented under the Hidden row (UX wave U7).
-export const rowInset = (nested: boolean, indented: boolean): string => ['pr-1 pl-3.5', 'pr-1 pl-[30px]', 'pr-1 pl-[46px]'][Number(nested) + Number(indented)];
+export const rowInset = (nested: boolean, indented: boolean): string => ['pr-1 pl-[7px]', 'pr-1 pl-[30px]', 'pr-1 pl-[53px]'][Number(nested) + Number(indented)];
 
 export function SessionRow({ record: ranked, level, nested, indented = false }: { record: SessionRecord; level: number; nested: boolean; indented?: boolean }) {
   const id = ranked.appId;
@@ -112,7 +112,7 @@ export function SessionRow({ record: ranked, level, nested, indented = false }: 
         <GlyphMark glyph={glyph} className="order-first mr-0.5 w-4 shrink-0 text-ui" />
         <RowHideButton appSessionId={id} /* UX wave U7, O-16: shown with the three dots, the name yields first */ />
         {/* Approved mockup: overflow replaces age in one fixed slot, never the title or unread target. */}
-        <span className="relative flex h-6 w-8 shrink-0 items-center justify-end [&:has([data-state=open])>[data-session-age]]:invisible">
+        <span className="relative flex h-6 w-[27px] shrink-0 items-center justify-end [&:has([data-state=open])>[data-session-age]]:invisible">
           <span data-session-age className="text-ui-sm text-fg-muted tabular-nums group-hover/session:invisible group-focus-within/session:invisible">{sessionAge(record, digest, now, seenAt, listing)}</span>
           <span className="absolute inset-0 flex items-center justify-end"><SessionOverflow appSessionId={id} title={title} /></span>
         </span>

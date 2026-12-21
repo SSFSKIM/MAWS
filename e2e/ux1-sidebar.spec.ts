@@ -83,9 +83,9 @@ test('UX1: titles keep their width on hover and conversation search stays reacha
     expect(rowBox).not.toBeNull();
     expect(worktreeBox).not.toBeNull();
     // The title gets the remaining row, not an arbitrary fraction of the outer sidebar. The worktree
-    // character's width depends on the font; reserve only two 7px insets, four 5px gaps, the 12px status,
-    // the shared 26px age/menu slot and the separate 16px unread target. Extra chrome must not steal space.
-    const fixedChromeBudget = 2 * 7 + 4 * 5 + 12 + 26 + 16;
+    // character's width depends on the font. Keep the original 88px ceiling across the status,
+    // age/menu, unread target and all spacing; larger glyphs must not steal title space.
+    const fixedChromeBudget = 88;
     const titleBudget = rowBox!.width - worktreeBox!.width - fixedChromeBudget;
     expect(rest!.width, 'the title uses the remaining width after its required marks and action slots').toBeGreaterThanOrEqual(titleBudget);
     const unread = row.getByRole('button', { name: 'Mark read', exact: true });
@@ -97,7 +97,7 @@ test('UX1: titles keep their width on hover and conversation search stays reacha
     const hide = row.getByRole('button', { name: 'Hide', exact: true }); // UX wave U7, O-16: the row's own Hide, left of the three dots
     await expect(hide).toBeVisible();
     const hovered = await title.boundingBox();
-    // Age and overflow share one slot; the Hide button takes its 22 px and one 5 px gap from the title, and nothing else moves.
+    // Age and overflow share one slot; the Hide button takes its 24 px and one 3 px gap from the title, and nothing else moves.
     expect(hovered!.width, 'hover takes the Hide button’s 27 px from the title and no more').toBeCloseTo(rest!.width - 27, 1);
     const actionBox = await actions.boundingBox();
     const hideBox = await hide.boundingBox();
@@ -106,7 +106,7 @@ test('UX1: titles keep their width on hover and conversation search stays reacha
     expect(await age.boundingBox(), 'the age slot stands where it stood').toEqual(ageRest);
     expect(hideBox!.x + hideBox!.width, 'Hide and overflow remain separate hit targets').toBeLessThanOrEqual(actionBox!.x);
     expect(actionBox!.x + actionBox!.width, 'unread and overflow remain separate hit targets').toBeLessThanOrEqual(unreadBox!.x);
-    // UX wave U7a, the owner's look at the row: the worktree mark at the left, the state at the right, the branch on the
+    // UX wave U7a, the owner's look at the row: the state and worktree mark at the left, the branch on the
     // hover card (the card opens after its delay, so it is awaited without being asserted); then the three-dot menu.
     const shoot = async (name: string) => info.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
     await page.locator('[data-hover-card]').first().waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);

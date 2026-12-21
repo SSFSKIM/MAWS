@@ -236,7 +236,7 @@ export function RowHideButton({ appSessionId }: { appSessionId: AppSessionId }) 
         event.stopPropagation();
         act();
       }}
-      className="hidden size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-focus group-hover/session:inline-flex group-focus-within/session:inline-flex hover:bg-bg-active hover:text-fg focus-visible:outline-2">
+      className="-mr-px hidden size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-focus group-hover/session:inline-flex group-focus-within/session:inline-flex hover:bg-bg-active hover:text-fg focus-visible:outline-2">
       {hidden ? <EyeIcon /> : <EyeOffIcon />}
     </NamedGlyph>
   );

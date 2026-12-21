@@ -73,7 +73,7 @@ export function ListedRow({ listed, level, indented = false }: { listed: ListedS
         <ReachMark address={id} />
         <GlyphMark glyph={glyph} className="order-first mr-0.5 w-4 shrink-0 text-ui" />
         <RowHideButton appSessionId={id} /* UX wave U7, O-16: shown with the three dots, the name yields first */ />
-        <span className="relative flex h-6 w-8 shrink-0 items-center justify-end [&:has([data-state=open])>[data-session-age]]:invisible">
+        <span className="relative flex h-6 w-[27px] shrink-0 items-center justify-end [&:has([data-state=open])>[data-session-age]]:invisible">
           <span data-session-age className="text-ui-sm text-fg-muted tabular-nums group-hover/session:invisible group-focus-within/session:invisible">{Number.isFinite(issued) ? formatAge(now - issued) : null}</span>
           <span className="absolute inset-0 flex items-center justify-end"><SessionOverflow appSessionId={id} title={title} /></span>
         </span>
