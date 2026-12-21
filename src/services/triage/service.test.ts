@@ -26,6 +26,9 @@ let handlers: Map<string, (input: never) => unknown>;
 let changes: EventPayload<'triage.changed'>['entry'][];
 let items: Map<AppSessionId, AttentionItem[]>;
 let ready: boolean;
+let capable: boolean;
+let generation: number;
+let tellReady: () => void;
 let now: number;
 let logged: string[];
 let folder: string;
@@ -36,7 +39,8 @@ const start = () => {
     index, attention: (id) => items.get(id) ?? [], directory: Promise.resolve(folder), ready: () => ready, now: () => now, log: (line) => void logged.push(line),
     register: ((name: string, handler: (input: never) => unknown) => void handlers.set(name, handler)) as never,
     emit: ((_: string, { entry }: EventPayload<'triage.changed'>) => (changes.push(entry), true)) as never,
-    onReady: () => () => {},
+    generation: () => generation, capable: () => capable,
+    onReady: (listener) => { tellReady = listener; return () => {}; },
   });
 };
 const stop = async () => {
@@ -56,6 +60,8 @@ beforeEach(() => {
   changes = [];
   logged = [];
   ready = true;
+  capable = true;
+  generation = 1;
   now = START;
   start();
 });
@@ -63,6 +69,15 @@ afterEach(async () => {
   await stop();
   index.close();
   dir.dispose();
+});
+
+it('starts with an unavailable index and answers with its reason', async () => {
+  await stop();
+  index.close();
+  index = new Index(join(dir.path, 'index.sqlite'), { refused: 'another instance is running' });
+  expect(start).not.toThrow();
+  expect(() => call('triage.list')).toThrow(/another instance/);
+  expect(() => act(randomUUID(), 'completed')).toThrow(/another instance/);
 });
 
 describe('acts of a window', () => {
@@ -285,6 +300,49 @@ describe('acts a terminal hands over', () => {
     await emptied();
     expect(stored(one)).toMatchObject({ state: 'snoozed', until: t(2), at: t(0), revision: 2 });
     expect(stored(two)).toMatchObject({ state: 'completed' });
+  });
+
+  it('leave files and migration pending and refuse acts until a capable host has supplied the facts', async () => {
+    const id = session();
+    await stop();
+    capable = false;
+    const { path } = hand();
+    start();
+    expect(() => act(id, 'snoozed')).toThrow(/older|update/i);
+    expect(() => call('triage.undo', { session: id, revision: 1 })).toThrow(/older|update/i);
+    expect(() => call('triage.takeHidden', { sessions: [id] })).toThrow(/older|update/i);
+    await stop();
+    expect(existsSync(path)).toBe(true);
+    ready = false;
+    capable = true;
+    generation++;
+    start();
+    expect(() => call('triage.takeHidden', { sessions: [id] })).toThrow(/still|moment/i);
+    ready = true;
+    tellReady();
+    await emptied();
+    expect(stored(id)?.state).toBe('completed');
+    expect(call('triage.takeHidden', { sessions: [id] })).toEqual({ taken: true });
+  });
+
+  it('lets the archive run only after each generation’s first hand-over pass', async () => {
+    const id = session();
+    await stop();
+    ready = false;
+    hand({ act: 'snooze' });
+    start();
+    const first = vi.fn(() => service!.keeps(id));
+    service!.onArchiveReady(first);
+    expect(service!.archiveReady()).toBe(false);
+    ready = true;
+    tellReady();
+    expect(service!.archiveReady()).toBe(false);
+    await vi.waitFor(() => expect(first).toHaveReturnedWith(true));
+    expect(service!.archiveReady()).toBe(true);
+    generation++;
+    expect(service!.archiveReady()).toBe(false);
+    tellReady();
+    await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2));
   });
 
   it('wait until this run has read the store and the holders', async () => {

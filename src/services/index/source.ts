@@ -137,6 +137,7 @@ export class IndexSessionSource implements SessionSource {
   // l1-sessions-13: whether a scan has answered since the engine host's latest transition (a scan's discoveries all
   // precede its answer), the generation that transition started, and who waits to hear of the next answered scan
   private scanned = false;
+  private scannedWithFacts = false;
   private generation = 0;
   private scanRetry: ReturnType<typeof setTimeout> | null = null; // SCAN_RETRY_MS: the failed sync's next run
   private readonly scanListeners = new Set<() => void>();
@@ -350,6 +351,11 @@ export class IndexSessionSource implements SessionSource {
   // The generation both signals are told in: each engine-host transition moves it.
   discoveryGeneration(): number {
     return this.generation;
+  }
+
+  // A scan answered by an earlier engine host does not carry the facts needed to put a session away.
+  triageCapable(): boolean {
+    return this.reads(TRIAGE_MINOR) && (!this.scanned || this.scannedWithFacts);
   }
 
   // Whether a client shows the session, so what reaches it now is seen (the attention service's unseen rule, the owner's
@@ -1246,6 +1252,7 @@ export class IndexSessionSource implements SessionSource {
         known: known.map(({ facts, ...entry }) => (facts || !reads) && this.index.sessionSearch.current(entry.appSessionId, entry.sessionId, entry.size, entry.mtimeMs) ? entry : { ...entry, size: -1, mtimeMs: -1 }),
       });
       if (scan !== null && generation === this.generation && !this.stopped) {
+        this.scannedWithFacts = reads;
         this.scanned = true;
         for (const listener of [...this.scanListeners]) listener();
         this.tellApplied(); // P5 O3-D M6: nothing queued, or the drain tells it when the queue empties
