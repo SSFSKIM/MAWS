@@ -432,6 +432,46 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-popover [role="alert"], .transcript-restore-dialog [role="alert"] { color: var(--danger); }
 .transcript-popover button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
+/* One line below the caption, aligned past its chevron. The full path is available on focus as well as hover. */
+.transcript-review-files {
+  display: flex;
+  flex-basis: 100%;
+  min-width: 0;
+  gap: 6px;
+  padding-inline-start: 19px;
+}
+.transcript-review-files button {
+  flex: none;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  padding: 2px 6px;
+}
+.transcript-review-files [data-turn-review-path] {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  background: var(--bg-hover);
+}
+.transcript-review-more {
+  display: block;
+  max-height: min(320px, var(--radix-popover-content-available-height));
+  padding: 6px;
+}
+.transcript-review-more button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  font-family: var(--font-mono);
+  font-size: var(--text-ui-sm);
+  white-space: pre-wrap;
+  border-radius: var(--radius-sm);
+}
+.transcript-review-files button:is(:hover, [aria-expanded="true"]),
+.transcript-review-more button:is(:hover, :focus-visible) { color: var(--fg); background: var(--bg-active); }
+
 /* UX wave U3b (O-18, and the architect's rulings R1 to R5 on the drawn example): a slash command's output is a light line
    under its command's bubble, with no frame and no heading: a dim ⎿, then the output in muted secondary type at 1.5, with
    16 px under the line. One line of text sits on the bubble's side, as wide as its words; text with a line end is a block

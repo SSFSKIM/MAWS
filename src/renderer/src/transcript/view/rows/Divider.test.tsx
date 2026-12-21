@@ -1,9 +1,11 @@
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { NO_ACTIONS } from '../context';
+import { estimateRow } from '../Transcript';
 import { cellId } from '../../model/keys';
-import { BASH_RESULT, builder, tool } from '../../model/test-events';
+import { BASH_RESULT, api, builder, parent, task, tool, uuid } from '../../model/test-events';
 import { renderRow, rowOf, storeWith } from './test-support';
 
 afterEach(cleanup);
@@ -176,6 +178,122 @@ describe('divider row', () => {
     expect(rewind.canUndo).not.toHaveBeenCalled();
     expect(rewind.undo).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('reviews one exact file of the older turn, even across forks and duplicate basenames', async () => {
+    const b = builder();
+    b.turn('older');
+    for (const [id, path] of [['one', '/p/ui/src/index.ts'], ['two', '/p/api/src/index.ts'], ['again', '/p/ui/src/index.ts']]) {
+      b.toolUse(id, 'Edit', { file_path: path, old_string: 'a', new_string: 'b' });
+      b.result(id, 'done');
+    }
+    b.toolUse('bad', 'Edit', { file_path: '/p/failed.ts', old_string: 'a', new_string: 'b' });
+    b.result('bad', 'failed', { isError: true });
+    b.end(['older']);
+    b.turn('latest');
+    b.toolUse('new', 'Edit', { file_path: '/p/api/src/index.ts', old_string: 'b', new_string: 'c' });
+    b.result('new', 'done');
+    b.end(['latest']);
+    const a = await storeWith(b.events);
+    const fork = await storeWith(b.events);
+    const view = renderRow(rowOf(a.rows(), 'divider'), { storeKey: a.key });
+    const other = renderRow(rowOf(fork.rows(), 'divider'), { storeKey: fork.key });
+    const turn = within(view.container);
+    expect(turn.getByRole('button', { name: 'Review changes in 2 files' })).toBeDefined();
+    expect(turn.getByRole('button', { name: 'Review ui/src/index.ts' }).textContent).toContain('ui/src/index.ts');
+    const file = turn.getByRole('button', { name: 'Review api/src/index.ts', description: '/p/api/src/index.ts' });
+    expect(file.textContent).toContain('api/src/index.ts');
+    fireEvent.click(file);
+    expect(view.actions.reviewChanges).toHaveBeenCalledExactlyOnceWith('turn:older', '/p/api/src/index.ts', a.key);
+    expect(other.actions.reviewChanges).not.toHaveBeenCalled();
+    expect(view.actions.openFile).not.toHaveBeenCalled();
+    expect(rowOf(a.rows(), 'divider').expanded).toBe(false);
+  });
+
+  it('reserves one extra line only after work closes, independent of the number of files', async () => {
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('e', 'Write', { file_path: '/p/edit.ts', content: 'a' });
+    b.result('e', 'done');
+    const store = await storeWith(b.events.slice());
+    const working = rowOf(store.rows(), 'divider');
+    const view = renderRow(working, { storeKey: store.key });
+    expect(screen.queryByRole('button', { name: 'Review edit.ts' })).toBeNull();
+    const start = b.events.length;
+    b.end(['u1']);
+    b.turn('u2');
+    for (let n = 0; n < 10; n++) {
+      b.toolUse(`e${n}`, 'Write', { file_path: `/p/${n}.ts`, content: 'a' });
+      b.result(`e${n}`, 'done');
+    }
+    b.end(['u2']);
+    act(() => store.push(b.events.slice(start)));
+    const [one, many] = store.rows().filter((row) => row.kind === 'divider');
+    view.rerenderRow(one);
+    expect(screen.getByRole('button', { name: 'Review edit.ts' })).toBeDefined();
+    expect(estimateRow(one)).toBeGreaterThan(estimateRow(working));
+    expect(estimateRow(many)).toBe(estimateRow(one));
+  });
+
+  it('keeps a long file list off the row and reaches a hidden path by keyboard', async () => {
+    const user = userEvent.setup();
+    const b = builder();
+    b.turn('u1');
+    for (const folder of ['one', 'two', 'three', 'four', 'five']) {
+      b.toolUse(folder, 'Write', { file_path: `/p/${folder}/index.ts`, content: 'new' });
+      b.result(folder, 'done');
+    }
+    b.end(['u1']);
+    const store = await storeWith(b.events);
+    const view = renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
+    const more = screen.getByRole('button', { name: '2 more files' });
+    expect(screen.getAllByRole('button', { name: /index\.ts/ })).toHaveLength(3);
+    more.focus();
+    await user.keyboard('{Enter}');
+    const list = await screen.findByRole('dialog', { name: 'More changed files' });
+    const last = within(list).getByRole('button', { name: /five\/index\.ts/ });
+    await user.tab();
+    expect(document.activeElement).toBe(last);
+    await user.keyboard('{Enter}');
+    expect(view.actions.reviewChanges).toHaveBeenCalledExactlyOnceWith('turn:u1', '/p/five/index.ts', store.key);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('distinguishes the direct edit count when Review also includes a child edit', async () => {
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('e1', 'Edit', { file_path: '/p/main.ts', old_string: 'a', new_string: 'b' });
+    b.result('e1', 'done');
+    b.toolUse('a1', 'Agent', { description: 'Fix it', prompt: 'fix' });
+    b.emit('subagent.started', { taskId: task('agent-1'), toolUseId: tool('a1'), description: 'Fix it', subagentType: 'general-purpose', isBackground: false, spawnDepth: 1, prompt: 'fix' });
+    const child = { parentToolUseId: parent('a1') };
+    b.emit('tool.use', { toolUseId: tool('c1'), toolName: 'Edit', input: { file_path: '/p/child.ts', old_string: 'a', new_string: 'b' }, apiMessageId: api('mc'), messageUuid: uuid('mc-u0') }, child);
+    b.emit('tool.result', { toolUseId: tool('c1'), content: 'ok' as never, isError: false, structured: null, spillPath: null, denial: null, safeguard: 'not_evaluated', messageUuid: uuid('c1-result') }, child);
+    b.emit('subagent.finished', { taskId: task('agent-1'), status: 'completed', summary: 'done', outputFile: null, reason: null });
+    b.end(['u1']);
+    const store = await storeWith(b.events);
+    const view = renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
+    expect(screen.getByRole('button', { name: /direct edits.*\+1 −1/i })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Review child.ts' }));
+    expect(view.actions.reviewChanges).toHaveBeenCalledExactlyOnceWith('turn:u1', '/p/child.ts', store.key);
+  });
+
+  it('does not retarget a missing path or a sessionless row to the aggregate or the focused session', async () => {
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('e1', 'Edit', { old_string: 'a', new_string: 'b' });
+    b.result('e1', 'done');
+    b.end(['u1']);
+    const store = await storeWith(b.events);
+    renderRow(rowOf(store.rows(), 'divider'), { storeKey: store.key });
+    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull();
+    b.turn('u2');
+    b.toolUse('e2', 'Edit', { file_path: '/p/file.ts', old_string: 'a', new_string: 'b' });
+    b.result('e2', 'done');
+    b.end(['u2']);
+    const next = await storeWith(b.events);
+    renderRow(rowOf(next.rows().slice().reverse(), 'divider'));
+    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull();
   });
 
   it('does not offer a dead review action on mounts without a review tool', async () => {

@@ -104,6 +104,8 @@ const ANSWER_ACTIONS_HEIGHT = 16;
 const END_ESTIMATE = 220; // UX wave U1b (§C): the end row, one card and its lines
 export function estimateRow(row: Row, answerActions = false): number {
   if (row.id === END_ROW) return END_ESTIMATE;
+  // Review and one line of files; More opens outside the virtual list.
+  if (row.kind === 'divider' && row.state !== 'working' && row.files?.length) return 76;
   if (row.kind === 'group' && row.expanded) return 280;
   if (row.kind === 'cell' && row.expanded) return 220;
   return ESTIMATES[row.kind] + (answerActions ? ANSWER_ACTIONS_HEIGHT : 0);
