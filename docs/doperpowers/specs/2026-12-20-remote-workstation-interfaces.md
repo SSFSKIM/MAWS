@@ -2,6 +2,19 @@
 
 [Shared design, RW1 and RW2](2026-12-20-remote-workstation-design.md#cross-child-contracts) · [X1 evidence contract](../../../test/support/rw/README.md) (`rw-x1.1`, MAWS #1192). This ledger records the shared boundary while the Mac scene and sminos fixture develop in parallel. It is test control, not a product protocol or a measurement result.
 
+## Release pair
+
+The primary reader [MAWS #1195](https://github.com/SSFSKIM/MAWS/pull/1195) preceded [doperpowers #925](https://github.com/SSFSKIM/doperpowers/pull/925). For the full `rw-x2.2` selection use the extensions in the same order:
+
+| Role | Merged source | Normal checks |
+|---|---|---|
+| MAWS reader | [`2b7999e610e1ccad33110a94867123def76ab235`](https://github.com/SSFSKIM/MAWS/commit/2b7999e610e1ccad33110a94867123def76ab235) | [#1200 gate](https://github.com/SSFSKIM/MAWS/actions/runs/50693535394), including both remote runs |
+| sminos producer | [`c26fb9d6135d4ca3cb20a5a906c4b76792d0e53e`](https://github.com/SSFSKIM/doperpowers/commit/c26fb9d6135d4ca3cb20a5a906c4b76792d0e53e) | [#929 verdict](https://github.com/SSFSKIM/doperpowers/actions/runs/50689876359) |
+
+[Joint check on the merged pair](https://github.com/SSFSKIM/MAWS/actions/runs/50699708790/job/156445554302) (2026-12-21, Python 3.12.10, runner-only overlay `b1d8132e5`): all nine [functional checks](../../../test/support/rw/README.md#functional-checks-no-timing-verdict) passed without skips or flakes, followed by 37 standard remote tests. The interrupted-Send control proved a single entry, **not** successful recovery. Its X1 observation was `failed` with `ambiguous` and `text-loss`; see [the composer and reconciliation findings](2026-12-20-remote-workstation-design.md#risks--mitigations).
+
+These checks exercise synthetic sessions on one Mac. A passing loopback peer test does not price a two-host path. The 80 remote discovery and 400 remote project-log slots still need independent standing-link calibration. Real enrollment, repair and revocation require separate operator authority. These pins do not establish a matched hardware baseline.
+
 ## `rw-x2.2` · joint path
 
 RW1 verifies the MAWS and doperpowers source pins and runs `python3 -B <doperpowers>/sminos/tests/rw2/producer.py` once per scratch machine (for a remote machine, after its endpoint is up). RW2 owns the producer and its children. One request at a time over private stdin/stdout, one JSON object per line: `{id, op, ...}` → `{id, ok: true, ...}` or `{id, ok: false, error: code}`. Echo the numeric ID. The table omits the envelope; a dash means no additional fields. An error is not a successful observation.
@@ -42,6 +55,18 @@ The two test checkouts change together. Reject a fixture version mismatch before
 - **Long gap.** `overflow {engine}` returns `success`, `count`, `bytes` and `reader`. For a remote gap, verify the writes on the pre-cut upstream separately from the new snapshot after the miss. After local unwatch there is no upstream ring to overflow: verify a replacement page watch, not a write to the state feed.
 
 **Older history.** Use records **24544–24575 inclusive** from the long seed for the 32-row older page, including after long loss. The immediately preceding 32 rows can already be in the first [local window](../../../src/shared/graph/history-window.ts#L43) or remote snapshot. Moving the target with the build would change the workload. Verify acquisition and paint of the same range, allowing multiple replies on the selected reader. Every `finish` returns `olderComplete: boolean`, true only when that remote `A/older` or `A/long-drop` reader was written all 32 requested records with the right IDs and contents. The Mac verifies local disk acquisition separately. A failed older page does not erase an earlier proven current view after a long gap.
+
+## Remote peer RPC · `rw-x2.2` extension
+
+One authenticated scratch pair per `peer-rpc` slot. Use the paired bindings above, including the target-generated checkout. The initiating producer owns the caller, plan and invocation clock; the destination independently checks the project, origin, prior claim, endpoint generation and actual effect. Neither side accepts a free-form command. The following are producer operations on the same private pipes, not new product messages.
+
+- **Setup.** A measured spawn starts without an existing child or peer dial. For the other actions prepare one child and attach it via target `peer` with its exact engine and alias. Use `spawnOn` for retire and query. Only `stop` and `busy-stop` use `rpcSetupHalt` (the five `spawnOn` fields plus `barrier`): normal halt requires a wakeable synthetic job under an already eligible ceiling. No forced stop or permission change to make a row work. `retire` uses the ordinary stop RPC's retire mode. `busy-query` reads the original setup spawn claim.
+- **Arm.** Source `rpcPlan {barrier, caller}` → `{plan}`. Forward that object unchanged to target `rpcArm {plan}` → `{barrier}`. Verify the caller’s signed membership at the destination before cold release. The private plan carries `barrier, caller, source, target, project, engine, alias, opId, opCreated, busyId`. Source and target are the enrolled refs. Engine is null only for measured spawn, busyId is a distinct operation ID only for contention, otherwise null. Keep plans, identifiers and timestamps out of X1.
+- **Calibrate and compete.** A warm setup dial before quiet admission can expire while awaiting quiet. Bring up the actors first; open the warm or calibration route under the load guard, recheck quiet and verify five empty application round trips over the actual initiating peer relay. Cold spawn uses a separate matched pair with its own setup child, never a subject call. After calibration for a busy row, source `rpcBusy {barrier}` and then destination `rpcHeld {barrier}` each return `{barrier}`. Require both the unrelated launch's two-second hold and observed overlap at the same target. The hold alone cannot prove contention.
+- **Join once.** Source `rpcInvoke {barrier}` → `{sender, end, outcome, violations, seat}`. Only a confirmed spawn supplies a non-null `{engine, alias}`; verify that listing at the destination and the signed membership imported at the initiating peer, outside the sender clock. Target `rpcFinish {barrier}` → `{executor, outcome, violations, holdMs, blockerLeadMs, confirmedSeat}`. Both durations are null outside busy rows. For contention, `blockerLeadMs` is the target’s interval from blocker receipt to start of the hold, rounded down. It is nested in the source’s blocker-to-foreground pool entry interval, rounded up. Require the difference in `[0, 2000)` ms as well as a verified hold of at least 2000 ms and overlapping exchanges: a reply still in flight is not a held launch.
+- **Corroborate.** `confirmedSeat` is the target ledger's independently verified `{engine, alias}` for a proven spawn, otherwise null. Compare before attaching: a contradictory receipt is a wrong-target observation, not a reason to try the other seat or drop the trial. Neither seat belongs in X1. RW1 supplies `probe` and `executor.wireBytes` from the initiating peer's verified carrier, not Mac or SSH traffic. Continue auditing an outstanding claim after sender timeout; a late execution cannot change the sender deadline. Preserve a verified execution even without sender confirmation. A missing fixture witness is not a missing product capability.
+
+Presence and project-log rows use the endpoint's standing connection, not the peer RPC channel. A hub pong or a heartbeat acknowledging a lease cannot calibrate an end-to-end delivery. Keep these paired rows unmeasured until the actual path can supply the X1 control.
 
 ## Local peer control
 

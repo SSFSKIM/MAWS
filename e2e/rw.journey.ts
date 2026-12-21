@@ -74,7 +74,7 @@ for (const [name,key] of [
   else expect(trial.sender.result).toBe('entered');
 });
 
-import { slot } from '../test/support/rw/collection';
+import { peerSlot, slot } from '../test/support/rw/collection';
 import { runStaleApp } from './support/rw/app';
 import { journeys } from './support/rw/journeys';
 
@@ -114,4 +114,24 @@ import { checkStaleTurn } from './support/rw/stale-turn';
 test('RW1 stale Stop crossing turns in the same launch', async () => {
   const score = slot(randomBytes(16).toString('hex'), 'B/stop:macos/direct/quick', 0);
   await runNative(score, journeys, checkStaleTurn);
+});
+
+import { runLocalPeer } from './support/rw/peer-local';
+
+// Functional only. Exercise the full background and the real peer CLI;
+// do not create a load verdict, hardware sidecar or collectible shard.
+test('X2: local peer delivery with native background',async()=>{
+  const entry=peerSlot(randomBytes(16).toString('hex'),'peer/deliver:local',0);
+  const stages:string[]=[];
+  const [trial]=await runLocalPeer({...entry,
+    hardware(){stages.push('client');},
+    async admit(actors){expect(actors).toBeUndefined();stages.push('ready');},
+    endLoad(){stages.push('returned');},
+  });
+  expect(stages).toEqual(['client','ready','returned']);
+  expect(trial.outcome).toBe('ok');
+  expect(trial.violations).toEqual([]);
+  expect(trial.sender.result).toBe('answered');
+  expect(trial.executor.result).toBe('answered');
+  expect(trial.executor.hops).toMatchObject({inbox:'real',daemon:'real',endpoint:'na',uplink:'na'});
 });

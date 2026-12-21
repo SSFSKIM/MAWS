@@ -184,3 +184,15 @@ test('operator diagnostics separate setup, the whole timed interval and reset wi
   expect(phase.finish(735)).toEqual({setupMs:440,measurementMs:90,auditMs:35,teardownMs:70});
   expect(phases(100).finish(300)).toEqual({incompleteMs:200});
 });
+
+test('a hardware spawn requires the calibration pair as well as the subject load records',()=>{
+  const row=peerSlot(s.collection,'peer/spawn:linux/relay/quick',0);
+  const declared=staged();
+  const claim=admission(row,header,'paired',pins,declared);
+  const record={claim,valid:true,window,load:verdict};
+  const audit={...remote,key:row.cell.key,initiator:verdict};
+  expect(()=>attest(row,header,declared,record,audit)).toThrow();
+  const control={target:verdict,initiator:verdict};
+  expect(()=>attest(row,header,declared,record,{...audit,control})).not.toThrow();
+  expect(()=>attest(row,header,declared,record,{...audit,control:{...control,target:{...verdict,swapouts:1}}})).toThrow();
+});

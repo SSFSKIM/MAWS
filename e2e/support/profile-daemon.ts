@@ -70,6 +70,7 @@ export interface ProfileDaemonOptions {
   env?: Record<string, string>; // the scene's own (a machine name)
   keepConfigHome?: boolean; // a relaunch keeps `<profile>/claude-config`, as launchMaws's keepConfigHome does
   prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; // before the daemon starts: the scene's seeded transcripts (C6.2: and records)
+  ipc?: (child: ChildProcess) => void; // inherited, daemon-only control for a private test preload
   nodeArgs?: string[]; // Node's flags for the daemon's process alone, before its script (a `--require` preload)
   buildRoot?: string; // UX wave U6f: the checkout whose build runs (its out/ and node_modules); this one when absent
 }
@@ -111,7 +112,7 @@ export async function startProfileDaemon(opts: ProfileDaemonOptions): Promise<Pr
   type Run = { child: ChildProcess; machine: MachineLink; exited: Promise<{ exitedAt: number; code: number | null }>; state: { exit: { exitedAt: number; code: number | null } | null }; readyAt: number };
   async function run(): Promise<Run> {
     const servedBefore = log().split('\n').filter((line) => line.includes(' serving; ')).length;
-    const child: ChildProcess = spawn(electron, ['--disable-sigusr1', ...(opts.nodeArgs ?? []), script, 'run', '--private', '--dir', paths.dir], { env, stdio: 'ignore', argv0: MAWSD_ARGV0 });
+    const child: ChildProcess = spawn(electron, ['--disable-sigusr1', ...(opts.nodeArgs ?? []), script, 'run', '--private', '--dir', paths.dir], { env, stdio: opts.ipc ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore', argv0: MAWSD_ARGV0 });
     const state: Run['state'] = { exit: null };
     const exited = new Promise<{ exitedAt: number; code: number | null }>((resolve) => child.once('exit', (code) => resolve((state.exit = { exitedAt: Date.now(), code }))));
     let machine: MachineLink;
@@ -125,6 +126,7 @@ export async function startProfileDaemon(opts: ProfileDaemonOptions): Promise<Pr
       throw error;
     }
     try {
+      opts.ipc?.(child);
       const answer = await machine.request('session.list', {}, SPINE_WITHIN_MS); // loads the spine, and wakes the parked engine host for its discovery pass
       if (!answer.ok) throw new Error(`session.list: ${answer.error.code}: ${answer.error.message}`);
     } catch (error) {

@@ -289,6 +289,8 @@ pnpm exec playwright test -c e2e/rw.config.ts -g 'RW1 history:'
 pnpm exec playwright test -c e2e/rw.config.ts -g 'RW1 stale'
 ```
 
+Use a producer with both peer extensions for the full `X2:` selection
+(doperpowers `e4de082a880dcc083e0e3b1c68f1e676842af115` includes both).
 These are opt-in and fail if the other source is missing. X2 first reconnects
 the supervised producer on an empty and a populated endpoint; the latter must
 deliver a **new** ordinary request on that engine's authorized watch, not
@@ -336,6 +338,30 @@ collection, without hardware admission or a verdict. It opens a cold long
 app session locally and over loopback relay, and separately reaches the
 older window on each owner (local plus direct terminal or relayed app).
 The read and repeat counts are diagnostic, not latency measurements.
+
+A separate [two-record regression](continuation.test.ts) isolates the
+engine’s first response from the cost of a long transcript. Start a reader
+before its backing file exists, verify the new listing and final leaf, and
+hold the reader’s first disk read. A valid answer can wait or indicate
+that history is still loading. Answering “no earlier messages” strands
+the reader: the same launch has a real ancestor once the read completes.
+The probe imports its checkout’s source, not `RW_PRODUCT_ROOT`. From a
+fresh disposable worktree of **each** source revision with its dependencies
+installed, stage just the probe from the same `RW_MAWS_PIN` (present in the
+local Git repository). Record both printed commits. A failure at the final
+assertion is a product counterexample, not a hardware sample:
+
+```sh
+set -e
+test -z "$(git status --porcelain)"
+probe=test/support/rw/continuation.test.ts
+git rev-parse HEAD "${RW_MAWS_PIN:?}^{commit}"
+git restore --source="$RW_MAWS_PIN" --worktree -- "$probe"
+RW_HISTORY_CONTINUATION=1 pnpm exec vitest run "$probe"
+```
+
+Discard the probe worktree after the run. Never use that overlaid tree
+for a pinned X1 collection.
 
 For both owners and builds, the older window is records 24544–24575,
 beyond the newest 2 MiB even before framing. Navigate through the native
@@ -399,6 +425,24 @@ Assembly rejects missing rows, cross-slot evidence, contaminated load windows
 and unpaired hardware substitutions. It cannot create a full baseline from
 an isolated diagnostic, mixed topologies or missing peer coverage. A broken
 setup invalidates its collection; do not retry and select the better result.
+
+For the peer-sender schedule use `collect.ts peer-schedule` instead. The
+same slot entry accepts `RW_MODE=isolated` and a local peer key, e.g.
+`RW_KEY=peer/stop:local`. This requires the companion `peer_local.py` in the
+pinned sminos test tree. The Mac prepares the local machine scene's ten
+background tabs and twenty sessions, without restarting it or submitting
+a Mac action. A separate scratch process arms the real daemon control before
+load admission. Only the peer measures the action. The Mac samples load
+through its return; no pipe time is used for the peer's latency. A hardware
+collection requires these per-ordinal shards and the real paired peer
+trials. The local caller rejects remote keys; it cannot certify a relay.
+
+For remote `peer-rpc` use [paired staging](paired.md#peer-rpc-staging).
+The [loopback checks](../../../e2e/rw.rpc.ts) (`-g 'X2: loopback RPC'`)
+exercise synthetic retire, busy-query and cold spawn over a shaped peer
+channel with a real idle gap. They cannot supply hardware evidence.
+Remote presence and project-log slots still need end-to-end calibration
+on their own connection. They are refused, not absent capabilities.
 
 [Paired staging and invocation](paired.md) specifies the separate operator
 bindings. No operator login, grant or service changes are licensed by this
@@ -482,11 +526,10 @@ actors for pilots and oldOut when no prior build is staged.
 
 For hardware, assemble with `collect.ts assemble SHARD_DIR HEADER.json`
 (no loose peer packets). All senders need attested per-ordinal shards.
-The native paired runner writes `<shard>.meta.target` automatically; a
-peer-sender collector must supply its own matching record. The shape is
-`{collection,key,ordinal,window,target,initiator?}`. Match the private
+The paired runner writes `<shard>.meta.target` automatically. The shape is
+`{collection,key,ordinal,window,target,initiator?,control?}`. Match the private
 sidecar window exactly (ID and client UTC boundaries in milliseconds);
 cover the whole interval independently, without subtracting clocks.
 Each actor verdict is `{quiet:true,valid:true,void:false,swapouts:0}`;
-peer/open also requires the initiator. Hardware publication requires
-the independent observers and an attested peer writer, not just this reader.
+every peer row requires the initiator as well. Only cold peer spawn adds
+`control:{target,initiator}` with the same independent load evidence.
