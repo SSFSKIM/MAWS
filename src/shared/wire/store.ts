@@ -3,6 +3,7 @@
 // files are loose objects (unknown fields retained, SPEC 35.27.1, 20.15.5, 20.2.4, pass-2 item 3); the summary is
 // MAWS's own record and strict. C1's `TranscriptRecord`, `LastPromptAnchor` and `AgentMeta` stay in `./transcript`.
 import * as z from 'zod';
+import { PersonFactsSchema } from '../triage/facts';
 import { MessageUuidSchema, SessionIdSchema } from '@shared/graph/ids';
 import { SessionHolderSchema, type SessionRecord } from '@shared/graph/session';
 
@@ -166,6 +167,8 @@ export const TranscriptSummarySchema = z.strictObject({
   // MAWS #1047: what the window says needs the person (above); absent when it says nothing, and from a producer of a
   // build before it, which a reader takes as nothing said
   attention: TranscriptAttentionSchema.optional(),
+  // the attention sidebar's facts, read as far back as they need; absent from a producer of a build before them
+  person: PersonFactsSchema.optional(),
 });
 export type TranscriptSummary = z.infer<typeof TranscriptSummarySchema>;
 
