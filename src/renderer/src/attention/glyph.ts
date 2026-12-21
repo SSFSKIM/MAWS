@@ -1,6 +1,7 @@
 // The session status glyph (C5 execution document, Derivations, glyph table; residue *Glyphs*): one derivation for
 // sidebar row, tab and card (§5.7). First matching row wins. Tones name X7 tokens; labels are the `aria-label`, and the
-// character differs per state so colour is never the only signal. P5 O9 M6 (the owner's Q1): a session a terminal or a
+// text equivalent also keys the drawing (AttentionSymbol); Working and Idle, unread share a dot but not a shape.
+// P5 O9 M6 (the owner's Q1): a session a terminal or a
 // background job holds reads like any MAWS session while MAWS drives it through its sminos bridge (its digest then reads
 // the bridge's live phase, never `foreign`), its open items first; the holder glyph stays for one with no live bridge.
 import { ATTENTION_HEADINGS } from '@shared/attention/headings';

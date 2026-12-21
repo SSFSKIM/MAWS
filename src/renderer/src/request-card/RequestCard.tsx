@@ -33,6 +33,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SessionEvent } from '@shared/graph/events';
 import { engineQuestionsOf, nativeQuestionsOf } from '@shared/engine/surface-rows';
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { SurfaceRow } from '../engine-surface/SurfaceRow';
 import { useNow } from '../app/use-now';
 import { ipc } from '../ipc/client';
@@ -459,7 +460,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
         <div className="flex flex-col gap-1">
           <h3 className="m-0 flex items-baseline gap-1.5 text-ui font-semibold">
             <span aria-hidden className={TONE[heading.tone]}>
-              {heading.char}
+              <AttentionSymbol char={heading.char} />
             </span>
             <span>{firstLine}</span>
             {from !== null && <span className="font-normal text-fg-muted"> · from {from}</span>}
@@ -469,7 +470,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
       )}
       {firstLine === null && !rowHeader && (
         <div className={`flex items-center gap-1.5 ${TONE[heading.tone]}`}>
-          <span aria-hidden>{heading.char}</span>
+          <AttentionSymbol char={heading.char} />
           <span>{heading.text}</span>
           {from !== null && <span className="text-fg-muted">from {from}</span>}
         </div>

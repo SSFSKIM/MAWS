@@ -27,6 +27,7 @@ import { ATTENTION_HEADINGS } from '@shared/attention/headings';
 import type { AttentionItem } from '@shared/graph/attention';
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import type { Question } from '@shared/graph/events';
+import { AttentionSymbol } from '../../ui/AttentionSymbol';
 import { useAttention } from '../../stores/attention';
 import { normalizeQuestionSelections, questionAnswers, questionValue, toAnswer } from '../answers';
 import { CardButton, Controls, Muted, TONE_CLASS } from '../controls';
@@ -159,7 +160,7 @@ function FormHeader({ kind, count, from, note }: { kind: AttentionItem['kind']; 
   return (
     <div className="flex flex-col gap-1" data-form-header="">
       <div className={`flex items-center gap-1.5 ${TONE_CLASS[heading.tone]}`}>
-        <span aria-hidden>{heading.char}</span>
+        <AttentionSymbol char={heading.char} />
         <span>{heading.text}</span>
         {count > 1 && <span className="text-fg-muted">· {count} questions</span>}
         {from !== null && <span className="text-fg-muted">· from {from}</span>}

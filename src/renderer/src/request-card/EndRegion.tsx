@@ -12,6 +12,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { headingOf } from '@shared/attention/headings';
 import type { AgentId, AppSessionId, AttentionId } from '@shared/graph/ids';
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { useAttention } from '../stores/attention';
 import { useTranscriptStore } from '../transcript';
 import { useEndSettling, useWaitingView } from '../transcript/view/waiting-view';
@@ -58,7 +59,7 @@ export function EndRegion({ appSessionId, agentId, readOnly = false }: { appSess
             const words = (
               <>
                 <span aria-hidden className={TONE_CLASS[heading.tone]}>
-                  {heading.char}
+                  <AttentionSymbol char={heading.char} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">{item.summary}</span>
                 {from !== null && <span className="shrink-0 text-fg-muted">from {from}</span>}

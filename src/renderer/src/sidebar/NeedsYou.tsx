@@ -10,6 +10,7 @@ import { isBoardItem, localTaskOf } from '@shared/attention/board-item'; // the 
 import { waitsOnAnswer } from '@shared/attention/kinds'; // UX wave U1b
 import type { AppSessionId } from '@shared/graph/ids'; // P2-C
 import type { SessionRecord } from '@shared/graph/session'; // P5 O7 M6
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { MachineChip } from '../app/MachineChip';
 import { ipc } from '../ipc/client';
 import { openTaskBoard } from '../main/task-board'; // the Task Board's B3 M3
@@ -173,7 +174,7 @@ function NeedsYouItem({ row, labels, selected, tabStop, onFocus, onBlur, onKeyDo
         >
           <span aria-hidden data-tone={greyed ? 'greyed' : row.calm ? 'calm' : 'warning'}
             className={`w-[18px] shrink-0 text-center text-ui font-medium leading-5 ${greyed ? 'text-fg-muted' : row.calm ? 'text-info' : 'text-warning'}`}>
-            {isBoardItem(row.oldest.id) ? '◐' : headingOf(row.oldest).char}
+            <AttentionSymbol char={headingOf(row.oldest).char} className="size-4" />
           </span>
           <span className="min-w-0 flex-1">
             <span className={`block truncate text-ui font-medium leading-5 ${greyed || machine.offline ? 'text-fg-muted' : 'text-fg'}`}>{waitLine(row.oldest)}</span>

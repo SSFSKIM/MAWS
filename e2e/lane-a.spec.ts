@@ -3734,8 +3734,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(await boardItems(c)).toEqual(['board:t1']);
     const needsYou = sidebar.getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page, c.appId)}"]`);
     await expect(needsYou).toHaveAccessibleName(/ · Task for you$/);
-    await expect(needsYou.locator('[data-tone]'), 'the list’s ◐ in the warning tone').toHaveAttribute('data-tone', 'warning');
-    await expect(needsYou.locator('[data-tone]')).toHaveText('◐');
+    await expect(needsYou.locator('[data-tone]'), 'the list’s task mark in the warning tone').toHaveAttribute('data-tone', 'warning');
+    await expect(needsYou.locator('[data-tone]')).toHaveText(TASK_MARK);
+    await expect(needsYou.locator('[data-tone] svg')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Overview, 1 waiting', exact: true }), 'the Overview button’s count').toBeVisible();
     await expect.poll(() => badge(maws), 'the dock badge counts it').toBe('1');
 

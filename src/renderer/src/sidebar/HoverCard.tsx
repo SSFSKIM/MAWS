@@ -27,6 +27,7 @@
 import { HoverCard as Radix } from 'radix-ui';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { pointerMoved } from '../ui/pointer-movement'; // board 939's movement rule
 import { QuickReply, useQuickReply, type QuickReplyState } from './QuickReply';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -464,7 +465,7 @@ function TaskPreview({ item }: { item: AttentionItem }) {
   return (
     <div role="group" aria-label={`${heading.text}: ${item.summary}`} data-hover-task={item.id} className="flex flex-col gap-3 text-ui-sm text-fg">
       <div className="flex items-center gap-1.5 text-warning">
-        <span aria-hidden>{heading.char}</span>
+        <AttentionSymbol char={heading.char} />
         <span>{heading.text}</span>
       </div>
       <h3 className="m-0 text-ui font-semibold break-words">{item.summary}</h3>
