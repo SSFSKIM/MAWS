@@ -21,7 +21,7 @@ it('adds the selected source, excluding a trailing line boundary, and reads a la
   installFakeMain((name) => name === 'files.read'
     ? ok({ encoding: 'utf8', content, bytes: content.length, offset: 0, length: content.length, truncated: false, mime: 'text/typescript', hash: null, utf8: null })
     : ok());
-  const addReference = vi.fn((_label: string, _body: string) => true);
+  const addReference = vi.fn<(label: string, body: string) => boolean>(() => true);
   registerFocusTarget(session, { addReference, focusEditor: vi.fn(), focusFrame: vi.fn(), insertText: vi.fn() });
   render(<FileViewer tab={{ id: `file:${TEST_MACHINE}:${path}`, kind: 'file', path, appSessionId: session, line: null, machine: TEST_MACHINE, pinned: false }} />);
   await waitFor(() => expect(document.querySelector('.cm-content')?.textContent).toContain('second'));

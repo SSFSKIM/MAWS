@@ -7,7 +7,7 @@ import { addLineToChat } from './add-line-to-chat';
 const a = 'a' as AppSessionId;
 const b = 'b' as AppSessionId;
 const install = (id: AppSessionId, accepts = true) => {
-  const addReference = vi.fn((_label: string, _body: string) => accepts);
+  const addReference = vi.fn<(label: string, body: string) => boolean>(() => accepts);
   const off = registerFocusTarget(id, { addReference, focusEditor: vi.fn(), focusFrame: vi.fn(), insertText: vi.fn() });
   return { off, addReference };
 };

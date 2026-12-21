@@ -86,7 +86,8 @@ export function BuiltInModRow({ row, mods, appSessionId, kindWord = false, summa
   const override = appSessionId !== null && row.perSession !== undefined ? row.perSession : null;
   const pendingId = useId();
   const pending = override !== null ? row.pending : undefined;
-  const describedBy = [noted && note.id, pending !== undefined && pendingId].filter(Boolean).join(' ') || undefined;
+  const description = noted ? note.id : undefined;
+  const describedBy = pending === undefined ? description : description ? `${description} ${pendingId}` : pendingId;
   // G225: opened is the session's and the mod's together, starting from that session's rule (the row is keyed by the mod)
   const rule = override !== null && override !== 'inherit';
   const [opened, setOpened] = useState({ session: appSessionId, open: rule });

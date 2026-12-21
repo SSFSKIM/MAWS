@@ -54,7 +54,8 @@ export function ChatLineAction({ add, children }: { add?: (side: LineSide, line:
   const rows = useRef<Row[] | null>(null);
 
   function move(key: string) {
-    const all = (rows.current ??= keyboardRows(block.current!));
+    if (!rows.current) rows.current = keyboardRows(block.current!);
+    const all = rows.current;
     const side = at?.side ?? 'new';
     let i = at ? all.findIndex((row) => row[side]?.cell === at.cell) : -1;
     if (i < 0 || key === 'Home') i = 0;
