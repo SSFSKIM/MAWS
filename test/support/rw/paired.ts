@@ -8,6 +8,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isIPv4, isIPv6 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { canonicalize } from 'org-protocol';
 import { MachineRefSchema } from '../../../src/shared/machine/ref.ts';
 import { paths } from './scenarios.ts';
 import { verifyPin, type control } from './x2.ts';
@@ -103,14 +104,23 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
     safeTree(p);
     const hub = 'https://' + stage.host;
     const org = stage.org.id;
-    const members = z.object({state:z.object({org:z.literal(org),machines:z.array(z.object({
+    const member = z.object({id:z.string(),role:z.enum(['admin','member']),
+      devices:z.array(z.object({id:z.string(),class:z.string()}))});
+    const members = z.object({state:z.object({org:z.literal(org),members:z.array(member),machines:z.array(z.object({
       name:z.string(),ref:z.string(),pub:z.string(),owners:z.union([z.literal('org'),z.array(z.string())]),
     }))})});
-    const owned = (record:unknown) => {
-      const {machines} = members.parse(record).state;
+    const owned = (record:unknown,device?:string) => {
+      // Synchronous org-protocol stateHash on the complete state, before
+      // parsing a subset. The app can advance a stale anchor at startup.
+      const {state} = z.object({state:z.unknown()}).parse(record);
+      check(createHash('sha256').update(canonicalize(state)).digest('base64url') === pair.head);
+      const {machines,members:roster} = members.parse(record).state;
+      const owner = roster.find(item => item.id === pair.member);
+      check(owner);
+      if (device) check(owner.devices.some(d => d.id === device && d.class === 'native-mac'));
       for (const expected of [pair,pair.initiator]) {
         if (expected) check(machines.some(machine => machine.name === expected.name && machine.ref === expected.ref &&
-          machine.pub === expected.pub && (machine.owners === 'org' || machine.owners.includes(pair.member))));
+          machine.pub === expected.pub && (machine.owners === 'org' ? owner.role === 'admin' : machine.owners.includes(pair.member))));
       }
       if (pair.silent) check(pair.silent !== pair.ref && pair.silent !== pair.initiator?.ref &&
         machines.some(machine => machine.ref === pair.silent));
@@ -142,18 +152,25 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
         anchor:z.object({genesis:z.literal(stage.orgGenesis),head:z.literal(pair.head)})}).parse(read('registration'));
       const {expires} = z.object({version:z.literal(1),kind:z.literal('access'),hub:z.literal(hub),token:z.string().min(1),expires:z.string()}).parse(read('access'));
       check(Date.parse(expires) > Date.now() + 120_000);
-      owned(z.object({chain:z.array(z.unknown())}).parse(read('chain')).chain.at(-1));
+      owned(z.object({chain:z.array(z.unknown())}).parse(read('chain')).chain.at(-1),device);
     } else {
       check(role === 'p' && readdirSync(p).every(name => name === 'machine.json' || name === 'mawsd'));
       check(isDeepStrictEqual(readdirSync(join(p,'mawsd')),['endpoint']));
       z.object({ref:z.literal(actor.ref)}).parse(readPrivate(join(p,'machine.json')));
       const endpoint = join(p,'mawsd','endpoint');
-      const inert = ['org.json','enrollment.json','machine-key.json','grants.json','legacy.json','policy.json'];
+      const inert = ['org.json','enrollment.json','machine-key.json','grants.json','legacy.json','policy.json','records-authority.json'];
       check(readdirSync(endpoint).every(name => inert.includes(name)));
       const read = (name:string) => readPrivate(join(endpoint,name+'.json'));
       z.object({state:z.literal('org-listed'),hub:z.literal(hub),org:z.literal(org),ref:z.literal(actor.ref),
         name:z.literal(actor.name)}).parse(read('enrollment'));
-      const {head,hashes} = z.object({org:z.literal(org),head:members,hashes:z.array(z.string())}).parse(read('org'));
+      // A fresh enrollment writes this marker before its key and ledger. A
+      // different authority must not bring an earlier enrollment into a run.
+      const {recoveryPub} = z.strictObject({version:z.literal(1),org:z.literal(org),hub:z.literal(hub),
+        recoveryPub:z.string().min(1)}).parse(read('records-authority'));
+      const recovery = z.object({recoveryPub:z.literal(recoveryPub)});
+      const {head,hashes} = z.object({org:z.literal(org),pinned:recovery,hashes:z.array(z.string()),
+        head:z.unknown()}).parse(read('org'));
+      z.object({state:z.object({root:recovery})}).parse(head);
       check(hashes[0] === stage.orgGenesis && hashes.at(-1) === pair.head);
       owned(head);
       privatePath(join(endpoint,'machine-key.json'));
