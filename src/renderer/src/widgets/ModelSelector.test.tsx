@@ -22,7 +22,7 @@ import { useComposerStore } from '../stores/composer';
 import { useSessions } from '../stores/sessions';
 import { useUsage } from '../stores/usage';
 import { ID as INTENT_ID, intent } from '../test-support/setup-intents';
-import { effortLevelsOf, resetModelRequests } from './model';
+import { effortLevelsOf, presentModels, resetModelRequests } from './model';
 import { modelSelector } from './ModelSelector';
 import { emptyObservedFacts } from '@shared/engine/observed-facts';
 import { REL } from '../test-support/relative-time';
@@ -115,6 +115,17 @@ describe('the effort view: the effort in words over the model, a slider over its
     expect(screen.getByText('No effort setting')).toBeTruthy();
     expect(effortLevelsOf({ value: 'haiku' } as never)).toEqual([]);
     expect(effortLevelsOf(undefined)).toHaveLength(5);
+  });
+
+  it('drops the engine’s own words that only repeat a model’s id, and keeps a real description', () => {
+    const rows = [
+      { value: 'opus', displayName: 'Opus 5.5', description: 'Custom Opus model (claude-opus-5-5[1m])' },
+      { value: 'sonnet[1m]', displayName: 'Sonnet 5.5', description: 'Custom Sonnet model (1M context)' },
+      { value: 'haiku', displayName: 'Haiku', description: 'Fastest for quick answers' },
+      { value: 'claude/sol', displayName: 'sol', description: 'From gateway' },
+    ];
+    const { claude, gateway } = presentModels(rows);
+    expect([...claude, ...gateway].map((m) => m.description)).toEqual([null, 'Custom Sonnet model (1M context)', 'Fastest for quick answers', 'From gateway']);
   });
 
   // UX wave U4a (O-32, decision 20): no lightning; where the model offers fast mode, a "Fast mode" row at the foot of the
@@ -507,6 +518,14 @@ describe('an unstarted session writes its intent, with no route segment and no D
     fireEvent.click(item(/^Haiku/));
     await waitFor(() => expect(view()).toBe('effort'));
     expect(patches).toEqual([]);
+  });
+
+  it('says a new chat with no effort chosen starts at the person’s default, never the settings’ top-level level', () => {
+    stub({ model: 'opus' }, INTENT, { defaults: { model: 'opus', effortLevel: 'high', defaultMode: null } });
+    mount('effort', '', INTENT);
+    expect(document.querySelector('[data-effort-title]')?.textContent).toBe('Your default');
+    expect(screen.getByRole('slider').getAttribute('aria-valuetext')).toBe('Your default');
+    expect(screen.getByRole('slider').hasAttribute('aria-valuenow')).toBe(false);
   });
 
   // A New chat aimed at another machine (its machine menu's choice), or one whose settings are not read yet: what it

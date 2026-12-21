@@ -53,12 +53,16 @@ export const effortLevelsOf = (row: { supportedEffortLevels?: unknown; supportsE
   return row.supportsEffort === true ? [...EFFORTS] : [];
 };
 
+// The engine's own words for a model a setting names ("Custom Opus model (claude-opus-5-5[1m])"): they repeat the name
+// beside them and the id, which is the row's tooltip.
+const ENGINE_MADE = /^Custom \w+ model \(\S+\)$/;
+
 // `autoUnreported`: a list that says nothing of auto mode for any row (a terminal session's), so its absence means nothing.
 export function presentModels(models: readonly ModelRow[], { autoUnreported = false }: { autoUnreported?: boolean } = {}): { claude: ModelEntryView[]; gateway: ModelEntryView[] } {
   const view = (m: ModelRow): ModelEntryView => ({
     value: m.value,
     displayName: m.displayName,
-    description: m.description ?? null,
+    description: m.description && !ENGINE_MADE.test(m.description) ? m.description : null,
     oneM: (m.resolvedModel ?? m.value).endsWith('[1m]'),
     cannotHoldAuto: !autoUnreported && m.supportsAutoMode !== true,
     fast: m.supportsFastMode === true,

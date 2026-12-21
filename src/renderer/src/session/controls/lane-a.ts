@@ -174,10 +174,13 @@ function aliasName(value: string): string {
 
 // The catalog's models as the selector's rows: its options, then its aliases, then `fable`; each takes every effort.
 // The catalog reports no auto-mode support, so no row claims any (`useDrivenBinding` keeps the menu silent about it).
-export function modelRows(catalog: Catalog | null): ModelInfo[] {
+// An alias that already runs with the 1M context makes its `[1m]` twin the same choice twice, so the twin is listed only
+// when it is the `chosen` one, whose row the menu checks.
+export function modelRows(catalog: Catalog | null, chosen: string | null = null): ModelInfo[] {
   const aliases = catalog?.models.aliases ?? {};
   const names = [...(catalog?.models.options ?? []), ...Object.keys(aliases).filter((name) => name !== 'default'), 'fable'];
-  return [...new Set(names)].map((value) => {
+  const twin = (value: string) => value.endsWith('[1m]') && value !== chosen && aliases[value.slice(0, -4)]?.endsWith('[1m]') === true;
+  return [...new Set(names)].filter((value) => !twin(value)).map((value) => {
     const resolved = aliases[value];
     return { value, displayName: aliasName(value), ...(Object.hasOwn(ALIAS_NOTES, value) && { description: ALIAS_NOTES[value] }), supportsEffort: true, ...(typeof resolved === 'string' && { resolvedModel: resolved }) };
   });
@@ -333,7 +336,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     return { disposition: 'sent', started: false };
   }
 
-  const models = () => modelRows(catalogNow());
+  const models = () => modelRows(catalogNow(), stateNow().override?.model ?? stateNow().model);
   const current = () => ({ model: stateNow().override?.model ?? null, effort: stateNow().override?.effort ?? null });
 
   const bindings = (): FrameBindings => {

@@ -273,6 +273,16 @@ describe('the chips', () => {
     expect(rows.some((r) => 'supportsAutoMode' in r)).toBe(false);
   });
 
+  it('lists an alias that already runs with the 1M context once, its [1m] twin only while that is the model in use', () => {
+    const models = { options: ['default', 'sonnet', 'opus', 'haiku', 'sonnet[1m]', 'opus[1m]', 'fable[1m]'], aliases: { sonnet: 'claude-sonnet-5-5[1m]', opus: 'claude-opus-5-5[1m]', haiku: 'claude-haiku-5-5', 'opus[1m]': null } };
+    const values = (chosen?: string) => modelRows({ models } as unknown as Catalog, chosen).map((r) => r.value);
+    expect(values()).toEqual(['default', 'sonnet', 'opus', 'haiku', 'fable[1m]', 'fable']);
+    expect(values('opus[1m]')).toEqual(['default', 'sonnet', 'opus', 'haiku', 'opus[1m]', 'fable[1m]', 'fable']);
+    const { controls } = port({ override: { model: 'opus[1m]', effort: null } });
+    useLaneA.setState((s) => ({ catalogs: new Map(s.catalogs).set(APP, laneACatalog({ models })) }));
+    expect(controls.bindings().model.options.map((o) => o.value)).toContain('opus[1m]');
+  });
+
   // The O9 sitting (item 4): after `/model haiku` and `/effort low` in the terminal the chip still read Opus. It names
   // what the session's latest request ran on; an override MAWS set names itself before the next request carries it.
   it('names the model and effort the session runs on, an override MAWS set winning, each part on its own', () => {

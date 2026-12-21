@@ -143,7 +143,7 @@ function useIntentBinding(appSessionId: AppSessionId): Binding | null {
     current: model,
     shown: startUnknown ? null : (model ?? defaults?.model ?? DEFAULT_ROW),
     pending: false,
-    effort: effort ?? defaults?.effortLevel ?? null,
+    effort, // the person's choice alone: what a chat with none runs at is not known here (`intentModelName`)
     overridden: effort !== null,
     mode: setup.intent.permissionMode,
     disabled: bound.disabled,
@@ -167,7 +167,7 @@ function useIntentBinding(appSessionId: AppSessionId): Binding | null {
 // loop's requests only, which the footnote says (the owner's Q1). Pending is never shown: the override takes at once.
 function useDrivenBinding(appSessionId: AppSessionId): Binding | null {
   const controls = useSessionControls(appSessionId);
-  const sessionModel = useLaneAState(appSessionId)?.model ?? null;
+  const terminal = useLaneAState(appSessionId);
   if (!controls || controls.turn() === null) return null;
   const bound = controls.bindings().model;
   const { model, effort } = bound.value;
@@ -178,9 +178,9 @@ function useDrivenBinding(appSessionId: AppSessionId): Binding | null {
   return {
     models: bound.options,
     current: model,
-    shown: model ?? sessionModel,
+    shown: model ?? terminal?.model ?? null,
     pending: false,
-    effort,
+    effort: effort ?? EffortSchema.safeParse(terminal?.effort).data ?? null, // what it runs at, as the chip says; Reset is the override's alone
     overridden: effort !== null,
     mode: null,
     disabled: bound.disabled,
@@ -270,7 +270,7 @@ const ROW = 'flex w-full min-w-0 cursor-default items-start gap-2 rounded-md px-
 // move it. UX wave U4a (O-32, decision 20): the whole 28 px track is the target: a press picks the nearest level and a
 // drag follows the pointer, committing once where it is released; the dots stay marks. Nothing on it while the effort
 // is unknown. `focusOnMount`: ⇧⌘E's request, which puts the keyboard here when the slider first draws.
-function EffortSlider({ levels, value, disabled, focusOnMount, onChange }: { levels: readonly Effort[]; value: Effort | null; disabled: boolean; focusOnMount: boolean; onChange(level: Effort): void }) {
+function EffortSlider({ levels, value, unset, disabled, focusOnMount, onChange }: { levels: readonly Effort[]; value: Effort | null; unset: string; disabled: boolean; focusOnMount: boolean; onChange(level: Effort): void }) {
   const [dragged, setDragged] = useState<Effort | null>(null); // the level under a held press, until its release
   const shown = dragged ?? value;
   const at = shown === null ? -1 : levels.indexOf(shown);
@@ -321,7 +321,7 @@ function EffortSlider({ levels, value, disabled, focusOnMount, onChange }: { lev
         aria-valuemin={0}
         aria-valuemax={levels.length - 1}
         aria-valuenow={at === -1 ? undefined : at}
-        aria-valuetext={at === -1 ? SELECTOR.effortUnknown : SELECTOR.position(EFFORT_WORDS[levels[at]], at + 1, levels.length)}
+        aria-valuetext={at === -1 ? unset : SELECTOR.position(EFFORT_WORDS[levels[at]], at + 1, levels.length)}
         aria-disabled={disabled || undefined}
         onKeyDown={onKeyDown}
         onPointerDown={onPointerDown}
@@ -465,6 +465,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   }, [view, checked, proposed, binding.models.length]);
 
   const levels = effortLevelsOf(shownRow);
+  const unset = binding.unstarted ? SELECTOR.effortDefault : SELECTOR.effortUnknown; // the effort's words with no level to show
   const modelName = shownRow?.displayName ?? binding.shownName ?? aliasOf(binding.shown, binding.models) ?? SELECTOR.model;
 
   // UX wave U4a (decision 20): the fast-mode row, where the model offers it, it is on or a change is on its way; its line
@@ -512,7 +513,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
       <div className="flex min-h-8 items-center gap-2 pl-2">
         {levels.length > 0 && <span className="text-ui-sm text-fg-muted">{SELECTOR.effort}</span>}
         <span data-effort-title className="flex-1 text-ui-sm font-medium">
-          {levels.length === 0 ? SELECTOR.noEffort : binding.effort ? EFFORT_WORDS[binding.effort] : SELECTOR.effortUnknown}
+          {levels.length === 0 ? SELECTOR.noEffort : binding.effort ? EFFORT_WORDS[binding.effort] : unset}
         </span>
         <Tip content={SELECTOR.resetTip}>
           <button type="button" aria-label={SELECTOR.reset} disabled={locked || !binding.overridden} onClick={() => void run(() => binding.setEffort(null))} className={ICON_BUTTON}>
@@ -522,7 +523,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
           </button>
         </Tip>
       </div>
-      {levels.length > 0 && <EffortSlider levels={levels} value={binding.effort !== null && levels.includes(binding.effort) ? binding.effort : null} disabled={locked} focusOnMount={focusSlider} onChange={(level) => void run(() => binding.setEffort(level))} />}
+      {levels.length > 0 && <EffortSlider levels={levels} value={binding.effort !== null && levels.includes(binding.effort) ? binding.effort : null} unset={unset} disabled={locked} focusOnMount={focusSlider} onChange={(level) => void run(() => binding.setEffort(level))} />}
       {unknown && view === 'effort' && <p className="m-0 px-2 text-ui-sm text-warning">{unknown}</p>}
       {binding.pending && <p className="m-0 px-2 text-ui-sm text-fg-muted">{MODEL.pending}</p>}
       {binding.observed && observedName && !binding.pending && (

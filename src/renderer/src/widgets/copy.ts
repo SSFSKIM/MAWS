@@ -349,6 +349,7 @@ export const SELECTOR = {
   underMinute: '<1m ago',
   effort: 'Effort',
   effortUnknown: 'Not known yet',
+  effortDefault: 'Your default', // a new chat with no effort chosen: the one Claude Code's settings give its model
   noEffort: 'No effort setting',
   position: (word: string, at: number, of: number) => `${word}, ${at} of ${of}`,
   faster: 'Faster',
