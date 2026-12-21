@@ -2829,6 +2829,82 @@ describe('dictation into the focused pane’s composer', () => {
 });
 // E9 end
 
+// Add to chat (tools/code/add-line-to-chat.ts) puts a source quote at the end of the owning session's draft and gives it
+// the keyboard, so it reaches only a box the person can see and edit: never one under the open Overview (whose Enter
+// would send and Escape interrupt unseen), while a side conversation beside it stays in reach; and a New chat's box
+// before its first send, which the first send then carries.
+describe('Add to chat into the owning composer', () => {
+  const addTo = (id: AppSessionId, text = 'File "/repo/a.ts" line 1\nconst a = 1') => {
+    let added = false;
+    act(() => void (added = useComposerStore.getState().focusTargets.get(id)!.addReference!('a.ts:1', text)));
+    return added;
+  };
+  const chipIn = (index: 0 | 1) => within(composerOf(index)).queryByRole('button', { name: 'a.ts:1' });
+
+  it('adds nothing to, and never focuses, a main composer the open Overview covers; a side conversation in view takes it', async () => {
+    live(A);
+    live(B);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <section data-region="main" aria-label="Main">
+          <Pane index={0}>
+            <Composer appSessionId={A} paneIndex={0} />
+          </Pane>
+          <div data-overview-host>
+            <button type="button">Overview board</button>
+          </div>
+        </section>
+        <section data-region="panel" aria-label="Side column">
+          <Pane index={1}>
+            <Composer appSessionId={B} paneIndex={1} />
+          </Pane>
+        </section>
+      </QueryClientProvider>,
+    );
+    await type('draft in main', 0);
+    act(() => useLayout.setState({ overviewOpen: true }));
+    const board = screen.getByRole('button', { name: 'Overview board' });
+    act(() => board.focus());
+    await waitFor(() => expect(addTo(B)).toBe(true)); // the side conversation, beside the Overview, takes it
+    expect(chipIn(1)).not.toBeNull();
+    act(() => board.focus());
+    expect(addTo(A)).toBe(false);
+    expect(chipIn(0)).toBeNull();
+    expect(editorOf(0).editor.getText()).toBe('draft in main');
+    expect(document.activeElement).toBe(board); // the keyboard stays on the Overview
+    act(() => useLayout.setState({ overviewOpen: false }));
+    expect(addTo(A)).toBe(true); // in view again, the same box takes it at once
+    await waitFor(() => expect(chipIn(0)).not.toBeNull()); // its chip's view renders after the transaction
+    expect(composerOf(0).contains(document.activeElement)).toBe(true);
+  });
+
+  it('takes a quote into a New chat before its first send, which carries it; a card, a start or a held message refuses, and a plugin’s fill stays refused', async () => {
+    const stub = stubIntent();
+    mount([{ index: 0, id: A }]);
+    await type('check this');
+    await waitFor(() => expect(addTo(A)).toBe(true));
+    await waitFor(() => expect(chipIn(0)).not.toBeNull());
+    let filled = true;
+    act(() => void (filled = useComposerStore.getState().focusTargets.get(A)!.prompt!.fill('the plugin’s words', 'append')));
+    expect(filled).toBe(false); // the engine's prompt requests keep their rights: none into an unstarted tab
+    const undock = dockCard(A, { id: 'c10:trust', render: () => <DockedCardFrame appSessionId={A} title="Trust this folder?" onAccept={() => {}} onDecline={null}>Trust?</DockedCardFrame> });
+    await within(composerOf(0)).findByRole('group', { name: 'Trust this folder?' });
+    expect(addTo(A, 'under the card')).toBe(false);
+    act(() => undock());
+    await waitFor(() => expect(within(composerOf(0)).queryByRole('group', { name: 'Trust this folder?' })).toBeNull());
+    await key(editorOf(), { key: 'Enter' });
+    expect(stub.start).toHaveBeenCalledTimes(1);
+    expect(stub.start).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('const a = 1') }));
+    expect(addTo(A, 'while starting')).toBe(false);
+    await stub.answer({ ok: false, error: 'missing_directory: /repo is gone' });
+    await waitFor(() => expect(isStarting(useComposerStore.getState(), A)).toBe(false));
+    act(() => stub.set({ message: { content: 'check this', display: 'check this' } }));
+    await waitFor(() => expect(editorOf().getAttribute('contenteditable')).toBe('false'));
+    expect(addTo(A, 'while held')).toBe(false);
+    expect(JSON.stringify(editorOf().editor.getJSON())).not.toMatch(/under the card|while starting|while held/);
+  });
+});
+
 // P3-G (§D4.3, the M4 review's rulings): Mark-up's composite reaches the session's draft additively. With no composer
 // mounted it waits in the composer store's queue, which the next composer of the session drains into its restored draft;
 // a composer that is busy (a send in flight) refuses it, and the mark-up session stays open with its drawing.

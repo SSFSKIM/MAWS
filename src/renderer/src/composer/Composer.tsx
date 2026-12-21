@@ -40,6 +40,7 @@ import { PERMISSION_MODE_LABELS } from '@shared/sessions/permission-mode-labels'
 import { useAttention, selectPendingOf } from '../stores/attention';
 import { clearStackNotice, inlineEditOf, isStarting, memoryTargetOf, registerFocusTarget, resubmitRecordOf, setStarting, showStackNotice, useComposerStore } from '../stores/composer';
 import { available } from '../keymap/shell-navigation';
+import { useLayout } from '../stores/layout';
 import { takeIntoBox } from './attach-pasted'; // UX wave U6b-5a
 import { toast, useNotices } from '../stores/notices';
 import { useSessionQueue } from '../stores/queue';
@@ -222,6 +223,10 @@ function useLiveReads(
   };
 }
 
+// The floating Overview is drawn over the main region that hosts it (destination/OverviewHost.tsx) and nothing else: while
+// it is open a composer placed in that region is covered, and one in the side column's conversation stays in view.
+const underOverview = (element: HTMLElement): boolean => useLayout.getState().overviewOpen && element.closest('[data-region="main"]') !== null;
+
 export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProps) {
   const hook = useSetupIntent(appSessionId);
   const bar = useContext(ComposerBarContext); // UX wave U10b (O-43, §F.3): the float's bar, the box alone
@@ -356,9 +361,11 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           // The handed draft goes automatically as soon as its remote session accepts a send.
           if (firstSendPending(appSessionId)) return false;
           const element = rootRef.current;
-          if (!element?.isConnected || element.dataset.composer !== appSessionId || !available(element) || bar || promptState.current.docked || promptState.current.readOnly) return false;
+          // Only a box in view that takes typing: an unstarted New chat's included (its first send carries the quote), not
+          // one under the open Overview, where the focus this gives would let Enter send and Escape interrupt unseen.
+          if (!element?.isConnected || element.dataset.composer !== appSessionId || !available(element) || underOverview(element) || bar || promptState.current.docked || promptState.current.disabled) return false;
           const state = useComposerStore.getState();
-          if (takingBack(appSessionId) || inlineEditOf(state, appSessionId) || state.prefills.has(appSessionId)) return false;
+          if (takingBack(appSessionId) || inlineEditOf(state, appSessionId) || state.prefills.has(appSessionId) || isStarting(state, appSessionId)) return false;
           return handle.current?.addReference(label, text) ?? false;
         },
         insertText: (text, options) => handle.current?.insertText(text, options),
