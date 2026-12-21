@@ -84,12 +84,24 @@ let watching = false;
 
 // null: the layout is not read yet; the open is kept and made when it is.
 export function openFile(appSessionId: AppSessionId | null, path: string, line?: number | null, options: OpenFileOptions = {}): Opened | null {
-  const request: Request = { appSessionId, path: resolvedPath(appSessionId, path, options), line: line ?? null, options };
-  if (waiting()) {
-    keepForLayout(request);
-    return null;
-  }
-  return decide(request);
+  return prepareFileOpen(appSessionId, path, options).open(line ?? null);
+}
+
+// Review needs the exact viewer path before deciding whether the editor can take a line.
+// Resolve the original spelling once: normalizing first would turn a literal ./~/ into the home folder.
+export function prepareFileOpen(appSessionId: AppSessionId | null, original: string, options: OpenFileOptions = {}) {
+  const path = resolvedPath(appSessionId, original, options);
+  return {
+    path,
+    open(line: number | null): Opened | null {
+      const request: Request = { appSessionId, path, line, options };
+      if (waiting()) {
+        keepForLayout(request);
+        return null;
+      }
+      return decide(request);
+    },
+  };
 }
 
 // The same open, answered once it is made: at once after the layout is read; before it, when it is read, or with

@@ -165,6 +165,12 @@ export interface ViewerEntry {
   frame: EntryFrame | null; // UX wave U6b-2: a framed file's token, as main answered it
 }
 
+// Undo can bring the document back to its baseline even though another version is already on disk.
+// Only an editor with no such divergence can supply working-file line numbers.
+export function matchesWorkingFile(entry: ViewerEntry): boolean {
+  return !entry.dirty && !entry.saving && !entry.removed && entry.theirs === null && entry.diskUnusable === null;
+}
+
 // UX wave U6b-2 (Interfaces §E): what a framed file's tab draws.
 export interface ReadyFrame {
   status: 'ready';
@@ -1309,7 +1315,7 @@ export function createViewerStore(client: MawsBridge) {
 
       jumpIfMatching(tabId, line, text) {
         const entry = get().entries.get(tabId);
-        if (!entry || entry.status !== 'ready' || !entry.complete || entry.dirty || entry.saving || entry.removed || entry.line !== null) return;
+        if (!entry || entry.status !== 'ready' || !entry.complete || !matchesWorkingFile(entry) || entry.line !== null) return;
         if (entry.kind !== 'code' && entry.kind !== 'markdown') return;
         if (entry.text.split(/\r\n?|\n/, line)[line - 1] !== text) return;
         patch(tabId, { pendingJump: line, ...(entry.kind === 'markdown' && { sourceView: true }) });

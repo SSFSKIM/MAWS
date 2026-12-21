@@ -208,6 +208,23 @@ describe('viewer', () => {
     expect(main.callsOf('files.watch')).toEqual([{ appSessionId: MAIN_A, path: '/r' }]); // the file's directory, watched before the read
   });
 
+  it.each(['new text', 'invalid UTF-8'])('does not jump to a recorded line in an obsolete baseline after undo: %s', async (replacement) => {
+    const path = '/r/app.ts';
+    const id = FILE(path);
+    const disk = installDisk({ [path]: 'title\nrecorded\n' });
+    const viewer = useViewer.getState();
+    const entry = () => useViewer.getState().entries.get(id);
+    offs.push(viewer.mount(id, { appSessionId: A, path, line: null }));
+    await waitFor(() => expect(entry()?.editable).toBe(true));
+    viewer.setDirty(id, true);
+    disk.files[path] = replacement === 'new text' ? 'changed' : { text: '�', bytes: 1, utf8: false };
+    viewer.applyChanged({ appSessionId: A, path, kind: 'changed' });
+    await waitFor(() => expect(entry()).toMatchObject(replacement === 'new text' ? { theirs: { text: 'changed' } } : { diskUnusable: 'encoding' }));
+    viewer.setDirty(id, false);
+    viewer.jumpIfMatching(id, 2, 'recorded');
+    expect(entry()?.pendingJump).toBeNull();
+  });
+
   it('opens code at the line, centred and flashed, and jumps again when the line changes', async () => {
     serve({ '/r/app.ts': lines(60, (n) => `export const line${n} = ${n};`) });
     const { rerender } = render(<FileViewer tab={fileTab('/r/app.ts', 25)} />);

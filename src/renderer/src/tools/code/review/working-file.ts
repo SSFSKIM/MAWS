@@ -2,15 +2,14 @@
 // Capture the comparison at the click: Review may have changed scope (or closed) by the time the person returns.
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { normalizeLexically } from '@shared/files/named';
 import type { AppSessionId } from '@shared/graph/ids';
 import { machineFor } from '../../../ipc/machine';
 import { panelHost } from '../../../panel/host';
 import { useLayout } from '../../../stores/layout';
 import { allTabs } from '../../../stores/layout-model';
 import { fileKey, fileOfTab } from '../files/tabs';
-import { openFile } from '../open-file';
-import { useViewer, type ViewerEntry } from '../viewer/viewer-store';
+import { prepareFileOpen } from '../open-file';
+import { matchesWorkingFile, useViewer, type ViewerEntry } from '../viewer/viewer-store';
 import { firstChangedLine, type ReviewFile, type ReviewParams, type ReviewScope } from './review-model';
 import type { ReviewUi } from './view-state';
 
@@ -52,14 +51,14 @@ function remember(origin: Origin): void {
 export function openWorkingFile(session: AppSessionId, hostId: string | undefined, ui: ReviewUi, file: ReviewFile, hunk: string | undefined): void {
   const { directory, scope, turnId, commit } = ui;
   if (!file.openPath || !scope || directory === null || session !== ui.session) return;
-  const path = normalizeLexically(file.openPath);
+  const { path, open } = prepareFileOpen(session, file.openPath);
   const entry = useViewer.getState().entries.get(fileKey(machineFor(session), path));
-  // Only the working tree's new side has working-file coordinates, and even those don't describe unsaved edits.
-  const clean = !entry?.dirty && !entry?.saving && !entry?.removed;
+  // Only the working tree's new side has working-file coordinates, and even those may not describe the editor.
+  const clean = !entry || matchesWorkingFile(entry);
   const added = clean && hunk ? /^\+(.*)$/m.exec(hunk) : null;
   const line = clean && file.kind === 'untracked' ? 1 : added && hunk ? firstChangedLine(hunk) : null;
   const recorded = scope === 'turn' && line !== null && added?.[1].trim() ? { line, text: added[1] } : null;
-  const opened = openFile(session, path, scope === 'uncommitted' || scope === 'branch' ? line : null);
+  const opened = open(scope === 'uncommitted' || scope === 'branch' ? line : null);
   if (!opened) return;
   const params = { scope, path: file.path, ...(scope === 'turn' && turnId && { turnId }), ...(scope === 'commit' && commit && { commit: commit.sha }) };
   remember({ session, directory, file: path, hostId, params, recorded });

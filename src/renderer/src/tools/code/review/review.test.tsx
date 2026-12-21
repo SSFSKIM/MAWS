@@ -1970,8 +1970,15 @@ describe('review tool', () => {
     expect(chipOf('turn')!.getAttribute('aria-pressed')).toBe('true');
   });
 
-  it.each(['the change', 'something else'])('checks the recorded edit against the current line before jumping: %s', async (current) => {
-    const file = '/repo/README.md';
+  it.each([
+    ['/repo/README.md', '/repo/README.md', 'something else'],
+    ['src/README.md', '/repo/src/README.md', 'the change'],
+    ['~/README.md', '/home/person/README.md', 'the change'],
+    ['./~/README.md', '/repo/~/README.md', 'the change'],
+  ])('checks the recorded edit against the current line and returns to the reported path: %s', async (file, resolved, current) => {
+    const roster = useMachines.getState();
+    offs.push(() => useMachines.setState(roster));
+    roster.applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-11-16T10:00:00.000Z', generation: 0, home: '/home/person' }]);
     const b = builder();
     b.turn('user');
     b.toolUse('edit', 'Edit', { file_path: file, old_string: 'old', new_string: 'the change' }, 'm1', 0);
@@ -1983,13 +1990,39 @@ describe('review tool', () => {
     openReview({ scope: 'turn', turnId: changedTurn().turnId! });
     await waitFor(() => expect(paths()).toEqual([file]));
     fireEvent.click(inSection(file, '[data-open-file]')!);
-    expect(sideFiles()).toMatchObject([{ file, line: null }]); // even a validated jump isn't persisted
+    expect(sideFiles()).toMatchObject([{ file: resolved, line: null }]); // even a validated jump isn't persisted
     if (current === 'the change') {
       await waitFor(() => expect(document.querySelector('.cm-flash-line')?.textContent).toBe('the change'));
     } else {
       await waitFor(() => expect(screen.getByRole('button', { name: 'Source' })).toBeTruthy());
       expect(document.querySelector('.cm-editor')).toBeNull();
     }
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Review' }));
+    await waitFor(() => expect(paths()).toEqual([file]));
+    expect(document.querySelector('[data-review-missing]')).toBeNull();
+  });
+
+  it('does not apply working-tree coordinates to an editor restored to an obsolete baseline', async () => {
+    const path = '/repo/src/app.ts';
+    const entry = () => useViewer.getState().entries.get(`file:${TEST_MACHINE}:${path}`);
+    main().state.workingFile = 'a\nb\nc\nd\ne\nf\n';
+    render(<TestHost />);
+    openReview({ scope: 'uncommitted' });
+    await waitFor(() => expect(paths()).toContain('src/app.ts'));
+    fireEvent.click(inSection('src/app.ts', '[data-open-file]')!);
+    await waitFor(() => expect(document.querySelector('.cm-editor')).not.toBeNull());
+    const editor = EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)!;
+    act(() => editor.dispatch({ changes: { from: 0, insert: 'x' } }));
+    await waitFor(() => expect(entry()?.dirty).toBe(true));
+    main().state.workingFile = 'new on disk';
+    act(() => useViewer.getState().applyChanged({ appSessionId: A, path, kind: 'changed' }));
+    await waitFor(() => expect(entry()?.theirs?.text).toBe('new on disk'));
+    act(() => editor.dispatch({ changes: { from: 0, to: 1 } }));
+    await waitFor(() => expect(entry()?.dirty).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Review' }));
+    await waitFor(() => expect(paths()).toContain('src/app.ts'));
+    fireEvent.click(inSection('src/app.ts', '[data-open-file]')!);
+    expect(sideFiles()).toMatchObject([{ file: path, line: null }]);
   });
 
   it('preserves a dirty editor and selection on the round trip; a different checkout cannot reuse the link', async () => {
