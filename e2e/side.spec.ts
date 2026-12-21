@@ -211,8 +211,9 @@ const columnCardsText = (page: Page): Promise<string[]> =>
   sessionCards(page).evaluate((aside) =>
     Array.from(aside.querySelectorAll<HTMLElement>('div[aria-label="Session cards"] > section')).map((section) => `${Math.round(section.getBoundingClientRect().height)} px: ${section.innerText.replace(/\s+/g, ' ').trim().slice(0, 200)}`),
   );
-// The open side chat card at the column's foot: inside the column, its bottom edge within 8 px of the column's, over
-// neither the composer's frame nor the jump control, and the cards above it in the boxes `before` recorded. The jump
+// The open side chat card at the column's foot: inside the column, its bottom edge within 8 px of the column's content
+// edge (the docked column pads its cards, 2026-12-21), over neither the composer's frame nor the jump control, and the
+// cards above it in the boxes `before` recorded. The jump
 // control ("Jump to latest") is drawn only while the transcript is not following its end, which this scene's one short
 // exchange never leaves, so it is not measured itself: the transcript's own root is, since the control is placed inside
 // that box wherever it is drawn (`.transcript-jump` is absolute in the `relative` root, `transcript/view/transcript.css`).
@@ -220,9 +221,10 @@ async function expectAtFoot(page: Page, before: { cards: Box[] }): Promise<void>
   const column = (await sessionCards(page).boundingBox())!;
   const card = (await sessionCards(page).locator('[data-btw-card="foot"]').boundingBox())!;
   expect(card.x >= column.x - 0.5 && card.x + card.width <= column.x + column.width + 0.5 && card.y >= column.y - 0.5, `the card ${JSON.stringify(card)} inside the column ${JSON.stringify(column)}`).toBe(true);
-  const gap = column.y + column.height - (card.y + card.height);
-  expect(gap, 'the card’s bottom edge at the column’s').toBeGreaterThanOrEqual(-0.5);
-  expect(gap, 'the card’s bottom edge at the column’s').toBeLessThanOrEqual(8);
+  const padding = await sessionCards(page).evaluate((aside) => parseFloat(getComputedStyle(aside).paddingBottom));
+  const gap = column.y + column.height - padding - (card.y + card.height);
+  expect(gap, 'the card’s bottom edge at the column’s content edge').toBeGreaterThanOrEqual(-0.5);
+  expect(gap, 'the card’s bottom edge at the column’s content edge').toBeLessThanOrEqual(8);
   const main = mainRegion(page);
   for (const [name, other] of [['the composer’s frame', main.locator('[data-composer-frame]:visible')], ['the transcript, which holds the jump control', main.locator('div.transcript[data-hydration]:visible')]] as const) {
     await expect(other, `${name} is drawn`).toHaveCount(1);
