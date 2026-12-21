@@ -70,7 +70,7 @@ Undo is a new act that restores the previous content, accepted only while the re
 
 The machine's inactivity archiving, automatic and by command (`src/services/sessions/inactive-archive.ts`), passes over a snoozed session and one whose reminder the person has not seen. The previous build does not know the table: with that opt-in sweep on, it can archive a snoozed session while it is the one running. That is the limit of the downgrade, and it is written in the release note.
 
- The installed MAWS and this build open the same profile in turn, and the older one must go on working: it ignores the table, and a completed session is an ordinary open one there, since completing never sets `archived`. New commands and events on the wire are additive, with the minor raised; an engine host or daemon of the previous minor leaves the acts unavailable with the reason and breaks nothing else.
+The installed MAWS and this build open the same profile in turn, and the older one must go on working: it ignores the table, and a completed session is an ordinary open one there, since completing never sets `archived`. New commands and events on the wire are additive, with the minor raised; an engine host or daemon of the previous minor leaves the acts unavailable with the reason and breaks nothing else.
 
 Completing, snoozing and waking change where a session is listed and nothing else: they do not stop work, close tabs, send anything to the session, or remove a worktree. Archiving keeps its existing guarded path, which may stop a running process, so an archive of a session that is still running asks first. Undoing an archive brings the session back to the list and place it had, not a process that was stopped.
 
