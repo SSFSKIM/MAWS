@@ -7,10 +7,11 @@
 import { PERMISSION_MODE_LABELS } from '@shared/sessions/permission-mode-labels';
 import { useState, type KeyboardEvent } from 'react';
 import type { PermissionMode } from '@shared/graph/enums';
+import { CheckIcon } from '../ui/icons';
 import { BYPASS_CONFIRM, MODE_OPTIONS, MODE_REFUSAL_WORDS, STARTING_SESSION, type ModeBinding } from './mode-menu';
 
 const ITEM =
-  'flex w-full flex-col items-start rounded-sm px-2 py-1 text-left outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent aria-checked:bg-bg-active';
+  'relative flex w-full flex-col items-start rounded-sm py-1 pr-7 pl-2 text-left outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent aria-checked:bg-bg-active';
 // Bypass permissions, set apart: its mark on the label's line, its line below, all in the warning tone (decision 25)
 const WARNED_ITEM = `${ITEM.replace('flex-col items-start', 'flex-row flex-wrap items-baseline gap-x-1')} text-warning`;
 const BUTTON = 'rounded-sm px-2 py-0.5 text-ui-sm outline-accent hover:bg-bg-hover focus-visible:outline-2';
@@ -50,6 +51,9 @@ export function ModeMenu({ binding, onDone }: { binding: ModeBinding; onDone?: (
       setConfirming(null);
     }
   };
+  // the row marked as in force: what the chip names (`ModeChip`), MAWS's default where no mode is known and none where
+  // nothing reports one. Focus and a pointer fill a row as the mark's own fill does, so the mark is also a check.
+  const current = binding.unreported ? null : (binding.value ?? 'auto');
   const choose = (mode: PermissionMode) => {
     if (mode === binding.value) return onDone?.();
     if (MODE_OPTIONS.find((o) => o.mode === mode)?.confirm) return setConfirming(mode);
@@ -111,7 +115,7 @@ export function ModeMenu({ binding, onDone }: { binding: ModeBinding; onDone?: (
               key={option.mode}
               type="button"
               role="menuitemradio"
-              aria-checked={binding.value === option.mode}
+              aria-checked={current === option.mode}
               disabled={pending || reason !== null}
               onClick={() => choose(option.mode)}
               className={warned ? WARNED_ITEM : ITEM}
@@ -119,6 +123,7 @@ export function ModeMenu({ binding, onDone }: { binding: ModeBinding; onDone?: (
               <span>{PERMISSION_MODE_LABELS[option.mode]}</span>
               {warned && <span aria-hidden>⚠</span>}
               <span className={`text-ui-sm ${warned ? 'w-full' : 'text-fg-muted'}`}>{option.mode === 'auto' && reason !== null && binding.disabled === null ? reason : option.description}</span>
+              {current === option.mode && <CheckIcon className="absolute top-1.5 right-2 size-4 text-accent" />}
             </button>
           );
           return warned ? [<div key={`${option.mode}:separator`} role="separator" className="my-1 h-px bg-border" />, item] : item;
