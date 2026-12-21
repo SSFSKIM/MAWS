@@ -11,6 +11,7 @@ import type { PermissionMode } from '@shared/graph/enums';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { UserEngineDefaults } from '@shared/ipc/schema/settings';
 import type { ListModelsResponse } from '@shared/wire/control';
+import type { ModelCatalogue } from '@shared/sessions/models';
 import type { MawsToolSet } from '@shared/maws/tool-set';
 
 // Where an unstarted session will run (C10's `LocationSchema`).
@@ -26,6 +27,9 @@ type ModelOption = ListModelsResponse['models'][number]; // C3's landed `session
 // how a live session's resolved id finds its alias), the description and `supportsEffort`.
 export type ModelInfo = Pick<ModelOption, 'value' | 'displayName'> &
   Partial<Pick<ModelOption, 'resolvedModel' | 'description' | 'supportsEffort' | 'supportedEffortLevels' | 'supportsAutoMode' | 'supportsFastMode'>>;
+
+// A cached list can come from a different version or route on the launch machine.
+export type ModelListOrigin = Pick<ModelCatalogue, 'source' | 'at'>;
 
 export interface FirstMessage {
   content: string | ContentBlock[];
@@ -53,7 +57,7 @@ export interface SetupIntentHook {
   // `refreshModels` reads it again (the model menu, as it opens). `defaults`: the user's engine settings on the machine the
   // session will start on, null while they are not known (not read yet, or another machine's); absent, the caller's own.
   // `modelsUnavailable`: why another machine's list can't be read, in words (the menu says it in place of the list)
-  options: { models: ModelInfo[]; autoModeNote: string | null; modelsLoading?: boolean; modelsUnavailable?: string | null; refreshModels?(): void; defaults?: UserEngineDefaults | null };
+  options: { models: ModelInfo[]; modelListOrigin?: ModelListOrigin | null; autoModeNote: string | null; modelsLoading?: boolean; modelsUnavailable?: string | null; refreshModels?(): void; defaults?: UserEngineDefaults | null };
   // C10: the running setup's phase in words ("Creating worktree <name>…", "Trusting <key>…", "Starting…"), the submit
   // control's disabled-state reason while it runs; null (or absent) otherwise.
   phase?: string | null;

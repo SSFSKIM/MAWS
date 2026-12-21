@@ -343,6 +343,10 @@ export const SELECTOR = {
   effortView: 'Effort',
   modelView: 'Select model', // the model view's group name; its heading is `model` (the word cut, P544)
   models: 'Models',
+  builtInFallback: 'Built-in fallback',
+  lastKnown: 'Last known',
+  lastKnownAt: (age: string) => `Last known · ${age}`,
+  underMinute: '<1m ago',
   effort: 'Effort',
   effortUnknown: 'Not known yet',
   noEffort: 'No effort setting',

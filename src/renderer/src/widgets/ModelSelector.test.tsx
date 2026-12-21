@@ -25,7 +25,7 @@ import { effortLevelsOf, resetModelRequests } from './model';
 import { modelSelector } from './ModelSelector';
 import { emptyObservedFacts } from '@shared/engine/observed-facts';
 import { REL } from '../test-support/relative-time';
-import { accessibleText } from '../test-support/accessible-text';
+import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
 
 const SELECTOR_BACK = 'Back to effort';
 
@@ -444,7 +444,7 @@ describe('an unstarted session writes its intent, with no route segment and no D
 
   // `defaults`: the user's settings on the machine the tab starts on, as the hook reads them (null: unknown); by default
   // read, naming no model
-  function stub(over: Partial<SetupIntentHook['intent']> = {}, tab: AppSessionId = INTENT, catalogue: { loading?: boolean; refreshes?: string[]; defaults?: UserEngineDefaults | null; unavailable?: string } = {}) {
+  function stub(over: Partial<SetupIntentHook['intent']> = {}, tab: AppSessionId = INTENT, catalogue: { origin?: SetupIntentHook['options']['modelListOrigin']; loading?: boolean; refreshes?: string[]; defaults?: UserEngineDefaults | null; unavailable?: string } = {}) {
     const patches: unknown[] = [];
     const defaults = catalogue.defaults === undefined ? { model: null, effortLevel: null, defaultMode: null } : catalogue.defaults;
     const refreshModels = catalogue.refreshes ? refreshOnce(catalogue.refreshes) : undefined;
@@ -459,7 +459,7 @@ describe('an unstarted session writes its intent, with no route segment and no D
       id === tab
         ? {
             intent: current,
-            options: { models: catalogue.loading || catalogue.unavailable !== undefined ? [] : models, autoModeNote: null, modelsLoading: catalogue.loading === true, modelsUnavailable: catalogue.unavailable ?? null, refreshModels, defaults },
+            options: { modelListOrigin: catalogue.origin, models: catalogue.loading || catalogue.unavailable !== undefined ? [] : models, autoModeNote: null, modelsLoading: catalogue.loading === true, modelsUnavailable: catalogue.unavailable ?? null, refreshModels, defaults },
             patch: async (p) => {
               patches.push(p);
               current = { ...current, ...p };
@@ -540,6 +540,31 @@ describe('an unstarted session writes its intent, with no route segment and no D
     fireEvent.click(item(/^Haiku/));
     await waitFor(() => expect(view()).toBe('effort'));
     expect(patches).toEqual([]);
+  });
+
+  it('identifies the built-in fallback in the open menu without displacing the selected model or taking focus', () => {
+    stub({ model: 'haiku' }, INTENT, { origin: { source: 'builtin', at: null } });
+    mount('model', '', INTENT);
+    const list = screen.getByRole('menu', { name: 'Models' });
+    expect(accessibleDescription(list)).toMatch(/built-in fallback/i);
+    expect(accessibleText(screen.getByRole('group', { name: 'Select model' }))).toContain(accessibleDescription(list));
+    expect(document.activeElement).toBe(item(/^Haiku/));
+  });
+
+  it('shows the age of a last-known list, not the time the menu read it', () => {
+    const at = new Date(Date.now() - 5.5 * 60_000).toISOString();
+    stub({}, INTENT, { origin: { source: 'cached', at } });
+    mount('model', '', INTENT);
+    const description = accessibleDescription(screen.getByRole('menu', { name: 'Models' }));
+    expect(description).toMatch(/last known/i);
+    expect(description).toContain(REL.agoNarrow(5, 'minute'));
+    expect(screen.getByText(description)).toBeTruthy();
+  });
+
+  it.each([null, 'unknown', '2999-01-01T00:00:00Z'])('does not invent a fresh age for a cache timestamp of %s', (at) => {
+    stub({}, INTENT, { origin: { source: 'cached', at } });
+    mount('model', '', INTENT);
+    expect(accessibleDescription(screen.getByRole('menu', { name: 'Models' }))).toBe('Last known');
   });
 
   it('reads the catalogue again as the menu opens, and says it is reading while none has answered', async () => {

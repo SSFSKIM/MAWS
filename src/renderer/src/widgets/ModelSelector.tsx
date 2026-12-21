@@ -3,7 +3,9 @@
 // to that compact state. Never assume the first row is the active model when the engine hasn't told us.
 import { CheckIcon, ChevronDownIcon } from '../ui/icons';
 import { Mark } from '../ui/Mark';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { formatAgo } from '@shared/app/date-format';
+import { useNow } from '../app/use-now';
 import type { Effort } from '@shared/engine/launch-spec';
 import { EffortSchema } from '@shared/engine/launch-spec';
 import type { PermissionMode } from '@shared/graph/enums';
@@ -12,7 +14,7 @@ import { machineOf } from '@shared/machine/address';
 import { useShownEffort } from '../composer/effective-effort';
 import { intentBindings } from '../composer/frame/bindings';
 import { aliasOf, DEFAULT_ROW, EFFORT_WORDS, modelAsk, rowFor } from '@shared/sessions/model-label';
-import { useSetupIntent } from '../composer/setup-intent';
+import { useSetupIntent, type ModelListOrigin } from '../composer/setup-intent';
 import { acquireSession, refusalWords } from '../sessions/acquire'; // P2-A
 import { availabilityRefusal, useAvailability } from '../sessions/availability'; // P2-A
 import { FRESHNESS, useObservedFacts } from '../sessions/observed'; // P2-A
@@ -68,6 +70,7 @@ interface Binding {
   // UX wave U4a (decision 20): `offered`, the model has fast mode; `closed`, why the switch is not offered on this route
   fast: { view: FastView; pending: boolean; offered: boolean; closed: string | null; set(on: boolean): Promise<ControlAnswer> } | null;
   unstarted: boolean;
+  modelListOrigin?: ModelListOrigin | null;
   loading?: boolean; // an unstarted session's catalogue not answered yet
   unavailable?: string | null; // why an unstarted session's list on another machine can't be read (in place of "No models")
   // an unstarted session on its default whose start model is not known for certain (the settings of the machine it
@@ -150,6 +153,7 @@ function useIntentBinding(appSessionId: AppSessionId): Binding | null {
     setEffort: (next) => write({ model, effort: next }),
     fast: null,
     unstarted: true,
+    modelListOrigin: setup.options.modelListOrigin,
     loading: setup.options.modelsLoading === true,
     unavailable: setup.options.modelsUnavailable ?? null,
     startUnknown,
@@ -387,6 +391,13 @@ function navigateModels(event: KeyboardEvent<HTMLDivElement>) {
   rows[to]?.focus();
 }
 
+function LastKnownList({ at }: { at: string | null }) {
+  const now = useNow();
+  const age = at === null ? NaN : now - Date.parse(at);
+  if (!(age >= 0)) return SELECTOR.lastKnown;
+  return SELECTOR.lastKnownAt(age < 60_000 ? SELECTOR.underMinute : formatAgo(age, { narrow: true }));
+}
+
 function SelectorBody({ name, args, binding, state, error, appSessionId, focusSlider }: { name: Name; args: string; binding: Binding; state: string; error: string | null; appSessionId: AppSessionId; focusSlider: boolean }) {
   const account = useRoutingAccount(appSessionId);
   const [view, setView] = useState<View>(name === 'model' ? 'model' : 'effort');
@@ -573,16 +584,23 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   // the model view's last line: the driven session's own, else a started session's scope; a new chat's has none (the
   // word cut, P555)
   const footnote = binding.note ?? (binding.unstarted ? null : SELECTOR.sessionOnly);
+  const originId = useId();
+  const origin = view === 'model' && binding.modelListOrigin?.source !== 'live' ? binding.modelListOrigin : null;
   const modelView = (
     <div hidden={view !== 'model'} data-view="model" role="group" aria-label={SELECTOR.modelView} className="flex flex-col gap-1 border-b border-border p-1.5">
       <div className="flex min-h-8 items-center gap-2 pl-2">
         <h3 className="m-0 flex-1 text-ui font-medium">{SELECTOR.model}</h3>
+        {origin && (
+          <span id={originId} className="text-ui-sm text-fg-muted tabular-nums">
+            {origin.source === 'builtin' ? SELECTOR.builtInFallback : <LastKnownList at={origin.at} />}
+          </span>
+        )}
         <button type="button" aria-label={SELECTOR.back} onClick={() => setView('effort')} className={ICON_BUTTON}>
           <ChevronDownIcon className="size-4 rotate-180" />
         </button>
       </div>
       {unknown && view === 'model' && <p className="m-0 px-2 text-ui-sm text-warning">{unknown}</p>}
-      <div ref={list} role="menu" tabIndex={-1} onKeyDown={navigateModels} aria-label={SELECTOR.models} className="relative flex max-h-[clamp(112px,calc(var(--radix-popover-content-available-height,480px)_-_212px),312px)] flex-col overflow-y-auto overscroll-contain outline-none">
+      <div ref={list} role="menu" tabIndex={-1} onKeyDown={navigateModels} aria-label={SELECTOR.models} aria-describedby={origin ? originId : undefined} className="relative flex max-h-[clamp(112px,calc(var(--radix-popover-content-available-height,480px)_-_212px),312px)] flex-col overflow-y-auto overscroll-contain outline-none">
         {binding.models.length === 0 && status === null && wait === null && <p className="m-0 px-2 py-1 text-ui-sm text-fg-muted">{binding.unavailable ?? MODEL.none}</p>}
         {/* a read or a start under way, above whatever rows the catalogue already gives */}
         {wait && (

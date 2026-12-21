@@ -143,7 +143,7 @@ describe('setup intent hook', () => {
     const { result } = renderHook(() => useSetupIntent(A), { wrapper });
     expect(result.current!.options).toMatchObject({ models: [], modelsLoading: true });
     await act(() => fake.fail('engine.models', 'host unavailable'));
-    expect(result.current!.options).toMatchObject({ models: [], modelsLoading: false });
+    expect(result.current!.options).toMatchObject({ models: [], modelsLoading: false, modelListOrigin: null });
   });
 
   it('reads again on refreshModels', async () => {
@@ -152,10 +152,12 @@ describe('setup intent hook', () => {
     putIntent(pageIntent());
     const { result } = renderHook(() => useSetupIntent(A), { wrapper });
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['default', 'haiku', 'claude/astra']));
+    expect(result.current!.options.modelListOrigin).toEqual({ source: 'cached', at: CATALOGUE.at });
     const reads = fake.invoked('engine.models').length;
     catalogue = { models: [{ value: 'opus', displayName: 'Opus 5.5' }], source: 'cached', at: null }; // the prestart engine listed meanwhile
     act(() => result.current!.options.refreshModels());
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['opus']));
+    expect(result.current!.options.modelListOrigin).toEqual({ source: 'cached', at: null });
     expect(fake.invoked('engine.models')).toHaveLength(reads + 1);
   });
 
@@ -230,7 +232,7 @@ describe('setup intent hook', () => {
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['default', 'haiku', 'claude/astra']));
     act(() => putIntent(pageIntent({ location: { kind: 'existingWorktree', repoRoot: REPO, path: WORKTREE } })));
     await waitFor(() => expect(fake.invoked('engine.models').at(-1)).toEqual({ refresh: false, gateway: 'gateway', cwd: WORKTREE }));
-    expect(result.current!.options, 'the repository’s list is not the worktree’s').toMatchObject({ models: [], modelsLoading: true });
+    expect(result.current!.options, 'the repository’s list is not the worktree’s').toMatchObject({ models: [], modelsLoading: true, modelListOrigin: null });
     await waitFor(() => expect(fake.pending('engine.models')).toBe(1));
     await act(() => fake.reply('engine.models', { models: [{ value: 'opus', displayName: 'Opus 5.5' }], source: 'cached', at: null } satisfies ModelCatalogue));
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['opus']));
@@ -349,6 +351,13 @@ describe('setup intent hook', () => {
     expect(result.current!.options.autoModeNote).toBe("Auto mode isn't available for Haiku. This session will use Studio's fallback mode instead.");
   });
 
+  it('names the built-in Sonnet by its resolved version without rewriting an engine-supplied name', () => {
+    const models = [...BUILTIN_MODELS];
+    const sonnet = modelsOf({ models, source: 'builtin', at: null }).find((m) => m.value === 'sonnet');
+    expect(sonnet).toMatchObject({ displayName: 'Sonnet 5.5', resolvedModel: 'claude-sonnet-5-5[1m]' });
+    expect(modelsOf({ models, source: 'cached', at: null }).find((m) => m.value === 'sonnet')?.displayName).toBe('Sonnet 5');
+  });
+
   // L99 (P2-F): the built-in list is the pinned engine's rows without the launch's model environment; the owner's
   // environment makes `haiku` Haiku 5.5, which the engine ran in auto after a change from auto
   // (docs/doperpowers/evidence/p2-finish/l99-model-change-from-auto.jsonl), so the list claims no verdict on auto mode
@@ -358,6 +367,7 @@ describe('setup intent hook', () => {
     const { result } = renderHook(() => useSetupIntent(A), { wrapper });
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['default', 'opus', 'fable', 'sonnet', 'haiku']));
     expect(result.current!.options.autoModeNote).toBeNull();
+    expect(result.current!.options.modelListOrigin).toEqual({ source: 'builtin', at: null });
     expect(result.current!.options.models.find((m) => m.value === 'haiku')!.supportsAutoMode).toBe(true); // offered, as an unknown model is
   });
 
