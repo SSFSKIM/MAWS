@@ -33,11 +33,11 @@ A pure function in `src/shared` takes a session's facts, its stored triage and t
 | 2 | stored `snoozed`, its time has not come, and no block or error is newer than the snooze | Snoozed |
 | 3 | stored `completed`, and nothing is newer than the completion: no block, nothing addressed, no prompt of the person's | Completed |
 | 4 | blocked | Needs attention |
-| 5 | addressed, or a snooze ran out, later than both the person's last look and their last prompt | Needs attention |
-| 6 | not pinned, no turn or background work running, and nothing happened for 3 days | Snoozed, under Quiet |
+| 5 | not pinned, no turn or background work running, and nothing happened for 3 days | Snoozed, under Quiet |
+| 6 | addressed, or a snooze ran out, later than both the person's last look and their last prompt | Needs attention |
 | 7 | otherwise | Working |
 
-- Rule 6 precedes rule 5 when both hold: an unread message three days old goes quiet. Blocked sessions never do. "Happened" counts the session's activity, the person's prompt, a snooze running out, and a wake or reopen by hand; otherwise a session woken by hand would go straight back.
+- An unread message three days old goes quiet (5 before 6). Blocked sessions never do (4 before 5). "Happened" counts the session's activity, the person's prompt, a snooze running out, and a wake or reopen by hand; otherwise a session woken by hand would go straight back.
 - A block that already stood when the person snoozed is what they chose to see later, so it does not wake the session. A block that opens afterwards does. Finished work does not: it waits for the time the person set.
 - A snooze that runs out returns the session to Needs attention even if its last message was read. That reminder is the reason to snooze.
 - Reading moves an addressed session to Working once the person **leaves** it, not under their eyes: the session on screen keeps its place until another is shown. The unread mark's own rule (`src/services/index/source.ts`) is not changed.
