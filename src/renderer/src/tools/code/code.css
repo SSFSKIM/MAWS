@@ -63,6 +63,15 @@
 .review-diff .diff-tailwindcss-wrapper[data-theme] [data-state='hunk'] {
   color: var(--fg);
 }
+/* A line number is now a target. Context rows halve its opacity in a wrapper in
+   Unified and inline on the number in Split. Use the same readable ink in both. */
+.review-diff .diff-style-root :is([data-line-old-num], [data-line-new-num], [data-line-num]) {
+  color: var(--code-gutter-fg);
+  opacity: 1 !important;
+}
+.review-diff .diff-style-root td > div:has(> [data-line-old-num], > [data-line-new-num]) {
+  opacity: 1;
+}
 /* The library sets its font inline; the app's mono face wins. */
 .review-diff .diff-table-scroll-container {
   font-family: var(--font-mono) !important;

@@ -984,6 +984,26 @@ describe('a file from outside the folders edits and saves (U6e)', () => {
     await waitFor(() => expect(editorEditable()).toBe(true));
   };
 
+  it('copies the open file text including unsaved edits, without writing the file or its path', async () => {
+    const main = disk({ [OUT]: 'one\r\n' }, { names: [OUT] });
+    const writeText = vi.fn(async () => {});
+    const before = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      show();
+      await editable();
+      typed('two ');
+      await waitFor(() => expect(shown().dirty).toBe(true));
+      fireEvent.click(screen.getByRole('button', { name: 'Copy file contents' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('two one\r\n'));
+      expect(main.saves()).toEqual([]);
+      expect(shown().dirty).toBe(true);
+    } finally {
+      if (before) Object.defineProperty(navigator, 'clipboard', before);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
   it('A1: a linked file opens editable, no label, its path saying where Save writes; typing writes nothing; Save writes it by files.writeOutside with its real path', async () => {
     const main = disk({ [OUT]: 'one\n' }, { names: [OUT] });
     main.reals[OUT] = REAL;

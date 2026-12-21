@@ -40,7 +40,7 @@
   --code-keyword: #cf222e; --code-string: #0a3069; --code-comment: #6e7781; --code-number: #0550ae; --code-type: #953800;
   --code-function: #8250df; --code-variable: #1f2328; --code-property: #0550ae; --code-operator: #cf222e; --code-punctuation: #1f2328;
   --code-meta: #6e7781; --code-invalid: #82071e;
-  --code-gutter-fg: rgba(31,30,27,0.36); --code-line-active-bg: rgba(20,18,14,0.035); --code-selection-bg: rgba(201,102,63,0.20);
+  --code-gutter-fg: var(--fg-faint); --code-line-active-bg: rgba(20,18,14,0.035); --code-selection-bg: rgba(201,102,63,0.20);
   /* C8c end */
   /* E5 start: the conflict-marker view's three sections (X7 extension; names binding, values advisory): mine in the
      accent's tint, theirs in the added green's, the base neutral, each read beside --diff-*-bg and --accent-soft. */
@@ -83,7 +83,7 @@
   --code-keyword: #ff7b72; --code-string: #a5d6ff; --code-comment: #8b949e; --code-number: #79c0ff; --code-type: #ffa657;
   --code-function: #d2a8ff; --code-variable: #e8e6e3; --code-property: #79c0ff; --code-operator: #ff7b72; --code-punctuation: #c8c6c3;
   --code-meta: #8b949e; --code-invalid: #ffa198;
-  --code-gutter-fg: rgba(232,230,227,0.34); --code-line-active-bg: rgba(255,255,255,0.04); --code-selection-bg: rgba(217,119,87,0.28);
+  --code-gutter-fg: var(--fg-faint); --code-line-active-bg: rgba(255,255,255,0.04); --code-selection-bg: rgba(217,119,87,0.28);
   /* C8c end */
   /* E5 start: the same roles on the dark ground. */
   --code-conflict-mine-bg: rgba(217,119,87,0.15); --code-conflict-theirs-bg: rgba(76,195,138,0.13); --code-conflict-base-bg: rgba(255,255,255,0.06);

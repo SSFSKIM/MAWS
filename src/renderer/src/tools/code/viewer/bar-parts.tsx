@@ -12,7 +12,9 @@ import { useWorkingFolder } from '../../../sessions/working-folder';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../../ui/tip';
 import { REVIEW_COPY, VIEWER_COPY } from '../copy';
 import { returnToReview, useReviewOrigin } from '../review/working-file';
-import type { ViewerEntry } from './viewer-store';
+import { existingViewState, useViewer, type ViewerEntry } from './viewer-store';
+import { toast } from '../../../stores/notices';
+import { CopyIcon } from '../../../ui/icons';
 
 // The glyph's look at the bar's height; open while its menu is (`aria-expanded`: the tooltip and the menu each set their
 // own `data-state` on the one button, so that attribute says neither reliably)
@@ -20,6 +22,28 @@ const TRIGGER =
   'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 aria-expanded:bg-bg-active aria-expanded:text-fg';
 const MENU = 'z-50 min-w-36 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
 const ITEM = 'flex h-7 cursor-default items-center gap-2 rounded-sm px-2 outline-none select-none data-highlighted:bg-bg-hover';
+
+// Copy the underlying text, not rendered markup. A modified buffer may differ from the
+// store's baseline; don't save it or read the file again to obtain its contents.
+export function CopyFileContents({ entry }: { entry: ViewerEntry }) {
+  const copy = async () => {
+    const failed = () => toast({ level: 'warning', text: 'Couldn’t copy file contents', actions: [], dismissible: true });
+    if (useViewer.getState().entries.get(entry.tabId) !== entry) return failed();
+    const text = entry.dirty ? existingViewState(entry.tabId)?.docOf?.() : entry.text;
+    if (text === undefined) return failed();
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({ level: 'info', text: 'File contents copied', actions: [], dismissible: true });
+    } catch {
+      failed();
+    }
+  };
+  return (
+    <NamedGlyph label="Copy file contents" detail={entry.dirty ? 'Includes unsaved edits' : null} onClick={() => void copy()} className={TRIGGER}>
+      <CopyIcon className="size-4" />
+    </NamedGlyph>
+  );
+}
 
 export function BackToReview({ appSessionId, path, entry }: { appSessionId: AppSessionId; path: string; entry: ViewerEntry | null }) {
   const origin = useReviewOrigin(appSessionId, path, entry);

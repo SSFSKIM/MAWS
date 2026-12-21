@@ -58,7 +58,7 @@ import { useTakesRemoteRoute } from '../files/elsewhere';
 import { describeElement, FILE_TAKE_BOUND_MS, keyboardWaits, releaseKeyboard, traceKeyboard, useKeyboardRequest } from '../files/finder';
 import { openChosenFor } from '../files/open-chosen';
 import { AddSourceToChat } from './AddSourceToChat';
-import { ArrivalRing, BackToReview, ViewMenu } from './bar-parts';
+import { ArrivalRing, BackToReview, CopyFileContents, ViewMenu } from './bar-parts';
 import { ExternalRow, OpenExternally, rowButton } from './ExternalRow';
 import { FrameBody, Waiting } from './FrameBody';
 import { ImageView } from './ImageView';
@@ -240,6 +240,8 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
           {/* UX wave U6b-4a: Open in, the file at the line shown */}
           <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(tab.id)} outside={entry.named} />
           {entry.status === 'ready' && showsCode(entry) && !entry.removed && entry.theirs?.view !== 'merge' ? <AddSourceToChat tabId={entry.tabId} session={appSessionId} /> : null}
+          {entry.status === 'ready' && entry.complete && entry.encoding === 'utf8' && !entry.removed && entry.theirs?.view !== 'merge' &&
+            (entry.kind === 'code' || entry.kind === 'markdown' || hasSource(entry)) && <CopyFileContents entry={entry} />}
           <EditorControls entry={entry} />
         </>
       )}
