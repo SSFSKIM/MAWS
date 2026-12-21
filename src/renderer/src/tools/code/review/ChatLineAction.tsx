@@ -108,10 +108,21 @@ export function ChatLineAction({ add, children }: { add?: (side: LineSide, line:
     };
   }, [at]);
 
+  // The library shows its + only while the line's row or number cell is hovered,
+  // and this control, drawn over the number, takes that hover. Mark the line's
+  // cell so code.css keeps its + shown while the pointer is on the control.
+  useLayoutEffect(() => {
+    const cell = at?.cell.closest('td');
+    if (!cell) return;
+    cell.setAttribute('data-review-chat-line', '');
+    return () => cell.removeAttribute('data-review-chat-line');
+  }, [at]);
+
   if (!add) return children;
   return (
     <div
       ref={block}
+      data-review-chat-block
       className="relative"
       onMouseMove={(event) => {
         if (event.buttons || !(event.target instanceof Element) || button.current?.contains(event.target)) return;

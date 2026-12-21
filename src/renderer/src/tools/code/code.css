@@ -90,6 +90,11 @@
   height: 24px;
   transform: translate(-50%, -50%);
 }
+/* The line's add-to-chat control sits over its number and takes the row's hover from the library's reveal; while the
+   pointer is on that control (ChatLineAction marks the line's cell), the line's add-comment button stays shown beside it. */
+.review-diff [data-review-chat-block]:has([data-review-add-to-chat]:hover) td[data-review-chat-line] .diff-add-widget-wrapper {
+  visibility: visible;
+}
 /* The comment card host's place in Review (M5, §B): while it draws neither the unsent-comments chip nor the place line, it
    takes no room (no gap in the toolbar, no line where the toolbar stands). */
 [data-review-card-bar]:has([data-card-inline]:empty),
