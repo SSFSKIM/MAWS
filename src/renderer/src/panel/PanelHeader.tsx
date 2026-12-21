@@ -296,7 +296,7 @@ function ActionButton({ action, text = false }: { action: EditorHostAction; text
 }
 
 const MENU = 'z-50 min-w-44 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg';
-const ITEM = 'flex h-7 cursor-default items-center gap-2 rounded-sm px-2 outline-none select-none data-disabled:text-fg-faint aria-disabled:text-fg-faint data-highlighted:bg-bg-hover';
+const ITEM = 'flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 outline-none select-none data-disabled:text-fg-faint aria-disabled:text-fg-faint data-highlighted:bg-bg-hover';
 
 // The overflow: the actions past the inline ones, and under a narrow header every action and the exports (under their
 // own heading). A pressed action is a checkbox item with its check drawn; while any is, every item keeps the check's
