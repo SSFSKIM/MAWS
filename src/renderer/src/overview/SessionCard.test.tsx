@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sheetItemsOf } from '@shared/attention/sheet-item';
-import type { AttentionId, SessionId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId, SessionId } from '@shared/graph/ids';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { SheetLine } from '@shared/sheet/model';
 import { summaryOf } from '@shared/sheet/read';
@@ -116,7 +116,7 @@ it.each([TEST_MACHINE, OTHER_MACHINE])('pins the waiting record through Send, re
 // nothing of the request.
 it('keeps a held sheet answer and its Take back beside an unrelated request, before and after reselecting it', async () => {
   registerSlot('requestCard', RequestCard);
-  const id = at('One');
+  const id = at('One' as AppSessionId);
   const question = fixtureRequest('pass1', 'question-roundtrip', 137);
   const ask = itemFor(question, id, { id: at('ask' as AttentionId) });
   let model = sheetOf([FIXTURE]);
@@ -176,7 +176,7 @@ it('keeps a held sheet answer and its Take back beside an unrelated request, bef
 // The receipt stays on its own record; the new record's question is drawn, and so answerable, only once the session is
 // selected again for it.
 it('never draws a different record’s new question in a held receipt’s place without deliberate selection', async () => {
-  const id = at('One');
+  const id = at('One' as AppSessionId);
   const stale = sheetOf([{ ...FIXTURE, queued: { key: 'key-stale-answer', kind: 'answer', picks: ['Replace it'], text: '', images: [], revision: 1, by: 'maws' } }], { sent: [{ key: 'key-stale-answer', state: 'queued', kind: 'answer', id: 'q7' }] });
   const fresh = sheetOf([CLASH], { session: '5eed0000-0000-4000-8000-0000000000bb' });
   const summary = (model: typeof stale, queued: boolean) => ({ session: model.session, appSessionId: bareOf(id), title: null, live: false, seq: 1, open: queued ? 0 : 1, queued: queued ? 1 : 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: false });
