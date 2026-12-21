@@ -13,7 +13,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { ASK_SHEET_TOOL_ID } from '@shared/maws/panes';
 import type { AskAnswer, AskQuestion } from '@shared/maws/tools';
 import { workingFolder } from '@shared/sessions/working-folder';
-import { Icon } from '../../../app/IconButton';
+import { Mark } from '../../../ui/Mark';
 import { ipc } from '../../../ipc/client';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
 import { CardButton } from '../../../request-card/controls';
@@ -42,10 +42,10 @@ function apply(appSessionId: AppSessionId | null, params: AskSheetParams | undef
 
 function QuestionsIcon({ className }: { className?: string }) {
   return (
-    <Icon className={className}>
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M6.4 6.4a1.7 1.7 0 1 1 2.3 1.6c-.45.2-.7.55-.7 1v.3M8 11.1v.01" />
-    </Icon>
+    <Mark className={className}>
+      <circle cx="10" cy="10" r="7.8" />
+      <path d="M7.65 7.8a2.4 2.4 0 1 1 3.65 2.08c-.9.53-1.3.95-1.3 1.77M10 14.3h.01" strokeWidth="1.9" />
+    </Mark>
   );
 }
 

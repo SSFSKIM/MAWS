@@ -26,7 +26,7 @@ import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
-import { Icon } from '../../app/IconButton';
+import { Mark } from '../../ui/Mark';
 import { useShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { panelHost, setTitle, usePanelHost } from '../../panel/host';
@@ -61,10 +61,10 @@ export interface SheetToolState {
 
 function SheetIcon({ className }: { className?: string }) {
   return (
-    <Icon className={className}>
-      <rect x="3" y="2.5" width="10" height="11" rx="1.5" />
-      <path d="M5.75 6.25a1.5 1.5 0 1 1 2.1 1.4c-.4.2-.6.5-.6.9v.2M7.25 10.75v.01" />
-    </Icon>
+    <Mark className={className}>
+      <rect x="3.1" y="2.25" width="13.8" height="15.5" rx="3" />
+      <path d="M7.6 7.65a2.45 2.45 0 1 1 3.8 2.12c-.92.56-1.4.98-1.4 1.85M10 14.4h.01" strokeWidth="1.9" />
+    </Mark>
   );
 }
 

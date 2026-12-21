@@ -922,7 +922,7 @@ const KIND: Record<ChangeLetter, string> = {
 // UX wave U6b-3a (decision 9): the mark's slot at the row's end, 16 px after the row's gap, only on a row that carries a
 // letter or a dot; hidden from a screen reader, which hears the state after the name. `plain`: the selected row, whose
 // letter takes the row's own colour. The letter's kind is a line of its row's tip (board ticket 815), the row its owner.
-function Mark({ letter, dot, plain }: { letter: ChangeLetter | null; dot: ChangeLetter | null; plain: boolean }) {
+function ChangeMark({ letter, dot, plain }: { letter: ChangeLetter | null; dot: ChangeLetter | null; plain: boolean }) {
   if (letter !== null) {
     return (
       <span data-mark aria-hidden="true" className={`ml-auto inline-flex w-4 shrink-0 justify-center text-ui-sm font-semibold ${plain ? '' : LETTER_TONE[letter]}`}>
@@ -1004,7 +1004,7 @@ function ChangedItem({ row, changed, width, fonts }: { row: ChangedRow; changed:
         </span>
         {folder ? <span className="shrink-0 whitespace-nowrap text-ui-sm text-fg-muted">{folder}</span> : null}
         <span className="sr-only"> {KIND[row.letter]}</span>
-        <Mark letter={row.letter} dot={null} plain={false} />
+        <ChangeMark letter={row.letter} dot={null} plain={false} />
       </button>
     </Tip>
   );
@@ -1088,7 +1088,7 @@ function Row({ row, marks, selected, activate, keepRow, place }: { row: ListedRo
         ) : null}
         {ignored ? <span className="sr-only"> {FILES_COPY.ignored}</span> : null}
         {state !== null ? <span className="sr-only"> {state}</span> : null}
-        <Mark letter={letter} dot={dot} plain={selected} />
+        <ChangeMark letter={letter} dot={dot} plain={selected} />
       </button>
     </Tip>
   );

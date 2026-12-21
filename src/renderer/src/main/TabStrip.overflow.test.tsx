@@ -5,6 +5,10 @@ import { resetShellStores } from '../test-support/shell-stores';
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
 import { TEST_MACHINE } from '../../../../test/support/machine';
+import { item, record } from '../../../../test/support/builders';
+import { A } from '../test-support/panel';
+import { useSessions } from '../stores/sessions';
+import { useAttention } from '../stores/attention';
 import { TabStrip } from './TabStrip';
 
 beforeEach(() => {
@@ -23,6 +27,22 @@ it('offers every clipped tab by its full name and activates the selected overflo
   await user.click(screen.getByRole('button', { name: 'All tabs' }));
   await user.click(screen.getByRole('menuitemradio', { name: 'notes.md' }));
   expect(currentSet(useLayout.getState().main).panes[0].activeTabId).toBe(`file:${TEST_MACHINE}:/invented/notes.md`);
+});
+
+it('keeps a waiting session identifiable in All tabs and updates its status without changing the selection', async () => {
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(480);
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(180);
+  useSessions.setState({ records: new Map([[A, record(A, { title: { text: 'Release notes', source: 'user' }, unread: false })]]) });
+  useAttention.getState().applyChanged({ appSessionId: A, items: [item(A, 'permission', '2026-12-21T00:00:00Z')] }, TEST_MACHINE);
+  useLayout.getState().openSession(A, { how: 'tab' });
+  useLayout.getState().activateTab('diagnostics');
+  render(<TabStrip pane={0} split={false} idPrefix="waiting" />);
+  await userEvent.setup().click(screen.getByRole('button', { name: 'All tabs' }));
+  const entry = screen.getByRole('menuitemradio', { name: /^Release notes/ });
+  expect(entry.getAttribute('aria-description')).toBe('Needs approval');
+  act(() => useAttention.getState().applyChanged({ appSessionId: A, items: [] }, TEST_MACHINE));
+  expect(entry.getAttribute('aria-description')).toBe('Idle');
+  expect(entry.getAttribute('aria-checked')).toBe('false');
 });
 
 it('does not spend a control on overflow when the strip fits', () => {

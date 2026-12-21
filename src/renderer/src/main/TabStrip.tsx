@@ -8,7 +8,8 @@
 // names its own (`tab-place.ts`), here and in the All tabs menu.
 import { DropdownMenu } from 'radix-ui';
 import type { TabRef } from '@shared/ipc/schema/layout';
-import { ChevronDownIcon, IconButton, PlusIcon } from '../app/IconButton';
+import { GlyphMark } from '../attention/GlyphMark';
+import { ChevronDownIcon, FileIcon, IconButton, PlusIcon } from '../app/IconButton';
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { NEW_CHAT, newChat, requestCloseTab, useSessionCreatorRegistered } from '../keymap/actions-runtime';
@@ -238,7 +239,10 @@ function NewSessionButton({ pane }: { pane: Pane }) {
 function OverflowTab({ tab, place }: { tab: TabRef; place: string | null }) {
   const label = useTabLabel(tab);
   const after = place ?? label.secondary;
-  return <DropdownMenu.RadioItem value={tab.id} aria-label={tabName(label, place)} className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-ui outline-none data-highlighted:bg-bg-hover data-[state=checked]:bg-bg-active">
+  return <DropdownMenu.RadioItem value={tab.id} aria-label={tabName(label, place)} aria-description={label.glyph?.label} className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-ui outline-none data-highlighted:bg-bg-hover data-[state=checked]:bg-bg-active">
+    <span aria-hidden className="flex w-4 shrink-0 items-center justify-center">
+      {label.glyph ? <GlyphMark glyph={label.glyph} /> : label.file && <FileIcon className="size-4 text-fg-muted" />}
+    </span>
     <span className="min-w-0 wrap-anywhere">{label.title}{after && <small className="ml-2 text-ui-sm text-fg-muted">{after}</small>}</span>
   </DropdownMenu.RadioItem>;
 }

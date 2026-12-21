@@ -11,6 +11,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { Strip, TabRef } from '@shared/ipc/schema/layout';
 import { FileIcon, CloseIcon, PinIcon, useChordHint } from '../app/IconButton';
 import { BRIDGED_LINE, heldLine } from '../attention/derive'; // P5 O9
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { GlyphMark } from '../attention/GlyphMark';
 import { Tip } from '../ui/tip';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9
@@ -240,7 +241,7 @@ export function Tab({ tab, pane, domId, active, place = null, stop, onKeyDown }:
       <span ref={holderRegion} className="contents">
         {holderMark && ( // P5 O9 (Q1); the word cut (W10): the glyph, its word its name, the holder's line the tab's tip
           <small data-holder-marker role="img" aria-label={holderMark.text} className="shrink-0 text-info">
-            ⌁
+            <AttentionSymbol char="⌁" />
           </small>
         )}
       </span>

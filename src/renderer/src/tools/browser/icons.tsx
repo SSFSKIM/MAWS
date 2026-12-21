@@ -22,17 +22,7 @@ export const ReloadIcon = ({ className }: Glyph) => (
   </Icon>
 );
 
-export const CloseIcon = ({ className }: Glyph) => (
-  <Icon className={className}>
-    <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />
-  </Icon>
-);
-
-export const PlusIcon = ({ className }: Glyph) => (
-  <Icon className={className}>
-    <path d="M8 3.5v9M3.5 8h9" />
-  </Icon>
-);
+export { CloseIcon, PlusIcon } from '../../ui/icons';
 
 export const MoreIcon = ({ className }: Glyph) => (
   <Icon className={className}>

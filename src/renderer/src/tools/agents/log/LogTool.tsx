@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { Icon } from '../../../app/IconButton';
+import { Mark } from '../../../ui/Mark';
 import { NamedGlyph } from '../../../ui/glyph';
 import { instanceOf, panelHost } from '../../../panel/host';
 import type { PanelTool, PanelToolContext } from '../../../panel/tool';
@@ -228,10 +229,10 @@ function Pages({ state, snapshot: s }: { state: LogHandle; snapshot: LogState })
 
 export function LogIcon({ className }: { className?: string }) {
   return (
-    <Icon className={className}>
-      <path d="M4 2.5h5.5L12 5v8.5H4z" />
-      <path d="M6 7.5h4M6 10h4" />
-    </Icon>
+    <Mark className={className}>
+      <rect x="3.25" y="2" width="13.5" height="16" rx="2.5" />
+      <path d="M6.8 6.3h6.4M6.8 10h6.4m-6.4 3.7h3.65" />
+    </Mark>
   );
 }
 
