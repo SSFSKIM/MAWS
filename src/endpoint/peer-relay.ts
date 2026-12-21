@@ -1,5 +1,6 @@
 // A single serial exchange at a time per authenticated target. RL2 replies carry opId but not attempt nonce:
 // after a timeout or protocol failure retire that channel, so a late reply cannot satisfy the next exchange.
+import { channel as diagnosticChannel, type Channel as Diagnostic } from 'node:diagnostics_channel';
 import { WebSocket } from 'ws';
 import {
   connectPeerChannel,
@@ -81,6 +82,11 @@ export class PeerRelayPool {
 
   async use<T>(target: Target, budget: PeerDeadline, exchange: (session: Session) => Promise<T>): Promise<T> {
     remaining(budget);
+    // The private RW rig observes entry before any queue, distinct from starting the exchange.
+    const meter = process.env.MAWS_E2E_PEER_METER === '1' && process.env.MAWS_E2E === '1' &&
+      process.argv[1]?.endsWith('/mawsd.js') && !/\.asar[/\\]/.test(process.argv[1]) &&
+      process.argv[2] === 'run' && process.argv[3] === '--private' ? diagnosticChannel('maws.rw.peer-rpc') : undefined;
+    meter?.publish('enter');
     const { ref } = target;
     const slot: Slot = this.#slots.get(ref) ?? { busy: false, waiting: new Set() };
     this.#slots.set(ref, slot);
@@ -115,16 +121,18 @@ export class PeerRelayPool {
       signal.addEventListener('abort', retire, { once: true });
       if (!slot.session || slot.session.channel.closed || slot.socket?.readyState !== WebSocket.OPEN) {
         slot.socket?.terminate();
-        const session = await bounded(this.#open(slot, target, budget), budget);
+        const session = await bounded(this.#open(slot, target, budget, meter), budget);
         if (this.#slots.get(ref) !== slot || session.channel.closed) throw new PeerCallError('closed', 'peer relay closed');
         slot.session = session;
       }
       remaining(budget);
+      meter?.publish('exchange');
       return await bounded(exchange(slot.session), budget);
     } catch (error) {
       retire();
       throw error;
     } finally {
+      meter?.publish('finish');
       signal.removeEventListener('abort', retire);
       const next = slot.waiting.values().next().value;
       if (next) next();
@@ -144,7 +152,7 @@ export class PeerRelayPool {
     }
   }
 
-  async #open(slot: Slot, target: Target, budget: PeerDeadline): Promise<Session> {
+  async #open(slot: Slot, target: Target, budget: PeerDeadline, meter?: Diagnostic): Promise<Session> {
     const timeout = Math.min(OPEN_MS, remaining(budget));
     const { hub, ref, identity, org, now } = target;
     const url = new URL('/machine/peer/' + encodeURIComponent(ref), hub.hub);
@@ -266,6 +274,7 @@ export class PeerRelayPool {
     };
     const channel = await connectPeerChannel(dial, identity, org, { machine: ref, timeoutMs: Math.min(OPEN_MS, remaining(budget)), now });
     channel.onClose(() => {
+      meter?.publish('closed');
       ws.close();
       if (slot.session?.channel === channel) {
         slot.session = undefined;
@@ -275,14 +284,21 @@ export class PeerRelayPool {
         }
       }
     });
-    const next = replies(channel);
+    const next = replies(channel, meter);
     const ready = await next(Math.min(OPEN_MS, remaining(budget)));
     if (ready.t !== 'peer-ready' || ready.ref !== ref) throw new PeerCallError('protocol', 'expected peer-ready for target');
+    // Only an empty application ping on this idle, authenticated session. No channel, identity,
+    // target or messages cross the diagnostic boundary; the RPC's reply queue is untouched.
+    if (meter && ready.capabilities.includes('peer-rpc')) meter.publish(() => {
+      if (slot.busy || slot.session?.channel !== channel || channel.closed) return false;
+      void channel.send({ t: 'ping' }).catch(() => meter.publish('failed'));
+      return true;
+    });
     return { identity, channel, next, capabilities: ready.capabilities };
   }
 }
 
-function replies(channel: Channel): Session['next'] {
+function replies(channel: Channel, meter?: Diagnostic): Session['next'] {
   const queue: PeerMessage[] = [];
   let failure: Error | undefined;
   let waiter: { resolve(message: PeerMessage): void; reject(error: Error): void } | undefined;
@@ -294,7 +310,7 @@ function replies(channel: Channel): Session['next'] {
       void channel.send({ t: 'pong' }).catch(() => channel.close('closed'));
       return;
     }
-    if (parsed.message.t === 'pong') return;
+    if (parsed.message.t === 'pong') return meter?.publish('pong');
     if (waiter) waiter.resolve(parsed.message);
     else if (queue.length < 2) queue.push(parsed.message);
     else channel.close('protocol');

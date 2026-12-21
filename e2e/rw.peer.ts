@@ -2,13 +2,14 @@
 // are real. The hub is local, Access and the two sessions are synthetic.
 // No native window, measured carrier or X1 observation.
 import { test } from '@playwright/test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { currentBuildIdOf } from '../src/engine-host/supervisor-files';
 import type { ProjectRecord } from '../src/shared/ipc/schema/session';
 import { check, withCleanup } from '../test/support/rw/paired';
-import { endpointOf, type Producer, type Terminal } from '../test/support/rw/x2';
+import { listed, replicated } from '../test/support/rw/peer-membership';
+import { endpointOf, type Producer } from '../test/support/rw/x2';
 import { startLocalOrg } from './support/local-org';
 import { startProfileDaemon, type ProfileDaemon } from './support/profile-daemon';
 import { isolated, scratchHome } from './support/rw/source';
@@ -33,38 +34,6 @@ function projected(reader: Actor, target: Actor, checkout: Producer) {
   return org?.hub_connected && row?.name === target.machine && row.online && row.endpoint_peer_rpc &&
     row.sminos_peer_rpc && row.owner_eligible && row.allow_peer_rpc && !row.read_only &&
     row.checkouts.some((c: {id: string; path: string}) => c.id === checkout.project && c.path === checkout.cwd);
-}
-
-function listed(actor: Actor, session: Terminal, org: string, member: string) {
-  const rows = json(join(actor.daemon.userData, 'mawsd', 'endpoint', 'listings.json'));
-  const body = rows?.[session.engine]?.record.body;
-  return body?.session === session.engine && body.machine === actor.ref && body.org === org &&
-    body.fields.lane === 'A' && body.fields.project === session.project &&
-    body.fields.owners.length === 1 && body.fields.owners[0] === member;
-}
-
-// Read the *other* machine's log. A listing, local append or even an upload
-// cannot prove a follower imported the endpoint-verified membership.
-function replicated(reader: Actor, writer: Actor, session: Terminal, seat: boolean) {
-  check(/^[a-f0-9-]{36}$/.test(session.project) && /^[a-f0-9-]{36}$/.test(session.engine));
-  const dir = join(reader.daemon.sminosHome, 'projects', session.project, 'log');
-  if (!existsSync(dir)) return false;
-  const base = writer.machine + '.' + session.engine;
-  for (const file of readdirSync(dir)) {
-    if (!file.startsWith(base) || !/^(~[0-9a-f]{16})?\.jsonl$/.test(file.slice(base.length))) continue;
-    const lines = readFileSync(join(dir, file), 'utf8').split('\n');
-    lines.pop(); // only complete records from an append-only writer
-    for (const line of lines) {
-      const event = JSON.parse(line);
-      if (event.kind !== 'joined' || event.session !== session.engine) continue;
-      const signer = event.verified?.signer;
-      check(event.writer === file.slice(0, -6).replace('.', '/') && event.machine === writer.machine &&
-        event.cwd === session.cwd && signer?.kind === 'machine' && signer.ref === writer.ref &&
-        signer.name === writer.machine && signer.keyId && signer.keyId === event.sig?.kid);
-      if (!seat || (event.alias === session.alias && event.session_kind === 'seat')) return true;
-    }
-  }
-  return false;
 }
 
 function claims(target: Actor) {

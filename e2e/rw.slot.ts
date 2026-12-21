@@ -1,14 +1,16 @@
 import { test } from '@playwright/test';
 import { lstatSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { phases, admission, sidecar, opened, slot, save, absent, loadWindow, readRig, verifyHardware } from '../test/support/rw/collection';
+import { phases, admission, sidecar, opened, slot, peerSlot, save, absent, loadWindow, readRig, verifyHardware } from '../test/support/rw/collection';
 import { CapabilityMissing, type Native } from './support/rw/native';
 import { pairedLoad, saveActorLoad, type Actors } from '../test/support/rw/actor-load';
 import { pairedAdmission } from '../test/support/rw/paired';
 import { runNative } from './support/rw/rig';
 import { journeys } from './support/rw/journeys';
 import { machine, runMachine } from './support/rw/machine';
-import { runPaired } from './support/rw/paired';
+import { runLocalPeer } from './support/rw/peer-local';
+import { isPeerRpcSlot } from '../test/support/rw/peer-rpc-actor';
+import { runPaired, runPairedRpc } from './support/rw/paired';
 import { beginLoad } from './support/rw/route';
 
 test('RW1 native slot',async () => {
@@ -17,7 +19,12 @@ test('RW1 native slot',async () => {
   if (!RW_OUTPUT || !isAbsolute(RW_OUTPUT) || !lstatSync(RW_OUTPUT).isDirectory() ||
       (lstatSync(RW_OUTPUT).mode & 0o077) || !RW_ORDINAL || !/^(0|[1-9][0-9]?)$/.test(RW_ORDINAL))
     throw new Error('provide a private evidence directory and ordinal');
-  const reserved = slot(RW_COLLECTION??'',RW_KEY??'',Number(RW_ORDINAL));
+  const reserve = RW_KEY?.startsWith('peer/') && !RW_KEY.startsWith('peer/open:') ? peerSlot : slot;
+  const reserved = reserve(RW_COLLECTION??'',RW_KEY??'',Number(RW_ORDINAL));
+  if (reserved.cell.sender==='peer' && !(reserved.cell.path==='local' && RW_MODE==='isolated' ||
+      RW_MODE==='paired' && isPeerRpcSlot(reserved.cell)))
+    throw new Error('remote peer measurements require their own verified carrier');
+  if (isPeerRpcSlot(reserved.cell)) test.setTimeout(1_500_000); // post-timeout host settlement is outside the X1 clock
   if (opened(RW_OUTPUT,reserved)) throw new Error('attempt already recorded');
   if (RW_MODE!=='paired' && RW_MODE!=='isolated') throw new Error('explicit RW_MODE required');
   const metadata = sidecar(RW_OUTPUT,reserved);
@@ -55,7 +62,8 @@ test('RW1 native slot',async () => {
   let completed = false;
   try {
     try {
-      const attempts = await (fixture ? runPaired(entry,lifecycle ? {...journeys,run:machine} : journeys,fixture) :
+      const attempts = await (entry.cell.sender==='peer' ?
+        (fixture ? runPairedRpc(entry,fixture) : runLocalPeer(entry)) : fixture ? runPaired(entry,lifecycle ? {...journeys,run:machine} : journeys,fixture) :
         lifecycle ? runMachine(entry) : runNative(entry,journeys));
       save(RW_OUTPUT,reserved,attempts);
     } catch (error) {
@@ -71,6 +79,6 @@ test('RW1 native slot',async () => {
     completed=true;
   } finally {
     const observed=watch.close();
-    writeFileSync(metadata,JSON.stringify({claim,facts,...observed,valid:completed,phases:timing.finish()}),{mode:0o600});
+    writeFileSync(metadata,JSON.stringify({claim,facts,...observed,valid:completed,...(entry.cell.sender==='mac' && {phases:timing.finish()})}),{mode:0o600});
   }
 });

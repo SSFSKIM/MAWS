@@ -233,3 +233,27 @@ test('ordinary timer jitter and a partial final interval still permit a quiet ve
   a.state.now+=29_980;
   expect(a.read('finish').load).toMatchObject({valid:true,loads:[1,2,3]});
 });
+
+test('a cold peer spawn admits both independent pairs and cannot hide a swapped control',async()=>{
+  const key='peer/spawn:linux/relay/quick';
+  const row={...selected,cell:{key}};
+  const events:string[]=[];
+  const actor=(role:'target'|'initiator')=>fake(role,events,collection+':'+key+'#4');
+  const all=[actor('target'),actor('initiator'),actor('target'),actor('initiator')];
+  const subject={target:all[0].pipe,initiator:all[1].pipe};
+  expect(()=>pairedLoad(row,id,subject)).toThrow();
+  expect(()=>pairedLoad(row,id,{...subject,control:subject})).toThrow();
+  const watch=pairedLoad(row,id,{...subject,control:{target:all[2].pipe,initiator:all[3].pipe}});
+  expect(await watch.quiet()).toBe(true);
+  for(const a of all) a.state.now+=30_000;
+  expect(await watch.quiet()).toBe(true);
+  await watch.arm();
+  all[3].state.swaps++;
+  watch.end();
+  const result=await watch.record({id,start:125,end:300});
+  expect(result.control?.initiator.valid).toBe(false);
+  expect(events.filter(e=>e.endsWith('finish'))).toHaveLength(4);
+  const dir=mkdtempSync(join(tmpdir(),'rw-cold-'));
+  try { expect(()=>saveActorLoad(join(dir,'probe'),result)).toThrow(/invalid actor load/); }
+  finally {rmSync(dir,{recursive:true,force:true});}
+});

@@ -83,6 +83,7 @@ const sidecarSchema=z.object({
 const remoteSchema=z.strictObject({
   collection:headerSchema.shape.collection,key:z.string(),ordinal:z.int(),window:windowSchema,
   target:loadSchema,initiator:loadSchema.optional(),
+  control:z.strictObject({target:loadSchema,initiator:loadSchema}).optional(),
 });
 
 export function attest(s:Slot,raw:unknown,rig:Rig,record:unknown,remote?:unknown) {
@@ -100,7 +101,7 @@ export function attest(s:Slot,raw:unknown,rig:Rig,record:unknown,remote?:unknown
   const audit=remoteSchema.safeParse(remote);
   requireEvidence(audit.success && audit.data.collection===s.collection && audit.data.key===s.cell.key &&
     audit.data.ordinal===s.ordinal && isDeepStrictEqual(audit.data.window,window) &&
-    !!audit.data.initiator===!!expected.hardware.initiator,'invalid or missing target load window');
+    !!audit.data.initiator===!!expected.hardware.initiator && !!audit.data.control===(s.cell.scene.id==='peer/spawn'),'invalid or missing target load window');
 }
 
 // Calibration follows quiet admission. The last end mark freezes the observer

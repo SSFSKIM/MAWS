@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
 import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
-import { endpointEnv, hardware, outputDigest, type Hardware } from '../../../test/support/rw/paired';
+import { endpointEnv, hardware, outputDigest, preflight, type Client, type Hardware } from '../../../test/support/rw/paired';
 import { streamMarkers, type Cell } from '../../../test/support/rw/scenarios';
-import { launchMaws, type MawsLaunch } from '../launch';
+import { launchMaws, REPO_ROOT, type MawsLaunch } from '../launch';
 import { startProfileDaemon } from '../profile-daemon';
 import { daemonPaths } from '../../../src/shared/daemon/files';
 import { reachMachine } from '../../../src/mawsd/machine-client';
@@ -48,7 +48,7 @@ async function ready(app:MawsLaunch, scene:NonNullable<Native['scene']>, route:N
   },{timeout:60_000,message:'requested native carrier'}).toBe(true);
 }
 
-export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)=>Promise<void>) {
+export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)=>Promise<void>, peerBackground?:Client) {
   const {cell,ordinal,collection,diagnostics,timing} = slot;
   if (cell.path.startsWith('linux/')) throw new Error('one-Mac rig cannot measure a Linux host');
   const streaming = cell.scene.id.endsWith('/stream');
@@ -68,9 +68,13 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
     }
     const offline = !remote && cell.scene.id.endsWith('/revoked');
     const route = remote ? new NativeRoute(cell.path) : offline ? new NativeRoute('macos/relay/quick') : null;
-    const a = join(scratch,'p');
+    // Peer RPC runs on separate machines. Only the unmeasured background
+    // launches over the previously validated, independently staged Mac profile.
+    if (peerBackground && (!diagnostic || cell.key!=='machine/restart:local' || input.buildRoot!==peerBackground.roots.product))
+      throw new Error('invalid paired background');
+    const a = peerBackground ? preflight(peerBackground,REPO_ROOT).userData : join(scratch,'p');
     const other = join(scratch,'second');
-    mkdirSync(a);
+    if (!peerBackground) mkdirSync(a);
     mkdirSync(other);
     const prepared = driver.prepare?.(scratch,cell,barrier);
     const env = {
@@ -125,6 +129,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
             ...(scene && route ? {...scratchHome(scratch,second ? 'responder' : 'client'),
               MAWS_DEV_ORG:second ? scene.devOrgDir(route.direct,'second') : devOrg!} : env),
             MAWS_MACHINE_NAME:second ? 'C' : 'A',
+            ...(peerBackground && {MAWS_E2E_REMOTE_CARRIER:'relay'}),
             ...(!second && {SMINOS_HOME:clientHome}),
           },
         });
