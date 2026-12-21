@@ -33,6 +33,18 @@ Claude Desktop에서 가져올 것은 로고나 색상이 아니라 **시선이 
 
 이 장면은 `7920cf2fc`의 [Mac 재생 테스트](../../e2e/ux-shots.rig.ts)로 캡처했다. 위 세 장면과 달리 [테스트용 합성 편집 기록](../../test/fixtures/transcript/edit-and-receipt.jsonl)을 격리된 프로젝트의 세션 파일로 바꿔 넣었다. 기록 안의 테스트 성공 문구도 예시이며 실제 명령은 실행하지 않는다. 같은 실행 명령에 `UX_REFERENCES=1`과 별도 빈 `UX_OUT`을 지정하면 된다.
 
+### 설치본과 후보 빌드 비교
+
+기존 앱을 덮어쓰거나 개인 프로필을 열지 않고 [업그레이드와 복귀](../../e2e/ux-upgrade.rig.ts)를 재현한다. 두 빌드가 같은 임시 프로필을 번갈아 읽는다. 기존 앱에서 연 탭 두 개와 입력한 초안을 후보 앱에서 복원하고, Overview가 덮은 초안에는 인용이 들어가지 않는지 확인한다. Overview를 닫고 인용을 추가한 뒤 기존 앱에서 인용만 지운다. 이 검사는 저장된 작업 공간을 대상으로 한다. 실행 중인 프로세스의 인계는 별도 cross-build 검사 대상이다.
+
+```sh
+# From the built checkout on macOS; both variables are absolute paths to local MAWS.app bundles.
+UX_BASE="$old" UX_CANDIDATE="$candidate" pnpm exec playwright test -c playwright.ux-upgrade.config.ts
+# Replay the scenes on the candidate, not this checkout's renderer. Use a new directory for each capture.
+UX_CANDIDATE="$candidate" UX_OUT="$pictures" pnpm exec playwright test -c playwright.ux.config.ts
+UX_CANDIDATE="$candidate" UX_OUT="$references" UX_REFERENCES=1 pnpm exec playwright test -c playwright.ux.config.ts
+```
+
 ### 아이콘과 이전 제안
 
 [같은 장면에서 아이콘 교체 전후 비교](icons-compare.png) · [아이콘 32개 확대 보기](icons.png) · [두 관찰 메모와 #769의 16개 제안 판정](carry-forward.md)
@@ -52,7 +64,7 @@ Claude Desktop에서 가져올 것은 로고나 색상이 아니라 **시선이 
 
 ## A working cut, not a second implementation
 
-[Open the interaction study](index.html) in a modern desktop browser. No build, account, model or data needed. To reproduce the tested route, serve **just this directory** with `python3 -I -m http.server 49567 --bind 127.0.0.1` and visit `http://127.0.0.1:49567/`. This interactive illustration uses example data. The screenshots in this document show the implemented branch, not the illustration. The original concept pictures remain in commit `fa381dfb3`.
+[Open the interaction study](index.html) in a modern desktop browser. No build, account, model or data needed. To reproduce the tested route, serve **just this directory** with `python3 -I -m http.server 49567 --bind localhost` and visit `http://localhost:49567/`. This interactive illustration uses example data. The screenshots in this document show the implemented branch, not the illustration. The original concept pictures remain in commit `fa381dfb3`.
 
 1. Click **Review 2 files**, type a mixed-language reply and move the caret left. Leave the change pane open.
 2. Click **Overview**. Compare the five requests with ↓ and ↑. See what the second would permit and where; the fifth is offline. Nothing executes. Switch to Working, then **Return**. Check the caret and split. Reopen Overview: it remembers the filter.
