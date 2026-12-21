@@ -100,8 +100,16 @@ test('the replay holds the exact request, interrupts active work, and logs launc
     const malformed = 'b'.repeat(32) + ':B/send:local#7';
     await host.arm('fixture',engine,malformed,7,false);
     user(record(7,0).trimEnd());
-    await until('result');
-    expect(delivery(await host.trace(engine),malformed,'entered',tape[0]!.launch).violation).toBe('text-loss');
+    expect((await until('result')).result).toBe('RW entered');
+    const normalized = delivery(await host.trace(engine),malformed,'entered',tape[0]!.launch);
+    expect(normalized).toMatchObject({result:'entered',violation:'text-loss'});
+    expect(normalized.marks.map(([kind])=>kind)).toEqual(['receive','admit','effect']);
+    const damaged = 'c'.repeat(32) + ':B/send:local#7';
+    await host.arm('fixture',engine,damaged,7,false);
+    user(record(7,0).slice(0,-2));
+    expect((await until('result')).result).toBe('RW unexpected input');
+    expect(delivery(await host.trace(engine),damaged,'entered',tape[0]!.launch))
+      .toMatchObject({marks:[],result:'unknown',violation:'text-loss'});
     expect(tape.filter(e => e.kind === 'launch')).toHaveLength(1);
     expect(tape.filter(e => e.kind === 'answer')).toHaveLength(1);
     expect(tape.filter(e => e.kind === 'misdirected')).toHaveLength(1);
