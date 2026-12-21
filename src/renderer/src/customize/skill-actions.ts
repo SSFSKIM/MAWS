@@ -55,8 +55,10 @@ export const skillsHomeOf = (configHome: string): string => `${configHome.replac
 export async function startNewSkill(page: { projectId: ProjectId | null; cwd: string | null }, text: string): Promise<void> {
   const front = placeOf(useLayout.getState());
   let appSessionId;
-  // a chat's own folder (2026-12-22) is made no project of: the new chat chooses its place
-  if (page.projectId === null && page.cwd !== null && !inChatFolder(page.cwd)) {
+  if (page.projectId === null && page.cwd !== null && inChatFolder(page.cwd)) {
+    // a chat's own folder (2026-12-22) is made no project of: the new chat works in it as it is
+    appSessionId = await createSession(null, { location: { kind: 'directory', path: page.cwd }, front });
+  } else if (page.projectId === null && page.cwd !== null) {
     const added = await ipc.invoke('session.projects.addFolder', { directory: page.cwd }, { machine: ipc.localMachine });
     if (!added.ok) return void toast({ level: 'warning', text: added.error.message, actions: [], dismissible: true });
     appSessionId = await createSession(added.value.project.id, { location: added.value.location, front });
