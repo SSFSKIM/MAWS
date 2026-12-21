@@ -14,6 +14,8 @@ import { connectLaneA } from './stores/lane-a'; // P5 O9 M5
 import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
 import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
 import { openTaskBoard } from './main/task-board'; // the Task Board's B3 M3
+import { windowBoardTasks } from './task-board-app/session-tasks';
+import { linkBoardTasks } from './transcript/view/markdown/task-mentions';
 import { connectRemoteLaneA } from './lane-a/remote-connect'; // P5 O9 M9
 import { connectRemoteLaneB } from './lane-b/remote-connect'; // P5 O7 M2
 import { connectHubAccess } from './stores/hub-access'; // P5 O7 M2
@@ -185,6 +187,7 @@ provideDocumentDesignSystem(DOCUMENT_DESIGN_SYSTEM);
 // at module load, before any surface renders
 setHostActions({ ...DEFAULT_ACTIONS, openArtifactTab });
 turnFileLinks(true); // UX wave U6b-4b (decision 17): the window draws a `file:` link with an empty host as a path link; the desk does not
+linkBoardTasks(windowBoardTasks); // a task's number in the assistant's words opens the task; the desk, which has no board of this machine, links none
 
 export function App() {
   const resolvedTheme = useSettings((s) => s.state?.resolvedTheme);

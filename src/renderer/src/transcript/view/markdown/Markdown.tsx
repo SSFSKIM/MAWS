@@ -26,6 +26,7 @@ import { remarkLiteralHtml } from './sanitize';
 import { code, math } from './plugins';
 import { remarkParseCache } from './parse-cache';
 import { holdBackTable } from './streaming';
+import { rehypeTaskMentions, TASK_MENTION, TaskMention, useTaskMentions } from './task-mentions';
 
 // Every `mermaid` fence renders through MermaidFence: code until the mermaid module has loaded and its fence has
 // closed, and the first closed fence loads the module.
@@ -61,8 +62,13 @@ const wholeDocument = (text: string) => [text];
 // different processors in Streamdown's processor cache, which is keyed by the plugins' names.
 const STATIC_REMARK = [remarkParseCache, ...STREAMDOWN_OPTIONS.remarkPlugins];
 
+// Under `TaskMentions` (the assistant's words), the last stage finds the task numbers and one component draws them
+const MENTIONING_REHYPE = [...STREAMDOWN_OPTIONS.rehypePlugins, rehypeTaskMentions];
+const MENTIONING_COMPONENTS = { ...STREAMDOWN_OPTIONS.components, [TASK_MENTION]: TaskMention };
+
 export function Markdown({ markdown: text, live, decorate, link, image, html, cache = false, diagrams = true, fences }: MarkdownProps) {
   const { offscreen } = useTranscriptContext();
+  const mentions = useTaskMentions();
   const markdown = useMemo(() => (live ? holdBackTable(text) : text), [text, live]);
   // find's off-screen drawing keeps the words it reads itself: it leaves the shared cache alone; and a parse that keeps the
   // HTML constructs is never cached
@@ -71,11 +77,14 @@ export function Markdown({ markdown: text, live, decorate, link, image, html, ca
     const base = html === 'constructs' ? KEEPING_HTML : kept ? STATIC_REMARK : STREAMDOWN_OPTIONS.remarkPlugins;
     return decorate ? [decorate.source, ...base] : base;
   }, [decorate, html, kept]);
-  const rehypePlugins = useMemo(() => decorate ? [...STREAMDOWN_OPTIONS.rehypePlugins, decorate.decorate] : STREAMDOWN_OPTIONS.rehypePlugins, [decorate]);
-  const components = useMemo(
-    () => (link || image ? { ...STREAMDOWN_OPTIONS.components, ...(link && { a: link }), ...(image && { img: image }) } : STREAMDOWN_OPTIONS.components),
-    [link, image],
-  );
+  const rehypePlugins = useMemo(() => {
+    if (!decorate) return mentions ? MENTIONING_REHYPE : STREAMDOWN_OPTIONS.rehypePlugins;
+    return [...STREAMDOWN_OPTIONS.rehypePlugins, decorate.decorate, ...(mentions ? [rehypeTaskMentions] : [])];
+  }, [decorate, mentions]);
+  const components = useMemo(() => {
+    const base = mentions ? MENTIONING_COMPONENTS : STREAMDOWN_OPTIONS.components;
+    return link || image ? { ...base, ...(link && { a: link }), ...(image && { img: image }) } : base;
+  }, [link, image, mentions]);
   // Streamdown's own memo compares `plugins` by identity and not the remark or rehype stages: a caller that reads HTML of
   // its own hands each new `decorate` pair with a `plugins` of its own, so the pass runs again under the same text and
   // nothing below it is remounted. The transcript (no `html`) keeps the shared objects, as it always has.
