@@ -5,6 +5,7 @@ import { Icon } from '../../app/IconButton';
 import { openComposerWidget, useComposerStore } from '../../stores/composer';
 import { useSessions } from '../../stores/sessions';
 import { Tip, UNAVAILABLE_LOOK, UnavailableButton } from '../../ui/tip';
+import { connectorStatusWords } from '../../widgets/connector-status';
 import { SUMMARY_COPY } from '../copy';
 import { FloatingCard, type CardFold } from './FloatingCard';
 import { Plugins } from './Plugins';
@@ -61,7 +62,7 @@ function connectorRow(server: Server) {
       <Tip content={server.source} description={server.source}>
         <span tabIndex={server.source ? 0 : undefined} className="min-w-0 truncate rounded-sm outline-accent focus-visible:outline-2">{server.name}</span>
       </Tip>
-      <span className={`ml-auto shrink-0 text-ui-sm ${isProblem(server) ? 'text-warning' : 'text-fg-muted'}`}>{server.status}</span>
+      <span className={`ml-auto shrink-0 text-ui-sm ${isProblem(server) ? 'text-warning' : 'text-fg-muted'}`}>{connectorStatusWords(server.status)}</span>
     </li>
   );
 }

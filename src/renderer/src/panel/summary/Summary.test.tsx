@@ -1,4 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
+import { noteLaneAUsage, resetLaneAStore, type LaneAUsage } from '../../stores/lane-a';
 import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -271,6 +272,16 @@ describe('floating session cards', () => {
     expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toContain('21%');
   });
 
+  it('reads a terminal session’s context from its bridge, as the composer’s ring does, over an old sample', async () => {
+    act(() => useSessions.setState({ engine: new Map(), digests: new Map([[A, digest(A, { context: { percent: 21.4, totalTokens: 42_812, maxTokens: 200_000, autoCompactThreshold: null } })]]) }));
+    act(() => noteLaneAUsage(A, { context: { percent: 14, window: 550_000 } } as unknown as LaneAUsage));
+    mount();
+    await open('Context');
+    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context14%');
+    expect(within(region('Context')).getByText('14% of 550k used')).toBeTruthy();
+    act(() => resetLaneAStore());
+  });
+
   // perf-under-load M7, review round 1 (board 951): a sample that arrives while the window is hidden draws on return
   it('holds the context figure still while the window is hidden, and draws the latest sample once shown again', async () => {
     const sample = (totalTokens: number) => digest(A, { context: { percent: (totalTokens / 200_000) * 100, totalTokens, maxTokens: 200_000, autoCompactThreshold: null } });
@@ -294,7 +305,7 @@ describe('floating session cards', () => {
     await open('Connectors');
     const connectors = region('Connectors');
     expect(within(connectors).getByText('github')).toBeTruthy();
-    expect(within(connectors).getByText('needs-auth')).toBeTruthy();
+    expect(within(connectors).getByText('Sign in needed')).toBeTruthy();
     expect(within(connectors).getByRole('button', { expanded: true }).textContent).toContain('1 connected');
     act(() => useSessions.setState({ engine: new Map([[A, { ...status(A, { process: 'exited' }), mcpServers: [{ name: 'github', status: 'connected', source: null }] }]]) }));
     expect(within(connectors).getByRole('button', { expanded: true }).textContent).toBe('Connectors1 last reported'); // the word cut (P62): the heading says it
