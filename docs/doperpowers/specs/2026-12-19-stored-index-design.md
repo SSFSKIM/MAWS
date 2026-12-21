@@ -26,6 +26,8 @@ Since the parent landed, a follow holds an index of its transcript (about a tent
 - [x] (2026-12-19) M2: the store on disk: format, writes, the fence, versions, lifetime; one directory per build (SB-11a). Two review rounds; findings fixed or closed by the handover stop.
 - [x] (2026-12-19) M3: the load path in the service; the absence, race and change proofs. Reviewed at high; SB-17 rewritten to an owner check at commit; a bounded cold-open realpath added after `e2e:load-counts` found the unbounded one.
 - [x] (2026-12-21) M4: the measured readings, the author's bars, and the landing (review at high). Both `e2e:load-diag` runs (50747378561, 50756214182) meet every bar; whole-branch review at high; gated (class 1a, `unit:darwin`, `e2e:desk-web`, `e2e:load-counts`). The landing is the architect's.
+- [x] (2026-12-21) Stage 1 landed on master as `9939dfd50` (PR #1209).
+- [x] (2026-12-22) Stage 3's fold-input version read and dropped (SI-4).
 
 ## Terms
 
@@ -158,7 +160,7 @@ The file's name is a digest of the key, so no path or id appears in a name. A lo
 
 **SB-6. Version: fail closed.** A checkpoint records the store's format version and the engine host's build identity. It loads only when both equal the running engine host's. An engine host that cannot name its build identity reads and writes no checkpoint. *Why:* a form decodes against a row's bytes by the mapping of the build that encoded it (B-1, B-2), so a checkpoint from another build could rebuild events this build would not produce. The cost is that every update invalidates every checkpoint: that update's first launch reads as today, and every other occasion in Purpose loads.
 
-**SB-6a. The build identity covers the code.** The identity is `buildIdOf` of the engine host's entry (`supervisor-files.ts`; reported in the supervisor's status, `detached.ts`), which hashes the entry file alone. That is enough only if every module a checkpoint's meaning depends on is inside what the hash covers: the fold's producers and readers, the codecs, the mapping, the injected service logic and the defines. M2 proves this on its head. M3 proves it again on the wired head, since code that nothing calls yet may not be in the bundle. If the engine host's build emits other files, or requires an external package on that path, the identity is widened to hash them too. A test holds it there, in the pattern of `src/engine-host/bundle-guard.test.ts`. *Lost, for now:* a hash of only the fold's resolved build inputs, so that an update that does not touch how transcripts are read keeps the store. To be safe it must cover every producer and reader; stage 3 takes it up (§9).
+**SB-6a. The build identity covers the code.** The identity is `buildIdOf` of the engine host's entry (`supervisor-files.ts`; reported in the supervisor's status, `detached.ts`), which hashes the entry file alone. That is enough only if every module a checkpoint's meaning depends on is inside what the hash covers: the fold's producers and readers, the codecs, the mapping, the injected service logic and the defines. M2 proves this on its head. M3 proves it again on the wired head, since code that nothing calls yet may not be in the bundle. If the engine host's build emits other files, or requires an external package on that path, the identity is widened to hash them too. A test holds it there, in the pattern of `src/engine-host/bundle-guard.test.ts`. *Lost, for now:* a hash of only the fold's resolved build inputs, so that an update that does not touch how transcripts are read keeps the store. To be safe it must cover every producer and reader. Stage 3 weighed it and dropped it on its reading (§9, SI-4).
 
 ### 4. Checking the file
 
@@ -276,9 +278,18 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
 - **Stage 2, not built here:** lowering `INDEX_BUDGET_BYTES` on a measured reading, since an eviction then costs only a load. After that, if a measured switch back shows no loading state, dormant indexes can move from memory to disk.
 - **Stage 3, not built here:**
   - loading a checkpoint in the other role, so that a resume's finished event-follow read serves the history follow after it (ticket 1176 item 2, the finished-read case);
-  - the fold-input version in place of the build identity (SB-6a).
+  - ~~the fold-input version in place of the build identity (SB-6a)~~: dropped on its reading, SI-4 below.
 
   A resume during an unfinished read is item 2's own work: a cut at the read's next safe flush, handed to the successor in memory. Ticket 777's seam rule (S1) is still wanted, for the separate race recorded on ticket 1176.
+- **SI-4. The build identity stays the version** (2026-12-22, dropping stage 3's fold-input version). *The idea:* hash only the code a checkpoint's meaning depends on (the follower, the mapping, the codecs, their readers and the outside answers the service injects), so that an update that leaves it alone keeps the store. *The reading*, over the 108 landings that touched the source from 2026-11-30 to 2026-12-22, each bundled before and after: 41 change the engine host's bundle, which is today's identity, and 12 change that narrower set. But an installed update carries several landings, so what counts is how many updates would keep the store:
+
+  | Update every | Updates | Drop the store today | With the narrower hash | The same, leaving out the index's own four landings |
+  |---|---|---|---|---|
+  | day | 23 | 13 | 10 | 7 |
+  | 2 days | 12 | 9 | 9 | 6 |
+  | 3 days | 8 | 8 | 8 | 5 |
+
+  *Why dropped:* even on the last column, which assumes the index work is over, most updates that drop the store today still would at two or three days apart. What a kept store saves is one first read of about a second for a very long session, once per update. In exchange, every later change to how transcripts are read would rest on the hash's list of inputs being complete, and a gap in that list shows old history silently. *Reconsider when* the mapping and the follower have gone several weeks without a change. If an update's first opens are ever a felt cost, the route that helps every update is to rebuild the recently used sessions' checkpoints while the host is idle; it needs no weaker version rule, and it costs one parse of each, which is why it is not built without evidence of the wait.
 - **Not the encoder's cost** (ticket 1176 item 3). That stays the cost of each transcript's one parse per build.
 - **U-6** (the parent) no longer bears on correctness here, since the check is exact. Its finding could only argue for relaxing SB-9, and that goes back to the owner.
 
