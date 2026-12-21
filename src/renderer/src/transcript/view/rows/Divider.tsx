@@ -304,7 +304,7 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
     {review && (
       <div className="transcript-review-actions">
         <button type="button" className="transcript-review" data-find-skip="" onClick={() => review()}>
-          Review changes
+          <span>Review<span className="transcript-review-word"> changes</span></span>
           <span className="sr-only"> in {count} {count === 1 ? 'file' : 'files'}</span>
           <Mark className="size-4">
             <path d="M4.25 15.75 15.75 4.25M6 4.25h9.75V14" strokeWidth="2" />

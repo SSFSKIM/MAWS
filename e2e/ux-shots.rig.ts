@@ -154,6 +154,7 @@ async function referenceWalk(maws: MawsLaunch, sessionId: AppSessionId, cwd: str
     value(await invoke(page, 'settings.set', { theme: 'dark' }));
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(chips).toHaveCount(2);
+    await expect.poll(() => entry.evaluate((el) => el.clientWidth >= el.scrollWidth), { message: 'short file names stay readable at 960px' }).toBe(true);
     await capture('review-narrow');
     await review.locator('[data-open-file]').click();
     await expect(code).toContainText('unsaved');
