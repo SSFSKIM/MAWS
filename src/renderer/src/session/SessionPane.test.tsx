@@ -13,6 +13,8 @@ import { useSessions } from '../stores/sessions';
 import { useUsage } from '../stores/usage';
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { SessionPane } from './SessionPane';
+import { useSetup } from '../sessions/store';
+import { intent, resetSetupStore } from '../test-support/setup-intents';
 import { useMachines } from '../stores/machines';
 import { useLayout } from '../stores/layout';
 import { connectRemoteLaneB } from '../lane-b/remote-connect';
@@ -32,12 +34,15 @@ import { COMPUTER_USE_SETTLE_MS } from '../computer-use/strip-state'; // UX wave
 import { openBtwCard, resetSideQuestions } from '../side/store'; // UX wave U4a
 import { markThread, resetThreadStanding, STANDING_COPY } from '../sessions/thread-standing'; // Peers M3
 
+const openNewChat = (id: AppSessionId) => useSessions.getState().addUnstarted(id, { projectId: null, createdAt: '2026-12-22T10:00:00.000Z' });
+
 const nine = scenarioFile('nine-sessions');
 const idOf = (title: string) => pageScenario(nine).sessions.find((r) => r.title.text === title)!.appId; // P5 O6 M2: the page's id
 const A = at('app-a' as AppSessionId);
 
 beforeEach(() => {
   resetShellStores();
+  resetSetupStore();
   fillStores(nine);
   window.maws = fakeClient({ 'attention.request': { event: null } }).client as unknown as PreloadBridge;
 });
@@ -215,6 +220,7 @@ describe('session pane', () => {
   it('an unstarted session (no record) shows the newSession slot above the composer and nothing else', () => {
     const NEW = at('app-new-1' as AppSessionId);
     registerSlot('newSession', ({ appSessionId }) => <h2>setup {appSessionId}</h2>);
+    openNewChat(NEW);
     render(<SessionPane appSessionId={NEW} paneIndex={0} />);
     const setup = screen.getByRole('heading', { name: `setup ${NEW}` });
     const composer = screen.getByText('Composer unavailable');
@@ -224,12 +230,47 @@ describe('session pane', () => {
   });
 
   it('C5’s newSession fallback renders nothing', () => {
+    openNewChat(at('app-new-2' as AppSessionId));
     const { container } = render(<SessionPane appSessionId={at('app-new-2' as AppSessionId)} paneIndex={0} />);
     expect(container.textContent).toBe('Composer unavailable');
   });
 
+  // At launch the layout is drawn before a busy or restarting machine answers its session list: a restored tab is then
+  // a session nothing is known about, not an empty new chat.
+  it.each([false, true])('a restored tab whose session is not read yet waits with no composer (compact %s), then opens as started', (compact) => {
+    const OLD = at('5b1d7c1e-restored' as AppSessionId);
+    useSessions.setState({ loaded: false, reconnecting: true });
+    useSetup.setState({ loaded: false });
+    registerSlot('composer', () => <textarea aria-label="Message" />);
+    render(<SessionPane appSessionId={OLD} paneIndex={0} compact={compact} />);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByRole('status', { name: 'Loading session…' })).toBeTruthy();
+    act(() => useSetup.getState().applyIntents([])); // the setups are read and it is none of them
+    expect(screen.queryByRole('textbox')).toBeNull();
+    act(() => void useSessions.getState().applyChanged({ record: record(OLD), cause: 'live', revision: 9 } as never, TEST_MACHINE));
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeTruthy();
+    expect(screen.queryByRole('status', { name: 'Loading session…' })).toBeNull();
+  });
+
+  it('a restored new chat shows its composer as soon as its setup is read, before any session record', () => {
+    const NEW = at('app-new-4' as AppSessionId);
+    useSessions.setState({ loaded: false });
+    useSetup.setState({ loaded: false });
+    render(<SessionPane appSessionId={NEW} paneIndex={0} />);
+    expect(screen.queryByText('Composer unavailable')).toBeNull();
+    act(() => useSetup.getState().applyIntents([intent({ appSessionId: NEW, message: null })]));
+    expect(screen.getByText('Composer unavailable')).toBeTruthy();
+    // its start drops the setup before the record arrives: the composer stays
+    act(() => {
+      useSetup.getState().follow(NEW);
+      useSetup.getState().applyIntentChanged({ appSessionId: NEW, intent: null });
+    });
+    expect(screen.getByText('Composer unavailable')).toBeTruthy();
+  });
+
   it('swaps to the ordinary pane when the record arrives', () => {
     const NEW = at('app-new-3' as AppSessionId);
+    openNewChat(NEW);
     render(<SessionPane appSessionId={NEW} paneIndex={0} />);
     expect(screen.queryByText('Transcript unavailable')).toBeNull();
     act(() => void useSessions.getState().applyChanged({ record: record(NEW), cause: 'live', revision: 7 } as never, TEST_MACHINE));
