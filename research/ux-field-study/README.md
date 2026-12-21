@@ -12,13 +12,19 @@ Claude Desktop에서 가져올 것은 로고나 색상이 아니라 **시선이 
 
 ## 실제 앱에서 재생한 세 장면
 
-아래 이미지는 초기 시안 대신 **ux-renewal 브랜치의 Electron 앱**을 캡처한 것이다. [행동별 대조와 구현 범위](../../docs/doperpowers/specs/2026-12-21-workstation-ux-design.md)에서 제안과 이번 구현을 구분한다.
+아래 이미지는 **ux-renewal의 아이콘 교체 후 Electron 앱**(`417b8366f`)을 캡처한 것이다. [행동별 대조와 구현 범위](../../docs/doperpowers/specs/2026-12-21-workstation-ux-design.md)에서 제안과 이번 구현을 구분한다.
 
 - [새 대화](draft.png) · [모델과 강도](options.png) — Harbour를 선택하고 한영 초안을 썼다. 모델 목록과 권한을 확인한 뒤에도 보내지 않았다.
 - [답변과 파일](depth.png) — 기록된 대화의 질문 내역을 접었다 펴고, 언급된 README.md를 열었다. 파일 트리는 미리보기 오른쪽에 있다.
 - [다른 세션의 요청](decision.png) — 승인을 기다리는 명령과 질문을 오가고 아무 결정도 하지 않은 채 초안의 커서로 돌아갔다.
 
 [Replay instructions and assertions](../../e2e/ux-shots.rig.ts) · The before build is `b9a33444d`. The transcript comes from the first three turns of the scrubbed [sheet session](../../test/fixtures/sheet-live/session.jsonl). The two outstanding requests use separate recorded protocol journals. Projects, titles, auxiliary history, files, unread flags and the unsent draft are staged in a scratch profile. This is not an owner's workspace or a live engine run. Each build is captured at 1440×900 and 960×760 in both themes. The model menu is an extra shot on the branch.
+
+### 아이콘과 이전 제안
+
+[같은 장면에서 아이콘 교체 전후 비교](icons-compare.png) · [아이콘 32개 확대 보기](icons.png) · [두 관찰 메모와 #769의 16개 제안 판정](carry-forward.md)
+
+승인은 방패, 질문은 말풍선, 내게 온 일은 체크리스트다. 사이드바에서 보던 표시를 탭, All tabs 메뉴, Overview에서도 알아볼 수 있게 했다. 작업 중인 세션은 끊긴 고리, 읽지 않은 유휴 세션은 꽉 찬 점이라 움직임을 꺼도 다르다. 전후 비교는 같은 위치의 앱 캡처를 두 배로 확대했다. 32개 모음은 앱의 SVG를 따로 렌더링했다. 실제 크기와 간격은 위 세 장면에서 볼 수 있다.
 
 ## 행동별로 다시 본 이전 관찰
 
