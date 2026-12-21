@@ -51,6 +51,7 @@ import type { EventPayload, NotificationKinds, Settings, SessionDigest } from '@
 import type { AttentionNavigate } from '@shared/ipc/schema/attention';
 import type { MachineRef } from '@shared/machine/ref';
 import { isActionable, waits } from '@shared/attention/kinds';
+import { isAway } from '@shared/triage/place';
 import { previewLine } from '@shared/owner/preview';
 import type { emit as emitEvent, emitFrom as emitEventFrom } from '../ipc/events';
 import type { RemoteAttention, RemoteAttentionChange, RemoteMachineAttention } from '../lane-b/remote-attention';
@@ -89,7 +90,7 @@ export interface NotifierDeps {
 /** `remote`: an item of another machine's session, its ids bare. */
 type Notice = { appSessionId: AppSessionId; attentionId: AttentionId | null; body: string; remote?: { machine: MachineRef; title: string } };
 
-export type NotifierView = Pick<SpineView, 'allAttention' | 'digests' | 'attention' | 'record' | 'project' | 'on'>;
+export type NotifierView = Pick<SpineView, 'allAttention' | 'digests' | 'attention' | 'record' | 'project' | 'triage' | 'on'>;
 
 export function startNotifier(view: NotifierView, deps: NotifierDeps): () => void {
   const seen = new Set<AttentionId>([...view.allAttention().values()].flat().map((i) => i.id));
@@ -220,6 +221,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     const record = view.record(digest.appSessionId);
     const policy = deps.settings().notifications;
     if (!record || record.archived || record.holder.kind !== 'self' || !policy.enabled || !policy.kinds.turnFinished) return;
+    if (isAway(view.triage(digest.appSessionId), record.person, (deps.now ?? Date.now)())) return; // snoozed or completed: only a wait is told
     post({ appSessionId: digest.appSessionId, attentionId: null, body: digest.lastAssistantLine ?? 'Turn finished' });
   };
   const counts = (items: readonly AttentionItem[]) => items.some((i) => waits(i) && isActionable(i));

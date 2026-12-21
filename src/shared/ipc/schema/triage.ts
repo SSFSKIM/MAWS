@@ -1,0 +1,39 @@
+// X2 `triage.*` (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Stored state"): what the person did with
+// each session last, kept in the index of the machine they sit at, whose process is its only writer. A session is named
+// by `session`, a plain string the codec lifts nothing in: this machine's by its bare app id, another's by its address
+// (`triageKey`), so an act on another machine's session needs no record of it here, and is never sent there.
+import * as z from 'zod';
+import { CoversSchema, TriageSchema } from '../../triage/state';
+import type { CommandSpec } from './common';
+
+const SessionKeySchema = z.string().min(1).max(200);
+const RevisionSchema = z.number().int().positive();
+
+// `revision` counts the session's acts, whoever made them; `undoable`, whether the act before this one is kept to go back to.
+export const TriageEntrySchema = TriageSchema.extend({ session: SessionKeySchema, revision: RevisionSchema, undoable: z.boolean() });
+export type TriageEntry = z.infer<typeof TriageEntrySchema>;
+
+export const commands = {
+  'triage.list': { input: z.void(), output: z.strictObject({ entries: z.array(TriageEntrySchema) }), owner: 'machine' },
+  // `covers`: what the acting window showed of the session, which the act does not come back for. An act that already
+  // holds changes nothing (`changed` false).
+  'triage.act': {
+    input: z.strictObject({ session: SessionKeySchema, state: z.enum(['snoozed', 'completed', 'open']), until: z.iso.datetime().nullable(), covers: CoversSchema }),
+    output: z.strictObject({ entry: TriageEntrySchema, changed: z.boolean() }),
+    owner: 'machine',
+  },
+  // Goes back to what stood before the act of `revision`, only while that is the session's last one; otherwise nothing
+  // changes and `entry` says what holds now (null: nothing is kept of the session).
+  'triage.undo': {
+    input: z.strictObject({ session: SessionKeySchema, revision: RevisionSchema }),
+    output: z.strictObject({ entry: TriageEntrySchema.nullable(), undone: z.boolean() }),
+    owner: 'machine',
+  },
+  // The sessions an earlier build hid until their next turn (`sidebar.hidden`): each snoozed until the person wakes it,
+  // where nothing is kept of it yet, and only the first time any window asks (`taken`).
+  'triage.takeHidden': { input: z.strictObject({ sessions: z.array(SessionKeySchema).max(5_000) }), output: z.strictObject({ taken: z.boolean() }), owner: 'machine' },
+} as const satisfies Record<`triage.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+
+export const events = {
+  'triage.changed': z.strictObject({ entry: TriageEntrySchema }),
+} as const satisfies Record<`triage.${string}`, z.ZodType>;

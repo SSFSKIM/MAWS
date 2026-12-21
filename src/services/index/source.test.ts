@@ -8,7 +8,8 @@ import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
 import { endableClientRef, type HandlerContext } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
-import { UNFOLLOW_KEEP_MINOR, type SearchCheckpoint } from '@shared/ipc/schema/fs';
+import { TRIAGE_MINOR, UNFOLLOW_KEEP_MINOR, type SearchCheckpoint } from '@shared/ipc/schema/fs';
+import { PERSON_FACTS_VERSION, type PersonFacts } from '@shared/triage/facts';
 import type { CommandName, CommandResult, EventName, EventPayload, HostState } from '@shared/ipc/schema';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
@@ -155,6 +156,50 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
   const until = (check: () => void) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
   const applied = () => new Promise((resolve) => setImmediate(resolve)); // E11: discoveries apply at the end of the burst's turn
   const withHolders = (holders: { sessionId: SessionId; holder: Holder }[]) => ({ ...FS_STATE_EMPTY, holders: holders.map((h) => ({ ...h, appSessionId: null })) });
+
+  const person: PersonFacts = { v: PERSON_FACTS_VERSION, promptAt: '2026-12-22T10:00:00.000Z', presentAt: null, addressed: null, error: null, unsure: null, script: false };
+
+  // The attention sidebar ("The facts carry the version of the rule that made them"): a row an earlier build wrote, or
+  // one the rule has moved past, is asked for afresh; one an older engine host could only read again for nothing is not
+  it('has the transcripts read again whose facts of the person are not the current rule’s', async () => {
+    const [read, older, unread] = [summary({ person }), summary({ person: { ...person, v: 0 } }), summary()];
+    for (const one of [read, older, unread]) {
+      const { appId } = index.sessions.upsertFromSummary(one).record;
+      index.sessionSearch.replace(appId, one.sessionId, one.size, one.mtimeMs, 'text', true, null);
+    }
+    const fake = scriptedHost();
+    const known = () => new Map((fake.calls.filter((c) => c.name === 'fs.scan').at(-1)!.input as { known: { sessionId: SessionId; size: number }[] }).known.map((entry) => [entry.sessionId, entry.size]));
+    begin(fake.host);
+    await until(() => expect(fake.names()).toContain('fs.state'));
+    expect(known()).toEqual(new Map([[read.sessionId, 100], [older.sessionId, -1], [unread.sessionId, -1]]));
+    fake.host.peer = () => ({ major: 3, minor: TRIAGE_MINOR - 1, build: 'earlier', capabilities: [] });
+    fake.stream();
+    await until(() => expect(fake.names().filter((name) => name === 'fs.scan')).toHaveLength(2));
+    expect([...known().values()]).toEqual([100, 100, 100]);
+  });
+
+  it('puts the facts of the person on the record while they are of its transcript', () => {
+    const one = summary({ person });
+    const { appId } = index.sessions.upsertFromSummary(one).record;
+    expect(index.sessions.get(appId)!.person).toEqual(person);
+    index.sessions.upsertFromSummary({ ...one, person: undefined, size: 200, mtimeMs: 2_000 }); // an older engine host's
+    expect(index.sessions.get(appId)).not.toHaveProperty('person');
+  });
+
+  it('says on the record how the process that holds the session elsewhere stands, until it lets go', async () => {
+    const one = summary({ person });
+    const { appId } = index.sessions.upsertFromSummary(one).record;
+    const at = (state: 'busy' | 'waiting') => ({ state, since: '2026-12-22T10:00:00.000Z', what: state === 'waiting' ? 'input needed' : null });
+    const holder: Holder = { kind: 'terminal', pid: 7 };
+    const fake = scriptedHost();
+    fake.answers.set('fs.state', () => ({ ...FS_STATE_EMPTY, holders: [{ sessionId: one.sessionId, appSessionId: appId, holder, held: at('busy') }] }));
+    begin(fake.host);
+    await until(() => expect(index.sessions.get(appId)).toMatchObject({ holder, held: at('busy') }));
+    fake.fire('fs.heldChanged', { sessionId: one.sessionId, appSessionId: appId, held: at('waiting') });
+    await until(() => expect(events('session.changed').at(-1)!.record).toMatchObject({ appId, held: at('waiting') }));
+    fake.fire('fs.holderChanged', { sessionId: one.sessionId, appSessionId: appId, holder: { kind: 'none' }, registry: null, job: null });
+    expect(index.sessions.get(appId)).not.toHaveProperty('held');
+  });
 
   it('indexes every continuation page and retries a timed-out read before marking the stamp current', async () => {
     const transcript = summary();

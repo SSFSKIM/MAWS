@@ -3,6 +3,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Settings } from '@shared/ipc/schema';
 import { digest, item, project, record } from '../../../test/support/builders';
+import { COVERS_NOTHING } from '@shared/triage/state';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import type { ClientPort, NotifyEvent, NotifyRequest } from '@shared/client/port';
 
@@ -337,6 +338,21 @@ describe('dock badge', () => {
     h.view.putDigest(done);
     expect(posted()).toHaveLength(1);
     expect(posted()[0].options.body).toBe('All tests pass.');
+  });
+  // The attention sidebar: a session put away is quiet about its finished turns, and as loud as any about a wait
+  it.each([
+    ['snoozed', { state: 'snoozed', until: null }, 0],
+    ['completed', { state: 'completed', until: null }, 0],
+    ['snoozed, its time past', { state: 'snoozed', until: T }, 1],
+    ['taken back', { state: 'open', until: null }, 1],
+  ] as const)('of a session %s', (_, triage, turns) => {
+    const h = harness();
+    h.view.putTriage(CHARTER, { ...triage, at: '2026-09-28T09:00:00Z', covers: COVERS_NOTHING });
+    h.view.putDigest(digest(CHARTER, { phase: 'working', turnStartedAt: T }));
+    h.view.putDigest(digest(CHARTER, { turnStartedAt: T, lastTurnEndedAt: '2026-09-28T10:01:00Z' }));
+    expect(posted()).toHaveLength(turns);
+    h.set(CHARTER, [item(CHARTER, 'permission', '2026-09-28T10:02:00Z')]);
+    expect(posted()).toHaveLength(turns + 1);
   });
   // UX wave U4a (docs/doperpowers/plans/2026-11-12-ux-wave-U4a-composer.md, decision 6): the notifier is fed the digests of
   // a recorded session in which a waiting message was sent now (u4p2-a-1): the cut turn's end (47) leaves lastTurnEndedAt

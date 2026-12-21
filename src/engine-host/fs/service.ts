@@ -384,6 +384,7 @@ export class FsService {
       {
         ...options.holders,
         contests: (sessionId, by, startedAt) => this.contestChanged(sessionId, by, startedAt),
+        held: (sessionId, held) => this.send('fs.heldChanged', { sessionId, appSessionId: this.bindings.appIdOf(sessionId), held }),
         // board 940
         continued: (sessionId, successor, jobId) => {
           this.continuedIn.set(sessionId, successor);
@@ -472,7 +473,7 @@ export class FsService {
       sessions: this.listed.size,
       bound: this.bindings.size,
       followed: [...this.follows.values()].map(({ follow }) => ({ appSessionId: follow.appSessionId, agentId: follow.agentId })),
-      holders: this.holders.holders().map(({ sessionId, holder }) => ({ sessionId, appSessionId: this.bindings.appIdOf(sessionId), holder })),
+      holders: this.holders.holders().map(({ sessionId, holder, held }) => ({ sessionId, appSessionId: this.bindings.appIdOf(sessionId), holder, held })),
       lastScanAt: this.lastScanAt,
       lastScan: this.lastScan,
     };

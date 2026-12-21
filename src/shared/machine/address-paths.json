@@ -328,6 +328,7 @@
 "events.files.changed":[".appSessionId AppSessionId"],
 "events.fs.followState":[".appSessionId AppSessionId"],
 "events.fs.foreignWrite":[".appSessionId AppSessionId"],
+"events.fs.heldChanged":[".appSessionId AppSessionId"],
 "events.fs.holderChanged":[".appSessionId AppSessionId"],
 "events.fs.sessionChanged":[".appSessionId AppSessionId"],
 "events.fs.sessionRemoved":[".appSessionId AppSessionId"],

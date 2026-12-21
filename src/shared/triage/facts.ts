@@ -18,3 +18,16 @@ export const PersonFactsSchema = z.strictObject({
   script: z.boolean(), // a program's session, which nobody typed in after its first prompt
 });
 export type PersonFacts = z.infer<typeof PersonFactsSchema>;
+
+// How a session that a terminal or a background job holds stands, as its process says it in the engine's own files: its
+// registry record's `status`, and its job's `tempo`. Such a session reports its requests to MAWS only through a live
+// bridge; without one this is the only word of a wait. `waiting`: a dialog of the engine's is open there. `blocked`: the
+// job says that it cannot go on without the person. `shell`: the turn is over and a background command runs. `unknown`:
+// a live process that says nothing (an older engine, or a session on its way to another process).
+export const HeldStateSchema = z.strictObject({
+  state: z.enum(['busy', 'shell', 'idle', 'waiting', 'blocked', 'unknown']),
+  since: z.string().nullable(), // since when, where the file says
+  what: z.string().nullable(), // what it waits for, in the engine's words
+});
+export type HeldState = z.infer<typeof HeldStateSchema>;
+export const heldWaits = (held: HeldState | null | undefined): held is HeldState => held?.state === 'waiting' || held?.state === 'blocked';

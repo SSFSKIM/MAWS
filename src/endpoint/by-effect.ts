@@ -155,4 +155,9 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'taskBoard.stage': NO_RULE,
   // The Task Board's B9 (M2, J10): a linked copy's bytes, offered to no remote caller until B4
   'taskBoard.linked': NO_RULE,
+  // The attention sidebar: one person's view of their sessions, theirs alone at the machine they sit at
+  'triage.list': NO_RULE,
+  'triage.act': NO_RULE,
+  'triage.undo': NO_RULE,
+  'triage.takeHidden': NO_RULE,
 };

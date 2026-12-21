@@ -630,6 +630,10 @@
   "taskBoard.linked",
   "taskBoard.stage",
   "taskBoard.state",
-  "taskBoard.task"
+  "taskBoard.task",
+  "triage.act",
+  "triage.list",
+  "triage.takeHidden",
+  "triage.undo"
  ]
 }

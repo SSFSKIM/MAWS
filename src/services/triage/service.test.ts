@@ -1,0 +1,279 @@
+import { existsSync, mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AttentionItem } from '@shared/graph/attention';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { PersonFacts } from '@shared/triage/facts';
+import { COVERS_NOTHING } from '@shared/triage/state';
+import type { CommandInput, CommandOutput, EventPayload } from '@shared/ipc/schema';
+import { item } from '../../../test/support/builders';
+import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
+import { Index } from '../index/index';
+import { startTriage, type TriageService } from './service';
+
+const HOUR = 3_600_000;
+const START = Date.parse('2026-12-22T10:00:00.000Z');
+const t = (hours: number) => new Date(START + hours * HOUR).toISOString();
+const facts = (over: Partial<PersonFacts> = {}): PersonFacts => ({ v: 1, promptAt: t(-5), presentAt: null, addressed: null, error: null, unsure: null, script: false, ...over });
+
+let dir: ReturnType<typeof tempDir>;
+let index: Index;
+let service: TriageService | null;
+let handlers: Map<string, (input: never) => unknown>;
+let changes: EventPayload<'triage.changed'>['entry'][];
+let items: Map<AppSessionId, AttentionItem[]>;
+let ready: boolean;
+let now: number;
+let logged: string[];
+let folder: string;
+
+const start = () => {
+  handlers = new Map();
+  service = startTriage({
+    index, attention: (id) => items.get(id) ?? [], directory: Promise.resolve(folder), ready: () => ready, now: () => now, log: (line) => void logged.push(line),
+    register: ((name: string, handler: (input: never) => unknown) => void handlers.set(name, handler)) as never,
+    emit: ((_: string, { entry }: EventPayload<'triage.changed'>) => (changes.push(entry), true)) as never,
+    onReady: () => () => {},
+  });
+};
+const stop = async () => {
+  await service?.stop();
+  service = null;
+};
+const call = <N extends 'triage.list' | 'triage.act' | 'triage.undo' | 'triage.takeHidden'>(name: N, input?: CommandInput<N>) => handlers.get(name)!(input as never) as CommandOutput<N>;
+const act = (session: string, state: 'snoozed' | 'completed' | 'open', over: Partial<CommandInput<'triage.act'>> = {}) => call('triage.act', { session, state, until: null, covers: COVERS_NOTHING, ...over });
+const session = (person: PersonFacts = facts(), n = 1) => index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(n), person })).record.appId;
+const stored = (id: string) => call('triage.list').entries.find((entry) => entry.session === id) ?? null;
+
+beforeEach(() => {
+  dir = tempDir('maws-triage-');
+  folder = join(dir.path, 'home', 'maws', 'triage');
+  index = new Index(join(dir.path, 'index.sqlite'));
+  items = new Map();
+  changes = [];
+  logged = [];
+  ready = true;
+  now = START;
+  start();
+});
+afterEach(async () => {
+  await stop();
+  index.close();
+  dir.dispose();
+});
+
+describe('acts of a window', () => {
+  it('are kept with their revision, told to every window, and read back after a restart', async () => {
+    const id = session();
+    const { entry, changed } = act(id, 'snoozed', { until: t(2), covers: { waits: ['q1'], addressedAt: t(-1), errorAt: null } });
+    expect(entry).toEqual({ session: id, state: 'snoozed', until: t(2), at: t(0), covers: { waits: ['q1'], addressedAt: t(-1), errorAt: null }, revision: 1, undoable: true });
+    expect(changed).toBe(true);
+    expect(changes).toEqual([entry]);
+    await stop();
+    index.close();
+    index = new Index(join(dir.path, 'index.sqlite'));
+    start();
+    expect(call('triage.list').entries).toEqual([entry]);
+  });
+
+  it('say nothing twice: an act that still holds is not made again', () => {
+    const id = session();
+    act(id, 'completed');
+    now += HOUR;
+    expect(act(id, 'completed')).toMatchObject({ changed: false, entry: { revision: 1, at: t(0) } });
+    expect(changes).toHaveLength(1);
+    expect(act(id, 'snoozed')).toMatchObject({ changed: true, entry: { revision: 2 } });
+  });
+
+  it('are made again once the session came back', () => {
+    const id = session();
+    act(id, 'completed');
+    now += HOUR;
+    index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(1), person: facts({ promptAt: t(0.5) }), size: 2 }));
+    expect(act(id, 'completed')).toMatchObject({ changed: true, entry: { revision: 2, at: t(1) } });
+    items.set(id, [item(id, 'question', t(2))]);
+    now += 2 * HOUR;
+    expect(act(id, 'completed')).toMatchObject({ changed: true, entry: { revision: 3 } });
+  });
+
+  it('on another machine’s session are kept here by its address, with no record of it', () => {
+    const remote = `${'r'.repeat(20)}/${randomUUID()}`;
+    act(remote, 'completed', { covers: { waits: ['q1'], addressedAt: null, errorAt: null } });
+    expect(act(remote, 'completed', { covers: { waits: ['q1'], addressedAt: null, errorAt: null } }).changed).toBe(false);
+    expect(act(remote, 'completed', { covers: { waits: ['q2'], addressedAt: null, errorAt: null } }).changed).toBe(true);
+    expect(stored(remote)).toMatchObject({ state: 'completed', revision: 2 });
+  });
+
+  it('are undone whole, and only while nothing was done since', () => {
+    const id = session();
+    act(id, 'snoozed', { until: t(3) });
+    now += HOUR;
+    const { entry } = act(id, 'completed');
+    const undone = call('triage.undo', { session: id, revision: entry.revision });
+    expect(undone).toMatchObject({ undone: true, entry: { state: 'snoozed', until: t(3), at: t(0), revision: 3, undoable: false } });
+    expect(call('triage.undo', { session: id, revision: 3 })).toMatchObject({ undone: false }); // an undo is not undone
+
+    const other = act(id, 'open').entry;
+    act(id, 'completed'); // another window's
+    expect(call('triage.undo', { session: id, revision: other.revision })).toMatchObject({ undone: false, entry: { state: 'completed' } });
+    expect(call('triage.undo', { session: 'nobody', revision: 1 })).toEqual({ undone: false, entry: null });
+  });
+
+  it('go back to nothing where nothing stood before', () => {
+    const id = session();
+    const { entry } = act(id, 'completed');
+    expect(call('triage.undo', { session: id, revision: entry.revision }).entry).toMatchObject({ state: 'none', revision: 2 });
+  });
+});
+
+describe('the sessions an earlier build hid', () => {
+  it('are snoozed until woken, once, and never over an act', () => {
+    const [failed, completed] = [session(facts({ error: { uuid: randomUUID() as never, at: t(-1) } })), session(facts(), 2)];
+    const remote = `${'r'.repeat(20)}/${randomUUID()}`;
+    items.set(failed, [item(failed, 'question', t(-2))]);
+    act(completed, 'completed');
+    expect(call('triage.takeHidden', { sessions: [failed, completed, remote] })).toEqual({ taken: true });
+    expect(stored(failed)).toMatchObject({ state: 'snoozed', until: null, undoable: false, covers: { waits: [items.get(failed)![0]!.id], errorAt: t(0) } });
+    expect(stored(completed)).toMatchObject({ state: 'completed', revision: 1 });
+    expect(stored(remote)).toMatchObject({ state: 'snoozed' });
+    call('triage.undo', { session: completed, revision: 1 });
+    expect(call('triage.takeHidden', { sessions: [completed] })).toEqual({ taken: false });
+  });
+});
+
+describe('a snoozed session', () => {
+  it('is kept from the archive until the person has seen it come back', () => {
+    const id = session();
+    expect(service!.keeps(id)).toBe(false);
+    act(id, 'snoozed', { until: t(24) });
+    expect(service!.keeps(id)).toBe(true);
+    now = START + 100 * HOUR;
+    expect(service!.keeps(id)).toBe(true);
+    index.sessions.markSeen(id, { messageUuid: null, at: t(99) });
+    expect(service!.keeps(id)).toBe(false);
+    expect(service!.keeps('nobody' as AppSessionId)).toBe(false);
+  });
+});
+
+describe('acts a terminal hands over', () => {
+  // Made as the mod makes them, and dated: the file's time is the clock's unless given
+  const hand = (over: Record<string, unknown> = {}, mtime = now) => {
+    mkdirSync(folder, { recursive: true });
+    const id = randomUUID();
+    const path = join(folder, `${id}.json`);
+    writeFileSync(path, JSON.stringify({ v: 1, sessionId: sessionIdFor(1), act: 'complete', until: null, at: new Date(now).toISOString(), ...over }));
+    utimesSync(path, mtime / 1000, mtime / 1000);
+    return { id, path };
+  };
+  // the poll and the folder's watch may have a pass out already, which a stop waits for
+  const settle = async () => {
+    await stop();
+    start();
+    await vi.waitFor(() => expect(call('triage.list')).toBeDefined());
+    await stop();
+    start();
+  };
+  const emptied = () => vi.waitFor(() => expect(readdirSync(folder)).toEqual([]), { timeout: 5_000 });
+
+  it('are applied at the next start, oldest first, and their files removed', async () => {
+    const [one, two] = [session(), session(facts(), 2)];
+    await stop();
+    hand({ act: 'snooze', until: t(2) });
+    hand({ act: 'complete', at: t(-0.5) }, START - HOUR / 2);
+    hand({ sessionId: sessionIdFor(2) });
+    start();
+    await emptied();
+    expect(stored(one)).toMatchObject({ state: 'snoozed', until: t(2), at: t(0), revision: 2 });
+    expect(stored(two)).toMatchObject({ state: 'completed' });
+  });
+
+  it('wait until this run has read the store and the holders', async () => {
+    const id = session();
+    await stop();
+    ready = false;
+    const { path } = hand();
+    start();
+    await settle();
+    expect(existsSync(path)).toBe(true);
+    ready = true;
+    await settle();
+    await emptied();
+    expect(stored(id)).toMatchObject({ state: 'completed' });
+  });
+
+  it('cover what had happened by then, and no later question or message', async () => {
+    const id = session(facts({ addressed: { uuid: randomUUID() as never, at: t(-2) }, error: { uuid: randomUUID() as never, at: t(-0.5) } }));
+    const before = item(id, 'question', t(-3));
+    items.set(id, [before, item(id, 'permission', t(-0.2))]);
+    await stop();
+    hand({ at: t(-1) }, START - HOUR);
+    start();
+    await emptied();
+    expect(stored(id)).toMatchObject({ at: t(-1), covers: { waits: [before.id], addressedAt: t(-2), errorAt: null } });
+  });
+
+  it('take no time from the future, and lose to a later act', async () => {
+    const id = session();
+    await stop();
+    hand({ at: t(500) });
+    start();
+    await emptied();
+    expect(stored(id)).toMatchObject({ at: t(0) });
+    now += HOUR;
+    act(id, 'open');
+    await stop();
+    hand({ at: t(0.5) }, START + HOUR / 2); // written while MAWS was shut, before the window's act
+    start();
+    await emptied();
+    expect(stored(id)).toMatchObject({ state: 'open', revision: 2 });
+  });
+
+  it('are applied once whatever becomes of the file', async () => {
+    const id = session();
+    await stop();
+    const { id: file } = hand();
+    index.triage.hand(file, { session: id, state: 'completed', until: null, covers: COVERS_NOTHING, at: t(0) }, () => false); // the crash: committed, not removed
+    index.triage.undo(id, 1, t(0));
+    start();
+    await emptied();
+    expect(stored(id)).toMatchObject({ state: 'none', revision: 2 });
+  });
+
+  it('wait for a session nobody knows yet, for 7 days', async () => {
+    await stop();
+    const { path } = hand();
+    start();
+    await settle();
+    expect(existsSync(path)).toBe(true);
+    const id = session();
+    await emptied();
+    expect(stored(id)).toMatchObject({ state: 'completed' });
+
+    hand({ sessionId: sessionIdFor(9) });
+    now += 8 * 24 * HOUR;
+    await emptied();
+    expect(logged.join('\n')).toContain('no session');
+  });
+
+  it('are nothing but small regular files of their one shape', async () => {
+    const id = session();
+    await stop();
+    hand({ act: 'archive' });
+    hand({ v: 2 });
+    hand({ extra: 1 });
+    hand({ until: t(2) }); // a completion with an end
+    hand({ act: 'snooze', until: 'later' });
+    hand({ act: 'snooze', note: 'x'.repeat(5_000) });
+    const elsewhere = join(dir.path, 'elsewhere.json');
+    writeFileSync(elsewhere, JSON.stringify({ v: 1, sessionId: sessionIdFor(1), act: 'complete', until: null, at: t(0) }));
+    symlinkSync(elsewhere, join(folder, `${randomUUID()}.json`));
+    writeFileSync(join(folder, `${randomUUID()}.json`), '{');
+    writeFileSync(join(folder, '.half-written.tmp'), '{');
+    start();
+    await vi.waitFor(() => expect(readdirSync(folder)).toEqual(['.half-written.tmp']), { timeout: 5_000 });
+    expect(stored(id)).toBeNull();
+    expect(existsSync(elsewhere)).toBe(true);
+    expect(logged).toHaveLength(8);
+  });
+});

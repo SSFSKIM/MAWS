@@ -89,6 +89,7 @@ import { registerFolders } from './machine/folders'; // P5 O7 M9
 import { registerSetupTrust, type SetupGuard } from './machine/setup'; // P5 O7 M9
 import { startOwnerChannel } from './owner/register';
 import { startChannel, type ChannelRecorder } from './channel/register'; // P5 O8 M7b
+import { startTriage } from './triage/service'; // the attention sidebar
 import { startEngineConfigure } from './settings/engine-configure';
 import { startHostConfigure } from './settings/host-configure';
 import { startMachineSettings } from './settings/machine';
@@ -820,6 +821,18 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       releasers.push(['held reader', () => heldReader.quiesce()]);
       parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['held reader', () => heldReader.stop()]); // stopped before the index it reads closes
     }
+    // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md): what the person did with each
+    // session, from the windows and from the files a terminal's commands leave under the engine's config home
+    const triage = startTriage({
+      index, attention: (id) => sessions.model.attention(id), register: bus.register, emit: bus.emit,
+      directory: engineConfigDir.then((dir) => join(dir, 'maws', 'triage')),
+      ready: () => indexSource.discoveryApplied() && indexSource.holdersFolded(),
+      onReady: (listener) => {
+        const offs = [indexSource.onDiscoveryApplied(listener), indexSource.onHoldersFolded(listener)];
+        return () => offs.forEach((off) => off());
+      },
+    });
+    parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['triage', () => triage.stop()]); // stopped before the index it writes closes
     // The sweep keeps the machine's interest union (D11): on the embedded shape main's interest report's set
     const inactiveArchive = new InactiveArchive({
       index, git: createGitRunner(), status: (id) => sessions.model.engineStatus(id),
@@ -827,6 +840,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       archive: (id, eligible, stillEligible) => service.archive(id, { onlyIfIdle: true, eligible, stillEligible }),
       discovered: (engineSessionId) => indexSource.discoveryCurrent(engineSessionId), // a closed app's CLI use is read first
       interest: deps.interest,
+      snoozed: (id) => triage.keeps(id),
       activity: (id) => {
         const digest = sessions.model.digest(id);
         const times = [digest?.turnStartedAt, digest?.lastTurnEndedAt].flatMap((at) => at ? [Date.parse(at)] : []).filter(Number.isFinite);

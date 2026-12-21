@@ -25,6 +25,7 @@ export const LiveSessionRecordSchema = z.looseObject({
   status: z.string().optional(),
   waitingFor: z.string().optional(),
   updatedAt: z.number().optional(),
+  statusUpdatedAt: z.number().optional(), // when `status` last changed
   spare: z.literal(true).optional(),
   parkedJobId: z.string().optional(),
 });
@@ -41,6 +42,8 @@ export const JobStateSchema = z.looseObject({
   name: z.string().optional(),
   cliVersion: z.string().optional(),
   updatedAt: z.number().optional(),
+  tempo: z.string().optional(), // 'active' | 'idle' | 'blocked' (waits for the person, `needs` saying for what)
+  needs: z.string().optional(),
 });
 export type JobState = z.infer<typeof JobStateSchema>;
 
