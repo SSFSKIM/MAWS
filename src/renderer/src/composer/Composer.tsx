@@ -58,6 +58,7 @@ import { isEmptyDoc, rememberingRemoteDrafts } from './editor/drafts'; // P5 O7 
 import { isRemoteLaneB, useIsRemoteLaneB, useRemoteSending } from '../lane-b/remote-session'; // P5 O7 M2
 import { useReaderClosed } from '../sessions/share/reader'; // board 525
 import { remoteUnavailableOf, useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
+import { CloseIcon } from '../ui/icons';
 import { useMachineMark } from '../app/machine-mark'; // P5 O7 M2
 import { offlineActs, remoteStandingOf, useRemoteStanding } from '../lane-b/remote-standing'; // the UX wave, U9 (the ticket on a pane kept through a link's loss)
 import { followStop, useStopping } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
@@ -642,10 +643,10 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
       {/* W3 (C5): Claude Desktop's notice when the engine refused auto and MAWS set the fallback, or an unstarted tab's
           note on its model and mode (C10's autoModeNote) */}
       {modeNote !== null && modeNote !== dismissedNote && (
-        <p role="note" aria-label="Permission mode notice" className="m-0 flex items-baseline gap-2 text-ui-sm text-fg-muted">
+        <p role="note" aria-label="Permission mode notice" className="m-0 flex items-start gap-2 text-ui-sm text-fg-muted">
           <span className="min-w-0 flex-1">{modeNote}</span>
-          <button type="button" aria-label="Dismiss" className="shrink-0 rounded-sm px-1 text-fg-faint outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2" onClick={() => setDismissedNote(modeNote)}>
-            ×
+          <button type="button" aria-label="Dismiss" className="-my-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2" onClick={() => setDismissedNote(modeNote)}>
+            <CloseIcon className="size-4" />
           </button>
         </p>
       )}

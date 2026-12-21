@@ -395,7 +395,6 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
   color: var(--fg-muted);
 }
 .transcript-divider-summary { width: 26px; }
-.transcript-divider-summary svg { width: 16px; height: 16px; }
 .transcript-review {
   gap: 4px;
   padding: 3px 8px;
@@ -404,7 +403,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
   color: var(--fg);
   font-weight: 500;
 }
-.transcript-review svg { width: 14px; height: 14px; color: var(--fg-muted); }
+.transcript-review svg { color: var(--fg-muted); }
 .transcript-review:hover, .transcript-divider-summary:is(:hover, [aria-expanded="true"]) { color: var(--fg); background: var(--bg-hover); border-color: var(--border-strong); }
 .transcript-review:active { background: var(--bg-active); }
 .transcript-divider:has(+ .transcript-plugin-status) { padding-bottom: 0; }
@@ -654,7 +653,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 /* The word cut (T18): the copy glyph; beside the command and over the output's corner it shows while its part is
    pointed at or holds focus, and stays in the Tab order */
 .transcript-shell .transcript-copy-glyph { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; }
-.transcript-copy-glyph .transcript-icon { width: 13px; height: 13px; }
+.transcript-answer-actions .transcript-icon, .transcript-copy-glyph .transcript-icon { width: 16px; height: 16px; }
 .transcript-copy-glyph[data-on-hover] { opacity: 0; }
 @media (hover: none) { .transcript-copy-glyph[data-on-hover] { opacity: 1; } } /* a pointer that cannot point: always drawn */
 .transcript-shell-heading:hover > .transcript-copy-glyph, .transcript-shell-heading:focus-within > .transcript-copy-glyph,
@@ -847,7 +846,6 @@ button.transcript-glyph-overflow:hover { color: var(--fg); background: var(--bg-
   color: var(--fg-muted);
 }
 .transcript-jump:hover { background-color: var(--rail); color: var(--fg); }
-.transcript-jump svg { width: 14px; height: 14px; }
 .transcript-working-dots { display: inline-flex; gap: 2px; }
 .transcript-working-dots span { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); animation: transcript-dot 1.2s infinite ease-in-out; }
 .transcript-working-dots span:nth-child(2) { animation-delay: 0.15s; }

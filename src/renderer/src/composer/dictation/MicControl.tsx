@@ -9,7 +9,9 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { VoicePrivacyPane } from '@shared/ipc/schema/voice';
-import { Icon, useChordHint } from '../../app/IconButton';
+import { useChordHint } from '../../app/IconButton';
+import { Mark } from '../../ui/Mark';
+import { CloseIcon } from '../../ui/icons';
 import { NamedGlyph } from '../../ui/glyph';
 import { ipc } from '../../ipc/client';
 import { VOICE } from '../../settings-tab/copy'; // P2-F (L89): Settings › Voice's words for a failed open
@@ -21,11 +23,10 @@ import { dismissDictationNotice, useDictationStore, type DictationNoticeKind } f
 const PANE: Partial<Record<DictationNoticeKind, VoicePrivacyPane>> = { microphone_denied: 'microphone', speech_denied: 'speech' };
 
 const MicIcon = () => (
-  <Icon>
-    <rect x="6" y="2" width="4" height="7.5" rx="2" />
-    <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0" />
-    <path d="M8 12v2" />
-  </Icon>
+  <Mark>
+    <rect x="7" y="1.75" width="6" height="10" rx="3" fill="currentColor" fillOpacity=".18" />
+    <path d="M3.75 8.5a6.25 6.25 0 0 0 12.5 0M10 15v3" />
+  </Mark>
 );
 
 export function MicControl({ appSessionId, client = ipc }: { appSessionId: AppSessionId; client?: MawsBridge }) {
@@ -93,8 +94,8 @@ export function DictationNotice({ appSessionId, client = ipc }: { appSessionId: 
           Open System Settings
         </button>
       )}
-      <button type="button" aria-label="Dismiss" className="shrink-0 rounded-sm px-1 text-fg-faint outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2" onClick={() => dismissDictationNotice(appSessionId)}>
-        ×
+      <button type="button" aria-label="Dismiss" className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2" onClick={() => dismissDictationNotice(appSessionId)}>
+        <CloseIcon className="size-4" />
       </button>
     </p>
   );

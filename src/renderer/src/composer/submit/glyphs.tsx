@@ -1,40 +1,37 @@
-// The submit button's glyphs (UX wave U4a, l3-input-15): one function per glyph the submit table decides, drawn in
-// currentColor on the app's 16 px icon grid, so a change to a shape is a change to this file alone. The fills are the
-// owner's answers on the drawn example (2026-11-12): the arrow and the square filled by the button's tone, the queue
-// mark ("Arrow under a bar") an outline.
+// Send and Stop sit on a filled button. The shortened shaft leaves a clear pause below the queue bar.
 import type { ReactNode } from 'react';
-import { Icon } from '../../app/IconButton';
+import { Mark, type MarkSize } from '../../ui/Mark';
 import type { SubmitGlyph } from './submit-state';
 
-const ArrowGlyph = () => (
-  <Icon>
-    <path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" />
-  </Icon>
+export const SendGlyph = (props: MarkSize) => (
+  <Mark {...props}>
+    <path d="M10 17V3.6M3.9 9.7 10 3.5l6.1 6.2" strokeWidth="2.2" />
+  </Mark>
 );
 const SquareGlyph = () => (
-  <Icon className="size-4">
-    <rect x="4.5" y="4.5" width="7" height="7" rx="1" className="fill-current" />
-  </Icon>
+  <Mark>
+    <rect x="4.25" y="4.25" width="11.5" height="11.5" rx="2.5" fill="currentColor" stroke="none" />
+  </Mark>
 );
-// the arrow under a short bar: this message will wait
 const QueueGlyph = () => (
-  <Icon>
-    <path d="M4.5 2.75h7M8 13.5V6.5M4.5 10 8 6.5l3.5 3.5" />
-  </Icon>
+  <Mark>
+    <path d="M4.5 3h11M10 17V7.5m-5 5 5-5 5 5" strokeWidth="1.9" />
+  </Mark>
 );
 const PlayGlyph = () => (
-  <Icon>
-    <path d="M5.5 3.75v8.5L12 8z" className="fill-current" />
-  </Icon>
+  <Mark>
+    <path d="M5.5 4.8c0-1.18 1.18-1.82 2.2-1.22l8.25 5.18c.98.61.98 1.87 0 2.48L7.7 16.42c-1.02.6-2.2-.04-2.2-1.22Z" fill="currentColor" stroke="none" />
+  </Mark>
 );
 const SpinnerGlyph = () => (
-  <Icon className="size-4 animate-spin motion-reduce:animate-none">
-    <path d="M8 2.75A5.25 5.25 0 1 1 2.75 8" />
-  </Icon>
+  <Mark className="size-5 animate-spin motion-reduce:animate-none">
+    <circle cx="10" cy="10" r="7" strokeWidth="2" opacity=".22" />
+    <path d="M10 3a7 7 0 0 1 7 7" strokeWidth="2" />
+  </Mark>
 );
 
 export const GLYPHS: Record<SubmitGlyph, () => ReactNode> = {
-  arrow: ArrowGlyph,
+  arrow: () => <SendGlyph />,
   square: SquareGlyph,
   queue: QueueGlyph,
   play: PlayGlyph,

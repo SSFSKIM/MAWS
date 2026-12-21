@@ -14,7 +14,9 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import type { QueueEntry, QueuePauseReason } from '@shared/engine/session-state-store';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
-import { Icon } from '../../app/IconButton';
+import { ChevronDownIcon, MoreIcon } from '../../ui/icons';
+import { Mark } from '../../ui/Mark';
+import { SendGlyph } from '../submit/glyphs';
 import { RefusedMenuItem } from '../../ui/refused-menu-item';
 import { Tip, UNAVAILABLE_LOOK, UnavailableButton, unavailableClickProps } from '../../ui/tip';
 import { ipc } from '../../ipc/client';
@@ -46,26 +48,15 @@ const ICON_BUTTON = 'flex size-6 items-center justify-center rounded-sm text-fg-
 const ITEM = 'flex cursor-default flex-col rounded-sm px-2 py-1 outline-none select-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint aria-disabled:text-fg-faint';
 const NO_KEYS: ReadonlySet<string> = new Set();
 
-// The row's three controls, on the app's 16 px icon grid
-const SendNowGlyph = () => (
-  <Icon>
-    <path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" />
-  </Icon>
-);
 const BinGlyph = () => (
-  <Icon>
-    <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
-  </Icon>
-);
-const MoreGlyph = () => (
-  <Icon>
-    <path d="M4 8h.01M8 8h.01M12 8h.01" strokeWidth={2} />
-  </Icon>
+  <Mark className="size-4.5">
+    <path d="M2.5 5.5h15M7 5.5V4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 13 4v1.5" />
+    <path d="m4.2 5.5.85 10a2 2 0 0 0 2 1.9h5.9a2 2 0 0 0 2-1.9l.85-10" fill="currentColor" fillOpacity=".09" />
+    <path d="m8 9 .25 5m3.75-5-.25 5" />
+  </Mark>
 );
 const Caret = ({ open }: { open: boolean }) => (
-  <Icon className={`size-3 transition-transform ${open ? 'rotate-90' : ''}`}>
-    <path d="M6 4l4 4-4 4" />
-  </Icon>
+  <ChevronDownIcon className={`size-3.5 transition-transform ${open ? '' : '-rotate-90'}`} />
 );
 
 export interface QueueListProps {
@@ -285,7 +276,7 @@ function RowControls({ row, busy, acts, refusals, inFlight, nextKeys, run, onTak
       {/* board ticket 815: the glyphs' tooltips, which keyboard focus opens; greyed by a refusal, a glyph keeps Tab and says why */}
       <Tip content={sendTitle} description={sendTitle} {...unavailableClickProps(sendRefused)}>
         <button type="button" aria-label="Send now" className={`${ICON_BUTTON} ${UNAVAILABLE_LOOK}`} disabled={sendRefused === null && inFlight} onClick={() => void run(row.key, () => acts.sendNow(row, nextKeys))}>
-          <SendNowGlyph />
+          <SendGlyph className="size-4.5" />
         </button>
       </Tip>
       {row.answer === null && (
@@ -298,7 +289,7 @@ function RowControls({ row, busy, acts, refusals, inFlight, nextKeys, run, onTak
           {row.grant === null && ( // UX wave U1c (Interfaces §G; card 2): a grant's row is not edited or moved: an edited grant is no grant
             <DropdownMenu.Root modal={false}>
               <DropdownMenu.Trigger aria-label="More" className={ICON_BUTTON} disabled={inFlight}>
-                <MoreGlyph />
+                <MoreIcon className="size-4.5" />
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content align="end" sideOffset={4} className="z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg">

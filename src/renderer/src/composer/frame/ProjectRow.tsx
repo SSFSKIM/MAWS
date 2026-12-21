@@ -41,8 +41,7 @@ import type { HookResult } from '../setup-intent';
 import type { ProjectRowBinding } from './bindings';
 import { CHIP, NOTE, POPOVER } from './chip-style';
 import { formatCwd } from './LocationChip';
-import { BranchIcon } from './ScopeIcons';
-import { ChevronDownIcon, FolderIcon } from '../../app/IconButton';
+import { BranchIcon, ChevronDownIcon, FolderIcon } from '../../ui/icons';
 import { useOpenWhileShown } from './draft-shown';
 import { MachineMenu } from './MachineMenu'; // P5 O7 M4
 import { QuietSpinner } from '../../ui/spinner';
@@ -320,7 +319,7 @@ export function ProjectRow({ binding, directories = [], appSessionId }: { bindin
           {appSessionId !== undefined && <MachineMenu appSessionId={appSessionId} projectId={binding.projectId} projectKey={projectKey} disabled={binding.disabled} />}
           {binding.branch !== null && there === null && (
             <span aria-label={`Branch ${binding.branch}`} title={binding.branch} className="inline-flex h-8 min-w-0 max-w-48 items-center gap-1.5 px-2 text-ui-sm text-fg-muted">
-              <BranchIcon />
+              <BranchIcon className="size-4" />
               <span className="truncate">{binding.branch}</span>
             </span>
           )}

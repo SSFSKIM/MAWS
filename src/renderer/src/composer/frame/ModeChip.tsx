@@ -12,7 +12,8 @@ import { Tip } from '../../ui/tip';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ModeMenu, modeReported, MODE_REFUSAL_WORDS, type ModeBinding } from '../../statusline';
-import { ChevronDownIcon, Icon } from '../../app/IconButton';
+import { ChevronDownIcon } from '../../ui/icons';
+import { Mark } from '../../ui/Mark';
 import { POPOVER_TICK_MS } from '../../statusline/use-now';
 import { closeModeMenu, requestModeMenu, useComposerStore } from '../../stores/composer';
 import { CHIP, POPOVER } from './chip-style';
@@ -61,10 +62,14 @@ export function ModeChip({ appSessionId, binding, onOpen }: { appSessionId: AppS
           tooltip, which keyboard focus opens; what the name does not say is its description */}
       <Tip content={refusal ?? why} description={refusal ? null : why}>
         <Popover.Trigger aria-label={mode === null ? 'Permission mode not reported' : `Permission mode ${mode}${refusal ? ` · ${refusal}` : ''}`} className={`${CHIP} shrink-0`}>
-          <Icon className={refusal ? 'size-4 text-warning' : 'size-4'}>
-            <path d="M8 1.5c2 1.3 3.6 1.9 5.5 2.2V8c0 3.2-2.6 5.2-5.5 6.6C5.1 13.2 2.5 11.2 2.5 8V3.7C4.4 3.4 6 2.8 8 1.5Z" />
-            {refusal && <path d="M8 5v3m0 2.5v.1" />}
-          </Icon>
+          <Mark className={refusal ? 'size-4.5 text-warning' : 'size-4.5'}>
+            <path d="M10 1.8C8.1 3 5.9 3.9 3.2 4.4v4.4c0 4.8 3 7.5 6.8 9.4 3.8-1.9 6.8-4.6 6.8-9.4V4.4C14.1 3.9 11.9 3 10 1.8Z" />
+            {refusal ? (
+              <path d="M10 6.1v3.6m0 3.1v.01" strokeWidth="2" />
+            ) : (
+              <path d="M10 1.8C8.1 3 5.9 3.9 3.2 4.4v4.4c0 4.8 3 7.5 6.8 9.4Z" stroke="none" fill="currentColor" opacity=".22" />
+            )}
+          </Mark>
           <span className="truncate">{mode ?? 'Mode'}</span>
           <ChevronDownIcon className="size-3.5" />
         </Popover.Trigger>

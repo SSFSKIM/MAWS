@@ -21,6 +21,8 @@ import { NO_ACTIONS, rowElementId, useRowSession, useTranscriptContext, useWorkM
 import { Chevron, LineCounts } from './parts';
 import { useSecondClock } from '../../../app/second-clock'; // perf-under-load M7
 import { CLOSE_MOTION, OPEN_MOTION } from '../../../ui/disclosure';
+import { Mark } from '../../../ui/Mark';
+import { MoreIcon } from '../../../ui/icons';
 import { UnavailableButton } from '../../../ui/tip'; // ticket 815
 import { Backdrop } from '../../../sessions/scrim'; // board 523 (U11a): the one scrim
 import { turnDurationMs } from '../../surface/adapters'; // UX wave U2b
@@ -235,18 +237,14 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
       <button type="button" className="transcript-review" data-find-skip="" onClick={review}>
         Review changes
         <span className="sr-only"> in {count} {count === 1 ? 'file' : 'files'}</span>
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M4 12 12 4M5 4h7v7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <Mark className="size-4">
+          <path d="M4.25 15.75 15.75 4.25M6 4.25h9.75V14" strokeWidth="2" />
+        </Mark>
       </button>
     )}
     <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
       <Popover.Trigger className="transcript-divider-summary" aria-label="Turn summary">
-        <svg viewBox="0 0 12 12" aria-hidden="true">
-          <circle cx="3" cy="6" r="1" fill="currentColor" />
-          <circle cx="6" cy="6" r="1" fill="currentColor" />
-          <circle cx="9" cy="6" r="1" fill="currentColor" />
-        </svg>
+        <MoreIcon className="size-4.5" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content className="transcript-popover" side="bottom" align="start" sideOffset={6}>

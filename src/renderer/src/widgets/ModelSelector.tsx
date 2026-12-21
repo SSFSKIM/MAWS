@@ -1,7 +1,8 @@
 // One selector for /model, /effort and /fast. Opening the model chip exposes the catalogue with the current
 // choice in view and effort directly below. A pick collapses the list; effort and fast shortcuts go straight
 // to that compact state. Never assume the first row is the active model when the engine hasn't told us.
-import { ChevronDownIcon, Icon } from '../app/IconButton';
+import { CheckIcon, ChevronDownIcon } from '../ui/icons';
+import { Mark } from '../ui/Mark';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { Effort } from '@shared/engine/launch-spec';
 import { EffortSchema } from '@shared/engine/launch-spec';
@@ -351,11 +352,7 @@ function Check({ on, pending }: { on: boolean; pending: boolean }) {
       </span>
     );
   }
-  return (
-    <Icon className={`mt-0.5 size-4 text-accent ${on ? '' : 'invisible'}`}>
-      <path d="m3 8 3.5 3.5L13 4.75" />
-    </Icon>
-  );
+  return <CheckIcon className={`mt-0.5 size-4 text-accent ${on ? '' : 'invisible'}`} />;
 }
 
 // One menu item of the model list.
@@ -502,7 +499,9 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
         </span>
         <Tip content={SELECTOR.resetTip}>
           <button type="button" aria-label={SELECTOR.reset} disabled={locked || !binding.overridden} onClick={() => void run(() => binding.setEffort(null))} className={ICON_BUTTON}>
-            <Icon className="size-4"><path d="M2 7a6 6 0 1 1 1.4 5M2 3v4h4" /></Icon>
+            <Mark className="size-4.5">
+              <path d="M3.2 8a7.1 7.1 0 1 1 1.3 6.5M3 3.2v5h5" strokeWidth="1.8" />
+            </Mark>
           </button>
         </Tip>
       </div>

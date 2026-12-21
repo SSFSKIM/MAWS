@@ -16,6 +16,7 @@ import type { AgentId } from '@shared/graph/ids';
 import { useTranscriptStore } from '../../stores/transcript';
 import { HYDRATION, NEEDS_INPUT, OLDER, REACH } from '../model/copy';
 import { QuietSpinner } from '../../ui/spinner'; // the word cut (T111)
+import { Mark } from '../../ui/Mark';
 import { NamedGlyph } from '../../ui/glyph'; // ticket 815
 import { Tip } from '../../ui/tip'; // ticket 815
 import { TouchFact } from '../../ui/touch-fact'; // ticket 815
@@ -1273,9 +1274,9 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
                 <span />
               </span>
             ) : (
-              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8 3v10M3.5 8.5 8 13l4.5-4.5" />
-              </svg>
+              <Mark className="size-4.5">
+                <path d="M10 3v13.4M3.9 10.3l6.1 6.2 6.1-6.2" strokeWidth="2" />
+              </Mark>
             )}
           </NamedGlyph>
         )}

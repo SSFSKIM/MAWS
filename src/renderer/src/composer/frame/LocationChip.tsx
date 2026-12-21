@@ -1,8 +1,7 @@
 // Once started the session target is fixed. Its scope control still exposes the full path and granted directories.
 import { Popover } from 'radix-ui';
 import { useState } from 'react';
-import { ChevronDownIcon, FolderIcon } from '../../app/IconButton';
-import { BranchIcon } from './ScopeIcons';
+import { BranchIcon, CheckIcon, ChevronDownIcon, CopyIcon, FolderIcon } from '../../ui/icons';
 import { NamedGlyph } from '../../ui/glyph';
 import { Tip } from '../../ui/tip';
 import { LOCATION_COPY } from '../copy';
@@ -24,13 +23,6 @@ export const formatCwd = (directory: string): string => directory.replace(/^\/Us
 export const directoryName = (path: string): string => formatCwd(path).split('/').filter(Boolean).at(-1) ?? path;
 
 const GLYPH = 'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
-
-// Two sheets, the copy glyph; a tick once copied
-const CopyGlyph = ({ copied }: { copied: boolean }) => (
-  <svg aria-hidden viewBox="0 0 16 16" className="size-3.5">
-    <path d={copied ? 'm3.5 8.5 3 3 6-7' : 'M6 6h7v7H6zM10 6V3H3v7h3'} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
 
 export function LocationChip({ location, directories, dirty, onOpen }: LocationChipProps) {
   const [open, setOpen] = useOpenWhileShown();
@@ -57,7 +49,7 @@ export function LocationChip({ location, directories, dirty, onOpen }: LocationC
           <span className="min-w-0 truncate">{directoryName(path)}</span>
           {branch !== null && (
             <span className="ml-1 inline-flex min-w-0 max-w-[50%] items-center gap-1.5">
-              <BranchIcon />
+              <BranchIcon className="size-4" />
               <span className="truncate">{branch}</span>
             </span>
           )}
@@ -80,7 +72,7 @@ export function LocationChip({ location, directories, dirty, onOpen }: LocationC
                       {formatCwd(d)}
                     </span>
                     <NamedGlyph label={copied === d ? LOCATION_COPY.copied : LOCATION_COPY.copy} className={GLYPH} onClick={() => copy(d)}>
-                      <CopyGlyph copied={copied === d} />
+                      {copied === d ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
                     </NamedGlyph>
                   </li>
                 ))}

@@ -9,6 +9,7 @@
 // The bar's bottom edge is the list's top inset while it is open, so a match is never brought under it. It is no dialog
 // and is not portalled: it stands in the transcript's own top dock, under the pager's line when one shows.
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { ChevronDownIcon, CloseIcon } from '../../../ui/icons';
 import { NamedGlyph } from '../../../ui/glyph';
 import { FIND } from '../../model/copy';
 import type { TranscriptListHandle } from '../Transcript';
@@ -101,13 +102,13 @@ function OpenBar({ controller, focusRequest, takeFocus, list, onClose, state }: 
           {told && <span className="sr-only">{count.spoken}</span>}
         </span>
         <NamedGlyph label={FIND.previous} tip={FIND.previousTip} onClick={() => controller.step(-1)}>
-          <Stroke d="M4 10l4-4 4 4" />
+          <ChevronDownIcon className="size-4.5 rotate-180" />
         </NamedGlyph>
         <NamedGlyph label={FIND.next} tip={FIND.nextTip} onClick={() => controller.step(1)}>
-          <Stroke d="M4 6l4 4 4-4" />
+          <ChevronDownIcon className="size-4.5" />
         </NamedGlyph>
         <NamedGlyph label={FIND.close} tip={FIND.closeTip} onClick={onClose}>
-          <Stroke d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+          <CloseIcon className="size-4" />
         </NamedGlyph>
       </div>
       {state.phase === 'walking' ? (
@@ -132,14 +133,5 @@ function OpenBar({ controller, focusRequest, takeFocus, list, onClose, state }: 
         )
       )}
     </div>
-  );
-}
-
-// The shell's 16 px stroke glyphs, drawn in the text's colour
-function Stroke({ d }: { d: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d={d} />
-    </svg>
   );
 }

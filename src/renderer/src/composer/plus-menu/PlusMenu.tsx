@@ -30,12 +30,16 @@ import { PLUS_MENU, TOOLS_MENU } from '../copy';
 import { Tip } from '../../ui/tip';
 import { RefusedMenuItem } from '../../ui/refused-menu-item';
 import { RowNote, useRowNote } from '../../ui/row-note';
-import { Icon, PlusIcon } from '../../app/IconButton';
+import { CheckIcon, ChevronLeftIcon, FolderIcon, PlusIcon } from '../../ui/icons';
+import { AttachIcon, ConnectorIcon, PhotoIcon, PluginIcon, SlashIcon, ToolsIcon } from './MenuIcons';
 import { MAWS_TOOLS } from '../../settings-tab/copy'; // the group words and facts Settings › Sessions shows
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
-const ITEM = 'flex min-h-8 cursor-default flex-col justify-center rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
+const ROW = 'flex min-h-8 cursor-default rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
+const ITEM = `${ROW} flex-col justify-center`;
+const ACTION = `${ROW} items-center gap-2.5`;
+const SubmenuArrow = () => <ChevronLeftIcon className="ml-auto size-4 rotate-180 text-fg-muted" />;
 const NO_DIRECTORIES: ChipBinding<string[]> = { value: [], options: [], disabled: 'No session to add a directory to', set: async () => ({ ok: false, error: 'No session to add a directory to' }) };
 
 export interface PlusMenuProps {
@@ -64,9 +68,13 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
     const rows: { name: string; detail?: string }[] = name === 'mcp' ? connectors.rows : !ready ? [] : status.plugins.map((plugin) => ({ name: plugin.name }));
     const empty = name === 'mcp' ? connectors.empty : ready ? PLUS_MENU.noPlugins : null;
     return <DropdownMenu.Sub>
-      <DropdownMenu.SubTrigger className={`${ITEM} flex-row items-center justify-between gap-3`}><span>{label}</span><span aria-hidden>›</span></DropdownMenu.SubTrigger>
+      <DropdownMenu.SubTrigger className={ACTION}>
+        {name === 'mcp' ? <ConnectorIcon /> : <PluginIcon />}
+        <span>{label}</span>
+        <SubmenuArrow />
+      </DropdownMenu.SubTrigger>
       <DropdownMenu.Portal><DropdownMenu.SubContent sideOffset={4} className="z-50 max-h-[60vh] min-w-56 max-w-80 overflow-y-auto rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float">
-        {rows.map((row, index) => <DropdownMenu.Item key={`${row.name}:${index}`} onSelect={() => editor.current?.openWidget(name)} disabled={!widgets.has(name)} className={`${ITEM} flex-row items-center justify-between gap-3`}><span className="min-w-0 truncate">{row.name}</span>{row.detail !== undefined && <span className="shrink-0 text-ui-sm text-fg-muted">{row.detail}</span>}</DropdownMenu.Item>)}
+        {rows.map((row, index) => <DropdownMenu.Item key={`${row.name}:${index}`} onSelect={() => editor.current?.openWidget(name)} disabled={!widgets.has(name)} className={`${ROW} items-center justify-between gap-3`}><span className="min-w-0 truncate">{row.name}</span>{row.detail !== undefined && <span className="shrink-0 text-ui-sm text-fg-muted">{row.detail}</span>}</DropdownMenu.Item>)}
         {rows.length === 0 && empty !== null && <DropdownMenu.Label className="max-w-64 px-2 py-2 text-ui-sm text-fg-muted">{empty}</DropdownMenu.Label>}
         <DropdownMenu.Item disabled={!widgets.has(name)} onSelect={() => editor.current?.openWidget(name)} className={ITEM}>
           <span>{PLUS_MENU.inThisChat}</span>
@@ -87,19 +95,25 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
         </Tip>
         <DropdownMenu.Portal>
           <DropdownMenu.Content align="start" side="top" sideOffset={8} collisionPadding={8} className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-56 overflow-y-auto rounded-lg border border-border bg-bg-overlay p-1.5 text-ui text-fg shadow-float">
-            <DropdownMenu.Item onSelect={() => void pick('files')} className={ITEM}>
+            <DropdownMenu.Item onSelect={() => void pick('files')} className={ACTION}>
+              <AttachIcon />
               Files and folders…
             </DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => void pick('photos')} className={ITEM}>
+            <DropdownMenu.Item onSelect={() => void pick('photos')} className={ACTION}>
+              <PhotoIcon />
               Photos…
             </DropdownMenu.Item>
             {directories && (
-              <DropdownMenu.Item disabled={addDirectory.disabled !== null || addDirectory.busy} onSelect={() => void addDirectory.add()} className={ITEM}>
-                <span>{ADD_DIRECTORY}</span>
-                {addDirectory.disabled !== null && <span className="text-ui-sm">{addDirectory.disabled}</span>}
+              <DropdownMenu.Item disabled={addDirectory.disabled !== null || addDirectory.busy} onSelect={() => void addDirectory.add()} className={ACTION}>
+                <FolderIcon className="size-4.5" />
+                <span className="flex min-w-0 flex-col">
+                  <span>{ADD_DIRECTORY}</span>
+                  {addDirectory.disabled !== null && <span className="text-ui-sm">{addDirectory.disabled}</span>}
+                </span>
               </DropdownMenu.Item>
             )}
-            <DropdownMenu.Item onSelect={() => editor.current?.openSlash()} className={ITEM}>
+            <DropdownMenu.Item onSelect={() => editor.current?.openSlash()} className={ACTION}>
+              <SlashIcon />
               Slash commands
             </DropdownMenu.Item>
             <DropdownMenu.Separator className="my-1 h-px bg-border" />
@@ -127,20 +141,15 @@ const GROUPS = Object.keys(MAWS_TOOLS.groups) as Group[];
 const NEEDS_ARTIFACTS: readonly Group[] = ['documents', 'dashboards'];
 const QUESTION_TOOLS = ['engine', 'maws'] as const satisfies readonly MawsToolSet['question'][];
 const SUBMENU = 'z-50 min-w-56 max-w-80 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
-const CHOICE = `${ITEM} relative flex-row items-center gap-2 aria-disabled:text-fg-faint`;
+const CHOICE = `${ROW} relative items-center gap-2 aria-disabled:text-fg-faint`;
 
-const CheckIcon = () => (
-  <Icon className="size-3.5">
-    <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-  </Icon>
-);
 // The check's room, its mark drawn while the item is checked (panel/PanelHeader.tsx's indicator); a refused row keeps
 // the room with no mark, so every label starts at one edge.
 const Check = ({ mark = true }: { mark?: boolean }) => (
   <span aria-hidden data-menu-check className="inline-flex size-3.5 shrink-0 items-center justify-center text-accent">
     {mark && (
       <DropdownMenu.ItemIndicator>
-        <CheckIcon />
+        <CheckIcon className="size-3.5" />
       </DropdownMenu.ItemIndicator>
     )}
   </span>
@@ -178,12 +187,16 @@ function useToolEdits(tools: ChipBinding<MawsToolSet> | null): ToolEdits {
 function ToolsSubmenu({ tools, edits }: { tools: ChipBinding<MawsToolSet>; edits: ToolEdits }) {
   const questionLabel = useId();
   // the frame's one reason while the first send starts or its message is held: the whole submenu greyed with it
-  if (tools.disabled !== null) return <RefusedMenuItem kit={DropdownMenu} label={TOOLS_MENU.label} reason={tools.disabled} className={CHOICE} />;
+  if (tools.disabled !== null) return <RefusedMenuItem kit={DropdownMenu} label={TOOLS_MENU.label} reason={tools.disabled} lead={<ToolsIcon />} className={`${ACTION} aria-disabled:text-fg-faint`} />;
   const set = edits.shown(tools);
   const choose = (edit: (set: MawsToolSet) => MawsToolSet) => edits.choose(tools, edit);
   return (
     <DropdownMenu.Sub>
-      <DropdownMenu.SubTrigger className={`${ITEM} flex-row items-center justify-between gap-3`}><span>{TOOLS_MENU.label}</span><span aria-hidden>›</span></DropdownMenu.SubTrigger>
+      <DropdownMenu.SubTrigger className={ACTION}>
+        <ToolsIcon />
+        <span>{TOOLS_MENU.label}</span>
+        <SubmenuArrow />
+      </DropdownMenu.SubTrigger>
       <DropdownMenu.Portal>
         <DropdownMenu.SubContent sideOffset={4} className={SUBMENU}>
           {GROUPS.map((group) => {

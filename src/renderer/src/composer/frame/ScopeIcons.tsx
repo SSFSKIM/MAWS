@@ -1,20 +1,10 @@
-import { Icon } from '../../app/IconButton';
+import { Mark } from '../../ui/Mark';
 
 export function MachineIcon() {
   return (
-    <Icon className="size-4">
-      <rect x="2.5" y="3" width="11" height="8" rx="1.25" />
-      <path d="M1 13h14" />
-    </Icon>
-  );
-}
-
-export function BranchIcon() {
-  return (
-    <Icon className="size-4">
-      <circle cx="4" cy="12" r="1.75" />
-      <circle cx="12" cy="4" r="1.75" />
-      <path d="M4 2v8m8-4c0 4-8 1-8 4" />
-    </Icon>
+    <Mark className="size-4">
+      <rect x="3.25" y="3.5" width="13.5" height="10" rx="1.8" fill="currentColor" fillOpacity=".12" />
+      <path d="M1.5 16.5h17" strokeWidth="1.9" />
+    </Mark>
   );
 }
