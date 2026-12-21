@@ -54,7 +54,7 @@ The [action comparison and pictures](../../../research/ux-field-study/README.md)
 
 ### Icon revision · 21 December
 
-The owner asked for a new in-app icon set. In the [same replay before and after](../../../research/ux-field-study/icons-compare.png), Overview and Artifacts no longer share a grid, and a pending permission and a question have different silhouettes even in the same colour. All tabs carries the session state without changing the name a user types to reach it. The [assessment of earlier proposals](../../../research/ux-field-study/carry-forward.md) distinguishes this change from recommendations, particularly the unbuilt file-to-draft path.
+The owner asked for a new in-app icon set. In the [same replay before and after](../../../research/ux-field-study/icons-compare.png), Overview and Artifacts no longer share a grid, and a pending permission and a question have different silhouettes even in the same colour. All tabs carries the session state without changing the name a user types to reach it. The [assessment of earlier proposals](../../../research/ux-field-study/carry-forward.md) distinguishes this change from recommendations, including the [subsequent file-to-draft work](2026-12-21-file-to-draft-design.md).
 
 [Run 50711003797](https://github.com/SSFSKIM/MAWS/actions/runs/50711003797) passed static, unit, protocol and macOS layout checks at `e7a558857`. Independent review caught a hidden status character interfering with menu typeahead. A regression test reproduced it before the fix. The isolated Mac walk passed again at `417b8366f`; the pictures above now use that build.
 

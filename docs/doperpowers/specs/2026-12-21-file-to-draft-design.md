@@ -5,7 +5,7 @@
 ## Progress
 
 - [x] Scope: follow a change back into the existing conversation, not another editor for asking questions.
-- [ ] Integrated replay, review and gates.
+- [x] Integrated replay, review and gates.
 
 ## Design and acceptance
 
@@ -17,4 +17,14 @@
 
 ## Outcomes & Retrospective
 
-Pending verification.
+The [five-step walk](../../../research/ux-field-study/references/index.html) shows a turn's file, the old side of a change and an unsaved source selection in one draft. The [Mac rig](../../../e2e/ux-shots.rig.ts) adapts a synthetic multi-file turn for the real index; the original three-scene walk still uses the recorded sheet session. Both passed at `7920cf2fc`. At `3993fbf63` the reference walk checked the persisted draft before and after removing only the old-side quote. Returning to Review kept both the dirty buffer and the untouched disk file. Six focused Mac shell cases covered tabs, cards, layout restoration, tool access and navigation. A separate Open File check covered saving and reopening after a relaunch.
+
+- **Scope and identity.** Recorded edits are not a filter on the current tree. The design review exposed repeated line numbers in successive edits, and non-chat drafts whose submit mode could change on insertion. References use the existing named text atom with a path, coordinate, comparison and a bounded excerpt, not a promise to read a live file later.
+- **Integrated review.** A remote session can send its initial draft as soon as the connection is ready. A test reproduced acceptance of an extra quote during that wait; the composer now refuses it before touching the editor. The remaining fixes bind working-file paths to the opener's own resolution, Git references to their checkout, disk-conflicted text to the editor snapshot, keyboard selection to the replacement table after reflow, and model age to the menu open between clock ticks.
+- **On screen.** A file that fit without scrolling could still leave the counter pointing to the first file. Opening the second file now selects its hunk. A 960px check caught short filenames truncating; the aggregate button now shortens first. Full file copy reads the edited text including unsaved changes, and never offers a partial file as complete. A last-known model list is dated when possible; it does not attest to the current route or show a live provider query.
+- **Mac regressions.** The initial gate caught the expanded activity caption competing with prose, the find paint probe reading a non-sRGB code background incorrectly, and a following transcript stopping a fraction of a pixel short of its end. This consumed the first wheel gesture in a minimum-size card. Both theme/paint probes and both minimum-card tests passed after the fixes without relaxing their assertions.
+- **Commands.** Text commands use the palette’s own catalogue, including later updates, as evidence for accenting the name only. The accent is a view decoration, not draft content. Review prompted a regression test for a paste touching the name: the frame starts with newlines, whereas a touching file mention is part of the same token.
+- **Cross-Mac differences.** [Layout](https://github.com/SSFSKIM/MAWS/actions/runs/50725723012) passed all 27 cases at `3993fbf63` after 24 consecutive timeouts on a different VM. The [hosted transcript run](https://github.com/SSFSKIM/MAWS/actions/runs/50723972839/job/156522508485) passed 69 of 70: a wrapped search match ran past its clipping edge at 420px. Sweeping 360–499px on another Mac reproduced a hanging space at 424–426px (up to 3.47px). With `break-spaces` none overflowed by more than a pixel. The regression test now checks both 420 and 424px with the original visibility assertion.
+- **Mac coverage by revision.** The [code](https://github.com/SSFSKIM/MAWS/actions/runs/50720668444/job/156511978240) (64) and [composer](https://github.com/SSFSKIM/MAWS/actions/runs/50720668444/job/156513124793) (44) groups passed at `dba0a0b28`; [panel](https://github.com/SSFSKIM/MAWS/actions/runs/50723972839/job/156522508527) (37) passed at `7920cf2fc`. These are individual jobs, not green runs. At `c39db527e` five focused Mac cases passed: the command palette (computed colour and serialized prompt after typing arguments to `/compact` and `/model`) and four search scenarios.
+
+At the final code revision `c39db527e`, [static, all four unit shards, docs and protocol probes](https://github.com/SSFSKIM/MAWS/actions/runs/50727808501) passed. The full ordinary transcript suite on a Mac passed 70 cases (10.8 minutes), including expanding all 220 fixtures. The separately gated labelled performance variant was skipped as designed; this is not a timing certification.
