@@ -8,6 +8,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isIPv4, isIPv6 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { canonicalize } from '../../../apps/org-protocol/src/canonical.ts';
 import { MachineRefSchema } from '../../../src/shared/machine/ref.ts';
 import { paths } from './scenarios.ts';
 import { verifyPin, type control } from './x2.ts';
@@ -109,6 +110,10 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
       name:z.string(),ref:z.string(),pub:z.string(),owners:z.union([z.literal('org'),z.array(z.string())]),
     }))})});
     const owned = (record:unknown,device?:string) => {
+      // Synchronous org-protocol stateHash on the complete state, before
+      // parsing a subset. The app can advance a stale anchor at startup.
+      const {state} = z.object({state:z.unknown()}).parse(record);
+      check(createHash('sha256').update(canonicalize(state)).digest('base64url') === pair.head);
       const {machines,members:roster} = members.parse(record).state;
       const owner = roster.find(item => item.id === pair.member);
       check(owner);
@@ -164,7 +169,8 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
         recoveryPub:z.string().min(1)}).parse(read('records-authority'));
       const recovery = z.object({recoveryPub:z.literal(recoveryPub)});
       const {head,hashes} = z.object({org:z.literal(org),pinned:recovery,hashes:z.array(z.string()),
-        head:members.extend({state:members.shape.state.extend({root:recovery})})}).parse(read('org'));
+        head:z.unknown()}).parse(read('org'));
+      z.object({state:z.object({root:recovery})}).parse(head);
       check(hashes[0] === stage.orgGenesis && hashes.at(-1) === pair.head);
       owned(head);
       privatePath(join(endpoint,'machine-key.json'));

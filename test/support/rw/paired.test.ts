@@ -1,11 +1,11 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { generateSigningKey, NO_CERTIFICATES, stateHash } from 'org-protocol';
+import { canonicalize, generateSigningKey, NO_CERTIFICATES, stateHash } from 'org-protocol';
 import { genesis, memberId, newDevice, successor } from '../../endpoint/org-fixtures';
 import { writeEnrollment, promoteIfListed, type EnrollContext } from '../../../src/endpoint/enroll';
 import { EndpointOrg } from '../../../src/endpoint/org-sync';
@@ -82,11 +82,13 @@ const pair = {
 const stage = {host:'stage.invalid',org:{id:'test-org'},orgGenesis:'genesis'};
 const member = {id:pair.member,role:'member',devices:[{id:'fixture-device',class:'native-mac'}]};
 const machine = {ref:pair.ref,name:pair.name,pub:pair.pub,owners:[pair.member]};
-function makeManifest() {
+function makeManifest(members:unknown[]=[member], owners:'org'|string[]=machine.owners) {
+  const state = {org:stage.org.id,members,machines:[{...machine,owners}]};
+  const bound = {...pair,head:createHash('sha256').update(canonicalize(state)).digest('base64url')};
   const root = scratch();
   const write = (p:string, data:unknown) => writeFileSync(join(root,p),JSON.stringify(data),{mode:0o600});
   const file = join(root,'manifest.json');
-  const manifest = {version:'rw-paired.1',role:'client',pair,alias:'rw-example',device:'fixture-device',
+  const manifest = {version:'rw-paired.1',role:'client',pair:bound,alias:'rw-example',device:'fixture-device',
     roots:{scratch:root,harness:'/build/rw',product:'/build/product',sminos:'/build/producer'},out:'a'.repeat(64)};
   write('manifest.json',manifest);
   write('binding.json',{generation:pair.generation,role:'client'});
@@ -96,9 +98,9 @@ function makeManifest() {
   write('p/device/keys.json',{});
   write('p/org/access.json',{version:1,kind:'access',token:'synthetic',hub:'https://stage.invalid',expires:'2099-01-01T00:00:00Z'});
   const registration = {version:1,signedOut:false,hub:'https://stage.invalid',org:'test-org',member:{id:pair.member},
-    device:manifest.device, anchor:{genesis:'genesis',head:pair.head}};
+    device:manifest.device, anchor:{genesis:'genesis',head:bound.head}};
   write('p/org/registration.json',registration);
-  write('p/org/chain.json',{chain:[{state:{org:'test-org',members:[member],machines:[machine]}}]});
+  write('p/org/chain.json',{chain:[{state}]});
   return {root,file,manifest,write,registration};
 }
 
@@ -136,30 +138,25 @@ test('the staged device, owner, generation, signed target and staging origin mus
 });
 
 test('paired staging needs current membership, the selected native device and effective machine ownership', () => {
-  const {root,file,write} = makeManifest();
-  const m = readManifest(file,'client');
-  const head = (members:unknown[], owners:'org'|string[]) => write('p/org/chain.json',{
-    chain:[{state:{org:stage.org.id,members,machines:[{...machine,owners}]}}],
-  });
-  head([member],'org');
-  expect(() => checkProfile(m,stage)).toThrow();
-  head([{...member,role:'admin'}],'org');
-  expect(checkProfile(m,stage)).toBe(join(root,'p'));
+  const verify = (members:unknown[],owners:'org'|string[]) => {
+    const {file} = makeManifest(members,owners);
+    checkProfile(readManifest(file,'client'),stage);
+  };
+  expect(() => verify([member],'org')).toThrow();
+  expect(() => verify([{...member,role:'admin'}],'org')).not.toThrow();
   for (const members of [[],[{...member,devices:[]}],[{...member,devices:[{id:'fixture-device',class:'web-cards'}]}]]) {
-    head(members,[pair.member]);
-    expect(() => checkProfile(m,stage)).toThrow();
+    expect(() => verify(members,[pair.member])).toThrow();
   }
-  head([member],['another']);
-  expect(() => checkProfile(m,stage)).toThrow();
+  expect(() => verify([member],['another'])).toThrow();
 });
 
 test('a stale target, checkout, enrollment key, profile generation or incorrect OS does not bind', () => {
   const m = readManifest(makeManifest().file,'client');
-  expect(() => matchPair(m.pair,pair,'linux/direct/quick')).not.toThrow();
+  expect(() => matchPair(m.pair,m.pair,'linux/direct/quick')).not.toThrow();
   for (const patch of [{product:'a'.repeat(40)}, {ref:'other-machine-ref'}, {generation:'0'.repeat(32)}, {pub:'z'.repeat(43)}]) {
-    expect(() => matchPair(m.pair,{...pair,...patch},'linux/direct/quick')).toThrow();
+    expect(() => matchPair(m.pair,{...m.pair,...patch},'linux/direct/quick')).toThrow();
   }
-  expect(() => matchPair(m.pair,pair,'macos/direct/quick')).toThrow();
+  expect(() => matchPair(m.pair,m.pair,'macos/direct/quick')).toThrow();
 });
 
 test('a flag, calibration traffic or fallback cannot certify an attempt', () => {
@@ -291,6 +288,23 @@ test('target preflight accepts a fresh enrollment but not a different authority,
   const m = readManifest(join(root,'target.json'),'target');
   const checkTarget = () => checkProfile(m,expected);
   expect(checkTarget()).toBe(join(root,'p'));
+  // A crash can leave a valid successor on disk before the registration
+  // anchor advances. The app will adopt it even if the owners didn't change.
+  const next = await successor(head,[admin]);
+  write(endpoint+'org.json',{...state.org,head:next});
+  expect(checkTarget).toThrow();
+  write(endpoint+'org.json',state.org);
+  const client = makeManifest();
+  const device = admin.device.id;
+  const manifest = {...client.manifest,device,pair:bound};
+  client.write('manifest.json',manifest);
+  client.write('p/org/registration.json',{...client.registration,member:{id:owner},device,
+    anchor:{genesis:expected.orgGenesis,head:bound.head,version:head.state.version}});
+  const checkClient = () => checkProfile(readManifest(client.file,'client'),expected);
+  client.write('p/org/chain.json',{chain:[first,head]});
+  expect(checkClient()).toBe(join(client.root,'p'));
+  client.write('p/org/chain.json',{chain:[first,head,next]});
+  expect(checkClient).toThrow();
   const marker = endpoint+'records-authority.json';
   const actual = {version:1,org:stage.org.id,hub,recoveryPub};
   expect(readPrivate(join(root,marker))).toEqual(actual);
@@ -323,7 +337,7 @@ test('target preflight accepts a fresh enrollment but not a different authority,
 test('a named silent host has to be enrolled and distinct from the selected target', () => {
   const {file,manifest,write} = makeManifest();
   for (const silent of [pair.ref,'unlisted-silent-ref']) {
-    write('manifest.json',{...manifest,pair:{...pair,silent}});
+    write('manifest.json',{...manifest,pair:{...manifest.pair,silent}});
     expect(() => checkProfile(readManifest(file,'client'),stage)).toThrow();
   }
 });
