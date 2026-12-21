@@ -384,8 +384,14 @@ test(REFERENCES ? 'workstation: reference recorded edits and unsaved source in t
       },
     });
     try {
+      // Render and accept Playwright input without taking the Mac's keyboard from another app.
+      await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setFocusable(false));
       expect(maws.packaged).toBe(Boolean(candidate));
       await journey(maws, root, data!);
+      expect(maws.consoleErrors().filter((line) => line.startsWith('uncaught:'))).toEqual([]);
+    } catch (error) {
+      await maws.page.screenshot({ path: test.info().outputPath('journey-failure.png'), scale: 'css' }).catch(() => undefined);
+      throw error;
     } finally {
       await maws.cleanup();
     }

@@ -72,6 +72,8 @@ async function launch(build: Build, s: Scratch): Promise<MawsLaunch> {
       expect(userData, `${build.label} runs on the scratch profile`).toBe(s.profile);
       expect(packaged, `${build.label} is the build named`).toBe(build.packaged);
       if (build.executable) expect(realpathSync(executable)).toBe(realpathSync(build.executable));
+      // Render and accept Playwright input without taking the Mac's keyboard from another app.
+      await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setFocusable(false));
       maws.page.setDefaultTimeout(15_000);
       return maws;
     } catch (error) {
