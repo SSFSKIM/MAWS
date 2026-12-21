@@ -175,6 +175,10 @@ describe('the input of a session’s readers', () => {
     expect(after(terminal, both)).toBe('snoozed');
     expect(after(bridge, terminal)).toBe('snoozed');
     expect(after(terminal, bridge)).toBe('snoozed');
+    const asyncQuestion = item({ id: 'lane-a:s:async' as never, kind: 'async_input' });
+    const beside = (items: AttentionItem[]) => placeInputOf(sources({ held }, { items: [asyncQuestion, ...items] }));
+    expect(after(beside([]), beside([dialog]))).toBe('snoozed');
+    expect(after(terminal, { ...both, waits: waitsOf([dialog, { ...dialog, id: 'lane-a:s:q2' as never }], held) })).toBe('attention');
     expect(after(both, { ...both, waits: waitsOf([{ ...dialog, createdAt: t(0) }], held) })).toBe('snoozed');
     expect(after(both, { ...both, waits: waitsOf([{ ...dialog, id: 'lane-a:s:q2' as never }], held) })).toBe('attention');
     expect(after(both, { ...both, waits: waitsOf([dialog], { ...held, since: t(0) }) })).toBe('attention');

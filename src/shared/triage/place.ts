@@ -49,12 +49,15 @@ const ms = (time: string | null | undefined): number => {
 const later = (...times: (string | null | undefined)[]): string | null => times.reduce<string | null>((a, b) => (ms(b) > ms(a) ? b! : a), null);
 const known = (at: number): number | null => (Number.isFinite(at) ? at : null);
 
-/** Whether an act covers this wait, and so is not undone by it. */
+/** Whether there is a wait the person did not put away. */
 function uncovered(input: PlaceInput, covers: Covers): boolean {
   const covered = new Set(covers.waits);
-  // When the bridge named the request, only that id will do. A shared timestamp must not hide a second request.
-  const named = covers.waits.some(isLaneAItem);
-  return input.waits.some(({ id, dialog }) => !covered.has(id) && (dialog === undefined || named || !covered.has(dialog)));
+  // A bridge can vouch for the same dialog at the terminal, never for a different request id. A dialog seen
+  // only at the terminal can account for at most one request when the bridge comes back.
+  return input.waits.some(({ id, dialog }) => {
+    if (covered.has(id) || covered.has(`bridge:${id}`)) return false;
+    return dialog === undefined || !covered.delete(dialog);
+  });
 }
 
 // An act that knew of a standing error covers every error up to its own time: the live stream and the file time one
@@ -101,7 +104,7 @@ export function placeOf(input: PlaceInput, now: number): Placed {
 
 /** What an act made with this in front of the person covers. A wake by hand covers nothing (`COVERS_NOTHING`). */
 export const coversOf = (input: Pick<PlaceInput, 'waits' | 'addressedAt' | 'errorAt'>): Covers => ({
-  waits: input.waits.flatMap(({ id, dialog }) => dialog === undefined ? [id] : [id, dialog]),
+  waits: input.waits.flatMap(({ id, dialog }) => dialog === undefined ? [id] : [id, `bridge:${dialog}`]),
   addressedAt: input.addressedAt,
   errorAt: input.errorAt,
 });
