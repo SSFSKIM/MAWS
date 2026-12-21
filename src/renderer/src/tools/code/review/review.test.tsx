@@ -2,6 +2,7 @@
 // changed line, the caps, the file lists), and the tool over C8a's host with a fake X2 client and a seeded transcript
 // store; from UX wave U5b's M3 the tool and the diff tab are one stack of sections.
 import { readFileSync } from 'node:fs';
+import { EditorView } from '@codemirror/view';
 import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -27,6 +28,7 @@ import { useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
 import { useMachines } from '../../../stores/machines'; // UX wave U5b-2: a machine that serves the reads
 import { deferred, fail, installFakeMain, ok } from '../../../test-support/code';
+import { fakeHash } from '../../../test-support/code-disk';
 import { installResizeObserver } from '../../../test-support/resize';
 import { fakeStackLayout } from '../../../test-support/review-layout';
 import { accessibleDescription } from '../../../test-support/accessible-text';
@@ -1056,6 +1058,7 @@ function reviewMain(options: ReviewMainOptions = {}) {
     status: GitStatus;
     uncommitted: DiffAnswer;
     perFile: Record<string, DiffAnswer>;
+    workingFile?: string;
     diff?: (input: Record<string, unknown>) => Promise<ReturnType<typeof ok>> | undefined;
     branch?: () => ReturnType<typeof ok> | Promise<ReturnType<typeof ok>>;
     since?: (input: Record<string, unknown>) => ReturnType<typeof ok> | Promise<ReturnType<typeof ok>>;
@@ -1070,6 +1073,11 @@ function reviewMain(options: ReviewMainOptions = {}) {
   };
   const main = installFakeMain((name, input) => {
     switch (name) {
+      case 'files.read': {
+        const content = state.workingFile;
+        if (content === undefined) return fail('File not found');
+        return ok({ encoding: 'utf8', content, bytes: content.length, offset: 0, length: content.length, truncated: false, mime: 'text/plain', hash: fakeHash(content), utf8: true });
+      }
       case 'git.watch':
         return ok(state.status);
       case 'git.diff': {
@@ -1209,6 +1217,7 @@ describe('review tool', () => {
   // case waits on its import, whose transform is the step that grows with the machine's load.
   beforeAll(async () => {
     await import('./FileBody');
+    await import('../viewer/CodeView');
   });
   beforeEach(() => {
     resetPanelStores();
@@ -1935,6 +1944,84 @@ describe('review tool', () => {
     expect(document.querySelector<HTMLElement>('[data-review]')!.dataset.mode).toBe('split');
   });
 
+  it('returns to the selected older turn after Review changes scopes, without borrowing a recorded line', async () => {
+    const b = builder();
+    for (const id of ['first', 'second']) {
+      const file = `/repo/${id}.ts`;
+      b.turn(id);
+      b.toolUse(`edit-${id}`, 'Edit', { file_path: file, old_string: 'old', new_string: id }, `m-${id}`, 0);
+      b.result(`edit-${id}`, 'ok', { structured: { filePath: file, structuredPatch: [{ oldStart: 8, oldLines: 1, newStart: 8, newLines: 1, lines: ['-old', `+${id}`] }], userModified: false } });
+      b.end([id]);
+    }
+    await attachTranscript(b.events);
+    const turnId = changedTurn().turnId!;
+    render(<TestHost />);
+    openReview({ scope: 'turn', turnId, path: '/repo/first.ts' });
+    await waitFor(() => expect(paths()).toEqual(['/repo/first.ts']));
+    expect(chipOf('turn')!.textContent).toBe('Selected turn');
+    fireEvent.click(inSection('/repo/first.ts', '[data-open-file]')!);
+    expect(sideFiles()).toMatchObject([{ file: '/repo/first.ts', line: null }]);
+    await waitFor(() => expect(document.querySelector('[data-refusal]')).not.toBeNull());
+    openReview({ scope: 'uncommitted' });
+    await waitFor(() => expect(paths()).toContain('src/app.ts'));
+    act(() => panelHost.selectTab(panelOf(A)!.tabs.find((tab) => tab.toolId === 'files')!.id));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to Review' }));
+    await waitFor(() => expect(paths()).toEqual(['/repo/first.ts']));
+    expect(chipOf('turn')!.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it.each(['the change', 'something else'])('checks the recorded edit against the current line before jumping: %s', async (current) => {
+    const file = '/repo/README.md';
+    const b = builder();
+    b.turn('user');
+    b.toolUse('edit', 'Edit', { file_path: file, old_string: 'old', new_string: 'the change' }, 'm1', 0);
+    b.result('edit', 'ok', { structured: { filePath: file, structuredPatch: [{ oldStart: 2, oldLines: 1, newStart: 2, newLines: 1, lines: ['-old', '+the change'] }], userModified: false } });
+    b.end(['user']);
+    main().state.workingFile = `Title\r\n${current}\r\n`;
+    await attachTranscript(b.events);
+    render(<TestHost />);
+    openReview({ scope: 'turn', turnId: changedTurn().turnId! });
+    await waitFor(() => expect(paths()).toEqual([file]));
+    fireEvent.click(inSection(file, '[data-open-file]')!);
+    expect(sideFiles()).toMatchObject([{ file, line: null }]); // even a validated jump isn't persisted
+    if (current === 'the change') {
+      await waitFor(() => expect(document.querySelector('.cm-flash-line')?.textContent).toBe('the change'));
+    } else {
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Source' })).toBeTruthy());
+      expect(document.querySelector('.cm-editor')).toBeNull();
+    }
+  });
+
+  it('preserves a dirty editor and selection on the round trip; a different checkout cannot reuse the link', async () => {
+    main().state.workingFile = 'a\nb\nc\nd\ne\nf\n';
+    render(<TestHost />);
+    openReview({ scope: 'uncommitted' });
+    await waitFor(() => expect(paths()).toContain('src/app.ts'));
+    fireEvent.click(inSection('src/app.ts', '[data-open-file]')!);
+    const editor = () => EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)!;
+    await waitFor(() => expect(document.querySelector('.cm-editor')).not.toBeNull());
+    act(() => editor().dispatch({ changes: { from: 0, insert: 'mine\n' }, selection: { anchor: 0, head: 4 } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Review' }));
+    await waitFor(() => expect(paths()).toContain('src/app.ts'));
+    fireEvent.click(inSection('src/app.ts', '[data-open-file]')!);
+    expect(sideFiles()).toMatchObject([{ file: '/repo/src/app.ts', line: null }]);
+    await waitFor(() => expect(document.querySelector('.cm-editor')).not.toBeNull());
+    expect(editor().state.doc.toString()).toBe('mine\na\nb\nc\nd\ne\nf\n');
+    expect(editor().state.selection.main).toMatchObject({ anchor: 0, head: 4 });
+    expect(main().callsOf('files.write')).toEqual([]);
+    moveTo(WT);
+    expect(screen.getByRole('button', { name: 'Back to Review' }).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('names a missing file instead of silently showing a different change, then clears that request on aggregate open', async () => {
+    render(<TestHost />);
+    openReview({ scope: 'uncommitted', path: 'src/gone.ts' });
+    await waitFor(() => expect(paths()).toContain('src/app.ts'));
+    expect(document.querySelector('[data-review-missing]')?.textContent).toContain('src/gone.ts');
+    openReview({ scope: 'uncommitted' });
+    await waitFor(() => expect(document.querySelector('[data-review-missing]')).toBeNull());
+  });
+
   it('opens a turn in its originating conversation even while another session is focused', async () => {
     useSessions.setState((s) => ({ records: new Map(s.records).set(B, record(B, { directory: '/repo-b' })) }));
     await attachTranscript(journalToEvents(loadSyntheticJournal('edit-and-receipt')));
@@ -2007,7 +2094,7 @@ describe('review tool', () => {
     await waitFor(() => expect([pathOf('/repo/child.ts'), badgeOf('/repo/child.ts'), countsOf('/repo/child.ts')]).toEqual(['child.ts', null, '+1 −1'])); // inside the repository: relative, once the status answers
     expect(stackText()).toContain('alpha');
     fireEvent.click(inSection('/repo/child.ts', '[data-open-file]')!);
-    expect(sideFiles()).toEqual([expect.objectContaining({ file: '/repo/child.ts', line: 3 })]);
+    expect(sideFiles()).toEqual([expect.objectContaining({ file: '/repo/child.ts', line: null })]); // a recorded edit isn't a working-tree line
   });
 
   it('draws each edit of a file as its own block: a Write, an overlapping Edit, and a later edit above', async () => {
@@ -2037,7 +2124,7 @@ describe('review tool', () => {
     fireEvent.click(screen.getByLabelText('Next hunk'));
     expect(hunkLabel()).toBe('3 / 3');
     fireEvent.click(inSection(file, '[data-open-file]')!);
-    expect(sideFiles()).toEqual([expect.objectContaining({ file, line: 4 })]); // the third block's own numbers
+    expect(sideFiles()).toEqual([expect.objectContaining({ file, line: null })]); // no jump to the third block’s historical coordinates
     // No warning from the diff view, save the store library's own timing note, which a loaded machine triggers.
     const warned = warn.mock.calls.filter(([first]) => !(typeof first === 'string' && first.startsWith('[reactivity-store]')));
     expect(warned).toEqual([]);
@@ -2342,6 +2429,24 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
   const commitOf = (sha: string, over: Record<string, unknown> = {}) => ({ sha, shortSha: sha.slice(0, 7), author: 'Ada', authoredAt: '2026-11-14T10:00:00.000Z', subject: 'Quote the berth names', parents: ['0000000000000000000000000000000000000001'], ...over });
   const commitAnswer = (sha: string, onHead = true, over: Record<string, unknown> = {}) => ok({ commit: commitOf(sha, over), onHead, patch: COMMITTED + APP_PATCH, files: [COMMITTED_FILE, ...APP_FILES] });
   const openCommitted = (commit: string, path?: string) => act(() => void panelHost.addTool('review', { appSessionId: A, params: { scope: 'commit', commit, ...(path ? { path } : {}) } }));
+
+  it('opens the working file, not a line in the commit, and returns to the exact commit', async () => {
+    serveReads();
+    main().state.commits = (input) => commitAnswer(input.commit as string);
+    openCommitted(SHA);
+    render(<TestHost />);
+    await waitFor(() => expect(paths()).toContain('src/committed.ts'));
+    fireEvent.click(within(sectionOf('src/committed.ts')!).getByRole('button', { name: /Open working file/ }));
+    expect(sideFiles()).toMatchObject([{ file: '/repo/src/committed.ts', line: null }]);
+    openCommitted(OTHER_SHA);
+    await waitFor(() => expect(chipOf('commit')?.textContent).toBe('Commit aa11bb2'));
+    act(() => panelHost.selectTab(panelOf(A)!.tabs.find((tab) => tab.toolId === 'files')!.id));
+    const back = await screen.findByRole('button', { name: 'Back to Review' });
+    expect(describedBy(back)).toContain('Commit 3f9a1c2');
+    fireEvent.click(back);
+    await waitFor(() => expect(chipOf('commit')?.textContent).toBe('Commit 3f9a1c2'));
+    expect(chipOf('commit')?.getAttribute('aria-pressed')).toBe('true');
+  });
 
   it('opens a commit: its chip listed and pressed, its subject the title, the totals without a scope word, its files, and its footer; HEAD moving asks one membership check, whose answer ends the footer (S13, S17)', async () => {
     serveReads();

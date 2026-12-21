@@ -184,6 +184,13 @@ export const REVIEW_COPY = {
   previousHunk: 'Previous hunk',
   nextHunk: 'Next hunk',
   openFile: 'Open file ↗',
+  openWorkingFile: 'Open working file ↗',
+  openTheWorkingFile: 'Open the working file',
+  selectedTurn: 'Selected turn',
+  backToReview: 'Back to Review',
+  changedFolder: 'The session’s working folder changed.',
+  missingChange: 'No change for this file in this comparison.',
+  dismissMissing: 'Dismiss',
   openFileGlyph: '↗', // "Open file ↗" in a narrow header (card 2), its words the tooltip
   markViewed: 'Mark viewed',
   viewed: 'Viewed',

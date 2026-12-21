@@ -57,7 +57,8 @@ import { useRemoteStanding } from '../../../lane-b/remote-standing';
 import { useTakesRemoteRoute } from '../files/elsewhere';
 import { describeElement, FILE_TAKE_BOUND_MS, keyboardWaits, releaseKeyboard, traceKeyboard, useKeyboardRequest } from '../files/finder';
 import { openChosenFor } from '../files/open-chosen';
-import { ArrivalRing, ViewMenu } from './bar-parts';
+import { AddSourceToChat } from './AddSourceToChat';
+import { ArrivalRing, BackToReview, ViewMenu } from './bar-parts';
 import { ExternalRow, OpenExternally, rowButton } from './ExternalRow';
 import { FrameBody, Waiting } from './FrameBody';
 import { ImageView } from './ImageView';
@@ -221,6 +222,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
         {start}
         {labelled(reason) ? <ReadOnlyLabel reason={reason} sentence={panelWords(reason, entry!, standing)} appSessionId={appSessionId} /> : null}
         <PathLead path={tab.path} savesTo={savesTo} outside={outsideOf(entry)} />
+        <BackToReview appSessionId={appSessionId} path={tab.path} entry={entry} />
       </>
     );
   };
@@ -237,6 +239,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
         <>
           {/* UX wave U6b-4a: Open in, the file at the line shown */}
           <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(tab.id)} outside={entry.named} />
+          {entry.status === 'ready' && showsCode(entry) && !entry.removed ? <AddSourceToChat tabId={entry.tabId} /> : null}
           <EditorControls entry={entry} />
         </>
       )}

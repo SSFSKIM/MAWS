@@ -4,11 +4,15 @@
 //   that word its accessible name and its tooltip, a tip the keyboard reaches (the shared `NamedGlyph`).
 // - `ArrivalRing` (T324): a long file still arriving, a ring that fills as its pieces land, named by the wait's words
 //   ("Loading 1.0 MB of 5.2 MB"); it takes Tab, and its two sizes are its tooltip and its description.
+import type { AppSessionId } from '@shared/graph/ids';
 import { DropdownMenu } from 'radix-ui';
 import { Icon } from '../../../app/IconButton';
 import { NamedGlyph } from '../../../ui/glyph';
-import { Tip } from '../../../ui/tip';
-import { VIEWER_COPY } from '../copy';
+import { useWorkingFolder } from '../../../sessions/working-folder';
+import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../../ui/tip';
+import { REVIEW_COPY, VIEWER_COPY } from '../copy';
+import { returnToReview, useReviewOrigin } from '../review/working-file';
+import type { ViewerEntry } from './viewer-store';
 
 // The glyph's look at the bar's height; open while its menu is (`aria-expanded`: the tooltip and the menu each set their
 // own `data-state` on the one button, so that attribute says neither reliably)
@@ -16,6 +20,32 @@ const TRIGGER =
   'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 aria-expanded:bg-bg-active aria-expanded:text-fg';
 const MENU = 'z-50 min-w-36 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
 const ITEM = 'flex h-7 cursor-default items-center gap-2 rounded-sm px-2 outline-none select-none data-highlighted:bg-bg-hover';
+
+export function BackToReview({ appSessionId, path, entry }: { appSessionId: AppSessionId; path: string; entry: ViewerEntry | null }) {
+  const origin = useReviewOrigin(appSessionId, path, entry);
+  const directory = useWorkingFolder(appSessionId)?.path;
+  if (!origin) return null;
+  const { scope, commit } = origin.params;
+  const comparison = commit ? REVIEW_COPY.commitChip(commit) : scope === 'turn' ? REVIEW_COPY.selectedTurn : REVIEW_COPY.scopes[scope];
+  const reason = directory === origin.directory ? null : REVIEW_COPY.changedFolder;
+  const tip = reason ?? `${REVIEW_COPY.backToReview} · ${comparison}`;
+  return (
+    <Tip content={tip} description={tip} {...unavailableClickProps(reason)}>
+      <button
+        type="button"
+        data-back-to-review=""
+        aria-label={REVIEW_COPY.backToReview}
+        className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-1 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 ${UNAVAILABLE_LOOK}`}
+        onClick={() => returnToReview(origin)}
+      >
+        <Icon className="size-3.5">
+          <path d="M7 3.5 2.5 8 7 12.5M3 8h10.5" />
+        </Icon>
+        {REVIEW_COPY.title}
+      </button>
+    </Tip>
+  );
+}
 
 const SlidersIcon = () => (
   <Icon className="size-3.5">

@@ -222,6 +222,7 @@ export interface ViewerStore {
   loadMore(tabId: string): void;
   toggleSource(tabId: string): void;
   setWrap(wrap: boolean): void;
+  jumpIfMatching(tabId: string, line: number, text: string): void; // a recorded edit checked against the working file
   jumped(tabId: string): void; // the code view landed (or gave up on) the pending line
   applyChanged(event: FilesChanged): void;
   reset(): void; // tests: forget every entry, release every hold
@@ -1306,6 +1307,13 @@ export function createViewerStore(client: MawsBridge) {
 
       setWrap: (wrap) => set({ wrap }),
 
+      jumpIfMatching(tabId, line, text) {
+        const entry = get().entries.get(tabId);
+        if (!entry || entry.status !== 'ready' || !entry.complete || entry.dirty || entry.saving || entry.removed || entry.line !== null) return;
+        if (entry.kind !== 'code' && entry.kind !== 'markdown') return;
+        if (entry.text.split(/\r\n?|\n/, line)[line - 1] !== text) return;
+        patch(tabId, { pendingJump: line, ...(entry.kind === 'markdown' && { sourceView: true }) });
+      },
       jumped: (tabId) => patch(tabId, { pendingJump: null }),
 
       applyChanged(event) {
