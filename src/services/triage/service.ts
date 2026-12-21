@@ -71,7 +71,7 @@ export function startTriage(deps: TriageDeps): TriageService {
     if (record === null) return;
     const input = inputOf(record.appId);
     const covers = input === null ? COVERS_NOTHING : {
-      waits: input.waits.filter((wait) => Date.parse(wait.at) <= at).map((wait) => wait.id),
+      waits: coversOf({ ...input, waits: input.waits.filter((wait) => Date.parse(wait.at) <= at) }).waits,
       addressedAt: covered(input.addressedAt, at),
       errorAt: covered(input.errorAt, at),
     };

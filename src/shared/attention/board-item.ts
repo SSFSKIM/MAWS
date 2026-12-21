@@ -46,8 +46,13 @@ export const BOARD_HEADING: { readonly char: string; readonly tone: AttentionTon
 
 // When the task last began to wait: its own time, or the deferral or the reopen after which it asks again under the same id.
 function askedAgainAt(task: BoardSnapshot['tasks'][number]): string {
-  const again = [...task.outcomes.filter((outcome) => outcome.deferred != null).map((outcome) => outcome.at), ...(task.reopens ?? []).map((reopen) => reopen.at)];
-  return again.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a), task.createdAt);
+  const reopen = task.reopens?.at(-1);
+  const last = task.outcomes.findLast((outcome) => outcome.deferred != null);
+  if (!last?.deferred || (reopen && reopen.seq > last.seq)) return reopen?.at ?? task.createdAt;
+  // The board judges the day in local time. An indefinite deferral lifted by hand leaves no opening time:
+  // keep its occurrence distinct, but give a terminal command no date by which to cover it.
+  const due = new Date(`${last.deferred.until}T00:00:00`);
+  return Number.isFinite(due.getTime()) ? due.toISOString() : `after(${last.at})`;
 }
 
 /**

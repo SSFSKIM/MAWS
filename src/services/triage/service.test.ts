@@ -213,6 +213,16 @@ describe('acts a terminal hands over', () => {
     expect(stored(id)).toMatchObject({ at: t(-1), covers: { waits: [before.id], addressedAt: t(-2), errorAt: null } });
   });
 
+  it('do not cover a task that only began waiting again after the command', async () => {
+    const id = session();
+    items.set(id, [item(id, 'async_input', t(-24), { id: 'board:t1' as never, stateChangedAt: t(-0.5) })]);
+    await stop();
+    hand({ at: t(-1) });
+    start();
+    await emptied();
+    expect(stored(id)?.covers.waits).toEqual([]);
+  });
+
   it('take no time from the future, and lose to a later act', async () => {
     const id = session();
     await stop();

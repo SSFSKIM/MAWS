@@ -5,6 +5,7 @@
 // Every time is compared as milliseconds: the engine, the hub and MAWS write ISO strings of different precision.
 import type { AttentionItem } from '../graph/attention';
 import { isBoardItem } from '../attention/board-item';
+import { isLaneAItem } from '../attention/lane-a-item';
 import { isActionable, waits } from '../attention/kinds';
 import { bareOf, isAddress } from '../machine/address';
 import { heldWaits, type HeldState, type PersonFacts } from './facts';
@@ -24,7 +25,7 @@ export interface Placed {
 }
 
 /** A wait, by its occurrence. */
-export interface Wait { id: string; at: string }
+export interface Wait { id: string; at: string; dialog?: string }
 
 export interface PlaceInput {
   archived: boolean;
@@ -37,8 +38,8 @@ export interface PlaceInput {
   running: boolean | null; // a turn, or background work; null, not known
   activeAt: number | null; // the session's last activity; null, not known
   triage: Triage | null;
-  // The session on screen keeps its place until another is shown: since when it is, and the look before that one.
-  shown?: { at: number; lookAt: string | null };
+  // The session on screen keeps its place until another is shown: since when it is, the previous look and the address it opened on.
+  shown?: { at: number; lookAt: string | null; addressedAt: string | null };
 }
 
 const ms = (time: string | null | undefined): number => {
@@ -49,7 +50,12 @@ const later = (...times: (string | null | undefined)[]): string | null => times.
 const known = (at: number): number | null => (Number.isFinite(at) ? at : null);
 
 /** Whether an act covers this wait, and so is not undone by it. */
-const uncovered = (input: PlaceInput, covers: Covers): Wait[] => input.waits.filter((wait) => !covers.waits.includes(wait.id));
+function uncovered(input: PlaceInput, covers: Covers): boolean {
+  const covered = new Set(covers.waits);
+  // When the bridge named the request, only that id will do. A shared timestamp must not hide a second request.
+  const named = covers.waits.some(isLaneAItem);
+  return input.waits.some(({ id, dialog }) => !covered.has(id) && (dialog === undefined || named || !covered.has(dialog)));
+}
 
 // An act that knew of a standing error covers every error up to its own time: the live stream and the file time one
 // failure a moment apart.
@@ -68,8 +74,8 @@ export function placeOf(input: PlaceInput, now: number): Placed {
   const at = ms(triage?.at);
   const prompted = ms(input.promptAt);
   // Said while the session is on screen, it is being read: it moves nothing under the eyes.
-  const addressed = shown !== undefined && ms(input.addressedAt) > shown.at ? Number.NEGATIVE_INFINITY : ms(input.addressedAt);
-  const raised = triage !== null && (uncovered(input, triage.covers).length > 0 || errorUncovered(input, triage));
+  const addressed = shown !== undefined && ms(input.addressedAt) > shown.at ? ms(shown.addressedAt) : ms(input.addressedAt);
+  const raised = triage !== null && (uncovered(input, triage.covers) || errorUncovered(input, triage));
   const until = triage?.state === 'snoozed' && triage.until !== null ? ms(triage.until) : null;
   const standing = triage !== null && !raised && stands(triage, input.promptAt, now);
 
@@ -95,13 +101,18 @@ export function placeOf(input: PlaceInput, now: number): Placed {
 
 /** What an act made with this in front of the person covers. A wake by hand covers nothing (`COVERS_NOTHING`). */
 export const coversOf = (input: Pick<PlaceInput, 'waits' | 'addressedAt' | 'errorAt'>): Covers => ({
-  waits: input.waits.map((wait) => wait.id),
+  waits: input.waits.flatMap(({ id, dialog }) => dialog === undefined ? [id] : [id, dialog]),
   addressedAt: input.addressedAt,
   errorAt: input.errorAt,
 });
 
 /** Whether the person has the session put away: its finished turns are not told. Its waits are, as any session's. */
-export const isAway = (triage: Triage | null, person: PersonFacts | undefined, now: number): boolean => triage !== null && stands(triage, person?.promptAt ?? null, now);
+export function isAway(triage: Triage | null, person: PersonFacts | undefined, now: number, items: readonly AttentionItem[] = [], held?: HeldState): boolean {
+  if (triage === null) return false;
+  const record = { archived: false, pinned: false, unread: false, lastSeen: { at: null }, person, held };
+  const { place } = placeOf(placeInputOf({ record, items, running: null, activeAt: null, triage }), now);
+  return place === 'snoozed' || place === 'completed';
+}
 
 /** Whether a snooze is still to end, or ended and the person has not looked since: the session is not to be archived for its age. */
 export function owesReminder({ triage, promptAt, lookAt }: Pick<PlaceInput, 'triage' | 'promptAt' | 'lookAt'>, now: number): boolean {
@@ -135,9 +146,22 @@ export const occurrenceOf = (item: Pick<AttentionItem, 'id' | 'stateChangedAt'>)
 
 /** What waits for the person's answer. A failed turn is a fact of its own (`errorAt`). */
 export function waitsOf(items: readonly AttentionItem[], held: HeldState | undefined): Wait[] {
-  const open = items.filter((item) => waits(item) && isActionable(item) && item.kind !== 'error').map((item) => ({ id: occurrenceOf(item), at: item.createdAt }));
-  // A held session's own word stands only while no request of its is known here: with a bridge the two are one wait.
-  return open.length === 0 && heldWaits(held) ? [{ id: `held:${held.since ?? held.what ?? held.state}`, at: held.since ?? '' }] : open;
+  const open: Wait[] = [];
+  for (const item of items) {
+    if (!waits(item) || !isActionable(item) || item.kind === 'error') continue;
+    const id = occurrenceOf(item);
+    const at = isBoardItem(item.id) ? item.stateChangedAt : item.createdAt;
+    // A bridge's synchronous request can be the terminal dialog. Keep both names when the opening times agree,
+    // so either feed on its own still knows the occurrence, even when the other is offline.
+    const dialog = isLaneAItem(id) && item.kind !== 'async_input' && Number.isFinite(ms(at)) ? `held:${new Date(at).toISOString()}` : undefined;
+    open.push({ id, at: Number.isFinite(ms(at)) ? at : '', ...(dialog && { dialog }) });
+  }
+  if (heldWaits(held)) {
+    const since = Number.isFinite(ms(held.since)) ? new Date(ms(held.since)).toISOString() : null;
+    const id = `${held.state === 'blocked' && since !== null ? 'blocked' : 'held'}:${since ?? held.what ?? held.state}`;
+    if (!open.some((wait) => wait.dialog === id)) open.push({ id, at: since ?? '' });
+  }
+  return open;
 }
 
 export function placeInputOf({ record, items, running, activeAt, triage, shown }: PlaceSources): PlaceInput {
