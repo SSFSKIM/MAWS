@@ -1,10 +1,11 @@
 // UX replacement continuity, an on-demand rehearsal (docs/doperpowers/specs/2026-12-21-file-to-draft-design.md: references
-// "after ordinary draft restoration and serialization"). One scratch profile, three launches, no engine and no send:
+// "after ordinary draft restoration and serialization"). Cold case: one scratch profile, three launches, no send:
 //   1. the existing packaged build opens two synthetic sessions as tabs and leaves an unsent draft in one;
 //   2. the renewal candidate restores the tabs and the draft, takes an edit at the caret, and quotes a file line into the
 //      same draft as a named reference;
 //   3. the existing packaged build again restores the tabs, the draft and the reference as an ordinary text chip, and
 //      Backspace removes the chip alone, leaving the typed text whole and the transcripts as seeded.
+// A second scratch profile keeps one stub process across both changes of build, waiting on the same permission.
 // Neither the default suite nor any e2e group collects *.rig.ts. On a Mac, after `scripts/e2e-build.sh plain` here:
 //   UX_BASE=/absolute/MAWS.app pnpm exec playwright test -c playwright.ux-upgrade.config.ts
 // UX_CANDIDATE optionally names a packaged candidate (.app or its executable) or another built checkout's root; unset,
@@ -23,6 +24,7 @@ import { clearToasts, seedTranscripts } from './support/maws-tools';
 import { menu } from './support/menu';
 import { activeMainTab, mainTabById } from './support/shell';
 import { sidebarRow } from './support/sidebar';
+import { pendingPermissions, PERMISSION, Scratch as SupervisorScratch, startTurn, statusOf, untilRequested } from './support/supervisor-scratch';
 
 const PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 const DRAFT = 'North Quay 노선부터 확인해 주세요. Keep this draft through the upgrade';
@@ -56,32 +58,40 @@ function seed(root: string): Scratch {
 }
 
 // launchMaws reads MAWS_E2E_EXECUTABLE at the call, so each phase names its own build there and nowhere else.
-async function launch(build: Build, s: Scratch): Promise<MawsLaunch> {
+async function withExecutable<T>(build: Build, run: () => Promise<T>): Promise<T> {
   if (build.executable) process.env.MAWS_E2E_EXECUTABLE = build.executable;
   try {
-    const maws = await launchMaws({
-      userData: s.profile,
-      ...(build.root !== undefined && { root: build.root }),
-      env: { HOME: s.home, PATH, CLAUDE_CONFIG_DIR: s.config, MAWS_MACHINE_NAME: 'studio', MAWS_SESSION_SOURCE: 'index', MAWS_ENGINE_REPLAY: '1', MAWS_HARNESS: '0', MAWS_E2E_FOREGROUND: '0' },
-      prepare: ({ shellHome }) => {
-        for (const file of ['.zshrc', '.bash_profile']) appendFileSync(join(shellHome, file), `export PATH='${PATH}'\n`);
-      },
-    });
-    try {
-      const [userData, packaged, executable] = await maws.app.evaluate(({ app }) => [app.getPath('userData'), app.isPackaged, app.getPath('exe')] as const);
-      expect(userData, `${build.label} runs on the scratch profile`).toBe(s.profile);
-      expect(packaged, `${build.label} is the build named`).toBe(build.packaged);
-      if (build.executable) expect(realpathSync(executable)).toBe(realpathSync(build.executable));
-      // Render and accept Playwright input without taking the Mac's keyboard from another app.
-      await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setFocusable(false));
-      maws.page.setDefaultTimeout(15_000);
-      return maws;
-    } catch (error) {
-      await maws.cleanup();
-      throw error;
-    }
+    return await run();
   } finally {
     delete process.env.MAWS_E2E_EXECUTABLE;
+  }
+}
+
+async function checkLaunch(build: Build, maws: MawsLaunch, profile: string) {
+  const [userData, packaged, executable] = await maws.app.evaluate(({ app }) => [app.getPath('userData'), app.isPackaged, app.getPath('exe')] as const);
+  expect(userData, `${build.label} runs on the scratch profile`).toBe(profile);
+  expect(packaged, `${build.label} is the build named`).toBe(build.packaged);
+  if (build.executable) expect(realpathSync(executable)).toBe(realpathSync(build.executable));
+  // Render and accept Playwright input without taking the Mac's keyboard from another app.
+  await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setFocusable(false));
+  maws.page.setDefaultTimeout(15_000);
+}
+
+async function launch(build: Build, s: Scratch): Promise<MawsLaunch> {
+  const maws = await withExecutable(build, () => launchMaws({
+    userData: s.profile,
+    ...(build.root !== undefined && { root: build.root }),
+    env: { HOME: s.home, PATH, CLAUDE_CONFIG_DIR: s.config, MAWS_MACHINE_NAME: 'studio', MAWS_SESSION_SOURCE: 'index', MAWS_ENGINE_REPLAY: '1', MAWS_HARNESS: '0', MAWS_E2E_FOREGROUND: '0' },
+    prepare: ({ shellHome }) => {
+      for (const file of ['.zshrc', '.bash_profile']) appendFileSync(join(shellHome, file), `export PATH='${PATH}'\n`);
+    },
+  }));
+  try {
+    await checkLaunch(build, maws, s.profile);
+    return maws;
+  } catch (error) {
+    await maws.cleanup();
+    throw error;
   }
 }
 
@@ -123,13 +133,18 @@ async function expectRestored(page: Page, [drafted, other]: AppSessionId[], text
   await expect(await composer(page, drafted!)).toContainText(text);
 }
 
-test('ux upgrade: an existing build’s workspace and draft survive the renewal and back, with a reference removable there unsent', async () => {
-  test.setTimeout(300_000);
+function builds() {
   if (process.env.MAWS_E2E_EXECUTABLE || process.env.MAWS_E2E_ENGINE_BIN) throw new Error('Unset MAWS_E2E_EXECUTABLE and MAWS_E2E_ENGINE_BIN; UX_BASE and UX_CANDIDATE name the builds');
   if (!process.env.UX_BASE) throw new Error('UX_BASE names the existing packaged build (an absolute MAWS.app)');
   const base = buildOf('base', process.env.UX_BASE);
   if (!base.packaged) throw new Error('UX_BASE must be a packaged build');
   const candidate = buildOf('candidate', process.env.UX_CANDIDATE);
+  return { base, candidate };
+}
+
+test('ux upgrade: an existing build’s workspace and draft survive the renewal and back, with a reference removable there unsent', async () => {
+  test.setTimeout(300_000);
+  const { base, candidate } = builds();
   const root = mkdtempSync('/private/tmp/maws-ux-upgrade-');
   try {
     const s = seed(root);
@@ -221,5 +236,57 @@ test('ux upgrade: an existing build’s workspace and draft survive the renewal 
     expect(readFileSync(s.file, 'utf8'), 'the quoted file is untouched').toBe(SOURCE);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// These are window quits, not the cold restarts above. The synthetic engine's process and
+// request must survive even when a new build takes over from its predecessor's supervisor.
+test('ux upgrade: a pending approval stays on the same session through inspection and rollback', async () => {
+  const { base, candidate } = builds();
+  const s = new SupervisorScratch('ux-approval', { shortRoot: true });
+  try {
+    s.trustRepo();
+    s.useStub();
+    const open = async (build: Build) => {
+      const run = await withExecutable(build, () => s.launch({ HOME: s.root, PATH, MAWS_E2E_FOREGROUND: '0', MAWS_E2E_QUIT_ANSWER: 'keep' }, build.root));
+      await checkLaunch(build, run.maws, s.userData);
+      await s.ready(run.page);
+      return run;
+    };
+    const first = await open(base);
+    const id = await s.record(first.page);
+    await startTurn(first.page, s, id, s.asOwnSession(PERMISSION));
+    const { requestId } = await untilRequested(first.page, id);
+    const pid = (await statusOf(first.page, id)).pid;
+    expect(pid, 'the stub runs out of process').not.toBeNull();
+    const stillPending = async (page: Page) => {
+      await expect.poll(async () => (await pendingPermissions(page, id)).map((item) => item.request.requestId),
+        { timeout: 60_000, message: 'the original permission, exactly once' }).toEqual([requestId]);
+      expect((await statusOf(page, id)).pid, 'the same engine, not a new turn').toBe(pid);
+      await expect(page.locator(`[data-needs-you="${await addressed(page, id)}"]`)).toBeVisible();
+    };
+    await stillPending(first.page);
+    await s.quit(first);
+
+    const next = await open(candidate);
+    await stillPending(next.page);
+    await clearToasts(next.page);
+    await menu(next.maws.app, 'tab.overview');
+    const overview = next.page.locator('[data-overview-panel]');
+    const key = await addressed(next.page, id);
+    await overview.locator(`[data-overview-row="${key}"]`).click();
+    await expect(overview.locator(`[data-card="${key}"]`).getByRole('button', { name: 'Allow once', exact: true })).toBeEnabled();
+    await stillPending(next.page);
+    await s.quit(next);
+
+    const last = await open(base);
+    await stillPending(last.page);
+    await last.page.locator(`[data-needs-you="${await addressed(last.page, id)}"]`).click();
+    await expect(last.page.getByRole('button', { name: 'Allow once', exact: true }).first()).toBeVisible();
+    await stillPending(last.page);
+    await s.quit(last);
+    for (const run of [first, next, last]) expect(run.maws.consoleErrors().filter((line) => line.startsWith('uncaught'))).toEqual([]);
+  } finally {
+    await s.cleanup();
   }
 });
