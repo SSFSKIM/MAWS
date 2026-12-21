@@ -4,17 +4,20 @@ import { MessageUuidSchema } from '../graph/ids';
 // What a transcript says between its session and the person (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md,
 // "The facts it needs"; src/engine-host/fs/person-facts.ts). `v`, the rule that read it: a summary without these facts, or
 // with an older rule's, is read again, so an index an older build wrote to is made whole at the next scan.
-export const PERSON_FACTS_VERSION = 1;
+export const PERSON_FACTS_VERSION = 2;
 const MomentSchema = z.strictObject({ uuid: MessageUuidSchema, at: z.string() });
 export const PersonFactsSchema = z.strictObject({
   v: z.number().int(),
   promptAt: z.string().nullable(), // the person's newest prompt, a steer or a queued one included
-  presentAt: z.string().nullable(), // the newest local command typed at its terminal (`/model`, `/exit`): they were there, and asked nothing
-  addressed: MomentSchema.nullable(), // the newest message to the person, or end of a turn of theirs
+  presentAt: z.string().nullable(), // the newest local command typed at its terminal since (`/model`, `/exit`): they were there, and asked nothing
+  addressed: MomentSchema.nullable(), // the newest message to the person since that prompt, or end of a turn of theirs
   error: MomentSchema.nullable(), // a turn's error with no prompt of the person's since, whoever's turns followed it
   // null: the facts are known; else a word to the person may lie at or before this time that the reading did not find: the
   // file goes further back than it looks, or a turn ended here whose opening another file holds (a session moved midway)
   unsure: z.string().nullable(),
+  // Present only while `error` is null and the reading cannot say whether one stands: a turn may have failed at or before
+  // this time, in a part of the file further back than it looks. Absent: `error` null means that none stands.
+  errorUnsure: z.string().optional(),
   script: z.boolean(), // a program's session, which nobody typed in after its first prompt
 });
 export type PersonFacts = z.infer<typeof PersonFactsSchema>;

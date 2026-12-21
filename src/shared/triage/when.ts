@@ -15,6 +15,7 @@ export const unreadableWhen = (text: string): string => `“${text.trim()}” is
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 const MORNING = { hours: 9, minutes: 0 };
 const EVENING = { hours: 18, minutes: 0 };
 const EVENING_LEAD = 30 * MINUTE; // an evening this close is tomorrow's
@@ -91,7 +92,21 @@ function clockOf(words: string, bareHour: boolean): Clock | null {
   return { hours, minutes };
 }
 
-const at = (now: number, daysAhead: number, { hours, minutes }: Clock): number => {
-  const day = new Date(now);
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + daysAhead, hours, minutes).getTime();
+// The next moment that local clock time comes on that day; where it has passed, when it last did. The hour that a clock
+// change repeats has each of its times twice: a day counts as past only after the second.
+const at = (now: number, daysAhead: number, clock: Clock): number => {
+  const moments = momentsOf(now, daysAhead, clock);
+  return moments.find((moment) => moment > now) ?? moments.at(-1)!;
 };
+
+// Every moment at which a clock in this zone shows that time on that day, in order: read with the offset of the day before
+// and of the day after. A time that a clock change skips is the one the calendar puts it at.
+function momentsOf(now: number, daysAhead: number, { hours, minutes }: Clock): number[] {
+  const today = new Date(now);
+  const date = [today.getFullYear(), today.getMonth(), today.getDate() + daysAhead] as const;
+  const first = new Date(...date, hours, minutes).getTime();
+  const shows = (moment: number) => new Date(moment).getHours() === hours && new Date(moment).getMinutes() === minutes;
+  const offsets = [first - DAY, first + DAY].map((moment) => new Date(moment).getTimezoneOffset());
+  const moments = offsets.map((offset) => Date.UTC(...date, hours, minutes) + offset * MINUTE).filter(shows);
+  return moments.length === 0 ? [first] : moments.sort((a, b) => a - b);
+}
