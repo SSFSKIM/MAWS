@@ -68,7 +68,8 @@ export function PanelHost({ appSessionId, tabs, activeTabId, onChange, onToggleP
               percentOf={room}
               onChange={(px) => useLayout.getState().setGroupShare(appSessionId, px / room)}
               onReset={() => useLayout.getState().setGroupShare(appSessionId, 0.5)}
-              className="shrink-0"
+              // Leave the inner half of PanelRegion’s width handle draggable at the junction.
+              className="ml-0.75 shrink-0"
             />,
           ] : []),
           <section

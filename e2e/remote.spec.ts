@@ -3300,16 +3300,20 @@ const lastRowInView = (page: Page) =>
 
 /**
  * What a reader does in the kept pane while its link is down (A4): scrolls, and the first row in view moves; selects a
- * paragraph of that row and copies it, and the Mac's pasteboard reads it back (webContents' own copy, as Edit ▸ Copy);
+ * visible reply paragraph and copies it, and the Mac's pasteboard reads it back (webContents' own copy, as Edit ▸ Copy);
  * and sees no error text. MAWS's session pane has no find of its own (⌘F there is unbound: find is the Browser tool's
  * and the document editor's), so a find and its count are not read here. Answers the place left once done.
  */
 async function readWhileDown(page: Page, electron: ElectronApplication, before: { id: string }): Promise<{ id: string; offset: number; scrollHeight: number }> {
   const moved = await scrollUp(page);
   expect(moved.id, 'the reader scrolls the kept pane: another first row in view').not.toBe(before.id);
-  const copied = await scrollerOf(page).evaluate((scroller, id) => {
-    const row = scroller.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`);
-    const paragraph = Array.from(row?.querySelectorAll<HTMLElement>('p') ?? []).find((p) => (p.textContent ?? '').trim() !== '');
+  const copied = await scrollerOf(page).evaluate((scroller) => {
+    // The first row still anchors the reconnect check, but it can be a time separator.
+    const view = scroller.getBoundingClientRect();
+    const paragraph = Array.from(scroller.querySelectorAll('[data-row-id] p')).find((p) => {
+      const box = p.getBoundingClientRect();
+      return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom && p.textContent?.startsWith('B’s reply ');
+    });
     if (paragraph === undefined) return null;
     const range = document.createRange();
     range.selectNodeContents(paragraph);
@@ -3317,8 +3321,8 @@ async function readWhileDown(page: Page, electron: ElectronApplication, before: 
     selection.removeAllRanges();
     selection.addRange(range);
     return selection.toString();
-  }, moved.id);
-  expect(copied, `a paragraph of the row in view (${moved.id}) is selected`).toBeTruthy();
+  });
+  expect(copied, 'a reply paragraph in view is selected').toMatch(/^B’s reply \d+, paragraph \d+\.$/);
   await withNativeClipboard(electron, [copied!], async () => {
     await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed())!.webContents.copy());
     await expect.poll(() => electron.evaluate(({ clipboard }) => clipboard.readText()), { message: 'the copy reads back from the pasteboard' }).toBe(copied);

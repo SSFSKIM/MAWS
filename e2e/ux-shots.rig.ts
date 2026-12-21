@@ -21,7 +21,7 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { clearToasts, fixtureRows, seedTranscripts } from './support/maws-tools';
 import { menu } from './support/menu';
 import { README } from './support/sheet-live-terminal';
-import { activeMainTab } from './support/shell';
+import { activeMainTab, moveSideTab, openSurface } from './support/shell';
 import { newChatIn, openProject, sidebarRow } from './support/sidebar';
 
 const OUT = process.env.UX_OUT ?? '';
@@ -358,6 +358,21 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
       if (!fileBox || !treeBox || treeBox.x <= fileBox.x) throw new Error('File should be beside the answer, tree on its right');
     }
   });
+
+  if (!BUILD) {
+    // Where the two separators meet, the panel edge still adjusts width, not the split.
+    await openSurface(page, 'Source control');
+    await moveSideTab(page, 'Source control', 'below');
+    const edge = page.getByRole('separator', { name: 'Resize right panel' });
+    const split = page.getByRole('separator', { name: 'Resize groups' });
+    await expect(split).toBeVisible();
+    const cross = (await split.boundingBox())!;
+    const hit = await edge.evaluate((el, y) => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + box.width / 2, y));
+    }, cross.y + cross.height / 2);
+    expect(hit, 'width handle at the junction').toBe(true);
+  }
 }
 
 test(REFERENCES ? 'workstation: reference recorded edits and unsaved source in the same draft' : 'workstation: target a project, inspect waits and read beside the file', async () => {
