@@ -18,6 +18,7 @@ import { ReactNodeViewRenderer } from '@tiptap/react';
 import { exitSuggestion, type SuggestionOptions } from '@tiptap/suggestion';
 import { AtMenu } from '../mentions/AtMenu';
 import { suggestionRenderer, type PopupItem } from '../mentions/popup';
+import { slashItems } from '../mentions/items';
 import { SlashPalette } from '../mentions/SlashPalette';
 import { MentionView } from './nodes/Mention';
 import { PastedView } from './nodes/Pasted';
@@ -59,6 +60,37 @@ const TextPaste = (env: () => EditorEnv) =>
               if (env().pasteText(text)) return true;
               view.dispatch(view.state.tr.replaceSelection(plainTextSlice(view.state.schema, text)).scrollIntoView());
               return true;
+            },
+          },
+        }),
+      ];
+    },
+  });
+
+// Only commands the palette inserts as text. A view decoration, never a mark in drafts, history or the prompt.
+const SlashCommand = (env: () => EditorEnv) =>
+  Extension.create({
+    name: 'composerSlashCommand',
+    addProseMirrorPlugins() {
+      let cached: Pick<EditorEnv, 'catalog' | 'widgets'> & { names: Set<string> } | undefined;
+      return [
+        new Plugin({
+          props: {
+            decorations: ({ doc }) => {
+              const paragraph = doc.firstChild;
+              const text = paragraph?.firstChild?.text;
+              if (!paragraph || !text?.startsWith('/')) return null;
+              const token = /^\/\S+/.exec(text)?.[0];
+              if (!token) return null;
+              // A mention or pasted atom touching the name is not a token boundary.
+              if (token.length === text.length && paragraph.childCount > 1 && paragraph.child(1).type.name !== 'hardBreak') return null;
+              const { catalog, widgets } = env();
+              if (cached?.catalog !== catalog || cached.widgets !== widgets) {
+                const names = new Set(slashItems(catalog, widgets).filter((item) => item.action.kind === 'text').map((item) => item.name));
+                cached = { catalog, widgets, names };
+              }
+              if (!cached.names.has(token.slice(1))) return null;
+              return DecorationSet.create(doc, [Decoration.inline(1, 1 + token.length, { 'data-slash-command': '', class: 'text-accent font-medium' })]);
             },
           },
         }),
@@ -136,6 +168,7 @@ export function composerExtensions(env: () => EditorEnv): AnyExtension[] {
       onDrop: (_editor, files, pos) => env().files(files, pos),
     }),
     TextPaste(env),
+    SlashCommand(env),
     PastedNumbers,
     DictationInterim, // E9: the interim range of a dictation (dictation-plugin.ts)
   ];

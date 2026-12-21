@@ -312,6 +312,11 @@ test('@ and / menus with the widget union', async ({ editor }) => {
     await expect(chosen).toContainText(`/${name}`); // C11: the chosen row
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await serialized(page))?.display).toBe(`/${name}`);
+    await page.keyboard.type('notes');
+    const command = message(page).locator('[data-slash-command]');
+    await expect(command).toHaveText(`/${name}`);
+    expect(await command.evaluate((el) => getComputedStyle(el).color !== getComputedStyle(el.parentElement!).color)).toBe(true);
+    await expect.poll(async () => (await serialized(page))?.content).toBe(`/${name} notes`);
     await clearEditor(page);
     await page.keyboard.type('/');
   }

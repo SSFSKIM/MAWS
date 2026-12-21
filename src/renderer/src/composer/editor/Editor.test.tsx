@@ -14,7 +14,7 @@ import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
 import { connectKeys } from '../../keymap/dispatcher';
-import { resetCatalogStore } from '../../stores/catalog';
+import { EMPTY_CATALOG, resetCatalogStore, useCatalogStore } from '../../stores/catalog';
 import { prefillComposer, resetComposerStore, useComposerStore } from '../../stores/composer';
 import { useSettings } from '../../stores/settings';
 import { useNotices } from '../../stores/notices'; // E3
@@ -53,6 +53,33 @@ afterEach(() => {
 });
 
 const contentOf = (container: HTMLElement) => container.querySelector('[contenteditable]') as HTMLElement;
+
+it('accents just a recognized leading text command, even when the catalogue arrives after the draft', async () => {
+  const question = '/plugin:check src/a.ts /plugin:check';
+  const { port } = drafts({ doc: docOf([paragraph(textNode(question))]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
+  const handle = createRef<EditorHandle>();
+  const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={port} client={client} handle={handle} />);
+  const accent = () => Array.from(contentOf(container).querySelectorAll('[data-slash-command]'), (el) => el.textContent);
+  await waitFor(() => expect(contentOf(container).textContent).toBe(question));
+  const original = handle.current!.doc();
+  expect(accent()).toEqual([]);
+
+  const catalog = { ...EMPTY_CATALOG, launchId: 'one', revision: 1, commands: [{ name: 'plugin:check', description: 'Check', argumentHint: null, builtin: false }] };
+  act(() => useCatalogStore.getState().apply(APP, catalog));
+  expect(accent()).toEqual(['/plugin:check']);
+  expect(handle.current!.doc()).toEqual(original);
+  expect(handle.current!.serialize().content).toBe(question);
+
+  for (const text of ['/plugin:check/subdir', '/plugin:checker a', 'ask /plugin:check', 'ask\n/plugin:check']) {
+    act(() => void handle.current!.fill(text, 'replace'));
+    expect(accent()).toEqual([]);
+  }
+  act(() => void handle.current!.fill('/plugin:check\nnotes', 'replace'));
+  expect(accent()).toEqual(['/plugin:check']);
+  act(() => useCatalogStore.getState().apply(APP, { ...catalog, revision: 2, terminalOnly: ['plugin:check'] }));
+  expect(accent()).toEqual([]);
+  expect(handle.current!.serialize().content).toBe('/plugin:check\nnotes');
+});
 
 describe('the editor mounts over its draft, takes prefills and submits through the dispatcher', () => {
   it('marks only its root as the composer key sink and restores the stored draft', async () => {
