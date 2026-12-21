@@ -196,8 +196,9 @@ function listingOf(input: PlaceInput, now: number, { group, kind, script, mine }
   const known = placed.place !== 'none';
   return {
     id: '' as AppSessionId, placed, running: input.running === true, activeAt: input.activeAt ?? 0, group, mine,
-    // A session that waits, or that the person put away, is shown whatever its project; a program's only for its own waits
-    inAttention: known && mine && (put || (script ? placed.why === 'blocked' : waitsForThem(placed) || kind === 'listed')),
+    // A scratch or a gone folder's sessions are the person's work as any are: only a project they removed keeps quiet, save
+    // for what waits. What they put away is shown whatever its project, and a program's session only for its own waits.
+    inAttention: known && mine && (put || (script ? placed.why === 'blocked' : waitsForThem(placed) || kind !== 'removed')),
     inProject: known && kind !== 'removed' && kind !== 'unknown',
   };
 }
