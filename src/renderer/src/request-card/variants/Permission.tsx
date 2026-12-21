@@ -26,7 +26,7 @@ import { ProposedChange } from '../preview/ProposedChange';
 import { ToolPreview } from '../preview/ToolPreview';
 import { quickApproval } from '../quick-approval';
 import { scopeOptions, type Scope } from '../scope';
-import { toolClass } from '../tools';
+import { ownReason, toolClass } from '../tools';
 import { CARD_WORDS } from '../copy';
 import { RefusedMenuItem } from '../../ui/refused-menu-item';
 import { carried, gated, type VariantProps } from './types';
@@ -46,6 +46,7 @@ export function PermissionBody({ item, request, busy, submit, bindKeys, capabili
   });
   const keymap = useSettings((s) => s.state?.settings.keymap);
   const policy = quickApproval(request);
+  const reason = ownReason(request);
   const options = policy === 'none' ? [] : scopeOptions(request, project);
   const session = options.find((o) => o.scope === 'session') ?? null;
   const local = options.find((o) => o.scope === 'local_settings') ?? null;
@@ -100,8 +101,8 @@ export function PermissionBody({ item, request, busy, submit, bindKeys, capabili
     <div className="flex flex-col gap-3">
       {toolClass(request.toolName) === 'edit' ? <ProposedChange request={request} proposed={proposed} appSessionId={item.appSessionId} /> : <ToolPreview request={request} />}
       {/* §D: the call's own reason follows the preview; a command's preview draws it itself (desk web's too), so only the
-          other classes draw it here. The word cut (C92, the owner's ruling of 2026-11-20): a muted line, with no "Why:" */}
-      {toolClass(request.toolName) !== 'command' && request.description && <Muted>{request.description}</Muted>}
+          other classes draw it here, and where it is only the path the preview shows (`ownReason`), none. The word cut (C92, the owner's ruling of 2026-11-20): a muted line, with no "Why:" */}
+      {toolClass(request.toolName) !== 'command' && reason !== null && <Muted>{reason}</Muted>}
       {request.decisionReason && <Muted>{request.decisionReason}</Muted>}
       {policy === 'none' && (
         <p className="m-0 text-ui-sm text-warning">{CARD_WORDS.cannotDraw}</p>

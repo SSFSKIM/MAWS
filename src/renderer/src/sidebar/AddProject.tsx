@@ -4,12 +4,14 @@ import type { ProjectRecord } from '@shared/ipc/schema';
 import { IconButton, PlusIcon } from '../app/IconButton';
 import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
-import { projectLabels } from './project-labels';
+import { projectNames } from './project-labels';
 import { isSidebarProject, projectGroups } from './project-groups';
 import { runAddProject, useAddProjectEnabled } from './project-actions';
 import { Search } from './Search';
 import { machineOf } from '@shared/machine/address';
 import { useMachines } from '../stores/machines';
+import { machineName } from '../stores/org-projects';
+import { MachineChip } from '../app/MachineChip';
 import { openDialog } from '../sessions/dialogs';
 import { Backdrop } from '../sessions/scrim'; // board 523 (U11a): the one scrim, which yields to a sheet opened over it
 import { machineChoices } from './AddProjectSheet';
@@ -23,7 +25,8 @@ export function AddProject() {
   const registered = useSessions((s) => s.registry.projects.length > 0);
   const elsewhere = useMachines((s) => machineChoices(s.machines, ipc.localMachine).length > 1);
   const groups = useMemo(() => projectGroups([...projects.values()]), [projects]);
-  const labels = useMemo(() => projectLabels([...projects.values()]), [projects]);
+  const machines = useMachines((s) => s.machines);
+  const labels = useMemo(() => projectNames([...projects.values()], (id) => (machineOf(id) === ipc.localMachine ? null : machineName(machines, machineOf(id), ipc.localMachine))), [projects, machines]);
   const canChooseFolder = useAddProjectEnabled();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -54,7 +57,7 @@ export function AddProject() {
             <h2 className="m-0 px-2 py-1 text-ui-sm font-medium text-fg-muted">{group.label}</h2>
             {group.projects.map((p) => <button key={p.id} type="button" disabled={busy || isSidebarProject(p)} aria-label={isSidebarProject(p) ? `In sidebar: ${labels.get(p.id)}` : `Add ${labels.get(p.id)}`} onClick={() => void choose(p)}
               className="flex w-full flex-col rounded-sm px-2 py-2 text-left outline-accent enabled:hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-muted">
-              <span className="max-w-full truncate">{labels.get(p.id)}</span>{/* W136: greyed under In sidebar, with no tag of its own */}
+              <span className="flex max-w-full items-baseline gap-[5px]"><span className="truncate">{p.name}</span><MachineChip address={p.id} /></span>{/* W136: greyed under In sidebar, with no tag of its own */}
               <span className="max-w-full truncate text-ui-sm text-fg-muted" title={p.directory}>{p.directory}</span>
             </button>)}
           </div>)}

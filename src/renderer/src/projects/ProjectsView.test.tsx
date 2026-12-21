@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PreloadBridge, ProjectRecord } from '@shared/ipc/schema';
 import { project, record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { at } from '../../../../test/support/machine';
-import { bareOf } from '@shared/machine/address';
+import { at, OTHER_MACHINE } from '../../../../test/support/machine';
+import { addressOf, bareOf } from '@shared/machine/address';
 import { registerSessionActions } from '../sessions/actions';
 import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { useSessions } from '../stores/sessions';
@@ -103,6 +103,24 @@ describe('Projects sidebar membership', () => {
     setProjects([...choices, projectOnPage('research', 3, { discovered: true })]);
     expect(show('research')).toBeTruthy();
     expect(fake.calls).toEqual([]);
+  });
+
+  // The same checkout on two machines, and names that collide on this one: the path stands under each name, so the drawn
+  // name repeats none of it, and each row and its button still have a name of their own
+  it('draws the name alone over its path, and names each row apart for assistive technology', async () => {
+    const there = project(addressOf(OTHER_MACHINE, 'atlas-there' as ProjectRecord['id']), 3, { name: 'atlas', directory: added.directory });
+    setProjects([added, discovered, there]);
+    render(<><ProjectsView /><AddProject /></>);
+    const rows = screen.getAllByRole('listitem');
+    expect(rows.map((r) => r.querySelector('.font-medium')!.textContent)).toEqual(['atlas', 'atlas', 'atlas']);
+    const spoken = rows.map((r) => r.getAttribute('aria-label')!);
+    expect(new Set(spoken).size).toBe(3);
+    expect(spoken.filter((name) => / on \S/.test(name))).toHaveLength(1);
+    expect(rows.map((r) => within(r).getByRole('button').getAttribute('aria-label')!.split(': ')[1])).toEqual(spoken);
+    await userEvent.click(screen.getByRole('button', { name: 'Add project' }));
+    const choices = within(await screen.findByRole('dialog', { name: 'Add project' })).getAllByRole('button', { name: /atlas/ });
+    expect(choices.map((choice) => choice.querySelector('.truncate')!.textContent)).toEqual(['atlas', 'atlas', 'atlas']);
+    expect(new Set(choices.map((choice) => choice.getAttribute('aria-label'))).size).toBe(3);
   });
 
   it.each([

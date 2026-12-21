@@ -2,10 +2,12 @@ import { useMemo, useState } from 'react';
 import type { ProjectRecord } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
 import { SECONDARY } from '../sessions/ui';
-import { projectLabels } from '../sidebar/project-labels';
+import { projectNames } from '../sidebar/project-labels';
 import { MachineChip } from '../app/MachineChip';
 import { isSidebarProject, projectGroups } from '../sidebar/project-groups';
 import { runAddProject, runProjectAction, useAddProjectEnabled, useProjectActionEnabled } from '../sidebar/project-actions';
+import { useMachines } from '../stores/machines';
+import { machineName } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
 import { SearchField } from '../widgets/plugins/LibraryHeader';
 import { machineOf } from '@shared/machine/address';
@@ -22,7 +24,8 @@ export function ProjectsView() {
   const projects = useSessions((s) => s.projects);
   const loaded = useSessions((s) => s.loaded);
   const groups = useMemo(() => projectGroups([...projects.values()]), [projects]);
-  const labels = useMemo(() => projectLabels([...projects.values()]), [projects]);
+  const machines = useMachines((s) => s.machines);
+  const names = useMemo(() => projectNames([...projects.values()], (id) => (machineOf(id) === ipc.localMachine ? null : machineName(machines, machineOf(id), ipc.localMachine))), [projects, machines]);
   const canChooseFolder = useAddProjectEnabled();
   const canHide = useProjectActionEnabled('removeProject');
   const [query, setQuery] = useState('');
@@ -71,14 +74,14 @@ export function ProjectsView() {
                 <h2 className="m-0 mb-2 text-ui-sm font-medium text-fg-muted">{group.label}</h2>
                 <ul aria-label={group.label} className="m-0 list-none divide-y divide-border border-y border-border p-0">
                   {group.projects.map((project) => {
-                    const label = labels.get(project.id)!;
+                    const label = names.get(project.id)!; // the row's spoken name: its folder and machine are drawn beside the name
                     const member = isSidebarProject(project);
                     const action = member ? 'Hide from sidebar' : 'Show in sidebar';
                     return (
                       <li key={project.id} aria-label={label} className="flex min-w-0 items-center gap-4 py-3 @max-lg/projects:flex-col @max-lg/projects:items-start @max-lg/projects:gap-2">
                         <div className="min-w-0 flex-1 @max-lg/projects:w-full">
                           <div className="flex min-w-0 items-baseline gap-[5px]">
-                            <span className="truncate font-medium" title={label}>{label}</span>
+                            <span className="truncate font-medium" title={project.name}>{project.name}</span>
                             <MachineChip address={project.id} />{/* P5 O6 M5 (T1): another machine's checkout */}
                           </div>
                           <div className="mt-0.5 truncate text-ui-sm text-fg-muted @max-lg/projects:break-all @max-lg/projects:whitespace-normal" title={project.directory}>{project.directory}</div>
