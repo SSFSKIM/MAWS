@@ -8,11 +8,14 @@
     // relative imports carry `.ts` extensions; as in tsconfig.node.json, this option admits them
     "rewriteRelativeImportExtensions": true
   },
+  // The Node Vitest case that imports the real renderer driver. Explicit roots bypass the RW suite exclusion.
+  "files": ["test/support/rw/target.test.ts"],
   "include": [
     "playwright.config.ts",
     "playwright.dashboard.config.ts", // P3-E (E2 M6): the dashboard acceptance invocation's own config
     "playwright.words.config.ts", // the word cut's M0: the words rig's own invocation
     "e2e/**/*",
+    "test/support/rw/*.ts",
     "src/renderer/src/env.d.ts",
     "src/shared/**/*",
     // What the specs import outside e2e/ and src/shared/, directly or through what they import (P2-F W-T, the tracker's
@@ -218,7 +221,8 @@
     "test/support/main-log.ts", // P5 O15 M2b: the wake case's reading of main.log, mawsd.log and host.log
     "test/support/remote-latency.ts", // P5 O7 M7: the remote bench's bounds, validity and live clock
     "test/support/remote-wake.ts", // P5 O15 M2b: the wake case's record, its failures and its bounds
-    "test/support/remote-bench.ts", // P5 O7 M7: the live bench's runner (the bench agent is bundled by path, never imported)
+    "test/support/remote-bench.ts", // P5 O7 M7: the live bench's runner
+    "test/support/remote-bench-agent.ts", // RW1: stop only owned hosts through their private sockets
     "test/support/sminos-frames.ts", // P5 O7 M7: the fake sminos's frames, shared with the live bench's agent
     "test/support/bench-sign-in.ts", // P5 O7 M7: the live bench app's sign-in
     "test/support/live-seed.ts",
@@ -260,5 +264,5 @@
     // P3-E (E2 M6): e2e/dashboard-scale.spec.ts binds and draws the scale bench
     "src/artifacts/dashboard/fixtures/bench.ts"
   ],
-  "exclude": ["src/shared/**/*.test.ts", "src/shared/**/*.test-d.ts", "src/artifacts/**/*.test.ts"]
+  "exclude": ["test/support/rw/*.test.ts", "src/shared/**/*.test.ts", "src/shared/**/*.test-d.ts", "src/artifacts/**/*.test.ts"]
 }

@@ -66,3 +66,19 @@ describe('the quiet admission', () => {
     expect(admission.startedAt).toBe(new Date(1_000_000).toISOString());
   });
 });
+
+it.each([
+  { delays:[6_000], budgetMs:35_000, waitedMs:6_000, quiet:false },
+  { delays:[750,3_000], budgetMs:32_000, waitedMs:33_750, quiet:false },
+  { delays:[1_000,1_000], budgetMs:32_000, waitedMs:32_000, quiet:true },
+])('counts co-admission replies against the budget (expected wait $waitedMs ms)',async ({delays,budgetMs,waitedMs,quiet})=>{
+  const base=fake([1,1]);
+  let controlMs=0, polls=0;
+  const result=await quietWait({
+    budgetMs,clock:{...base,now:()=>base.now()+controlMs},
+    async alsoQuiet(){controlMs+=delays[polls++];return true;},
+  });
+  expect(result).toMatchObject({quiet,waitedMs});
+  expect(base.slept).toHaveLength(delays.length-1);
+  expect(polls).toBe(delays.length);
+});

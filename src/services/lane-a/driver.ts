@@ -111,6 +111,9 @@ export const LANE_A_TIMING: LaneATiming = {
 type LaneAEvent = 'laneA.changed' | 'laneA.plane';
 
 export interface LaneADeps {
+  // The state and page requests are identical on the wire. An unpackaged E2E
+  // observer can correlate the page without changing the bridge protocol.
+  watchContext?: import('node:diagnostics_channel').Channel;
   machine: string; // this machine's MachineRef: the delivery writer's and the plane's envelope's
   home: string | Promise<string>; // the sminos home (./discovery.ts `sminosHome`); a rejection leaves lane A off
   userData: string;
@@ -638,7 +641,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
   function openWatch(s: Session, w: Watch): void {
     w.open = false;
     let reshaper: Reshaper | null = null; // this stream's, from its snapshot on
-    const stream: EventStream = subscribe(s.socket.path, {
+    const open = () => subscribe(s.socket.path, {
       onLines: (lines) => {
         if (w.stream !== stream) return;
         const messages = [];
@@ -664,6 +667,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       },
       onEnd: () => watchEnded(s, w, stream),
     });
+    const stream: EventStream = deps.watchContext?.hasSubscribers ? deps.watchContext.runStores({ watch: w.id }, open) : open();
     w.stream = stream;
   }
 

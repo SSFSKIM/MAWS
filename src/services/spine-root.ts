@@ -15,6 +15,7 @@
 // replays, lane A, the prompt history's commands, the worktree and session services, the owner channel, the sweep,
 // yield, side threads, the configure and defaults relays, the retired custody's removal); the read model, the inert index source,
 // observed facts and the library still answer, and the view says why the spine cannot be read.
+import { channel as diagnosticChannel } from 'node:diagnostics_channel';
 import { readFile, realpath, rm } from 'node:fs/promises';
 import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: the release ends still owed
 import { hostname, totalmem } from 'node:os';
@@ -340,6 +341,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // under the sminos home from the process's environment, else the login shell's.
   if (attention) {
     const laneA = createLaneADriver({
+      watchContext: !deps.packaged && deps.env.MAWS_E2E === '1' ? diagnosticChannel('maws.lane-a.watch') : undefined,
       machine: deps.machine,
       home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
       userData: profile,

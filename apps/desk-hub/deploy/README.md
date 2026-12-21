@@ -11,7 +11,7 @@ org's genesis (`orgGenesis`) once the org is rooted:
 | Configuration | Worker | Host | Org | What it is |
 | --- | --- | --- | --- | --- |
 | `config.json` (the default) | `desk-hub` | `desk-hub.opencognita-platform.workers.dev` | `ssfskim` | Production: the owner's machines and phone |
-| `staging.json` | `desk-hub-staging` | `desk-hub-staging.opencognita-platform.workers.dev` | `staging-ssfskim` | Staging, for live tests (P5 O11's M2); agents deploy here and nowhere else |
+| `staging.json` | `desk-hub-staging` | `desk-hub-staging.opencognita-platform.workers.dev` | `staging-ssfskim` | Staging, for live tests (P5 O11's M2); an agent's live tests run here |
 
 Everything here goes through one command, run from the MAWS worktree root:
 
@@ -1106,8 +1106,12 @@ with `o13-c-<n>` answering in the phone's place, and the `registration` item che
 ## Production runs: `production-deploy.sh`, `production-run.sh`
 
 Production's deploy and the steps around it (P5 Decision Log 40) are two scripts beside the staging ones, with their
-mechanism aimed the other way. **The owner runs them; an agent never does**, not even read-only or `--dry-run`
-against the real configuration. Each holds production's Worker, host and org (`desk-hub`,
+mechanism aimed the other way. **Who runs what** (the owner's ruling of 2026-12-19, which lifted Decision Log 40's
+owner-only rule for the deploy): an agent may run `production-deploy.sh` and `production-run.sh`'s `checkout`,
+`build` and `wait`, as the owner may; `access-sync` and `admin` stay the owner's, since they change production's
+Access and org state under the owner's Access token and the terminal's confirmations. A deploy restarts the hub and
+every endpoint reconnects, so it goes outside a swap window of the Macs' apps (the master-landing-architect keeps
+them), where it would cross the swap's reconnect checks. Each holds production's Worker, host and org (`desk-hub`,
 `desk-hub.opencognita-platform.workers.dev`, `ssfskim`, as `config.ts` names them) and staging's as named constants,
 reads `deploy/config.json` of its checkout first, and stops before anything else runs unless it names exactly
 production's Worker, host and org; a configuration naming staging's Worker or host, a preview alias (`<alias>-desk-hub.…`)
