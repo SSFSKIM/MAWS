@@ -23,7 +23,8 @@ import { MACHINE_OFFLINE, selectShownOffline, usePhaseClock } from '../app/machi
 import { ipc } from '../ipc/client';
 import { useMachines } from '../stores/machines';
 import { usePeople } from '../stores/people'; // P5 O8 M5
-import { ChevronDownIcon, FolderIcon, Icon, PlusIcon, SearchIcon } from '../app/IconButton';
+import { AttentionSymbol } from '../ui/AttentionSymbol';
+import { ChevronDownIcon, FolderOpenIcon, FolderIcon, Icon, PlusIcon, SearchIcon } from '../app/IconButton';
 import { newChat, useSessionCreatorRegistered } from '../keymap/actions-runtime';
 import { DisclosureBody } from '../ui/disclosure';
 import { NamedGlyph } from '../ui/glyph';
@@ -113,12 +114,12 @@ export function ProjectRow({ entry, open, sessions, more, hidden = NO_HIDDEN, ma
         <span className="flex shrink-0 items-center gap-[7px] group-hover/line:hidden group-focus-visible/project:hidden">
           {rollup.waiting > 0 && (
             <span aria-label={`${rollup.waiting} waiting`} data-tone={rollup.tone} className={`text-ui-sm tabular-nums ${WAITING_TONE_CLASS[rollup.tone]}`}>
-              ◐{rollup.waiting}
+              <AttentionSymbol char="◐" className="size-3.5" /><span className="ml-1">{rollup.waiting}</span>
             </span>
           )}
           {rollup.working > 0 && (
             <span aria-label={`${rollup.working} working`} className="text-ui-sm text-accent tabular-nums">
-              ●{rollup.working}
+              <AttentionSymbol char="●" pulse className="size-3.5" /><span className="ml-1">{rollup.working}</span>
             </span>
           )}
         </span>
@@ -329,12 +330,5 @@ const PeopleIcon = ({ className }: { className?: string }) => (
   <Icon className={className}>
     <circle cx="6" cy="5.5" r="2.5" />
     <path d="M1.5 13.5v-1a3 3 0 0 1 3-3h3a3 3 0 0 1 3 3v1M10.5 3.1a2.5 2.5 0 0 1 0 4.8M14.5 13.5v-1a3 3 0 0 0-2.2-2.9" />
-  </Icon>
-);
-
-// Expanded project.
-const FolderOpenIcon = ({ className }: { className?: string }) => (
-  <Icon className={className}>
-    <path d="M2 13V4h5l1.5 2H13v1.5M2 13l1.6-5.5H15L13.4 13z" />
   </Icon>
 );

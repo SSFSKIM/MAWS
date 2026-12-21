@@ -23,7 +23,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Keyb
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTabRef } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
-import { Icon, IconButton } from '../app/IconButton';
+import { CloseIcon, IconButton, PinIcon, PlusIcon } from '../app/IconButton';
 import { useLayout, type LayoutState } from '../stores/layout';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { Tip } from '../ui/tip';
@@ -355,12 +355,12 @@ function Tab({ tab, appSessionId, group, selected, shape, maxWidth, canPin, body
           className={tab.pinned ? 'text-fg' : revealed}
           onClick={() => togglePinned(tab.id)}
         >
-          <PinIcon />
+          <PinIcon className="size-3" />
         </GlyphButton>
       )}
       {!iconOnly && (
         <GlyphButton label={COPY.close(title)} tip={COPY.closeTip} disabled={closing} className={revealed} onClick={() => void panelHost.closeTab(tab.id)}>
-          <CloseIcon />
+          <CloseIcon className="size-3" />
         </GlyphButton>
       )}
     </div>
@@ -516,20 +516,3 @@ function AddMenu({ appSessionId, group }: { appSessionId: AppSessionId | null; g
     </DropdownMenu.Root>
   );
 }
-
-// The strip's glyphs, drawn like the shell's 16 px stroke icons.
-const PinIcon = () => (
-  <Icon className="size-3">
-    <path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5" />
-  </Icon>
-);
-const CloseIcon = () => (
-  <Icon className="size-3">
-    <path d="m4 4 8 8M12 4l-8 8" />
-  </Icon>
-);
-const PlusIcon = () => (
-  <Icon>
-    <path d="M8 3v10M3 8h10" />
-  </Icon>
-);

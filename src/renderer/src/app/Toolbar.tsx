@@ -24,7 +24,8 @@ import { activeTab, currentSet } from '../stores/layout-model';
 import { branchLabel } from '../sessions/branch-label';
 import { workingBranch } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { selectListRecords, useSessions, type ListedSession } from '../stores/sessions';
-import { Icon, IconButton, SidebarIcon } from './IconButton';
+import { OverviewIcon } from '../ui/workspace-icons';
+import { ChevronLeftIcon, IconButton, SidebarIcon } from './IconButton';
 import { HiddenHeading } from '../ui/hidden-heading';
 import { NamedGlyph } from '../ui/glyph';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
@@ -148,7 +149,7 @@ export function Toolbar() {
             onClick={() => useLayout.getState().setOverviewOpen(!overviewOpen)}
             className={namedOverview ? 'relative w-auto! gap-1 px-1 text-ui-sm font-medium' : 'relative'}
           >
-            {showBoard && <BoardIcon />}
+            {showBoard && <OverviewIcon className="size-[18px]" />}
             {namedOverview && <span aria-hidden>Overview</span>}
             {waiting > 0 && (
               <span aria-hidden data-tone={tone} className={`inline-flex min-w-4 items-center justify-center rounded-full px-1 text-ui-sm leading-4 tabular-nums ${namedOverview ? 'bg-bg-active' : 'absolute -right-1.5 -bottom-1 bg-bg-raised'} ${WAITING_TONE_CLASS[tone]}`}>
@@ -185,7 +186,7 @@ function PageTitle({ destination }: { destination: Destination }) {
   return (
     <div data-page-title className="flex min-w-0 shrink items-center gap-1 pr-2">
       <NamedGlyph label={DESTINATION.back} shortcut={DESTINATION.backChord} onClick={() => useLayout.getState().closeDestination()}>
-        <Icon><path d="M10 3.5 5.5 8l4.5 4.5" /></Icon>
+        <ChevronLeftIcon />
       </NamedGlyph>
       {NAMED_PAGES.has(destination.kind) ? (
         <h1 id={PAGE_TITLE_ID} className="m-0 min-w-0 truncate text-ui font-semibold text-fg">{name}</h1>
@@ -195,15 +196,6 @@ function PageTitle({ destination }: { destination: Destination }) {
     </div>
   );
 }
-
-const BoardIcon = () => (
-  <Icon>
-    <rect x="2" y="2.5" width="5" height="5" rx="1" />
-    <rect x="9" y="2.5" width="5" height="5" rx="1" />
-    <rect x="2" y="9.5" width="5" height="4" rx="1" />
-    <rect x="9" y="9.5" width="5" height="4" rx="1" />
-  </Icon>
-);
 
 // §5.1's session actions for the session on screen, as its sidebar menus offer them (`sessionActionsFor`: a
 // foreign-live session has none here); "Open" and "Open in new tab" are left out because it is the open tab. A session

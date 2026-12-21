@@ -8,7 +8,7 @@
 // names its own (`tab-place.ts`), here and in the All tabs menu.
 import { DropdownMenu } from 'radix-ui';
 import type { TabRef } from '@shared/ipc/schema/layout';
-import { Icon, IconButton, PlusIcon } from '../app/IconButton';
+import { ChevronDownIcon, IconButton, PlusIcon } from '../app/IconButton';
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { NEW_CHAT, newChat, requestCloseTab, useSessionCreatorRegistered } from '../keymap/actions-runtime';
@@ -208,7 +208,7 @@ export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean
         </span>
       )}
       {overflow && <DropdownMenu.Root modal={false}>
-        <DropdownMenu.Trigger asChild><IconButton label="All tabs" className="self-center"><Icon><path d="m4 6 4 4 4-4" /></Icon></IconButton></DropdownMenu.Trigger>
+        <DropdownMenu.Trigger asChild><IconButton label="All tabs" className="self-center"><ChevronDownIcon className="size-4" /></IconButton></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={4} className="z-50 max-h-80 min-w-48 max-w-96 overflow-y-auto rounded-md border border-border-strong bg-bg-overlay p-1 text-fg shadow-float">
           <DropdownMenu.RadioGroup value={activeTabId ?? ''} onValueChange={(id) => { useLayout.getState().focusPane(pane); useLayout.getState().activateTab(id); }}>
             {tabs.map((tab) => <OverflowTab key={tab.id} tab={tab} place={places?.get(tab.id) ?? null} />)}

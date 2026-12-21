@@ -9,7 +9,7 @@ import { ContextMenu } from 'radix-ui';
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Strip, TabRef } from '@shared/ipc/schema/layout';
-import { FileIcon, Icon, PinIcon, useChordHint } from '../app/IconButton';
+import { FileIcon, CloseIcon, PinIcon, useChordHint } from '../app/IconButton';
 import { BRIDGED_LINE, heldLine } from '../attention/derive'; // P5 O9
 import { GlyphMark } from '../attention/GlyphMark';
 import { Tip } from '../ui/tip';
@@ -259,7 +259,7 @@ export function Tab({ tab, pane, domId, active, place = null, stop, onKeyDown }:
           active ? '' : 'invisible group-hover/tab:visible group-focus-visible/tab:visible'
         }`}
       >
-        <Icon className="size-3.5"><path d="m4 4 8 8m0-8-8 8" /></Icon>
+        <CloseIcon className="size-3.5" />
       </NamedGlyph>
     </div>
   );

@@ -13,6 +13,7 @@ import { focusPaneElement } from '../main/pane-dom';
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
 import { Overview } from './Overview';
+import { CloseIcon } from '../ui/icons';
 import { NamedGlyph } from '../ui/glyph';
 
 const MIN = { width: 360, height: 240 };
@@ -222,9 +223,7 @@ function OverviewPanel({ bounds }: { bounds: { width: number; height: number } }
       >
         <h2 className="m-0 text-prose font-semibold text-fg">Overview</h2>
         <NamedGlyph label="Close Overview" tip="Close" shortcut="Esc" onClick={close} className="ml-auto inline-flex size-8 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
-          <svg aria-hidden width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-            <path d="m4 4 8 8M12 4l-8 8" />
-          </svg>
+          <CloseIcon className="size-4" />
         </NamedGlyph>
       </div>
       <div className="min-h-0 flex-1">

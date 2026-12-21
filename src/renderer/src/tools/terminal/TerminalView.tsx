@@ -262,11 +262,4 @@ function attachAtPress(appSessionId: AppSessionId, text: string): void {
   void import('./attach').then(({ attachText }) => attachText(appSessionId, text));
 }
 
-export function TerminalIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-      <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-      <path d="M4.5 6l2 2-2 2M8.5 10.5h3" />
-    </svg>
-  );
-}
+export { TerminalIcon } from '../../ui/workspace-icons';

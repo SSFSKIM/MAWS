@@ -54,6 +54,7 @@ import { useHidden } from '../stores/hidden'; // UX wave U7, O-16
 import { useTree } from './tree'; // UX wave U7, O-16
 import { OpenInSubmenu } from '../open-in/OpenInMenu'; // UX wave U6b-4a
 import { RefusedMenuItem } from '../ui/refused-menu-item'; // board ticket 815
+import { MoreIcon } from '../ui/icons';
 import { NamedGlyph } from '../ui/glyph'; // board ticket 815
 
 // P5 O8 M5: a project's or machine's `people` says whether its row offers the People toggle.
@@ -430,7 +431,7 @@ export function SessionOverflow({ appSessionId, title }: { appSessionId: AppSess
     <DropdownMenu.Trigger asChild>
       <button type="button" tabIndex={-1} aria-label={`Actions for ${title}`} onClick={(e) => e.stopPropagation()}
         className="hidden size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-focus group-hover/session:inline-flex group-focus-within/session:inline-flex hover:bg-bg-active focus-visible:outline-2 data-[state=open]:inline-flex">
-        <svg viewBox="0 0 16 16" aria-hidden className="size-4 fill-current"><circle cx="3" cy="8" r="1" /><circle cx="8" cy="8" r="1" /><circle cx="13" cy="8" r="1" /></svg>
+        <MoreIcon className="size-4" />
       </button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={4} onClick={(e) => e.stopPropagation()} onCloseAutoFocus={keepMovedFocus}

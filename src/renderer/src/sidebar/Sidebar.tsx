@@ -19,7 +19,8 @@
 // order at once and places the keyboard (M3, decision 6). A search draws every match in place and no Hidden row.
 import { ContextMenu, DropdownMenu } from 'radix-ui';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { FolderIcon, GearIcon, IconButton, SortIcon } from '../app/IconButton';
+import { ArtifactsIcon, NewChatIcon, ProjectsIcon, CustomizeIcon } from '../ui/workspace-icons';
+import { GearIcon, IconButton, SortIcon } from '../app/IconButton';
 import { openCustomize, openProjects } from '../customize/open';
 import { useChordHint } from '../app/IconButton'; // C11
 import { NamedGlyph } from '../ui/glyph'; // board ticket 815
@@ -629,7 +630,7 @@ function SortMenu({ sort }: { sort: SidebarSort }) {
 // Keep the keyboard route from Search through the destinations to the waiting list while browsing.
 // When narrowing, use that space for the results; the toolbar's Overview and New chat stay in reach.
 function SidebarDestinations({ children, searching = false }: { children: ReactNode; searching?: boolean }) {
-  return <nav aria-label="App destinations" className="shrink-0 px-2.5 pt-2 pb-1 [&>[data-tasks-row]>svg]:size-[18px] [&>[data-tasks-row]]:gap-2">
+  return <nav aria-label="App destinations" className="shrink-0 px-2.5 pt-2 pb-1">
     {children}
     {!searching && (
       <>
@@ -652,13 +653,10 @@ function DestinationRow({ kind }: { kind: 'projects' | 'customize' }) {
   const open = () => { if (kind === 'projects') openProjects(); else openCustomize(); };
   return <button type="button" aria-current={current ? 'page' : undefined} onClick={open}
     className={`flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none focus-visible:outline-2 ${current ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}>
-    {kind === 'projects' ? <FolderIcon className="size-[18px]" /> : <CustomizeIcon />}
+    {kind === 'projects' ? <ProjectsIcon /> : <CustomizeIcon />}
     <span className="min-w-0 flex-1 truncate text-left">{label}</span>
   </button>;
 }
-const CustomizeIcon = () => <svg viewBox="0 0 16 16" aria-hidden className="size-[18px] shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-width:1.3]">
-  <path d="M2 4h3m4 0h5M2 12h7m4 0h1" /><circle cx="7" cy="4" r="2" /><circle cx="11" cy="12" r="2" />
-</svg>;
 
 // Board ticket 815: greyed, it keeps Tab and its reason is its tip; otherwise it has none, its shortcut drawn in the row
 // on pointing and on focus, and its description.
@@ -674,7 +672,7 @@ function NewChatRow() {
         onClick={() => void newChat()}
         className={`group/new flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none hover:bg-bg-hover focus-visible:outline-2 ${UNAVAILABLE_LOOK}`}
       >
-        <NewChatIcon className="size-[18px]" />
+        <NewChatIcon />
         <span className="min-w-0 flex-1 truncate text-left">{NEW_CHAT}</span>
         {chord && <kbd className="font-ui text-ui-sm text-fg-faint opacity-0 group-hover/new:opacity-100 group-focus-visible/new:opacity-100">{chord}</kbd>}
       </button>
@@ -684,13 +682,6 @@ function NewChatRow() {
 
 const NOT_HERE = 'Not available here'; // a greyed control's reason, its tip and its description
 
-// A pencil over a square, the new-chat glyph (tokens only: it draws in the current colour).
-const NewChatIcon = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 16 16" aria-hidden className={`shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.3] ${className ?? ''}`}>
-    <path d="M7 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V9" />
-    <path d="M11.5 2.5l2 2L8 10H6V8z" />
-  </svg>
-);
 
 // P3-G (§D5): Artifacts, under New chat in its row style, opens or activates the singleton Artifacts tab (the action
 // `artifacts.open` does the same from the palette and the View menu); it reads as the current page while that tab is
@@ -704,21 +695,12 @@ function ArtifactsRow() {
       onClick={openArtifacts}
       className={`flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none focus-visible:outline-2 ${current ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}
     >
-      <ArtifactsIcon className="size-[18px]" />
+      <ArtifactsIcon />
       <span className="min-w-0 flex-1 truncate text-left">Artifacts</span>
     </button>
   );
 }
 
-// A grid of four squares, the library's glyph (tokens only: it draws in the current colour).
-const ArtifactsIcon = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 16 16" aria-hidden className={`shrink-0 fill-none stroke-current [stroke-linejoin:round] [stroke-width:1.3] ${className ?? ''}`}>
-    <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
-    <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
-    <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
-    <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
-  </svg>
-);
 
 function EmptyProjects() {
   return <p className="m-0 px-2.5 py-2 text-ui-sm text-fg-muted">No projects yet</p>;

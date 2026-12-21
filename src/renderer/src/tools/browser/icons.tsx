@@ -1,17 +1,8 @@
-// E4a: the Browser tool's glyphs, drawn as the shell's 16 px stroke icons on `currentColor`: the globe (the tool's icon,
-// also a tab's stand-in when its page has no favicon) and the chrome's controls.
+// A tab without a favicon uses the browser tool's own mark.
+export { BrowserIcon } from '../../ui/workspace-icons';
 import { Icon } from '../../app/IconButton';
 
 type Glyph = { className?: string };
-
-export function BrowserIcon({ className }: Glyph) {
-  return (
-    <Icon className={className}>
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M2.5 8h11M8 2.5c1.6 1.5 2.4 3.4 2.4 5.5S9.6 12 8 13.5M8 2.5C6.4 4 5.6 5.9 5.6 8s.8 4 2.4 5.5" />
-    </Icon>
-  );
-}
 
 export const BackIcon = ({ className }: Glyph) => (
   <Icon className={className}>

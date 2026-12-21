@@ -30,7 +30,7 @@ import type { ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
 import type { AppSessionId } from '@shared/graph/ids';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import { ARTIFACTS_TOOL_ID } from '@shared/maws/panes';
-import { Icon } from '../../app/IconButton';
+import { ArtifactsIcon } from '../../ui/workspace-icons';
 import { artifactKey, sessionArtifactMachine } from '../../artifacts/machines';
 import type { ArtifactOpenAt } from '../../artifacts/open-at';
 import { releaseArtifactEditorState } from '../../artifacts/registry';
@@ -262,15 +262,7 @@ function ArtifactsBody({ state, ctx }: { state: ArtifactsHandle; ctx: PanelToolC
   );
 }
 
-// A grid of four squares, the library's glyph (the sidebar's Artifacts row draws the same).
-export const ArtifactsIcon = ({ className }: { className?: string }) => (
-  <Icon className={className}>
-    <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
-    <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
-    <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
-    <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
-  </Icon>
-);
+export { ArtifactsIcon };
 
 export const artifactsTool: PanelTool<ArtifactsHandle, ArtifactsParams> = {
   id: ARTIFACTS_TOOL_ID,

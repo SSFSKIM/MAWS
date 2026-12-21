@@ -4,6 +4,7 @@
 // store handle (C8a's React Compiler rule): the scope, the turn, the hunk, the mode, the viewed marks and (UX wave U5b)
 // the stack's folds and places. The git watch and the scope's diff are the mounted body's (the host unmounts an
 // unselected tool); a listed commit's read is the tab's (Decision Log 49), released by `dispose`.
+import { ReviewIcon } from '../../../ui/workspace-icons';
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
@@ -33,13 +34,7 @@ function open(state: ReviewState, params: ReviewParams | undefined): void {
   state.ui.setState({ request: params ?? {} });
 }
 
-export function ReviewIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 2.5v11M4 5.5h4.5a2 2 0 0 1 2 2v1M12 10.5v3M10.5 12h3M2.5 5.5h1" />
-    </svg>
-  );
-}
+export { ReviewIcon };
 
 function ReviewBody({ state, ctx }: { state: ReviewState; ctx: PanelToolContext }) {
   const { ui } = state;

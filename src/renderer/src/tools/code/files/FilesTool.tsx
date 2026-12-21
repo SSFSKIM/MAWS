@@ -32,6 +32,8 @@
 // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, M3; decision 9, "The look"): a root or folder
 // whose listing failed says the notice's sentences for a folder (`viewer/notice.ts`): the roots' failure all of them, with
 // the list's own refresh as Retry where reading again can help; a row of the tree its first sentence, at its height.
+import { Mark } from '../../../ui/Mark';
+import { FolderIcon as FilesIcon } from '../../../ui/icons';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { ContextMenu } from 'radix-ui';
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
@@ -116,28 +118,22 @@ async function beforeClose(state: FilesState): Promise<boolean> {
   return allowed;
 }
 
-export function FilesIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinejoin="round">
-      <path d="M1.5 4a1.5 1.5 0 0 1 1.5-1.5h3l1.5 1.5h5.5A1.5 1.5 0 0 1 14.5 5.5V12a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12z" />
-    </svg>
-  );
-}
+export { FilesIcon };
 
 function TreeIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinejoin="round">
-      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
-      <path d="M10 2.5v11" />
-    </svg>
+    <Mark className={className}>
+      <path d="M3 4h.01M3 10h.01M3 16h.01" strokeWidth="3" />
+      <path d="M7.5 4H17m-9.5 6H17m-9.5 6H17" strokeWidth="1.9" />
+    </Mark>
   );
 }
 
 function RefreshIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" />
-    </svg>
+    <Mark className={className}>
+      <path d="M16.9 7.25a7.2 7.2 0 1 0 .15 4.95m-.1-9.3v4.6h-4.6" strokeWidth="1.9" />
+    </Mark>
   );
 }
 
@@ -322,7 +318,7 @@ function MoveToMain({ tabId }: { tabId: string }) {
   const refusal = useTransferRefusal({ to: 'tab', panelTabId: tabId });
   return (
     <NamedGlyph data-move-to-main="" label={TRANSFER_COPY.moveToMain} unavailable={refusal} onClick={() => void moveFileToMain(tabId)} className={BAR_GLYPH}>
-      <MoveToMainIcon className="size-3.5" />
+      <MoveToMainIcon className="size-4" />
     </NamedGlyph>
   );
 }
@@ -330,9 +326,9 @@ function MoveToMain({ tabId }: { tabId: string }) {
 // A box with an arrow leaving it towards the main area, at the left.
 function MoveToMainIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M7 2.5h5A1.5 1.5 0 0 1 13.5 4v8a1.5 1.5 0 0 1-1.5 1.5H7M2.5 8h7M5 5.5 2.5 8 5 10.5" />
-    </svg>
+    <Mark className={className}>
+      <path d="M9 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9M2.5 10H12m-5.5-4-4 4 4 4" strokeWidth="1.8" />
+    </Mark>
   );
 }
 
@@ -342,7 +338,7 @@ function TreeToggle({ drawn, onToggle, keepKeyboard }: { drawn: boolean; onToggl
   const label = drawn ? FILES_COPY.hideTree : FILES_COPY.showTree;
   return (
     <NamedGlyph data-files-tree-toggle="" label={label} onMouseDown={keepKeyboard ? (event) => event.preventDefault() : undefined} onClick={onToggle} className={BAR_GLYPH}>
-      <TreeIcon className="size-3.5" />
+      <TreeIcon className="size-4" />
     </NamedGlyph>
   );
 }
@@ -866,7 +862,7 @@ const UNKNOWN_SESSION = 'unknown app session';
 function RefreshButton({ refresh }: { refresh(): void }) {
   return (
     <NamedGlyph label={FILES_COPY.refresh} onClick={refresh} className={BAR_GLYPH}>
-      <RefreshIcon className="size-3.5" />
+      <RefreshIcon className="size-4" />
     </NamedGlyph>
   );
 }
