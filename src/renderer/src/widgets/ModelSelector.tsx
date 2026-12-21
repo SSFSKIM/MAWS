@@ -392,7 +392,9 @@ function navigateModels(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 function LastKnownList({ at }: { at: string | null }) {
-  const now = useNow();
+  // The shared clock can still precede a cache write made between ticks.
+  const [opened] = useState(() => Date.now());
+  const now = Math.max(opened, useNow());
   const age = at === null ? NaN : now - Date.parse(at);
   if (!(age >= 0)) return SELECTOR.lastKnown;
   return SELECTOR.lastKnownAt(age < 60_000 ? SELECTOR.underMinute : formatAgo(age, { narrow: true }));
@@ -592,7 +594,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
         <h3 className="m-0 flex-1 text-ui font-medium">{SELECTOR.model}</h3>
         {origin && (
           <span id={originId} className="text-ui-sm text-fg-muted tabular-nums">
-            {origin.source === 'builtin' ? SELECTOR.builtInFallback : <LastKnownList at={origin.at} />}
+            {origin.source === 'builtin' ? SELECTOR.builtInFallback : <LastKnownList key={origin.at} at={origin.at} />}
           </span>
         )}
         <button type="button" aria-label={SELECTOR.back} onClick={() => setView('effort')} className={ICON_BUTTON}>

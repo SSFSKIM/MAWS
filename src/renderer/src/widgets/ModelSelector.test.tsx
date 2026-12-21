@@ -1,7 +1,8 @@
 import { join } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nowClock } from '../app/use-now';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import { SessionRecordSchema } from '@shared/graph/session';
@@ -549,6 +550,19 @@ describe('an unstarted session writes its intent, with no route segment and no D
     expect(accessibleDescription(list)).toMatch(/built-in fallback/i);
     expect(accessibleText(screen.getByRole('group', { name: 'Select model' }))).toContain(accessibleDescription(list));
     expect(document.activeElement).toBe(item(/^Haiku/));
+  });
+
+  it('shows a fresh list written between sidebar clock ticks', () => {
+    const unsubscribe = nowClock.subscribe(() => {});
+    const now = vi.spyOn(Date, 'now').mockReturnValue(nowClock.getState() + 10_000);
+    try {
+      stub({}, INTENT, { origin: { source: 'cached', at: new Date(Date.now() - 100).toISOString() } });
+      mount('model', '', INTENT);
+      expect(accessibleDescription(screen.getByRole('menu', { name: 'Models' }))).toContain('<1m ago');
+    } finally {
+      now.mockRestore();
+      unsubscribe();
+    }
   });
 
   it('shows the age of a last-known list, not the time the menu read it', () => {

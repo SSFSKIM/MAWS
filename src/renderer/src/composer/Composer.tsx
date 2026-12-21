@@ -353,6 +353,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           else handle.current?.focus();
         },
         addReference: (label, text) => {
+          // The handed draft goes automatically as soon as its remote session accepts a send.
+          if (firstSendPending(appSessionId)) return false;
           const element = rootRef.current;
           if (!element?.isConnected || element.dataset.composer !== appSessionId || !available(element) || bar || promptState.current.docked || promptState.current.readOnly) return false;
           const state = useComposerStore.getState();

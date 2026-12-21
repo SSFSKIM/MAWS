@@ -2393,6 +2393,22 @@ describe('a lane B session on another machine', () => {
   // UX wave U6b-5a (Decision Log 14 (v)): an attach to a spawned session's box waits for its first send, which goes as
   // handed; the block is never sent without a press. The box cannot send until the session's send is available.
   const docNow = () => (editorOf().editor as unknown as { getJSON(): ComposerDoc }).getJSON();
+  it('never adds a file reference to an automatic first send while waiting for capability', async () => {
+    rememberRemoteDraft(R, docOf([paragraph(textNode('handed draft'))], []));
+    queueFirstSend(R);
+    act(() => applyRemoteSession(remoteSessionState(R, { controls: { ...ALL_OPEN, send: { available: false, reason: 'not yet' } } })));
+    mount([{ index: 0, id: R }]);
+    await waitFor(() => expect(editorOf().editor.getText()).toBe('handed draft'));
+    const add = useComposerStore.getState().focusTargets.get(R)!.addReference!;
+    act(() => expect(add('a.ts:1', '/tmp/a.ts:1')).toBe(false));
+    act(() => applyRemoteSession(remoteSessionState(R)));
+    await waitFor(() => expect(remote.invoked('session.send')).toEqual([{ appSessionId: 'app-r', content: 'handed draft' }]));
+    await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q-1' }));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    act(() => expect(add('a.ts:1', '/tmp/a.ts:1')).toBe(true));
+    expect(remote.invoked('session.send')).toHaveLength(1);
+  });
+
   it('an attach to a spawned session waits for its first send, which goes without the block; the box takes the block after', async () => {
     rememberRemoteDraft(R, docOf([paragraph(textNode('read this'))], []));
     queueFirstSend(R);
