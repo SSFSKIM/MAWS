@@ -168,7 +168,7 @@ export default function CodeView({ entry, wrap, onEditor }: { entry: ViewerEntry
     // E11 (W-C): "Comment on this line" comments on the cursor's line, as the gutter's mark on its own
     const offCursor = registerCursorComment(tabId, () => onComment(tabId)(view.state.doc.lineAt(view.state.selection.main.head).number));
     // UX wave U6b-4a: the cursor's line and whether it is in the part shown, and the first line shown, for "Open in"
-    const offSource = registerSourceRange(tabId, () => {
+    const offSource = registerSourceRange(view.dom, () => {
       const { selection, doc } = view.state;
       const entry = useViewer.getState().entries.get(tabId);
       if (!entry || entry.epoch !== applied.current.epoch || selection.ranges.length !== 1 || entry.theirs?.view === 'merge') return null;

@@ -239,7 +239,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
         <>
           {/* UX wave U6b-4a: Open in, the file at the line shown */}
           <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(tab.id)} outside={entry.named} />
-          {entry.status === 'ready' && showsCode(entry) && !entry.removed ? <AddSourceToChat tabId={entry.tabId} /> : null}
+          {entry.status === 'ready' && showsCode(entry) && !entry.removed && entry.theirs?.view !== 'merge' ? <AddSourceToChat tabId={entry.tabId} session={appSessionId} /> : null}
           <EditorControls entry={entry} />
         </>
       )}

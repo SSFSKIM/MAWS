@@ -1,3 +1,5 @@
+import type { MouseEvent } from 'react';
+import type { AppSessionId } from '@shared/graph/ids';
 import { NamedGlyph } from '../../../ui/glyph';
 import { toast } from '../../../stores/notices';
 import { AddToChatIcon } from '../AddToChatIcon';
@@ -13,21 +15,22 @@ interface SourceRange {
 // Keep CodeMirror behind the source view's lazy import. Read only on a press, never copy a large
 // selection on every pointer move. A tab can outlive its source view (e.g. rendered Markdown).
 type Reader = () => SourceRange | null;
-const readers = new Map<string, Reader>();
-export function registerSourceRange(tabId: string, read: Reader) {
-  readers.set(tabId, read);
+const readers = new WeakMap<Element, Reader>();
+export function registerSourceRange(view: HTMLElement, read: Reader) {
+  const root = view.closest('[data-file-viewer]');
+  if (!root) return () => {};
+  readers.set(root, read);
   return () => {
-    if (readers.get(tabId) === read) readers.delete(tabId);
+    if (readers.get(root) === read) readers.delete(root);
   };
 }
 
-export function AddSourceToChat({ tabId }: { tabId: string }) {
-  const session = useViewer((s) => s.entries.get(tabId)?.appSessionId);
-  if (!session) return null;
-  const add = () => {
+export function AddSourceToChat({ tabId, session }: { tabId: string; session: AppSessionId }) {
+  const add = (event: MouseEvent<HTMLButtonElement>) => {
+    const root = event.currentTarget.closest<HTMLElement>('[data-file-viewer]');
     const entry = useViewer.getState().entries.get(tabId);
-    const range = readers.get(tabId)?.();
-    if (!range || !entry || entry.status !== 'ready' || entry.removed || entry.appSessionId !== session) {
+    const range = root && readers.get(root)?.();
+    if (!range || !entry || entry.path !== root?.dataset.path || entry.status !== 'ready' || entry.removed || entry.appSessionId !== session) {
       toast({ level: 'warning', text: 'Reference not added. Select a single range in the open file.', actions: [], dismissible: true });
       return;
     }

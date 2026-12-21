@@ -267,6 +267,17 @@ export function Stack({ appSessionId, hostId, ui, sections, order, placeKey: key
     if (reveal !== null && (seen.reveal?.path !== reveal.path || seen.reveal.n !== reveal.n)) {
       seen.reveal = reveal;
       if (sections.find((section) => section.file.path === reveal.path)?.folded) ui.setState((s) => setFold(s, key, reveal.path, 'open'));
+      // Even when the entire turn fits and cannot scroll, identify the requested file.
+      // Recorded hunks are already present. Preserve a later hunk when returning to that file.
+      if (ui.getState().scope === 'turn' && order[current]?.path !== reveal.path) {
+        const first = order.findIndex((hunk) => hunk.path === reveal.path);
+        if (first >= 0) ui.setState({ hunk: first });
+      }
+      const section = Array.from(scroller.current!.children).find((el) => el.getAttribute('data-review-file') === reveal.path);
+      section?.querySelector('[data-review-file-header]')?.animate?.(
+        [{ backgroundColor: 'var(--accent-soft)' }, { backgroundColor: 'var(--accent-soft)' }],
+        { duration: 1800 },
+      );
       placed.revealSection(reveal.path);
       onRevealed();
     }

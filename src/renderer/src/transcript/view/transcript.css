@@ -433,12 +433,20 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-popover button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* One line below the caption, aligned past its chevron. The full path is available on focus as well as hover. */
-.transcript-review-files {
+.transcript-review-actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   flex-basis: 100%;
   min-width: 0;
-  gap: 6px;
+  gap: 4px 8px;
   padding-inline-start: 19px;
+}
+.transcript-review-files {
+  display: flex;
+  flex: 1 1 172px;
+  min-width: 0;
+  gap: 6px;
 }
 .transcript-review-files button {
   flex: none;

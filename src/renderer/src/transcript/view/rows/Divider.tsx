@@ -283,15 +283,6 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
   };
   return (
     <>
-    {review && (
-      <button type="button" className="transcript-review" data-find-skip="" onClick={() => review()}>
-        Review changes
-        <span className="sr-only"> in {count} {count === 1 ? 'file' : 'files'}</span>
-        <Mark className="size-4">
-          <path d="M4.25 15.75 15.75 4.25M6 4.25h9.75V14" strokeWidth="2" />
-        </Mark>
-      </button>
-    )}
     <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
       <Popover.Trigger className="transcript-divider-summary" aria-label="Turn summary">
         <MoreIcon className="size-4.5" />
@@ -310,7 +301,18 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
-    {review && row.state !== 'working' && <ReviewFiles paths={paths} review={review} />}
+    {review && (
+      <div className="transcript-review-actions">
+        <button type="button" className="transcript-review" data-find-skip="" onClick={() => review()}>
+          Review changes
+          <span className="sr-only"> in {count} {count === 1 ? 'file' : 'files'}</span>
+          <Mark className="size-4">
+            <path d="M4.25 15.75 15.75 4.25M6 4.25h9.75V14" strokeWidth="2" />
+          </Mark>
+        </button>
+        {row.state !== 'working' && <ReviewFiles paths={paths} review={review} />}
+      </div>
+    )}
     <Dialog.Root open={files !== null} onOpenChange={(open) => { if (!open && !busy) { setFiles(null); setError(null); } }}>
       <Dialog.Portal>
         <Dialog.Overlay asChild>

@@ -7,6 +7,7 @@
 // histories, unread marks and unsent draft are staged. Recorded input: the first three turns of sheet-live (including
 // the North Quay answer), plus two protocol journals with C7's handshake adaptations. Neither request is answered.
 // Disk and journal sessions are independent: the historical questions in the transcript are NOT pending requests.
+import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -24,6 +25,7 @@ import { newChatIn, openProject, sidebarRow } from './support/sidebar';
 
 const OUT = process.env.UX_OUT ?? '';
 const BUILD = process.env.UX_BUILD;
+const REFERENCES = process.env.UX_REFERENCES === '1';
 const PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 const DRAFT = 'North Quay 노선부터 확인해 주세요. Flag missing departures and suggest a test for the CSV importer.';
 const REVIEW = 'Choose the beta files';
@@ -58,7 +60,111 @@ function seed(root: string, config: string) {
     return JSON.stringify(row);
   });
   writeFileSync(join(config, 'projects', harbour.replace(/[^a-zA-Z0-9]/g, '-'), `${review}.jsonl`), rows.join('\n') + '\n');
+  if (REFERENCES) seedChanges(config, harbour, review);
   return { directories, harbour, orchard, relay, review, question, approval, timetable, palette };
+}
+
+// Optional independent walk for #769/12: UX_REFERENCES=1 with the same empty UX_OUT.
+// Adapt the synthetic edit journal to the on-disk format read by the production index.
+// No command in the fixture is executed. Only the selected file needs a working copy.
+function seedChanges(config: string, cwd: string, sessionId: string) {
+  const fixture = 'test/fixtures/transcript/edit-and-receipt.jsonl';
+  const rows: string[] = [];
+  let parentUuid: string | null = null;
+  for (const row of fixtureRows(fixture)) {
+    const frame = JSON.parse(JSON.stringify(row.frame).replaceAll('/tmp/maws-synth-edit-and-receipt', cwd)) as {
+      type: string; message: unknown; tool_use_result?: { filePath?: string; originalFileContents?: string };
+    };
+    if (frame.type !== 'assistant' && frame.type !== 'user') continue;
+    const uuid = randomUUID();
+    rows.push(JSON.stringify({ parentUuid, uuid, isSidechain: false, type: frame.type, message: frame.message, toolUseResult: frame.tool_use_result, timestamp: row.at, cwd, sessionId, version: '2.1.283' }));
+    parentUuid = uuid;
+    if (frame.tool_use_result?.filePath === join(cwd, 'src/store.ts') && frame.tool_use_result.originalFileContents) {
+      mkdirSync(join(cwd, 'src'));
+      writeFileSync(join(cwd, 'src/store.ts'), frame.tool_use_result.originalFileContents.replaceAll('measure', 'measureRows'));
+    }
+  }
+  writeFileSync(join(config, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), sessionId + '.jsonl'), rows.join('\n') + '\n');
+}
+
+async function referenceWalk(maws: MawsLaunch, sessionId: AppSessionId, cwd: string) {
+  const { page } = maws;
+  const errors: string[] = [];
+  page.on('pageerror', (error) => { errors.push(error.message); });
+  const file = join(cwd, 'src/store.ts');
+  const original = readFileSync(file, 'utf8');
+  const question = 'Would this still work with an empty list?';
+  await openProject(page, 'Harbour');
+  await openSession(page, sessionId);
+  const editor = page.locator(`[data-composer="${await addressed(page, sessionId)}"] [contenteditable="true"]`).first();
+  await editor.click();
+  await page.keyboard.insertText(question);
+  await clearToasts(page);
+  const review = page.locator(`[data-review-file="${file}"]`);
+  const chips = editor.locator('[data-pasted]');
+  const capture = async (name: string) => {
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    });
+    await page.screenshot({ path: join(OUT, name + '.png'), scale: 'css', animations: 'disabled' });
+  };
+  try {
+    const entry = page.locator(`button[data-turn-review-path="${file}"]`);
+    await expect(entry).toBeVisible();
+    await capture('changes');
+    await entry.click();
+    await expect(review).toBeInViewport();
+    await expect(review).toContainText('measureRows');
+    await expect(page.locator('[data-review-hunk]:visible')).toHaveText('2 / 3');
+    const line = review.locator('[data-line-old-num="3"]').first();
+    await line.hover();
+    const add = review.locator('[data-review-add-to-chat="old:3"]');
+    await expect(add).toBeVisible();
+    await capture('review-line');
+    await add.click();
+    await expect(chips).toHaveCount(1);
+    await expect(chips.first()).toContainText('store.ts:3 · before');
+    await expect(editor).toBeFocused();
+    await review.locator('[data-open-file]').click();
+    const viewer = page.locator(`[data-file-viewer][data-path="${file}"]`);
+    const code = viewer.locator('.cm-content');
+    await expect(code).toContainText('measureRows');
+    await code.click();
+    await page.keyboard.press('Meta+ArrowUp');
+    await page.keyboard.type('// unsaved');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Meta+ArrowUp');
+    await page.keyboard.press('Shift+ArrowDown');
+    await page.keyboard.press('Shift+ArrowDown');
+    await viewer.locator('[data-source-to-chat]').click();
+    await expect(chips).toHaveCount(2);
+    await expect(chips.last()).toContainText('store.ts:1–2');
+    await expect(editor).toContainText(question);
+    await expect(editor).toBeFocused();
+    await capture('draft-lines');
+    await chips.last().getByRole('button').click();
+    await expect(page.getByRole('dialog')).toContainText('unsaved');
+    await capture('reference');
+    await page.keyboard.press('Escape');
+    await viewer.locator('[data-back-to-review]').click();
+    await expect(review).toBeInViewport();
+    await expect(page.locator('[data-review]:visible')).toHaveAttribute('data-scope', 'turn');
+    await resize(maws, 960, 760);
+    value(await invoke(page, 'settings.set', { theme: 'dark' }));
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(chips).toHaveCount(2);
+    await capture('review-narrow');
+    await review.locator('[data-open-file]').click();
+    await expect(code).toContainText('unsaved');
+    expect(readFileSync(file, 'utf8')).toBe(original);
+    expect(errors).toEqual([]);
+    await expect(editor).toContainText(question);
+  } catch (error) {
+    await capture('failure');
+    if (errors.length) throw new Error(errors.join('; '));
+    throw error;
+  }
 }
 
 async function resize({ app, page }: MawsLaunch, width: number, height: number) {
@@ -121,6 +227,10 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
   const approval = ids.get(data.approval)!;
   const question = ids.get(data.question)!;
   const review = ids.get(data.review)!;
+  if (REFERENCES) {
+    value(await invoke(page, 'session.update', { appSessionId: review, patch: { title: { text: 'Rename measure', source: 'user' } } }));
+    return referenceWalk(maws, review, data.harbour);
+  }
   for (const [id, kind, cwd, journal, title] of [
     [approval, 'permission', data.relay, stopPendingJournal(root, 'relay'), APPROVAL],
     [question, 'question', data.orchard, askWaitJournal(root, 'orchard'), QUESTION],
@@ -236,7 +346,7 @@ async function journey(maws: MawsLaunch, root: string, data: ReturnType<typeof s
   });
 }
 
-test('workstation: target a project, inspect waits and read beside the file', async () => {
+test(REFERENCES ? 'workstation: reference recorded edits and unsaved source in the same draft' : 'workstation: target a project, inspect waits and read beside the file', async () => {
   if (!isAbsolute(OUT) || (BUILD !== undefined && !isAbsolute(BUILD))) throw new Error('Use an absolute UX_OUT and, optionally, absolute UX_BUILD');
   if (process.env.MAWS_E2E_ENGINE_BIN || process.env.MAWS_E2E_EXECUTABLE) throw new Error('Unset executable overrides; this rig uses only the replay stub and a local build');
   mkdirSync(OUT, { recursive: true });
