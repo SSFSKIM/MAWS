@@ -195,13 +195,13 @@ test.describe('sessions available on demand (P2-A)', () => {
     let info = await sessionInfo(page);
     await unfoldInfoGroup(info, 'Model'); // the word cut: only Permissions and Usage start open
     // the word cut (T253): when it was reported is the value's tooltip and description, on a value the keyboard reaches
-    await expect(valueOf(info, 'Main').locator('[tabindex="0"]')).toHaveAccessibleDescription(/^Last observed /);
+    await expect(valueOf(info, 'Main').locator('[tabindex="0"]')).toHaveAccessibleDescription(/^claude-sonnet-5\[1m\] · Last observed /);
     await page.reload();
     await expect(mainRegion(page)).toBeVisible();
     await open(page, appId);
     info = await sessionInfo(page);
     await unfoldInfoGroup(info, 'Model'); // the word cut: only Permissions and Usage start open
-    await expect(valueOf(info, 'Main').locator('[tabindex="0"]')).toHaveAccessibleDescription(/^Last observed /);
+    await expect(valueOf(info, 'Main').locator('[tabindex="0"]')).toHaveAccessibleDescription(/^claude-sonnet-5\[1m\] · Last observed /);
     expect(spawns(maws, appId), 'the reload started nothing').toHaveLength(1);
   });
 });
