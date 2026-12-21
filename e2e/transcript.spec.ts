@@ -2693,6 +2693,10 @@ test('find: in a narrow column, a call’s cut line is drawn whole for its match
   await expectHidden(page, 'hazel quarry', 'the end of a call’s line the column cuts', /sideways/);
   await findOne(page, bar, 'hazel quarry', 'the end of a call’s line the column cuts');
   await expect(label, 'the label holding the current match is drawn whole').toHaveAttribute('data-whole', '');
+  // With a different scrollbar width the space inside the match can land just beyond the clipping edge.
+  await paneWidth(page, 424);
+  await expectCurrentInView(page, 'hazel quarry', 'the highlight still fits when its space reaches the line break');
+  await paneWidth(page, 420);
 
   // a one-line message the column cuts: its turn open (a peer's messages are its work), its line closed, its body not
   // drawn, its end cut

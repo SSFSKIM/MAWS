@@ -596,9 +596,9 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
    kept, so the whole command is on the line at any width; "Approve and retry" under it, or under the subject's block */
 .transcript-cell[data-names-whole] .transcript-cell-label { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* UX wave U3b, landing 2 (M10; decision 28): a call's label that holds find's current match is drawn whole while its
-   disclosure `label:<cell id>` is open (find alone opens it), wrapped as a names-whole label is; its line's glyph and
-   chevron keep to its first line */
-.transcript-cell-label[data-whole] { white-space: pre-wrap; overflow-wrap: anywhere; }
+   disclosure `label:<cell id>` is open (find alone opens it). Keep the space in a highlighted phrase inside the
+   label at a line break: pre-wrap hangs it past the clipping edge. */
+.transcript-cell-label[data-whole] { white-space: break-spaces; overflow-wrap: anywhere; }
 .transcript-cell-line:has(> .transcript-cell-label[data-whole]) { align-items: flex-start; }
 .transcript-blocked { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 2px 0 8px 19px; font-size: var(--text-ui-sm); }
 .transcript-tool-block .transcript-blocked { margin: 0 12px 12px; }
