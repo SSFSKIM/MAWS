@@ -63,9 +63,9 @@
 .review-diff .diff-tailwindcss-wrapper[data-theme] [data-state='hunk'] {
   color: var(--fg);
 }
-/* Both of shiki's GitHub themes write comments in #6A737D, 2.6 to 1 on a dark added row and 4.1 on a light one. The
+/* Both of shiki's GitHub themes write comments in the grey 6A737D, 2.6 to 1 on a dark added row and 4.1 on a light one. The
    library inlines a token's colour as a custom property, so its value is what names a comment here. */
-.review-diff .diff-tailwindcss-wrapper .diff-line-syntax-raw [style*='#6A737D' i] {
+.review-diff .diff-tailwindcss-wrapper .diff-line-syntax-raw [style*='6A737D' i] {
   color: var(--code-comment);
 }
 /* A line number is now a target. Context rows halve its opacity in a wrapper in
