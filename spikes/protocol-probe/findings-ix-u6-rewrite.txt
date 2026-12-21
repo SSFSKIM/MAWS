@@ -1,0 +1,43 @@
+The transcript index's U-6 (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, "Empirical unknowns"): does the
+pinned engine rewrite a transcript in place?
+
+Question. MAWS's transcript index keeps each row's place in the file and reads it again later. For one inode it assumes
+that the bytes below a reader's cursor do not change while the file stays at least that long (B-8, K-3). Does Claude Code
+2.1.337 ever break that, and does it ever write a record's line again under its own uuid (B-9's lost rows)?
+
+Verdict. Not in any operation tried. Through a rewind, an interrupted reply, a compaction and a resume the engine only
+appended: one inode throughout, the file larger after every phase, no byte below the reader's cursor changed, and no row
+changed or removed. A rewind and a compaction are rows written at the end, not edits of what is there. So B-8's
+fingerprint guards a case that is possible and was not seen to happen. Nothing is relaxed on this: see "What it decides".
+
+Method. scenarios/pass3/ix-u6-rewrite.mjs, run once on 2026-12-22 on a Linux VM made for it and deleted after, through
+vm-run.sh (engine 2.1.337, Haiku, MAWS's launch line). One session ran two short turns, a rewind to the second prompt,
+a turn, a long reply interrupted once it streamed, /compact and a turn; it was then resumed in a new process for one more
+turn. Beside it a reader polled the file every 25 ms (2,259 polls) and hashed everything below its cursor, and at each
+phase's end the file was compared row by row with the phase before. The VM was a plain one, not a devcloud host, and
+reached the gateway through an SSH forward on the same loopback address; the rest is what vm-run.sh makes.
+
+Per phase (fixtures/uxwave/ix-u6-rewrite.json):
+  phase       bytes added   rows added   rows changed   rows removed   reader events
+  t1              157,906           14              0              0               0
+  t2                5,224            3              0              0               0
+  rewind              249            0              0              0               0
+  t3                5,163            3              0              0               0
+  interrupt         5,469            4              0              0               0
+  compact          31,190           10              0              0               0
+  t4              137,069            8              0              0               0
+  resume              605            0              0              0               0
+  t5                6,982            4              0              0               0
+"Rows" are lines that carry a uuid. The rewind and the resume wrote lines without one.
+
+What it does not cover. One short run, on Linux. Not tried: a transcript of hundreds of MiB, an automatic compaction, a
+reply withdrawn after an API error, the engine's cleanup of old transcripts, /clear, and moving a session to another
+folder. The resolver already treats a replaced or shortened file as a reload.
+
+What it decides. B-8's check on every re-read stays, and so does the stored index's exact check of a changed file
+(2026-12-19-stored-index-design.md, SI-1): one run cannot show that a rewrite never happens, and a wrong row would show
+wrong history silently. B-9 stays as it is: no row rewritten under its own uuid was seen, so a reload has nothing to
+deliver again.
+
+Files. fixtures/uxwave/ix-u6-rewrite.json (the record: sizes, inodes, hashes, counts and uuids),
+fixtures/uxwave/ix-u6-rewrite-l1.jsonl and -l2.jsonl (the wire), ix-u6-rewrite.test.mjs (what the record must hold).
