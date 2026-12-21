@@ -960,6 +960,9 @@ test('an opened run draws each thought of ten seconds or more at its place', asy
     return Math.round(range.getBoundingClientRect().left * 10) / 10;
   }));
   expect(starts).toHaveLength(3);
+  // Each ran 12 s, so each keeps the quarter of the warning colour its live label had reached, still and unswept.
+  const kept = await run.locator('.transcript-thought-warm').evaluateAll((labels) => labels.map((label) => [(label as HTMLElement).dataset.warmth, getComputedStyle(label).animationName, getComputedStyle(label).color === getComputedStyle(label.parentElement!).color]));
+  expect(kept).toEqual([['0.25', 'none', false], ['0.25', 'none', false], ['0.25', 'none', false]]);
   expect(Math.max(...starts) - Math.min(...starts), `label starts ${starts.join(', ')}`).toBeLessThanOrEqual(0.5);
   // A thought opens onto its text.
   const first = run.locator('.transcript-thinking > button.transcript-disclosure').first();

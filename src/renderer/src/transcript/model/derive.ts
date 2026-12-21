@@ -557,9 +557,8 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       // time MAWS measured from its first delta to its completion
       const recordedMs = block.recordedMs ?? null;
       // A completed thinking block with no text (a signature-only block) has nothing to disclose (W1). UX wave U2 (ticket 479):
-      // inside an opened run, a textless thought of ten seconds or more is a `Thought for Ns` line; elsewhere W1 holds. So
-      // one with a recorded duration still travels, to be merged inside a run and tested on its time; where it leaves the
-      // group machine as a row it is dropped there (groups.ts), so outside a run it has no row, as before.
+      // one with a recorded duration has its time to say, so it travels: inside an opened run it is a `Thought for Ns` line
+      // at ten seconds or more, and outside a run it is a row at one second or more (groups.ts).
       if (!live && block.buffer.trim() === '' && recordedMs === null) return null;
       const durationMs = recordedMs ?? (block.completedAt !== null && block.markerEventId !== null ? Date.parse(block.completedAt) - Date.parse(at) : null);
       return { kind: 'thinking', row: { id: block.rowId, turnId: turn.id, at, kind: 'thinking', messageUuid: block.messageUuid, text: block.buffer, live, durationMs, recordedMs } };
@@ -1062,8 +1061,10 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   // UX wave U1b (the architect's ruling of 2026-11-15 on M1's D-7): an answer's line that is the turn's only work is no
   // work: it stays in view and the turn has no line (U2a's O-15), where with other work it folds with it (decision 9)
   const folding = allRows.filter((row) => !isPersistentRow(row));
-  const answerAlone = folding.length > 0 && folding.every(isAnswerNotice);
-  const workRows = answerAlone ? [] : folding;
+  // Nor is a finished thought that says its time and nothing else: were it work, the turn would fold it out of sight
+  // behind a line of its own (the owner's note of 2026-12-22: the time stays)
+  const quiet = folding.length > 0 && folding.every((row) => isAnswerNotice(row) || (row.kind === 'thinking' && !row.live && row.text.trim() === ''));
+  const workRows = quiet ? [] : folding;
   const cells = collectCells(workRows);
   // The architect's ruling (2026-11-13, "A refused sent message and the turn's denied count"): a fold never hides a
   // denial. A refused send is drawn as its message row, no cell, and that row folds with its turn (O-12, `staysInView`),
@@ -1121,7 +1122,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       ...captionFields(caption(parts, true)), parts: parts.map((part) => part.text), counts: finishedLines(cells),
     };
   }
-  rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || answerAlone))); // with no divider there is no work: every row is persistent
+  rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || quiet))); // with no divider there is no work: every row is persistent
   if (line !== null) rows.push(line);
   markLoneOutputs(rows, user !== null && turnCommandLine(turn) !== null ? user : null);
   return { rows, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), readAgents };
@@ -1546,7 +1547,7 @@ export function artifactTitlesIn(state: TranscriptState | null, turn: TurnState)
 // scheduled fire stay in view when their turn folds; a notice with no outcome and the wake's fold with it. UX wave U1b
 // (decision 9, U3a's hand-over): an answer's notice folds with the turn it reached the agent in, now that its question's
 // row carries the answer; it is still derived there, the head row a turn's `opener` is read from. As the turn's only
-// work it stays in view (deriveTurn, `answerAlone`).
+// work it stays in view (deriveTurn, `quiet`).
 const isAnswerNotice = (row: Row): boolean => row.kind === 'notice' && row.class === 'answer';
 
 function isPersistentNotice(row: Row): boolean {

@@ -34,3 +34,7 @@ export const PATH_REFUSAL = {
   hidden: (name: string) => `${name} can't be attached: its path has a hidden character`,
   quotesGrant: (name: string) => `${name} can't be attached; its path reads like MAWS's approval of an agent's request. Rename the file, or the folder it is in, to attach it`,
 };
+
+// The markers of running work under the composer: each one's name and tooltip, in the panels' words for its kind
+const running = (one: string) => (n: number) => `${n} ${n === 1 ? one : `${one}s`} running`;
+export const RUNNING_MARKERS = { agent: running('agent'), shell: running('shell'), monitor: running('monitor'), workflow: running('workflow'), other: running('task') };
