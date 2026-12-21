@@ -1334,7 +1334,7 @@ test.describe('plugin management (E8)', () => {
     const w = await openSessionPlugins(backend);
     const backdrops = page.locator('[data-scrim]');
     await expect(backdrops).toHaveCount(1);
-    await expect(backdrops).toHaveClass(/\bbg-bg-active\b/);
+    await expect(backdrops).toHaveClass(/\bbg-scrim\b/);
     // A point of the window outside both layers: left of the dialog, at its middle.
     const box = (await page.locator('[data-widget-dialog="plugins"]').boundingBox())!;
     const point = { x: Math.floor(box.x / 2), y: Math.floor(box.y + box.height / 2) };
@@ -1344,8 +1344,8 @@ test.describe('plugin management (E8)', () => {
     const sheet = sheetOf(page, 'uninstall');
     await expect(sheet).toBeVisible();
     await expect(backdrops).toHaveCount(2);
-    await expect(page.locator('[data-scrim].bg-bg-active')).toHaveCount(1);
-    await expect(page.locator('[data-sheet-scrim]')).toHaveClass(/\bbg-bg-active\b/); // the confirmation's
+    await expect(page.locator('[data-scrim].bg-scrim')).toHaveCount(1);
+    await expect(page.locator('[data-sheet-scrim]')).toHaveClass(/\bbg-scrim\b/); // the confirmation's
     await expect(page.locator('[data-scrim]:not([data-sheet-scrim])')).toHaveClass(/\bbg-transparent\b/); // the dialog's, covered
     const apart = (a: number[], b: number[]) => Math.max(...a.map((channel, i) => Math.abs(channel - b[i]!)));
     const stacked = await pixelAt(page, point);
@@ -1358,7 +1358,7 @@ test.describe('plugin management (E8)', () => {
     await expect(w).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.querySelector('[data-widget-dialog]')?.contains(document.activeElement) ?? false), { message: 'the dialog under it holds the keyboard' }).toBe(true);
     await expect(backdrops).toHaveCount(1);
-    await expect(backdrops).toHaveClass(/\bbg-bg-active\b/); // the dialog's paints again
+    await expect(backdrops).toHaveClass(/\bbg-scrim\b/); // the dialog's paints again
     const single = await pixelAt(page, point);
     expect(apart(single, alone), 'the dialog alone dims the window as before').toBeLessThanOrEqual(2);
 
@@ -1372,7 +1372,7 @@ test.describe('plugin management (E8)', () => {
     await expect(w).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.querySelector('[data-widget-dialog]')?.contains(document.activeElement) ?? false), { message: 'after a press outside, the dialog holds the keyboard' }).toBe(true);
     await expect(backdrops).toHaveCount(1);
-    await expect(backdrops).toHaveClass(/\bbg-bg-active\b/);
+    await expect(backdrops).toHaveClass(/\bbg-scrim\b/);
     await page.keyboard.press('Escape');
     await expect(w).toBeHidden();
     await expect(backdrops).toHaveCount(0);

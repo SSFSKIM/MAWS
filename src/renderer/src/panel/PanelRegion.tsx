@@ -134,7 +134,7 @@ function SurfaceSheetDismissal() {
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
   }, [opener]);
-  return <button aria-label="Close surface sheet" onClick={() => dismissSheet(opener)} className="absolute inset-0 top-(--toolbar-h) z-30 bg-fg/10" />;
+  return <button aria-label="Close surface sheet" onClick={() => dismissSheet(opener)} className="absolute inset-0 top-(--toolbar-h) z-30 bg-scrim" />;
 }
 
 interface ShownPanel {

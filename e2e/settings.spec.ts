@@ -664,6 +664,14 @@ test('settings: Search settings finds rows by their words; a choice lands under 
     const options = nav.getByRole('listbox', { name: 'Search settings' }).getByRole('option');
     const option = (name: string, under: string) => options.filter({ has: page.getByText(name, { exact: true }) }).filter({ has: page.getByText(under, { exact: true }) });
 
+    // the empty field shows its whole placeholder
+    const room = await field.evaluate((input: HTMLInputElement) => {
+      const pen = document.createElement('canvas').getContext('2d')!;
+      pen.font = getComputedStyle(input).font;
+      return { text: pen.measureText(input.placeholder).width, field: input.clientWidth };
+    });
+    expect(room.field, 'the placeholder fits its field').toBeGreaterThanOrEqual(room.text);
+
     // ⌘F from a row of the page focuses the field
     await view.getByRole('group', { name: 'Theme', exact: true }).getByText('Theme', { exact: true }).click();
     await page.keyboard.press('Meta+F');

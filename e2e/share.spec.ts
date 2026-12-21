@@ -307,7 +307,7 @@ test('share: the reach marks across machines, a row’s hover card, the private 
       await expect(sheet.getByText(SHARE.grade.list.line).first()).toBeVisible();
       await expect(sheet.getByText(SHARE.foot)).toBeVisible();
       await expect(sheet.getByRole('button', { name: SHARE.save })).toBeDisabled();
-      await expect(page.locator('[data-sheet-scrim]')).toHaveClass(/\bbg-bg-active\b/); // the window under it is dimmed
+      await expect(page.locator('[data-sheet-scrim]')).toHaveClass(/\bbg-scrim\b/); // the window under it is dimmed
       await test.info().attach('share-sheet', { body: await page.screenshot(), contentType: 'image/png' });
       await checkSheet(sheet);
       // A change, a removal and an addition, each pending in its place (the order Save sends them), then Save: a line

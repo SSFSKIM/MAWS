@@ -7,6 +7,8 @@
   --bg: #fdfcf9; --rail: #f2f1ed; --bg-raised: #ffffff; --bg-overlay: #ffffff;
   --bg-hover: rgba(38,35,25,0.055); --bg-active: rgba(38,35,25,0.095);
   --border: rgba(38,35,25,0.11); --border-strong: rgba(38,35,25,0.21);
+  /* What a sheet or a dialog dims the window with: darker than the page in both themes, so the page recedes. */
+  --scrim: rgba(38,35,25,0.16);
   --fg: #24231f; --fg-muted: #56554e; --fg-faint: #63615a;
   --bg-user-message: rgba(38,35,25,0.055);
   --accent: #ac4422; --accent-soft: rgba(198,85,40,0.12); --focus: #3065b6;
@@ -37,7 +39,7 @@
 
   /* C8c start: the file viewer's syntax colours (X7 extension; names binding, values advisory): GitHub light's, as
      C6's shiki theme renders the transcript's code blocks. */
-  --code-keyword: #cf222e; --code-string: #0a3069; --code-comment: #656f79; --code-number: #0550ae; --code-type: #953800;
+  --code-keyword: #cf222e; --code-string: #0a3069; --code-comment: #57606a; --code-number: #0550ae; --code-type: #953800;
   --code-function: #8250df; --code-variable: #1f2328; --code-property: #0550ae; --code-operator: #cf222e; --code-punctuation: #1f2328;
   --code-meta: #656f79; --code-invalid: #82071e;
   --code-gutter-fg: var(--fg-faint); --code-line-active-bg: rgba(20,18,14,0.035); --code-selection-bg: rgba(201,102,63,0.20);
@@ -62,6 +64,7 @@
   --bg: #20201f; --rail: #191918; --bg-raised: #292927; --bg-overlay: #30302e;
   --bg-hover: rgba(255,255,250,0.06); --bg-active: rgba(255,255,250,0.105);
   --border: rgba(255,255,250,0.105); --border-strong: rgba(255,255,250,0.22);
+  --scrim: rgba(0,0,0,0.5);
   --fg: #f1f0eb; --fg-muted: #bcbab4; --fg-faint: #aaa79f;
   --bg-user-message: rgba(255,255,250,0.075);
   --accent: #f79672; --accent-soft: rgba(236,133,91,0.15); --focus: #94beff;

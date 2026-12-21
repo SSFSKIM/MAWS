@@ -35,7 +35,7 @@
    both, since the tokens change with the theme. Scoped under the diff's scroller (`.review-diff`: Review's stack, UX
    wave U5b, and the desk web app's one-file viewer, which imports this file), one step more specific than the
    library's own rules. Syntax colours are shiki's github-light and github-dark, as the transcript's code blocks (C6),
-   applied inline by the library. */
+   applied inline by the library, but for comments (below). */
 .review-diff .diff-tailwindcss-wrapper[data-theme] .diff-style-root {
   --diff-border--: var(--border);
   --diff-plain-content--: var(--bg);
@@ -62,6 +62,11 @@
 .review-diff .diff-tailwindcss-wrapper[data-theme] [data-state='plain'],
 .review-diff .diff-tailwindcss-wrapper[data-theme] [data-state='hunk'] {
   color: var(--fg);
+}
+/* Both of shiki's GitHub themes write comments in #6A737D, 2.6 to 1 on a dark added row and 4.1 on a light one. The
+   library inlines a token's colour as a custom property, so its value is what names a comment here. */
+.review-diff .diff-tailwindcss-wrapper .diff-line-syntax-raw [style*='#6A737D' i] {
+  color: var(--code-comment);
 }
 /* A line number is now a target. Context rows halve its opacity in a wrapper in
    Unified and inline on the number in Split. Use the same readable ink in both. */
