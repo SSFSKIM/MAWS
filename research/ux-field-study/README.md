@@ -12,13 +12,26 @@ Claude Desktop에서 가져올 것은 로고나 색상이 아니라 **시선이 
 
 ## 실제 앱에서 재생한 세 장면
 
-아래 이미지는 **ux-renewal의 아이콘 교체 후 Electron 앱**(`417b8366f`)을 캡처한 것이다. [행동별 대조와 구현 범위](../../docs/doperpowers/specs/2026-12-21-workstation-ux-design.md)에서 제안과 이번 구현을 구분한다.
+아래 이미지는 **ux-renewal의 Electron 앱**(첫 대화와 대기 요청 `417b8366f`, 모델 메뉴와 파일 `7920cf2fc`)을 캡처한 것이다. [행동별 대조와 구현 범위](../../docs/doperpowers/specs/2026-12-21-workstation-ux-design.md)에서 제안과 이번 구현을 구분한다.
 
 - [새 대화](draft.png) · [모델과 강도](options.png) — Harbour를 선택하고 한영 초안을 썼다. 모델 목록과 권한을 확인한 뒤에도 보내지 않았다.
 - [답변과 파일](depth.png) — 기록된 대화의 질문 내역을 접었다 펴고, 언급된 README.md를 열었다. 파일 트리는 미리보기 오른쪽에 있다.
 - [다른 세션의 요청](decision.png) — 승인을 기다리는 명령과 질문을 오가고 아무 결정도 하지 않은 채 초안의 커서로 돌아갔다.
 
 [Replay instructions and assertions](../../e2e/ux-shots.rig.ts) · The before build is `b9a33444d`. The transcript comes from the first three turns of the scrubbed [sheet session](../../test/fixtures/sheet-live/session.jsonl). The two outstanding requests use separate recorded protocol journals. Projects, titles, auxiliary history, files, unread flags and the unsent draft are staged in a scratch profile. This is not an owner's workspace or a live engine run. Each build is captured at 1440×900 and 960×760 in both themes. The model menu is an extra shot on the branch.
+
+### 파일에서 질문으로
+
+[다섯 장면 넘겨 보기](references/index.html) · [초안](references/draft-lines.png) · [960px 다크 모드](references/review-narrow.png)
+
+답을 읽다가 `store.ts`의 삭제 전 코드를 짚고, 지금 편집 중인 코드와 대조해 질문하는 상황이다. 다른 대화를 열거나 입력창을 옮기지 않는다.
+
+1. 답변 아래 [파일 이름](references/changes.png)을 누른다. 해당 턴에서 파일이 여러 번 바뀌었다면 각 편집 기록을 그대로 볼 수 있다.
+2. [변경 전 3행](references/review-line.png)의 말풍선을 누른다. 키보드로는 Tab으로 들어간 뒤 ↑↓로 행, ←→로 변경 전후를 고른다. 기존 줄 댓글은 +에 남아 있다.
+3. 작업 파일을 열고 1–2행을 고른 뒤 위쪽 말풍선을 누른다. [초안의 참조](references/reference.png)를 열면 당시 경로와 인용문을 확인하거나 하나만 제외할 수 있다. 소스는 선택이 없으면 커서가 있는 줄을 인용한다. 긴 인용은 2,048 UTF-16 코드 단위에서 잘림을 표시한다.
+4. Review로 돌아온 뒤에도 파일의 저장 전 편집과 초안은 그대로다. 원래 대화의 입력창에 안전하게 추가할 수 없으면 이유를 알리고 멈춘다. 다른 입력창으로 보내거나 나중에 자동으로 추가하지 않는다.
+
+이 장면은 `7920cf2fc`의 [Mac 재생 테스트](../../e2e/ux-shots.rig.ts)로 캡처했다. 위 세 장면과 달리 [테스트용 합성 편집 기록](../../test/fixtures/transcript/edit-and-receipt.jsonl)을 격리된 프로젝트의 세션 파일로 바꿔 넣었다. 기록 안의 테스트 성공 문구도 예시이며 실제 명령은 실행하지 않는다. 같은 실행 명령에 `UX_REFERENCES=1`과 별도 빈 `UX_OUT`을 지정하면 된다.
 
 ### 아이콘과 이전 제안
 
