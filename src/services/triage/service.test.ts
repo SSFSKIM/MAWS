@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +8,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { PersonFacts } from '@shared/triage/facts';
 import { COVERS_NOTHING } from '@shared/triage/state';
 import type { CommandInput, CommandOutput, EventPayload } from '@shared/ipc/schema';
-import { item } from '../../../test/support/builders';
+import { item, record } from '../../../test/support/builders';
 import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from '../index/index';
 import { startTriage, type TriageService } from './service';
@@ -127,6 +128,84 @@ describe('acts of a window', () => {
   });
 });
 
+describe('an act belongs to its conversation', () => {
+  const first = sessionIdFor(1);
+  const next = sessionIdFor(2);
+  const launch = () => index.sessions.createForLaunch(record('launch')).record.appId;
+  const covers = { waits: ['q1'], addressedAt: t(-1), errorAt: null };
+
+  it('goes with the history after /clear, including what an undo restores', () => {
+    const id = session();
+    act(id, 'snoozed', { until: t(2), covers });
+    act(id, 'completed');
+    changes = [];
+    index.sessions.bindEngineId(id, next);
+    const history = index.sessions.getByEngineId(first)!.appId;
+    expect(stored(id)).toMatchObject({ state: 'none', undoable: false, revision: 3 });
+    expect(stored(history)).toMatchObject({ state: 'completed', undoable: true, revision: 3 });
+    expect(changes).toEqual(expect.arrayContaining([stored(id), stored(history)]));
+    expect(call('triage.undo', { session: id, revision: 2 }).undone).toBe(false);
+    expect(call('triage.undo', { session: history, revision: 3 }).entry).toMatchObject({ state: 'snoozed', until: t(2), covers });
+  });
+
+  it('follows a confirmed continuation but not a provisional one that splits', () => {
+    const id = index.sessions.upsertFromSummary(summary({ sessionId: first, rootUuid: 'one' as never })).record.appId;
+    act(id, 'completed', { covers });
+    index.sessions.continueSession(first, next, 'registry');
+    index.sessions.applySummary(summary({ sessionId: next, rootUuid: 'one' as never }));
+    expect(stored(id)).toMatchObject({ state: 'completed', covers, revision: 1 });
+    index.sessions.continueSession(next, sessionIdFor(3), 'registry');
+    index.sessions.applySummary(summary({ sessionId: sessionIdFor(3), rootUuid: 'other' as never }));
+    expect(stored(id)?.state).toBe('none');
+    const history = index.sessions.getByEngineId(next)!.appId;
+    expect(stored(history)).toMatchObject({ state: 'completed', covers });
+    expect(index.sessions.getByEngineId(first)?.appId).toBe(history); // a file from before the confirmed move
+  });
+
+  it('keeps both acts when a discovered row yields to a live row doing /clear', () => {
+    const live = session();
+    const discovered = session(facts(), 2);
+    act(live, 'completed');
+    act(live, 'open');
+    act(discovered, 'snoozed', { covers });
+    index.sessions.bindEngineId(live, next);
+    expect(stored(live)).toMatchObject({ state: 'snoozed', revision: 3, covers });
+    expect(stored(discovered)).toMatchObject({ state: 'none', revision: 2 });
+    expect(stored(index.sessions.getByEngineId(first)!.appId)).toMatchObject({ state: 'open', revision: 3 });
+  });
+
+  it('keeps an act made before the first binding, even when the old file is discovered after /clear', () => {
+    const id = launch();
+    act(id, 'snoozed');
+    index.sessions.bindEngineId(id, first);
+    expect(stored(id)?.state).toBe('snoozed');
+    index.sessions.bindEngineId(id, next);
+    expect(stored(id)?.state).toBe('none');
+    expect(call('triage.list').entries).toHaveLength(1);
+    act(id, 'completed');
+    expect(stored(session())?.state).toBe('snoozed');
+    expect(stored(id)?.state).toBe('completed');
+  });
+
+  it('repairs a rebind from a build that only writes sessions when the index opens', async () => {
+    const id = session();
+    act(id, 'snoozed', { covers });
+    const other = session(facts(), 2);
+    await stop();
+    index.close();
+    const path = join(dir.path, 'index.sqlite');
+    const previous = new DatabaseSync(path);
+    try {
+      previous.prepare('UPDATE sessions SET engine_session_id = NULL WHERE app_id = ?').run(id);
+      previous.prepare('UPDATE sessions SET engine_session_id = ? WHERE app_id = ?').run(first, other);
+      previous.prepare('UPDATE sessions SET engine_session_id = ? WHERE app_id = ?').run(next, id);
+    } finally { previous.close(); }
+    index = new Index(path);
+    expect(index.triage.get(id)?.state).toBe('none');
+    expect(index.triage.get(other)).toMatchObject({ state: 'snoozed', covers });
+  });
+});
+
 describe('the sessions an earlier build hid', () => {
   it('are snoozed until woken, once, and never over an act', () => {
     const [failed, completed] = [session(facts({ error: { uuid: randomUUID() as never, at: t(-1) } })), session(facts(), 2)];
@@ -200,6 +279,23 @@ describe('acts a terminal hands over', () => {
     await settle();
     await emptied();
     expect(stored(id)).toMatchObject({ state: 'completed' });
+  });
+
+  it('stay pending while a successor may still split off', async () => {
+    const id = session();
+    await stop();
+    const next = sessionIdFor(2);
+    index.sessions.continueSession(sessionIdFor(1), next, 'registry');
+    const { path } = hand({ sessionId: next, at: t(-1) });
+    session(facts(), 3);
+    const other = hand({ sessionId: sessionIdFor(3) });
+    start();
+    await vi.waitFor(() => expect(existsSync(other.path)).toBe(false));
+    expect(existsSync(path)).toBe(true);
+    expect(stored(id)).toBeNull();
+    index.sessions.applySummary(summary({ sessionId: next }));
+    await emptied();
+    expect(stored(id)?.state).toBe('completed');
   });
 
   it('cover what had happened by then, and no later question or message', async () => {

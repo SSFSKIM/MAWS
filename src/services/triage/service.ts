@@ -80,7 +80,10 @@ export function startTriage(deps: TriageDeps): TriageService {
   const handovers = new Handovers({
     directory: deps.directory,
     ready: deps.ready,
-    known: (sessionId: SessionId) => index.sessions.getByEngineId(sessionId) !== null,
+    known: (sessionId: SessionId) => {
+      const record = index.sessions.getByEngineId(sessionId);
+      return record !== null && record.engineSessionId === index.sessions.describedSessionOf(record.appId);
+    },
     handed: (id) => store.handed(id),
     apply,
     drop: (id) => store.hand(id, null, () => false),

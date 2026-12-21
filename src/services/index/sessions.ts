@@ -497,12 +497,17 @@ export class SessionStore {
       // its next summary is read again, its size not stored (the panel's scalpel-4#5)
       if (phase2 && !summary.hasMessages) return { ignored: true as const };
       let split: TranscriptSummary | null = null; // the old transcript's summary, when the roots say Y does not repeat it
+      let earlier: EntryRow[] = [];
       if (existing !== null && phase2) {
         const previous = existing.summary === null ? null : (JSON.parse(existing.summary) as TranscriptSummary);
         const path = this.path(existing);
         if (existing.root_uuid !== null && summary.rootUuid !== null && existing.root_uuid !== summary.rootUuid) {
           // §3, "The check": Y does not repeat X's history, so the two are kept apart, which is `/clear`'s outcome
           for (const entry of path) this.db.run("UPDATE session_continuations SET state = 'apart', app_id = NULL WHERE engine_session_id = ? AND successor = ?", entry.engine_session_id, entry.successor);
+          // Earlier confirmed moves belong to the history, not to this unrelated successor. Detach them before
+          // deriving either record, so neither its facts nor later hand-overs cross the split.
+          earlier = this.db.all<EntryRow>("SELECT * FROM session_continuations WHERE app_id = ? AND state = 'joined'", existing.app_id);
+          if (earlier.length) this.db.run("DELETE FROM session_continuations WHERE app_id = ? AND state = 'joined'", existing.app_id);
           split = previous;
         } else if (previous !== null && path.length > 0) this.keepSummary(path[0], previous);
       }
@@ -601,7 +606,10 @@ export class SessionStore {
       if (phase2) this.bindingChanged(appId); // board 940: the binding moves to the successor's transcript
       if (projectId !== null && existing.project_id !== projectId) this.projects.sessionJoined(projectId); // the project registry
       this.refoldFamilyOf(existing, family); // E3
-      if (split !== null) this.applySummary(split); // board 940: the old transcript is a row of its own
+      if (split !== null) {
+        const history = this.applySummary(split);
+        if ('record' in history) for (const edge of earlier) this.db.insert('session_continuations', { ...edge, app_id: history.record.appId });
+      }
       return { record: this.requireRecord(appId), created: false, advanced };
     });
   }
