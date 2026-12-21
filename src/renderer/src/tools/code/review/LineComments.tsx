@@ -133,9 +133,13 @@ export function useLineComments(input: { appSessionId: AppSessionId; hostId: str
         if (!commit) return;
         comparison = `Commit ${commit}`;
       } else if (scope === 'branch' && branch) comparison += ` since ${branch}`;
-      addLineToChat(appSessionId, { path: side === 'old' ? (section.file.oldPath ?? path) : path, from: line, side, scope: comparison, quote });
+      // The draft may be sent after a cwd change. Only Git comparisons name the
+      // displayed checkout: a recorded path belongs to its turn, a commit path to its SHA.
+      const selected = side === 'old' ? (section.file.oldPath ?? path) : path;
+      const named = scope === 'turn' ? selected : anchorPathOf({ path: selected }, repoRoot, commit);
+      if (named !== null) addLineToChat(appSessionId, { path: named, from: line, side, scope: comparison, quote });
     },
-    [sections, scope, turnId, commit, branch, appSessionId],
+    [sections, repoRoot, scope, turnId, commit, branch, appSessionId],
   );
 
   return { key, card: placed.card, waiting: placed.waiting, unplaced: placed.unplaced, opened: ours, holdPath: placed.holdPath, rows: placed.rows, addable, add, addToChat };

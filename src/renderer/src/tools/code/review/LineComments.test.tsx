@@ -33,7 +33,8 @@ import { commitLineAnchor, registerCommentComposer } from '../anchor/anchor';
 import { useViewer } from '../viewer/viewer-store';
 import { DiffTab, resetDiffTabs } from './DiffTab';
 import { UNPLACED_ROWS_SHOWN } from './UnplacedComments';
-import { reviewLayout } from './measure';
+import { installResizeObserver } from '../../../test-support/resize';
+import { reviewLayout, SPLIT_MIN_WIDTH } from './measure';
 import { REVIEW_SCOPE_BYTES_CAP } from './review-model';
 import { useReview } from './review-store';
 import { useBranchReads } from './branch-read';
@@ -264,6 +265,7 @@ describe('comments on lines in Review', () => {
     resetPlaceNotes();
     useBranchReads.getState().reset(); // UX wave U5b-2: a case that serves the reads holds the branch read
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   // The ordinary comment scenarios below run without a roster, using git.diff.
@@ -273,11 +275,15 @@ describe('comments on lines in Review', () => {
     act(() => useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: T0, generation: 0, capabilities: ['rl2.git-reads'] }]));
   }
 
+  function renameReport() {
+    main.state.files = [{ ...FILES()[0], oldPath: 'src/plain.ts' }];
+    main.state.patch = REPORT().replaceAll('a/src/report.ts', 'a/src/plain.ts').replace('index 1..2 100644', 'rename from src/plain.ts\nrename to src/report.ts');
+  }
+
   it('adds either side of a renamed file in a commit to the draft without opening a comment or sending', async () => {
     serveGitReads();
     const commit = 'abcdef0123456789abcdef0123456789abcdef01';
-    main.state.files = [{ ...FILES()[0], oldPath: 'src/plain.ts' }];
-    main.state.patch = REPORT().replaceAll('a/src/report.ts', 'a/src/plain.ts').replace('index 1..2 100644', 'rename from src/plain.ts\nrename to src/report.ts');
+    renameReport();
     render(<DiffTab tab={{ id: `diff:${A}:commit:${commit}`, kind: 'diff', appSessionId: A, ref: `commit:${commit}`, pinned: false }} />);
     await drawn('src/report.ts');
     const body = bodyOf('src/report.ts')!;
@@ -293,16 +299,21 @@ describe('comments on lines in Review', () => {
     expect(main.callsOf('session.send')).toEqual([]);
   });
 
-  it.each([['staged', 'Staged'], ['branch', 'This branch since origin/main']])('keeps the %s comparison scope over a context line on either side', async (ref, scope) => {
+  it.each([['uncommitted', 'Uncommitted'], ['staged', 'Staged'], ['branch', 'This branch since origin/main']])('names the checkout and renamed side of context lines in %s even from a subdirectory', async (ref, scope) => {
     serveGitReads();
+    renameReport();
+    useSessions.setState((s) => ({ records: new Map(s.records).set(A, record(A, { directory: '/repo/subdir' })) }));
     render(<DiffTab tab={{ id: `diff:${A}:${ref}`, kind: 'diff', appSessionId: A, ref, pinned: false }} />);
     await drawn('src/report.ts');
     const body = bodyOf('src/report.ts')!;
     for (const side of ['old', 'new'] as const) {
       fireEvent.mouseMove(body.querySelector(`[data-line-${side}-num="10"]`)!);
       fireEvent.click(within(body).getByRole('button', { name: 'Add to chat' }));
-      expect(addLineToChat).toHaveBeenLastCalledWith(A, { path: 'src/report.ts', from: 10, side, scope, quote: 'function cell(value) {' });
     }
+    expect(addLineToChat.mock.calls).toEqual([
+      [A, { path: '/repo/src/plain.ts', from: 10, side: 'old', scope, quote: 'function cell(value) {' }],
+      [A, { path: '/repo/src/report.ts', from: 10, side: 'new', scope, quote: 'function cell(value) {' }],
+    ]);
   });
 
   it.each([false, true])('lets the keyboard and pointer pick either side in Split, with a single Add to chat stop per block (wrap: %s)', async (wrap) => {
@@ -318,9 +329,9 @@ describe('comments on lines in Review', () => {
     await user.tab();
     expect(document.activeElement).toBe(action);
     await user.keyboard('{ArrowDown}{ArrowDown}{ArrowLeft}{Enter}');
-    expect(addLineToChat).toHaveBeenLastCalledWith(A, { path: 'src/report.ts', from: 12, side: 'old', scope: 'Uncommitted', quote: 'return value;' });
+    expect(addLineToChat).toHaveBeenLastCalledWith(A, { path: '/repo/src/report.ts', from: 12, side: 'old', scope: 'Uncommitted', quote: 'return value;' });
     await user.keyboard('{ArrowRight}{Enter}');
-    expect(addLineToChat).toHaveBeenLastCalledWith(A, { path: 'src/report.ts', from: 12, side: 'new', scope: 'Uncommitted', quote: 'return quoted(value);' });
+    expect(addLineToChat).toHaveBeenLastCalledWith(A, { path: '/repo/src/report.ts', from: 12, side: 'new', scope: 'Uncommitted', quote: 'return quoted(value);' });
     act(() => action.blur());
     for (const side of ['old', 'new'] as const) {
       const row = lineRow('src/report.ts', side, 12)!;
@@ -329,6 +340,37 @@ describe('comments on lines in Review', () => {
       expect(addLineToChat).toHaveBeenLastCalledWith(A, expect.objectContaining({ side, from: 12 }));
     }
     expect(addLineToChat).toHaveBeenCalledTimes(4);
+  });
+
+  it.each(['Unified', 'wrapped Split'])('keeps the focused Add to chat line and navigates the new rows after changing Split to %s', async (layout) => {
+    const user = userEvent.setup();
+    const { resize } = installResizeObserver();
+    let width = 720;
+    vi.spyOn(reviewLayout, 'width').mockImplementation((element) => (element.matches('[data-review]') ? width : 0));
+    await mountReview();
+    await user.click(screen.getByRole('button', { name: 'View' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Split' }));
+    const body = bodyOf('src/report.ts')!;
+    await painted(() => body.querySelector('tr[data-side="old"] [data-line-num="12"]') !== null);
+    const action = within(body).getByRole('button', { name: 'Add to chat' });
+    act(() => action.focus());
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowLeft}');
+
+    if (layout === 'Unified') {
+      width = SPLIT_MIN_WIDTH - 1;
+      resize(document.querySelector('[data-review]')!, { width, height: 600 });
+      await painted(() => body.querySelector('[data-line-old-num="12"]') !== null);
+    } else {
+      act(() => useViewer.getState().setWrap(true));
+      await painted(() => body.querySelector('td[data-side="old"] [data-line-num="12"]') !== null);
+    }
+    expect(document.activeElement).toBe(action);
+    await user.keyboard('{Enter}{ArrowDown}{Enter}');
+    // In Unified, the addition follows the deletion; Split pairs them on one row.
+    expect(addLineToChat.mock.calls).toEqual([
+      [A, expect.objectContaining({ side: 'old', from: 12, quote: 'return value;' })],
+      [A, layout === 'Unified' ? expect.objectContaining({ side: 'new', from: 12 }) : expect.objectContaining({ side: 'old', from: 13 })],
+    ]);
   });
 
   it('retires a keyboard target when the diff is replaced, even if the new line has the same number', async () => {
@@ -342,7 +384,7 @@ describe('comments on lines in Review', () => {
     expect(addLineToChat).not.toHaveBeenCalled();
     fireEvent.mouseMove(body.querySelector('[data-line-new-num="12"]')!);
     fireEvent.click(within(body).getByRole('button', { name: 'Add to chat' }));
-    expect(addLineToChat).toHaveBeenCalledWith(A, { path: 'src/report.ts', from: 12, side: 'new', scope: 'Uncommitted', quote: 'return escaped(value);' });
+    expect(addLineToChat).toHaveBeenCalledWith(A, { path: '/repo/src/report.ts', from: 12, side: 'new', scope: 'Uncommitted', quote: 'return escaped(value);' });
   });
 
   it('opens the card under a line of either side with “Send to main” ticked; the anchor is the absolute path and the line, with side old for a removed line', async () => {
@@ -1046,8 +1088,7 @@ describe('comments on lines in Review', () => {
       return divider.turnId;
     }
 
-    it('distinguishes identical context lines shown for successive edits of a turn', async () => {
-      const path = '/repo/two.ts';
+    it.each(['/repo/two.ts', 'two.ts'])('preserves the recorded path %s and distinguishes identical context lines in successive edits', async (path) => {
       const turnId = await lastTurn(path);
       for (const block of bodyOf(path)!.querySelectorAll<HTMLElement>('[data-review-block]')) {
         fireEvent.mouseMove(block.querySelector('[data-line-new-num="9"]')!);

@@ -90,10 +90,22 @@ export function ChatLineAction({ add, children }: { add?: (side: LineSide, line:
       if (document.activeElement === action) action.scrollIntoView({ block: 'nearest' });
     };
     position();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(position);
-    observer.observe(root);
-    return () => observer.disconnect();
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(position);
+    resize?.observe(root);
+    // Split, Unified and wrap can replace the tables without resizing the block.
+    // The library may mount the replacement rows after paint. Keep the coordinate
+    // through that gap, but never use the retired table for a press or navigation.
+    const redraw = new MutationObserver(() => {
+      if (root.contains(at.cell)) return;
+      rows.current = null;
+      const cell = root.querySelector<HTMLElement>(`[data-line-${at.side}-num="${at.line}"], [data-side="${at.side}"] [data-line-num="${at.line}"]`);
+      if (cell) setAt(pick(cell));
+    });
+    redraw.observe(root, { childList: true, subtree: true });
+    return () => {
+      resize?.disconnect();
+      redraw.disconnect();
+    };
   }, [at]);
 
   if (!add) return children;
