@@ -27,7 +27,7 @@
   font-size: var(--text-ui-sm);
   text-align: left;
 }
-.transcript-disclosure:is(button:hover, [aria-expanded="true"]) { color: var(--fg); }
+button.transcript-disclosure:hover, .transcript-disclosure[aria-expanded="true"] > .transcript-chevron { color: var(--fg); }
 .transcript-chevron { width: 12px; height: 12px; flex: none; }
 [aria-expanded="true"] > .transcript-chevron { transform: rotate(90deg); }
 .transcript button:focus-visible, .transcript a:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius-sm); }
@@ -265,7 +265,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
   border-radius: var(--radius);
   background: var(--bg-raised);
 }
-.transcript-prose [data-streamdown="code-block"] { background: color-mix(in oklab, var(--fg) 3%, var(--bg-raised)); }
+.transcript-prose [data-streamdown="code-block"] { background: color-mix(in srgb, var(--fg) 3%, var(--bg-raised)); }
 .transcript-prose [data-streamdown="code-block-body"] { font-size: var(--text-code); line-height: 1.55; }
 .transcript-prose pre code { font-size: inherit; }
 .transcript-prose th { font-weight: 600; background: var(--bg-hover); }
