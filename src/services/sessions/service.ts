@@ -13,7 +13,6 @@
 // set of MAWS's tools from the machine's default; `patch` refuses a set on a fork and drops the key at the full set.
 import { NO_USER_DEFAULTS } from '../settings/user-engine-defaults'; // W3
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AppSessionId, MessageUuid, ProjectId } from '@shared/graph/ids';
 import { HANDOVER_REINIT_FAILED } from '@shared/graph/enums'; // P5 O16 M3b
@@ -49,7 +48,8 @@ import { screenshotPreview } from '@shared/anchor/screenshot'; // E11 F2b (Q4); 
 import { InvalidSideInput } from '@shared/anchor/invalid';
 import { sendToMain, type SendToMainInput, type SendToMainOutput } from '../side/send-to-main';
 // E3 end
-import { trustKeyOf, trustStateOf, type TrustDeps } from './trust';
+import { homeOf, trustKeyOf, trustStateOf, type TrustDeps } from './trust';
+import { awaitsChatFolder } from '@shared/machine/chat-folder';
 import { findPane, paneCall, readProcesses } from './pane-holder';
 import { pauseTakeOver, until } from './pause-take-over';
 import { holderAuthority } from './holders';
@@ -221,6 +221,7 @@ export class SessionService {
         return sent;
       },
       env,
+      chatFolders: this.deps.chatFolders,
       replay: this.deps.replay ?? null,
       settings: this.deps.settings ?? readSettings,
       userDefaults: this.deps.userDefaults ?? (async () => NO_USER_DEFAULTS), // W3
@@ -533,9 +534,10 @@ export class SessionService {
   }
 
   // The location a project choice moves a New chat to when the patch names none: the project's directory, or for
-  // "Don't work in a project" (null) the home directory the engine receives, whose session lists under Other sessions.
+  // "Don't work in a project" (null) the home directory the engine receives, which stands for the folder of its own the
+  // chat gets when its first message is sent (awaitsChatFolder; 2026-12-22): nothing is made before that.
   private projectChoiceLocation(projectId: ProjectId | null): Location {
-    if (projectId === null) return { kind: 'directory', path: this.s.env.HOME ?? homedir() };
+    if (projectId === null) return { kind: 'directory', path: homeOf(this.s.env) };
     const location = this.projectLocation(projectId);
     if (location === null) throw new IntentRefused('invalid', `projectId: unknown project ${projectId}`, 'projectId');
     return location;
@@ -571,7 +573,7 @@ export class SessionService {
         if (intent.progress.worktree !== null) next = { ...next, progress: { ...next.progress, worktree: null } }; // an existing worktree's note: the next start re-reads it
       }
       if (patch.location !== undefined || patch.additionalDirectories !== undefined) {
-        this.rule(await checkAdditionalDirectories(next, next.location === null ? null : await sessionDirectoryOf(s, next.location)));
+        this.rule(await checkAdditionalDirectories(next, next.location === null || awaitsChatFolder(next, homeOf(s.env)) ? null : await sessionDirectoryOf(s, next.location)));
       }
       next = await this.bindTrust(next, patch.location !== undefined, patch.trust);
       return this.putIntent(next);
@@ -783,12 +785,13 @@ export class SessionService {
   // P2-A: registered in the caller's tick when nothing is in flight (before readiness, as an acquisition registers), so
   // an acquisition arriving after it joins this start; its end is the setup's own `ready` or `failed`. With a run in
   // flight the join is decided once ready, when the intents are loaded.
-  startSession(appSessionId: AppSessionId, args: { message: FirstMessage | null; options: StartOptions }): Promise<StartOutcome> {
+  // `inHome`: a `~` spawn's, which named the machine's home itself (spawn.ts); no command's input carries it.
+  startSession(appSessionId: AppSessionId, args: { message: FirstMessage | null; options: StartOptions; inHome?: true }): Promise<StartOutcome> {
     const early = this.inflight.has(appSessionId) ? null : this.inflight.open(appSessionId, this.deps.intents.get(appSessionId) !== null ? 'setup' : 'record-start', args.options);
     return this.startWhenReady(appSessionId, args, early);
   }
 
-  private async startWhenReady(appSessionId: AppSessionId, args: { message: FirstMessage | null; options: StartOptions }, early: Registration | null): Promise<StartOutcome> {
+  private async startWhenReady(appSessionId: AppSessionId, args: { message: FirstMessage | null; options: StartOptions; inHome?: true }, early: Registration | null): Promise<StartOutcome> {
     try {
       await this.ready();
     } catch (error) {
@@ -905,7 +908,7 @@ export class SessionService {
 
   // The start guards (start-guards.ts). One that could not answer (the relay check, a fail-closed holder read, a git
   // failure) hands the message back as a rejection does, then fails the command with its error.
-  private async guardIntent(s: Setup, intentIn: SetupIntent, args: { message: FirstMessage | null; options: StartOptions }): Promise<Guarded> {
+  private async guardIntent(s: Setup, intentIn: SetupIntent, args: { message: FirstMessage | null; options: StartOptions; inHome?: true }): Promise<Guarded> {
     try {
       return await guardIntentStart(s, this.guardContext, intentIn, args);
     } catch (error) {

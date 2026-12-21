@@ -205,6 +205,9 @@ describe('scm service stages, unstages, discards and commits against a real repo
       expect(await scm.coversHomeAt(join(repo.root, 'proj'), [repo.root])).toBe(true); // a folder of the home's repository
       expect(await scm.coversHomeAt(other.root, [repo.root])).toBe(false); // a repository of its own
       expect(await scm.coversHomeAt(join(repo.root, 'proj'), [other.root])).toBe(false);
+      const own = join(repo.root, 'MAWS', '2026-12-22-a2b7'); // a chat's own folder is as far out of reach as the home it stands for
+      mkdirSync(own, { recursive: true });
+      expect(await scm.coversHomeAt(own, [other.root])).toBe(true);
     } finally {
       other.dispose();
     }

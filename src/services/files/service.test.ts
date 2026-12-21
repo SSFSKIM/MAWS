@@ -4707,6 +4707,18 @@ describe('files service: the folders the record’s two facts name', () => {
     await expect(svc.read({ appSessionId: A, path: join(p.beside, 'README.md') }, UNCLAIMED)).rejects.toThrow(OUT);
   });
 
+  // 2026-12-22: the own folder of a chat in no project is out of a remote caller's reach as the home it stands for is
+  it('drops the own folder of a chat in no project for a remote caller, and keeps it for this machine’s', async () => {
+    const own = join(p.base, 'MAWS', '2026-12-22-a2b7');
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, 'notes.md'), 'mine\n');
+    records.set(A, { directory: own, additionalDirectories: [], worktree: null });
+    const svc = service({ homes: HOMES });
+    expect((await svc.read({ appSessionId: A, path: join(own, 'notes.md') })).content).toBe('mine\n');
+    await expect(rootNames(svc, true)).rejects.toThrow(OUT);
+    await expect(svc.read({ appSessionId: A, path: join(own, 'notes.md') }, UNCLAIMED)).rejects.toThrow(OUT);
+  });
+
   it.each(ADMISSION_CASES)('reads under a fact’s folder only where the table admits it: %s', async (_name, make) => {
     const { record, admitted } = make(p);
     records.set(A, record);

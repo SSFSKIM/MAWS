@@ -101,7 +101,7 @@ describe('session service', () => {
         expect(await h.service.patch(id, { projectId: second.id })).toMatchObject({ projectId: second.id, location: { kind: 'directory', path: second.directory }, trust: 'unanswered', trustKey: null });
       });
 
-      it('"Don\'t work in a project" (null) runs in the home directory; an unknown project is refused naming the field', async () => {
+      it('"Don\'t work in a project" (null) stands at the home directory until Send; an unknown project is refused naming the field', async () => {
         const project = h.index.projects.add(h.work);
         const { appSessionId: id } = await h.service.create({ projectId: project.id, location: null });
         expect(await h.service.patch(id, { projectId: null })).toMatchObject({ projectId: null, location: { kind: 'directory', path: h.env.HOME } });
@@ -231,7 +231,7 @@ describe('session service', () => {
     });
 
     it('the home directory attests per launch with no bootstrap and succeeds though the engine records nothing', async () => {
-      const id = await create(h.home);
+      const id = (await h.service.create({ projectId: h.index.projects.add(h.home).id, location: null })).appSessionId; // the home as a project: a chat in none gets a folder of its own (chat-folders.test.ts)
       h.host.script = () => ({ recorded: false });
       await h.service.startSession(id, { message: null, options: { trust: 'accepted' } });
       expect(await h.settled(id)).toMatchObject({ phase: 'ready', outcome: { firstTurn: 'none' } });
