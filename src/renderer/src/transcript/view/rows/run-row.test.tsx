@@ -274,14 +274,15 @@ describe('a run folded while its thought streams', () => {
 });
 
 describe('a thought after a single call', () => {
-  it('while the turn is open, a line and the live label under it; at the close, the call’s row and then the thought’s, the thought’s only if it has text', async () => {
+  it('while the turn is open, a line and the live label under it; at the close, the call’s row and then the thought’s, its time alone when it has no text', async () => {
     for (const text of ['Checking once more.', '']) {
       const s = await scene((b) => command(b, 't1'));
       s.step((b) => delta(b, 'm2', 0, ''));
       expect(s.order()).toEqual(['group group:cell:t1']);
       expect(s.run().querySelector(':scope > .transcript-thinking [data-shimmer]')).not.toBeNull();
       s.step((b) => { thought(b, 'm2', 0, text, 4_000); b.text('m2', 1, 'Done.'); b.end(['u1']); });
-      expect(s.order()).toEqual(text ? ['cell cell:t1', 'thinking think:m2:0', 'assistant_text text:m2:1'] : ['cell cell:t1', 'assistant_text text:m2:1']);
+      expect(s.order()).toEqual(['cell cell:t1', 'thinking think:m2:0', 'assistant_text text:m2:1']);
+      expect(document.querySelector('[data-kind="thinking"] button') === null).toBe(text === '');
       cleanup();
     }
   });

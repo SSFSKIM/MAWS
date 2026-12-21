@@ -26,10 +26,11 @@ export interface FrameProps {
   docked?: ReactNode; // a docked card, in the draft's place; null or absent: the draft shows
   onOpen?(what: 'models' | 'rules'): void; // a chip showing an engine read opened: the composer reads it then, not per mount
   ring?: ReactNode; // W2: the session's context ring, in the toolbar
+  running?: ReactNode; // a started session's running work, at the right end of the location row
   bar?: boolean; // UX wave U10b (§F.3): the float's bar, the box alone
 }
 
-export function Frame({ appSessionId, bindings, cwd, unstarted = false, machine, dirty, attachments, editorHandle, editor, submit, docked = null, onOpen, ring = null, bar = false }: FrameProps) {
+export function Frame({ appSessionId, bindings, cwd, unstarted = false, machine, dirty, attachments, editorHandle, editor, submit, docked = null, onOpen, ring = null, running = null, bar = false }: FrameProps) {
   const isDocked = docked !== null && docked !== undefined;
   const strip = <AttachmentStrip attachments={attachments} onRemove={(id) => editorHandle.current?.removeAttachment(id)} />;
   return (
@@ -70,6 +71,7 @@ export function Frame({ appSessionId, bindings, cwd, unstarted = false, machine,
                   <span className="truncate">{machine}</span>
                 </span>
               )}
+              {running}
             </div>
           )}
         </div>

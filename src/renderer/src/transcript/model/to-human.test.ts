@@ -341,7 +341,7 @@ describe('the recorded P4-R7 sessions', () => {
       const shown = expanded(reduce(events));
       expect(ofKind(shown, 'to_human')).toEqual([]);
       const read = reading(shown);
-      const lost = read.filter((line) => line.startsWith('thinking: '));
+      const lost = read.filter((line) => /^thinking: ./.test(line)); // another thought has no text, its time alone where one was recorded
       expect(lost).toEqual([expect.stringMatching(/^thinking: Stage 2 restored 34 of the 37 missing labels/)]);
       expect(read.filter((line) => !line.startsWith('Bash') && !line.startsWith('thinking'))).toEqual([
         expect.stringMatching(/^commentary: <message>Stage 1 of 4 done/),

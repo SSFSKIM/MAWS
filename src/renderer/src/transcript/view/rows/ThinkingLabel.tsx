@@ -4,17 +4,19 @@
 // the warning colour between 10 and 20 s as the CLI's does (`thinkingWarmth`); Codex's shimmer sweeps the text while it
 // is live, static under reduced motion (transcript.css, `.transcript-shimmer`). UX wave U2 (O-27; the owner's answer
 // "The label only"): it reads the label and nothing else for as long as the thought runs; the summary's text is read by
-// opening the line (Thinking.tsx).
+// opening the line (Thinking.tsx). A finished thought keeps the colour it had reached, still (the owner's note of
+// 2026-12-22).
 import type { CSSProperties, ReactNode } from 'react';
-import { liveThinkingLabel, thinkingWarmth } from '../../model/copy';
+import { liveThinkingLabel, thinkingLabel, thinkingWarmth } from '../../model/copy';
 import { useTranscriptContext } from '../context';
 import { useWorkingMs } from './parts';
 
+const warmthStyle = (warmth: number) => ({ '--thinking-warmth': `${warmth * 100}%` }) as CSSProperties;
+
 // Text under the shimmer, in its own colour turned `warmth` of the way to the warning colour.
 export function Shimmer({ children, warmth = 0 }: { children: ReactNode; warmth?: number }) {
-  const style = { '--thinking-warmth': `${warmth * 100}%` } as CSSProperties;
   return (
-    <span className="transcript-shimmer" data-shimmer="" data-warmth={warmth} style={style}>
+    <span className="transcript-shimmer" data-shimmer="" data-warmth={warmth} style={warmthStyle(warmth)}>
       {children}
     </span>
   );
@@ -24,4 +26,10 @@ export function LiveThinkingLabel({ startedAt, clock = 'events' }: { startedAt: 
   const { storeKey } = useTranscriptContext();
   const elapsedMs = useWorkingMs(storeKey, startedAt, clock);
   return <span className="transcript-thinking-summary"><Shimmer warmth={thinkingWarmth(elapsedMs)}>{liveThinkingLabel(elapsedMs)}</Shimmer></span>;
+}
+
+export function FinishedThinkingLabel({ ms }: { ms: number | null }) {
+  const label = thinkingLabel(false, ms);
+  const warmth = ms === null ? 0 : thinkingWarmth(ms);
+  return warmth === 0 ? label : <span className="transcript-thought-warm" data-warmth={warmth} style={warmthStyle(warmth)}>{label}</span>;
 }

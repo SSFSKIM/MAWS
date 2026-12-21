@@ -1,17 +1,16 @@
 // A thinking block as a row (in a turn without tools, or beside work that is not a run) and as a thought line inside a
 // run: a disclosure reading the live thinking label while it streams (W8: the CLI's tier, effort and time, under Codex's
 // shimmer) and `Thought for {t}` after, its text bounded when open. A thought with no text has nothing to open: its
-// label starts where a line with a chevron starts its label (UX wave U2, decision 12). A completed block with no text
-// has no row outside a run (derive.ts, groups.ts: W1).
+// label starts where a line with a chevron starts its label (UX wave U2, decision 12). A completed block with neither
+// text nor a recorded second has no row outside a run (derive.ts, groups.ts).
 import { liveBlockBuffer, useTranscriptStore } from '../../../stores/transcript';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 import { DisclosureBody } from '../../../ui/disclosure';
-import { thinkingLabel } from '../../model/copy';
 import { joinThoughts } from '../../model/groups';
 import type { Row, TurnId } from '../../model/rows';
 import { useDisclosure, useTranscriptContext } from '../context';
 import { Chevron } from './parts';
-import { LiveThinkingLabel } from './ThinkingLabel';
+import { FinishedThinkingLabel, LiveThinkingLabel } from './ThinkingLabel';
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
 // UX wave U2 (O-27; the U2a document, M4 "One component, two identities", Interfaces §C): `id` keys the disclosure (a
@@ -34,7 +33,7 @@ export function ThoughtLine({ id, turnId, live, text, fallback = '', ms, clock }
   const buffer = useWhileShown(transcriptStore, (state) => (live !== null && turnId !== null ? liveBlockBuffer(state.entries[storeKey], turnId, live.block) : null)); // perf-under-load M7: held while not shown
   const [open, toggle] = useDisclosure(id);
   const shown = live !== null ? joinThoughts([text, buffer ?? fallback]) : text;
-  const label = live !== null ? <LiveThinkingLabel startedAt={live.at} clock={clock} /> : thinkingLabel(false, ms);
+  const label = live !== null ? <LiveThinkingLabel startedAt={live.at} clock={clock} /> : <FinishedThinkingLabel ms={ms} />;
   if (shown.trim() === '') {
     return (
       <div className="transcript-thinking">

@@ -78,6 +78,7 @@ import { workingFolder } from '@shared/sessions/working-folder';
 import { ResubmitLine } from './InlineEdit'; // W3 (B6)
 import { endedBindings, intentBindings, workspaceDirectoriesOf, type FrameBindings } from './frame/bindings';
 import { ContextRing } from './frame/ContextRing';
+import { RunningMarkers } from './frame/RunningMarkers';
 import { Frame } from './frame/Frame';
 import { ComposerBarContext } from './frame/bar'; // UX wave U10b (O-43, §F.3)
 import { PluginBand, PluginHint } from './frame/PluginSites'; // R2
@@ -696,6 +697,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         cwd={cwd}
         dirty={repo?.status?.dirty ?? false}
         ring={unstarted ? null : <ContextRing appSessionId={appSessionId} />}
+        running={unstarted ? null : <RunningMarkers appSessionId={appSessionId} />}
         attachments={attachmentsOf(doc)}
         editorHandle={handle}
         editor={

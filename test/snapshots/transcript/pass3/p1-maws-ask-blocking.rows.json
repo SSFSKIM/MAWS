@@ -21,6 +21,17 @@
     "turnId": "turn:6ba4fc44-c08d-4db3-97ae-16e0152d9ba9"
   },
   {
+    "at": "2026-10-06T06:35:20.879Z",
+    "durationMs": 1494,
+    "id": "think:msg_011CfkX5Er64vQi8s7tMHdfu:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "f6500b0a-7446-47c0-9da8-e0b0605e4efe",
+    "recordedMs": 1494,
+    "text": "",
+    "turnId": "turn:6ba4fc44-c08d-4db3-97ae-16e0152d9ba9"
+  },
+  {
     "at": "2026-10-06T06:35:22.374Z",
     "blockIndex": 1,
     "id": "text:msg_011CfkX5Er64vQi8s7tMHdfu:1",
@@ -182,6 +193,17 @@
     "state": "answered",
     "title": null,
     "toolUseId": "toolu_012dCG4TE89gS8BSqhFFZnjS",
+    "turnId": "turn:6ba4fc44-c08d-4db3-97ae-16e0152d9ba9"
+  },
+  {
+    "at": "2026-10-06T06:35:26.619Z",
+    "durationMs": 1097,
+    "id": "think:msg_011CfkX5ezeXJN1M6FSy6PPX:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "5188dd4c-a67d-4b7f-9829-4e8aa7d5cf44",
+    "recordedMs": 1097,
+    "text": "",
     "turnId": "turn:6ba4fc44-c08d-4db3-97ae-16e0152d9ba9"
   },
   {

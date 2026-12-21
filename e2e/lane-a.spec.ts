@@ -807,6 +807,27 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(background.getByRole('button', { name: 'Background 1 running', exact: true })).toBeVisible();
     const [agentsBox, tasksBox] = [await subagents.boundingBox(), await background.boundingBox()];
     expect(agentsBox !== null && tasksBox !== null && agentsBox.y < tasksBox.y, 'Agents above Background').toBe(true);
+    // The same counts at the right end of the row under the composer. In a row with no room for a marker the markers go
+    // and the folder keeps its width; the row is one line tall throughout.
+    const place = main(page).getByRole('group', { name: 'Session location' });
+    await expect(place.getByRole('button', { name: '1 agent running', exact: true })).toBeVisible();
+    await expect(place.getByRole('button', { name: '1 shell running', exact: true })).toBeVisible();
+    const placeHeight = (await place.boundingBox())!.height;
+    const squeezed = await place.evaluate((row: HTMLElement) => {
+      const chip = row.querySelector('[aria-label^="Location "]')!;
+      const marks = row.querySelector('[data-running-markers]')!;
+      const read = () => ({
+        chip: Math.round(chip.getBoundingClientRect().width),
+        height: row.getBoundingClientRect().height,
+        seen: Array.from(marks.querySelectorAll('button')).filter((b) => b.getBoundingClientRect().top < marks.getBoundingClientRect().bottom).length,
+      });
+      const roomy = read();
+      row.style.width = `${marks.previousElementSibling!.getBoundingClientRect().right - row.getBoundingClientRect().left + 14}px`;
+      const narrow = read();
+      row.style.width = '';
+      return { roomy, narrow };
+    });
+    expect(squeezed).toEqual({ roomy: { chip: squeezed.roomy.chip, height: placeHeight, seen: 2 }, narrow: { chip: squeezed.roomy.chip, height: placeHeight, seen: 0 } });
     const above = sessionCard(page, 'Connectors');
     // Read once the Environment card's own reads have answered, since each that lands grows it, which is no move the
     // card's leaving made: git's (its branch and push rows), then the pull request's, whose row is drawn only once
@@ -851,6 +872,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await c.store.appendLines(c.transcript, [JSON.stringify(taskNotificationRecord(c.sid, c.repo.root, agentEnd.uuid as string, { taskId: job.taskId, status: 'completed', summary: 'Background command "Watch the build" completed (exit code 0)', at: '2026-10-28T10:00:10.000Z' }))]);
     await expect(background, 'its last running task ended: the card leaves').toHaveCount(0, { timeout: 10_000 });
     expect(await above.boundingBox(), 'and the card above it has not moved').toEqual(before);
+    await expect(place.locator('[data-running-markers]'), 'nothing runs: no marker').toHaveCount(0);
+    expect((await place.boundingBox())!.height, 'and the row under the composer kept its height').toBe(placeHeight);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
