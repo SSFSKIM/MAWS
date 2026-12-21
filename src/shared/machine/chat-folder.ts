@@ -3,8 +3,7 @@
 // such a folder, and anything inside it, is no project to discovery and is out of a remote member's reach as the home
 // is (machine-home.ts). It is told by its shape alone, wherever `MAWS` stands, since a scratch profile keeps its chats'
 // folders inside itself; trust is never read from the shape (the start checks the folder it made).
-import type { SetupIntent } from '../sessions/intent';
-import { normalizePath } from '../sessions/trust';
+import type { Location } from '../sessions/intent';
 
 export const CHAT_FOLDERS_DIR = 'MAWS';
 
@@ -13,8 +12,11 @@ const IN_CHAT_FOLDER = new RegExp(`/${CHAT_FOLDERS_DIR}/${NAME}(?:/|$)`, 'i'); /
 
 export const inChatFolder = (path: string): boolean => IN_CHAT_FOLDER.test(path);
 
-// An unstarted chat this machine's person set to "No project", its folder not made yet: its location is the home. A
-// session another machine asked for (`launchedBy`) keeps the home it named (HOME_CHECKOUT), and so does a fork.
-export function awaitsChatFolder(intent: Pick<SetupIntent, 'kind' | 'projectId' | 'location' | 'launchedBy'>, home: string): boolean {
-  return intent.kind === 'create' && intent.projectId === null && intent.launchedBy === undefined && intent.location?.kind === 'directory' && normalizePath(intent.location.path) === normalizePath(home);
-}
+// The person's "No project" choice before Send, when the chat has no folder yet: its location names this place under the
+// parent, where nothing is ever made, so it is told apart from a location someone named (the home included) and what is
+// read of it (settings, trust) is what a new folder there has. Main alone writes it (`session.intent.patch` with
+// `projectId: null`), refuses it from a caller, and moves the location to the folder the first message's start makes.
+const AWAITED = '.new-chat';
+export const awaitedChatFolder = (parent: string): string => `${parent}/${AWAITED}`;
+export const isAwaitedChatFolder = (path: string): boolean => path.endsWith(`/${CHAT_FOLDERS_DIR}/${AWAITED}`);
+export const awaitsChatFolder = (location: Location | null): boolean => location?.kind === 'directory' && isAwaitedChatFolder(location.path);

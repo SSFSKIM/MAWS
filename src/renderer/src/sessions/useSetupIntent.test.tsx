@@ -12,7 +12,6 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { ipc } from '../ipc/client';
 import { isSessionCreatorRegistered, useUnstartedTitle } from '../keymap/actions-runtime';
-import { useMachines } from '../stores/machines';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { hostStatus } from '../test-support/host-status';
@@ -592,12 +591,13 @@ describe('the project row’s facts', () => {
     expect(projectFacts(pageIntent({ projectId: null, location: { kind: 'directory', path: '/Users/someone' } }), null, { repoRoot: null, worktrees: [] })).toEqual({ projectId: null, label: 'No project', path: '/Users/someone', branch: null, worktree: null });
   });
 
-  // the owner's ruling of 2026-12-22: the location is the home until Send makes the chat's folder, and the row says so
-  it('no project on this Mac says the chat gets a folder of its own, until it has one', () => {
+  // the owner's ruling of 2026-12-22: Send makes the chat's folder, and until then the row says so
+  it('no project on this Mac says the chat gets a folder of its own, until it has one; the home, named, is itself', () => {
     withMain();
-    useMachines.setState({ machines: new Map([[TEST_MACHINE, { ref: TEST_MACHINE, name: 'Mac', local: true, state: 'up', home: '/Users/someone' } as never]]) });
     putIntent(pageIntent({ projectId: null, location: { kind: 'directory', path: '/Users/someone' } }));
     const { result } = renderHook(() => useSetupIntent(A), { wrapper });
+    expect(result.current!.project).toMatchObject({ label: 'No project', path: '/Users/someone' });
+    act(() => putIntent(pageIntent({ projectId: null, location: { kind: 'directory', path: '/Users/someone/MAWS/.new-chat' } })));
     expect(result.current!.project).toMatchObject({ label: 'No project', path: OWN_FOLDER, ownFolder: true });
     const made = '/Users/someone/MAWS/2026-12-22-a2b7';
     act(() => putIntent(pageIntent({ projectId: null, location: { kind: 'directory', path: made } })));

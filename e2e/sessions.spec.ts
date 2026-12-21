@@ -11,7 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto'; // UX wave U6e: the files service's content hash
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { CommandInput, CommandName, CommandResult } from '@shared/ipc/schema';
@@ -929,12 +929,12 @@ test.describe('sessions', () => {
     await expectNewChatInFront(page, added.name);
     expect(value(await invoke(page, 'session.intent.get', { appSessionId: id }))).toMatchObject({ projectId: added.id, location: { kind: 'directory', path: second.root } });
 
-    // No project (C70: "Don't work in a project" before the word cut): the home directory stands for the folder the chat gets at Send (2026-12-22), the chip says so, no checkbox, and Send goes
+    // No project (C70: "Don't work in a project" before the word cut): the folder the chat gets at Send (2026-12-22) is awaited, not made, the chip says so, no checkbox, and Send goes
     await row.getByRole('button', { name: `Project ${added.name}` }).click();
     await menu.getByRole('option', { name: 'No project', exact: true }).click();
     await expect(row.getByRole('button', { name: 'Project No project' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible();
-    expect(value(await invoke(page, 'session.intent.get', { appSessionId: id }))).toMatchObject({ projectId: null, location: { kind: 'directory', path: realpathSync(homedir()) } });
+    expect(value(await invoke(page, 'session.intent.get', { appSessionId: id }))).toMatchObject({ projectId: null, location: { kind: 'directory', path: expect.stringMatching(/\/MAWS\/\.new-chat$/) } });
     await expect(row.getByRole('checkbox', { name: 'Worktree' })).toHaveCount(0);
     await expect(control).toBeEnabled();
     expect(existsSync(join(maws.userData, 'MAWS')), 'no folder before Send').toBe(false);

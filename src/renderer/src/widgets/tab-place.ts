@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address';
+import { awaitsChatFolder } from '@shared/machine/chat-folder';
 import { ipc } from '../ipc/client';
 import { useSpawnTarget } from '../sessions/remote-spawn';
 import { useSetup } from '../sessions/store';
@@ -43,7 +44,7 @@ export function useTabPlace(appSessionId: AppSessionId | undefined): TabPlace {
     if (!unstarted) return STARTED;
     if (target !== null) return { kind: 'remote', machine: target.name };
     if (elsewhereName !== null) return { kind: 'remote', machine: elsewhereName };
-    const folder = intent.location === null ? null : settingsDirectoryOf(intent.location);
+    const folder = intent.location === null || awaitsChatFolder(intent.location) ? null : settingsDirectoryOf(intent.location); // 2026-12-22: a chat's own folder is made at Send
     return { kind: 'local', folder, place: intentProjectName(intent, project) ?? (folder === null ? BEFORE_START.userConfiguration : homeAbbreviated(folder)) };
   }, [unstarted, target, elsewhereName, intent, project]);
 }
