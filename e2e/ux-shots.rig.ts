@@ -173,7 +173,7 @@ async function referenceWalk(maws: MawsLaunch, sessionId: AppSessionId, cwd: str
     await expect(editor).toContainText(question);
   } catch (error) {
     await capture('failure');
-    if (errors.length) throw new Error(errors.join('; '));
+    if (errors.length) throw new Error(errors.join('; '), { cause: error });
     throw error;
   }
 }

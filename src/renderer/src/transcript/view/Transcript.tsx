@@ -302,9 +302,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       // clamped to integer CSS pixels; even half a pixel left over consumes the next wheel
       // gesture in the transcript. Let Chromium clamp a following end to its actual extent.
       const el = scrollRef.current;
-      const cardEnd = followingRef.current && options.adjustments === undefined && el?.closest('[data-pane="card"]') &&
-        offset === el.scrollHeight - el.clientHeight;
-      elementScroll(cardEnd ? el.scrollHeight : offset, options, instance);
+      const target = el && followingRef.current && options.adjustments === undefined && el.closest('[data-pane="card"]') &&
+        offset === el.scrollHeight - el.clientHeight ? el.scrollHeight : offset;
+      elementScroll(target, options, instance);
       remember();
     },
   });
