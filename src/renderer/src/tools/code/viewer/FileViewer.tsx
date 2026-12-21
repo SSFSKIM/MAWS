@@ -222,7 +222,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
         {start}
         {labelled(reason) ? <ReadOnlyLabel reason={reason} sentence={panelWords(reason, entry!, standing)} appSessionId={appSessionId} /> : null}
         <PathLead path={tab.path} savesTo={savesTo} outside={outsideOf(entry)} />
-        <BackToReview appSessionId={appSessionId} path={tab.path} entry={entry} />
+        <BackToReview appSessionId={appSessionId} path={tab.path} line={tab.line} entry={entry} />
       </>
     );
   };

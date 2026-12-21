@@ -45,8 +45,8 @@ export function CopyFileContents({ entry }: { entry: ViewerEntry }) {
   );
 }
 
-export function BackToReview({ appSessionId, path, entry }: { appSessionId: AppSessionId; path: string; entry: ViewerEntry | null }) {
-  const origin = useReviewOrigin(appSessionId, path, entry);
+export function BackToReview({ appSessionId, path, line, entry }: { appSessionId: AppSessionId; path: string; line: number | null; entry: ViewerEntry | null }) {
+  const origin = useReviewOrigin(appSessionId, path, entry, line);
   const directory = useWorkingFolder(appSessionId)?.path;
   if (!origin) return null;
   const { scope, commit } = origin.params;

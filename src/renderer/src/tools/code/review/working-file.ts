@@ -64,19 +64,21 @@ export function openWorkingFile(session: AppSessionId, hostId: string | undefine
   remember({ session, directory, file: path, hostId, params, recorded });
 }
 
-export function useReviewOrigin(session: AppSessionId, path: string, entry: ViewerEntry | null) {
+export function useReviewOrigin(session: AppSessionId, path: string, entry: ViewerEntry | null, tabLine: number | null) {
   const key = keyOf(session, path);
   const origin = useOrigins((links) => links.get(key));
   // A recorded edit's line lives only until the viewer's first answer. Neither a later refresh nor a
-  // reopened tab should jump because the working file happens to match that edit again.
+  // reopened tab should jump because the working file happens to match that edit again. The answer to take is the one
+  // for the tab's own line: an entry still holding an earlier line has not yet applied it (the viewer's mount runs after
+  // this hook's effect in the commit that moves the tab), so it waits; a tab at a line of its own never jumps.
   useEffect(() => {
-    if (!origin?.recorded || !entry || entry.status === 'loading') return;
+    if (!origin?.recorded || !entry || entry.status === 'loading' || entry.line !== tabLine) return;
     if (entry.status === 'ready' && !entry.complete && entry.kind !== 'head') return;
     const links = useOrigins.getState();
     if (links.get(key) !== origin) return;
     useOrigins.setState(new Map(links).set(key, { ...origin, recorded: null }), true);
     useViewer.getState().jumpIfMatching(entry.tabId, origin.recorded.line, origin.recorded.text);
-  }, [key, origin, entry]);
+  }, [key, origin, entry, tabLine]);
   return origin;
 }
 
