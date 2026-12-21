@@ -2,6 +2,7 @@
 // draft's restore and debounced write, history navigation, pasted and dropped files, the prefill intake, submission,
 // and the imperative handle the Composer drives. One controller per mounted Editor, created once; the component hands
 // it the latest props after every render, so the handlers Tiptap captured at creation always act on the current ones.
+import { closeHistory } from '@tiptap/pm/history';
 import { AllSelection, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Editor as TiptapEditor } from '@tiptap/react';
@@ -67,6 +68,7 @@ export interface EditorHandle {
   // composer store's attachment queue); whether the editor took them (false while busy, once unmounted, or once the
   // options' `signal` aborted, nothing added then)
   attachFiles(files: File[], options?: AttachOptions): Promise<boolean>;
+  addReference(label: string, text: string): boolean;
   restored(): Promise<void>; // P5 O7 M4: settles once this mount's stored draft is restored (or found empty)
   openSlash(): void; // the "+" menu's Slash commands: the palette at `/`
   openWidget(name: string, args?: string): boolean; // whether a widget is registered for the name (C11: `args`, default '')
@@ -427,6 +429,7 @@ export class EditorController {
   // The draft is restored unless something was typed or prefilled first; a pending write is flushed on unmount.
   mount(): () => void {
     this.live = true;
+    this.loaded = false;
     const lifetime = ++this.lifetime;
     const revision = this.revision;
     const off = registerLiveDraft(this.inputs.appSessionId, () => this.loaded || this.revision > 0 ? this.editor?.getJSON() : undefined);
@@ -1160,6 +1163,24 @@ export class EditorController {
         }
       },
       attachFiles: (files, options) => this.attachFromOutside(files, options?.signal), // P3-G
+      addReference: (label, text) => {
+        // Only the live, ordinary draft the user can see. No pending edit that could arrive after a send.
+        const current = this.editor;
+        if (!this.live || !this.loaded || this.unread || !current || current.isDestroyed || !current.isEditable || current.view.composing) return false;
+        const { appSessionId, disabled, sessionId, cwd } = this.inputs;
+        if (disabled !== null || this.busy || this.submitAfterConverting || this.converting || submissions.has(appSessionId)) return false;
+        if (this.dictation || this.search || this.nav.index !== null) return false;
+        const message = serializeDraft(current.getJSON(), { sessionId, cwd });
+        if (message.mode !== 'send' || /^\s*[!#/]/.test(message.display)) return false;
+        // A named text atom keeps the locator inert, inspectable and transferable using the normal draft format.
+        const { state, view } = current;
+        const end = Selection.atEnd(state.doc).to;
+        const chip = state.schema.nodeFromJSON(pastedBlock(text, atomId('reference'), label));
+        const tr = closeHistory(state.tr).insert(end, chip);
+        view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end + chip.nodeSize)).scrollIntoView());
+        view.focus();
+        return true;
+      },
       restored: () => this.restoring, // P5 O7 M4
       openSlash: () => { if (!this.busy) editor().chain().focus().insertContentAt(1, '/').run(); },
       openWidget: (name, args = '' /* C11: the argument a widget opens with */) => this.openWidget(name, args),

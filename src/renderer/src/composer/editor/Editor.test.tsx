@@ -1711,3 +1711,38 @@ describe('the handle’s focus at its frame', () => {
     expect(frames).toHaveLength(1); // the focus itself still to come
   });
 });
+
+describe('file references in the conversation draft', () => {
+  it('appends an inspectable atom instead of replacing selected text, survives reload and removes as a unit', async () => {
+    const first = drafts({ doc: docOf([paragraph(textNode('Check this?'))]), attachments: [], updatedAt: '2026-12-21T00:00:00.000Z' });
+    const handle = createRef<EditorHandle>();
+    const mount = (port: DraftPort) => render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
+    const a = mount(first.port);
+    await act(async () => handle.current!.restored());
+    const editor = (contentOf(a.container) as HTMLElement & { editor: TiptapEditor }).editor;
+    act(() => { editor.commands.selectAll(); });
+    const text = 'File "/repo/a & b.ts" lines 1–4 (working file)';
+    act(() => expect(handle.current!.addReference('a & b.ts:1–4', text)).toBe(true));
+    expect(handle.current!.serialize().text).toContain('Check this?');
+    expect(handle.current!.serialize().text).toContain(text);
+    a.unmount();
+    const b = mount(drafts(first.saved.at(-1)!).port);
+    await act(async () => handle.current!.restored());
+    expect(handle.current!.serialize().text).toContain(text);
+    fireEvent.click(within(b.container).getByRole('button', { name: 'a & b.ts:1–4' }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove reference' }));
+    expect(handle.current!.serialize().text).toBe('Check this?');
+  });
+
+  it.each(['!make', '#keep', '/compact', '  /rename log'])('leaves a non-chat draft %s alone', async (original) => {
+    const { port } = drafts({ doc: docOf([paragraph(textNode(original))]), attachments: [], updatedAt: '2026-12-21T00:00:00.000Z' });
+    const handle = createRef<EditorHandle>();
+    render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
+    expect(handle.current!.addReference('test', 'body')).toBe(false);
+    await act(async () => handle.current!.restored());
+    const before = handle.current!.serialize();
+    expect(handle.current!.addReference('test', 'body')).toBe(false);
+    expect(handle.current!.serialize()).toEqual(before);
+  });
+});

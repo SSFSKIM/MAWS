@@ -50,6 +50,7 @@ export interface AttachOptions {
 }
 
 export interface FocusTarget {
+  addReference?(label: string, text: string): boolean;
   focusEditor(): void;
   focusFrame(): void;
   insertText(text: string, options?: { separated?: boolean }): void; // at the editor's caret, the one it left when not focused, else at the end (C11's insertComposerText); P3-G: `separated`, a space first when it would join the text before the caret

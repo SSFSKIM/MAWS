@@ -29,6 +29,7 @@ export function PastedView({ node, selected, decorations, editor, getPos }: Reac
   const n = decorations.map((d) => (d.spec as { pastedNumber?: number }).pastedNumber).find((v) => typeof v === 'number') ?? null;
   const name = chipName((node.attrs as PastedAttrs).name, n);
   const unavailable = text === null;
+  const reference = typeof node.attrs.id === 'string' && node.attrs.id.startsWith('reference-');
   // The chip's text in its place, as a paste of it would land (one paragraph a line), in a history step of its own
   const showInTextField = () => {
     const at = getPos();
@@ -51,7 +52,7 @@ export function PastedView({ node, selected, decorations, editor, getPos }: Reac
             >
               {/* UX wave U10b (L6): no wider than its line; a long name is cut with an ellipsis, what follows it stays whole */}
               <span className="min-w-0 truncate">{name}</span>
-              <span className="shrink-0 whitespace-pre">{unavailable ? ' · unavailable' : ` +${lines} lines`}</span>
+              {(!reference || unavailable) && <span className="shrink-0 whitespace-pre">{unavailable ? ' · unavailable' : ` +${lines} lines`}</span>}
             </button>
           </Popover.Trigger>
         </Tip>
@@ -84,6 +85,17 @@ export function PastedView({ node, selected, decorations, editor, getPos }: Reac
                   >
                     {SHOW_IN_TEXT_FIELD}
                   </button>
+                  {reference && (
+                    <button type="button" disabled={!editor.isEditable} onClick={() => {
+                      const pos = getPos();
+                      if (typeof pos !== 'number' || !editor.isEditable) return;
+                      const { state, view } = editor;
+                      if (state.doc.nodeAt(pos)?.attrs.id !== node.attrs.id) return;
+                      setOpen(false);
+                      view.dispatch(closeHistory(state.tr).delete(pos, pos + node.nodeSize));
+                      view.focus();
+                    }} className="flex h-7 w-full items-center rounded-sm px-2 text-ui text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint">Remove reference</button>
+                  )}
                 </div>
               </>
             )}

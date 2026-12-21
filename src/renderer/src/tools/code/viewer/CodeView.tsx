@@ -37,6 +37,7 @@ import { findGlyphs } from './find-glyphs';
 import { jumpTarget } from './kinds';
 import { languageFor, languageNameFor } from './languages';
 import { existingViewState, readOnlyWords, useViewer, viewState, type ViewerEntry } from './viewer-store';
+import { registerSourceRange } from './AddSourceToChat';
 import { registerShownLine } from './shown-line'; // UX wave U6b-4a
 
 export const FLASH_MS = 2000;
@@ -167,6 +168,18 @@ export default function CodeView({ entry, wrap, onEditor }: { entry: ViewerEntry
     // E11 (W-C): "Comment on this line" comments on the cursor's line, as the gutter's mark on its own
     const offCursor = registerCursorComment(tabId, () => onComment(tabId)(view.state.doc.lineAt(view.state.selection.main.head).number));
     // UX wave U6b-4a: the cursor's line and whether it is in the part shown, and the first line shown, for "Open in"
+    const offSource = registerSourceRange(tabId, () => {
+      const { selection, doc } = view.state;
+      const entry = useViewer.getState().entries.get(tabId);
+      if (!entry || entry.epoch !== applied.current.epoch || selection.ranges.length !== 1 || entry.theirs?.view === 'merge') return null;
+      const { from, to, empty } = selection.main;
+      const start = doc.lineAt(from);
+      // CodeMirror's end is exclusive, including a selection up to column zero of the next line.
+      const end = empty ? start : doc.lineAt(to - 1);
+      const a = empty ? start.from : from;
+      const b = empty ? start.to : to;
+      return { from: start.number, to: end.number, quote: doc.sliceString(a, Math.min(b, a + 2049)) };
+    });
     const offLine = registerShownLine(tabId, () => {
       const box = view.scrollDOM.getBoundingClientRect();
       const head = view.state.selection.main.head;
@@ -175,6 +188,7 @@ export default function CodeView({ entry, wrap, onEditor }: { entry: ViewerEntry
       return { cursor: { line: view.state.doc.lineAt(head).number, shown: at !== null && at.top >= box.top && at.bottom <= box.bottom }, top };
     });
     return () => {
+      offSource();
       offLine();
       offCursor();
       detach();

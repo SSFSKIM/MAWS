@@ -39,6 +39,7 @@ import type { PermissionMode } from '@shared/graph/enums'; // UX wave U6b-5a
 import { PERMISSION_MODE_LABELS } from '@shared/sessions/permission-mode-labels'; // UX wave U6b-5a
 import { useAttention, selectPendingOf } from '../stores/attention';
 import { clearStackNotice, inlineEditOf, isStarting, memoryTargetOf, registerFocusTarget, resubmitRecordOf, setStarting, showStackNotice, useComposerStore } from '../stores/composer';
+import { available } from '../keymap/shell-navigation';
 import { takeIntoBox } from './attach-pasted'; // UX wave U6b-5a
 import { toast, useNotices } from '../stores/notices';
 import { useSessionQueue } from '../stores/queue';
@@ -350,6 +351,13 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           const frame = rootRef.current?.querySelector<HTMLElement>('[data-docked-frame]');
           if (frame) frame.focus();
           else handle.current?.focus();
+        },
+        addReference: (label, text) => {
+          const element = rootRef.current;
+          if (!element?.isConnected || element.dataset.composer !== appSessionId || !available(element) || bar || promptState.current.docked || promptState.current.readOnly) return false;
+          const state = useComposerStore.getState();
+          if (takingBack(appSessionId) || inlineEditOf(state, appSessionId) || state.prefills.has(appSessionId)) return false;
+          return handle.current?.addReference(label, text) ?? false;
         },
         insertText: (text, options) => handle.current?.insertText(text, options),
         attachFiles: async (files, options) => (await handle.current?.attachFiles(files, options)) ?? false, // P3-G: Mark-up's Add to chat; registering drains the store's attachment queue
