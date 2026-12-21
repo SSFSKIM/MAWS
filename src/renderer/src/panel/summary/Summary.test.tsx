@@ -301,6 +301,34 @@ describe('floating session cards', () => {
     expect(within(connectors).queryByText('Last reported by this session')).toBeNull();
   });
 
+  it('surfaces connector problems before other states and folds only connected rows, including after a live change', async () => {
+    const user = userEvent.setup();
+    const server = (name: string, state = 'connected') => ({ name, status: state, source: 'project' });
+    const report = (last = 'connected') => act(() => useSessions.setState({ engine: new Map([[A, { ...status(A), mcpServers: [
+      server('mail'), server('calendar', 'disabled'), server('docs'), server('files'), server('chat'),
+      server('wiki', last), server('logs', 'failed'), server('bugs', 'needs-auth'),
+    ] }]]) }));
+    report();
+    mount();
+    const connectors = within(region('Connectors'));
+    expect(connectors.getByRole('button', { expanded: false }).textContent).toContain('2 issues');
+    await open('Connectors');
+    const names = () => connectors.getAllByRole('listitem').map((li) => li.querySelector('[tabindex]')?.textContent);
+    expect(names()).toEqual(['logs', 'bugs', 'calendar', 'mail', 'docs', 'files']);
+    const more = connectors.getByRole('button', { name: 'Show 2 more', expanded: false });
+    act(() => more.focus());
+    await user.keyboard('{Enter}');
+    expect(names()).toEqual(['logs', 'bugs', 'calendar', 'mail', 'docs', 'files', 'chat', 'wiki']);
+    await user.tab();
+    expect(document.activeElement).toBe(connectors.getByText('chat'));
+    await user.tab({ shift: true });
+    await user.keyboard(' ');
+    expect(connectors.queryByText('wiki')).toBeNull();
+    report('failed');
+    expect(names()).toEqual(['wiki', 'logs', 'bugs', 'calendar', 'mail', 'docs', 'files']);
+    expect(connectors.getByRole('button', { name: 'Show 1 more', expanded: false })).toBe(more);
+  });
+
   it('keeps empty connector metadata unknown even when a ready session has events', async () => {
     mount();
     await open('Connectors');

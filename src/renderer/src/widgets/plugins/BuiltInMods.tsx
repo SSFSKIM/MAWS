@@ -6,7 +6,7 @@
 // list and All alike): the head reads "Built in", the description is the row's note (on pointing or focus, the switch's
 // description at all times), the line on how its instructions reach the session is gone, and the override waits behind
 // opening the row, open from the start where the session overrides the default; what the session's lane still waits for
-// is the override's caption, shown with it in the opened row (the M4 picture review). No overflow and no Uninstall: the
+// stays visible even with the override folded. No overflow and no Uninstall: the
 // registry is MAWS's, never the engine's. Hidden while the registry is empty or no row matches the library's search. A registry
 // main cannot read says so, in main's words. UX wave U11c: Customize's My items, All draws the same rows, with no heading,
 // after the plugins (customize/MineAll.tsx).
@@ -14,7 +14,7 @@
 // `summaries` draws a second line, the summaries' switch: its words in one label with the control, so the whole line is
 // its hit area and the words are its name; its sentence is the line's own note (the word cut, N149). Customize's All
 // passes no such switch and draws the row as before.
-import { useState, type MouseEvent } from 'react';
+import { useId, useState, type MouseEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ModRow } from '@shared/mods/registry';
 import { Segment } from '../../settings-tab/parts';
@@ -83,8 +83,10 @@ export function BuiltInModRow({ row, mods, appSessionId, kindWord = false, summa
   const summaries = summariesSwitch ? row.summaries : undefined;
   const note = useRowNote();
   const noted = row.description !== '';
-  const describedBy = noted ? note.id : undefined;
   const override = appSessionId !== null && row.perSession !== undefined ? row.perSession : null;
+  const pendingId = useId();
+  const pending = override !== null ? row.pending : undefined;
+  const describedBy = [noted && note.id, pending !== undefined && pendingId].filter(Boolean).join(' ') || undefined;
   // G225: opened is the session's and the mod's together, starting from that session's rule (the row is keyed by the mod)
   const rule = override !== null && override !== 'inherit';
   const [opened, setOpened] = useState({ session: appSessionId, open: rule });
@@ -114,7 +116,7 @@ export function BuiltInModRow({ row, mods, appSessionId, kindWord = false, summa
               <Segment label={L.mod.sessionOverride(row.name)} value={override} options={L.mod.override(row.enabled)} onChange={(value) => void setOverride(row.id, value)} />
             </span>
           )}
-          {open && row.pending !== undefined && <span data-mod-pending={row.pending}>{L.mod.pending[row.pending]}</span>}
+          {pending !== undefined && <span id={pendingId} data-mod-pending={pending}>{L.mod.pending[pending]}</span>}
           {row.mismatch !== undefined && <span role="note">{REPORT.mismatch(row.mismatch.observed, row.mismatch.resolved)}</span>}
           {failure !== null && (
             <span role="alert" className="text-danger [overflow-wrap:anywhere]">
