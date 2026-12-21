@@ -36,6 +36,12 @@
 /* The phone (§4): iOS zooms the page into any field whose text is under 16 px when it takes focus, so on a phone's
    width the desk's fields type at 16 px. */
 @media (max-width: 767px) {
+  /* Retain the phone's compact scale. The desktop sizes crowd Menu off the 320px bar when the hub status is spelled out. */
+  :root {
+    --text-ui: 13px;
+    --text-ui-sm: 12px;
+  }
+
   textarea,
   input,
   select {
