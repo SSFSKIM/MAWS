@@ -8,6 +8,7 @@
 // - `isTextDisplayOnly`: the answer is for the person, so the engine leaves it out of the next prompt's request (not one
 //   given while a turn runs, which it sends with the command's name as it does any command's).
 // A plain JavaScript module, so the app's own build and checks leave it as written.
+/* global crypto -- one of the few web globals the engine gives a hooks module */
 import { parseWhen, unreadableWhen } from './when.mjs';
 
 export const register = (on) => {
