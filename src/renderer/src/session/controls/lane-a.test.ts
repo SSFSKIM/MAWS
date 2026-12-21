@@ -1,6 +1,7 @@
 // Lane A behind the controls port (P5 O9 M5, Interfaces §C and §D): a terminal session driven through its sminos bridge.
 // Each control's capability is drawn from the session's capability list, never from its lane; each method reaches its
 // `laneA.*` command with the inputs Interfaces §A gives and maps the answer into the port's (lane B's) types.
+import type { Catalog } from 'desk-hub/protocol';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
@@ -14,7 +15,7 @@ import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state
 import { resetUploadFollows } from '../../lane-a/uploads';
 import { resetLaneAWatches } from '../../lane-a/watches';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
-import { laneAAnswerCapability, laneAControls, LANE_A_WORDS } from './lane-a';
+import { laneAAnswerCapability, laneAControls, LANE_A_WORDS, modelRows } from './lane-a';
 
 const APP = at('app-a') as AppSessionId;
 const terminal = { kind: 'terminal', pid: 4242 } as const;
@@ -248,21 +249,36 @@ describe('the chips', () => {
   it('names the override, else the session’s model, and lists the catalog’s models with fable', () => {
     const { controls } = port({ override: { model: 'haiku', effort: 'low' } });
     const model = controls.bindings().model;
-    expect(model.label).toBe('haiku Low');
+    expect(model.label).toBe('Haiku Low');
     expect(model.value).toEqual({ model: 'haiku', effort: 'low' });
     expect(model.options.map((o) => o.value)).toEqual(['opus', 'sonnet', 'haiku', 'fable']);
-    expect(port().controls.bindings().model.label).toBe('opus');
-    // UX wave U4a (decision 19): the bridge's catalog has no display names, so each row is named by its alias; no status,
-    // so no Fast; the tooltip's display name is the alias itself
-    expect(port().controls.bindings().model.name).toMatchObject({ name: 'opus', fast: false, display: 'opus', alias: 'opus' });
+    expect(port().controls.bindings().model.label).toBe('Opus');
+    // UX wave U4a (decision 19): the bridge's catalog has no display names, so MAWS names each alias; no status,
+    // so no Fast; the tooltip keeps the alias
+    expect(port().controls.bindings().model.name).toMatchObject({ name: 'Opus', fast: false, display: 'Opus', alias: 'opus' });
+  });
+
+  it('names the engine’s aliases as a person would read them, says what the two composite ones run, and claims nothing about auto mode', () => {
+    const rows = modelRows({ models: { options: ['default', 'opus', 'best', 'sonnet[1m]', 'opusplan', 'claude/vendor/some-model'], aliases: { opus: null } } } as unknown as Catalog);
+    expect(rows.map((r) => [r.value, r.displayName])).toEqual([
+      ['default', 'default'],
+      ['opus', 'Opus'],
+      ['best', 'Best'],
+      ['sonnet[1m]', 'Sonnet (1M context)'],
+      ['opusplan', 'Opus for planning'],
+      ['claude/vendor/some-model', 'claude/vendor/some-model'],
+      ['fable', 'Fable'],
+    ]);
+    expect(rows.find((r) => r.value === 'opusplan')?.description).toBe('Opus in plan mode, Sonnet otherwise');
+    expect(rows.some((r) => 'supportsAutoMode' in r)).toBe(false);
   });
 
   // The O9 sitting (item 4): after `/model haiku` and `/effort low` in the terminal the chip still read Opus. It names
   // what the session's latest request ran on; an override MAWS set names itself before the next request carries it.
   it('names the model and effort the session runs on, an override MAWS set winning, each part on its own', () => {
-    expect(port({ model: 'claude-haiku-5-5', effort: 'low' }).controls.bindings().model.label).toBe('haiku Low');
-    expect(port({ model: 'claude-haiku-5-5', effort: 'low', override: { model: 'sonnet', effort: null } }).controls.bindings().model.label).toBe('sonnet Low');
-    expect(port({ model: 'claude-haiku-5-5', effort: 'low', override: { model: null, effort: 'high' } }).controls.bindings().model.label).toBe('haiku High');
+    expect(port({ model: 'claude-haiku-5-5', effort: 'low' }).controls.bindings().model.label).toBe('Haiku Low');
+    expect(port({ model: 'claude-haiku-5-5', effort: 'low', override: { model: 'sonnet', effort: null } }).controls.bindings().model.label).toBe('Sonnet Low');
+    expect(port({ model: 'claude-haiku-5-5', effort: 'low', override: { model: null, effort: 'high' } }).controls.bindings().model.label).toBe('Haiku High');
     // what MAWS set stays the selector's choice: the terminal's own is its Default
     expect(port({ model: 'claude-haiku-5-5', effort: 'low' }).controls.bindings().model.value).toEqual({ model: null, effort: null });
   });

@@ -77,6 +77,8 @@ interface Binding {
   // starts on not read, or another machine's): no row is checked, and any pick is written
   startUnknown?: boolean;
   observed?: { model: string; at: string } | null; // P2-A: a dormant session's model as the engine last reported it
+  shownName?: string | null; // the running model's name where the list can't give it from `shown`
+  autoUnreported?: boolean; // the list carries no auto-mode support for any row, so none is said to lack it
   note?: string; // P5 O9 M5: the model view's footnote, in place of "For this session only"
 }
 
@@ -186,6 +188,8 @@ function useDrivenBinding(appSessionId: AppSessionId): Binding | null {
     setEffort: (next) => write({ model, effort: next }),
     fast: null,
     unstarted: false,
+    shownName: bound.name?.name ?? null,
+    autoUnreported: true,
     note: SELECTOR.terminalOnly,
   };
 }
@@ -436,7 +440,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
     }
   };
 
-  const { claude, gateway } = presentModels(binding.models.filter((m) => m.value !== DEFAULT_ROW));
+  const { claude, gateway } = presentModels(binding.models.filter((m) => m.value !== DEFAULT_ROW), { autoUnreported: binding.autoUnreported });
   const shownRow = rowFor(binding.models, binding.shown) ?? rowOf(binding.models, binding.shown);
   // the row checked: the one asked for, else (the session's default) the one it runs or will start on, when that is known
   const checked = binding.current !== null && binding.current !== DEFAULT_ROW ? binding.current : binding.startUnknown === true ? null : (shownRow?.value ?? null);
@@ -461,7 +465,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   }, [view, checked, proposed, binding.models.length]);
 
   const levels = effortLevelsOf(shownRow);
-  const modelName = shownRow?.displayName ?? aliasOf(binding.shown, binding.models) ?? SELECTOR.model;
+  const modelName = shownRow?.displayName ?? binding.shownName ?? aliasOf(binding.shown, binding.models) ?? SELECTOR.model;
 
   // UX wave U4a (decision 20): the fast-mode row, where the model offers it, it is on or a change is on its way; its line
   // the pending word, then why this route has no switch (before the engine's own reason), today's reason or cooling

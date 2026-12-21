@@ -39,7 +39,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { ipcError } from '@shared/ipc/errors';
 import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
-import { modelName, NO_MODEL } from '@shared/sessions/model-label';
+import { modelName, NO_MODEL, rowFor, shortAlias } from '@shared/sessions/model-label';
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
@@ -162,15 +162,34 @@ async function control(call: Promise<CommandResult<CommandName>>): Promise<Contr
 // bare one.
 const offered = (entry: Catalog['commands'][number]) => (entry.withArgs && (entry.withArgs.class === 'run' || entry.withArgs.class === 'run-prompt') ? entry.withArgs : entry.route);
 
+// The bridge's catalog lists Claude Code's bare aliases, with no display names: the names a person reads, and what the
+// one alias that runs two models does. An alias not listed here keeps its own word.
+const ALIAS_NAMES: Record<string, string> = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku', fable: 'Fable', best: 'Best', opusplan: 'Opus for planning' };
+const ALIAS_NOTES: Record<string, string> = { opusplan: 'Opus in plan mode, Sonnet otherwise' };
+function aliasName(value: string): string {
+  const base = value.replace(/\[1m\]$/, '');
+  const name = Object.hasOwn(ALIAS_NAMES, base) ? ALIAS_NAMES[base] : undefined;
+  return name === undefined ? value : base === value ? name : `${name} (1M context)`;
+}
+
 // The catalog's models as the selector's rows: its options, then its aliases, then `fable`; each takes every effort.
+// The catalog reports no auto-mode support, so no row claims any (`useDrivenBinding` keeps the menu silent about it).
 export function modelRows(catalog: Catalog | null): ModelInfo[] {
   const aliases = catalog?.models.aliases ?? {};
   const names = [...(catalog?.models.options ?? []), ...Object.keys(aliases).filter((name) => name !== 'default'), 'fable'];
   return [...new Set(names)].map((value) => {
     const resolved = aliases[value];
-    return { value, displayName: value, supportsEffort: true, ...(typeof resolved === 'string' && { resolvedModel: resolved }) };
+    return { value, displayName: aliasName(value), ...(Object.hasOwn(ALIAS_NOTES, value) && { description: ALIAS_NOTES[value] }), supportsEffort: true, ...(typeof resolved === 'string' && { resolvedModel: resolved }) };
   });
 }
+
+// The id the chip names the running model by: a full id the catalog resolves none of its aliases to is named by its family
+// (these names carry no version, so the family is all they claim).
+const nameable = (id: string | null, rows: readonly ModelInfo[]): string | null => {
+  if (id === null || rowFor(rows, id)) return id;
+  const family = shortAlias(id);
+  return rows.some((row) => row.value === family) ? family : id;
+};
 
 type Block = { type: string; text?: unknown; source?: { type?: unknown; media_type?: unknown; data?: unknown } };
 type MediaFile = { name: string; mediaType: string; data: string };
@@ -321,7 +340,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     const override = state.override;
     const rows = models();
     const modelClosed = capability('model');
-    const named = modelName(override?.model ?? state.model, rows, { effort: override?.effort ?? state.effort });
+    const named = modelName(nameable(override?.model ?? state.model, rows), rows, { effort: override?.effort ?? state.effort });
     const refusedWith = (reason: string) => async (): Promise<HookResult> => ({ ok: false, error: reason });
     return {
       location: { path: record ? workingFolder(record).path : '', branch: branchLabel(record ? workingBranch(record) : null, null), note: LANE_A_WORDS.location }, // UX wave U8c-2: the working folder's branch
@@ -330,7 +349,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
         value: { model: override?.model ?? null, effort: (override?.effort ?? null) as BridgeEffort | null },
         // what the session runs on (its latest request's, so a `/model` or `/effort` typed in the terminal too), an
         // override MAWS set naming itself before the next request carries it; UX wave U4a (decision 19): named as every
-        // chip is, which over the bridge's catalog (no display names) is the alias, and never Fast (no engine status)
+        // chip is, from `modelRows`' names for the bridge's aliases, and never Fast (no engine status)
         label: named?.text ?? NO_MODEL,
         name: named,
         options: rows,

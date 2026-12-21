@@ -592,7 +592,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
 
     // the model chip: the catalog's models, a pick sending only the model
     await main(page).getByRole('button', { name: /^Model / }).click();
-    await page.getByRole('menuitemradio', { name: /^sonnet/ }).click();
+    await page.getByRole('menuitemradio', { name: /^Sonnet/ }).first().click();
     await expect.poll(() => bodies(bridge, 'model')).toEqual([{ op: 'model', model: 'sonnet', effort: null }]); // main keeps the effort the bridge holds
     await page.keyboard.press('Escape');
     // the effort on its own: main reads the model fresh and sends it unchanged beside the new effort

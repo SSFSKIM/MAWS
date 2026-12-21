@@ -53,13 +53,14 @@ export const effortLevelsOf = (row: { supportedEffortLevels?: unknown; supportsE
   return row.supportsEffort === true ? [...EFFORTS] : [];
 };
 
-export function presentModels(models: readonly ModelRow[]): { claude: ModelEntryView[]; gateway: ModelEntryView[] } {
+// `autoUnreported`: a list that says nothing of auto mode for any row (a terminal session's), so its absence means nothing.
+export function presentModels(models: readonly ModelRow[], { autoUnreported = false }: { autoUnreported?: boolean } = {}): { claude: ModelEntryView[]; gateway: ModelEntryView[] } {
   const view = (m: ModelRow): ModelEntryView => ({
     value: m.value,
     displayName: m.displayName,
     description: m.description ?? null,
     oneM: (m.resolvedModel ?? m.value).endsWith('[1m]'),
-    cannotHoldAuto: m.supportsAutoMode !== true,
+    cannotHoldAuto: !autoUnreported && m.supportsAutoMode !== true,
     fast: m.supportsFastMode === true,
     efforts: effortsOf(m),
     gateway: isGatewayModel(m.value),
