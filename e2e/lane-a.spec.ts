@@ -1977,6 +1977,10 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await attachLook(page, '1-carried-draft');
     await look.refusedSend(page, door);
     await look.refusedNote(page);
+    // Looking back at the last answer must not hide the reason it was refused.
+    await look.cardOf(page, 'q3').evaluate((card) => card.scrollIntoView({ block: 'end' }));
+    await expect(look.cardOf(page, 'q3')).toBeInViewport();
+    await look.refusedNote(page);
     expect(inboxLines(c), 'the refused Send appended nothing').toEqual([]);
     await attachLook(page, '8-refused-send');
     await look.queueAnswer(page, door);

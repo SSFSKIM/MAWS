@@ -184,7 +184,7 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
         {others}
         {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
             running preview are the record's they were drawn on (C9's branch review) */}
-        <SessionSheet key={sheet.session} model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} inView={inView} />
+        <SessionSheet pinNotes key={sheet.session} model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} inView={inView} />
       </>
     );
   }

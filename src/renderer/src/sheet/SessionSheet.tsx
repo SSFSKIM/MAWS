@@ -52,6 +52,7 @@ interface SheetProps {
   onMemory(update: (current: SheetMemory) => SheetMemory): void; // applied to this session's memory as it is at commit; may be called after unmount
   focus?: { id: string; request: number } | null; // bring this question's card into view and put the keyboard on it; `request` grows with each ask
   density?: 'full' | 'compact';
+  pinNotes?: boolean; // reserve a bounded strip above the full sheet’s scrolling questions
   unavailable?: string | null; // why this surface cannot send now; drawn in place of Send
   live?: boolean | null; // whether a process holds the session (the consumer's summary's `live`; the model does not carry it); absent or null: not known
   tooLarge?: SheetTooLarge; // a remote view's stubs; absent: none (every local surface)
@@ -266,29 +267,39 @@ export function SessionSheet(props: SessionSheetProps) {
     );
   })();
 
+  // The side tool can have several screens of questions. A refused Send must stay visible
+  // without scrolling the person's draft away. Leave inline and page sheets in document order.
+  const pinned = !compact && props.pinNotes;
+  const noticeList = useRef<HTMLDivElement>(null);
+  const latest = pinned ? notes.at(-1)?.key : undefined;
+  useEffect(() => {
+    if (latest !== undefined && noticeList.current) noticeList.current.scrollTop = 0;
+  }, [latest]);
+  const notices = notes.length > 0 && (
+    <div className={`flex flex-col gap-1.5 ${compact ? 'pb-1.5' : 'px-3 pt-3'}`}>
+      {(pinned ? notes.toReversed() : notes).map((act) => (
+        <div key={act.key} role="status" data-sheet-note={act.key} className="flex items-center gap-2 rounded-sm border border-border-strong bg-bg-raised py-1 pr-1 pl-2.5 text-fg">
+          <span className="min-w-0 flex-1">
+            {act.note}
+            <SentAnswer act={goneAct(act)} />
+            {door === null && act.successor !== undefined && sheetHref !== undefined && (
+              <a href={sheetHref(act.successor)} data-sheet-successor={act.successor} className="block text-ui-sm text-accent underline-offset-2 outline-accent hover:underline focus-visible:outline-2">
+                {S.movedOn}
+              </a>
+            )}
+          </span>
+          <NamedGlyph label={SHEET_WORDS.closeNote} onClick={() => onMemory((current) => (door === null ? closeStoreNote : closeNote)(current, act.key))} className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
+            <CloseIcon />
+          </NamedGlyph>
+        </div>
+      ))}
+    </div>
+  );
+
   const content = (
     <>
       {behind !== null && <CopyAge text={behind.text} exact={behind.exact} className={compact ? 'pb-1.5' : 'px-3 pt-3'} />}
-      {notes.length > 0 && (
-        <div className={`flex flex-col gap-1.5 ${compact ? 'pb-1.5' : 'px-3 pt-3'}`}>
-          {notes.map((act) => (
-            <div key={act.key} role="status" data-sheet-note={act.key} className="flex items-center gap-2 rounded-sm border border-border-strong bg-bg-raised py-1 pr-1 pl-2.5 text-fg">
-              <span className="min-w-0 flex-1">
-                {act.note}
-                <SentAnswer act={goneAct(act)} />
-                {door === null && act.successor !== undefined && sheetHref !== undefined && (
-                  <a href={sheetHref(act.successor)} data-sheet-successor={act.successor} className="block text-ui-sm text-accent underline-offset-2 outline-accent hover:underline focus-visible:outline-2">
-                    {S.movedOn}
-                  </a>
-                )}
-              </span>
-              <NamedGlyph label={SHEET_WORDS.closeNote} onClick={() => onMemory((current) => (door === null ? closeStoreNote : closeNote)(current, act.key))} className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
-                <CloseIcon />
-              </NamedGlyph>
-            </div>
-          ))}
-        </div>
-      )}
+      {!pinned && notices}
       {nothing ? (
         <p className={`m-0 text-center text-fg-muted ${compact ? 'py-2' : 'flex min-h-42 flex-1 items-center justify-center p-6'}`}>{SHEET_WORDS.empty}</p>
       ) : (
@@ -358,6 +369,9 @@ export function SessionSheet(props: SessionSheetProps) {
   }
   return (
     <section ref={root} data-sheet-session={model.session} data-density="full" className="flex h-full min-h-0 flex-col bg-bg text-ui text-fg">
+      {pinned && notices && (
+        <div ref={noticeList} className="max-h-1/3 shrink-0 overflow-y-auto [overflow-wrap:anywhere]">{notices}</div>
+      )}
       <div data-sheet-scroll="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{content}</div>
       {(!nothing || !takes.takes) && (
         <div data-sheet-foot="" className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-bg p-3">
