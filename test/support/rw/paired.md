@@ -24,7 +24,10 @@ Each target needs read-only access to the system load and swap counters:
   `apps/desk-hub/deploy/staging.json`, never the production hub. Only a
   fixture-only staging account and authorized scratch projects are suitable.
   Use supported login and enrollment outside this runner; each client device
-  needs its own valid Access session. A stand-in dev session won't work.
+  needs its own valid Access session and native Mac device in the current
+  membership. Both actors must see the member as an owner of each selected
+  machine. `owners: "org"` covers admins, not every member. A stand-in dev
+  session won't work.
 * Each actor needs its own fresh 0700 canonical scratch root, e.g.
   `/private/tmp/rw-abcdef` on macOS or `/tmp/rw-abcdef` on Linux
   (suffix 6–20 letters, digits, hyphens or underscores). Its 0600
@@ -40,7 +43,10 @@ Each target needs read-only access to the system load and swap counters:
   * Target: the enrolled scratch profile's `machine.json` and
     `mawsd/endpoint/` with its org-listed machine, current head and grants.
     Limit endpoint files to `machine-key.json`, `grants.json`, `org.json`,
-    `enrollment.json`, and optional `legacy.json` and `policy.json`.
+    `enrollment.json`, `records-authority.json` and optional `legacy.json`
+    and `policy.json`. A fresh enrollment writes the authority marker before
+    its key and ledger. Keep it intact: its hub, org and recovery key must
+    match the enrollment, pinned key and current head.
     Pending provisioning or retirement, sockets, existing hosts and locks
     are refused. Preserve private modes. The runner compares the launched
     daemon PID and on-disk build ID with the machine welcome, daemon status
@@ -125,6 +131,23 @@ in either manifest.
   starting. Neither proof nor key belongs in logs, a manifest or evidence.
   `peer-claimed` is a one-use marker on both actors: re-stage after any use,
   even if the run was interrupted.
+
+## Check a staged profile offline
+
+From each clean harness checkout, supply `client` or `target` and that
+actor's absolute private manifest. This reuses the runner's local checks
+without launching the app, opening a connection or claiming an attempt.
+It checks declared sources, output, profile and membership consistency,
+not live service readiness or a verified route. Do not print profile data.
+
+```sh
+node --experimental-strip-types --input-type=module -e '
+  import {preflight, readManifest} from "./test/support/rw/paired.ts";
+  const [,role,file] = process.argv;
+  if (!["client","target"].includes(role)) process.exit(2);
+  preflight(readManifest(file,role),process.cwd());
+' client /rig/private/client.json
+```
 
 ## Peer RPC staging
 
