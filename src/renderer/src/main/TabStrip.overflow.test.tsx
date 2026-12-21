@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -37,9 +37,13 @@ it('keeps a waiting session identifiable in All tabs and updates its status with
   useLayout.getState().openSession(A, { how: 'tab' });
   useLayout.getState().activateTab('diagnostics');
   render(<TabStrip pane={0} split={false} idPrefix="waiting" />);
-  await userEvent.setup().click(screen.getByRole('button', { name: 'All tabs' }));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'All tabs' }));
   const entry = screen.getByRole('menuitemradio', { name: /^Release notes/ });
   expect(entry.getAttribute('aria-description')).toBe('Needs approval');
+  act(() => screen.getByRole('menuitemradio', { checked: true }).focus());
+  await user.keyboard('r');
+  await waitFor(() => expect(document.activeElement === entry).toBe(true));
   act(() => useAttention.getState().applyChanged({ appSessionId: A, items: [] }, TEST_MACHINE));
   expect(entry.getAttribute('aria-description')).toBe('Idle');
   expect(entry.getAttribute('aria-checked')).toBe('false');

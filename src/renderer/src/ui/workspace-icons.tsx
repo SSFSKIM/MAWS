@@ -21,9 +21,8 @@ export const TasksIcon = (props: MarkSize) => (
 );
 export const ProjectsIcon = (props: MarkSize) => (
   <Mark {...props}>
-    <path d="M4 14.5V5.75A2.25 2.25 0 0 1 6.25 3.5h2.3c.69 0 1.08.18 1.53.68l.93 1.03c.42.46.78.63 1.43.63h3.81c1.2 0 2 .83 2 2.03v6.2c0 1.33-.85 2.22-2.2 2.22H3.93c-1.4 0-2.18-.97-2.18-2.16V8.75" />
-    <path d="M4 9h14" />
-    <path d="M4.2 9.5h13.4v4.75c0 1-.53 1.6-1.65 1.6H4.2Z" fill="currentColor" stroke="none" opacity=".12" />
+    <path d="M2 6.25A2.75 2.75 0 0 1 4.75 3.5h2.4c.8 0 1.35.27 1.95.96l.6.68c.53.6.96.86 1.73.86h3.82A2.75 2.75 0 0 1 18 8.75v5A2.75 2.75 0 0 1 15.25 16.5H4.75A2.75 2.75 0 0 1 2 13.75Z" />
+    <path d="M2 9h16v4.75a2.75 2.75 0 0 1-2.75 2.75H4.75A2.75 2.75 0 0 1 2 13.75Z" fill="currentColor" fillOpacity=".12" />
   </Mark>
 );
 export const ArtifactsIcon = (props: MarkSize) => (

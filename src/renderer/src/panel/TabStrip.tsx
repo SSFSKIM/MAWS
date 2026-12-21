@@ -23,7 +23,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Keyb
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTabRef } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
-import { CloseIcon, IconButton, PinIcon, PlusIcon } from '../app/IconButton';
+import { CloseIcon, FileIcon, IconButton, PinIcon, PlusIcon } from '../app/IconButton';
 import { useLayout, type LayoutState } from '../stores/layout';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { Tip } from '../ui/tip';
@@ -281,7 +281,7 @@ function Tab({ tab, appSessionId, group, selected, shape, maxWidth, canPin, body
   const dirty = useViewer((s) => file !== null && appSessionId !== null && (s.entries.get(fileKey(machineOf(appSessionId), file.file))?.dirty ?? false));
   const closing = usePanelHost((s) => s.closing.has(tab.id));
   const pinnable = (tool ? tool.pinnable : true) && pinnableTab(params);
-  const ToolIcon = tool?.icon;
+  const ToolIcon = file ? FileIcon : tool?.icon;
   const name = suffix ? `${title} · ${suffix}` : title;
   const iconOnly = shape === 'icon';
   const revealed = selected ? '' : 'hidden group-hover:inline-flex group-focus-within:inline-flex'; // unrevealed glyphs take no width

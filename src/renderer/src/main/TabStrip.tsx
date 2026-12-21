@@ -239,7 +239,8 @@ function NewSessionButton({ pane }: { pane: Pane }) {
 function OverflowTab({ tab, place }: { tab: TabRef; place: string | null }) {
   const label = useTabLabel(tab);
   const after = place ?? label.secondary;
-  return <DropdownMenu.RadioItem value={tab.id} aria-label={tabName(label, place)} aria-description={label.glyph?.label} className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-ui outline-none data-highlighted:bg-bg-hover data-[state=checked]:bg-bg-active">
+  const name = tabName(label, place);
+  return <DropdownMenu.RadioItem value={tab.id} textValue={name} aria-label={name} aria-description={label.glyph?.label} className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-ui outline-none data-highlighted:bg-bg-hover data-[state=checked]:bg-bg-active">
     <span aria-hidden className="flex w-4 shrink-0 items-center justify-center">
       {label.glyph ? <GlyphMark glyph={label.glyph} /> : label.file && <FileIcon className="size-4 text-fg-muted" />}
     </span>

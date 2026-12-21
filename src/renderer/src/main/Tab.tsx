@@ -214,7 +214,7 @@ export function Tab({ tab, pane, domId, active, place = null, stop, onKeyDown }:
         active ? 'max-w-[min(100%,18rem)] shrink-0 bg-bg-active font-medium text-fg' : 'max-w-60 shrink text-fg-muted hover:bg-bg-hover hover:text-fg'
       }`}
     >
-      {label.glyph && <GlyphMark glyph={label.glyph} className="shrink-0" />}
+      {label.glyph && <GlyphMark glyph={label.glyph} className="w-3.5 shrink-0" />}
       {label.file && <FileIcon className="size-4 shrink-0 text-fg-muted" /> /* W13: the extension is in the name beside it */}
       {/* E11 F2b (plan 2.5): a pin you can see, saying what it does */}
       {tab.pinned && (
