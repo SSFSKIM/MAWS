@@ -6,16 +6,16 @@
 // the panel, P3-F wave S) and closes it, the others or those to its right. (The Overview is no tab since W5: it floats
 // over the main area.)
 import { ContextMenu } from 'radix-ui';
-import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Strip, TabRef } from '@shared/ipc/schema/layout';
 import { FileIcon, CloseIcon, PinIcon, useChordHint } from '../app/IconButton';
-import { BRIDGED_LINE, heldLine } from '../attention/derive'; // P5 O9
+import { BRIDGED_LINE, calmWaiting, heldLine, isActionable, type WaitingTone } from '../attention/derive'; // P5 O9
 import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { GlyphMark } from '../attention/GlyphMark';
 import { Tip } from '../ui/tip';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9
-import { glyphFor, type Glyph } from '../attention/glyph';
+import { glyphFor, listedGlyph, type Glyph } from '../attention/glyph';
 import { requestCloseTab, useUnstartedTitle } from '../keymap/actions-runtime';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
@@ -25,6 +25,7 @@ import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 import { machineOf } from '@shared/machine/address';
 import { useMachines } from '../stores/machines';
 import { selectShownOffline, usePhaseClock } from '../app/machine-mark'; // the UX wave, U9
+import { listedStateOf } from '../sessions/listed-state';
 import { displayTitle } from '../sessions/title';
 // E5 start
 import { EDITOR_COPY } from '../tools/code/copy';
@@ -56,25 +57,34 @@ export interface TabLabel {
   title: string;
   secondary: string | null;
   glyph: Glyph | null;
+  waiting?: WaitingTone;
   file: boolean; // a file tab, marked by the file glyph (the word cut, W13: its extension is in its name)
 }
 
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
 
 // A session tab's label: the record's title and glyph; with no record, its listed row's title (P5 O9 M9: another
-// machine's terminal session, which has its row alone), the title the tab last knew (P5 O6 M2: a
+// machine's terminal session, which has its row alone) and glyph. Without either, the title the tab last knew (P5 O6 M2: a
 // session of a machine not loaded in this run), else an unstarted session's, titled through `registerUnstartedTitle`,
 // without a glyph. Where the session sits is its place, which the strip decides (U13a, `tab-place.ts`).
 // perf-under-load M7, review round 1 (board 951): the label holds still while the window is hidden, and reads once on return.
 function useSessionLabel(appSessionId: AppSessionId, lastKnown?: string): TabLabel {
   const record = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId));
-  const listedTitle = useWhileShown(sessionsStore, (s) => s.listed.get(appSessionId)?.title.trim() || null); // P5 O9 M9
   const digest = useWhileShown(sessionsStore, (s) => s.digests.get(appSessionId));
   const listing = useWhileShown(sessionsStore, (s) => s.listed.get(appSessionId)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, appSessionId));
+  const greyed = useWhileShown(attentionStore, (s) => s.greyed.has(appSessionId));
   const unstarted = useUnstartedTitle(appSessionId);
-  if (!record) return { title: listedTitle ?? lastKnown ?? unstarted.title, secondary: null, glyph: null, file: false };
-  return { title: displayTitle(record), secondary: null, glyph: glyphFor(record, digest ?? null, pending, listing), file: false };
+  const fallback = lastKnown ?? unstarted.title;
+  const remote = record ? listedStateOf(digest, listing) : listing?.state;
+  const waiting = !greyed && !record?.archived && (pending.some(isActionable) || remote === 'waiting');
+  return {
+    title: record ? displayTitle(record) : listing?.title.trim() || fallback,
+    secondary: null,
+    glyph: record ? glyphFor(record, digest ?? null, pending, listing) : listing ? listedGlyph(listing.state, pending) : null,
+    waiting: waiting ? (calmWaiting(pending) ? 'calm' : 'warning') : undefined,
+    file: false,
+  };
 }
 
 export function useTabLabel(tab: TabRef): TabLabel {
@@ -160,12 +170,17 @@ export interface TabProps {
   domId: string;
   active: boolean;
   place?: string | null; // where its session sits, while the strip draws places (`useStripPlaces`); none outside a strip
+  watchWaiting?: (mark: HTMLSpanElement, tone: WaitingTone) => (() => void) | undefined;
   stop: boolean; // the strip's one tab stop
   onKeyDown(event: KeyboardEvent<HTMLDivElement>): void;
 }
 
-export function Tab({ tab, pane, domId, active, place = null, stop, onKeyDown }: TabProps) {
+export function Tab({ tab, pane, domId, active, place = null, watchWaiting, stop, onKeyDown }: TabProps) {
   const label = useTabLabel(tab);
+  const waiting = label.waiting;
+  const trackMark = useCallback((mark: HTMLSpanElement | null) => {
+    if (mark && waiting) return watchWaiting?.(mark, waiting);
+  }, [watchWaiting, waiting]);
   const offline = useSessionOffline(tab); // P5 O6 M5 (T5): an offline machine's kept tab, its title in the disabled token
   const name = tabName(label, place);
   const closeChord = useChordHint('tab.close');
@@ -214,7 +229,7 @@ export function Tab({ tab, pane, domId, active, place = null, stop, onKeyDown }:
         active ? 'max-w-[min(100%,18rem)] shrink-0 bg-bg-active font-medium text-fg' : 'max-w-60 shrink text-fg-muted hover:bg-bg-hover hover:text-fg'
       }`}
     >
-      {label.glyph && <GlyphMark glyph={label.glyph} className="w-3.5 shrink-0" />}
+      {label.glyph && <GlyphMark ref={trackMark} glyph={label.glyph} className="w-3.5 shrink-0" />}
       {label.file && <FileIcon className="size-4 shrink-0 text-fg-muted" /> /* W13: the extension is in the name beside it */}
       {/* E11 F2b (plan 2.5): a pin you can see, saying what it does */}
       {tab.pinned && (

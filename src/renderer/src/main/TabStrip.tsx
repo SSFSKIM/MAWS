@@ -9,7 +9,8 @@
 import { DropdownMenu } from 'radix-ui';
 import type { TabRef } from '@shared/ipc/schema/layout';
 import { GlyphMark } from '../attention/GlyphMark';
-import { ChevronDownIcon, FileIcon, IconButton, PlusIcon } from '../app/IconButton';
+import { waitingTone, WAITING_TONE_CLASS, type WaitingTone } from '../attention/derive';
+import { ChevronDownIcon, FileIcon, PlusIcon } from '../app/IconButton';
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { NEW_CHAT, newChat, requestCloseTab, useSessionCreatorRegistered } from '../keymap/actions-runtime';
@@ -50,6 +51,42 @@ const accepts = (event: DragEvent) => event.dataTransfer.types.includes(TAB_DRAG
 // still in it.
 const dropTab = (id: string, pane: Pane, index: number) => moveMainTab(id, pane, index, true);
 
+type WaitingBadge = { count: number; tone: WaitingTone };
+
+// Watch just the waiting marks: a clipped title may still show its mark, and scrolling must
+// neither measure the tabs again nor move the active tab back into view. One observer per pane.
+function watchWaitingMarks(update: (badge: WaitingBadge) => void) {
+  const marks = new Map<Element, { hidden: boolean; calm?: true }>();
+  let observer: IntersectionObserver | null = null;
+  const publish = () => {
+    const hidden = [...marks.values()].filter((mark) => mark.hidden);
+    update({ count: hidden.length, tone: waitingTone(hidden) });
+  };
+  return (mark: HTMLSpanElement, tone: WaitingTone) => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    observer ??= new IntersectionObserver((entries, source) => {
+      if (source !== observer) return;
+      for (const entry of entries) {
+        const tracked = marks.get(entry.target);
+        if (tracked) tracked.hidden = entry.intersectionRatio < 0.5;
+      }
+      publish();
+    }, { root: mark.closest('[role="tablist"]'), threshold: 0.5 });
+    marks.set(mark, { hidden: false, calm: tone === 'calm' ? true : undefined });
+    observer.observe(mark);
+    return () => {
+      const wasHidden = marks.get(mark)?.hidden;
+      marks.delete(mark);
+      observer?.unobserve(mark);
+      if (marks.size === 0) {
+        observer?.disconnect();
+        observer = null;
+      }
+      if (wasHidden) publish();
+    };
+  };
+}
+
 export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean; idPrefix: string }) {
   const state = useLayout((s) => currentSet(s.main).panes[pane]);
   const focused = useLayout((s) => currentSet(s.main).focusedPane === pane);
@@ -67,6 +104,9 @@ export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean
   const [marker, setMarker] = useState<{ left: number; label: string | null; labelLeft: number } | null>(null);
   const activeTabId = state?.activeTabId;
   const [overflow, setOverflow] = useState(false);
+  const [{ count, tone }, setBadge] = useState<WaitingBadge>({ count: 0, tone: 'warning' });
+  const [watchWaiting] = useState(() => watchWaitingMarks((next) =>
+    setBadge((now) => now.count === next.count && now.tone === next.tone ? now : next)));
   useEffect(() => {
     const element = strip.current;
     if (!element) return;
@@ -194,6 +234,7 @@ export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean
             domId={`${idPrefix}-tab-${index}`}
             active={tab.id === state.activeTabId}
             place={places?.get(tab.id) ?? null}
+            watchWaiting={overflow ? watchWaiting : undefined}
             stop={tab.id === stop}
             onKeyDown={onTabKeyDown(index)}
           />
@@ -209,7 +250,16 @@ export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean
         </span>
       )}
       {overflow && <DropdownMenu.Root modal={false}>
-        <DropdownMenu.Trigger asChild><IconButton label="All tabs" className="self-center"><ChevronDownIcon className="size-4" /></IconButton></DropdownMenu.Trigger>
+        <DropdownMenu.Trigger asChild>
+          <NamedGlyph label="All tabs" detail={count ? `${count} tab${count === 1 ? '' : 's'} waiting offscreen` : null} className={`${GLYPH_BUTTON} relative self-center`}>
+            <ChevronDownIcon className={count ? 'absolute top-0.5 size-3.5' : 'size-4'} />
+            {count > 0 && (
+              <span aria-hidden className={`absolute bottom-0 text-ui-sm leading-4 font-medium tabular-nums ${WAITING_TONE_CLASS[tone]}`}>
+                {count > 99 ? '99+' : count}
+              </span>
+            )}
+          </NamedGlyph>
+        </DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={4} className="z-50 max-h-80 min-w-48 max-w-96 overflow-y-auto rounded-md border border-border-strong bg-bg-overlay p-1 text-fg shadow-float">
           <DropdownMenu.RadioGroup value={activeTabId ?? ''} onValueChange={(id) => { useLayout.getState().focusPane(pane); useLayout.getState().activateTab(id); }}>
             {tabs.map((tab) => <OverflowTab key={tab.id} tab={tab} place={places?.get(tab.id) ?? null} />)}

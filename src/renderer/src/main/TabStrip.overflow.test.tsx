@@ -4,9 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetShellStores } from '../test-support/shell-stores';
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
-import { TEST_MACHINE } from '../../../../test/support/machine';
-import { item, record } from '../../../../test/support/builders';
-import { A } from '../test-support/panel';
+import type { AppSessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { item, record, remoteRow, T0 } from '../../../../test/support/builders';
+import { A, B } from '../test-support/panel';
+import { accessibleDescription } from '../test-support/accessible-text';
 import { useSessions } from '../stores/sessions';
 import { useAttention } from '../stores/attention';
 import { TabStrip } from './TabStrip';
@@ -17,7 +20,7 @@ beforeEach(() => {
   useLayout.getState().openTab({ kind: 'file', path: '/invented/notes.md', line: null, appSessionId: null, machine: TEST_MACHINE });
   useLayout.getState().activateTab('diagnostics');
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('offers every clipped tab by its full name and activates the selected overflow entry', async () => {
   vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(480);
@@ -47,6 +50,79 @@ it('keeps a waiting session identifiable in All tabs and updates its status with
   act(() => useAttention.getState().applyChanged({ appSessionId: A, items: [] }, TEST_MACHINE));
   expect(entry.getAttribute('aria-description')).toBe('Idle');
   expect(entry.getAttribute('aria-checked')).toBe('false');
+});
+
+function layOutOverflow() {
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(480);
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(180);
+  // happy-dom has no layout. Deliver the marks visible after each scroll to the strip’s observer.
+  const observers = new Set<Observer>();
+  class Observer {
+    readonly targets = new Set<Element>();
+    constructor(readonly changed: IntersectionObserverCallback, readonly options: IntersectionObserverInit) { observers.add(this); }
+    observe(target: Element) { this.targets.add(target); }
+    unobserve(target: Element) { this.targets.delete(target); }
+    disconnect() { observers.delete(this); }
+  }
+  vi.stubGlobal('IntersectionObserver', Observer);
+  return (...visible: Element[]) => act(() => {
+    const strip = screen.getByRole('tablist');
+    for (const observer of observers) {
+      if (observer.options?.root !== strip) continue;
+      const entries = [...observer.targets].map((target) => ({
+        target, isIntersecting: visible.includes(target), intersectionRatio: visible.includes(target) ? 1 : 0,
+      } as IntersectionObserverEntry));
+      observer.changed(entries, observer as unknown as IntersectionObserver);
+    }
+  });
+}
+
+it('counts offscreen waiting marks, not requests or clipped titles, and follows scrolling and answers', () => {
+  const scroll = layOutOverflow();
+  useSessions.setState({ records: new Map([[A, record(A)], [B, record(B)]]) });
+  useAttention.getState().applyChanged({ appSessionId: A, items: [item(A, 'permission', T0), item(A, 'question', T0)] }, TEST_MACHINE);
+  useLayout.getState().openSession(A, { how: 'tab' });
+  useLayout.getState().openSession(B, { how: 'tab' });
+  useLayout.getState().activateTab('diagnostics');
+  render(<TabStrip pane={0} split={false} idPrefix="count" />);
+  const button = screen.getByRole('button', { name: 'All tabs' });
+  const question = screen.getByRole('img', { name: 'Question' });
+  scroll(question);
+  expect(button.textContent).toBe('');
+  scroll();
+  expect(button.textContent).toBe('1');
+  expect(accessibleDescription(button)).toContain('1 tab waiting offscreen');
+  act(() => useAttention.getState().applyChanged({ appSessionId: B, items: [item(B, 'permission', T0)] }, TEST_MACHINE));
+  scroll();
+  expect(button.textContent).toBe('2');
+  expect(screen.getByRole('button', { name: 'All tabs' })).toBe(button);
+  scroll(question);
+  expect(button.textContent).toBe('1');
+  act(() => useAttention.getState().applyChanged({ appSessionId: B, items: [] }, TEST_MACHINE));
+  expect(button.textContent).toBe('');
+  expect(accessibleDescription(button)).toBe('');
+  expect(currentSet(useLayout.getState().main).panes[0].activeTabId).toBe('diagnostics');
+});
+
+it('counts a remote listing’s waiting state before the record arrives, but never greyed attention', async () => {
+  const scroll = layOutOverflow();
+  const appId = addressOf(OTHER_MACHINE, 'build' as AppSessionId);
+  useSessions.setState({ listed: new Map([[appId, { ...remoteRow(OTHER_MACHINE, 'build', { state: 'waiting' }), appId }]]) });
+  useLayout.getState().openSession(appId, { how: 'tab' });
+  useLayout.getState().activateTab('diagnostics');
+  render(<TabStrip pane={0} split={false} idPrefix="listed" />);
+  const button = screen.getByRole('button', { name: 'All tabs' });
+  scroll();
+  expect(button.textContent).toBe('1');
+  await userEvent.setup().click(button);
+  expect(screen.getByRole('menuitemradio', { name: /^build/ }).getAttribute('aria-description')).toBe('Needs you');
+  act(() => useAttention.setState({ greyed: new Set([appId]) }));
+  expect(button.textContent).toBe('');
+  act(() => useAttention.setState({ greyed: new Set() }));
+  scroll();
+  expect(button.textContent).toBe('1');
+  act(() => useSessions.setState({ records: new Map([[appId, record(appId)]]), listed: new Map() }));
+  expect(button.textContent).toBe('');
 });
 
 it('does not spend a control on overflow when the strip fits', () => {
