@@ -623,6 +623,7 @@ export const LayoutKeySchema = z.union([
   // C10 end
   z.literal('sidebar.people'), // P5 O8 M5: SidebarPeopleSchema
   z.literal('sidebar.hidden'), // UX wave U7 (O-16): SidebarHiddenSchema
+  z.literal('sidebar.view'), // the attention sidebar: SidebarViewSchema
   z.literal('cards.open'), z.literal('panelTools.widths'), z.literal('panelTools.groups'), // UX wave U8b: the three above
   z.literal('library.exportFolder'), // UX wave U5: ExportFolderSchema, main's own key
   z.literal('destination'), // UX wave U7b (O-40): StoredDestinationSchema
@@ -636,10 +637,22 @@ export const LayoutKeySchema = z.union([
 // A key of its own rather than a field of `SidebarRegionSchema`, which an older build would fail to parse.
 export const SidebarPeopleSchema = z.strictObject({ version: z.literal(1), on: z.array(z.string()) });   // key `sidebar.people`
 export type SidebarPeople = z.infer<typeof SidebarPeopleSchema>;
-// UX wave U7, O-16 (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, Interfaces §E): the
-// sessions hidden from the sidebar, written by `stores/hidden.ts`: session address → when it was hidden, and since when
-// its entry is armed (ISO-8601; null: not armed). An absent key means nothing hidden. A key of its own, which build F
-// never asks for and its main keeps whole through its own writes.
+// The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar"): which of its two
+// views shows, the Attention view's open lists, the project open in the Projects view (a row's key) and that project's
+// open lists. Written by `sidebar/view.ts`; an absent or unreadable value is the default. A key of its own, so the build
+// before this one goes on reading and writing `regions.sidebar` as it does.
+export const SidebarViewSchema = z.strictObject({
+  version: z.literal(1),
+  view: z.enum(['attention', 'projects']),
+  open: z.array(z.enum(['attention', 'working', 'snoozed', 'quiet', 'completed'])),
+  project: z.string().min(1).nullable(),
+  inProject: z.array(z.enum(['snoozed', 'quiet', 'completed'])),
+});   // key `sidebar.view`
+export type SidebarView = z.infer<typeof SidebarViewSchema>;
+export const SIDEBAR_VIEW_DEFAULT: SidebarView = { version: 1, view: 'attention', open: ['attention'], project: null, inProject: [] };
+// The sessions an earlier build hid from its sidebar until their next turn: session address → when, and since when its
+// entry was armed. This build writes no entry and leaves the key as it is for that build; it reads it once a start and
+// hands it over as snoozed sessions (`sidebar/take-hidden.ts`).
 export const SidebarHiddenSchema = z.strictObject({
   version: z.literal(1),
   hidden: z.record(z.string().min(1), z.strictObject({ at: z.string(), armedAt: z.string().nullable() })),
