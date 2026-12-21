@@ -374,7 +374,7 @@ describe('session visibility', () => {
   it('counts the thread a comment card shows while the card publishes it, and not once it stops or the window blurs', () => {
     const CHILD = at('app-child' as AppSessionId);
     useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
-    showCardThread(A, CHILD);
+    showCardThread(A, CHILD, 'panel');
     expect(sent()).toEqual([{ appSessionId: CHILD, visible: true }]);
     focused = false;
     window.dispatchEvent(new Event('blur'));
@@ -384,5 +384,24 @@ describe('session visibility', () => {
     expect(sent().slice(2)).toEqual([{ appSessionId: CHILD, visible: true }]);
     hideCardThread(CHILD);
     expect(sent().slice(3)).toEqual([{ appSessionId: CHILD, visible: false }]);
+  });
+
+  // A card on an artifact in a main tab is drawn in the main region Overview covers: kept mounted there, not read until
+  // return. A card in the side column is not covered, so its thread is still read.
+  it('keeps a main tab card thread mounted under Overview without reading it, and still reads a side column card thread', () => {
+    const CHILD = at('app-child' as AppSessionId);
+    const onScreen = () => fake.invoked('attention.onScreen');
+    useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
+    showCardThread(A, CHILD, 'tab');
+    expect(sent()).toEqual([{ appSessionId: CHILD, visible: true }]);
+    useLayout.getState().setOverviewOpen(true);
+    expect(sent().slice(1)).toEqual([{ appSessionId: CHILD, visible: false }]);
+    expect(onScreen().at(-1)).toEqual({ shown: [CHILD] });
+    useLayout.getState().setOverviewOpen(false);
+    expect(sent().slice(2)).toEqual([{ appSessionId: CHILD, visible: true }]);
+    hideCardThread(CHILD);
+    showCardThread(A, CHILD, 'panel');
+    useLayout.getState().setOverviewOpen(true);
+    expect(sent().slice(3)).toEqual([{ appSessionId: CHILD, visible: false }, { appSessionId: CHILD, visible: true }]);
   });
 });

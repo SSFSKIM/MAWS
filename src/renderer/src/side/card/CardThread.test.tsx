@@ -37,7 +37,7 @@ import { SIDE_TOOL_ID } from '../actions';
 import { openComment, registerSidePane } from '../register';
 import { showSideChild, sidePaneOf, useSidePane } from '../store';
 import { CommentCardHost, type CardFrame } from './CardHost';
-import { useCommentCard } from './store';
+import { useCommentCard, type CardHostMode } from './store';
 import { preloadOf } from '../../test-support/preload-of';
 import { accessibleText } from '../../test-support/accessible-text';
 
@@ -117,10 +117,10 @@ afterEach(() => {
 
 const FRAME: CardFrame = { scale: 1, offset: { x: 0, y: 0 }, key: 'k1', showVersion };
 
-function mount(frame: CardFrame = FRAME) {
+function mount(frame: CardFrame = FRAME, mode: CardHostMode = 'panel') {
   return render(
     <div className="relative">
-      <CommentCardHost subject="subject-1" hostId="h1" host="artifact-page" mode="panel" layout="anchored" accepts={() => true} frame={frame} visible />
+      <CommentCardHost subject="subject-1" hostId="h1" host="artifact-page" mode={mode} layout="anchored" accepts={() => true} frame={frame} visible />
     </div>,
   );
 }
@@ -132,8 +132,8 @@ const replyField = () => screen.getByRole('textbox', { name: 'Reply' }) as HTMLT
 const push = (events: SessionEvent[]) => act(() => fake.event('session.eventBatch', { appSessionId: childId, events }));
 
 // Pick, type the comment, Enter: the fork answers at once and the card turns into the thread.
-async function intoThread(frame?: CardFrame) {
-  mount(frame);
+async function intoThread(frame?: CardFrame, mode?: CardHostMode) {
+  mount(frame, mode);
   act(() => openCommentComposer(ANCHOR, { appSessionId: PARENT, placement: { kind: 'card', host: 'artifact-page', hostId: 'h1', rect: { x: 24, y: 0, width: 300, height: 90 } } }));
   await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), `${COMMENT}{Enter}`);
   await waitFor(() => expect(card()?.dataset.cardPhase).toBe('thread'));
@@ -577,9 +577,15 @@ describe('where the thread is drawn', () => {
 
   it('publishes its thread while on screen, and withdraws it when it closes', async () => {
     await intoThread();
-    expect(useCommentCard.getState().shownThread).toEqual({ parent: PARENT, child });
+    expect(useCommentCard.getState().shownThread).toEqual({ parent: PARENT, child, mode: 'panel' });
     await userEvent.click(within(card()!.querySelector('header')!).getByRole('button', { name: 'Close' }));
     expect(useCommentCard.getState().shownThread).toBeNull();
+  });
+
+  // the unread rule leaves a main tab's card unread under Overview (session/visibility.ts), so the thread names its host's placement
+  it('publishes a main tab host’s thread with that placement', async () => {
+    await intoThread(undefined, 'tab');
+    expect(useCommentCard.getState().shownThread).toEqual({ parent: PARENT, child, mode: 'tab' });
   });
 });
 

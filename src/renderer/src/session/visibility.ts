@@ -59,9 +59,11 @@ export function visibleSessions(
     if (child !== undefined && records.has(child)) visible.add(child);
   }
   // E3 end
-  // P2-E1 start (2026-10-09): the thread a comment card draws on screen (its host visible); read from the card's store
+  // P2-E1 start (2026-10-09): the thread a comment card draws on screen (its host visible); read from the card's store.
+  // A main tab's card is covered by Overview as the panes are: mounted, not read; a side column's card is not covered.
   const card = useCommentCard.getState().shownThread;
-  if (card !== null && records.has(card.child)) visible.add(card.child);
+  const coveredCard = purpose === 'reading' && layout.overviewOpen && card?.mode === 'tab';
+  if (card !== null && !coveredCard && records.has(card.child)) visible.add(card.child);
   // P2-E1 end
   // Peers M3: the peers whose conversation a Peers drill-in draws on screen (it publishes one only then)
   for (const peer of useCommentCard.getState().shownPeers.keys()) if (records.has(peer)) visible.add(peer);
