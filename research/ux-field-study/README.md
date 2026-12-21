@@ -20,6 +20,17 @@ Claude Desktop에서 가져올 것은 로고나 색상이 아니라 **시선이 
 
 [Replay instructions and assertions](../../e2e/ux-shots.rig.ts) · The before build is `b9a33444d`. The transcript comes from the first three turns of the scrubbed [sheet session](../../test/fixtures/sheet-live/session.jsonl). The two outstanding requests use separate recorded protocol journals. Projects, titles, auxiliary history, files, unread flags and the unsent draft are staged in a scratch profile. This is not an owner's workspace or a live engine run. Each build is captured at 1440×900 and 960×760 in both themes. The model menu is an extra shot on the branch.
 
+## 행동별로 다시 본 이전 관찰
+
+| 사용자 행동 | 이전 관찰 | 이번에 직접 보니 | 이 브랜치의 선택 |
+|---|---|---|---|
+| 첫 메시지 쓰기 | 대화 중에는 입력창이 본문을 덜 가려야 한다. | 시작 화면까지 작아지니 포커스가 있어도 검색창처럼 보였다. | 처음에는 프로젝트가 보이는 큰 입력창, 대화 중에는 짧은 답장 영역. 권한과 모델은 둘 다 바로 보인다. |
+| 모델 고르기 | 시작 전 목록과 실제 사용 가능한 모델이 다를 수 있다. | 모델 이름을 눌러도 강도가 먼저 나와, 현재 선택조차 확인하기 어려웠다. | 목록을 먼저 열고 강도는 아래에 둔다. 요청 중인 모델을 확정된 것처럼 보이지 않는다. 이 작업으로 공급자 목록이나 권한 기본값을 바꾸지는 않았다. |
+| 다른 세션 찾기 | 프로젝트별 목록과 여러 탭은 함께 필요하다. | 검색해도 무관한 대기 항목들 밑으로 결과가 밀렸다. | 검색할 때는 결과부터, 평소에는 해야 할 일부터 보여 준다. 프로젝트 그룹, 탭 고정과 분할은 남겼다. |
+| 긴 답 읽기 | 도구 실행 요약을 작게 드러내고, 접고 펼 때 흐름을 잃지 않아야 한다. | 답과 실행 기록, 보조 조작이 비슷한 무게로 보였다. | 본문과 실행 요약의 크기와 간격을 구분하고 펼침 표시를 남겼다. 원래 기록 순서와 보고 모드는 유지한다. |
+| 답변 옆에서 확인하기 | 파일 트리는 우측, 미리보기와 소스 전환·복사는 그대로. | 파일을 여니 정작 활성 대화명이 잘렸다. | 답변과 미리보기를 맞대고 트리는 오른쪽으로 옮겼다. 폭이 부족하면 상단을 공유한다. 변경이 있는 턴은 그 턴의 검토 화면으로 연결한다. |
+| 요청을 훑고 돌아오기 | 입력을 기다리는 일과 실행 중인 일을 나눠 보고 싶다. | 같은 모양의 상태 표시와 높이가 제각각인 카드 때문에 다음 판단을 찾기 어려웠다. | 요청 이유가 보이는 목록과 선택한 상세 하나를 둔다. 미확인 결과도 별도로 볼 수 있다. 목록 이동은 응답이 아니며, 새 요청은 직전 요청의 키 입력을 물려받지 않는다. 미루기와 보관 정책은 별개다. |
+
 ## A working cut, not a second implementation
 
 [Open the interaction study](index.html) in a modern desktop browser. No build, account, model or data needed. To reproduce the tested route, serve **just this directory** with `python3 -I -m http.server 49567 --bind 127.0.0.1` and visit `http://127.0.0.1:49567/`. This interactive illustration uses example data. The screenshots in this document show the implemented branch, not the illustration. The original concept pictures remain in commit `fa381dfb3`.
@@ -120,4 +131,4 @@ The strongest aesthetic change is **the distribution of space**. The rail may be
 3. **Scale to daily supervision.** Multi-request sessions, sheets, tasks, receipts, working/unread, remote coverage, search-to-turn, notifications, pane history and independent session locations. Exercise races and missed replies, not just the ideal route.
 4. **Finish the whole product.** Apply the same scope, feedback and layout rules to files, terminal, browser, artifacts, settings, onboarding and extensions. Include accessibility, reduced motion, localization, error and recovery states before deleting superseded views.
 
-The proposal is deliberately independent of older renewal work and the owner's observation files. Later reconciliation should compare by **moment, adverse consequence and evidence**, not by number of people suggesting the same visual fix. Current code is the baseline, not proof every present behavior should stay. This study changes neither the app nor the charter.
+The original assessment and proposal (through `fa381dfb3`) were written independently of the older renewal work and observation files. The action comparison and replay images above were added during implementation. The [branch spec](../../docs/doperpowers/specs/2026-12-21-workstation-ux-design.md), not every idea in the original proposal, defines this cut.
