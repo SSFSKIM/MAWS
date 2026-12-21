@@ -54,6 +54,18 @@ describe('session records in the index', () => {
     expect(index.sessions.upsertFromSummary(summary({ directory: dir.path })).record.projectId).not.toBeNull();
   });
 
+  // 2026-12-22: a chat in no project works in a folder of its own; neither that folder nor a repository made in it is a
+  // row of its own, unless the person adds it as a project
+  it('discovery makes no project of a chat’s own folder, nor of one inside it', () => {
+    const own = join(realpathSync(dir.path), 'MAWS', '2026-12-22-a2b7');
+    mkdirSync(join(own, 'repo'), { recursive: true });
+    expect(index.sessions.upsertFromSummary(summary({ directory: own })).record.projectId).toBeNull();
+    expect(index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xc401), directory: join(own, 'repo') })).record.projectId).toBeNull();
+    expect(index.projects.list({ includeHidden: true })).toEqual([]);
+    const added = index.projects.add(own);
+    expect(index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xc402), directory: own })).record.projectId).toBe(added.id);
+  });
+
   // The "watcher delete" flake (tracker): a transcript read before its first row landed names no folder. That says
   // nothing of where the session is, so the record keeps the membership it has, and nothing is located for it.
   describe('a summary that names no folder', () => {

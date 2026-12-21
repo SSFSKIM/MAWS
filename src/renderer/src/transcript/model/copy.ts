@@ -213,9 +213,12 @@ export const shellFooter = (status: 'done' | 'error' | 'stopped', exitCode: numb
   return exitCode === 0 ? t : `✕ Exit code ${exitCode} · ${t}`;
 };
 
+// Whether a finished thought's time is one its label says.
+export const saysTime = (durationMs: number | null): durationMs is number => durationMs !== null && durationMs >= SHORTEST_FIGURE_MS;
+
 // A block that never streamed (disk history) has no duration: `Thought`, never a live-looking `Thinking`; nor does one
 // measured under a second (P5 O7 M10's follow-up: its start and end read together).
-export const thinkingLabel = (live: boolean, durationMs: number | null) => (live ? 'Thinking' : durationMs === null || durationMs < SHORTEST_FIGURE_MS ? 'Thought' : `Thought for ${duration(durationMs)}`);
+export const thinkingLabel = (live: boolean, durationMs: number | null) => (live ? 'Thinking' : saysTime(durationMs) ? `Thought for ${duration(durationMs)}` : 'Thought');
 
 // W8 (T1): a streaming block's label in the CLI's words (Claude Code 2.1.283, `cli.pretty.js`): the tier by how long the
 // block has run, from 10, 20, 30 and 45 s (`Mo`, `Co`, `Io`, `_o` at :521212, chosen by `Lo` at :521223-521233), then

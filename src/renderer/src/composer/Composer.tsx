@@ -78,6 +78,7 @@ import { workingFolder } from '@shared/sessions/working-folder';
 import { ResubmitLine } from './InlineEdit'; // W3 (B6)
 import { endedBindings, intentBindings, workspaceDirectoriesOf, type FrameBindings } from './frame/bindings';
 import { ContextRing } from './frame/ContextRing';
+import { RunningMarkers } from './frame/RunningMarkers';
 import { Frame } from './frame/Frame';
 import { ComposerBarContext } from './frame/bar'; // UX wave U10b (O-43, §F.3)
 import { PluginBand, PluginHint } from './frame/PluginSites'; // R2
@@ -255,7 +256,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const location = setup?.intent.location ?? null; // New chat: null until a project is chosen
   // UX wave U8c-2 (M4 decision 1): the agent's folder the record says, which follows the agent on every route; the
   // engine's status folder (a turn late, a session MAWS runs only) only while the window holds no record
-  const cwd = setup ? (location === null ? '' : locationPath(location)) : record ? workingFolder(record).cwd : (status?.cwd ?? '');
+  // 2026-12-22: a chat in no project has no folder yet either, so a mention of a file keeps its whole path
+  const cwd = setup ? (location === null || setup.project?.ownFolder === true ? '' : locationPath(location)) : record ? workingFolder(record).cwd : (status?.cwd ?? '');
   const repo = useGitWatch(appSessionId, setup ? null : cwd || null, client);
   const [opened, setOpened] = useState({ models: false, rules: false });
   const ready = status?.process === 'ready';
@@ -695,6 +697,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         cwd={cwd}
         dirty={repo?.status?.dirty ?? false}
         ring={unstarted ? null : <ContextRing appSessionId={appSessionId} />}
+        running={unstarted ? null : <RunningMarkers appSessionId={appSessionId} />}
         attachments={attachmentsOf(doc)}
         editorHandle={handle}
         editor={

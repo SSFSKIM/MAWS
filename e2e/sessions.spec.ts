@@ -866,7 +866,7 @@ test.describe('sessions', () => {
 
   // New chat (2026-10-01, the owner's request after Codex): the sidebar's New chat from the project list opens a tab with
   // no project; the composer's project row chooses one (or a new folder, or none) before the first send.
-  test('New chat from the project list: "Choose a project" with Send disabled; a project enables Send with its branch and the Worktree checkbox; New project adds a folder; no project runs at home', async () => {
+  test('New chat from the project list: "Choose a project" with Send disabled; a project enables Send with its branch and the Worktree checkbox; New project adds a folder; no project makes no folder before Send', async () => {
     const { page, maws, trustedRepos } = await begin({ fixtures: [], trusted: 2 });
     assertPickSeamBuilt(maws);
     const [first, second] = trustedRepos as [ScratchRepo, ScratchRepo];
@@ -929,7 +929,7 @@ test.describe('sessions', () => {
     await expectNewChatInFront(page, added.name);
     expect(value(await invoke(page, 'session.intent.get', { appSessionId: id }))).toMatchObject({ projectId: added.id, location: { kind: 'directory', path: second.root } });
 
-    // No project (C70: "Don't work in a project" before the word cut): the home directory, the chip says so, no checkbox, and Send goes
+    // No project (C70: "Don't work in a project" before the word cut): the home directory stands for the folder the chat gets at Send (2026-12-22), the chip says so, no checkbox, and Send goes
     await row.getByRole('button', { name: `Project ${added.name}` }).click();
     await menu.getByRole('option', { name: 'No project', exact: true }).click();
     await expect(row.getByRole('button', { name: 'Project No project' })).toBeVisible();
@@ -937,6 +937,37 @@ test.describe('sessions', () => {
     expect(value(await invoke(page, 'session.intent.get', { appSessionId: id }))).toMatchObject({ projectId: null, location: { kind: 'directory', path: realpathSync(homedir()) } });
     await expect(row.getByRole('checkbox', { name: 'Worktree' })).toHaveCount(0);
     await expect(control).toBeEnabled();
+    expect(existsSync(join(maws.userData, 'MAWS')), 'no folder before Send').toBe(false);
+    expect(maws.consoleErrors()).toEqual([]);
+  });
+
+  // The owner's rulings of 2026-12-22: a chat in no project gets a folder of its own at Send, trusted without a question.
+  // Under MAWS_E2E the folder is inside the scratch profile, never the home (chat-folders.ts' chatFoldersParent).
+  test('No project: Send makes the chat a folder of its own and starts there with no trust card, in no project', async () => {
+    const { page, maws } = await begin({ fixtures: [AUTO_ROUTED] });
+    await showProjectList(page);
+    await page.locator('[data-region="sidebar"]').getByRole('button', { name: 'New chat', exact: true }).click();
+    await expectDrawn(page.getByRole('heading', { name: 'New chat', exact: true }));
+    const id = value(await invoke(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId;
+    const row = page.locator('[data-region="main"] [data-project-row]');
+    await row.getByRole('button', { name: 'Choose a project' }).click();
+    await page.getByRole('dialog', { name: 'Choose a project' }).getByRole('option', { name: 'No project', exact: true }).click();
+    await expect(row.getByRole('button', { name: 'Project No project' })).toBeVisible();
+    await routeDirect(page, id);
+    const parent = join(realpathSync(maws.userData), 'MAWS');
+    expect(existsSync(parent), 'no folder before Send').toBe(false);
+    await collectTurns(page);
+    await send(page, fixtureIdentity(AUTO_ROUTED).firstPrompt!.display);
+    await untilPhase(page, id, 'ready');
+    const names = readdirSync(parent);
+    expect(names).toEqual([expect.stringMatching(/^\d{4}-\d{2}-\d{2}-[a-z2-7]{4}$/)]);
+    const folder = join(parent, names[0]!);
+    expect(spawnRow(maws, id).cwd).toBe(folder);
+    expect(initializeRequest(maws, id).workspaceTrust).toEqual({ accepted: true, directory: folder });
+    await expect(page.getByRole('group', { name: 'Trust this folder?' })).toHaveCount(0);
+    expect(value(await invoke(page, 'session.get', { appSessionId: id }))).toMatchObject({ directory: folder, projectId: null });
+    expect(value(await invoke(page, 'session.projects.list', undefined)).projects.filter((p) => p.directory.startsWith(parent))).toEqual([]);
+    await turnEnded(page, id);
     expect(maws.consoleErrors()).toEqual([]);
   });
 

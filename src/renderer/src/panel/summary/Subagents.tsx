@@ -48,7 +48,7 @@ export function cardAgentRows(graph: TaskGraph, open: ReadonlySet<TaskId>): { ro
 
 // The Subagents panel through the host (M8 decision 4: it comes into view in place of the tab in view), a pinned tab
 // on another session following this one first.
-const openPanel = (appSessionId: AppSessionId, params: { agentId?: AgentId; section?: 'done' } = {}) =>
+export const openSubagents = (appSessionId: AppSessionId, params: { agentId?: AgentId; section?: 'done' } = {}) =>
   panelHost.addTool(AGENT_TOOL_IDS.subagents, { appSessionId, params: { ...params, appSessionId } });
 
 export function SubagentsCard({ appSessionId }: { appSessionId: AppSessionId }) {
@@ -68,8 +68,8 @@ export function SubagentsCard({ appSessionId }: { appSessionId: AppSessionId }) 
       running={running}
       more={more}
       finished={firstLevelAgents(graph).done.length}
-      onOpen={() => openPanel(appSessionId)}
-      onFinished={() => openPanel(appSessionId, { section: 'done' })}
+      onOpen={() => openSubagents(appSessionId)}
+      onFinished={() => openSubagents(appSessionId, { section: 'done' })}
     >
       {rows.map((row, i) => (
         <CardAgentRowView
@@ -79,7 +79,7 @@ export function SubagentsCard({ appSessionId }: { appSessionId: AppSessionId }) 
           graph={graph}
           waiting={waiting.get(row.taskId as string) ?? null}
           now={now}
-          onOpen={() => openPanel(appSessionId, { agentId: row.taskId as unknown as AgentId })}
+          onOpen={() => openSubagents(appSessionId, { agentId: row.taskId as unknown as AgentId })}
           under={agentsRunningUnder(graph, row.taskId) > 0 ? { open: open.has(row.taskId), onToggle: () => useOpenAgents.getState().toggle(appSessionId, row.taskId) } : null}
         />
       ))}

@@ -74,6 +74,7 @@ export interface SetupProject {
   projectId: ProjectId | null;
   label: string | null; // the chip's words: the project's name, an existing worktree's folder, "No project"; null until one is chosen
   path: string | null; // where the session would run, the chip's tooltip
+  ownFolder?: boolean; // a chat in no project whose folder is made at Send (2026-12-22): `path` says so in words
   branch: string | null; // the checkout's current branch, read-only beside the chip
   worktree: boolean | null; // the Worktree checkbox; null hides it (no project, no git repository, or an existing worktree chosen)
   choose(projectId: ProjectId | null): Promise<HookResult>; // null: "Don't work in a project" (the home directory)

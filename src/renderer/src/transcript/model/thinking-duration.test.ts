@@ -27,13 +27,14 @@ describe('a thinking block’s duration on a session MAWS runs (claude-opus-5-5)
   });
 
   it('shows no figure under a second: no block reads "0s"', () => {
-    // seq 93 to 126, 2 ms; the second block (seq 194 to 197, 2.46 s) has no text, so no row (W1)
-    expect(drawn(journal('p4-r7-loss-stages'))).toEqual(['Thought']);
+    // seq 93 to 126, 2 ms; the second block (seq 194 to 197, 2.46 s) has no text and keeps its time
+    expect(drawn(journal('p4-r7-loss-stages'))).toEqual(['Thought', 'Thought for 2s']);
   });
 
   // UX wave U2 (decision 19, ticket 479): the block follows a call, so it is that call's run's last cell while it streams; once
-  // it closes it travels on with its recorded number and has no row of its own, and at the run's close it leaves none
-  it('a block with no text yet is drawn live from its start inside the run it follows, and has no row once it closes (W1)', () => {
+  // it closes it travels on with its recorded number and has no row of its own while the run stands; a run of one call unwraps, and
+  // the thought then keeps its time as a row (the owner's note of 2026-12-22)
+  it('a block with no text yet is drawn live from its start inside the run it follows, and reads its time once that run unwraps', () => {
     const rows = journal('p4-r7-loss-stages');
     const aboveLine = (list: Row[]) => list.filter((row) => row.kind !== 'divider').at(-1)!; // the running turn's line is its last row
     const streaming = aboveLine(rowsUpTo(rows, 194));
@@ -43,7 +44,7 @@ describe('a thinking block’s duration on a session MAWS runs (claude-opus-5-5)
     expect(closed.some((row) => row.kind === 'thinking'), 'no row of its own').toBe(false);
     const run = aboveLine(closed);
     expect(run.kind === 'group' && run.cells.at(-1)?.detail).toEqual({ kind: 'thinking', text: '', durationMs: 2_460, recordedMs: 2_460 });
-    expect(thinkingLabels(rowsUpTo(rows)), 'at the run’s close it leaves no row (W1)').toEqual(['Thought']);
+    expect(thinkingLabels(rowsUpTo(rows)), 'at the run’s close it keeps its time').toEqual(['Thought', 'Thought for 2s']);
   });
 
   // UX wave U2 (X1, decision 2): where the engine recorded the block's duration (`thinking_duration_ms`, engine 2.1.287
@@ -53,7 +54,7 @@ describe('a thinking block’s duration on a session MAWS runs (claude-opus-5-5)
     const thoughts = (rows: Row[]) => rows.flatMap((row) => (row.kind === 'thinking' ? [{ live: row.live, recordedMs: row.recordedMs, durationMs: row.durationMs }]
       : row.kind === 'group' ? row.cells.flatMap((cell) => (cell.detail.kind === 'thinking' ? [{ live: cell.status === 'running', recordedMs: cell.detail.recordedMs, durationMs: cell.detail.durationMs }] : [])) : []));
     expect(thoughts(rowsUpTo(journal('p4-tool-summaries-thinking-edits'))).map((row) => [row.recordedMs, row.durationMs])).toEqual([[2953, 2953]]);
-    expect(thoughts(rowsUpTo(journal('p4-r7-loss-stages'))).map((row) => [row.recordedMs, row.durationMs])).toEqual([[2, 2]]); // the textless one has no row (W1)
+    expect(thoughts(rowsUpTo(journal('p4-r7-loss-stages'))).map((row) => [row.recordedMs, row.durationMs])).toEqual([[2, 2], [2460, 2460]]); // the second has no text
     const live = thoughts(rowsUpTo(journal('p4-r7-loss-stages'), 194)).at(-1)!;
     expect([live.live, live.recordedMs], 'a block still streaming has no recorded number yet').toEqual([true, null]);
   });

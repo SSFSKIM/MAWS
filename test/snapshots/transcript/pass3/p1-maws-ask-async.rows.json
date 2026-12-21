@@ -21,6 +21,17 @@
     "turnId": "turn:e26615e0-8187-4ee5-aa9e-b25b8fa7660d"
   },
   {
+    "at": "2026-10-06T06:35:32.240Z",
+    "durationMs": 1920,
+    "id": "think:msg_011CfkX65o9Meie36eeaBn26:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "f181ba3d-53f2-4cec-9b02-03e0947d5ac9",
+    "recordedMs": 1920,
+    "text": "",
+    "turnId": "turn:e26615e0-8187-4ee5-aa9e-b25b8fa7660d"
+  },
+  {
     "at": "2026-10-06T06:35:34.161Z",
     "blockIndex": 1,
     "id": "text:msg_011CfkX65o9Meie36eeaBn26:1",
@@ -80,6 +91,17 @@
     "status": "done",
     "toolName": "ToolSearch",
     "toolUseId": "toolu_01H94DLvVAgWEYUt8FsXVWiD",
+    "turnId": "turn:e26615e0-8187-4ee5-aa9e-b25b8fa7660d"
+  },
+  {
+    "at": "2026-10-06T06:35:35.401Z",
+    "durationMs": 1412,
+    "id": "think:msg_011CfkX6KYeHftFZ6HjFt1Qq:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "db081aec-db3a-4dfb-b68b-9f5cc2b169f9",
+    "recordedMs": 1412,
+    "text": "",
     "turnId": "turn:e26615e0-8187-4ee5-aa9e-b25b8fa7660d"
   },
   {
