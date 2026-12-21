@@ -250,10 +250,23 @@ describe('overview card lines', () => {
 describe('the board across machines', () => {
   it('a listed session waiting with no record joins the Needs-you group, and no other', () => {
     const studio = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
-    const listed = new Map([[studio, { title: 'Studio build' }]]);
+    const listed = new Map([[studio, { ...remoteRow(OTHER_MACHINE, 'b1', { title: 'Studio build' }), appId: studio }]]);
     const recs = new Map([[at('w' as AppSessionId), record(at('w'))]]);
     const waiting = needsYou(new Map([[studio, [item(studio, 'permission', '2026-09-28T09:00:00Z')]], [at('w' as AppSessionId), [item(at('w'), 'permission', '2026-09-28T10:00:00Z')]]]), recs, { listed });
     expect(overviewGroups({ records: recs, digests: new Map(), projects: [], rows: waiting, listed, ...where }).map((g) => [g.id, g.sessions])).toEqual([['needs-you', [studio, at('w')]]]);
     expect(overviewGroups({ records: recs, digests: new Map(), projects: [], rows: waiting, ...where })[0].sessions).toEqual([at('w')]); // no listed rows given: records only, as before
+  });
+
+  // A record of another machine's lane B session (held while a tab here holds it) has no digest; while its listing says
+  // it is mid-turn it is live, so it is carded (and so under Working) read or not. Archived or resting, read, it is not.
+  it('cards a read remote record with no digest while its listing says it is busy', () => {
+    const studio = (id: string) => addressOf(OTHER_MACHINE, id as AppSessionId);
+    const lane = (id: string, over: Partial<ListedSession> = {}): [AppSessionId, ListedSession] => [studio(id), { ...remoteRow(OTHER_MACHINE, id, { state: 'busy' }), appId: studio(id), ...over }];
+    const recs = new Map(['busy', 'running', 'archived', 'idle'].map((id) => [studio(id), record(studio(id), { archived: id === 'archived' })]));
+    const listed = new Map([lane('busy'), lane('running', { state: 'idle', live: 'running' }), lane('archived'), lane('idle', { state: 'idle' })]);
+    expect(overviewGroups({ records: recs, digests: new Map(), projects: [], rows: [], listed, ...where }).map((g) => [g.id, g.sessions])).toEqual([
+      [`machine:${OTHER_MACHINE}`, expect.arrayContaining([studio('busy'), studio('running')])],
+    ]);
+    expect(overviewCards({ records: recs, digests: new Map(), projects: [], rows: [], listed, ...where })).toHaveLength(2);
   });
 });

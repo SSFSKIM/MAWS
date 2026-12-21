@@ -24,7 +24,7 @@ import { phaseWords, useMachineMark } from '../app/machine-mark'; // P5 O7 M6
 import { machineOf } from '@shared/machine/address';
 import { questionOfItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
-import { selectSheetHeld, sheetKey, useSheets } from '../stores/sheet';
+import { selectSheetHeldKey, sheetKey, useSheets } from '../stores/sheet';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 import { BoardLine } from '../attention/BoardLine'; // the Task Board's B3 M3
@@ -42,7 +42,8 @@ function useOverviewSession(appSessionId: AppSessionId) {
   const digest = useSessions((s) => s.digests.get(appSessionId) ?? null);
   const project = useSessions((s) => record?.projectId ? s.projects.get(record.projectId)?.name : null);
   const listed = useSessions((s) => s.listed.get(appSessionId));
-  const held = useSheets((s) => selectSheetHeld(s, appSessionId));
+  const heldKey = useSheets((s) => selectSheetHeldKey(s, appSessionId)); // the record a receipt belongs to
+  const held = heldKey !== null;
   const machine = useMachineMark(appSessionId);
   const pending = useAttention((s) => selectPendingOf(s, appSessionId));
   if (!record && !listed) return null;
@@ -54,7 +55,7 @@ function useOverviewSession(appSessionId: AppSessionId) {
   const title = record ? displayTitle(record) : listedTitle(listed!);
   const summary = first?.summary ? previewLine(first.summary, 200) ?? first.summary : null;
   const facts = [...cardFacts(digest), ...(digest?.released ? [BUDGET.markTitle(digest.released)] : [])].join(' · ');
-  return { record, digest, project, held, machine, pending, request, glyph, activity, title, summary, facts, taskSummary: first && isBoardItem(first.id) };
+  return { record, digest, project, held, heldKey, machine, pending, request, glyph, activity, title, summary, facts, taskSummary: first && isBoardItem(first.id) };
 }
 
 interface RowProps {
@@ -122,7 +123,7 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
   const controlled = useSessionControls(appSessionId) !== null;
   const actions = useRegisteredActions();
   if (!session) return null;
-  const { record, digest, project, held, machine, pending, request, glyph, activity, title, summary, facts } = session;
+  const { record, digest, project, held, heldKey, machine, pending, request, glyph, activity, title, summary, facts } = session;
   const tasks = pending.filter((item) => isBoardItem(item.id));
   const branch = record ? branchLabel(workingBranch(record)) : null;
   const link = phaseWords(machine.phase, machine.name);
@@ -130,8 +131,13 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
   const changed = request !== null && (request.id !== target.itemId || request.request.requestId !== target.requestId);
   // Pin the storage record even after attention settles: a queued answer's Take back belongs there too.
   const question = target.itemId === null ? null : questionOfItem(target.itemId);
-  const chosen = question && sheetKey(machineOf(appSessionId), question.session, ipc.localMachine);
-  const showSheet = record && !changed && (question ? request !== null || held : target.itemId === null && held);
+  const chosen = question ? sheetKey(machineOf(appSessionId), question.session, ipc.localMachine) : heldKey;
+  // A held answer stays in view, on its own record, whatever request arrives or is selected. In the article when that
+  // record is the one inspected (its question, or no request), so arriving work never moves it; else beside the article,
+  // outside the key owner a request card binds (digits, Enter, Escape), so a key pressed in it answers nothing there.
+  // Another record's pending question is drawn only once deliberately selected (`chosen` retires any other record).
+  const showSheet = record && (question ? chosen === heldKey || (request !== null && !changed) : target.itemId === null && held);
+  const receipt = record && held && !(showSheet && chosen === heldKey);
   const card = record && controlled && request && !changed && !question ? <CardRequest key={request.id} item={request} paneIndex={paneIndex} /> : null;
   // A missing sheet may leave its summary, never an actionable request or a different record.
   const summaryLine = !changed && !card && summary && !session.taskSummary && <p data-testid="card-summary" className="m-0 text-ui text-fg [overflow-wrap:anywhere]">{summary}</p>;
@@ -181,6 +187,11 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
         )}
         {facts && <p className="m-0 text-ui-sm text-fg-muted">{facts}</p>}
       </article>
+      {receipt && (
+        <div className="px-4 pb-5 @[640px]/overview:px-5">
+          <SheetInPlace appSessionId={appSessionId} chosen={heldKey} className={REQUEST_FRAME} />
+        </div>
+      )}
     </div>
   );
 }

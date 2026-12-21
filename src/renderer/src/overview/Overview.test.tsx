@@ -307,6 +307,18 @@ describe('another machine’s waiting session', () => {
     expect(within(row('Studio build')).getByTestId('card-activity').textContent).toBe('Working');
   });
 
+  // Read, with no digest and nothing waiting, it is still live while its listing says it is mid-turn: on the board and under Working
+  it('a read record of it, with no digest, is carded under Working while its listing says it is busy', async () => {
+    useSessions.setState({
+      records: new Map([...useSessions.getState().records, [b1, record(b1, { title: { text: 'Studio build', source: 'user' }, unread: false })]]),
+      listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { title: 'Studio build', state: 'idle' }), appId: b1, live: 'running' as const }]]),
+    });
+    render(<Overview paneIndex={0} />);
+    expect(row('Studio build')).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Working/ }));
+    expect(cardTitles(screen.getByRole('list', { name: 'Overview' }))).toContain('Studio build');
+  });
+
   // M3's review (Q12): a session known only by its listing draws its tasks as any card does, with no Open, since its board
   // is its machine's; nothing else waits, so no summary
   it('a session known by its listing alone draws each task as a line without Open', () => {
