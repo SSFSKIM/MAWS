@@ -2,6 +2,19 @@
 
 [Shared design, RW1 and RW2](2026-12-20-remote-workstation-design.md#cross-child-contracts) · [X1 evidence contract](../../../test/support/rw/README.md) (`rw-x1.1`, MAWS #1192). This ledger records the shared boundary while the Mac scene and sminos fixture develop in parallel. It is test control, not a product protocol or a measurement result.
 
+## Release pair
+
+The primary reader [MAWS #1195](https://github.com/SSFSKIM/MAWS/pull/1195) preceded [doperpowers #925](https://github.com/SSFSKIM/doperpowers/pull/925). For the full `rw-x2.2` selection use the extensions in the same order:
+
+| Role | Merged source | Normal checks |
+|---|---|---|
+| MAWS reader | [`2b7999e610e1ccad33110a94867123def76ab235`](https://github.com/SSFSKIM/MAWS/commit/2b7999e610e1ccad33110a94867123def76ab235) | [#1200 gate](https://github.com/SSFSKIM/MAWS/actions/runs/50693535394), including both remote runs |
+| sminos producer | [`c26fb9d6135d4ca3cb20a5a906c4b76792d0e53e`](https://github.com/SSFSKIM/doperpowers/commit/c26fb9d6135d4ca3cb20a5a906c4b76792d0e53e) | [#929 verdict](https://github.com/SSFSKIM/doperpowers/actions/runs/50689876359) |
+
+[Joint check on the merged pair](https://github.com/SSFSKIM/MAWS/actions/runs/50699708790/job/156445554302) (2026-12-21, Python 3.12.10, runner-only overlay `b1d8132e5`): all nine [functional checks](../../../test/support/rw/README.md#functional-checks-no-timing-verdict) passed without skips or flakes, followed by 37 standard remote tests. The interrupted-Send control proved a single entry, **not** successful recovery. Its X1 observation was `failed` with `ambiguous` and `text-loss`; see [the composer and reconciliation findings](2026-12-20-remote-workstation-design.md#risks--mitigations).
+
+These checks exercise synthetic sessions on one Mac. A passing loopback peer test does not price a two-host path. The 80 remote discovery and 400 remote project-log slots still need independent standing-link calibration. Real enrollment, repair and revocation require separate operator authority. These pins do not establish a matched hardware baseline.
+
 ## `rw-x2.2` · joint path
 
 RW1 verifies the MAWS and doperpowers source pins and runs `python3 -B <doperpowers>/sminos/tests/rw2/producer.py` once per scratch machine (for a remote machine, after its endpoint is up). RW2 owns the producer and its children. One request at a time over private stdin/stdout, one JSON object per line: `{id, op, ...}` → `{id, ok: true, ...}` or `{id, ok: false, error: code}`. Echo the numeric ID. The table omits the envelope; a dash means no additional fields. An error is not a successful observation.
