@@ -87,7 +87,7 @@ export function endsSelection(event: { detail: number }, element: Node): boolean
 // handles the key (under a mod's surface, the surface's capture); Space's default, the scroll, is prevented, and a held
 // key opens once. A key an earlier listener consumed (the keymap's dispatcher, on the window in the capture phase,
 // prevents the default of a key it ran a binding for and does not stop it) is left alone.
-function activateOnKey(event: KeyboardEvent<HTMLElement>): void {
+export function activateOnKey(event: KeyboardEvent<HTMLElement>): void {
   if (event.nativeEvent.defaultPrevented) return;
   if (event.key !== 'Enter' && event.key !== ' ') return;
   event.preventDefault();

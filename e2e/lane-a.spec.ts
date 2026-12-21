@@ -3754,6 +3754,14 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(taskCard(page, 't1'), 'the board at t1').toBeVisible({ timeout: 15_000 });
     await backToTabs(page);
 
+    // The session's other open task, needed, stands on its Tasks for you card, which does not repeat t1; a press shows the board at it
+    const own = cards.getByRole('region', { name: 'Tasks for you', exact: true }).getByRole('button');
+    await expect(own).toHaveCount(1);
+    await expect(own).toHaveAccessibleName(/^t2 .* Needed$/);
+    await own.click();
+    await expect(taskCard(page, 't2'), 'the board at t2').toBeVisible({ timeout: 15_000 });
+    await backToTabs(page);
+
     // Q12: the Needs you row shows the board at the task and moves no tab
     await needsYou.click();
     await expect(taskCard(page, 't1')).toBeVisible({ timeout: 15_000 });
