@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PersonFacts } from '@shared/triage/facts';
+import { commands } from '@shared/ipc/schema/triage';
 import { COVERS_NOTHING } from '@shared/triage/state';
 import type { CommandInput, CommandOutput, EventPayload } from '@shared/ipc/schema';
 import { item, record } from '../../../test/support/builders';
@@ -43,7 +44,7 @@ const stop = async () => {
   service = null;
 };
 const call = <N extends 'triage.list' | 'triage.act' | 'triage.undo' | 'triage.takeHidden'>(name: N, input?: CommandInput<N>) => handlers.get(name)!(input as never) as CommandOutput<N>;
-const act = (session: string, state: 'snoozed' | 'completed' | 'open', over: Partial<CommandInput<'triage.act'>> = {}) => call('triage.act', { session, state, until: null, covers: COVERS_NOTHING, ...over });
+const act = (session: string, state: 'snoozed' | 'completed' | 'open', over: Partial<CommandInput<'triage.act'>> = {}) => call('triage.act', { session, state, until: null, covers: COVERS_NOTHING, standing: null, ...over });
 const session = (person: PersonFacts = facts(), n = 1) => index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(n), person })).record.appId;
 const stored = (id: string) => call('triage.list').entries.find((entry) => entry.session === id) ?? null;
 
@@ -101,9 +102,28 @@ describe('acts of a window', () => {
   it('on another machine’s session are kept here by its address, with no record of it', () => {
     const remote = `${'r'.repeat(20)}/${randomUUID()}`;
     act(remote, 'completed', { covers: { waits: ['q1'], addressedAt: null, errorAt: null } });
-    expect(act(remote, 'completed', { covers: { waits: ['q1'], addressedAt: null, errorAt: null } }).changed).toBe(false);
+    expect(act(remote, 'completed', { standing: 1, covers: { waits: ['q1'], addressedAt: null, errorAt: null } }).changed).toBe(false);
     expect(act(remote, 'completed', { covers: { waits: ['q2'], addressedAt: null, errorAt: null } }).changed).toBe(true);
     expect(stored(remote)).toMatchObject({ state: 'completed', revision: 2 });
+  });
+
+  it('can complete a remote session again after a prompt even when the covers have not changed', () => {
+    const remote = `${'r'.repeat(20)}/${randomUUID()}`;
+    act(remote, 'completed');
+    expect(act(remote, 'completed', { standing: 1 }).changed).toBe(false);
+    now += HOUR;
+    expect(act(remote, 'completed', { standing: null })).toMatchObject({ changed: true, entry: { revision: 2, at: t(1) } });
+    expect(act(remote, 'completed', { standing: 1 }).changed).toBe(true);
+  });
+
+  it('takes only the standing revision or null on the wire, never a private storage key', () => {
+    const input = commands['triage.act'].input;
+    const request = { session: randomUUID(), state: 'completed', until: null, covers: COVERS_NOTHING };
+    expect(input.safeParse({ ...request, standing: null }).success).toBe(true);
+    expect(input.safeParse({ ...request, standing: 1 }).success).toBe(true);
+    expect(input.safeParse(request).success).toBe(true); // a previous window does not say
+    for (const standing of [0, -1, 1.5]) expect(input.safeParse({ ...request, standing }).success).toBe(false);
+    expect(input.safeParse({ ...request, standing: null, session: `unbound:${randomUUID()}` }).success).toBe(false);
   });
 
   it('are undone whole, and only while nothing was done since', () => {

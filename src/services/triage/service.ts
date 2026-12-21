@@ -6,7 +6,7 @@ import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { isAddress } from '@shared/machine/address';
 import type { ServicesBus } from '@shared/spine/bus';
 import { coversOf, owesReminder, placeInputOf, placeOf, type PlaceInput } from '@shared/triage/place';
-import { COVERS_NOTHING, type Covers } from '@shared/triage/state';
+import { COVERS_NOTHING } from '@shared/triage/state';
 import type { TriageEntry } from '@shared/ipc/schema/triage';
 import type { Index } from '../index/index';
 import { goneFolders } from './folders';
@@ -32,8 +32,6 @@ export interface TriageService {
 
 const NOTHING_KNOWN = { waits: [], addressedAt: null, errorAt: null };
 const covered = (time: string | null, at: number): string | null => (time !== null && Date.parse(time) <= at ? time : null);
-const same = (a: Covers, b: Covers): boolean =>
-  a.addressedAt === b.addressedAt && a.errorAt === b.errorAt && a.waits.length === b.waits.length && a.waits.every((wait) => b.waits.includes(wait));
 
 export function startTriage(deps: TriageDeps): TriageService {
   const { index } = deps;
@@ -48,15 +46,15 @@ export function startTriage(deps: TriageDeps): TriageService {
   };
   // Whether the stored act still puts the session where it did. Of a session nobody can read here, that is so while the
   // window that repeats the act saw nothing new.
-  const holding = (session: string, covers: Covers) => (entry: TriageEntry): boolean => {
+  const holding = (session: string, standing: number | null) => (entry: TriageEntry): boolean => {
     const input = inputOf(session);
-    return input === null ? same(entry.covers, covers) : placeOf({ ...input, archived: false }, now()).place === entry.state;
+    return input === null ? standing === entry.revision : placeOf({ ...input, archived: false }, now()).place === entry.state;
   };
 
   const offChange = store.onChange((entry) => void deps.emit('triage.changed', { entry }));
   const time = () => new Date(now()).toISOString();
   deps.register('triage.list', () => ({ entries: store.list() }));
-  deps.register('triage.act', ({ session, state, until, covers }) => store.act({ session, state, until: state === 'snoozed' ? until : null, covers }, time(), holding(session, covers)));
+  deps.register('triage.act', ({ session, state, until, covers, standing }) => store.act({ session, state, until: state === 'snoozed' ? until : null, covers }, time(), holding(session, standing ?? null)));
   deps.register('triage.undo', ({ session, revision }) => store.undo(session, revision, time()));
   deps.register('triage.folders', async () => ({ gone: await goneFolders(index.projects.list().filter((project) => !project.hidden)) }));
   deps.register('triage.takeHidden', ({ sessions }) => {
@@ -75,7 +73,7 @@ export function startTriage(deps: TriageDeps): TriageService {
       addressedAt: covered(input.addressedAt, at),
       errorAt: covered(input.errorAt, at),
     };
-    store.hand(id, { session: record.appId, state: act === 'complete' ? 'completed' : 'snoozed', until, covers, at: new Date(at).toISOString() }, holding(record.appId, covers));
+    store.hand(id, { session: record.appId, state: act === 'complete' ? 'completed' : 'snoozed', until, covers, at: new Date(at).toISOString() }, holding(record.appId, null));
   };
   const handovers = new Handovers({
     directory: deps.directory,
