@@ -169,13 +169,15 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     }
     const fake = scriptedHost();
     const known = () => new Map((fake.calls.filter((c) => c.name === 'fs.scan').at(-1)!.input as { known: { sessionId: SessionId; size: number }[] }).known.map((entry) => [entry.sessionId, entry.size]));
-    begin(fake.host);
+    const running = begin(fake.host);
     await until(() => expect(fake.names()).toContain('fs.state'));
+    expect(running.triageCapable()).toBe(true);
     expect(known()).toEqual(new Map([[read.sessionId, 100], [older.sessionId, -1], [unread.sessionId, -1]]));
     fake.host.peer = () => ({ major: 3, minor: TRIAGE_MINOR - 1, build: 'earlier', capabilities: [] });
     fake.stream();
     await until(() => expect(fake.names().filter((name) => name === 'fs.scan')).toHaveLength(2));
     expect([...known().values()]).toEqual([100, 100, 100]);
+    expect(running.triageCapable()).toBe(false);
   });
 
   it('puts the facts of the person on the record while they are of its transcript', () => {

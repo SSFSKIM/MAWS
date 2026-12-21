@@ -81,7 +81,7 @@ export class Index {
     this.sideThreads = new SideThreadStore(this.db); // E3
     this.ownerChannel = new OwnerChannelStore(this.db); // P2-C (2026-10-09)
     this.channel = new ChannelJournal(this.db); // P5 O8 M7b
-    this.triage = new TriageStore(this.db);
+    this.triage = new TriageStore(this.db, this.sessions);
     this.library = new LibraryStore(this.db, { sessionTitle: (appSessionId) => this.sessions.get(appSessionId)?.title.text ?? '' }); // P3-L
     this.statements = new Statements(this.projects, options.registry ?? NO_REGISTRY, {
       rederive: (rows) => {

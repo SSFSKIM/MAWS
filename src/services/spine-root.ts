@@ -828,6 +828,8 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     const triage = startTriage({
       index, attention: (id) => sessions.model.attention(id), register: bus.register, emit: bus.emit,
       directory: engineConfigDir.then((dir) => join(dir, 'maws', 'triage')),
+      generation: () => indexSource.discoveryGeneration(),
+      capable: () => indexSource.triageCapable(),
       ready: () => indexSource.discoveryApplied() && indexSource.holdersFolded(),
       onReady: (listener) => {
         const offs = [indexSource.onDiscoveryApplied(listener), indexSource.onHoldersFolded(listener)];
@@ -840,7 +842,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       index, git: createGitRunner(), status: (id) => sessions.model.engineStatus(id),
       waiting: (id) => sessions.model.attention(id).some((item) => archiveWaits(item) && archiveActionable(item)),
       archive: (id, eligible, stillEligible) => service.archive(id, { onlyIfIdle: true, eligible, stillEligible }),
-      discovered: (engineSessionId) => indexSource.discoveryCurrent(engineSessionId), // a closed app's CLI use is read first
+      discovered: (engineSessionId) => triage.archiveReady() && indexSource.discoveryCurrent(engineSessionId), // a closed app's CLI use is read first
       interest: deps.interest,
       snoozed: (id) => triage.keeps(id),
       activity: (id) => {
@@ -853,8 +855,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     const sweeping = new Work();
     settling.push(sweeping);
     const sweep: Pick<InactiveArchive, 'ready' | 'run'> = { ready: () => inactiveArchive.ready(), run: (...args) => sweeping.track(inactiveArchive.run(...args)) };
-    bus.register('session.archiveOlder', ({ days, projectId }) => sweep.run(days, projectId as ProjectId | null));
-    parts.push(['inactive archive', scheduleInactiveArchive(sweep, () => machineSettings.state().sessions.archiveInactiveDays, (changed) => machineSettings.onChange(() => changed()), (scanned) => indexSource.onScanned(scanned))]);
+    bus.register('session.archiveOlder', async ({ days, projectId }) => {
+      await triage.beforeArchive();
+      return sweep.run(days, projectId as ProjectId | null);
+    });
+    parts.push(['inactive archive', scheduleInactiveArchive(sweep, () => machineSettings.state().sessions.archiveInactiveDays, (changed) => machineSettings.onChange(() => changed()), triage.onArchiveReady)]);
     service.start().catch((error: unknown) => console.error('[sessions] the session service failed to start:', error));
     parts.push(['session service', () => (unintercept(), service.dispose())]); // P5 O3-D M2: a startup still waiting resumes into nothing
   }

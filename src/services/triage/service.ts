@@ -6,18 +6,20 @@ import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { isAddress } from '@shared/machine/address';
 import type { ServicesBus } from '@shared/spine/bus';
 import { coversOf, owesReminder, placeInputOf, placeOf, type PlaceInput } from '@shared/triage/place';
-import { COVERS_NOTHING, type Covers } from '@shared/triage/state';
+import { COVERS_NOTHING } from '@shared/triage/state';
 import type { TriageEntry } from '@shared/ipc/schema/triage';
 import type { Index } from '../index/index';
 import { goneFolders } from './folders';
 import { Handovers, type Handover } from './handover';
 
 export interface TriageDeps {
-  index: Pick<Index, 'triage' | 'sessions' | 'projects'>;
+  index: Pick<Index, 'triage' | 'sessions' | 'projects' | 'unavailable'>;
   attention(id: AppSessionId): readonly AttentionItem[]; // the session's items, of any state
   register: ServicesBus['register'];
   emit: ServicesBus['emit'];
   directory: Promise<string>; // the hand-over folder
+  generation(): number;
+  capable(): boolean;
   ready(): boolean;
   onReady(listener: () => void): () => void;
   now?: () => number;
@@ -27,18 +29,30 @@ export interface TriageDeps {
 export interface TriageService {
   /** Whether the person snoozed the session and has not seen it come back: its age archives it neither by itself nor by command. */
   keeps(id: AppSessionId): boolean;
+  archiveReady(): boolean;
+  onArchiveReady(listener: () => void): () => void;
+  beforeArchive(): Promise<void>;
   stop(): Promise<void>;
 }
 
 const NOTHING_KNOWN = { waits: [], addressedAt: null, errorAt: null };
 const covered = (time: string | null, at: number): string | null => (time !== null && Date.parse(time) <= at ? time : null);
-const same = (a: Covers, b: Covers): boolean =>
-  a.addressedAt === b.addressedAt && a.errorAt === b.errorAt && a.waits.length === b.waits.length && a.waits.every((wait) => b.waits.includes(wait));
 
 export function startTriage(deps: TriageDeps): TriageService {
   const { index } = deps;
   const now = deps.now ?? Date.now;
   const store = index.triage;
+  let passed: number | null = null;
+  const listeners = new Set<() => void>();
+  const archiveReady = () => passed === deps.generation() && deps.capable();
+  const requireHost = () => {
+    if (index.unavailable !== null) throw new Error(`The session index is unavailable: ${index.unavailable}`);
+    if (!deps.capable()) throw new Error('The session engine is an older version. Update it before snoozing or completing sessions.');
+  };
+  const requireFacts = () => {
+    requireHost();
+    if (!archiveReady() && !deps.ready()) throw new Error('Sessions are still being read. Try again in a moment.');
+  };
 
   // A session of this machine as the placing rule reads it; null for another machine's, or one the index does not hold.
   const inputOf = (session: string): PlaceInput | null => {
@@ -48,18 +62,25 @@ export function startTriage(deps: TriageDeps): TriageService {
   };
   // Whether the stored act still puts the session where it did. Of a session nobody can read here, that is so while the
   // window that repeats the act saw nothing new.
-  const holding = (session: string, covers: Covers) => (entry: TriageEntry): boolean => {
+  const holding = (session: string, standing: number | null) => (entry: TriageEntry): boolean => {
     const input = inputOf(session);
-    return input === null ? same(entry.covers, covers) : placeOf({ ...input, archived: false }, now()).place === entry.state;
+    return input === null ? standing === entry.revision : placeOf({ ...input, archived: false }, now()).place === entry.state;
   };
 
   const offChange = store.onChange((entry) => void deps.emit('triage.changed', { entry }));
   const time = () => new Date(now()).toISOString();
   deps.register('triage.list', () => ({ entries: store.list() }));
-  deps.register('triage.act', ({ session, state, until, covers }) => store.act({ session, state, until: state === 'snoozed' ? until : null, covers }, time(), holding(session, covers)));
-  deps.register('triage.undo', ({ session, revision }) => store.undo(session, revision, time()));
+  deps.register('triage.act', ({ session, state, until, covers, standing }) => {
+    requireFacts();
+    return store.act({ session, state, until: state === 'snoozed' ? until : null, covers }, time(), holding(session, standing ?? null));
+  });
+  deps.register('triage.undo', ({ session, revision }) => {
+    requireFacts();
+    return store.undo(session, revision, time());
+  });
   deps.register('triage.folders', async () => ({ gone: await goneFolders(index.projects.list().filter((project) => !project.hidden)) }));
   deps.register('triage.takeHidden', ({ sessions }) => {
+    requireFacts();
     const at = time();
     // Whatever failed before was hidden with the session, though its transcript may not be read yet at an upgrade
     return { taken: store.takeHidden(sessions.map((session) => ({ session, covers: { ...coversOf(inputOf(session) ?? NOTHING_KNOWN), errorAt: at } })), at) };
@@ -71,26 +92,56 @@ export function startTriage(deps: TriageDeps): TriageService {
     if (record === null) return;
     const input = inputOf(record.appId);
     const covers = input === null ? COVERS_NOTHING : {
-      waits: input.waits.filter((wait) => Date.parse(wait.at) <= at).map((wait) => wait.id),
+      waits: coversOf({ ...input, waits: input.waits.filter((wait) => Date.parse(wait.at) <= at) }).waits,
       addressedAt: covered(input.addressedAt, at),
       errorAt: covered(input.errorAt, at),
     };
-    store.hand(id, { session: record.appId, state: act === 'complete' ? 'completed' : 'snoozed', until, covers, at: new Date(at).toISOString() }, holding(record.appId, covers));
+    store.hand(id, { session: record.appId, state: act === 'complete' ? 'completed' : 'snoozed', until, covers, at: new Date(at).toISOString() }, holding(record.appId, null));
   };
   const handovers = new Handovers({
     directory: deps.directory,
-    ready: deps.ready,
-    known: (sessionId: SessionId) => index.sessions.getByEngineId(sessionId) !== null,
+    ready: () => index.unavailable === null && deps.capable() && deps.ready() ? deps.generation() : null,
+    onPass: (generation) => {
+      if (passed === generation) return;
+      passed = generation;
+      for (const listener of [...listeners]) listener();
+    },
+    known: (sessionId: SessionId) => {
+      const record = index.sessions.getByEngineId(sessionId);
+      return record !== null && record.engineSessionId === index.sessions.describedSessionOf(record.appId);
+    },
     handed: (id) => store.handed(id),
     apply,
     drop: (id) => store.hand(id, null, () => false),
     now, ...(deps.log && { log: deps.log }),
   });
-  store.forgetHanded(now());
-  handovers.start();
+  if (index.unavailable === null) {
+    store.forgetHanded(now());
+    handovers.start();
+  }
   const offReady = deps.onReady(() => void handovers.read());
 
   return {
+    archiveReady,
+    onArchiveReady: (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    beforeArchive: async () => {
+      requireHost();
+      if (archiveReady()) return;
+      // A command can arrive between the scan and the holders. Wait for the same barrier as the timer,
+      // but never leave the caller waiting on an engine or a disk that has stopped answering.
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          listeners.delete(done);
+          resolve();
+        };
+        const timer = setTimeout(done, 5_000);
+        listeners.add(done);
+      });
+    },
     keeps: (id) => {
       const input = inputOf(id);
       return input !== null && owesReminder(input, now());

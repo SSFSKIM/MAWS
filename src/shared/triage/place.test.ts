@@ -84,11 +84,12 @@ describe('where a session is listed', () => {
   });
 
   it('keeps the session on screen where it is until another is shown', () => {
-    const shown = { at: NOW - 0.2 * HOUR, lookAt: t(-10) };
+    const shown = { at: NOW - 0.2 * HOUR, lookAt: t(-10), addressedAt: t(-1) };
     const opened = { addressedAt: t(-1), lookAt: t(-0.2) }; // unread, opened just now, which moved the look
     expect(place({ ...opened, shown })).toBe('attention');
     expect(place(opened)).toBe('working'); // left
-    expect(place({ addressedAt: t(-0.1), lookAt: t(-0.1), shown })).toBe('working'); // it answers under the eyes
+    expect(place({ addressedAt: t(-0.1), lookAt: t(-0.1), shown })).toBe('attention'); // a second message
+    expect(place({ addressedAt: t(-0.1), lookAt: t(-0.1), shown: { ...shown, addressedAt: null } })).toBe('working'); // it answers under the eyes
     expect(place({ ...opened, promptAt: t(-0.05), shown })).toBe('working'); // the person's own act moves it at once
     expect(place({ ...opened, triage: triage('completed', { at: t(-0.05), covers: { ...COVERS_NOTHING, addressedAt: t(-1) } }), shown })).toBe('completed');
   });
@@ -109,6 +110,7 @@ describe('a session put away', () => {
   const person = (promptAt: string) => ({ promptAt }) as PersonFacts;
   it('is away until its time, or a word of the person’s', () => {
     expect(isAway(triage('completed'), person(t(-2)), NOW)).toBe(true);
+    expect(isAway(triage('completed'), { ...person(t(-2)), addressed: { at: t(-0.5), uuid: 'm' as never } }, NOW)).toBe(false);
     expect(isAway(triage('snoozed', { until: t(1) }), undefined, NOW)).toBe(true);
     expect(isAway(triage('snoozed', { until: t(1) }), undefined, NOW + HOUR)).toBe(false);
     expect(isAway(triage('completed'), person(t(-0.5)), NOW)).toBe(false);
@@ -145,16 +147,41 @@ describe('the input of a session’s readers', () => {
   it('tells a deferred task that came back from the one that was put away, whichever process names it', () => {
     const board = item({ id: 'board:t7' as never, kind: 'async_input', createdAt: t(-90), stateChangedAt: t(-3) });
     const [away] = waitsOf([board], undefined);
+    expect(away!.at).toBe(t(-3));
     expect(waitsOf([{ ...board, id: `${'m'.repeat(20)}/board:t7` as never }], undefined)).toEqual([away]);
     expect(waitsOf([{ ...board, stateChangedAt: t(0) }], undefined)[0]!.id).not.toBe(away!.id);
   });
 
-  it('takes a holder’s word for a wait only where no request is known here', () => {
+  it('keeps the holder’s own wait alongside unrelated tasks and requests', () => {
     const held: HeldState = { state: 'waiting', since: t(-1), what: 'input needed' };
     expect(waitsOf([], held)).toEqual([{ id: `held:${t(-1)}`, at: t(-1) }]);
-    expect(waitsOf([item({})], held)).toHaveLength(1);
+    const task = item({ id: 'board:t1' as never, kind: 'async_input' });
+    const before = placeInputOf(sources({}, { items: [task] }));
+    expect(listed(sources({ held }, { items: [task], triage: triage('snoozed', { covers: coversOf(before) }) })).place).toBe('attention');
+    expect(waitsOf([item({})], held)).toHaveLength(2);
     expect(waitsOf([], { ...held, state: 'busy' })).toEqual([]);
     expect(waitsOf([], { ...held, state: 'blocked', since: null })).toEqual([{ id: 'held:input needed', at: '' }]);
+  });
+
+  it('keeps the same dialog covered with or without its bridge, but not the next one', () => {
+    const held: HeldState = { state: 'waiting', since: t(-2), what: 'input needed' };
+    const dialog = item({ id: 'lane-a:s:q1' as never, kind: 'question', createdAt: t(-2) });
+    const both = placeInputOf(sources({ held }, { items: [dialog] }));
+    const terminal = placeInputOf(sources({ held }));
+    const bridge = placeInputOf(sources({}, { items: [dialog] }));
+    const after = (before: PlaceInput, current: PlaceInput) => place({ ...current, triage: triage('snoozed', { covers: coversOf(before) }) });
+    expect(both.waits).toHaveLength(1);
+    expect(after(both, terminal)).toBe('snoozed');
+    expect(after(terminal, both)).toBe('snoozed');
+    expect(after(bridge, terminal)).toBe('snoozed');
+    expect(after(terminal, bridge)).toBe('snoozed');
+    const asyncQuestion = item({ id: 'lane-a:s:async' as never, kind: 'async_input' });
+    const beside = (items: AttentionItem[]) => placeInputOf(sources({ held }, { items: [asyncQuestion, ...items] }));
+    expect(after(beside([]), beside([dialog]))).toBe('snoozed');
+    expect(after(terminal, { ...both, waits: waitsOf([dialog, { ...dialog, id: 'lane-a:s:q2' as never }], held) })).toBe('attention');
+    expect(after(both, { ...both, waits: waitsOf([{ ...dialog, createdAt: t(0) }], held) })).toBe('snoozed');
+    expect(after(both, { ...both, waits: waitsOf([{ ...dialog, id: 'lane-a:s:q2' as never }], held) })).toBe('attention');
+    expect(after(both, { ...both, waits: waitsOf([dialog], { ...held, since: t(0) }) })).toBe('attention');
   });
 
   it('reads what it does not know as something to look at', () => {

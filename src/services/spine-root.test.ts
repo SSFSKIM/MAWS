@@ -149,6 +149,29 @@ describe('the spine and the checkouts composed under plain Node', () => {
     return composed;
   };
 
+  it.each(['automatic', 'commanded'])('honours a pending snooze before the %s inactivity sweep', async (kind) => {
+    const db = new Index(join(profile, 'index.sqlite'));
+    const old = new Date(Date.now() - 10 * 86_400_000).toISOString();
+    const kept = db.sessions.upsertFromSummary(summary({ lastRecordAt: old })).record;
+    const other = db.sessions.upsertFromSummary(summary({ lastRecordAt: old })).record;
+    db.close();
+    const folder = join(dir.path, 'claude', 'maws', 'triage');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, '11111111-1111-4111-8111-111111111111.json'), JSON.stringify({ v: 1, sessionId: kept.engineSessionId, act: 'snooze', at: new Date().toISOString(), until: null }));
+    const bus = fakeBus();
+    const host = new FakeSpineHost();
+    const data = await openSpineData(profile, { build: BUILD });
+    if (kind === 'automatic') data.machineSettings.update({ sessions: { archiveInactiveDays: 7 } });
+    const { spine } = compose(data, host, bus);
+    const asked = new Promise<void>((resolve) => { spine.discovery!.onApplied(resolve); });
+    await host.ready();
+    await asked;
+    if (kind === 'commanded') expect(await bus.main('session.archiveOlder', { days: 7, projectId: null })).toMatchObject({ ok: true, value: { archived: 1, skipped: 1 } });
+    await vi.waitFor(() => expect(spine.view.record(other.appId)?.archived).toBe(true), { timeout: 5000 });
+    expect(spine.view.record(kept.appId)?.archived).toBe(false);
+    expect(spine.view.triage(kept.appId)?.state).toBe('snoozed');
+  });
+
   it('plays a replay into the index, the read model and attention, and answers session.list, session.digests and attention.list', async () => {
     const data = await openSpineData(profile, { build: BUILD });
     expect(data.refused).toBeNull();
