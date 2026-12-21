@@ -24,8 +24,8 @@ Since the parent landed, a follow holds an index of its transcript (about a tent
 - [x] Spec review: the architecture, and the buildability of the execution section (three rounds, to `0f4f760c1`).
 - [x] (2026-12-19) M1: the checkpoint, its codec and the restore; the digest; the round trip. SU-1 read and ruled (CRC-32); SU-2 printed. Reviewed at high; its findings fixed.
 - [x] (2026-12-19) M2: the store on disk: format, writes, the fence, versions, lifetime; one directory per build (SB-11a). Two review rounds; findings fixed or closed by the handover stop.
-- [ ] M3: the load path in the service; the absence, race and change proofs. Built and merged (2026-12-19); its review and gate are under way.
-- [ ] M4: the measured readings, the author's bars, and the landing (review at high).
+- [x] (2026-12-19) M3: the load path in the service; the absence, race and change proofs. Reviewed at high; SB-17 rewritten to an owner check at commit; a bounded cold-open realpath added after `e2e:load-counts` found the unbounded one.
+- [x] (2026-12-21) M4: the measured readings, the author's bars, and the landing (review at high). Both `e2e:load-diag` runs (50747378561, 50756214182) meet every bar; whole-branch review at high; gated (class 1a, `unit:darwin`, `e2e:desk-web`, `e2e:load-counts`). The landing is the architect's.
 
 ## Terms
 
@@ -366,6 +366,22 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
    - **Write cost.** The encode on the queue and the write off it are reported for each checkpoint written.
 
    The spec's author sets the bars at the reading and records them here, with the figures.
+
+   **The bars and the readings (the author's, set at run 1's reading, 2026-12-21).** Each run must meet every bar on its own; the verdict follows the worse run. The headroom is about 2x on purpose: the shared Mac's contention alone moved the old cold read from 2.0 to 2.8 s, and the bars exist to catch a load that has silently lost most of its gain (a hidden re-parse, a check that reads twice, an encode that grew), not to resolve tens of milliseconds. A missed bar goes back to the author before anything is recorded as passed. Both runs are `e2e:load-diag` on the measured head `596fa3879`, read by `scripts/index-reading.mjs`, which refused none of the five readings in either.
+
+   | Reading | Bar | Run 1 (50747378561) | Run 2 (50756214182) |
+   |---|---|---|---|
+   | Checked load: first usable result | ≤ 600 ms, and ≤ 1/3 of the same run's store-off rebuild of that cycle | 283.5 ms; rebuild 1983 ms (0.14) | 297.6 ms; rebuild 1994 ms (0.15) |
+   | Checked load: evidence | suffix parsed = bytes appended; prefix row reads reported; store-off stays a rebuild (eviction) | 1.01 MiB = 1.01 MiB appended; check 142.2 ms over 300.01 MiB; prefix rows 0.0 KiB; store-off a rebuild (eviction) | 1.01 MiB = 1.01 MiB appended; check 148.7 ms over 300.01 MiB; prefix rows 0.0 KiB; store-off a rebuild (eviction) |
+   | Fast load: window commit | ≤ 250 ms, and ≤ 1/3 of the same step's cold-open median to following | 117.6 ms; cold median 1006 ms (0.12) | 118.1 ms; cold median 1041 ms (0.11) |
+   | Fast load: evidence | no check bytes, no forward prefix bytes, no tail-first read | 0, 0, 0; prefix row reads 2.00 MiB | 0, 0, 0; prefix row reads 2.00 MiB |
+   | CPU per open | store-on ≤ 1/3 of store-off | 249.8 ms vs 1385.8 ms (0.18) | 250.2 ms vs 1419.0 ms (0.18) |
+   | Encode on the queue (300 MiB session) | ≤ 60 ms | 25.1 and 25.2 ms | 27.1 and 27.1 ms |
+   | Write off the queue | reported, no bar | 35.6 to 84.7 ms (300 MiB); 7.9 to 44.0 ms (100 MiB) | 35.0 to 105.9 ms (300 MiB); 8.0 to 66.6 ms (100 MiB) |
+   | Checkpoint size | ≤ 15% of its transcript's bytes | 27.45 to 27.55 MiB of 300.01 MiB (9.2%); 9.06 MiB of 100 MiB (9.1%) | the same sizes (9.2%; 9.1%) |
+
+   **Verdict:** both runs meet every bar. Taking the worse run for each, the checked load is 0.15 of a rebuild, the fast load 0.12 of a cold open, and an open's CPU 0.18 of a read from nothing.
+
 6. **No regression.** These gates stay green:
    - class 1a (`static,unit,probes`) for Acceptance 1 to 4, including the parent's index differentials, dormancy, first-window, reload and release-switch suites;
    - `e2e:desk-web`, and `e2e:load-counts` for the parent's shadow and release behaviour (the shadow excludes loads);
@@ -480,4 +496,16 @@ M4 adds what the readings need to the scene and the diagnostics:
 
 ## Outcomes & Retrospective
 
-Pending.
+**Outcome.** Stage 1 is built as the spec describes. Acceptance 1 to 4 and 6 are met; Acceptance 5 is met on both `e2e:load-diag` runs at the measured head (the table under Acceptance 5): a cold open of the 300 MiB session after a 1 MiB append is usable in about 300 ms against a 2.0 s rebuild, a reopened 100 MiB session commits its window in about 118 ms against a 1.0 s cold open, and an open costs about 0.18 of the CPU of a read from nothing.
+
+**What changed from the approved spec, and why** (each ruled by the design session and recorded where it applies):
+- SB-17 became an owner check at commit. A generation moved at each detected ownership event kept leaving races for review to find, round after round; checking the binding table and the retiring set at the moment of commit closes the class instead of the instance.
+- SU-1 chose CRC-32, lowering the earlier 64-bit bar: the digest guards against accidental drift, not an adversary (the file is the same user's), and CRC-32 costs 0.7% of an open where SHA-1 costs 5.4%.
+- SB-11a gives each build its own directory and SB-13 stops the old host's store at the handover freeze, so two builds never write one file.
+- The store's directory handling converged on one fs-error classifier and an lstat check of every operation's directories, after review kept finding an fs error read as "absent".
+- The cold open's realpath is bounded at 500 ms. `e2e:load-counts` exposed the unbounded await; a timeout now reads cold under the lexical path and neither loads nor writes.
+
+**Retrospective.**
+- Recurring findings of one kind were a design signal each time: both redesigns above (the owner check, the error classifier) ended a review loop that patching had not.
+- The measured lane decides acceptance here, and its availability (a runner offline, a booking that did not fire) set the track's pace more than the build did. Keeping the measured head frozen while readings were pending kept every reading valid without a rebook.
+- Residue and the four shipped debt rows are listed in the report, `docs/doperpowers/specs/2026-12-19-stored-index-report.md`.
