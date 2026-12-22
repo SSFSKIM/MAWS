@@ -5,7 +5,7 @@ import { Tabs } from 'radix-ui';
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AppSessionId } from '@shared/graph/ids';
-import { pullKey, type PullRef } from '@shared/graph/pull-request';
+import { pullKey, pullUrl, type PullRef } from '@shared/graph/pull-request';
 import type { PullList } from '@shared/ipc/schema/pulls';
 import { dateFormats } from '@shared/app/date-format';
 import { useNow } from '../app/use-now';
@@ -26,7 +26,7 @@ import { hold } from './held';
 import { OutIcon, PullIcon } from './icons';
 import { LINK, NOTE, PullContext, TONE, usePullUi, type PullUi } from './parts';
 import { PullMenu } from './PullMenu';
-import { PullText } from './PullText';
+import { PictureBudget, PullText } from './PullText';
 import type { Ask } from './quote';
 import { readAgain, usePullsChanged, useView } from './read';
 import { Say } from './Say';
@@ -56,6 +56,7 @@ function One({ pull, projects = NO_PROJECTS, onClose }: PullViewProps) {
   const authors = useAuthors(projects);
   const [at, setAt] = useState(data?.value ?? null); // what is on screen: it stays at its commit until the person moves it
   const [asking, setAsking] = useState<Ask | null>(null);
+  const [pictures] = useState(() => new Set<string>());
   const latest = data?.value ?? null;
   const held = useMemo(() => (latest === null ? null : hold(at, latest)), [at, latest]);
   if (held !== null && !held.moved && at !== latest) setAt(latest);
@@ -104,7 +105,7 @@ function One({ pull, projects = NO_PROJECTS, onClose }: PullViewProps) {
             <h2 className="mt-2 mb-1.5 text-[19px] leading-[1.3] font-semibold tracking-[-0.01em] text-balance [overflow-wrap:anywhere]">{view.title}</h2>
             <Facts author={author.made ?? author.guess} guessed={author.made === null} />
             <Gate />
-            <Parts />
+            <PictureBudget.Provider value={pictures}><Parts /></PictureBudget.Provider>
           </div>
         </div>
         <div className="shrink-0 border-t border-border px-3.5 pt-2.5 pb-3">
@@ -176,10 +177,10 @@ function Parts() {
           </Tabs.Trigger>
         ))}
       </Tabs.List>
-      <Tabs.Content value="over" className="outline-none">{view.body.trim() === '' ? <p className={NOTE}>{VIEW.noBody}</p> : <PullText source={view.body} />}</Tabs.Content>
+      <Tabs.Content value="over" className="outline-none">{view.body.trim() === '' ? <p className={NOTE}>{VIEW.noBody}</p> : <PullText source={view.body} home={pullUrl(view)} />}</Tabs.Content>
       <Tabs.Content value="talk" className="outline-none"><Talk /></Tabs.Content>
       <Tabs.Content value="checks" className="outline-none"><Checks /></Tabs.Content>
-      <Tabs.Content value="files" className="outline-none"><Files key={view.head.oid} view={view} /></Tabs.Content>
+      <Tabs.Content value="files" className="outline-none"><Files key={`${view.head.oid}:${view.base}`} view={view} /></Tabs.Content>
     </Tabs.Root>
   );
 }

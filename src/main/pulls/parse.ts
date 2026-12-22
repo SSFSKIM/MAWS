@@ -65,14 +65,14 @@ function checkState(node: Node): PullCheck['state'] {
 
 const ENDS: Record<string, string> = { CANCELLED: 'Cancelled', TIMED_OUT: 'Timed out', ACTION_REQUIRED: 'Waits for someone on GitHub', STALE: 'Out of date', STARTUP_FAILURE: 'Could not start' };
 
-/** Each check once: of the runs of one name in one workflow for one event, the one that started last, as `gh` counts them. */
+/** Each check once: of one app's runs of one name in one workflow for one event, the one that started last, as `gh` counts them. */
 export function checksOf(nodes: readonly Node[]): PullCheck[] {
   const latest = new Map<string, { node: Node; at: string }>();
   for (const node of nodes) {
     const run = record(record(node.checkSuite)?.workflowRun);
     const name = text(node.__typename === 'StatusContext' ? node.context : node.name);
     if (name === null) continue;
-    const key = JSON.stringify([node.__typename, name, record(run?.workflow)?.name ?? null, run?.event ?? null]);
+    const key = JSON.stringify([node.__typename, name, record(record(node.checkSuite)?.app)?.id ?? null, record(run?.workflow)?.name ?? null, run?.event ?? null]);
     const at = text(node.startedAt) ?? text(node.createdAt) ?? '';
     const kept = latest.get(key);
     if (kept === undefined || at >= kept.at) latest.set(key, { node, at });
@@ -156,6 +156,10 @@ const unsettledOf = (threads: readonly Node[]): number => threads.filter((thread
 export function rowOf(repository: Node, pull: Node, partial: boolean): PullRow | null {
   const [name, state, head] = [nameOf(repository), stateOf(pull), headOf(pull)];
   if (name === null || state === null || head === null || typeof pull.number !== 'number') return null;
+  // the list reads the rules of a repository's default branch alone: on another the first way may turn out not to be allowed, and
+  // the merge then says so
+  const main = record(repository.defaultBranchRef);
+  const base = pull.baseRef ?? (main !== null && main.name === pull.baseRefName ? main : null);
   return {
     repository: name,
     number: pull.number,
@@ -169,7 +173,7 @@ export function rowOf(repository: Node, pull: Node, partial: boolean): PullRow |
     checks: rollupOf(pull),
     unsettled: unsettledOf(nodesOf(pull.reviewThreads)),
     waiting: waitingOf(pull),
-    method: methodsOf(repository, null)[0] ?? null,
+    method: methodsOf(repository, base)[0] ?? null,
     queue: pull.isMergeQueueEnabled === true,
   };
 }
@@ -222,7 +226,9 @@ export function missingOf(pull: Node, errors: readonly GraphError[], unread: { c
   if (unread.checks || at('checks', 'statusCheckRollup')) missing.add('checks');
   if (unread.threads || at('reviewThreads')) missing.add('threads');
   if (at('comments', 'reviews') || pageOf(pull.comments).hasPreviousPage === true || pageOf(pull.reviews).hasPreviousPage === true) missing.add('comments');
-  if (at('mergeable', 'mergeStateStatus', 'reviewDecision', 'headRefOid', 'commits', 'body')) missing.add('details');
+  // the rules of its base count: an unread one is no permission
+  const rules = record(record(pull.baseRef)?.rules);
+  if (at('mergeable', 'mergeStateStatus', 'reviewDecision', 'headRefOid', 'commits', 'body', 'baseRef', 'isMergeQueueEnabled', 'viewerPermission', 'mergeCommitAllowed', 'squashMergeAllowed', 'rebaseMergeAllowed') || pageOf(rules).hasNextPage === true) missing.add('details');
   return [...missing];
 }
 

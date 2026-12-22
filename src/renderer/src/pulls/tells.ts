@@ -12,7 +12,7 @@ import { TOLD } from './copy';
 export function useTell(pull: PullRef): PullTell | null {
   const client = useQueryClient();
   useEffect(() => ipc.on('pulls.tellChanged', (value) => client.setQueryData(['maws', 'pulls.tells', {}], value)), [client]);
-  const { data } = useCommand('pulls.tells', {}, { staleTime: Infinity });
+  const { data } = useCommand('pulls.tells', {}, { staleTime: Infinity, refetchOnMount: 'always' }); // what was said while no view listened
   return data?.tells.find((tell) => pullKey(tell) === pullKey(pull)) ?? null;
 }
 

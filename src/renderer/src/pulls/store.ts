@@ -8,9 +8,10 @@ export type Part = 'over' | 'talk' | 'checks' | 'files';
 interface PullsState {
   parts: ReadonlyMap<string, Part>;
   drafts: ReadonlyMap<string, string>; // by the pull request, or by it and a thread
+  posting: ReadonlySet<string>; // the drafts on their way to GitHub, whichever view sent them
   page: { finished: boolean; search: string; open: PullRef | null }; // the page as it was left
 }
-export const usePulls = create<PullsState>()(() => ({ parts: new Map(), drafts: new Map(), page: { finished: false, search: '', open: null } }));
+export const usePulls = create<PullsState>()(() => ({ parts: new Map(), drafts: new Map(), posting: new Set(), page: { finished: false, search: '', open: null } }));
 export const setPage = (patch: Partial<PullsState['page']>): void => usePulls.setState((s) => ({ page: { ...s.page, ...patch } }));
 
 export const draftKey = (pull: PullRef, thread: string | null = null): string => (thread === null ? pullKey(pull) : `${pullKey(pull)}:${thread}`);
@@ -21,6 +22,14 @@ export function writeDraft(key: string, words: string): void {
     if (words === '') drafts.delete(key);
     else drafts.set(key, words);
     return { drafts };
+  });
+}
+export function setPosting(key: string, on: boolean): void {
+  usePulls.setState((s) => {
+    const posting = new Set(s.posting);
+    if (on) posting.add(key);
+    else posting.delete(key);
+    return { posting };
   });
 }
 export const resetPulls = (): void => usePulls.setState(usePulls.getInitialState(), true);

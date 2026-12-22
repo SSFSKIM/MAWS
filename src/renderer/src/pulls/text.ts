@@ -19,8 +19,29 @@ const plain = (text: string): string =>
     })
     .replace(/<source\b[^<>]*>/gi, '')
     .replace(/<br\s*\/?>/gi, '  \n')
-    .replace(/<summary(?:\s[^<>]*)?>([\s\S]*?)<\/summary>/gi, (_, words: string) => `\n**${words.replace(/<[^<>]*>/g, '').replace(/\s+/g, ' ').trim()}**\n\n`)
+    .replace(/<summary(?:\s[^<>]*)?>((?:(?!<\/?summary\b)[\s\S])*)<\/summary>/gi, (_, words: string) => `\n**${words.replace(/<[^<>]*>/g, '').replace(/\s+/g, ' ').trim()}**\n\n`)
     .replace(LAYOUT, '');
+
+// The words cut at their code spans, which stand at the odd places: a run of backticks to the next run as long, in the
+// same paragraph. A run that never closes is only its own characters, found so without looking on from it again: these
+// are a stranger's words, and must not hold the window up however they are made.
+function spans(text: string): string[] {
+  const out: string[] = [];
+  let done = 0;
+  for (const { 0: paragraph, index } of text.matchAll(/(?:[^\n]|\n(?![ \t]*\n))+/g)) {
+    const runs = [...paragraph.matchAll(/`+/g)].map((run) => ({ at: index + run.index, length: run[0].length }));
+    const last = new Map(runs.map(({ length }, i) => [length, i]));
+    for (let i = 0; i < runs.length; i += 1) {
+      const { at, length } = runs[i]!;
+      if (last.get(length)! <= i) continue;
+      let end = i + 1;
+      while (runs[end]!.length !== length) end += 1;
+      out.push(text.slice(done, at), text.slice(at, (done = runs[end]!.at + length)));
+      i = end;
+    }
+  }
+  return [...out, text.slice(done)];
+}
 
 /** The words as Markdown; what stands in code is left as written. */
 export function readable(source: string): string {
@@ -29,7 +50,7 @@ export function readable(source: string): string {
   let fence: string | null = null;
   const settle = () => {
     // a code span is code: only what is around it is read
-    if (prose.length > 0) out.push(prose.join('\n').split(/(`+(?:[^`]|\n(?!\n))*?`+)/).map((part, i) => (i % 2 === 1 ? part : plain(part))).join(''));
+    if (prose.length > 0) out.push(spans(prose.join('\n')).map((part, i) => (i % 2 === 1 ? part : plain(part))).join(''));
     prose = [];
   };
   for (const line of source.replace(/\r\n?/g, '\n').split('\n')) {

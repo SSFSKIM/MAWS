@@ -39,9 +39,9 @@ export async function openWorktree(deps: PullWorktreesDeps, { repository, number
   if (!(await has())) {
     const remote = await remoteOf(deps.git, directory, repository);
     if (remote === null) return refused('no_folder');
-    const failed = await deps.fetch(directory, remote, `refs/pull/${number}/head`);
+    const failed = await deps.fetch(directory, remote, head); // the commit itself: the pull request's own ref may have moved on since
     if (failed !== null) return refused('trouble', failed);
-    if (!(await has())) return refused('head_moved');
+    if (!(await has())) return refused('trouble');
   }
   for (let n = 1; n <= NAMES; n += 1) {
     const end = await deps.add({ repoRoot: directory, name: n === 1 ? `pr-${number}` : `pr-${number}-${n}`, base: head });

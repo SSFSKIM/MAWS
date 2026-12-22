@@ -1,5 +1,5 @@
 // Which GitHub repositories the projects of this Mac are. A project's own is the one its pull requests are opened on:
-// the remote `gh repo set-default` marked, else the name `gh` takes first (`upstream`, `github`, `origin`), else its only
+// the one `gh repo set-default` marked or named, else the name `gh` takes first (`upstream`, `github`, `origin`), else its only
 // one. Every one of its remotes on github.com is kept beside it: a pull request's branch is matched on where it was
 // pushed, which for a fork is not where it was opened.
 import type { ProjectRecord } from '@shared/ipc/schema';
@@ -21,17 +21,19 @@ export function githubRepositoryOf(url: string): string | null {
 /** The repositories a checkout's `git config` names, the one its pull requests are opened on first. */
 export function repositoriesOfConfig(config: string): string[] {
   const remotes = new Map<string, { repository: string | null; chosen: boolean }>();
+  let named: string | null = null; // `gh repo set-default` of a repository that is no remote here writes its name on one
   for (const line of config.split('\n')) {
     const match = /^remote\.(.+)\.(url|gh-resolved) (.*)$/.exec(line);
     if (match === null) continue;
     const [, name, key, value] = match as unknown as [string, string, string, string];
     const remote = remotes.get(name) ?? { repository: null, chosen: false };
     if (key === 'url') remote.repository ??= githubRepositoryOf(value);
-    else remote.chosen = value === 'base';
+    else if (value === 'base') remote.chosen = true;
+    else if (REPOSITORY_NAME.test(value)) named = value;
     remotes.set(name, remote);
   }
   const rank = ([name, { chosen }]: [string, { chosen: boolean }]) => (chosen ? -1 : ORDER.includes(name) ? ORDER.indexOf(name) : ORDER.length);
-  const names = [...remotes].sort((a, b) => rank(a) - rank(b)).flatMap(([, { repository }]) => repository ?? []);
+  const names = [...(named === null ? [] : [named]), ...[...remotes].sort((a, b) => rank(a) - rank(b)).flatMap(([, { repository }]) => repository ?? [])];
   return [...new Map(names.map((name) => [name.toLowerCase(), name])).values()];
 }
 

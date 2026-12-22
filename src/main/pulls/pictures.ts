@@ -5,11 +5,14 @@ import { admitted, EgressError, egressGet, fixtureFetch, PULL_PICTURES_EGRESS, t
 
 const KEPT = 40;
 const KEPT_BYTES = 40 * 1024 * 1024;
+const AT_ONCE = 3; // each is held whole while it comes
 
 export class PullPictures {
   private readonly get;
   private readonly held = new Map<string, Promise<string | null>>();
   private bytes = 0;
+  private running = 0;
+  private readonly waiting: (() => void)[] = [];
 
   constructor(env: Record<string, string | undefined>, base?: BaseFetch) {
     // under MAWS_E2E=1 the network is never reached
@@ -30,6 +33,8 @@ export class PullPictures {
   }
 
   private async fetch(url: string): Promise<string | null> {
+    while (this.running >= AT_ONCE) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    this.running += 1;
     try {
       const answer = await this.get(url);
       if (answer.bytes === null) return null; // a private picture answers 404 to a request with no login
@@ -39,6 +44,9 @@ export class PullPictures {
       if (!(error instanceof EgressError)) throw error;
       if (error.failure === 'network' || error.failure === 'timeout') this.held.delete(url); // the next look asks again
       return null;
+    } finally {
+      this.running -= 1;
+      this.waiting.shift()?.();
     }
   }
 }

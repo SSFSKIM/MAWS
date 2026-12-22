@@ -8,17 +8,17 @@ import { ChevronDownIcon, FileIcon } from '../ui/icons';
 import { QuietSpinner } from '../ui/spinner';
 import { openPull } from './acts';
 import { PULLS, troubleWords, VIEW } from './copy';
-import { Added, LINK, NOTE, Removed, ROW } from './parts';
+import { Added, LINK, NOTE, Removed, ROW, Unread } from './parts';
 
 const FileBody = lazy(() => import('../tools/code/review/FileBody'));
 
 export function Files({ view }: { view: PullView }) {
-  const { repository, number, head } = view;
-  const { data, isPending, error } = useCommand('pulls.files', { repository, number, head: head.oid }, { staleTime: Infinity, gcTime: 5 * 60_000 });
+  const { repository, number, head, base } = view;
+  const { data, isPending, isFetching, error, refetch } = useCommand('pulls.files', { repository, number, head: head.oid, base }, { staleTime: Infinity, gcTime: 5 * 60_000 });
   const [open, setOpen] = useState<string | null>(null);
   if (isPending) return <QuietSpinner label={PULLS.reading} />;
   const read = data?.value ?? null;
-  if (read === null) return <p className={NOTE}>{data?.trouble != null ? troubleWords(data.trouble) : (error?.message ?? '')}</p>;
+  if (read === null) return <Unread words={data?.trouble != null ? troubleWords(data.trouble) : (error?.message ?? '')} busy={isFetching} again={() => void refetch()} className={NOTE} />;
   if (read.moved) return <p className={NOTE}>{VIEW.filesMoved}</p>;
   return (
     <>
@@ -47,15 +47,17 @@ export function Files({ view }: { view: PullView }) {
   );
 }
 
-function OneFile({ view: { repository, number, head }, file }: { view: PullView; file: PullFile }) {
-  const { data, isPending, error } = useCommand('pulls.patch', { repository, number, head: head.oid, path: file.path }, { enabled: file.drawn, staleTime: Infinity, gcTime: 60_000 });
+function OneFile({ view: { repository, number, head, base }, file }: { view: PullView; file: PullFile }) {
+  const { data, isPending, isFetching, error, refetch } = useCommand('pulls.patch', { repository, number, head: head.oid, base, path: file.path }, { enabled: file.drawn, staleTime: Infinity, gcTime: 60_000 });
   const patch = data?.patch ?? null;
   const drawn = useMemo(() => (patch === null ? null : { long: tooLarge({ hunks: [patch] }), data: [{ oldFile: { fileName: file.was ?? file.path }, newFile: { fileName: file.path }, hunks: diffViewHunks({ path: file.path, oldPath: file.was, hunks: [patch] }) }] }), [patch, file]);
-  const note = !file.drawn ? VIEW.notDrawn : isPending ? null : error !== null ? error.message : drawn === null ? VIEW.notDrawn : drawn.long ? VIEW.tooLong : null;
+  const note = !file.drawn ? VIEW.notDrawn : isPending || error !== null ? null : drawn === null ? VIEW.notDrawn : drawn.long ? VIEW.tooLong : null;
   return (
     <div data-pull-file={file.path} className="mt-0.5 mb-3 overflow-x-auto rounded-md border border-border">
       {file.was !== null && <p className="m-0 px-3 pt-2 text-ui-sm text-fg-muted">{VIEW.wasPath(file.was)}</p>}
-      {note !== null ? (
+      {error !== null ? (
+        <Unread words={error.message} busy={isFetching} again={() => void refetch()} className="m-0 px-3 py-2 text-ui-sm text-fg-muted" />
+      ) : note !== null ? (
         <p className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{note}</p>
       ) : drawn === null ? (
         <p className="m-0 px-3 py-2"><QuietSpinner label={PULLS.reading} /></p>

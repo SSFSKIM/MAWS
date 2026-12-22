@@ -6,7 +6,7 @@ type Json = Record<string, unknown>;
 
 export const oid = (seed: string | number): string => String(seed).padEnd(40, '0').replace(/[^0-9a-f]/g, 'a').slice(0, 40);
 
-export interface FakeCheck { name: string; state: 'SUCCESS' | 'FAILURE' | 'IN_PROGRESS' | 'SKIPPED' | 'CANCELLED'; required?: boolean; title?: string; workflow?: string; job?: number; startedAt?: string }
+export interface FakeCheck { name: string; state: 'SUCCESS' | 'FAILURE' | 'IN_PROGRESS' | 'SKIPPED' | 'CANCELLED'; required?: boolean; title?: string; workflow?: string; app?: string; job?: number; startedAt?: string }
 export interface FakeRemark { id: string; author: string; at: string; body: string }
 export interface FakeThread { id: string; path: string; line: number | null; settled: boolean; outdated?: boolean; remarks: FakeRemark[] }
 export interface FakeReview extends FakeRemark { state: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED'; commit: string }
@@ -21,13 +21,14 @@ export interface FakePull {
 }
 export interface FakeRepository {
   permission: 'READ' | 'WRITE' | 'ADMIN'; methods: ('MERGE' | 'SQUASH' | 'REBASE')[]; first: 'MERGE' | 'SQUASH' | 'REBASE';
-  auto: boolean; queue: boolean; refuse: string | null; // `refuse`: a branch rule's words to a merge
+  auto: boolean; queue: boolean; linear: boolean; refuse: string | null; // `linear`: its branches take no merge commit; `refuse`: a branch rule's words to a merge
   labels: string[]; people: string[]; branches: string[]; pulls: FakePull[];
 }
 export interface FakeState {
   viewer: string;
   repositories: Record<string, FakeRepository>;
   rate: { limit: number; remaining: number; resetAt: string };
+  rest: number; // what is left of the REST requests, counted apart
   mode: 'fine' | 'signed_out' | 'offline';
   lose: 'nothing' | 'answer' | 'request'; // the next act's: its answer, after it was done, or the whole of it
   push: string | null; // a commit that arrives between the next act's look and the act
@@ -44,10 +45,10 @@ export const pull = (over: Partial<FakePull> & { number: number }): FakePull => 
   };
 };
 export const repository = (pulls: FakePull[], over: Partial<FakeRepository> = {}): FakeRepository => ({
-  permission: 'WRITE', methods: ['MERGE', 'SQUASH', 'REBASE'], first: 'SQUASH', auto: true, queue: false, refuse: null, labels: ['bug', 'design'], people: ['mika', 'ren', 'ola'], branches: ['main', 'next'], pulls, ...over,
+  permission: 'WRITE', methods: ['MERGE', 'SQUASH', 'REBASE'], first: 'SQUASH', auto: true, queue: false, linear: false, refuse: null, labels: ['bug', 'design'], people: ['mika', 'ren', 'ola'], branches: ['main', 'next'], pulls, ...over,
 });
 export const github = (repositories: Record<string, FakeRepository>, over: Partial<FakeState> = {}): FakeState => ({
-  viewer: 'mika', repositories, rate: { limit: 5000, remaining: 4900, resetAt: '2026-12-22T23:00:00Z' }, mode: 'fine', lose: 'nothing', push: null, at: '2026-12-22T10:00:00Z', logs: {}, ...over,
+  viewer: 'mika', repositories, rate: { limit: 5000, remaining: 4900, resetAt: '2026-12-22T23:00:00Z' }, rest: 4900, mode: 'fine', lose: 'nothing', push: null, at: '2026-12-22T10:00:00Z', logs: {}, ...over,
 });
 
 export interface FakeAnswer { code: number; stdout: string; stderr: string }
@@ -56,11 +57,11 @@ const answers = (data: Json | null, errors: Json[] = []): FakeAnswer => ({ code:
 
 const connection = (nodes: unknown[]) => ({ totalCount: nodes.length, pageInfo: { hasNextPage: false, hasPreviousPage: false, endCursor: null, startCursor: null }, nodes });
 
-function checkNode({ name, state, required = false, title, workflow = 'CI', job, startedAt = '2026-12-22T08:00:00Z' }: FakeCheck, i: number): Json {
+function checkNode({ name, state, required = false, title, workflow = 'CI', app = 'github-actions', job, startedAt = '2026-12-22T08:00:00Z' }: FakeCheck, i: number): Json {
   const done = state !== 'IN_PROGRESS';
   return {
     __typename: 'CheckRun', id: `CR_${name.replace(/\W/g, '')}${i}`, databaseId: job ?? 9000 + i, name, status: done ? 'COMPLETED' : 'IN_PROGRESS', conclusion: done ? state : null, title: title ?? null,
-    startedAt, detailsUrl: `https://github.com/harbor/atlas/actions/runs/1/job/${job ?? 9000 + i}`, isRequired: required, checkSuite: { app: { slug: 'github-actions' }, workflowRun: { event: 'pull_request', workflow: { name: workflow } } },
+    startedAt, detailsUrl: `https://github.com/harbor/atlas/actions/runs/1/job/${job ?? 9000 + i}`, isRequired: required, checkSuite: { app: { id: `A_${app}`, slug: app }, workflowRun: { event: 'pull_request', workflow: { name: workflow } } },
   };
 }
 const rollup = (checks: FakeCheck[]): string | null =>
@@ -81,8 +82,8 @@ function pullNode(state: FakeState, name: string, repo: FakeRepository, one: Fak
     changedFiles: one.files.length, additions: one.files.reduce((sum, file) => sum + file.additions, 0), deletions: one.files.reduce((sum, file) => sum + file.deletions, 0),
     commits: { nodes: one.commits.map((commit) => ({ commit: { oid: commit, committedDate: one.later.includes(commit) ? one.updatedAt : one.createdAt } })) },
     labels: { nodes: one.labels.map((label) => ({ name: label, color: 'c5def5' })) },
-    reviewRequests: { nodes: one.reviewers.map((login) => ({ requestedReviewer: { __typename: 'User', login } })) },
-    baseRef: { refUpdateRule: null, rules: { nodes: [] } },
+    reviewRequests: { totalCount: one.reviewers.length, nodes: one.reviewers.map((login) => ({ requestedReviewer: { __typename: 'User', login } })) },
+    baseRef: branch(repo, one.base),
     comments: connection(one.comments.map((comment) => remark(comment, url))),
     reviews: connection(one.reviews.map((review) => ({ ...remark(review, url), submittedAt: review.at, state: review.state, commit: { oid: review.commit } }))),
     reviewThreads: connection(one.threads.map((thread) => ({
@@ -91,8 +92,9 @@ function pullNode(state: FakeState, name: string, repo: FakeRepository, one: Fak
     }))),
   };
 }
+const branch = ({ linear }: FakeRepository, name: string): Json => ({ name, refUpdateRule: { requiresLinearHistory: linear, requiresConversationResolution: false }, rules: { pageInfo: { hasNextPage: false }, nodes: [] } });
 const repositoryNode = (name: string, repo: FakeRepository): Json => ({
-  nameWithOwner: name, isArchived: false, viewerPermission: repo.permission, viewerDefaultMergeMethod: repo.first, autoMergeAllowed: repo.auto,
+  nameWithOwner: name, defaultBranchRef: branch(repo, 'main'), isArchived: false, viewerPermission: repo.permission, viewerDefaultMergeMethod: repo.first, autoMergeAllowed: repo.auto,
   mergeCommitAllowed: repo.methods.includes('MERGE'), squashMergeAllowed: repo.methods.includes('SQUASH'), rebaseMergeAllowed: repo.methods.includes('REBASE'),
 });
 const notFound = (path: string[], what: string): Json => ({ type: 'NOT_FOUND', path, message: `Could not resolve to a Repository with the name '${what}'.` });
@@ -223,7 +225,7 @@ function mutate(state: FakeState, document: string, variables: Json): FakeAnswer
       one.labels = one.labels.filter((label) => !(input.labelIds as string[]).includes(`LA_${label}`));
       return done();
     case 'requestReviewsByLogin':
-      one.reviewers = input.userLogins as string[];
+      one.reviewers = [...new Set([...(input.union === true ? one.reviewers : []), ...(input.userLogins as string[])])];
       return done();
     case 'markPullRequestReadyForReview':
     case 'convertPullRequestToDraft':
@@ -262,7 +264,8 @@ export function answer(state: FakeState, argv: readonly string[], input: string)
     const one = found?.repo.pulls.find(({ number }) => number === Number(files[3]));
     if (one === undefined) return fails('gh: Not Found (HTTP 404)\n', 1, JSON.stringify({ message: 'Not Found', status: '404' }));
     const from = (Number(files[4]) - 1) * 100;
-    return { code: 0, stdout: JSON.stringify(one.files.slice(from, from + 100).map((file) => ({ filename: file.path, previous_filename: file.was, status: file.status ?? 'modified', additions: file.additions, deletions: file.deletions, patch: file.patch }))), stderr: '' };
+    const headers = `HTTP/2.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: ${state.rest}\r\nX-Ratelimit-Reset: ${Date.parse(state.rate.resetAt) / 1000}\r\n\r\n`;
+    return { code: 0, stdout: (argv.includes('--include') ? headers : '') + JSON.stringify(one.files.slice(from, from + 100).map((file) => ({ filename: file.path, previous_filename: file.was, status: file.status ?? 'modified', additions: file.additions, deletions: file.deletions, patch: file.patch }))), stderr: '' };
   }
   const log = /^repos\/[^/]+\/[^/]+\/actions\/jobs\/(\d+)\/logs$/.exec(path);
   const text = log === null ? undefined : state.logs[log[1]!];

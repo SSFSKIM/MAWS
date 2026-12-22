@@ -111,7 +111,7 @@ function Merge() {
       default: return G.notReady;
     }
   })();
-  const ask = (kind: 'merge' | 'arm', method: MergeMethod) => setQuestion({ act: kind, pulls: [{ ...pull, head: view.head.oid, base, method }] });
+  const ask = (kind: 'merge' | 'arm', method: MergeMethod) => setQuestion({ act: kind, pulls: [{ ...pull, head: view.head.oid, base, method, queue }] });
   const offered = waiting === null && view.can.merge && ['ready', 'blocked', 'behind', 'conflict'].includes(verdict.state);
   return (
     <div className="flex flex-wrap items-center gap-2.5 border-t border-border bg-bg-hover py-2.5 pr-2.5 pl-3.5">

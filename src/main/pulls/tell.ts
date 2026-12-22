@@ -20,9 +20,10 @@ import { PullRefSchema, pullKey, pullUrl, type PullRef } from '@shared/graph/pul
 import { atomicWriteFile } from '@shared/fs/atomic-write';
 import { pullTell } from '@shared/engine/pull-tell';
 import type { EngineSessionStatus } from '@shared/engine/status';
+import type { AcquireOutcome } from '@shared/sessions/setup';
 import type { PullTell } from '@shared/ipc/schema/pulls';
 import type { SpineView } from '@shared/spine/view';
-import { record, type Gh } from './gh';
+import { record, type Gh, type GraphError } from './gh';
 import { nodesOf, rollupOf } from './parse';
 import { tellQuery } from './queries';
 
@@ -59,7 +60,8 @@ const FileSchema = z.strictObject({ version: z.literal(1), tells: z.array(KeptSc
 export interface PullTellsDeps {
   file: string;
   gh: Pick<Gh, 'read'>;
-  view: Pick<SpineView, 'record' | 'triage' | 'engineStatuses' | 'visibleSessions' | 'on' | 'acquire'>;
+  view: Pick<SpineView, 'unavailable' | 'record' | 'triage' | 'engineStatuses' | 'visibleSessions' | 'on'>;
+  wake(appSessionId: AppSessionId): Promise<AcquireOutcome>; // brings the session up; where a prompt of the person's waits in it, it is refused and stays
   send(appSessionId: AppSessionId, text: string): Promise<boolean>; // false: whether it arrived is not known
   acting(pull: PullRef): boolean; // an act of the person's on it is under way
   changed(tells: PullTell[]): void;
@@ -154,7 +156,9 @@ export class PullTells {
   }
 
   private looked(which: (tell: Kept) => boolean): void {
-    for (const tell of this.tells.values()) if (tell.unlooked > 0 && tell.stopped === null && which(tell)) tell.unlooked = 0;
+    const seen = this.active().filter((tell) => tell.unlooked > 0 && which(tell));
+    for (const tell of seen) tell.unlooked = 0;
+    if (seen.length > 0) this.saveLater();
   }
 
   private endFor(id: AppSessionId): void {
@@ -162,6 +166,9 @@ export class PullTells {
     for (const tell of ended) tell.stopped = 'session';
     if (ended.length > 0) this.saveLater();
   }
+
+  // Whether it is still what the person asked for: switched off, or on for another session, it is another one or none.
+  private current = (tell: Kept): boolean => !this.closed && tell.stopped === null && this.tells.get(pullKey(tell)) === tell;
 
   private active = (): Kept[] => [...this.tells.values()].filter(({ stopped }) => stopped === null);
 
@@ -183,14 +190,15 @@ export class PullTells {
     asked.forEach((tell, i) => {
       const pull = record(record(end.data[`r${i}`])?.pullRequest);
       // while the person's own act is under way its words may be here before their id is: the next round sees both
-      if (pull !== null && tell.stopped === null && !this.deps.acting(tell)) note(tell, pull, typeof viewer === 'string' ? viewer : null);
+      if (pull !== null && this.current(tell) && !this.deps.acting(tell)) note(tell, pull, typeof viewer === 'string' ? viewer : null, end.errors.filter(({ path }) => path[0] === `r${i}`));
     });
     await this.save();
-    for (const tell of asked) if (!this.closed) await this.deliver(tell);
+    for (const tell of asked) if (this.current(tell)) await this.deliver(tell);
   }
 
   private standing(tell: Kept): Standing {
     const { view } = this.deps;
+    if (view.unavailable() !== null) return 'held'; // nothing is known of any session yet
     const kept = view.record(tell.appSessionId);
     if (kept === null || kept.archived || view.triage(tell.appSessionId)?.state === 'completed') return 'gone';
     if (kept.holder.kind === 'terminal' || kept.holder.kind === 'background_job' || (kept.holder.kind === 'self' && kept.holder.contestedBy !== undefined)) return 'held';
@@ -201,8 +209,8 @@ export class PullTells {
 
   private async deliver(tell: Kept): Promise<void> {
     const now = this.now();
-    const { pending } = tell;
-    if (tell.stopped !== null || (pending.checks === null && !pending.conflict && pending.comments === 0)) return;
+    const { pending, sentAt, unlooked } = tell;
+    if ((pending.checks === null && !pending.conflict && pending.comments === 0)) return;
     if (tell.sentAt !== null && now - Date.parse(tell.sentAt) < APART_MS) return;
     const standing = this.standing(tell);
     if (standing === 'gone') return this.stop(tell, 'session');
@@ -210,8 +218,9 @@ export class PullTells {
     if (this.deps.view.visibleSessions().includes(tell.appSessionId)) tell.unlooked = 0;
     if (tell.unlooked >= CAP) return this.stop(tell, 'cap');
     const key = pullKey(tell);
-    const ready = await this.deps.view.acquire(tell.appSessionId, 'peer').catch(() => null);
-    if (this.closed || tell.stopped !== null) return;
+    const ready = await this.deps.wake(tell.appSessionId).catch(() => null);
+    if (!this.current(tell)) return;
+    if (ready?.status === 'refused' && ready.reason === 'busy') return; // a prompt of the person's waits there, or something of theirs is under way
     if (ready?.status !== 'ready') {
       // nothing went: it needs an answer of the person's, or it did not start. Asked again a few times, then left alone
       const tries = (this.tries.get(key) ?? 0) + 1;
@@ -224,8 +233,13 @@ export class PullTells {
     // written down before it goes: a message is never sent twice, whatever becomes of this process
     Object.assign(tell, { pending: NONE, sentAt: new Date(now).toISOString(), unlooked: tell.unlooked + 1, sending: true });
     await this.save();
+    // what the person did while it was written down counts: nothing went yet, so it is taken back
+    if (!this.current(tell) || this.standing(tell) !== 'open') {
+      Object.assign(tell, { pending, sentAt, unlooked, sending: false });
+      return void (await this.save());
+    }
     const arrived = await this.deps.send(tell.appSessionId, words(tell, pending)).catch(() => false);
-    if (this.closed) return;
+    if (this.closed) return; // the mark stands: whether it arrived is not known
     tell.sending = false;
     if (!arrived) return this.stop(tell, 'delivery');
     await this.save();
@@ -274,24 +288,26 @@ export class PullTells {
 
 // ---- what changed -----------------------------------------------------------------------------------------------------
 
-function note(tell: Kept, pull: Record<string, unknown>, viewer: string | null): void {
+function note(tell: Kept, pull: Record<string, unknown>, viewer: string | null, errors: readonly GraphError[]): void {
+  // a part that was not read changes nothing of what is known of it: the next read tells
+  const unread = (...parts: string[]) => parts.some((part) => (part !== 'statusCheckRollup' && record(pull[part]) === null) || errors.some(({ path }) => path.includes(part)));
   if (pull.state === 'MERGED' || pull.state === 'CLOSED') {
     tell.stopped = 'over';
     return;
   }
   const { seen } = tell;
-  const said = [...nodesOf(pull.comments), ...nodesOf(pull.reviews), ...nodesOf(pull.reviewThreads).flatMap((thread) => nodesOf(thread.comments))];
+  const said = unread('comments', 'reviews', 'reviewThreads') ? [] : [...nodesOf(pull.comments), ...nodesOf(pull.reviews), ...nodesOf(pull.reviewThreads).flatMap((thread) => nodesOf(thread.comments))];
   const at = (node: Record<string, unknown>) => String(node.submittedAt ?? node.publishedAt ?? node.createdAt ?? ''); // a review's remarks were written before they were published
   const id = (node: Record<string, unknown>) => String(node.id ?? '');
   const newest = said.reduce((last, node) => (at(node) > last ? at(node) : last), seen?.commentsAt ?? '');
   const head = String(pull.headRefOid ?? '');
   const now: Seen = {
     head,
-    checks: rollupOf(pull),
+    checks: unread('statusCheckRollup') ? (seen?.checks ?? null) : rollupOf(pull),
     // while GitHub works it out nothing is known to have changed
     conflict: pull.mergeable === 'CONFLICTING' ? true : pull.mergeable === 'MERGEABLE' ? false : (seen?.conflict ?? false),
     commentsAt: newest,
-    last: said.filter((node) => at(node) === newest).map(id),
+    last: [...new Set([...(newest === seen?.commentsAt ? seen.last : []), ...said.filter((node) => at(node) === newest).map(id)])].slice(-MOST),
   };
   tell.seen = now;
   if (seen === null) return;

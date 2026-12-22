@@ -3,7 +3,7 @@
 // exactly its branch, of a repository that is exactly where the branch lives, is offered as a guess. Nothing else is one.
 import { useMemo } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
-import { pullKey, type PullRef } from '@shared/graph/pull-request';
+import { pullKey, REPOSITORY_NAME, type PullRef } from '@shared/graph/pull-request';
 import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord } from '@shared/ipc/schema';
 import type { PullList, PullRow } from '@shared/ipc/schema/pulls';
@@ -18,7 +18,11 @@ type Projects = PullList['projects'];
 
 const HOST = 'github.com/';
 /** `owner/name` of another machine's project, from the remote its record names (`remoteKey`, src/services/index/org-project.ts). */
-const repositoryOf = ({ remote }: Pick<ProjectRecord, 'remote'>): string | null => (remote?.startsWith(HOST) === true && /^[^/]+\/[^/]+$/.test(remote.slice(HOST.length)) ? remote.slice(HOST.length) : null);
+function repositoryOf({ remote }: Pick<ProjectRecord, 'remote'>): string | null {
+  if (remote?.startsWith(HOST) !== true) return null;
+  const name = remote.slice(HOST.length).replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  return REPOSITORY_NAME.test(name) ? name : null; // one that GitHub could not have would refuse the whole question
+}
 
 /** The repositories of projects on other machines, which this Mac has no folder of; sorted, so the same ones ask the same. */
 export function repositoriesElsewhere(projects: ReadonlyMap<ProjectId, ProjectRecord>, local = ipc.localMachine): string[] {

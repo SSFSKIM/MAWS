@@ -196,7 +196,7 @@ export function PullsPage() {
           <PullView pull={open} projects={own} onClose={closeView} />
         </aside>
       )}
-      {asking?.kind === 'one' && <AskSheet question={{ act: 'merge', pulls: [{ repository: asking.row.repository, number: asking.row.number, head: asking.row.head.oid, base: asking.row.base, method: asking.row.method! }] }} view={{ ...asking.row, methods: [asking.row.method!] }} onClose={() => setAsking(null)} />}
+      {asking?.kind === 'one' && <AskSheet question={{ act: 'merge', pulls: [{ repository: asking.row.repository, number: asking.row.number, head: asking.row.head.oid, base: asking.row.base, method: asking.row.method!, queue: asking.row.queue }] }} view={{ ...asking.row, methods: [asking.row.method!] }} onClose={() => setAsking(null)} />}
       {asking !== null && asking.kind !== 'one' && asking.rows.length > 0 && <SeveralSheet kind={asking.kind} rows={asking.rows} left={asking.left} onClose={() => setAsking(null)} onDone={() => setPicked(new Set())} />}
     </div>
   );

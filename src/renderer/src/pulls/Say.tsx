@@ -1,6 +1,6 @@
 // The box under a pull request, and under one of its threads: what is written goes to the session or to GitHub, asked
 // each time by two equal buttons (the owner's ruling). To the session it is put in the message box, unsent.
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import type { PullAct } from '@shared/ipc/schema/pulls';
 import { SECONDARY } from '../sessions/ui';
 import { WaitingWords } from '../ui/spinner';
@@ -9,7 +9,7 @@ import { TOLD, VIEW } from './copy';
 import { CommentIcon, PullIcon } from './icons';
 import { usePullUi } from './parts';
 import type { Ask } from './quote';
-import { usePulls, writeDraft } from './store';
+import { setPosting, usePulls, writeDraft } from './store';
 
 export function Say({ draft, label, placeholder, toSession, toGitHub, autoFocus = false, onPosted }: {
   draft: string; // where what is written is kept
@@ -22,7 +22,7 @@ export function Say({ draft, label, placeholder, toSession, toGitHub, autoFocus 
 }) {
   const { send } = usePullUi();
   const words = usePulls((s) => s.drafts.get(draft) ?? '');
-  const [posting, setPosting] = useState(false);
+  const posting = usePulls((s) => s.posting.has(draft)); // also of a view that was closed meanwhile: the same words are not sent twice
   const field = useRef<HTMLTextAreaElement>(null);
   const written = (then: (words: string) => void) => {
     if (words.trim() === '') field.current?.focus();
@@ -49,9 +49,9 @@ export function Say({ draft, label, placeholder, toSession, toGitHub, autoFocus 
           aria-busy={posting || undefined}
           onClick={() => written((text) => {
             if (posting) return;
-            setPosting(true);
+            setPosting(draft, true);
             void act(toGitHub(text), TOLD.posted).then((done) => {
-              setPosting(false);
+              setPosting(draft, false);
               if (!done) return; // the words stay, for the person to send again or keep
               writeDraft(draft, '');
               onPosted?.();

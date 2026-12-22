@@ -63,7 +63,7 @@ export const PullRowSchema = z.strictObject({
   checks: z.enum(['failed', 'running', 'passed']).nullable(), // GitHub's one word for them all; null: none
   unsettled: z.number().int().nonnegative(),
   waiting: WaitingSchema.nullable(),
-  method: MergeMethodSchema.nullable(), // the one GitHub would offer first; null: none is allowed
+  method: MergeMethodSchema.nullable(), // the one GitHub would offer first here; null: none is allowed
   queue: z.boolean(), // the base branch merges through a queue
 });
 export type PullRow = z.infer<typeof PullRowSchema>;
@@ -150,7 +150,7 @@ export type PullFile = z.infer<typeof PullFileSchema>;
 // never came, and what was read after does not tell. `untried`: an earlier end of the same question stopped the rest.
 // `reason` is MAWS's; `detail` is GitHub's own sentence.
 export const PullReasonSchema = z.enum([
-  'head_moved', 'base_moved', 'text_moved', 'not_ready', 'nothing_to_wait_for', 'no_method', 'not_open', 'mine', 'landed_earlier', 'trouble', 'not_found',
+  'head_moved', 'base_moved', 'queue_moved', 'text_moved', 'not_ready', 'nothing_to_wait_for', 'no_method', 'not_open', 'mine', 'landed_earlier', 'reviewers_unread', 'trouble', 'not_found',
 ]);
 export type PullReason = z.infer<typeof PullReasonSchema>;
 export const PullOutcomeSchema = z.strictObject({
@@ -160,15 +160,18 @@ export const PullOutcomeSchema = z.strictObject({
   reason: PullReasonSchema.nullable(),
   detail: z.string().nullable(),
   commit: OidSchema.nullable(), // a review's: the commit it landed on
+  effect: z.enum(['merged', 'queued', 'armed']).nullable(), // what became of one that was to be merged, by GitHub's word after it
 });
 export type PullOutcome = z.infer<typeof PullOutcomeSchema>;
 
 const ShownSchema = PullRefSchema.extend({ head: OidSchema, base: BranchSchema }).strict();
+// `queue`: the question said it goes into the merge queue; where the branch has one no more, or has one now, nothing is done
+const MergedSchema = ShownSchema.extend({ method: MergeMethodSchema, queue: z.boolean() }).strict();
 // A question about one or several, frozen as asked: what the person is told is what is run, once.
 export const PullQuestionSchema = z.discriminatedUnion('act', [
-  z.strictObject({ act: z.literal('merge'), pulls: z.array(ShownSchema.extend({ method: MergeMethodSchema }).strict()).min(1).max(50) }),
+  z.strictObject({ act: z.literal('merge'), pulls: z.array(MergedSchema).min(1).max(50) }),
   z.strictObject({ act: z.literal('close'), pulls: z.array(ShownSchema).min(1).max(50) }),
-  z.strictObject({ act: z.literal('arm'), pulls: z.array(ShownSchema.extend({ method: MergeMethodSchema }).strict()).length(1) }),
+  z.strictObject({ act: z.literal('arm'), pulls: z.array(MergedSchema).length(1) }),
 ]);
 export type PullQuestion = z.infer<typeof PullQuestionSchema>;
 
@@ -206,9 +209,9 @@ export const commands = {
   // on other machines, which this Mac has no folder to read them from. `again`: the person asked, whatever is held.
   'pulls.list': main(z.strictObject({ finished: z.boolean(), also: z.array(RepositoryNameSchema).max(100), again: z.boolean() }), readOf(PullListSchema)),
   'pulls.read': main(PullRefSchema.extend({ again: z.boolean() }).strict(), readOf(PullViewSchema)),
-  // The files as of `head`; `moved`: the pull request has another head now, and its files are not these
-  'pulls.files': main(PullRefSchema.extend({ head: OidSchema }).strict(), readOf(z.strictObject({ files: z.array(PullFileSchema), more: z.number().int().nonnegative(), moved: z.boolean() }))),
-  'pulls.patch': main(PullRefSchema.extend({ head: OidSchema, path: z.string().min(1).max(4096) }).strict(), z.strictObject({ patch: z.string().nullable() })),
+  // The files as of `head` against `base`; `moved`: the pull request has another of either now, and its files are not these
+  'pulls.files': main(ShownSchema, readOf(z.strictObject({ files: z.array(PullFileSchema), more: z.number().int().nonnegative(), moved: z.boolean() }))),
+  'pulls.patch': main(ShownSchema.extend({ path: z.string().min(1).max(4096) }).strict(), z.strictObject({ patch: z.string().nullable() })),
   // The end of one Actions job's log, its colours and times taken out
   'pulls.log': main(PullRefSchema.extend({ job: z.number().int().positive() }).strict(), readOf(z.strictObject({ text: z.string(), cut: z.boolean() }))),
   // A picture in a remark, by the network door's own rule for them; null for any it does not name, which is drawn as a link

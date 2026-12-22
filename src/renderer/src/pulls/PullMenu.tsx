@@ -15,7 +15,7 @@ import { usePullUi } from './parts';
 import { ChoiceSheet, ChooseSession, EditSheet, ReviewSheet, TrustSheet } from './sheets';
 import { setTell, useTell } from './tells';
 
-type Open = 'edit' | 'labels' | 'reviewers' | 'bases' | 'review' | 'tell' | { trust: string };
+type Open = 'edit' | 'labels' | 'reviewers' | 'bases' | 'review' | 'tell' | { trust: string; head: string };
 
 const onThisMac = (id: AppSessionId): boolean => machineOf(id) === ipc.localMachine;
 
@@ -29,14 +29,15 @@ export function PullMenu() {
   const going = view.state === 'open' || view.state === 'draft';
   const close = useCallback(() => setOpen(null), []);
 
-  const worktree = async (trusted: boolean) => {
+  // `head`: the commit that was on screen when it was asked for, which an answer about trust is an answer for
+  const worktree = async (head: string, trusted: boolean) => {
     setMaking(true);
-    const result = await ipc.invoke('pulls.worktree', { ...pull, head: view.head.oid, trusted });
+    const result = await ipc.invoke('pulls.worktree', { ...pull, head, trusted });
     setMaking(false);
     if (!result.ok) return say(result.error.message, 'warning');
     const answer = result.value;
     if (answer.status === 'opened') void createSession(answer.projectId, { location: { kind: 'existingWorktree', repoRoot: answer.repoRoot, path: answer.path } });
-    else if (answer.status === 'ask') setOpen({ trust: answer.from });
+    else if (answer.status === 'ask') setOpen({ trust: answer.from, head });
     else say(answer.reason === 'no_folder' ? TOLD.noFolder : answer.reason === 'head_moved' ? VIEW.gate.fresh : TOLD.worktreeFailed(answer.detail), 'warning');
   };
   const toTell = () => {
@@ -67,7 +68,7 @@ export function PullMenu() {
             {going && !view.mine && item(MENU.review, () => setOpen('review'), !fresh)}
             {view.can.edit && going && item(view.state === 'draft' ? MENU.ready : MENU.draft, () => void act({ act: 'draft', pull, draft: view.state !== 'draft' }, null))}
             <DropdownMenu.Separator className={MENU_RULE} />
-            {going && item(MENU.worktree, () => void worktree(false), !making)}
+            {going && item(MENU.worktree, () => void worktree(view.head.oid, false), !making)}
             {going && (
               <DropdownMenu.CheckboxItem checked={telling} onSelect={toTell} className={MENU_ITEM}>
                 <span className="min-w-0">
@@ -89,7 +90,7 @@ export function PullMenu() {
       {(open === 'labels' || open === 'reviewers' || open === 'bases') && <ChoiceSheet key={open} view={view} of={open} onClose={close} />}
       {open === 'review' && <ReviewSheet view={view} onClose={close} />}
       {open === 'tell' && <ChooseSession key={pullKey(pull)} title={SHEET.tellTitle} first={author.guess === null ? [] : [author.guess]} note={VIEW.guess} only={onThisMac} onClose={close} onPick={(id) => { close(); void setTell(pull, id); }} />}
-      {open !== null && typeof open === 'object' && <TrustSheet from={open.trust} onClose={close} onTrust={() => { close(); void worktree(true); }} />}
+      {open !== null && typeof open === 'object' && <TrustSheet from={open.trust} head={open.head} onClose={close} onTrust={() => { close(); void worktree(open.head, true); }} />}
     </>
   );
 }

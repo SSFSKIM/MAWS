@@ -14,7 +14,7 @@ import { CHOICE, FIELD, PRIMARY } from '../sessions/ui';
 import { useSessions } from '../stores/sessions';
 import { QuietSpinner } from '../ui/spinner';
 import { act, say, tellOutcome } from './acts';
-import { bulkWords, MENU, nameOf, outcomeWords, PULLS, RESULT, SHEET, short, TOLD, troubleWords, VIEW } from './copy';
+import { bulkWords, EFFECT, MENU, nameOf, outcomeWords, PULLS, RESULT, SHEET, short, TOLD, troubleWords, VIEW } from './copy';
 
 const Oid = ({ oid }: { oid: string }) => <span className="font-mono text-code text-fg">{short(oid)}</span>;
 const WHAT = 'm-0 text-fg-muted';
@@ -46,12 +46,13 @@ export function AskSheet({ question: asked, view, onClose }: { question: One; vi
   const [sending, setSending] = useState(false);
   const { base, head } = question.pulls[0]!;
   const arm = asked.act === 'arm';
+  const { queue } = asked.pulls[0]!; // as it was asked
   const name = `#${view.number}`;
-  const how = view.queue ? VIEW.queue : VIEW.method[method];
+  const how = queue ? VIEW.queue : VIEW.method[method];
   const run = async () => {
     setSending(true);
     const outcomes = await answer(token!);
-    if (outcomes !== null) tellOutcome(outcomes[0]!, arm ? TOLD.armed : view.queue ? TOLD.queued(name) : TOLD.merged(name, base));
+    if (outcomes !== null) tellOutcome(outcomes[0]!, { merged: TOLD.merged(name, base), queued: TOLD.queued(name), armed: TOLD.armed }[outcomes[0]!.effect ?? (arm ? 'armed' : 'merged')]);
     onClose();
   };
   if (!put) return null;
@@ -60,11 +61,11 @@ export function AskSheet({ question: asked, view, onClose }: { question: One; vi
       <SheetForm focusSubmit canSubmit={token !== null && !sending} onSubmit={() => void run()} submitLabel={arm ? SHEET.armConfirm : how} submitWait={sending ? RESULT.done : null} submitClass={PRIMARY}>
         <p className={WHAT}>
           <span className="text-fg">{nameOf(view)}, {view.title}</span>{'. '}
-          {arm ? <>{SHEET.armWhat(VIEW.method[method])} <Oid oid={head} />.</> : <>{SHEET.mergeWhat} <Oid oid={head} />{view.queue ? SHEET.queueWhich : SHEET.mergeWhich}</>}
+          {arm ? <>{SHEET.armWhat(VIEW.method[method])} <Oid oid={head} />.</> : <>{queue ? SHEET.queueWhat : SHEET.mergeWhat} <Oid oid={head} />{queue ? SHEET.queueWhich : SHEET.mergeWhich}</>}
           {view.unsettled > 0 && ` ${SHEET.unsettled(view.unsettled)}`}
           {!arm && view.verdict.optional.length > 0 && ` ${SHEET.failing(view.verdict.optional)}`}
         </p>
-        {arm && !view.queue && view.methods.length > 1 && (
+        {arm && !queue && view.methods.length > 1 && (
           <fieldset className="m-0 flex flex-wrap gap-x-4 gap-y-1 border-0 p-0">
             <legend className="sr-only">{VIEW.ways}</legend>
             {view.methods.map((each) => (
@@ -83,7 +84,7 @@ export function SeveralSheet({ kind, rows, left, onClose, onDone }: { kind: 'mer
   const [frozen] = useState(rows); // the list as it was asked about; the page behind it may change
   const question = useMemo<PullQuestion>(() => {
     const shown = ({ repository, number, head, base }: PullRow) => ({ repository, number, head: head.oid, base });
-    return kind === 'merge' ? { act: 'merge', pulls: frozen.map((row) => ({ ...shown(row), method: row.method! })) } : { act: 'close', pulls: frozen.map(shown) };
+    return kind === 'merge' ? { act: 'merge', pulls: frozen.map((row) => ({ ...shown(row), method: row.method!, queue: row.queue })) } : { act: 'close', pulls: frozen.map(shown) };
   }, [frozen, kind]);
   const { asked: put, token, failed } = useToken(question);
   const [sending, setSending] = useState(false);
@@ -93,7 +94,8 @@ export function SeveralSheet({ kind, rows, left, onClose, onDone }: { kind: 'mer
     const ends = await answer(token!);
     if (ends === null) return onClose();
     const done = ends.filter(({ result }) => result === 'done').length;
-    if (done > 0) say(bulkWords(kind, done));
+    const queued = ends.filter(({ effect }) => effect === 'queued').length;
+    if (done > 0) say(bulkWords(kind, done - queued, queued));
     onDone();
     if (done === ends.length) onClose();
     else setOutcomes(ends);
@@ -112,7 +114,7 @@ export function SeveralSheet({ kind, rows, left, onClose, onDone }: { kind: 'mer
           {list((row, i) => (
             <>
               <span className="block truncate text-fg">{row.title}</span>
-              <span className="block text-ui-sm text-fg-muted">{nameOf(row)} · <span className={outcomes[i]!.result === 'done' ? 'text-success' : 'text-warning'}>{RESULT[outcomes[i]!.result]}</span></span>
+              <span className="block text-ui-sm text-fg-muted">{nameOf(row)} · <span className={outcomes[i]!.result === 'done' ? 'text-success' : 'text-warning'}>{outcomes[i]!.effect === null ? RESULT[outcomes[i]!.result] : EFFECT[outcomes[i]!.effect!]}</span></span>
               {outcomes[i]!.result !== 'done' && <span className="block text-ui-sm text-fg-muted">{outcomeWords(outcomes[i]!)}</span>}
             </>
           ))}
@@ -126,7 +128,7 @@ export function SeveralSheet({ kind, rows, left, onClose, onDone }: { kind: 'mer
         {list((row) => (
           <>
             <span className="block truncate text-fg">{row.title}</span>
-            <span className="block text-ui-sm text-fg-muted">{nameOf(row)} · {kind === 'merge' ? `${VIEW.method[row.method!]} ${SHEET.into(row.base)} · ` : ''}<Oid oid={row.head.oid} /></span>
+            <span className="block text-ui-sm text-fg-muted">{nameOf(row)} · {kind === 'merge' ? `${row.queue ? VIEW.queue : VIEW.method[row.method!]}${row.queue ? '' : ` ${SHEET.into(row.base)}`} · ` : ''}<Oid oid={row.head.oid} /></span>
           </>
         ))}
         {failed !== null && <p role="alert" className="m-0 text-danger">{failed}</p>}
@@ -264,11 +266,11 @@ export function ChooseSession({ title, first, note, only, onPick, onClose }: { t
 }
 
 /** Work from a fork or a stranger: its hooks and settings run here only once the person says so of this work. */
-export function TrustSheet({ from, onTrust, onClose }: { from: string; onTrust(): void; onClose(): void }) {
+export function TrustSheet({ from, head, onTrust, onClose }: { from: string; head: string; onTrust(): void; onClose(): void }) {
   return (
     <Sheet title={SHEET.trustTitle} onClose={onClose} data-pull-trust="">
       <SheetForm canSubmit onSubmit={onTrust} submitLabel={SHEET.trust} submitClass={PRIMARY}>
-        <p className={WHAT}>{SHEET.trustWhat(from)}</p>
+        <p className={WHAT}>{SHEET.trustWhat(from)} {SHEET.trustCommit} <Oid oid={head} />.</p>
       </SheetForm>
     </Sheet>
   );

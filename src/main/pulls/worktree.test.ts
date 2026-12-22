@@ -34,7 +34,7 @@ describe('opening a pull request in a worktree', () => {
   it('fetches its head from the remote that is its repository and makes the worktree at the shown commit', async () => {
     const run = deps();
     expect(await openWorktree(run, { ...REF, trusted: false })).toEqual({ status: 'opened', projectId: PROJECT, repoRoot: '/work/atlas', path: '/work/atlas/.claude/worktrees/pr-7' });
-    expect(run.fetch).toHaveBeenCalledExactlyOnceWith('/work/atlas', 'origin', 'refs/pull/7/head');
+    expect(run.fetch).toHaveBeenCalledExactlyOnceWith('/work/atlas', 'origin', HEAD);
     expect(run.add).toHaveBeenCalledExactlyOnceWith({ repoRoot: '/work/atlas', name: 'pr-7', base: HEAD });
   });
 
@@ -89,6 +89,7 @@ describe('a project’s repositories on GitHub', () => {
   it('puts first the one its pull requests are opened on', () => {
     expect(repositoriesOfConfig('remote.origin.url git@github.com:mika/atlas.git\nremote.upstream.url git@github.com:harbor/atlas.git\n')).toEqual(['harbor/atlas', 'mika/atlas']);
     expect(repositoriesOfConfig('remote.origin.url git@github.com:mika/atlas.git\nremote.origin.gh-resolved base\nremote.upstream.url git@github.com:harbor/atlas.git\n')).toEqual(['mika/atlas', 'harbor/atlas']);
+    expect(repositoriesOfConfig('remote.origin.url git@github.com:mika/atlas.git\nremote.origin.gh-resolved harbor/atlas\n')).toEqual(['harbor/atlas', 'mika/atlas']);
     expect(repositoriesOfConfig('')).toEqual([]);
   });
 });

@@ -24,7 +24,7 @@ import { resetPulls, setPage } from './store';
 const sid = (name: string) => at(name as AppSessionId);
 const PID = at('atlas' as ProjectId);
 const REF = { repository: 'harbor/atlas', number: 7 };
-const done = (input: PullAct): PullOutcome => ({ ...input.pull, result: 'done', reason: null, detail: null, commit: null });
+const done = (input: PullAct): PullOutcome => ({ ...input.pull, result: 'done', reason: null, detail: null, commit: null, effect: null });
 let fake: ReturnType<typeof fakeClient>;
 let given: Record<string, unknown>;
 let queries: QueryClient;
@@ -91,11 +91,11 @@ describe('one pull request', () => {
   it('asks once, naming method, base and commit, and merges what was shown', async () => {
     const user = userEvent.setup();
     const gate = await one(view({}));
-    given['pulls.answer'] = { outcomes: [{ ...REF, result: 'done', reason: null, detail: null, commit: null }] };
+    given['pulls.answer'] = { outcomes: [{ ...REF, result: 'done', reason: null, detail: null, commit: null, effect: null }] };
     await user.click(button('Merge', gate));
     const dialog = await screen.findByRole('dialog', { name: 'Squash and merge #7 into main?' });
     expect(dialog.textContent).toContain('This merges commit c700000, the one shown here.');
-    expect(fake.invoked('pulls.ask')).toEqual([{ act: 'merge', pulls: [{ ...REF, head: oid('c7'), base: 'main', method: 'squash' }] } satisfies PullQuestion]);
+    expect(fake.invoked('pulls.ask')).toEqual([{ act: 'merge', pulls: [{ ...REF, head: oid('c7'), base: 'main', method: 'squash', queue: false }] } satisfies PullQuestion]);
     await user.click(button('Squash and merge', dialog));
     await waitFor(() => expect(toasts()).toEqual(['#7 merged into main.']));
     expect(fake.invoked('pulls.answer')).toEqual([{ token: '00000000-0000-4000-8000-000000000000' }]);
@@ -104,7 +104,7 @@ describe('one pull request', () => {
   it('shows GitHub’s sentence for a refusal', async () => {
     const user = userEvent.setup();
     const gate = await one(view({}));
-    given['pulls.answer'] = { outcomes: [{ ...REF, result: 'refused', reason: null, detail: 'Changes must be made through a pull request', commit: null }] };
+    given['pulls.answer'] = { outcomes: [{ ...REF, result: 'refused', reason: null, detail: 'Changes must be made through a pull request', commit: null, effect: null }] };
     await user.click(button('Merge', gate));
     await user.click(await screen.findByRole('button', { name: 'Squash and merge' }));
     await waitFor(() => expect(toasts()).toEqual(['GitHub refused it. Changes must be made through a pull request.']));
@@ -180,7 +180,7 @@ describe('one pull request', () => {
   it('posts what is written on GitHub as written, and keeps it where that did not go through', async () => {
     const user = userEvent.setup();
     await one(view({}));
-    given['pulls.act'] = { ...REF, result: 'unknown', reason: null, detail: null, commit: null };
+    given['pulls.act'] = { ...REF, result: 'unknown', reason: null, detail: null, commit: null, effect: null };
     const box = screen.getByRole('textbox', { name: 'Write about this pull request' }) as HTMLTextAreaElement;
     await user.type(box, '@ren look');
     await user.click(button('Post on GitHub'));
@@ -201,6 +201,60 @@ describe('one pull request', () => {
     expect(within(panel).getAllByRole('link')).toHaveLength(1);
   });
 
+  it('links a picture it does not fetch to where the words stand, and draws none written into them', async () => {
+    const user = userEvent.setup();
+    await one(view({ body: '![one](https://example.com/pixel.png) ![two](data:image/png;base64,iVBORw0KGgo=)' }));
+    const panel = screen.getByRole('tabpanel');
+    for (const name of ['Picture: one', 'Picture: two']) await user.click(await within(panel).findByRole('link', { name }));
+    expect(fake.invoked('layout.openExternal')).toEqual(Array(2).fill({ url: 'https://github.com/harbor/atlas/pull/7' }));
+    expect(panel.querySelector('img')).toBeNull();
+  });
+
+  it('does not post the same words twice when it is closed and opened again meanwhile', async () => {
+    const user = userEvent.setup();
+    await one(view({}));
+    const sent: ((result: { ok: true; value: PullOutcome }) => void)[] = [];
+    const bridge = window.maws as unknown as { invoke(name: string, ...rest: unknown[]): Promise<unknown> };
+    const { invoke } = bridge;
+    bridge.invoke = (name, ...rest) => (name === 'pulls.act' ? new Promise((resolve) => sent.push(resolve)) : invoke(name, ...rest));
+    await user.type(screen.getByRole('textbox', { name: 'Write about this pull request' }), 'once');
+    await user.click(button('Post on GitHub'));
+    cleanup();
+    shown(<PullView pull={REF} />);
+    const box = (await screen.findByRole('textbox', { name: 'Write about this pull request' })) as HTMLTextAreaElement;
+    expect([box.value, box.readOnly]).toEqual(['once', true]);
+    await user.click(button(/^Post/));
+    expect(sent).toHaveLength(1);
+    act(() => sent[0]!({ ok: true, value: done({ act: 'comment', pull: REF, body: 'once' }) }));
+    await waitFor(() => expect([box.value, box.readOnly]).toEqual(['', false]));
+  });
+
+  it('trusts the commit the question was asked of, whatever came since', async () => {
+    const user = userEvent.setup();
+    await one(view({}));
+    given['pulls.worktree'] = (input: { trusted: boolean }) => (input.trusted ? { status: 'refused', reason: 'head_moved', detail: null } : { status: 'ask', from: 'ren/atlas' });
+    await user.click(button('More'));
+    await user.click(screen.getByRole('menuitem', { name: 'Open in a new worktree' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Open this work here?' });
+    expect(dialog.textContent).toContain('Your answer is for commit c700000.');
+    given['pulls.read'] = () => read(view({ state: 'closed', verdict: verdict({ state: 'closed' }), head: head('d7') }));
+    act(() => fake.event('pulls.changed', { pulls: [REF] }));
+    await waitFor(() => expect(screen.getByText('d700000')).toBeTruthy());
+    await user.click(button('Trust and open', dialog));
+    expect(fake.invoked('pulls.worktree')).toEqual([{ ...REF, head: oid('c7'), trusted: false }, { ...REF, head: oid('c7'), trusted: true }]);
+  });
+
+  it('asks again for files that did not come', async () => {
+    const user = userEvent.setup();
+    await one(view({}));
+    given['pulls.files'] = { value: null, readAt: null, trouble: { kind: 'offline', detail: 'x', until: null } };
+    await user.click(screen.getByRole('tab', { name: /^Files/ }));
+    await screen.findByText(/^GitHub could not be reached\./);
+    given['pulls.files'] = read({ files: [{ path: 'src/a.ts', was: null, kind: 'modified', additions: 3, deletions: 1, drawn: true }], more: 0, moved: false });
+    await user.click(button('Try again'));
+    expect(await screen.findByRole('button', { name: /src\/a\.ts/ })).toBeTruthy();
+  });
+
   it('says what is wrong when nothing came, and keeps what was read with its time', async () => {
     start({ 'pulls.read': () => ({ value: null, readAt: null, trouble: { kind: 'signed_out', detail: 'x', until: null } }) });
     shown(<PullView pull={REF} />);
@@ -218,6 +272,7 @@ describe('the page', () => {
     row(1, { title: 'Ready one' }),
     row(2, { title: 'Failing one', checks: 'failed', verdict: verdict({ state: 'blocked', failing: ['Unit'] }) }),
     row(3, { title: 'Draft one', state: 'draft', verdict: verdict({ state: 'draft' }) }),
+    row(4, { title: 'Queueing one', queue: true }),
     row(7, { title: 'Ready two' }),
   ];
   const page = async (answer: unknown = read(list(rows))) => {
@@ -231,7 +286,7 @@ describe('the page', () => {
     const user = userEvent.setup();
     await page();
     await screen.findByRole('region', { name: 'Ready to merge' });
-    expect([names('Ready to merge'), names('Something to settle'), names('Checks running or draft')]).toEqual([['Ready one', 'Ready two'], ['Failing one'], ['Draft one']]);
+    expect([names('Ready to merge'), names('Something to settle'), names('Checks running or draft')]).toEqual([['Ready one', 'Queueing one', 'Ready two'], ['Failing one'], ['Draft one']]);
     expect(screen.getByRole('row', { name: /^Ready two/ }).getAttribute('aria-label')).toMatch(/^Ready two, atlas #7 · tiles · .+, Ready to merge$/);
     await user.click(screen.getByRole('radio', { name: 'Finished' }));
     expect(await screen.findByRole('row', { name: /^Old one/ })).toBeTruthy();
@@ -254,7 +309,7 @@ describe('the page', () => {
     await page();
     const first = await screen.findByRole('row', { name: /^Ready one/ });
     act(() => first.focus());
-    await user.keyboard('{ArrowDown}');
+    await user.keyboard('{ArrowDown}{ArrowDown}');
     expect(document.activeElement).toBe(screen.getByRole('row', { name: /^Ready two/ }));
     await user.keyboard('{Enter}');
     expect(await screen.findByRole('heading', { name: 'Ready two' })).toBeTruthy();
@@ -266,16 +321,16 @@ describe('the page', () => {
   it('merges the ready ones of several, naming each, and tells how each ended', async () => {
     const user = userEvent.setup();
     await page();
-    for (const name of ['Ready one', 'Failing one', 'Ready two']) await user.click(await screen.findByRole('checkbox', { name: `Select ${name}` }));
+    for (const name of ['Ready one', 'Failing one', 'Queueing one', 'Ready two']) await user.click(await screen.findByRole('checkbox', { name: `Select ${name}` }));
     await user.click(button('Merge the ready ones'));
-    const dialog = await screen.findByRole('dialog', { name: 'Merge 2 pull requests?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Merge 3 pull requests?' });
     expect(dialog.textContent).toContain('1 of those selected is not ready and stays as it is.');
-    expect(within(dialog).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Ready oneatlas #1 · Squash and merge into main · c100000', 'Ready twoatlas #7 · Squash and merge into main · c700000']);
-    given['pulls.answer'] = { outcomes: [{ repository: 'harbor/atlas', number: 1, result: 'done', reason: null, detail: null, commit: null }, { ...REF, result: 'skipped', reason: 'head_moved', detail: null, commit: null }] };
+    expect(within(dialog).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Ready oneatlas #1 · Squash and merge into main · c100000', 'Queueing oneatlas #4 · Add to the merge queue · c400000', 'Ready twoatlas #7 · Squash and merge into main · c700000']);
+    given['pulls.answer'] = { outcomes: [{ repository: 'harbor/atlas', number: 1, result: 'done', reason: null, detail: null, commit: null, effect: 'merged' }, { repository: 'harbor/atlas', number: 4, result: 'done', reason: null, detail: null, commit: null, effect: 'queued' }, { ...REF, result: 'skipped', reason: 'head_moved', detail: null, commit: null, effect: null }] };
     await user.click(button('Merge', dialog));
     const ends = await screen.findByRole('dialog', { name: 'What happened' });
-    expect(within(ends).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Ready oneatlas #1 · Done', 'Ready twoatlas #7 · SkippedNothing done: new commits arrived. Look at them first.']);
-    expect(toasts()).toEqual(['1 pull request merged.']);
+    expect(within(ends).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Ready oneatlas #1 · Merged', 'Queueing oneatlas #4 · In the merge queue', 'Ready twoatlas #7 · SkippedNothing done: new commits arrived. Look at them first.']);
+    expect(toasts()).toEqual(['1 pull request merged. 1 pull request in the merge queue.']);
   });
 
   it('goes to the session that made one', async () => {

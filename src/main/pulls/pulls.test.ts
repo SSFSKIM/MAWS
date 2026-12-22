@@ -20,7 +20,7 @@ function over(state: FakeState, answered?: (call: GhCall) => FakeAnswer | null) 
   const reads = new PullReads({ gh, now: () => clock, repositories: () => Promise.resolve({ projects: [], asked }) });
   const ended: string[] = [];
   const posted: (string | null)[] = [];
-  const acts = new PullActs({ gh, now: () => clock, ended: (ref) => { ended.push(`${ref.repository}#${ref.number}`); reads.forget([ref]); }, posted: (_ref, id) => posted.push(id) });
+  const acts = new PullActs({ gh, now: () => clock, ended: (refs) => { ended.push(refs.map((ref) => `${ref.repository}#${ref.number}`).join()); reads.forget(refs); }, posted: (_ref, id) => posted.push(id) });
   return { ...child, gh, reads, acts, ended, posted, state };
 }
 const one = (over: Partial<Parameters<typeof pull>[0]>) => github({ [ATLAS]: repository([pull({ number: 7, ...over })]) });
@@ -58,6 +58,8 @@ describe('what GitHub says of a pull request', () => {
   it('counts the last run of a check that ran twice', async () => {
     const { value } = await over(one({ checks: [{ name: 'Unit', state: 'FAILURE', startedAt: '2026-12-22T07:00:00Z' }, { name: 'Unit', state: 'SUCCESS', startedAt: '2026-12-22T08:00:00Z' }] })).reads.view(at(7), false);
     expect(value!.checks.map(({ name, state }) => [name, state])).toEqual([['Unit', 'passed']]);
+    const two = await over(one({ checks: [{ name: 'Unit', state: 'FAILURE', required: true, startedAt: '2026-12-22T07:00:00Z' }, { name: 'Unit', state: 'SUCCESS', app: 'other', startedAt: '2026-12-22T08:00:00Z' }] })).reads.view(at(7), false);
+    expect(two.value!.checks.map(({ state }) => state), 'and those of two apps apart').toEqual(['failed', 'passed']);
   });
 });
 
@@ -93,6 +95,33 @@ describe('the list', () => {
     expect(trouble).toBeNull();
   });
 
+  it('offers the way of merging its default branch allows', async () => {
+    const { value } = await over(github({ [ATLAS]: repository([pull({ number: 7 })], { first: 'MERGE', linear: true }) })).reads.list(false, [], false);
+    expect(value!.rows[0]!.method).toBe('squash');
+  });
+
+  it('keeps what it read last of a repository it could not read again, and why, and dates an old answer by when it was read', async () => {
+    const state = github(Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`harbor/r${i}`, repository([pull({ number: 1 })])])));
+    let down = false;
+    const run = over(state, ({ operation, input }) => (down && operation === 'List' && input.includes('"r20"') ? { code: 1, stdout: '', stderr: 'gh: Bad gateway (HTTP 502)\n' } : null));
+    const first = await run.reads.list(false, [], false);
+    down = true;
+    clock += 60_000;
+    const again = await run.reads.list(false, [], false);
+    expect([again.value!.rows.length, again.trouble?.kind, again.value!.refused.map(({ repository: name }) => name)]).toEqual([21, 'offline', ['harbor/r20']]);
+    expect((await run.reads.list(false, [], false)).trouble?.kind, 'served again').toBe('offline');
+    run.reads.forget([at(1, 'harbor/r0')]);
+    run.state.mode = 'offline';
+    const last = await run.reads.list(false, [], false);
+    expect([last.readAt, first.readAt]).toEqual([again.readAt, '2026-12-22T10:00:00.000Z']);
+  });
+
+  it('says nothing of which checks are required where it read them in part', async () => {
+    const state = github({ [ATLAS]: repository([pull({ number: 2, standing: 'UNSTABLE', checks: [{ name: 'Unit', state: 'FAILURE', required: true }] })]) });
+    const { value } = await over(state, ({ argv, input, operation }) => (operation === 'Required' ? { ...answer(state, argv, input), stdout: answer(state, argv, input).stdout.replace('"isRequired":true', '"isRequired":null') } : null)).reads.list(false, [], false);
+    expect(value!.rows[0]!.verdict).toMatchObject({ failing: [], optional: [] });
+  });
+
   it('reads a long list on, a bounded number of times', async () => {
     const many = (count: number) => github({ [ATLAS]: repository(Array.from({ length: count }, (_, i) => pull({ number: i + 1 }))) });
     const some = over(many(60));
@@ -125,6 +154,14 @@ describe('an answer that does not come', () => {
     expect(await run.reads.view(at(7), false)).toEqual({ value: first.value, readAt: first.readAt, trouble: expect.objectContaining({ kind: 'offline' }) });
   });
 
+  it('asks what is left when a read’s turn comes, not when it was asked for', async () => {
+    const run = over(github(Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`harbor/r${i}`, repository([pull({ number: 7 })])]))));
+    run.state.rate.remaining = 400;
+    const ends = await Promise.all(Array.from({ length: 6 }, (_, i) => run.reads.view(at(7, `harbor/r${i}`), false)));
+    expect(ends.map(({ trouble }) => trouble?.kind ?? null)).toEqual([null, null, null, null, 'allowance', 'allowance']);
+    expect(run.operations()).toHaveLength(4);
+  });
+
   it('stops reading while little of the hour’s allowance is left, and still acts', async () => {
     const run = over(one({}));
     run.state.rate.remaining = 400;
@@ -142,12 +179,35 @@ describe('files and logs', () => {
   it('gives the files of the shown commit, and none once it has moved', async () => {
     const state = one({ files: [{ path: 'src/a.ts', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' }, { path: 'logo.png', additions: 0, deletions: 0 }] });
     const run = over(state);
-    const head = oid('c7');
-    expect((await run.reads.files({ ...at(7), head })).value).toMatchObject({ moved: false, files: [{ path: 'src/a.ts', drawn: true }, { path: 'logo.png', drawn: false }] });
-    expect(await run.reads.patch({ ...at(7), head, path: 'src/a.ts' })).toBe('@@ -1 +1 @@\n-a\n+b');
+    const [head, base] = [oid('c7'), 'main'];
+    expect((await run.reads.files({ ...at(7), head, base })).value).toMatchObject({ moved: false, files: [{ path: 'src/a.ts', drawn: true }, { path: 'logo.png', drawn: false }] });
+    expect(await run.reads.patch({ ...at(7), head, base, path: 'src/a.ts' })).toBe('@@ -1 +1 @@\n-a\n+b');
     state.repositories[ATLAS]!.pulls[0]!.head = oid('d7');
     const later = over(state);
-    expect((await later.reads.files({ ...at(7), head })).value).toMatchObject({ moved: true, files: [] });
+    expect((await later.reads.files({ ...at(7), head, base })).value).toMatchObject({ moved: true, files: [] });
+    // the same head against another base is another comparison
+    state.repositories[ATLAS]!.pulls[0]!.head = head;
+    state.repositories[ATLAS]!.pulls[0]!.base = 'next';
+    expect((await run.reads.files({ ...at(7), head, base: 'next' })).value).toMatchObject({ moved: false });
+    expect((await over(state).reads.files({ ...at(7), head, base })).value).toMatchObject({ moved: true });
+  });
+
+  it('reads a list of files and the lines of one once when both are asked at once, in either order', async () => {
+    const [ref, path] = [{ ...at(7), head: oid('c7'), base: 'main' }, 'a.ts'];
+    for (const order of ['files first', 'patch first']) {
+      const run = over(one({ files: [{ path, additions: 1, deletions: 0, patch: '@@ +1 @@\n+b' }] }));
+      const asks = { files: () => run.reads.files(ref), patch: () => run.reads.patch({ ...ref, path }) };
+      const [files, patch] = order === 'files first' ? await Promise.all([asks.files(), asks.patch()]) : await Promise.all([asks.patch(), asks.files()]).then(([p, f]) => [f, p] as const);
+      expect([files.value?.files.length, patch, run.calls.length], order).toEqual([1, '@@ +1 @@\n+b', 2]);
+    }
+  });
+
+  it('counts what is left of REST requests apart from the others', async () => {
+    const run = over(one({ files: [{ path: 'a.ts', additions: 1, deletions: 0 }] }));
+    run.state.rest = 300;
+    await run.reads.files({ ...at(7), head: oid('c7'), base: 'main' });
+    expect((await run.reads.log({ ...at(7), job: 9 })).trouble).toMatchObject({ kind: 'allowance', until: '2026-12-22T23:00:00.000Z' });
+    expect((await run.reads.view(at(7), false)).trouble).toBeNull();
   });
 
   it('reads a log with colours in it, which gh prints only when told to', async () => {
@@ -205,7 +265,7 @@ describe('an act', () => {
     expect(moved.outcome).toMatchObject({ result: 'skipped', reason: 'head_moved' });
     expect(moved.operations()).toEqual(['One']);
     const overtaken = await run({ ...one({ author: 'ren' }), push: oid('e7') }, { act: 'review', pull: at(7), head: oid('c7'), verdict: 'approve', body: '' });
-    expect(overtaken.outcome).toEqual({ ...at(7), result: 'done', reason: 'landed_earlier', detail: null, commit: oid('c7') });
+    expect(overtaken.outcome).toEqual({ ...at(7), result: 'done', reason: 'landed_earlier', detail: null, commit: oid('c7'), effect: null });
   });
 
   it('does not write over words that changed meanwhile', async () => {
@@ -219,6 +279,28 @@ describe('an act', () => {
     expect(state.repositories[ATLAS]!.pulls[0]!.reviewers).toEqual(['ren', 'ola']);
   });
 
+  it('takes a reviewer off only while everyone asked is known by name', async () => {
+    const act: PullAct = { act: 'reviewers', pull: at(7), add: [], remove: ['ren'] };
+    const known = await run(one({ reviewers: ['ren', 'ola'] }), act);
+    expect([known.outcome.result, known.state.repositories[ATLAS]!.pulls[0]!.reviewers]).toEqual(['done', ['ola']]);
+    const state = one({ reviewers: ['ren', 'ola'] });
+    const all = over(state, ({ argv, input, operation }) => {
+      if (operation !== 'One') return null;
+      const answered = answer(state, argv, input);
+      return { ...answered, stdout: answered.stdout.replace('"__typename":"User","login":"ola"', '"__typename":"EnterpriseTeam"') };
+    });
+    expect(await all.acts.act(act)).toMatchObject({ result: 'refused', reason: 'reviewers_unread' });
+    expect(state.repositories[ATLAS]!.pulls[0]!.reviewers).toEqual(['ren', 'ola']);
+  });
+
+  it('is not known where GitHub’s error stands inside what it answered, and is done where its answer came with one', async () => {
+    const lost = over(one({}), ({ operation }) => (operation === 'addComment' ? { code: 1, stdout: JSON.stringify({ data: { addComment: null }, errors: [{ type: 'INTERNAL', path: ['addComment', 'commentEdge', 'node', 'id'], message: 'Something went wrong' }] }), stderr: '' } : null));
+    expect((await lost.acts.act({ act: 'comment', pull: at(7), body: 'one' })).result).toBe('unknown');
+    expect(lost.posted).toEqual([null]);
+    const told = over(one({}), ({ operation }) => (operation === 'closePullRequest' ? { code: 1, stdout: JSON.stringify({ data: { closePullRequest: { pullRequest: null } }, errors: [{ type: 'INTERNAL', path: ['closePullRequest', 'pullRequest'], message: 'Something went wrong' }] }), stderr: '' } : null));
+    expect((await told.acts.act({ act: 'close', pull: at(7) })).result).toBe('done');
+  });
+
   it('adds and takes off labels by name', async () => {
     const { state, outcome } = await run(one({ labels: ['bug'] }), { act: 'labels', pull: at(7), add: ['design'], remove: ['bug'] });
     expect([outcome.result, state.repositories[ATLAS]!.pulls[0]!.labels]).toEqual(['done', ['design']]);
@@ -226,7 +308,7 @@ describe('an act', () => {
 });
 
 describe('a question', () => {
-  const shown = (number: number, name = ATLAS, over: object = {}) => ({ ...at(number, name), head: oid(`c${number}`), base: 'main', method: 'squash' as const, ...over });
+  const shown = (number: number, name = ATLAS, over: object = {}) => ({ ...at(number, name), head: oid(`c${number}`), base: 'main', method: 'squash' as const, queue: false, ...over });
   const asked = async (state: FakeState, question: PullQuestion, before: (s: FakeState) => void = () => {}) => {
     const all = over(state);
     const { token } = all.acts.ask(question);
@@ -237,10 +319,31 @@ describe('a question', () => {
 
   it('merges the shown commit by the named method, once', async () => {
     const { outcomes, calls, acts, token, state } = await asked(one({}), { act: 'merge', pulls: [shown(7)] });
-    expect(outcomes).toMatchObject([{ result: 'done' }]);
+    expect(outcomes).toMatchObject([{ result: 'done', effect: 'merged' }]);
     expect(JSON.parse(calls.at(-1)!.input)).toMatchObject({ variables: { input: { expectedHeadOid: oid('c7'), mergeMethod: 'SQUASH' } } });
     expect(first(state).state).toBe('MERGED');
     await expect(acts.answer(token)).rejects.toThrow(QuestionGone);
+  });
+
+  it('puts into the queue only what was asked about as going there, and never merges it instead', async () => {
+    const queued = await asked(github({ [ATLAS]: repository([pull({ number: 7 })], { queue: true }) }), { act: 'merge', pulls: [shown(7, ATLAS, { queue: true })] });
+    expect([queued.outcomes[0], first(queued.state).state]).toMatchObject([{ result: 'done', effect: 'queued' }, 'OPEN']);
+    for (const queue of [true, false]) {
+      const changed = await asked(github({ [ATLAS]: repository([pull({ number: 7 })], { queue: !queue }) }), { act: 'merge', pulls: [shown(7, ATLAS, { queue })] });
+      expect(changed.outcomes).toMatchObject([{ result: 'skipped', reason: 'queue_moved' }]);
+      expect(changed.operations()).toEqual(['One']);
+    }
+  });
+
+  it('merges nothing while a rule of the branch could not be read', async () => {
+    const state = one({});
+    const all = over(state, ({ argv, input, operation }) => {
+      if (operation !== 'One') return null;
+      const answered = answer(state, argv, input);
+      return { ...answered, code: 1, stdout: JSON.stringify({ ...(JSON.parse(answered.stdout) as object), errors: [{ type: 'FORBIDDEN', path: ['repository', 'pullRequest', 'baseRef', 'rules'], message: 'Resource not accessible' }] }) };
+    });
+    expect((await all.reads.view(at(7), false)).value!.verdict.state).toBe('partial');
+    expect(await all.acts.answer(all.acts.ask({ act: 'merge', pulls: [shown(7)] }).token)).toMatchObject([{ result: 'skipped', reason: 'not_ready' }]);
   });
 
   it('merges nothing when the head moved, before the look or after it', async () => {
@@ -280,6 +383,7 @@ describe('a question', () => {
     expect(outcomes.map(({ repository: name, number, result, reason }) => [name, number, result, reason])).toEqual([
       [ATLAS, 7, 'done', null], [ATLAS, 8, 'skipped', 'head_moved'], [B, 7, 'done', null], [B, 9, 'unknown', null],
     ]);
+    expect(all.ended, 'and says once which are to be read again').toEqual([[`${ATLAS}#7`, `${ATLAS}#8`, `${B}#7`, `${B}#9`].join()]);
   });
 
   it('tries no more of several once GitHub cannot be reached, and says so of each', async () => {

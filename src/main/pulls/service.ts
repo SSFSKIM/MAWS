@@ -22,8 +22,10 @@ const VIEWS_KEPT = 60;
 const FILES_KEPT = 8;
 
 export interface Read<T> { value: T | null; readAt: string | null; trouble: PullTrouble | null }
-interface Kept<T> { value: T; at: number }
+interface Kept<T> { value: T; at: number; trouble: PullTrouble | null; old: boolean } // `old`: an act or a push came since
 type Node = Record<string, unknown>;
+type Compared = PullRef & { head: string; base: string };
+interface FileSet { files: PullFile[]; patches: ReadonlyMap<string, string>; more: number }
 
 export interface ProjectRepositories { projects: PullList['projects']; asked: readonly string[] }
 export interface PullReadsDeps {
@@ -40,7 +42,7 @@ export class PullReads {
   private readonly now: () => number;
   private readonly lists = new Map<string, Kept<PullList>>();
   private readonly views = new Map<string, Kept<PullView>>();
-  private readonly fileSets = new Map<string, { files: PullFile[]; patches: Map<string, string>; more: number }>();
+  private readonly fileSets = new Map<string, FileSet>();
   private readonly told = new Map<string, PullRow['verdict']>(); // a row's checks by name, while nothing of it moved
   private readonly inFlight = new Map<string, Promise<unknown>>();
   // when an act on a pull request last ended, and how many have: a read begun before it is neither held nor joined
@@ -58,20 +60,24 @@ export class PullReads {
       const names = uniqueRepositories([...asked, ...also]);
       const kept = this.lists.get(key);
       const current = kept !== undefined && names.length === kept.value.repositories.length && names.every((name) => kept.value.repositories.some((other) => same(name, other)));
-      if (!again && current && this.now() - kept.at < HELD_MS) return { value: { ...kept.value, projects }, readAt: iso(kept.at), trouble: null };
+      if (!again && current && !kept.old && this.now() - kept.at < HELD_MS) return { value: { ...kept.value, projects }, readAt: iso(kept.at), trouble: kept.trouble };
       if (names.length === 0) return { value: { rows: [], repositories: [], refused: [], more: [], projects }, readAt: iso(this.now()), trouble: null };
       const [began, era] = [this.now(), this.era];
-      const { rows, refused, more, trouble, answered } = await this.readList(names, finished);
+      const { rows: read, unread, refused, more, trouble, answered } = await this.readList(names, finished);
       if (!answered) return { value: kept === undefined ? null : { ...kept.value, projects }, readAt: kept === undefined ? null : iso(kept.at), trouble };
-      const value: PullList = { rows, repositories: names, refused, more, projects };
-      this.lists.set(key, { value, at: era === this.era ? began : 0 });
+      // of a repository GitHub was not asked about to its end, the rest stands as it was read last
+      const has = new Set(read.map(pullKey));
+      const last = (kept?.value.rows ?? []).filter((row) => unread.has(row.repository.toLowerCase()) && !has.has(pullKey(row)));
+      const value: PullList = { rows: [...read, ...last].sort(newestFirst), repositories: names, refused, more, projects };
+      if (era === this.era) this.lists.set(key, { value, at: began, trouble, old: false });
       return { value, readAt: iso(began), trouble };
     });
   }
 
-  private async readList(names: readonly string[], finished: boolean): Promise<Pick<PullList, 'rows' | 'refused' | 'more'> & { trouble: PullTrouble | null; answered: boolean }> {
+  private async readList(names: readonly string[], finished: boolean): Promise<Pick<PullList, 'rows' | 'refused' | 'more'> & { unread: ReadonlySet<string>; trouble: PullTrouble | null; answered: boolean }> {
     const rows = new Map<string, PullRow>();
     const refused = new Map<string, string>();
+    const unread = new Set<string>();
     const stopped: PullTrouble[] = [];
     let answered = false;
     let ask: { repository: string; after: string | null }[] = names.map((repository) => ({ repository, after: null }));
@@ -84,7 +90,10 @@ export class PullReads {
         const batch = batches[b]!;
         if (!end.ok) {
           stopped.push(end.trouble);
-          for (const { repository } of batch) refused.set(repository, end.trouble.detail);
+          for (const { repository } of batch) {
+            refused.set(repository, end.trouble.detail);
+            unread.add(repository.toLowerCase());
+          }
           return;
         }
         answered = true;
@@ -108,9 +117,10 @@ export class PullReads {
       });
       ask = next;
     }
-    const all = [...rows.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const all = [...rows.values()].sort(newestFirst);
     return {
       rows: finished || !answered ? all : await this.tellRequired(all),
+      unread,
       refused: [...refused].map(([repository, detail]) => ({ repository, detail })),
       more: finished ? [] : ask.map(({ repository }) => repository),
       trouble: stopped[0] ?? null, answered,
@@ -131,7 +141,10 @@ export class PullReads {
         const pull = record(record(end.data[`r${i}`])?.pullRequest);
         const contexts = record(record(pull?.statusCheckRollup)?.contexts);
         if (pull === null || pull.headRefOid !== row.head.oid || contexts === null) return;
-        const checks = checksOf(nodesOf(contexts));
+        // read in part, it says nothing of which are required: the row stands on GitHub's verdict alone, and is asked again
+        const nodes = nodesOf(contexts);
+        if (pageOf(contexts).hasNextPage === true || end.errors.some(({ path }) => path[0] === `r${i}`) || nodes.some((node) => typeof node.isRequired !== 'boolean')) return;
+        const checks = checksOf(nodes);
         const named = (state: 'failed' | 'running', required: boolean) => checks.filter((check) => check.state === state && check.required === required).map(({ name }) => name);
         held.set(stamp(row), { ...row.verdict, failing: named('failed', true), running: named('running', true), optional: named('failed', false) });
       });
@@ -145,12 +158,13 @@ export class PullReads {
     const key = pullKey(ref);
     return this.join(`view:${key}:${this.acted.get(key) ?? ''}`, async () => {
       const kept = this.views.get(key);
-      if (!again && kept !== undefined && this.now() - kept.at < (kept.value.verdict.state === 'computing' ? COMPUTING_HELD_MS : HELD_MS)) return { value: kept.value, readAt: iso(kept.at), trouble: null };
+      if (!again && kept !== undefined && !kept.old && this.now() - kept.at < (kept.value.verdict.state === 'computing' ? COMPUTING_HELD_MS : HELD_MS)) return { value: kept.value, readAt: iso(kept.at), trouble: null };
       const [began, era] = [this.now(), this.acted.get(key)];
       const end = await this.readView(ref);
       if ('trouble' in end) return { value: kept?.value ?? null, readAt: kept === undefined ? null : iso(kept.at), trouble: end.trouble };
+      if (era !== this.acted.get(key)) return { value: end.view, readAt: iso(began), trouble: null }; // overtaken: shown, and not held
       this.views.delete(key);
-      this.views.set(key, { value: end.view, at: era === this.acted.get(key) ? began : 0 });
+      this.views.set(key, { value: end.view, at: began, trouble: null, old: false });
       for (const oldest of this.views.keys()) { if (this.views.size <= VIEWS_KEPT) break; this.views.delete(oldest); }
       return { value: end.view, readAt: iso(began), trouble: null };
     });
@@ -193,24 +207,25 @@ export class PullReads {
     return { nodes, short: false, moved: false };
   }
 
-  files(ref: PullRef & { head: string }): Promise<Read<{ files: PullFile[]; more: number; moved: boolean }>> {
-    return this.join(`files:${pullKey(ref)}@${ref.head}`, async () => {
-      const read = await this.fileSet(ref);
-      if ('trouble' in read) return { value: null, readAt: null, trouble: read.trouble };
-      return { value: { files: read.files, more: read.more, moved: read.moved }, readAt: iso(this.now()), trouble: null };
-    });
+  async files(ref: Compared): Promise<Read<{ files: PullFile[]; more: number; moved: boolean }>> {
+    const read = await this.fileSet(ref);
+    if ('trouble' in read) return { value: null, readAt: null, trouble: read.trouble };
+    return { value: { files: read.files, more: read.more, moved: read.moved }, readAt: iso(this.now()), trouble: null };
   }
 
-  async patch(ref: PullRef & { head: string; path: string }): Promise<string | null> {
-    const read = await this.join(`files:${pullKey(ref)}@${ref.head}`, () => this.fileSet(ref));
+  async patch(ref: Compared & { path: string }): Promise<string | null> {
+    const read = await this.fileSet(ref);
     if ('trouble' in read) throw new Error(read.trouble.detail);
-    return this.fileSets.get(`${pullKey(ref)}@${ref.head}`)?.patches.get(ref.path) ?? null;
+    return read.patches.get(ref.path) ?? null;
   }
 
-  private async fileSet(ref: PullRef & { head: string }): Promise<{ files: PullFile[]; more: number; moved: boolean } | { trouble: PullTrouble }> {
-    const key = `${pullKey(ref)}@${ref.head}`;
+  private async fileSet(ref: Compared): Promise<FileSet & { moved: boolean } | { trouble: PullTrouble }> {
+    const key = `${pullKey(ref)}@${ref.head}:${ref.base}`;
     const kept = this.fileSets.get(key);
-    if (kept !== undefined) return { files: kept.files, more: kept.more, moved: false };
+    return kept !== undefined ? { ...kept, moved: false } : this.join(`files:${key}`, () => this.readFiles(key, ref));
+  }
+
+  private async readFiles(key: string, ref: Compared): Promise<FileSet & { moved: boolean } | { trouble: PullTrouble }> {
     const files: PullFile[] = [];
     const patches = new Map<string, string>();
     let whole = false;
@@ -226,15 +241,15 @@ export class PullReads {
       }
       whole = entries.length < 100;
     }
-    // the REST read names no commit: these are the shown head's only while it is still the head after them
+    // the REST read names no commit: these are the shown comparison's only while it is still the pull request's after them
     const after = pullIn(await this.deps.gh.read(HEAD_QUERY, variablesOf(ref)));
     if ('trouble' in after) return after;
-    if (after.pull.headRefOid !== ref.head) return { files: [], more: 0, moved: true };
+    if (after.pull.headRefOid !== ref.head || after.pull.baseRefName !== ref.base) return { files: [], patches: new Map(), more: 0, moved: true };
     const all = this.lastView(ref)?.files ?? files.length;
     const more = whole ? 0 : Math.max(1, all - files.length);
     this.fileSets.set(key, { files, patches, more });
     for (const oldest of this.fileSets.keys()) { if (this.fileSets.size <= FILES_KEPT) break; this.fileSets.delete(oldest); }
-    return { files, more, moved: false };
+    return { files, patches, more, moved: false };
   }
 
   async log({ repository, job }: PullRef & { job: number }): Promise<Read<{ text: string; cut: boolean }>> {
@@ -259,15 +274,15 @@ export class PullReads {
     return { value, readAt: iso(this.now()), trouble: null };
   }
 
-  /** An act on these ended: what is held of them is old, and a read begun before is not held either. */
+  /** An act on these ended, or a push came: what is held of them is old, and a read begun before is not held either. */
   forget(pulls: readonly PullRef[]): void {
     this.era += 1;
     for (const pull of pulls) {
       this.acted.set(pullKey(pull), this.era);
       const kept = this.views.get(pullKey(pull));
-      if (kept !== undefined) kept.at = 0;
+      if (kept !== undefined) kept.old = true;
     }
-    for (const kept of this.lists.values()) kept.at = 0;
+    for (const kept of this.lists.values()) kept.old = true;
   }
 
   private join<T>(key: string, read: () => Promise<T>): Promise<T> {
@@ -279,6 +294,7 @@ export class PullReads {
   }
 }
 
+const newestFirst = (a: PullRow, b: PullRow): number => b.updatedAt.localeCompare(a.updatedAt);
 const iso = (at: number): string => new Date(at).toISOString();
 
 export const refusedBy = (errors: readonly GraphError[]): PullTrouble => {

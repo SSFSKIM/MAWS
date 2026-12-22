@@ -24,6 +24,13 @@ fragment Head on PullRequest {
   statusCheckRollup { state }
 }`;
 
+// What a branch's rules say of merging into it.
+const RULES = `
+fragment Rules on Ref {
+  name refUpdateRule { requiresLinearHistory requiresConversationResolution }
+  rules(first: 100) { pageInfo { hasNextPage } nodes { type parameters { ... on PullRequestParameters { allowedMergeMethods } } } }
+}`;
+
 // One request for every repository named; `after` carries on where a repository has more than a page.
 export function listQuery(asked: readonly { repository: string; after: string | null }[], finished: boolean, first: number): { query: string; variables: Record<string, unknown> } {
   const variables: Record<string, unknown> = { first };
@@ -34,18 +41,19 @@ export function listQuery(asked: readonly { repository: string; after: string | 
     heads.push(`$o${i}: String!, $n${i}: String!, $a${i}: String`);
     return `r${i}: repository(owner: $o${i}, name: $n${i}) {
     ...Merging
+    defaultBranchRef { ...Rules }
     pullRequests(first: $first, after: $a${i}, states: [${finished ? 'MERGED, CLOSED' : 'OPEN'}], orderBy: { field: UPDATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
       nodes { ...Head reviewThreads(first: 50) { nodes { isResolved } } }
     }
   }`;
   });
-  return { query: `query List(${heads.join(', ')}) {\n  ${RATE}\n  ${parts.join('\n  ')}\n}${REPOSITORY}${HEAD}`, variables };
+  return { query: `query List(${heads.join(', ')}) {\n  ${RATE}\n  ${parts.join('\n  ')}\n}${REPOSITORY}${HEAD}${RULES}`, variables };
 }
 
 const CHECKS = `
 fragment Check on StatusCheckRollupContext {
-  ... on CheckRun { __typename id databaseId name status conclusion title startedAt detailsUrl isRequired(pullRequestNumber: $number) checkSuite { app { slug } workflowRun { event workflow { name } } } }
+  ... on CheckRun { __typename id databaseId name status conclusion title startedAt detailsUrl isRequired(pullRequestNumber: $number) checkSuite { app { id slug } workflowRun { event workflow { name } } } }
   ... on StatusContext { __typename id context state description targetUrl createdAt isRequired(pullRequestNumber: $number) }
 }`;
 const CONTEXTS = 'pageInfo { hasNextPage endCursor } nodes { ...Check }';
@@ -61,7 +69,7 @@ export function requiredQuery(pulls: readonly PullRef[]): { query: string; varia
     return `r${i}: repository(owner: $o${i}, name: $n${i}) { pullRequest(number: $p${i}) { headRefOid statusCheckRollup { contexts(first: 100) {
       pageInfo { hasNextPage }
       nodes {
-        ... on CheckRun { __typename name status conclusion startedAt isRequired(pullRequestNumber: $p${i}) checkSuite { workflowRun { event workflow { name } } } }
+        ... on CheckRun { __typename name status conclusion startedAt isRequired(pullRequestNumber: $p${i}) checkSuite { app { id } workflowRun { event workflow { name } } } }
         ... on StatusContext { __typename context state isRequired(pullRequestNumber: $p${i}) }
       }
     } } } }`;
@@ -87,17 +95,14 @@ export const VIEW_QUERY = `${ONE} {
       commits(last: 100) { nodes { commit { oid committedDate } } }
       labels(first: 100) { nodes { name color } }
       reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } }
-      baseRef {
-        refUpdateRule { requiresLinearHistory requiresConversationResolution }
-        rules(first: 100) { nodes { type parameters { ... on PullRequestParameters { allowedMergeMethods } } } }
-      }
+      baseRef { ...Rules }
       checks: statusCheckRollup { contexts(first: 100) { ${CONTEXTS} } }
       comments(last: 100) { ${COMMENTS} }
       reviews(last: 100) { pageInfo { hasPreviousPage } nodes { id author { login } submittedAt createdAt body url state isMinimized commit { oid } } }
       reviewThreads(first: 100) { ${THREADS} }
     }
   }
-}${REPOSITORY}${HEAD}${CHECKS}`;
+}${REPOSITORY}${HEAD}${RULES}${CHECKS}`;
 
 export const MORE_CHECKS_QUERY = `query MoreChecks($owner: String!, $name: String!, $number: Int!, $after: String!) {
   ${RATE}
@@ -111,7 +116,7 @@ export const MORE_THREADS_QUERY = `query MoreThreads($owner: String!, $name: Str
 
 export const HEAD_QUERY = `${ONE} {
   ${RATE}
-  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id state headRefOid } }
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id state headRefOid baseRefName } }
 }`;
 
 // What an act rests on, read afresh before it: the verdict, the pull request's id, and whether a remark is its own.
@@ -122,14 +127,11 @@ export const STANDING_QUERY = `${ONE} {
     pullRequest(number: $number) {
       ...Head
       id body viewerDidAuthor viewerCanUpdate
-      baseRef {
-        refUpdateRule { requiresLinearHistory requiresConversationResolution }
-        rules(first: 100) { nodes { type parameters { ... on PullRequestParameters { allowedMergeMethods } } } }
-      }
-      reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } }
+      baseRef { ...Rules }
+      reviewRequests(first: 100) { totalCount nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } }
     }
   }
-}${REPOSITORY}${HEAD}`;
+}${REPOSITORY}${HEAD}${RULES}`;
 
 // What tells whether something happened to the pull requests a session is told of: no text of anyone's but a review's, whose
 // empty one is only the frame of its remarks.

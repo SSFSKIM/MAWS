@@ -30,12 +30,12 @@ const SESSION = 'a1111111-1111-4111-8111-111111111111';
 const INPUTS: Record<keyof typeof commands, unknown> = {
   'pulls.list': { finished: false, also: ['harbor/atlas'], again: true },
   'pulls.read': { ...REF, again: true },
-  'pulls.files': { ...REF, head: HEAD },
-  'pulls.patch': { ...REF, head: HEAD, path: 'a.ts' },
+  'pulls.files': { ...REF, head: HEAD, base: 'main' },
+  'pulls.patch': { ...REF, head: HEAD, base: 'main', path: 'a.ts' },
   'pulls.log': { ...REF, job: 9 },
   'pulls.picture': { url: 'https://github.com/user-attachments/assets/00000000-0000-4000-8000-000000000000' },
   'pulls.choices': { pull: REF, of: 'labels', like: '' },
-  'pulls.ask': { act: 'merge', pulls: [{ ...REF, head: HEAD, base: 'main', method: 'squash' }] },
+  'pulls.ask': { act: 'merge', pulls: [{ ...REF, head: HEAD, base: 'main', method: 'squash', queue: false }] },
   'pulls.answer': { token: '00000000-0000-4000-8000-000000000000' },
   'pulls.act': { act: 'comment', pull: REF, body: '@everyone' },
   'pulls.tells': {},
@@ -47,6 +47,8 @@ type Modules = { router: typeof import('../ipc/router'); windows: typeof import(
 let m: Modules;
 let child: ReturnType<typeof ghChild>;
 let stop: () => Promise<void> = () => Promise.resolve();
+const emit = vi.fn(() => true);
+let engine: ((id: string, status: unknown) => void)[] = [];
 let ids = 0;
 function windowAt(url = DEV_URL) {
   const mainFrame = { url, parent: null };
@@ -62,6 +64,7 @@ beforeEach(async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   electron.handlers.clear();
   electron.windows.clear();
+  engine = [];
   m = { router: await import('../ipc/router'), windows: await import('../windows'), clients: await import('../ipc/clients'), openFile: await import('../files/open-file') };
   const { startPulls } = await import('./index');
   child = ghChild(github({ 'harbor/atlas': repository([pull({ number: 7 })]) }));
@@ -69,8 +72,8 @@ beforeEach(async () => {
   m.router.guardCommand(m.openFile.APP_PAGE_ONLY, m.openFile.appPageOnly(DEV_URL)); // as src/main/app.ts installs it
   stop = startPulls({
     register: m.router.registerMainHandler,
-    emit: () => true,
-    view: { projects: () => [], record: () => null, triage: () => null, engineStatuses: () => [], visibleSessions: () => [], on: () => () => {}, acquire: async () => ({ status: 'refused' }) as never },
+    emit: emit as never,
+    view: { projects: () => [], record: () => null, triage: () => null, engineStatuses: () => [], visibleSessions: () => [], on: ((event: string, listener: never) => { if (event === 'engine') engine.push(listener); return () => {}; }) as never, unavailable: () => null },
     invoke: async () => ({ ok: false, error: { code: 'internal', message: 'not here' } }),
     send: async () => true,
     file: join('/nowhere-invented', 'tells.json'),
@@ -126,6 +129,13 @@ describe('the pull request commands', () => {
       ['pulls.act', { act: 'merge', pull: REF }],
     ] as const) await expect(invoke(top.event, name, input), JSON.stringify(input)).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     expect(child.calls).toEqual([]);
+  });
+
+  it('are said to be old once a session’s engine reports a push to one, once for each report', () => {
+    const status = (at: string, url = 'https://github.com/harbor/atlas/pull/7') => ({ appSessionId: SESSION, turn: null, exit: null, published: { url, action: 'pushed', at } });
+    const later = new Date(Date.now() + 1_000).toISOString();
+    for (const each of [status('2026-01-01T00:00:00Z'), status(later), status(later), status(new Date(Date.now() + 2_000).toISOString(), 'https://example.com/x')]) for (const hear of engine) hear(SESSION, each);
+    expect(emit.mock.calls).toEqual([['pulls.changed', { pulls: [REF] }]]);
   });
 
   it('answer the app window’s page', async () => {

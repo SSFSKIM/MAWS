@@ -8,7 +8,7 @@ import { QuietSpinner } from '../ui/spinner';
 import { openOut } from './acts';
 import { PULLS, troubleWords, VIEW } from './copy';
 import { OutIcon } from './icons';
-import { CheckMark, NOTE, ROW, usePullUi } from './parts';
+import { CheckMark, NOTE, ROW, Unread, usePullUi } from './parts';
 
 const ORDER: Record<PullCheck['state'], number> = { failed: 0, running: 1, passed: 2, skipped: 3 };
 
@@ -46,14 +46,14 @@ const toEnd = (element: HTMLElement | null): void => {
 
 function Log({ job, name }: { job: number; name: string }) {
   const { view: { repository, number } } = usePullUi();
-  const { data, isPending, error } = useCommand('pulls.log', { repository, number, job }, { staleTime: Infinity, gcTime: 60_000 });
+  const { data, isPending, isFetching, error, refetch } = useCommand('pulls.log', { repository, number, job }, { staleTime: Infinity, gcTime: 60_000 });
   const read = data?.value ?? null;
   return (
     <div className="mt-0.5 mb-3 rounded-md border border-border bg-bg-raised">
       {isPending ? (
         <p className="m-0 px-3 py-2"><QuietSpinner label={PULLS.reading} /></p>
       ) : read === null ? (
-        <p className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{data?.trouble != null ? troubleWords(data.trouble) : (error?.message ?? '')}</p>
+        <Unread words={data?.trouble != null ? troubleWords(data.trouble) : (error?.message ?? '')} busy={isFetching} again={() => void refetch()} className="m-0 px-3 py-2 text-ui-sm text-fg-muted" />
       ) : (
         <>
           {read.cut && <p className="m-0 border-b border-border px-3 py-1.5 text-ui-sm text-fg-muted">{VIEW.logCut}</p>}

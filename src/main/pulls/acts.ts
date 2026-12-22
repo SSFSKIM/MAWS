@@ -17,14 +17,15 @@ import { pullIn } from './service';
 export const QUESTION_MS = 10 * 60_000;
 type Node = Record<string, unknown>;
 type Shown = PullRef & { head: string; base: string };
-type Ending = Pick<PullOutcome, 'result'> & Partial<Pick<PullOutcome, 'reason' | 'detail' | 'commit'>>;
+type Merged = Shown & { method: MergeMethod; queue: boolean };
+type Ending = Pick<PullOutcome, 'result'> & Partial<Pick<PullOutcome, 'reason' | 'detail' | 'commit' | 'effect'>>;
 type Standing = { id: string; repository: Node; pull: Node; partial: boolean };
 /** Told apart from a refusal by the question that runs several: these end the rest of it. */
 const ENDS_ALL: ReadonlySet<PullTrouble['kind']> = new Set(['gh_missing', 'signed_out', 'offline', 'allowance']);
 
 export interface PullActsDeps {
   gh: Pick<Gh, 'act'>;
-  ended(pull: PullRef): void; // an act on it ended, or found it changed: what is held of it is old
+  ended(pulls: readonly PullRef[]): void; // an act on them ended, or found them changed: what is held of them is old
   posted?(pull: PullRef, id: string | null, since: number): void; // words went up from here: GitHub's id of them, or null where its answer never came
   now?(): number;
 }
@@ -56,23 +57,27 @@ export class PullActs {
     if (asked === undefined || asked.until <= this.now()) throw new QuestionGone('This question is no longer open. Ask again.');
     const { question } = asked;
     const outcomes: PullOutcome[] = [];
+    const touched: PullRef[] = [];
     let stopped: PullTrouble | null = null;
     for (const pull of question.pulls) {
       if (stopped !== null) {
         outcomes.push(outcome(pull, { result: 'untried', reason: 'trouble', detail: stopped.detail }));
         continue;
       }
-      const end = await this.inTurn(pull, () => (question.act === 'close' ? this.closeShown(pull) : this.merge(pull as Shown & { method: MergeMethod }, question.act === 'arm')));
+      const end = await this.inTurn(pull, () => (question.act === 'close' ? this.closeShown(pull) : this.merge(pull as Merged, question.act === 'arm')));
+      if (!('trouble' in end)) touched.push(pull);
       if ('trouble' in end) {
         if (ENDS_ALL.has(end.trouble.kind)) stopped = end.trouble;
         outcomes.push(outcome(pull, ended(end)));
       } else outcomes.push(outcome(pull, end));
     }
+    if (touched.length > 0) this.deps.ended(touched); // once for all of them, so the list is read once
     return outcomes;
   }
 
   async act(act: PullAct): Promise<PullOutcome> {
     const end = await this.inTurn(act.pull, () => this.one(act));
+    if (!('trouble' in end)) this.deps.ended([act.pull]);
     return outcome(act.pull, 'trouble' in end ? ended(end) : end);
   }
 
@@ -110,8 +115,11 @@ export class PullActs {
       case 'labels':
         return this.labels(act, id);
       case 'reviewers': {
-        // GitHub takes the whole set: what is asked now, with this change to it
-        const kept = reviewersOf(pull).filter(({ name }) => !act.remove.includes(name));
+        // GitHub adds some, or takes the whole set: to take one off, all who are asked now must be known by name
+        if (act.remove.length === 0) return this.send(MUTATIONS.reviewers, { pullRequestId: id, union: true, userLogins: act.add });
+        const asked = reviewersOf(pull);
+        if (record(pull.reviewRequests)?.totalCount !== asked.length) return { result: 'refused', reason: 'reviewers_unread' };
+        const kept = asked.filter(({ name }) => !act.remove.includes(name));
         const of = (kind: string) => kept.filter((who) => who.kind === kind).map(({ name }) => name);
         return this.send(MUTATIONS.reviewers, {
           pullRequestId: id, union: false, userLogins: [...new Set([...of('person'), ...act.add])], teamSlugs: of('team'), botLogins: of('bot').map((name) => (name.endsWith('[bot]') ? name : `${name}[bot]`)),
@@ -171,7 +179,7 @@ export class PullActs {
   // `arm`: GitHub's own standing request, which covers what is pushed later. One whose checks all passed since the
   // question was put is merged now, at the shown commit; GitHub waits for required checks alone, so where none holds the
   // merge back there is nothing for it to wait for.
-  private async merge(shown: Shown & { method: MergeMethod }, arm: boolean): Promise<Ending | Stopped> {
+  private async merge(shown: Merged, arm: boolean): Promise<Ending | Stopped> {
     const standing = await this.standing(shown);
     if ('trouble' in standing) return notSent(standing.trouble);
     const { id, repository, pull, partial } = standing;
@@ -179,17 +187,24 @@ export class PullActs {
     if (change !== null) return change;
     const verdict = verdictOf(repository, pull, null, partial).state;
     const queue = pull.isMergeQueueEnabled === true;
+    if (queue !== shown.queue) return { result: 'skipped', reason: 'queue_moved' };
     if (!queue && !methodsOf(repository, pull.baseRef).includes(shown.method)) return { result: 'refused', reason: 'no_method' };
     const input = { pullRequestId: id, expectedHeadOid: shown.head, ...(!queue && { mergeMethod: GITHUB_METHOD[shown.method] }) };
-    if (arm && verdict !== 'ready') return partial ? { result: 'skipped', reason: 'not_ready' } : this.send(MUTATIONS.arm, input);
+    if (arm && verdict !== 'ready') return partial ? { result: 'skipped', reason: 'not_ready' } : withEffect('armed', await this.send(MUTATIONS.arm, input));
     if (arm && rollupOf(pull) === 'running') return { result: 'refused', reason: 'nothing_to_wait_for' };
     if (verdict !== 'ready') return { result: 'skipped', reason: 'not_ready' };
     const end = await this.deps.gh.act(queue ? MUTATIONS.enqueue : MUTATIONS.merge, { input });
-    const said = this.told(end, () => ({ result: 'done' }));
+    const said = this.told(end, (answer) => {
+      if (queue && record(answer.mergeQueueEntry) !== null) return { result: 'done', effect: 'queued' };
+      return !queue && record(answer.pullRequest)?.state === 'MERGED' ? { result: 'done', effect: 'merged' } : { result: 'unknown' };
+    });
     if ('trouble' in said || said.result !== 'unknown') return said;
-    // it may have gone through: asked once more, and never sent again
+    // it may have gone through: asked once more, and never sent again. Only what happened to the shown commit is this act's
     const after = await this.standing(shown);
-    if (!('trouble' in after) && (after.pull.state === 'MERGED' || (queue && after.pull.isInMergeQueue === true))) return { result: 'done' };
+    if (!('trouble' in after) && after.pull.headRefOid === shown.head) {
+      if (after.pull.state === 'MERGED') return { result: 'done', effect: 'merged' };
+      if (queue && after.pull.isInMergeQueue === true) return { result: 'done', effect: 'queued' };
+    }
     return said;
   }
 
@@ -212,30 +227,28 @@ export class PullActs {
     let id: unknown = null;
     const end = this.told(await this.deps.gh.act(mutation, { input }), (answer) => {
       id = idOf(answer);
-      return { result: 'done' };
+      return { result: typeof id === 'string' ? 'done' : 'unknown' };
     });
     if (!('trouble' in end) && (end.result === 'done' || end.result === 'unknown')) this.deps.posted?.(pull, typeof id === 'string' ? id : null, since);
     return end;
   }
 
-  // A mutation's end: done, refused in GitHub's words, or not known.
+  // A mutation's end: done, refused in GitHub's words, or not known. GitHub's error stands at the mutation itself where it
+  // refused; one inside its answer says only that a part of what was done could not be told.
   private told(end: GraphEnd, done: (answer: Node) => Ending): Ending | Stopped {
     if (!end.ok && end.sent === 'no') return notSent(end.trouble);
     if (!end.ok) return { result: 'unknown', detail: end.trouble.detail };
-    const refusal = end.errors[0];
-    if (refusal !== undefined) return /head (?:branch was modified|sha|ref oid|commit)/i.test(refusal.message) ? { result: 'skipped', reason: 'head_moved', detail: refusal.message } : { result: 'refused', detail: refusal.message };
     const answer = record(Object.values(end.data).find((value) => record(value) !== null));
-    return answer === null ? { result: 'unknown' } : done(answer);
+    if (answer !== null) return done(answer);
+    const refusal = end.errors[0];
+    if (refusal !== undefined && refusal.path.length > 1) return { result: 'unknown', detail: refusal.message };
+    if (refusal !== undefined) return /head (?:branch was modified|sha|ref oid|commit)/i.test(refusal.message) ? { result: 'skipped', reason: 'head_moved', detail: refusal.message } : { result: 'refused', detail: refusal.message };
+    return { result: 'unknown' };
   }
 
   private inTurn(pull: PullRef, run: () => Promise<Ending | Stopped>): Promise<Ending | Stopped> {
     const key = pullKey(pull);
-    const turn = async () => {
-      const end = await run();
-      if (!('trouble' in end)) this.deps.ended(pull);
-      return end;
-    };
-    const next = (this.turns.get(key) ?? Promise.resolve()).then(turn, turn);
+    const next = (this.turns.get(key) ?? Promise.resolve()).then(run, run);
     const kept = next.catch(() => {}).finally(() => { if (this.turns.get(key) === kept) this.turns.delete(key); });
     this.turns.set(key, kept);
     return next;
@@ -245,6 +258,7 @@ export class PullActs {
 // Nothing was sent, and why.
 interface Stopped { trouble: PullTrouble }
 const notSent = (trouble: PullTrouble): Stopped => ({ trouble });
+const withEffect = (effect: 'armed', end: Ending | Stopped): Ending | Stopped => ('trouble' in end || end.result !== 'done' ? end : { ...end, effect });
 const ended = ({ trouble }: Stopped): Ending => ({ result: 'refused', reason: 'trouble', detail: trouble.detail });
 
 // How a pull request is no longer the one a question showed; null while it is.
@@ -255,4 +269,4 @@ function moved(shown: Shown, pull: Node): Ending | null {
   return null;
 }
 
-const outcome = ({ repository, number }: PullRef, { result, reason = null, detail = null, commit = null }: Ending): PullOutcome => ({ repository, number, result, reason: reason as PullReason | null, detail, commit });
+const outcome = ({ repository, number }: PullRef, { result, reason = null, detail = null, commit = null, effect = null }: Ending): PullOutcome => ({ repository, number, result, reason: reason as PullReason | null, detail, commit, effect });

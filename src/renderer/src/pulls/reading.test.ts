@@ -74,6 +74,8 @@ describe('whose pull request it is', () => {
     const there = 'OtherMachineRef0000000/p2' as ProjectId;
     const all = new Map([...projects, [there, project(there, 1, { remote: 'github.com/harbor/beacon' })], ['OtherMachineRef0000000/p3' as ProjectId, project('OtherMachineRef0000000/p3', 2, { remote: 'example.com/x/y' })]]);
     expect(repositoriesElsewhere(all as never, pid.split('/')[0] as never).filter((name) => !name.startsWith('mika'))).toEqual(['harbor/beacon']);
+    const odd = (remote: string) => repositoriesElsewhere(new Map([[there, project(there, 1, { remote })]]) as never, pid.split('/')[0] as never);
+    expect([odd('github.com/harbor/%62eacon'), odd('github.com/harbor/a%20b')], 'one GitHub cannot have is left out').toEqual([['harbor/beacon'], []]);
   });
 });
 
@@ -86,6 +88,13 @@ describe('words that strangers wrote', () => {
     expect(readable('`<br>` and <br>x')).toBe('`<br>` and   \nx');
     expect(readable('```html\n<details>\n```\n<details>y')).toBe('```html\n<details>\n```\ny');
     expect(readable('<script>steal()</script>')).toBe('<script>steal()</script>');
+    expect(readable('``a ` <br>``<br>x\n\n`<br>\n\n`')).toBe('``a ` <br>``  \nx\n\n`  \n\n\n`');
+  });
+
+  it('hold nothing up however they are made', () => {
+    const began = performance.now();
+    for (const words of [`\`${'a\n'.repeat(30_000)}`, '`'.repeat(3).concat(' `').repeat(12_000), '<summary>'.repeat(7_000), Array.from({ length: 300 }, (_, i) => '`'.repeat(i + 1)).join(' ')]) readable(words);
+    expect(performance.now() - began).toBeLessThan(2_000);
   });
 
   it('go to a session marked as quoted, line by line, with nothing in them read as a file’s name', () => {

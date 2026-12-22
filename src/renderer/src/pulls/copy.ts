@@ -175,6 +175,7 @@ export const MENU = {
 export const SHEET = {
   mergeTitle: (how: string, name: string, base: string) => `${how} ${name} into ${base}?`,
   mergeWhat: 'This merges commit',
+  queueWhat: 'This puts it into the merge queue at commit',
   mergeWhich: ', the one shown here. If newer commits arrive first, nothing is merged.',
   queueWhich: ', the one shown here. If newer commits arrive first, it is not added.',
   unsettled: (count: number) => (count === 1 ? 'One comment is not settled.' : `${count} comments are not settled.`),
@@ -211,6 +212,7 @@ export const SHEET = {
   noSessions: 'No session matches.',
   trustTitle: 'Open this work here?',
   trustWhat: (from: string) => `It comes from ${from}. In a worktree here, its hooks and settings can run commands on this Mac. Open it only if you trust this work.`,
+  trustCommit: 'Your answer is for commit',
   trust: 'Trust and open',
 } as const;
 
@@ -231,6 +233,8 @@ export function outcomeWords({ result, reason, detail, commit }: PullOutcome): s
   switch (reason) {
     case 'head_moved': return 'Nothing done: new commits arrived. Look at them first.';
     case 'base_moved': return 'Nothing done: its base branch changed. Look at it first.';
+    case 'queue_moved': return 'Nothing done: how this branch takes merges has changed. Look at it again.';
+    case 'reviewers_unread': return 'Nothing done: GitHub did not say who all is asked now, so nobody can be taken off from here.';
     case 'text_moved': return 'Not saved: someone else changed the words meanwhile.';
     case 'not_ready': return 'Not merged: GitHub no longer says it is ready.';
     case 'nothing_to_wait_for': return 'Nothing to wait for: no required check holds it back. Merge it now, or wait for the others.';
@@ -249,7 +253,10 @@ export function outcomeWords({ result, reason, detail, commit }: PullOutcome): s
 }
 
 export const RESULT: Record<PullOutcome['result'], string> = { done: 'Done', refused: 'Refused', skipped: 'Skipped', unknown: 'Not known', untried: 'Not tried' };
-export const bulkWords = (act: 'merge' | 'close', done: number): string => `${some(done, 'pull request')} ${act === 'merge' ? 'merged' : 'closed'}.`;
+export const EFFECT: Record<NonNullable<PullOutcome['effect']>, string> = { merged: 'Merged', queued: 'In the merge queue', armed: 'Merges when its checks pass' };
+/** `queued`: those that went into the queue, which are not merged yet. */
+export const bulkWords = (act: 'merge' | 'close', done: number, queued = 0): string =>
+  [done > 0 ? `${some(done, 'pull request')} ${act === 'merge' ? 'merged' : 'closed'}.` : null, queued > 0 ? `${some(queued, 'pull request')} in the merge queue.` : null].filter((each) => each !== null).join(' ');
 
 export const TOLD = {
   merged: (name: string, base: string) => `${name} merged into ${base}.`,

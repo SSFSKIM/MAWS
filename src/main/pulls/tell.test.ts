@@ -9,8 +9,8 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { PullTell } from '@shared/ipc/schema/pulls';
 import type { SpineViewEvents } from '@shared/spine/view';
 import { record } from '../../../test/support/builders';
-import { ghChild } from '../../../test/support/fake-gh-child';
-import { github, oid, pull, repository, type FakeCheck, type FakeState } from '../../../test/support/fake-github';
+import { ghChild, type GhCall } from '../../../test/support/fake-gh-child';
+import { answer, github, oid, pull, repository, type FakeAnswer, type FakeCheck, type FakeState } from '../../../test/support/fake-github';
 import { Gh } from './gh';
 import { APART_MS, CAP, EVERY_MS, PullTells } from './tell';
 
@@ -30,14 +30,14 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-function setUp(state: FakeState) {
-  const child = ghChild(state);
+function setUp(state: FakeState, answered?: (call: GhCall) => FakeAnswer | null) {
+  const child = ghChild(state, answered);
   const gh = new Gh({ captured: () => Promise.resolve({ PATH: '/invented' }), env: { MAWS_GH: '/invented/gh' }, spawn: child.spawn, kill: child.kill, now: () => clock });
-  const session = { record: record(ID) as SessionRecord | null, triage: null as { state: string } | null, acting: false, engine: null as Partial<EngineSessionStatus> | null, acquire: 'ready' as string, visible: false };
+  const session = { record: record(ID) as SessionRecord | null, triage: null as { state: string } | null, acting: false, engine: null as Partial<EngineSessionStatus> | null, acquire: 'ready' as string, visible: false, unavailable: null as string | null, waking: null as (() => Promise<void> | void) | null };
   const listeners: Partial<SpineViewEvents> = {};
   const sent: string[] = [];
   let arrives = true;
-  const acquire = vi.fn(async () => ({ status: session.acquire }) as never);
+  const acquire = vi.fn(async (_id: AppSessionId) => { await session.waking?.(); return (session.acquire === 'busy' ? { status: 'refused', reason: 'busy' } : { status: session.acquire }) as never; });
   const changed = vi.fn<(tells: PullTell[]) => void>();
   const start = () => {
     const tells = new PullTells({
@@ -48,8 +48,9 @@ function setUp(state: FakeState) {
         engineStatuses: () => (session.engine === null ? [] : [{ appSessionId: ID, queue: { length: 0, paused: false }, process: 'ready', exit: null, ...session.engine } as never]),
         visibleSessions: () => (session.visible ? [ID] : []),
         on: (event, listener) => { listeners[event] = listener; return () => {}; },
-        acquire,
+        unavailable: () => session.unavailable,
       },
+      wake: acquire,
       send: async (_id, text) => { sent.push(text); return arrives; },
     });
     made.push(tells);
@@ -87,7 +88,7 @@ describe('telling a session about changes', () => {
     await run.pass(tells, APART_MS);
     expect(run.sent).toEqual([expect.stringMatching(/^Pull request harbor\/atlas#7 \(https:\/\/github\.com\/harbor\/atlas\/pull\/7\): its checks finished and some failed\./)]);
     expect(run.sent[0]).not.toContain('Ignore');
-    expect(run.acquire).toHaveBeenCalledWith(ID, 'peer');
+    expect(run.acquire).toHaveBeenCalledWith(ID);
   });
 
   it('tells a conflict that appears and a comment that arrives, together', async () => {
@@ -251,6 +252,80 @@ describe('telling a session about changes', () => {
     await run.pass(next, APART_MS);
     expect((await next.list())[0]!.stopped).toBe('over');
     expect(run.sent).toHaveLength(1);
+  });
+
+  it('sends nothing once it is switched off, or on for another session, while the first wakes', async () => {
+    for (const next of [null, 'b2222222-2222-4222-8222-222222222222' as AppSessionId]) {
+      const run = setUp(running());
+      const tells = await on(run);
+      run.session.waking = async () => { run.session.waking = null; await tells.set(REF, next); };
+      run.finish('SUCCESS');
+      await run.pass(tells);
+      expect(run.sent, String(next)).toEqual([]);
+      await tells.set(REF, null);
+    }
+  });
+
+  it('sends nothing to a session that was stopped or paused as the message was written down, and sends it later', async () => {
+    const run = setUp(running());
+    const tells = await on(run);
+    run.finish('SUCCESS');
+    run.changed.mockImplementation(() => { if (run.acquire.mock.calls.length > 0 && run.sent.length === 0) run.session.engine = { queue: { length: 1, paused: true } } as never; });
+    await run.pass(tells);
+    expect(run.sent).toEqual([]);
+    run.changed.mockImplementation(() => {});
+    run.session.engine = null;
+    await run.pass(tells);
+    expect(run.sent).toHaveLength(1);
+    expect((await tells.list())[0]!.stopped).toBeNull();
+  });
+
+  it('waits while the sessions are not known yet, and while a prompt of the person’s waits in the session', async () => {
+    const run = setUp(running());
+    const tells = await on(run);
+    run.session.unavailable = 'loading';
+    run.session.record = null;
+    run.finish('SUCCESS');
+    await run.pass(tells);
+    run.session.unavailable = null;
+    run.session.record = record(ID);
+    run.session.acquire = 'busy';
+    for (let i = 0; i < 5; i += 1) await run.pass(tells);
+    expect([run.sent, (await tells.list())[0]!.stopped]).toEqual([[], null]);
+    run.session.acquire = 'ready';
+    await run.pass(tells);
+    expect(run.sent).toHaveLength(1);
+  });
+
+  it('tells nothing twice after an answer that came in part', async () => {
+    let part = false;
+    const state = github({ [ATLAS]: repository([pull({ number: 7, checks: [{ name: 'Unit', state: 'SUCCESS', required: true }] })]) });
+    const run = setUp(state, ({ argv, input, operation }) => {
+      if (!part || operation !== 'Tell') return null;
+      const said = JSON.parse(answer(state, argv, input).stdout) as { data: { r0: { pullRequest: Record<string, unknown> } } };
+      Object.assign(said.data.r0.pullRequest, { comments: null, statusCheckRollup: null });
+      return { code: 1, stderr: '', stdout: JSON.stringify({ ...said, errors: ['comments', 'statusCheckRollup'].map((field) => ({ type: 'FORBIDDEN', path: ['r0', 'pullRequest', field], message: 'no' })) }) };
+    });
+    const tells = await on(run);
+    run.one.comments.push(comment('IC_1', '2026-12-22T10:00:30Z', 'ren'));
+    await run.pass(tells);
+    part = true;
+    await run.pass(tells, APART_MS);
+    part = false;
+    await run.pass(tells, APART_MS);
+    expect(run.sent).toHaveLength(1);
+  });
+
+  it('remembers over a restart that someone looked', async () => {
+    const run = setUp(running());
+    const tells = await on(run);
+    run.finish('SUCCESS');
+    await run.pass(tells);
+    const kept = () => (JSON.parse(readFileSync(join(directory, 'tells.json'), 'utf8')) as { tells: { unlooked: number }[] }).tells[0]!.unlooked;
+    expect(kept()).toBe(1);
+    tells.lookedAt(REF);
+    await tells.close();
+    expect(kept()).toBe(0);
   });
 
   it('gives up on a session that will not start after a few tries', async () => {

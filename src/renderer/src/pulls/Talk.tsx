@@ -1,6 +1,7 @@
 // What was said about a pull request, in order: comments, reviews with their verdict, and remarks on lines, a settled one
 // folded to its first line.
 import { useState, type ReactNode } from 'react';
+import { pullUrl } from '@shared/graph/pull-request';
 import type { PullRemark, PullTalk } from '@shared/ipc/schema/pulls';
 import { dateFormats } from '@shared/app/date-format';
 import { useNow } from '../app/use-now';
@@ -35,7 +36,10 @@ function Head({ children, at }: { children: ReactNode; at: string }) {
     </header>
   );
 }
-const Body = ({ words }: { words: string }) => (words.trim() === '' ? <div className="pb-2" /> : <div className="px-3 pt-1 pb-2.5"><PullText source={words} /></div>);
+function Body({ words, url }: { words: string; url: string | null }) {
+  const { view } = usePullUi();
+  return words.trim() === '' ? <div className="pb-2" /> : <div className="px-3 pt-1 pb-2.5"><PullText source={words} home={url ?? pullUrl(view)} /></div>;
+}
 const FOOT = 'flex flex-wrap gap-1.5 border-t border-border px-2.5 py-2';
 
 function Remark({ talk }: { talk: Exclude<PullTalk, { kind: 'thread' }> }) {
@@ -48,7 +52,7 @@ function Remark({ talk }: { talk: Exclude<PullTalk, { kind: 'thread' }> }) {
         <b className="font-semibold text-fg">{talk.author ?? VIEW.someone}</b>
         {verdict !== null && <span className={tone}> {VIEW.verdicts[verdict]}</span>}
       </Head>
-      <Body words={talk.body} />
+      <Body words={talk.body} url={talk.url} />
       {talk.body.trim() !== '' && (
         <footer className={FOOT}>
           <button type="button" onClick={() => send({ about: 'comment', words: talk.body, author: talk.author })} className={SECONDARY}>{VIEW.sendToSession}</button>
@@ -61,7 +65,7 @@ function Remark({ talk }: { talk: Exclude<PullTalk, { kind: 'thread' }> }) {
 const Reply = ({ remark }: { remark: PullRemark }) => (
   <div className="border-t border-border">
     <Head at={remark.at}><b className="font-semibold text-fg">{remark.author ?? VIEW.someone}</b></Head>
-    <Body words={remark.body} />
+    <Body words={remark.body} url={remark.url} />
   </div>
 );
 
@@ -89,7 +93,7 @@ function Thread({ thread }: { thread: Extract<PullTalk, { kind: 'thread' }> }) {
             <b className="font-semibold text-fg">{first!.author ?? VIEW.someone}</b> <code className="font-mono text-code text-fg-muted" title={at}>{at}</code>
             {thread.outdated && <span className="text-fg-faint"> {VIEW.outdated}</span>}
           </Head>
-          <Body words={first!.body} />
+          <Body words={first!.body} url={first!.url} />
           {rest.map((remark) => <Reply key={remark.id} remark={remark} />)}
           {thread.more > 0 && <p className="m-0 px-3 pb-2.5 text-ui-sm"><button type="button" className={LINK} onClick={() => void openPull(view)}>{VIEW.moreReplies(thread.more)}</button></p>}
           <footer className={FOOT}>
