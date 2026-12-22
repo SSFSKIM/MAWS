@@ -202,6 +202,22 @@ describe('typing in a resting drawing', () => {
     expect(await Promise.all(results)).toEqual([false, true, true]);
   });
 
+  it('typed on the screen without a pause, all of it goes in one change; refused, the field shows what the mod draws now', async () => {
+    await rest(drawn(field(1)));
+    const box = () => screen.getByRole('textbox') as HTMLInputElement;
+    for (const value of ['a', 'ab', 'abc']) fireEvent.change(box(), { target: { value } });
+    await wake(drawn(field(7)));
+    next = drawn(field(7, 'abc'));
+    await later(500);
+    expect([fake.invoked('session.ui.input'), box().value]).toMatchObject([[{ handle: 7, kind: 'change', value: 'abc' }], 'abc']);
+    attach(false);
+    await later(0);
+    fireEvent.change(box(), { target: { value: 'abcd' } });
+    await wake(drawn(field(9, 'theirs')));
+    await later(4000);
+    expect([fake.invoked('session.ui.input').length, box().value]).toEqual([1, 'theirs']);
+  });
+
   it('keeps the words in the drawing when its place goes off screen, and shows them on return', async () => {
     const view = await rest(drawn(field(1, 'old')));
     void input(site(), restingField().press, 'name', 'change', 'typed');
@@ -287,6 +303,16 @@ describe('what is said of an act that did not go as asked', () => {
     await wake(drawn(field(2)));
     await later(1000);
     expect(fake.invoked('session.ui.input')).toMatchObject([{ handle: 2, value: 'ab' }]);
+  });
+
+  it('a card is another button when its picture is, whatever its words', async () => {
+    const png = (last: string) => `iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAA${last}`;
+    const card = (handle: number, picture: string) => ({ ...button(handle, 'Card'), children: [{ type: 'Image', props: { source: { png: picture }, columns: 4, rows: 2, alt: 'picture' } }] });
+    await rest(drawn(card(1, png('AAAA'))));
+    fireEvent.click(screen.getByRole('button', { name: 'Card' }));
+    await wake(drawn(card(2, png('BBBB'))));
+    await later(REDRAW_MS);
+    expect(fake.invoked('session.ui.press')).toEqual([]);
   });
 
   it('a card is another button when its words are, whatever its label', async () => {

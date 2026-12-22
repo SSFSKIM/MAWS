@@ -26,7 +26,7 @@ export const SURFACE_SUPPORT: SurfaceSupport = {
     Shader: false, // in that scene; without it the engine sends the Svg the Shader holds
     Audio: false, // `$.audio.play` through `ui_audio`, which the host does not carry; on macOS the engine plays the clip itself
     ClientFocus: false, // a `Client`'s `autoFocus`, and the focus ring stopping on one
-    PartCell: false, // a Box offset by part of a cell; without it the engine rounds each
+    PartCell: true, // a Box offset by part of a cell; without it the engine rounds each
   },
   answers: { ui_copy: true, ui_prompt_read: true, ui_prompt_fill: true, ui_prompt_suggest: true, ui_read_selection: false, ui_view: false },
   notifications: false, // `CLAUDE_CODE_NOTIFICATIONS_HOST` at launch; without it `$.ui.notify` answers `no-surface`

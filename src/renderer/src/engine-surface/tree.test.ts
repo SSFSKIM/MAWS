@@ -1,7 +1,7 @@
 // R2: the surface's own guard over a plugin's tree (tree.ts), over the trees 2.1.287 answered in pass3/mods-surface-*.
 import { describe, expect, it } from 'vitest';
 import { loadJournal } from '../../../../test/support/fixtures';
-import { drawsEngine, hasInk, firstEngineRef, parseTree, textOf } from './tree';
+import { aroundCard, drawsEngine, fieldValue, firstEngineRef, hasInk, isPlain, parseTree, textOf, undrawnIn } from './tree';
 
 // Every tree a fixture's render answers carried, by component.
 function trees(name: string, component: string): unknown[] {
@@ -76,5 +76,56 @@ describe('row tree classification', () => {
   it('finds the first native reference in a nested tree, not only at its root', () => {
     expect(firstEngineRef(parseTree({ type: 'Box', children: ['before', { type: 'Box', children: [{ type: 'engine', ref: 7 }] }, { type: 'engine', ref: 8 }] }))).toBe(7);
     expect(firstEngineRef(parseTree({ type: 'Text', children: ['replacement'] }))).toBeNull();
+  });
+});
+
+describe('the elements of the mod client repair (U1)', () => {
+  const press = { plugin: 'p', handle: 1 };
+  it('keeps what a Client asks for the unit that draws it, and costs a bad one only itself', () => {
+    const client = { type: 'Client', props: { key: 'c', module: './c.tsx', props: { start: 3 }, width: 40, height: 'tall', flexGrow: 1 }, client: { plugin: 'p' } };
+    expect(parseTree({ type: 'Box', children: [client, { ...client, client: {} }, 'after'] })).toMatchObject({
+      children: [{ type: 'Client', props: { key: 'c', module: './c.tsx', props: { start: 3 }, width: 40, flexGrow: 1 }, client: { plugin: 'p' } }, { type: 'fragment', children: [] }, 'after'],
+    });
+  });
+  it('refuses a field’s impossible rows and bounds a tall one', () => {
+    const field = (rows: unknown) => (parseTree({ type: 'Input', props: { key: 'f', rows }, press }) as { props: { rows?: number } }).props.rows;
+    expect([field(4), field(0), field(1.5), field(9999)]).toEqual([4, undefined, undefined, 200]);
+  });
+  it('bounds a tree’s pictures together, apart from its text', () => {
+    const png = `iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAA${'A'.repeat(1_600_000)}`;
+    const tree = parseTree({ type: 'Box', children: [1, 2].map((id) => ({ type: 'Image', props: { source: { png }, columns: 4, rows: 2, alt: `picture ${id}` } })) }) as { children: { props: { png: string } }[] };
+    expect(tree.children.map((image) => image.props.png.length > 0)).toEqual([true, false]);
+    const huge = `iVBORw0KGgoAAAANSUhEUgAAw1AAAMNQCAIAAAD91JpzAAAA`; // 50,000 by 50,000
+    expect(parseTree({ type: 'Image', props: { source: { png: huge }, columns: 4, rows: 2, alt: 'x' } })).toMatchObject({ props: { png: '' } });
+  });
+  it('reads a field’s value by its mod and key', () => {
+    const tree = parseTree({ type: 'Box', children: [{ type: 'Input', props: { key: 'f', value: 'theirs' }, press: { plugin: 'q', handle: 2 } }, { type: 'Box', children: [{ type: 'Input', props: { key: 'f', value: 'ours' }, press }] }] });
+    expect([fieldValue(tree, 'p', 'f'), fieldValue(tree, 'p', 'g'), fieldValue(null, 'p', 'f')]).toEqual(['ours', undefined, undefined]);
+  });
+  it('names what it does not draw, and nothing of what it does', () => {
+    expect(undrawnIn(parseTree({ type: 'Box', props: { gap: 'sm', overflowY: 'scroll', borderColor: 'claude' }, children: [{ type: 'span', props: { color: 'ansi256(40)' }, children: ['x'] }] })!)).toEqual(['Box.overflowY']);
+  });
+  it('says what it refused, whatever a node calls itself, and keeps the siblings', () => {
+    const tree = parseTree({ type: 'Box', children: [
+      { type: 'constructor' }, { type: 'toString', props: {} },
+      { type: 'Select', props: { key: 's', options: [{ value: 'a' }, { value: 'a' }] }, press },
+      { type: 'Button', props: { key: 'b', label: 'B', variant: 'loud' }, press }, 'kept',
+    ] })!;
+    expect((tree as { children: unknown[] }).children.at(-1)).toBe('kept');
+    expect([...undrawnIn(tree)].sort()).toEqual(['Button.variant (value refused)', 'Select (refused)', 'constructor', 'toString']);
+  });
+  it('knows words in a line from what its place has to bound', () => {
+    expect(isPlain(parseTree({ type: 'Text', children: [{ type: 'Box', props: { position: 'absolute' }, children: ['x'] }] })!)).toBe(false);
+    expect(isPlain(parseTree({ type: 'Input', props: { key: 'f', label: 'long' }, press })!)).toBe(false);
+    expect(isPlain(parseTree({ type: 'Text', children: ['x'] })!)).toBe(true);
+  });
+  it('around the question card leaves no Box, Text or hover that narrows, cuts or moves it', () => {
+    const client = { type: 'Client', props: { key: 'c', module: './c.tsx' }, client: { plugin: 'p' } };
+    const wrap = (inner: unknown, props = {}) => ({ type: 'Box', props: { paddingX: 'xl', marginLeft: 3, borderStyle: 'round', ...props }, hover: { flexDirection: 'row', paddingX: 40, backgroundColor: 'claude' }, children: ['beside', inner] });
+    const card = aroundCard(parseTree(wrap(wrap({ type: 'Text', props: { maxLines: 1 }, children: [client] })))!) as { props: object; hover: object; children: { props: object; children: { type: string }[] }[] };
+    expect(card.props).toEqual({ borderStyle: 'round', flexDirection: 'column', padding: 'sm' });
+    expect(card.hover).toEqual({ backgroundColor: 'claude' });
+    expect(card.children[1]!.props).toEqual({ borderStyle: 'round', flexDirection: 'column', padding: 0 });
+    expect(card.children[1]!.children[1]!.type).toBe('fragment');
   });
 });

@@ -15,11 +15,12 @@
 // handle dies with the engine that drew it, so every element of a resting drawing is remembered (`restedNode`): acting on
 // one goes by wake.ts, which finds it again in the new drawing.
 import { create } from 'zustand';
-import { isRenderSiteOnly, placesRefused, type AskedSite, type RenderAnswer, type SurfaceGeometry, type SurfaceViewport } from '@shared/engine/surface';
+import { DEFAULT_SURFACE_VIEWPORT, isRenderSiteOnly, placesRefused, type AskedSite, type RenderAnswer, type SurfaceGeometry, type SurfaceViewport } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { remoteUnavailableOf } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { KeptDrawings, pressNodes, worthKeeping, type Kept, type PressNode } from './kept';
+import { noteAsked, tick } from './order';
 import { parseTree, type SurfaceNode } from './tree';
 
 export interface SiteAddress {
@@ -49,6 +50,8 @@ interface Entry extends SiteAddress {
   again: boolean; // asked while in flight: ask once more when it lands
   stale: number; // invalidations that named this instance
   mounts: number;
+  probes?: number; // probeSite: how many columns the last probe asked past the place's own
+  owed?: ReturnType<typeof setTimeout>; // probeSite: the ordinary ask that follows a probe
 }
 
 export const siteKey = ({ appSessionId, component, instanceId }: SiteAddress): string => `${appSessionId}\u0000${component}\u0000${instanceId}`;
@@ -114,6 +117,8 @@ async function ask(key: string): Promise<void> {
   }
   entry.inFlight = true;
   entry.again = false;
+  clearTimeout(entry.owed);
+  const asked = tick();
   const { appSessionId, component, instanceId, props, propsKey, viewport, stale } = entry;
   const generation = generationOf(appSessionId);
   const current = () => generation === generationOf(appSessionId) && stale === entry.stale;
@@ -136,7 +141,11 @@ async function ask(key: string): Promise<void> {
       const unhooked = (other: string) => !result.value.hooked && other.startsWith(`${hook}\u0000`);
       if (!result.value.hooked) for (const [other] of kept.under(`${hook}\u0000`)) kept.forget(other);
       useSurfaceAnswers.setState((s) => ({ hooked: new Map(s.hooked).set(hook, result.value.hooked), resting: without(s.resting, unhooked) }));
-      if (propsKey === entry.propsKey) store(key, { ...answerOf(result.value), asked: props });
+      if (propsKey === entry.propsKey) {
+        const answer = answerOf(result.value);
+        noteAsked(answer.tree, asked);
+        store(key, { ...answer, asked: props });
+      }
     }
   } else {
     console.warn(`[engine-surface] ${component} ${instanceId} not drawn: ${result.error.message}`);
@@ -315,4 +324,30 @@ export function resetSurfaceRegistry(): void {
 export function setSiteGeometry(address: SiteAddress, geometry: SurfaceGeometry): void {
   const entry = entries.get(siteKey(address));
   if (entry) entry.geometry = geometry;
+}
+
+const PROBE_FOLLOW_MS = 150;
+
+// U1 of the mod client repair: the tree a mounted place draws now, evaluated afresh, for a field's round trip
+// (field-sync.ts); null where nothing asks or draws. The engine answers a repeated ask from its settled drawing, and a
+// mod's state write tells it only up to 100 ms later that the drawing is stale (2.1.337 cli.pretty.js:216006, 1688320;
+// the same seen on 2.1.355), so a plain ask here can bring the drawing from before the input. Its reuse is keyed by the
+// viewport's columns among others: a probe asks one or two columns past the place's own, never the last ask's, and is
+// evaluated. Its tree is not drawn. It does retire the handles of the one on screen (the engine keeps those a second
+// more), so the ordinary ask follows as the probes stop.
+export async function probeSite(address: SiteAddress): Promise<SurfaceNode | null> {
+  const key = siteKey(address);
+  const entry = entries.get(key);
+  if (!entry) return null;
+  const { appSessionId, component, instanceId, client, props } = entry;
+  const named = isRenderSiteOnly(component);
+  if (remoteUnavailableOf(appSessionId, named ? 'session.ui.renderSite' : 'session.ui.render') !== null || sitesRefused.get(appSessionId)?.has(component)) return null;
+  entry.probes = entry.probes === 1 ? 2 : 1;
+  const viewport = entry.viewport ?? DEFAULT_SURFACE_VIEWPORT;
+  const input = { appSessionId, instanceId, props, ...entry.geometry, viewport: { ...viewport, columns: viewport.columns + entry.probes } };
+  const result = isRenderSiteOnly(component) ? await client.invoke('session.ui.renderSite', { ...input, component }) : await client.invoke('session.ui.render', { ...input, component });
+  if (entries.get(key) !== entry) return null;
+  clearTimeout(entry.owed);
+  entry.owed = setTimeout(() => void (entries.get(key) === entry && ask(key)), PROBE_FOLLOW_MS);
+  return result.ok && result.value.hooked ? parseTree(result.value.tree) : null;
 }

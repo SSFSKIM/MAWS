@@ -20,6 +20,8 @@ import { LookHost } from './LookHost';
 import { LookLine } from './LookLine';
 import { useLooks, type Look } from './looks';
 import { ownTokens } from './own';
+import { rgbToHex } from '@artifacts/design-system/color';
+import { useLook as useSurfaceColours } from '../engine-surface/color';
 import { ownPaletteDirective } from '../transcript/view/markdown/plugins';
 
 const A = 'app-a' as AppSessionId;
@@ -129,6 +131,22 @@ describe('the window in a look', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Turn off' }));
     expect(screen.queryByRole('status')).toBeNull();
   });
+});
+
+it('a mod’s drawing that mounts with a look keeps its inks readable on that look’s page', async () => {
+  const seen: string[] = [];
+  function Drawing() {
+    const look = useSurfaceColours();
+    const bg = look.token('bg');
+    seen.push(bg === null ? '' : rgbToHex(bg));
+    return null;
+  }
+  function Front() {
+    return useLooks((s) => s.looks.has(A)) ? <Drawing /> : null;
+  }
+  render(<>{page()}<Front /></>);
+  await act(async () => useLooks.setState({ looks: new Map([[A, paper]]) }));
+  expect(seen.at(-1)).toBe(PAPER.inputs.light['gray-10']);
 });
 
 describe('what keeps MAWS’s own colours', () => {

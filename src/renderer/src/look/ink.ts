@@ -1,27 +1,12 @@
 // Colours as numbers, for a look's checks: what a theme's words read like on its grounds, and the least that has to
 // change where one does not. No DOM.
-import { colorFromHex, contrastRatio, flatten, relativeLuminance, rgbToHex, toSrgb, type Rgb } from '@artifacts/design-system/color';
+import { contrastRatio, flatten, relativeLuminance, rgbToHex, type Rgb } from '@artifacts/design-system/color';
+import { rgbOf } from '../engine-surface/color';
 
 export { contrastRatio, flatten, type Rgb };
 
-const FUNCTION = /^(rgba?|hsla?)\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)(%?)[\s,]+([\d.]+)%?\s*(?:[,/]\s*([\d.]+)(%?)\s*)?\)$/i;
-
-/** A colour as MAWS's tokens and a mod's raw colours are written: hex, or the rgb and hsl functions; null for anything else. */
-export function readColour(text: string): Rgb | null {
-  const written = text.trim();
-  if (written === 'transparent') return { r: 0, g: 0, b: 0, alpha: 0 };
-  const hex = colorFromHex(written);
-  if (hex) return toSrgb(hex);
-  const match = FUNCTION.exec(written);
-  if (!match) return null;
-  const [a, b, c] = [Number(match[2]), Number(match[3]), Number(match[5])] as [number, number, number];
-  const alpha = match[6] === undefined ? 1 : Number(match[6]) / (match[7] === '%' ? 100 : 1);
-  if (![a, b, c, alpha].every(Number.isFinite)) return null;
-  const opacity = Math.min(1, alpha);
-  if (match[1]!.toLowerCase().startsWith('hsl')) return { ...toSrgb({ colorSpace: 'hsl', components: [a, Math.min(100, b), Math.min(100, c)] }), alpha: opacity };
-  const share = match[4] === '%' ? 100 : 255;
-  return { r: Math.min(1, a / share), g: Math.min(1, b / share), b: Math.min(1, c / share), alpha: opacity };
-}
+/** A colour as MAWS's tokens and a mod's raw colours are written; null for anything else. */
+export const readColour = (text: string): Rgb | null => (text.trim() === 'transparent' ? { r: 0, g: 0, b: 0, alpha: 0 } : rgbOf(text.trim()));
 
 export const written = (rgb: Rgb): string => rgbToHex(rgb, true);
 export const faded = (rgb: Rgb, alpha: number): Rgb => ({ ...rgb, alpha: rgb.alpha * alpha });

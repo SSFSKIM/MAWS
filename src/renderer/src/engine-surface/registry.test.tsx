@@ -10,7 +10,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { useSessions } from '../stores/sessions';
-import { forgetSession, invalidateSession, resetSurfaceRegistry, useSurfaceAnswers } from './registry';
+import { askedAt, tick } from './order';
+import { forgetSession, invalidateSession, probeSite, resetSurfaceRegistry, siteKey, useSurfaceAnswers } from './registry';
 import { connectEngineSurface, useSurfaceSite } from './site';
 import { textOf } from './tree';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
@@ -372,5 +373,58 @@ describe('the second command, and the re-ask after a reload (M5)', () => {
     expect(fake.pending('session.ui.renderSite')).toBe(1);
     await act(() => fake.reply('session.ui.renderSite', { tree: { type: 'Text', children: ['after'] }, props: {}, rewritten: false, hooked: true }));
     expect(screen.getByTestId('u1~turn').textContent).toBe('after');
+  });
+});
+
+// U1 of the mod client repair: the ask behind a field's round trip (field-sync.ts)
+describe('a probe of a place', () => {
+  const address = { appSessionId: ID, component: 'AbovePrompt', instanceId: 'above-prompt' } as const;
+  const columns = () => fake.invoked('session.ui.render').map((i) => (i as { viewport?: { columns: number } }).viewport?.columns ?? null);
+
+  it('asks past the last ask’s columns, answers its tree without drawing it, and is followed by the ordinary ask', async () => {
+    attach(true);
+    render(<Band client={fake.client} />);
+    await act(() => fake.reply('session.ui.render', band(0)));
+    vi.useFakeTimers();
+    try {
+      for (const presses of [1, 2]) {
+        const probe = probeSite(address);
+        fake.reply('session.ui.render', band(presses)).catch(() => {});
+        expect(textOf(await probe)).toBe(`MODS_PROBE_BAND presses=${presses}`);
+      }
+      expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=0');
+      expect(columns()).toEqual([null, 101, 102]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(columns()).toEqual([null, 101, 102, null]); // one ordinary ask, once the probes stopped
+    } finally {
+      vi.useRealTimers();
+    }
+    await act(() => fake.reply('session.ui.render', band(2)));
+    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=2');
+  });
+
+  it('answers nothing for a place that is not mounted, has no hook, or fails', async () => {
+    expect(await probeSite(address)).toBeNull();
+    attach(true);
+    render(<Band client={fake.client} />);
+    await act(() => fake.reply('session.ui.render', band(0)));
+    const unhooked = probeSite(address);
+    await act(() => fake.reply('session.ui.render', UNHOOKED));
+    expect(await unhooked).toBeNull();
+    const failed = probeSite(address);
+    await act(() => fake.fail('session.ui.render'));
+    expect(await failed).toBeNull();
+  });
+
+  it('a drawing carries when it was asked, before or after a moment', async () => {
+    attach(true);
+    render(<Band client={fake.client} />);
+    const during = tick();
+    await act(() => fake.reply('session.ui.render', band(0)));
+    const answer = () => useSurfaceAnswers.getState().answers.get(siteKey(address))!.tree!;
+    expect(askedAt(answer())).toBeLessThan(during);
+    invalidate(fake);
+    await act(() => fake.reply('session.ui.render', band(1)));
+    expect(askedAt(answer())).toBeGreaterThan(during);
   });
 });

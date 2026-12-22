@@ -5,6 +5,7 @@
 // is told by the attribute being set again whenever the colours change.
 import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { useLook as useSurfaceColours } from '../engine-surface/color';
 import { ipc } from '../ipc/client';
 import { useSettings } from '../stores/settings';
 import { useLookChoices } from './choices';
@@ -55,6 +56,9 @@ export function LookHost() {
   const worn = useWorn();
   const sheet = useMemo(() => (worn === null ? '' : styleSheetOf(worn)), [worn]);
   const lines = useLookLines((s) => s.shown);
+  // Held for as long as the window is: a mod's drawing that mounts with a look judges its inks against that look's page,
+  // since the change below is heard even where no drawing was there to hear it (engine-surface/color.ts)
+  useSurfaceColours();
   useEffect(() => {
     useLookChoices.getState().load();
     return connectLooks(ipc);
