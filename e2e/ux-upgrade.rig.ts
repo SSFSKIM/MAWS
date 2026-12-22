@@ -23,7 +23,7 @@ import { launchMaws, type MawsLaunch } from './support/launch';
 import { clearToasts, seedTranscripts } from './support/maws-tools';
 import { menu } from './support/menu';
 import { activeMainTab, mainTabById } from './support/shell';
-import { sidebarRow } from './support/sidebar';
+import { sidebarRow, waitingRowInEither } from './support/sidebar';
 import { pendingPermissions, PERMISSION, Scratch as SupervisorScratch, startTurn, statusOf, untilRequested } from './support/supervisor-scratch';
 
 const PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
@@ -263,7 +263,7 @@ test('ux upgrade: a pending approval stays on the same session through inspectio
       await expect.poll(async () => (await pendingPermissions(page, id)).map((item) => item.request.requestId),
         { timeout: 60_000, message: 'the original permission, exactly once' }).toEqual([requestId]);
       expect((await statusOf(page, id)).pid, 'the same engine, not a new turn').toBe(pid);
-      await expect(page.locator(`[data-needs-you="${await addressed(page, id)}"]`)).toBeVisible();
+      await expect(await waitingRowInEither(page, await addressed(page, id))).toBeVisible();
     };
     await stillPending(first.page);
     await s.quit(first);
@@ -281,7 +281,7 @@ test('ux upgrade: a pending approval stays on the same session through inspectio
 
     const last = await open(base);
     await stillPending(last.page);
-    await last.page.locator(`[data-needs-you="${await addressed(last.page, id)}"]`).click();
+    await (await waitingRowInEither(last.page, await addressed(last.page, id))).click();
     await expect(last.page.getByRole('button', { name: 'Allow once', exact: true }).first()).toBeVisible();
     await stillPending(last.page);
     await s.quit(last);

@@ -58,7 +58,7 @@ const bins: Bins = { claude: query.get('claude') ?? CLAUDE_BIN_DEFAULT, codex: q
 
 function readFont(): TerminalFont {
   const style = getComputedStyle(document.documentElement);
-  return { family: style.getPropertyValue('--font-mono').trim(), size: parseFloat(style.getPropertyValue('--text-code')) || 13, lineHeight: 1.2 };
+  return { family: style.getPropertyValue('--font-mono').trim(), size: parseFloat(style.getPropertyValue('--text-code')) || 12.5, lineHeight: 1.2 };
 }
 
 // One set of panes per page, outside React: the emulators must survive re-renders and StrictMode's double mount.

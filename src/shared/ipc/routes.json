@@ -631,6 +631,13 @@
   "taskBoard.linked",
   "taskBoard.stage",
   "taskBoard.state",
-  "taskBoard.task"
+  "taskBoard.task",
+  "triage.act",
+  "triage.folders",
+  "triage.list",
+  "triage.setTerminalMod",
+  "triage.takeHidden",
+  "triage.terminalMod",
+  "triage.undo"
  ]
 }

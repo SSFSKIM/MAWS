@@ -21,6 +21,7 @@ import { applyFlagSettings, effortLevelsOf, rowNamed, rowOf, setEffort, setModel
 import { setPermissionMode } from './PermissionsWidget';
 import { applyBtw } from '../side/btw'; // E3
 import { applyFork } from './ForkWidget'; // UX wave U4a
+import { applyComplete, applySnooze } from './TriageWidgets'; // the attention sidebar
 
 export type TypedApply = (appSessionId: AppSessionId, args: string, tooLate?: AbortSignal) => Promise<boolean>;
 
@@ -100,4 +101,4 @@ const applyPermissions: TypedApply = async (id, args, tooLate) => {
   return true;
 };
 
-export const TYPED_APPLY: Partial<Record<WidgetCommandName, TypedApply>> = { model: applyModel, effort: applyEffort, fast: applyFast, permissions: applyPermissions, btw: applyBtw /* E3 */, fork: applyFork /* UX wave U4a */ };
+export const TYPED_APPLY: Partial<Record<WidgetCommandName, TypedApply>> = { model: applyModel, effort: applyEffort, fast: applyFast, permissions: applyPermissions, btw: applyBtw /* E3 */, fork: applyFork /* UX wave U4a */, complete: applyComplete, snooze: applySnooze };

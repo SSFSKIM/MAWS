@@ -285,7 +285,7 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
     <>
     <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
       <Popover.Trigger className="transcript-divider-summary" aria-label="Turn summary">
-        <MoreIcon className="size-4.5" />
+        <MoreIcon className="size-4" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content className="transcript-popover" side="bottom" align="start" sideOffset={6}>

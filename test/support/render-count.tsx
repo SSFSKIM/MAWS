@@ -356,6 +356,8 @@ export function sceneMain(root: string): SceneMain {
     'browser.tabs.list': () => ({ tabs: [], selected: {} }),
     'browser.import.list': () => ({ profiles: [], fileBroken: false, running: null }),
     'laneA.list': () => ({ states: [] }),
+    'triage.list': () => ({ entries: [] }),
+    'triage.folders': () => ({ gone: [] }),
     'ssh.add.status': () => null,
     'ssh.links': () => ({ links: [] }),
     // the scene's sessions

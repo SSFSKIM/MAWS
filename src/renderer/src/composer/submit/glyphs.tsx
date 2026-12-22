@@ -24,7 +24,7 @@ const PlayGlyph = () => (
   </Mark>
 );
 const SpinnerGlyph = () => (
-  <Mark className="size-5 animate-spin motion-reduce:animate-none">
+  <Mark className="size-4.5 animate-spin motion-reduce:animate-none">
     <circle cx="10" cy="10" r="7" strokeWidth="2" opacity=".22" />
     <path d="M10 3a7 7 0 0 1 7 7" strokeWidth="2" />
   </Mark>

@@ -52,7 +52,7 @@ export function registerSessionServiceHandlers(service: SessionService, { regist
     const args = { message, rewindTo: rewindTo as MessageUuid | null };
     return op === undefined ? relay(() => service.fork(id(appSessionId), target, args)) : relayCeiling(() => service.forkFromAnotherMachine(id(appSessionId), target, args));
   });
-  register('session.archive', ({ appSessionId, onlyIfIdle }) => service.archive(id(appSessionId), { onlyIfIdle }));
+  register('session.archive', ({ appSessionId, onlyIfIdle, unlessWorking }) => service.archive(id(appSessionId), { onlyIfIdle, unlessWorking }));
   register('session.takeOverPane', ({ pid }) => service.takeOverPane(pid));
   register('session.takeOver', ({ appSessionId, holder, paneId }) => service.takeOver(id(appSessionId), holder, paneId)); // W7
   register('session.delete', ({ appSessionId, stopIfLive }) => service.remove(id(appSessionId), stopIfLive));

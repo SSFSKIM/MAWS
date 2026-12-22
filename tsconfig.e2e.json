@@ -89,6 +89,7 @@
     "src/services/index/attention.ts",
     "src/services/index/drafts.ts",
     "src/services/index/index.ts",
+    "src/services/triage/store.ts", // the attention sidebar: the index keeps it
     "src/services/index/org-project.ts",
     "src/services/index/projects.ts",
     "src/services/index/replay-fixtures.ts",

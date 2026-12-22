@@ -30,6 +30,8 @@ import { showRemote } from '../lane-b/remote-reading'; // P5 O8 M6a
 import { sideChildrenShown, useSidePane } from '../side/store'; // E3
 import { useCommentCard } from '../side/card/store'; // P2-E1
 import { mainAreaOnScreen } from '../app/shell-view';
+import { inputOf } from '../triage/places'; // the attention sidebar
+import { show } from '../triage/shown';
 import { cardHost, openCardSession, useFloatingCard } from '../shell/floating'; // P3-G
 
 export function visibleSessions(
@@ -113,6 +115,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
     // remote session shown read at once is a records change) and the nested update must find it reported already
     const before = reported;
     reported = next;
+    show(next, (id) => inputOf(id) ?? { lookAt: null, addressedAt: null }); // the attention sidebar: before main is told of the look, which moves it
     for (const id of before) if (!next.has(id)) send(id, false);
     for (const id of next) if (!before.has(id)) send(id, true);
     const set = currentSet(main);

@@ -1,0 +1,258 @@
+{
+ "provenance": {
+  "probe": "attention sidebar, the terminal commands",
+  "arm": "marketplace",
+  "engineVersion": "2.1.337 (Claude Code)",
+  "mod": "mods/maws-triage",
+  "zone": "Asia/Seoul",
+  "api": "stub-api.mjs"
+ },
+ "steps": [
+  {
+   "run": "claude plugin marketplace add <root>/market",
+   "code": 0,
+   "out": "Adding marketplace…✔ Successfully added marketplace: maws (declared in user settings)\n",
+   "files": {
+    "added": {
+     "plugins/known_marketplaces.json": "{\n  \"maws\": {\n    \"source\": {\n      \"source\": \"directory\",\n      \"path\": \"<root>/market\"\n    },\n    \"installLocation\": \"<root>/market\",\n    \"lastUpdated\": \"2026-12-21T23:14:08.021Z\"\n  }\n}",
+     "plugins/marketplaces/": "empty folder"
+    },
+    "removed": [],
+    "changed": {
+     "settings.json": {
+      "before": "{\n  \"model\": \"haiku\",\n  \"enabledPlugins\": {\n    \"other@elsewhere\": false\n  },\n  \"theme\": \"light\"\n}\n",
+      "after": "{\n  \"model\": \"haiku\",\n  \"enabledPlugins\": {\n    \"other@elsewhere\": false\n  },\n  \"theme\": \"light\",\n  \"extraKnownMarketplaces\": {\n    \"maws\": {\n      \"source\": {\n        \"source\": \"directory\",\n        \"path\": \"<root>/market\"\n      }\n    }\n  }\n}\n"
+     }
+    }
+   }
+  },
+  {
+   "run": "claude plugin install maws-triage@maws --scope user",
+   "code": 0,
+   "out": "Installing plugin \"maws-triage@maws\"...✔ Successfully installed plugin: maws-triage@maws (scope: user)\n",
+   "files": {
+    "added": {
+     "plugins/cache/maws/maws-triage/1.0.0/.claude-plugin/plugin.json": "{\n \"name\": \"maws-triage\",\n \"version\": \"1.0.0\",\n \"description\": \"Adds /complete and /snooze [time] to a terminal session: they tell MAWS, by a file it reads, to move the conversation to Completed or Snoozed. They start no turn, and no model is offered them.\"\n}\n",
+     "plugins/cache/maws/maws-triage/1.0.0/hooks/hooks.json": "{\"modules\":[\"./register.mjs\"]}\n",
+     "plugins/cache/maws/maws-triage/1.0.0/hooks/register.mjs": "23ceef209997",
+     "plugins/cache/maws/maws-triage/1.0.0/hooks/when.mjs": "023959a72fd8",
+     "plugins/installed_plugins.json": "{\n  \"version\": 2,\n  \"plugins\": {\n    \"maws-triage@maws\": [\n      {\n        \"scope\": \"user\",\n        \"installPath\": \"<config>/plugins/cache/maws/maws-triage/1.0.0\",\n        \"version\": \"1.0.0\",\n        \"installedAt\": \"2026-12-21T23:14:08.212Z\",\n        \"lastUpdated\": \"2026-12-21T23:14:08.212Z\"\n      }\n    ]\n  }\n}"
+    },
+    "removed": [],
+    "changed": {
+     "settings.json": {
+      "before": "{\n  \"model\": \"haiku\",\n  \"enabledPlugins\": {\n    \"other@elsewhere\": false\n  },\n  \"theme\": \"light\",\n  \"extraKnownMarketplaces\": {\n    \"maws\": {\n      \"source\": {\n        \"source\": \"directory\",\n        \"path\": \"<root>/market\"\n      }\n    }\n  }\n}\n",
+      "after": "{\n  \"model\": \"haiku\",\n  \"enabledPlugins\": {\n    \"other@elsewhere\": false,\n    \"maws-triage@maws\": true\n  },\n  \"extraKnownMarketplaces\": {\n    \"maws\": {\n      \"source\": {\n        \"source\": \"directory\",\n        \"path\": \"<root>/market\"\n      }\n    }\n  },\n  \"theme\": \"light\"\n}\n"
+     }
+    }
+   }
+  },
+  {
+   "run": "claude plugin list --json",
+   "code": 0,
+   "plugins": [
+    {
+     "id": "maws-triage@maws",
+     "version": "1.0.0",
+     "scope": "user",
+     "enabled": true,
+     "installPath": "<config>/plugins/cache/maws/maws-triage/1.0.0",
+     "readFromFolder": "<root>/market/maws-triage",
+     "folderVersion": "1.0.0",
+     "installedAt": "2026-12-21T23:14:08.212Z",
+     "lastUpdated": "2026-12-21T23:14:08.212Z",
+     "projectEnabled": false
+    }
+   ],
+   "files": {
+    "added": {},
+    "removed": [],
+    "changed": {}
+   }
+  },
+  {
+   "run": "claude plugin uninstall maws-triage@maws --scope user",
+   "code": 0,
+   "out": "✔ Successfully uninstalled plugin: maws-triage (scope: user)\n",
+   "files": {
+    "added": {
+     "plugins/cache/maws/maws-triage/1.0.0/.orphaned_at": "879e16af2a98"
+    },
+    "removed": [],
+    "changed": {
+     "plugins/installed_plugins.json": {
+      "before": "{\n  \"version\": 2,\n  \"plugins\": {\n    \"maws-triage@maws\": [\n      {\n        \"scope\": \"user\",\n        \"installPath\": \"<config>/plugins/cache/maws/maws-triage/1.0.0\",\n        \"version\": \"1.0.0\",\n        \"installedAt\": \"2026-12-21T23:14:08.212Z\",\n        \"lastUpdated\": \"2026-12-21T23:14:08.212Z\"\n      }\n    ]\n  }\n}",
+      "after": "{\n  \"version\": 2,\n  \"plugins\": {}\n}"
+     },
+     "settings.json": {
+      "before": "{\n  \"model\": \"haiku\",\n  \"enabledPlugins\": {\n    \"other@elsewhere\": false,\n    \"maws-triage@maws\": true\n  },\n  \"extraKnownMarketplaces\": {\n    \"maws\": {\n      \"source\": {\n        \"source\": \"directory\",\n        \"path\": \"<root>/market\"\n      }\n    }\n  },\n  \"theme\": \"light\"\n}\n",
+      "after": "{\n  \"model\": \"haiku\",\n  \"enabledPlugins\": {\n    \"other@elsewhere\": false\n  },\n  \"extraKnownMarketplaces\": {\n    \"maws\": {\n      \"source\": {\n        \"source\": \"directory\",\n        \"path\": \"<root>/market\"\n      }\n    }\n  },\n  \"theme\": \"light\"\n}\n"
+     }
+    }
+   }
+  },
+  {
+   "run": "claude plugin marketplace remove maws",
+   "code": 0,
+   "out": "✔ Successfully removed marketplace: maws\n",
+   "files": {
+    "added": {},
+    "removed": [],
+    "changed": {
+     "plugins/known_marketplaces.json": {
+      "before": "{\n  \"maws\": {\n    \"source\": {\n      \"source\": \"directory\",\n      \"path\": \"<root>/market\"\n    },\n    \"installLocation\": \"<root>/market\",\n    \"lastUpdated\": \"2026-12-21T23:14:08.021Z\"\n  }\n}",
+      "after": "{}"
+     },
+     "settings.json": {
+      "before": "{\n  \"model\": \"haiku\",\n  \"enabledPlugins\": {\n    \"other@elsewhere\": false\n  },\n  \"extraKnownMarketplaces\": {\n    \"maws\": {\n      \"source\": {\n        \"source\": \"directory\",\n        \"path\": \"<root>/market\"\n      }\n    }\n  },\n  \"theme\": \"light\"\n}\n",
+      "after": "{\n  \"model\": \"haiku\",\n  \"enabledPlugins\": {\n    \"other@elsewhere\": false\n  },\n  \"extraKnownMarketplaces\": {},\n  \"theme\": \"light\"\n}\n"
+     }
+    }
+   }
+  },
+  {
+   "run": "claude plugin list --json",
+   "code": 0,
+   "plugins": [],
+   "files": {
+    "added": {},
+    "removed": [],
+    "changed": {}
+   }
+  }
+ ],
+ "installed": [
+  {
+   "step": "installed: /snooze 45m",
+   "at": "2026-12-21T23:14:16.676Z",
+   "rows": [
+    {
+     "type": "mode"
+    },
+    {
+     "type": "permission-mode"
+    },
+    {
+     "parentUuid": null,
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>45m</command-args>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:14:12.705Z",
+     "uuid": "ccee096a-31ce-46a6-892b-ca6321b91db5",
+     "isMeta": false,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "55f17eb6-e4de-4418-8d59-c3e8478432fc",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "ccee096a-31ce-46a6-892b-ca6321b91db5",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<local-command-stdout>maws-triage: Snoozed until today at 8:59.</local-command-stdout>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:14:12.705Z",
+     "uuid": "c9b12725-dad2-4ebb-9b59-418fce2c14ec",
+     "isMeta": false,
+     "commandRun": {
+      "command": "snooze",
+      "args": "45m",
+      "plugin": "maws-triage"
+     },
+     "isDisplayOnly": true,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "55f17eb6-e4de-4418-8d59-c3e8478432fc",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    }
+   ],
+   "acts": [
+    {
+     "name": "303d6eb7-63db-4c1e-8f25-e6131af95980.json",
+     "mtimeMs": 1797894852694.3293,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"55f17eb6-e4de-4418-8d59-c3e8478432fc\",\"act\":\"snooze\",\"until\":\"2026-12-21T23:59:12.677Z\",\"at\":\"2026-12-21T23:14:12.677Z\"}"
+    }
+   ],
+   "requests": [],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n❯ /snooze 45m\n  ⎿  maws-triage: Snoozed until today at 8:59.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts · ← for agents\n"
+  }
+ ],
+ "writtenIntoTheFolder": [],
+ "after": [
+  {
+   "step": "removed: /snooze 45m",
+   "at": "2026-12-21T23:14:28.642Z",
+   "rows": [
+    {
+     "type": "mode"
+    },
+    {
+     "type": "permission-mode"
+    },
+    {
+     "parentUuid": null,
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "informational",
+     "content": "Unknown command: /snooze",
+     "isMeta": false,
+     "timestamp": "2026-12-21T23:14:24.643Z",
+     "uuid": "3f102ffa-01c0-4808-b027-2eafb068fd23",
+     "level": "warning",
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "a92368ef-0010-4d12-8cf3-a416ffad5a16",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "3f102ffa-01c0-4808-b027-2eafb068fd23",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "informational",
+     "content": "Args from unknown skill: 45m",
+     "isMeta": false,
+     "timestamp": "2026-12-21T23:14:24.643Z",
+     "uuid": "39d50f85-af2c-44fd-918c-c525090e9562",
+     "level": "warning",
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "a92368ef-0010-4d12-8cf3-a416ffad5a16",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    }
+   ],
+   "acts": [
+    {
+     "name": "303d6eb7-63db-4c1e-8f25-e6131af95980.json",
+     "mtimeMs": 1797894852694.3293,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"55f17eb6-e4de-4418-8d59-c3e8478432fc\",\"act\":\"snooze\",\"until\":\"2026-12-21T23:59:12.677Z\",\"at\":\"2026-12-21T23:14:12.677Z\"}"
+    }
+   ],
+   "requests": [],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n∷ Unknown command: /snooze\n\n∷ Args from unknown skill: 45m\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts · ← for agents\n"
+  }
+ ],
+ "left": {
+  "plugins/cache/maws/maws-triage/1.0.0/.claude-plugin/plugin.json": "{\n \"name\": \"maws-triage\",\n \"version\": \"1.0.0\",\n \"description\": \"Adds /complete and /snooze [time] to a terminal session: they tell MAWS, by a file it reads, to move the conversation to Completed or Snoozed. They start no turn, and no model is offered them.\"\n}\n",
+  "plugins/cache/maws/maws-triage/1.0.0/.orphaned_at": "879e16af2a98",
+  "plugins/cache/maws/maws-triage/1.0.0/hooks/hooks.json": "{\"modules\":[\"./register.mjs\"]}\n",
+  "plugins/cache/maws/maws-triage/1.0.0/hooks/register.mjs": "23ceef209997",
+  "plugins/cache/maws/maws-triage/1.0.0/hooks/when.mjs": "023959a72fd8",
+  "plugins/installed_plugins.json": "{\n  \"version\": 2,\n  \"plugins\": {}\n}",
+  "plugins/known_marketplaces.json": "{}",
+  "plugins/marketplaces/": "empty folder",
+  "settings.json": "{\n  \"model\": \"haiku\",\n  \"enabledPlugins\": {\n    \"other@elsewhere\": false\n  },\n  \"extraKnownMarketplaces\": {},\n  \"theme\": \"light\"\n}\n"
+ }
+}

@@ -1617,8 +1617,8 @@ test('the shared reading column, prompt bubble and integrated reply box', async 
   expect(column.left).toBe(row.left);
   expect(frame.width).toBe(row.width - row.padLeft - row.padRight); // 736: the frame is exactly the text's width
   expect(frame.left).toBe(row.left + row.padLeft);
-  expect(row.fontSize).toBe('15px');
-  expect(await geometry(userRow.locator('.transcript-user-bubble p').first())).toMatchObject({ fontSize: '15px', lineHeight: '23.25px' });
+  expect(row.fontSize).toBe('14.5px');
+  expect(await geometry(userRow.locator('.transcript-user-bubble p').first())).toMatchObject({ fontSize: '14.5px', lineHeight: '22.475px' });
 
   // Wide prompts keep an inset; the action line below must not displace text when it appears.
   const bubble = userRow.locator('[data-bubble]');
@@ -1638,7 +1638,7 @@ test('the shared reading column, prompt bubble and integrated reply box', async 
       maxWidth: getComputedStyle(el.parentElement!).maxWidth,
     };
   });
-  expect(look).toEqual({ radius: '16px', padding: ['11px', '16px', '11px', '16px'], fontSize: '15px', border: '0px', tinted: true, maxWidth: '80%' });
+  expect(look).toEqual({ radius: '16px', padding: ['11px', '16px', '11px', '16px'], fontSize: '14.5px', border: '0px', tinted: true, maxWidth: '80%' });
   const restRow = (await userRow.boundingBox())!.height;
   const bubbleHeight = (await bubble.boundingBox())!.height;
   expect(restRow - bubbleHeight).toBe(16); // the line under the bubble is laid out in the row's own 16 px

@@ -28,7 +28,7 @@ import { NewSessionEmptyState } from './NewSessionEmptyState';
 import { resubmitProvider } from './record-ops';
 import { connectSetupDock } from './SetupCard';
 import { beforeCloseUnstarted, discardEmptyChat, isEmptyChat, unstartedReplaceVerdict } from './setup-actions'; // E11 F2b: unstartedReplaceVerdict; U13a: the empty chats
-import { connectSetup, useSetup } from './store';
+import { connectSetup, failureOf, useSetup } from './store';
 import { intentProjectName } from './useSetupIntent';
 import { machineOf } from '@shared/machine/address';
 
@@ -108,11 +108,32 @@ async function discardEmptyIntents(client: MawsBridge, candidates: readonly AppS
   );
 }
 
+// A start sent from a project's list opens no tab of its own (projects/start.ts). One the app's quit cut short is in no
+// list and in no stored tab, so its chat, which holds the first message, comes back as an unselected tab.
+function reopenUnsent(candidates: readonly AppSessionId[]): () => void {
+  let off: (() => void)[] = [];
+  const stop = () => off.splice(0).forEach((end) => end());
+  const settled = () => {
+    if (!useLayout.getState().hydrated || !useSessions.getState().loaded) return;
+    stop();
+    const setup = useSetup.getState();
+    for (const appSessionId of candidates) {
+      const intent = setup.intents.get(appSessionId);
+      if (intent?.kind !== 'create' || intent.lineage !== undefined || intent.launchedBy !== undefined || intent.message === null) continue;
+      if (failureOf(setup, appSessionId) !== null && !useSessions.getState().records.has(appSessionId)) useLayout.getState().openTab({ kind: 'session', appSessionId }, { activate: false });
+    }
+  };
+  off = [useLayout.subscribe(settled), useSessions.subscribe(settled)];
+  settled();
+  return stop;
+}
+
 type LaunchMode = CommandOutput<'session.launchMode'>['mode'];
 
 export function connectSessions(client: MawsBridge = ipc): () => void {
   const setup = connectSetup(client, useSetup, heldToast);
   let live = true;
+  let stopReopening = () => {};
   let modeOf!: (mode: LaunchMode) => void;
   const mode = new Promise<LaunchMode>((resolve) => (modeOf = resolve));
   // U13a: in launch mode `index` only (mode `scenario`'s stub sessions are not New chats); `known` waits for it too, so a
@@ -121,7 +142,11 @@ export function connectSessions(client: MawsBridge = ipc): () => void {
   // mode is known
   const emptied = setup.known.then(() => {
     const candidates = [...useSetup.getState().intents.keys()];
-    return mode.then((m) => (live && m === 'index' ? discardEmptyIntents(client, candidates) : undefined));
+    return mode.then((m) => {
+      if (!live || m !== 'index') return undefined;
+      stopReopening = reopenUnsent(candidates);
+      return discardEmptyIntents(client, candidates);
+    });
   });
   let disconnected!: () => void;
   const gone = new Promise<void>((resolve) => (disconnected = resolve));
@@ -153,6 +178,7 @@ export function connectSessions(client: MawsBridge = ipc): () => void {
   }, client);
   return () => {
     live = false;
+    stopReopening();
     disconnected();
     if (sweepRun === sweep) sweepRun = null;
     stopAsking();

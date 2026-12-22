@@ -340,6 +340,10 @@ export const ADDED_COLUMNS: readonly AddedColumn[] = [
   // no transcript yet (phase 1), cleared when the successor's first summary lands (phase 2). Null means the engine
   // session id; a build from before never writes it, and reads the row as its engine session's.
   { table: 'sessions', column: 'described_session_id', definition: 'TEXT' },
+  // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The facts it needs"): the
+  // transcript's facts of the person (`PersonFacts`, JSON), stamped with the size and mtime the same write stores and
+  // believed only while they are the row's, as `launch_folder` is: a build from before moves those and never writes this
+  { table: 'sessions', column: 'person_facts', definition: 'TEXT' },
 ];
 
 // A table added without moving `user_version` (P5 O8 M7b; the spec's Decision Log, the architect's rulings on M7b Task
@@ -431,6 +435,26 @@ CREATE TABLE IF NOT EXISTS session_continuations (
 );
 CREATE INDEX IF NOT EXISTS session_continuations_app ON session_continuations(app_id);
 CREATE INDEX IF NOT EXISTS session_continuations_successor ON session_continuations(successor);
+`,
+  },
+  // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Stored state";
+  // src/services/triage/store.ts): what the person did with each session last. `session` is this machine's bare app id or
+  // another machine's address, so there is no foreign key; `covers` (JSON) is what the act does not come back for;
+  // `previous` (JSON) the state, end, time and cover it replaced, which an undo restores; `written_at` when this row was
+  // written, which an undo moves and `at` does not. `engine_session_id` follows the local transcript across bindings.
+  // `triage_handovers` keeps the ids of the terminal's hand-over files
+  // that were applied, so a crash before a file's removal applies it once.
+  {
+    table: 'session_triage',
+    sql: `
+CREATE TABLE IF NOT EXISTS session_triage (session TEXT PRIMARY KEY, state TEXT NOT NULL, until TEXT, at TEXT NOT NULL, covers TEXT NOT NULL,
+  revision INTEGER NOT NULL, previous TEXT, written_at TEXT NOT NULL, engine_session_id TEXT);
+`,
+  },
+  {
+    table: 'triage_handovers',
+    sql: `
+CREATE TABLE IF NOT EXISTS triage_handovers (id TEXT PRIMARY KEY, at TEXT NOT NULL);
 `,
   },
 ];

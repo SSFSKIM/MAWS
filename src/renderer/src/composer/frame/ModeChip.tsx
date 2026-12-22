@@ -62,7 +62,7 @@ export function ModeChip({ appSessionId, binding, onOpen }: { appSessionId: AppS
           tooltip, which keyboard focus opens; what the name does not say is its description */}
       <Tip content={refusal ?? why} description={refusal ? null : why}>
         <Popover.Trigger aria-label={mode === null ? 'Permission mode not reported' : `Permission mode ${mode}${refusal ? ` · ${refusal}` : ''}`} className={`${CHIP} shrink-0`}>
-          <Mark className={refusal ? 'size-4.5 text-warning' : 'size-4.5'}>
+          <Mark className={refusal ? 'size-4 text-warning' : 'size-4'}>
             <path d="M10 1.8C8.1 3 5.9 3.9 3.2 4.4v4.4c0 4.8 3 7.5 6.8 9.4 3.8-1.9 6.8-4.6 6.8-9.4V4.4C14.1 3.9 11.9 3 10 1.8Z" />
             {refusal ? (
               <path d="M10 6.1v3.6m0 3.1v.01" strokeWidth="2" />

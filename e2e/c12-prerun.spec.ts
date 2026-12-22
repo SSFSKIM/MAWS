@@ -166,7 +166,7 @@ async function recordOf(page: Page, sessionId: string, timeout = 30_000): Promis
   return found!;
 }
 
-// A project's session rows in the sidebar (W11: the project expanded in place; at most eight show), by their bare ids
+// A project's session rows in the sidebar (W11: the project expanded in place), by their bare ids
 // (the rows name addresses).
 async function projectRows(page: Page, projectName: string): Promise<string[]> {
   await showProjectList(page);
@@ -208,9 +208,7 @@ test('§10.1 terminal-started sessions show under their projects, the live one f
     const southRows = await projectRows(page, 'south');
     expect(northRows.sort()).toEqual([ids.northOne!, ids.northLive!].sort());
     expect(southRows).toEqual([ids.southOne!]);
-    const liveRow = await rowOf(page, ids.northLive!);
-    await expect(liveRow.getByRole('img', { name: 'Live in terminal' })).toBeVisible({ timeout: 20_000 });
-    // W5: the holder line left the one-line row for its hover card.
+    // Who runs it is in the row's hover card: its mark says whether something runs, not where.
     const liveCard = await hoverCardOf(page, ids.northLive!);
     await expect(liveCard.getByTestId('hover-activity')).toHaveText('Running in Terminal'); // the word cut (W75): who runs it, no pid
     await main(page).hover({ position: { x: 400, y: 300 } });
@@ -265,6 +263,7 @@ test('§10.1 real store, read only', async () => {
     const board = (await openOverview(page)).getByRole('list', { name: 'Overview' });
     await expect(board.locator('[data-overview-row]').first()).toBeVisible({ timeout: 120_000 });
     const firstCardMs = Date.now() - launchedAt;
+    await showProjectList(page); // the app opens on the Attention view
     const projectList = sidebar(page).locator('[data-kind="project"]');
     await expect(projectList.first()).toBeVisible({ timeout: 120_000 });
     const firstProjectMs = Date.now() - launchedAt;
@@ -289,25 +288,12 @@ test('§10.1 real store, read only', async () => {
     await showProjectList(page); // W11: five projects, then the rest behind "Show more"
     const projectRowsShown = await sidebar(page).locator('[data-kind="project"][data-menu^="project:"]').count(); // not a machine's own row (P5 O6 M5)
     const cards = await board.locator('[data-overview-row]').count();
-    // W11: session rows show inside each expanded project (eight at most), so the foreign glyphs are counted project by
-    // project (the machine's own row too), each reached by its row's id, taken once: the list reorders as the owner's sessions
-    // work. Each project is collapsed again after its count.
-    let foreignGlyphs = 0;
-    for (const key of await projectList.evaluateAll((els) => els.map((el) => el.getAttribute('data-tree-id')!))) {
-      const project = sidebar(page).locator(`[data-kind="project"][data-tree-id="${key}"]`);
-      const line = project.locator('[data-project-line]');
-      const wasOpen = (await project.getAttribute('aria-expanded')) === 'true';
-      if (!wasOpen) await line.click();
-      await expect(project).toHaveAttribute('aria-expanded', 'true');
-      foreignGlyphs += await project.getByRole('img', { name: /^Live (in terminal|as background job)$/ }).count();
-      if (!wasOpen) await line.click();
-    }
     await page.screenshot({ path: join(outside, 'prerun-10.1-realstore-light.png') });
     const engineSessions = value(await invoke(page, 'engine.sessions', undefined));
     rec.note('10.1.realstore', {
       counts: {
         projects: projects.length, projectsVisible: projects.filter((p) => !(p as { hidden?: boolean }).hidden).length, projectRowsShown, sessions: sessions.length,
-        foreignLive: foreign, foreignGlyphsInSidebar: foreignGlyphs, overviewCards: cards,
+        foreignLive: foreign, overviewCards: cards,
       },
       timingMs: { firstWindow: firstWindowMs, shellVisible: shellMs, firstOverviewCard: firstCardMs, firstProjectRow: firstProjectMs, indexSettled: settledMs },
       engineSessionsAtEnd: engineSessions.length,
@@ -966,14 +952,11 @@ test('§10.5 the archived deep session resumes from a terminal with claude --res
     await step('archive the deep session', async () => {
       await (await rowOf(page, id!)).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
-      const sheet = page.getByRole('dialog', { name: /^Archive “/ });
-      await expect(sheet).toBeVisible();
-      await sheet.getByRole('button', { name: 'Archive', exact: true }).click();
+      // no question: the session is opened by this launch and nothing of it is under way
       await expect.poll(async () => (await records(page, true)).find((r) => r.appId === id)?.archived, { timeout: 30_000 }).toBe(true);
-      const cleanup = page.getByRole('dialog');
-      const offered = await cleanup.isVisible();
-      out.archive = { archived: true, cleanupDialogOffered: offered, cleanupTitle: offered ? await cleanup.getAttribute('aria-label') : null };
-      if (offered) await page.keyboard.press('Escape'); // the worktree stays for the terminal
+      // and no cleanup is offered after it: the worktree stays, for the terminal here
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      out.archive = { archived: true };
     });
 
     await step(`claude --resume in the worktree (${ENGINE_VERSION} under the scratch home)`, async () => {

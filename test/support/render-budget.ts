@@ -79,7 +79,8 @@ export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>
  * - `catchUp`: the first commit after it is shown again draws its latest state, once for each instance on screen (two
  *   tab strips, one of every other surface). The transcript and the composer draw exactly once: they held still away.
  * - `measure`: the commits layout adds in the same task, once each: the transcript's virtual list measuring the rows the
- *   catch-up drew, and the composer's anchored menus measuring their anchors.
+ *   catch-up drew, the composer's anchored menus measuring their anchors, and the sidebar's marks (`sidebar/tree.ts`):
+ *   the row that is selected again draws by itself, so no other row of the list does.
  * - `highlight`: the code highlighter's answer to a fence the catch-up drew new, a commit of its own after it.
  * - `clockTick`: the working turn's clock, which ticks at each whole second on a shown transcript.
  * Nothing else commits in that second.
@@ -87,7 +88,7 @@ export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>
 export const RETURN_BUDGET = {
   catchUp: { sidebar: 1, tabs: 2, transcript: 1, composer: 1, channel: 1, cards: 1, panel: 1 } as Record<Surface, number>,
   exactCatchUp: ['transcript', 'composer'] as readonly Surface[],
-  measure: { transcript: 1, composer: 1 } as Partial<Record<Surface, number>>,
+  measure: { transcript: 1, composer: 1, sidebar: 1 } as Partial<Record<Surface, number>>,
   highlight: { transcript: 1 } as Partial<Record<Surface, number>>,
   clockTick: { transcript: 1 } as Partial<Record<Surface, number>>,
 };

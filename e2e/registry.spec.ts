@@ -183,8 +183,9 @@ test('registry: a project with no folder here is a row naming its machines; miss
       const { page } = maws;
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'light'); // the app's default
       const sidebar = sidebarOf(page);
-      await expect(page.locator(`[data-menu="project:${await addressed(page, PROJECT_ID)}"]`).first()).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 15_000 });
       await showProjectList(page);
+      await expect(page.locator(`[data-menu="project:${await addressed(page, PROJECT_ID)}"]`).first()).toBeVisible({ timeout: 15_000 });
 
       // One row per project id, each naming its machines, this Mac's first; one that is off said offline.
       const scrape = projectRow(page, SCRAPE_NAME);

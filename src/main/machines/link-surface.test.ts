@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { gradeOf } from '@shared/ipc/grades';
 import { REGISTRY } from '@shared/ipc/registry';
 import { routeOf } from '@shared/ipc/routes';
+import { commands as triage } from '@shared/ipc/names/triage';
 import type { CommandName } from '@shared/ipc/schema';
 import { CLIENT_EVENTS, LINK_EVENTS, LINK_REGISTRY, onLink } from './link-surface';
 
@@ -21,16 +22,16 @@ describe('the link surface', () => {
     for (const name of ['session.eventBatch', 'session.changed', 'session.projects.changed', 'attention.changed', 'engine.hostState', 'pty.hostState', 'pty.data', 'pty.exit', 'fs.sessionChanged', 'git.changed', 'files.changed', 'scm.remote.output', 'ownerChannel.changed']) {
       expect(LINK_EVENTS, name).toContain(name);
     }
-    for (const name of ['layout.saveAll', 'voice.event', 'browser.tabs.changed', 'attention.navigate', 'attention.notified', 'maws.pane.show', 'settings.changed', 'settings.usageChanged', 'engine.budget', 'host.status', 'host.supervisorStatus', 'machines.changed', 'taskBoard.changed' /* the Task Board's B3 M1: this machine's board, its own app's */, 'peers.changed', 'peers.listingChanged' /* the Peers spec's M1: main's projection, and the machine's listing to its own app */]) {
+    for (const name of ['layout.saveAll', 'voice.event', 'browser.tabs.changed', 'attention.navigate', 'attention.notified', 'maws.pane.show', 'settings.changed', 'settings.usageChanged', 'engine.budget', 'host.status', 'host.supervisorStatus', 'machines.changed', 'triage.changed' /* the attention sidebar */, 'taskBoard.changed' /* the Task Board's B3 M1: this machine's board, its own app's */, 'peers.changed', 'peers.listingChanged' /* the Peers spec's M1: main's projection, and the machine's listing to its own app */]) {
       expect(CLIENT_EVENTS, name).toContain(name);
     }
   });
 
-  it('presents every command that is neither client nor internal, as owner machine, with its own schemas', () => {
-    const expected = Object.keys(REGISTRY.commands).filter((name) => routeOf(name as CommandName) !== 'client' && gradeOf(name) !== 'internal' && !REGISTRY.mainOnly.has(name)).sort();
+  it('presents every command that is neither client nor internal nor the person’s own triage, as owner machine, with its own schemas', () => {
+    const expected = Object.keys(REGISTRY.commands).filter((name) => routeOf(name as CommandName) !== 'client' && gradeOf(name) !== 'internal' && !REGISTRY.mainOnly.has(name) && !name.startsWith('triage.')).sort();
     expect(Object.keys(LINK_REGISTRY.commands).sort()).toEqual(expected);
     expect(expected).toEqual(expect.arrayContaining(['session.list', 'session.drafts.get', 'machine.identity', 'engine.sessions', 'pty.spawn', 'git.status']));
-    for (const name of ['machines.list', 'browser.tabs.list', 'attention.viewing', 'engine.configure', 'host.configure']) expect(onLink(name), name).toBe(false);
+    for (const name of ['machines.list', 'browser.tabs.list', 'attention.viewing', 'engine.configure', 'host.configure', ...triage]) expect(onLink(name), name).toBe(false);
     for (const [name, spec] of Object.entries(LINK_REGISTRY.commands)) {
       const own = REGISTRY.commands[name as CommandName];
       expect(spec.owner, name).toBe('machine');
