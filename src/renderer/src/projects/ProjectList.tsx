@@ -1,9 +1,12 @@
 // One project's sessions, by place, each to look at, answer, put away or open, and a field that starts another
 // (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The Projects page and one project's list"). To look at
 // one is not to read it: a selected session's status is drawn beside the list and nothing is marked, and only opening it
-// shows it. The list holds its order while the person is in it (./order.ts).
+// shows it. The list holds its order while the person is in it (./order.ts). A heading takes a session dropped on it, as
+// the sidebar's do (../sidebar/drop.ts); an empty section that could take it shows its heading for as long as it is dragged.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
+import { SIDEBAR } from '../sidebar/copy';
+import { couldTake, useDropTarget, type DropPlace } from '../sidebar/drop';
 import { PLACE_WORDS, QUIET_WORDS } from '../triage/copy';
 import { countsOf, placementOf, placements, type PlacementKey } from '../triage/groups';
 import type { GroupKey, Listing } from '../triage/places';
@@ -32,12 +35,14 @@ export function ProjectList({ project }: { project: GroupKey }) {
   const of = useProjectRows(project);
   const { arranged, staying, stay, release } = useStay(of);
   const [on, setOn] = useState({ pointer: false, keyboard: false });
-  const placed = useHeldPlacement(arranged, on.pointer || on.keyboard);
+  const [drag, setDrag] = useState<{ id: AppSessionId; open: boolean } | null>(null); // `open`: the empty headings show
+  const dragged = drag?.id ?? null;
+  const [at, setAt] = useState<AppSessionId | null>(null);
+  const { placed, unlisted } = useHeldPlacement(arranged, { pointer: on.pointer || drag !== null, keyboard: on.keyboard, focused: on.keyboard ? at : null, staying });
   const counts = placements(of.values());
   const [folded, setFolded] = useState<ReadonlySet<PlacementKey>>(new Set(['quiet']));
   const [shown, setShown] = useState(FIRST);
   const [selected, setSelected] = useState<AppSessionId | null>(null);
-  const [at, setAt] = useState<AppSessionId | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const focused = useRef<Focused | null>(null);
 
@@ -58,6 +63,20 @@ export function ProjectList({ project }: { project: GroupKey }) {
     focused.current = null;
     rows[Math.min(had.index, rows.length - 1)]?.focus({ preventScroll: true });
   });
+
+  // A list that changes as a drag starts ends it, so the empty headings come a moment later. The dragged row may be gone
+  // by the end, moved by its own drop, and then says nothing of it: the pointer that moves again does.
+  useEffect(() => {
+    if (dragged === null) return;
+    const timer = setTimeout(() => setDrag({ id: dragged, open: true }));
+    const end = () => setDrag(null);
+    const ends = ['drop', 'dragend', 'pointermove'] as const;
+    for (const name of ends) window.addEventListener(name, end);
+    return () => {
+      clearTimeout(timer);
+      for (const name of ends) window.removeEventListener(name, end);
+    };
+  }, [dragged]);
 
   const go = (row: HTMLElement | undefined) => {
     if (row === undefined) return;
@@ -101,7 +120,7 @@ export function ProjectList({ project }: { project: GroupKey }) {
     // a row that waits for the pointer or the keyboard to leave it says its new place, not its section's
     const now = placementOf(live);
     return (
-      <SessionListRow key={row.id} listing={live} place={now === null ? word : WORDS[now]} selected={selected === row.id} stop={stop === row.id} onPress={press} onOpen={openSessionTab} onKey={key} />
+      <SessionListRow key={row.id} listing={live} place={now === null ? word : WORDS[now]} selected={selected === row.id} stop={stop === row.id} onPress={press} onOpen={openSessionTab} onKey={key} onDrag={(id) => setDrag({ id, open: false })} />
     );
   });
   const body = (part: PlacementKey, word: string) => {
@@ -122,20 +141,22 @@ export function ProjectList({ project }: { project: GroupKey }) {
     if (!next.delete(part)) next.add(part);
     return next;
   });
-  const place = (part: Exclude<PlacementKey, 'quiet'>) => {
-    const quiet = part === 'snoozed' ? placed.quiet.length : 0;
-    if (placed[part].length + quiet === 0) return null;
+  const quietIn = (part: PlacementKey) => (part === 'snoozed' ? placed.quiet.length : 0);
+  const headed = (part: DropPlace) => placed[part].length + quietIn(part) > 0 || (drag?.open === true && couldTake(part, drag.id));
+  const place = (part: DropPlace) => {
+    const quiet = quietIn(part);
+    if (!headed(part)) return null;
     return (
       <section key={part} aria-label={WORDS[part]} className="mb-3.5">
         <h2 className="m-0">
-          <Fold word={WORDS[part]} count={countsOf(counts)[part]} open={!folded.has(part)} onToggle={() => fold(part)} />
+          <Fold word={WORDS[part]} place={part} count={countsOf(counts)[part]} hint={part === 'attention' && unlisted > 0 ? SIDEBAR.unlisted(unlisted) : null} open={!folded.has(part)} onToggle={() => fold(part)} />
         </h2>
         {!folded.has(part) && (
           <>
             {body(part, WORDS[part])}
             {quiet > 0 && (
               <>
-                <h3 className="m-0"><Fold quiet word={QUIET_WORDS} count={counts.quiet.length} open={!folded.has('quiet')} onToggle={() => fold('quiet')} /></h3>
+                <h3 className="m-0"><Fold quiet word={QUIET_WORDS} place="snoozed" count={counts.quiet.length} open={!folded.has('quiet')} onToggle={() => fold('quiet')} /></h3>
                 {!folded.has('quiet') && body('quiet', QUIET_WORDS)}
               </>
             )}
@@ -148,7 +169,13 @@ export function ProjectList({ project }: { project: GroupKey }) {
   return (
     <PageMenu>
       <div className="relative flex min-h-0 flex-1" onKeyDown={escape}>
-        <div className="@container/list flex min-w-0 flex-1 flex-col">
+        <div className="@container/list relative flex min-w-0 flex-1 flex-col">
+          {/* The first that comes to need the person has no heading to be told on. One put among the rows would move them all, so it is drawn over the list's empty corner until they leave it. */}
+          {unlisted > 0 && !headed('attention') && (
+            <h2 className="pointer-events-none absolute top-1.5 right-3.5 z-10 m-0 flex h-7 items-center gap-[7px] rounded-sm bg-bg-overlay px-2.5 text-ui font-semibold text-fg shadow-(--shadow-float)">
+              <span>{WORDS.attention}</span> <span className="font-normal text-fg-faint tabular-nums">{countsOf(counts).attention}</span> <span className="text-ui-sm font-normal text-warning">{SIDEBAR.unlisted(unlisted)}</span>
+            </h2>
+          )}
           <div
             ref={list}
             data-project-list={project}
@@ -186,16 +213,21 @@ export function ProjectList({ project }: { project: GroupKey }) {
   );
 }
 
-function Fold({ word, count, open, quiet = false, onToggle }: { word: string; count: number; open: boolean; quiet?: boolean; onToggle(): void }) {
+interface FoldProps { word: string; place: DropPlace; count: number; hint?: string | null; open: boolean; quiet?: boolean; onToggle(): void }
+function Fold({ word, place, count, hint = null, open, quiet = false, onToggle }: FoldProps) {
+  const { over, handlers } = useDropTarget(place);
   return (
     <button
       type="button"
+      {...handlers}
       aria-expanded={open}
+      data-drop={over || undefined}
       onClick={onToggle}
-      className={`group/fold flex h-[30px] w-full cursor-default items-center gap-[7px] rounded-sm px-2.5 text-left outline-focus -outline-offset-2 focus-visible:outline-2 ${quiet ? 'font-normal text-fg-muted' : 'font-semibold text-fg'}`}
+      className={`group/fold flex h-[30px] w-full cursor-default items-center gap-[7px] rounded-sm px-2.5 text-left -outline-offset-2 focus-visible:outline-2 ${over ? 'bg-accent-soft outline-2 outline-accent' : 'outline-focus'} ${quiet ? 'font-normal text-fg-muted' : 'font-semibold text-fg'}`}
     >
       <span>{word}</span>
       <span className="font-normal text-fg-faint tabular-nums">{count}</span>
+      {hint !== null && <span className="text-ui-sm font-normal text-warning">{hint}</span>}
       <ChevronDownIcon className={`size-3.5 text-fg-faint ${open ? 'opacity-0 group-hover/fold:opacity-100 group-focus-visible/fold:opacity-100' : '-rotate-90'}`} />
     </button>
   );
