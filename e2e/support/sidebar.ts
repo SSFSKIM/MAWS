@@ -12,13 +12,18 @@ import { activeMainTab, mainTabs } from './shell';
 
 export const sidebarOf = (page: Page) => page.locator('[data-region="sidebar"]');
 
-/** Puts one of the sidebar's two views on screen; a search, which stands in place of both, is cleared first. */
+/**
+ * Puts one of the sidebar's two views on screen; a search, which stands in place of both, is cleared first. The builds
+ * before this sidebar, whose windows the cross-build check drives too, list the projects alone and have no switch.
+ */
 export async function showView(page: Page, view: 'Attention' | 'Projects'): Promise<void> {
   const sidebar = sidebarOf(page);
   const tab = sidebar.getByRole('tab', { name: view, exact: true });
+  await expect(sidebar.getByTestId('sidebar-tree')).toBeVisible(); // drawn with the switch, once the sessions are read
   if ((await tab.count()) === 0) {
     const search = sidebar.getByRole('searchbox');
     if ((await search.count()) > 0 && (await search.inputValue()) !== '') await search.fill('');
+    else if (view === 'Projects') return;
   }
   await expect(tab).toBeVisible();
   if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
@@ -30,6 +35,51 @@ export const listHeading = (page: Page, list: 'Needs attention' | 'Working' | 'S
 
 /** A session's row under Needs attention, by its address; the Attention view has to show. It stands for no session that needs nothing. */
 export const needsRow = (page: Page, address: string) => sidebarOf(page).locator(`[data-place="attention"][data-menu="session:${address}"]`);
+
+// What the mark says while something waits for the person's answer (src/renderer/src/attention/glyph.ts). A session that
+// only wrote to them, stopped on an error or came back from a snooze needs them too, and asks nothing.
+const ASKS = /^(Needs approval|Question|Question waiting|Must read|Plan review|Task for you|Needs you(: .+)?)$/;
+
+/**
+ * A session's row under Needs attention while something waits for the person's answer, `asks` its mark's words. One whose
+ * request is answered can stay under Needs attention for another reason, so "nothing waits any more" is this row gone.
+ */
+export const waitingRow = (page: Page, address: string, asks: string | RegExp = ASKS) => needsRow(page, address).filter({ has: page.getByRole('img', { name: asks, exact: true }) });
+
+/**
+ * The Attention view with every one of its lists open: each session it lists is on screen at once, whatever its project.
+ * The pointer leaves the list, which holds still under it.
+ */
+export async function openEveryList(page: Page): Promise<void> {
+  await showView(page, 'Attention');
+  await openHeadings(page, sidebarOf(page).getByRole('tree', { name: 'Attention', exact: true }), ['list:attention', 'list:working', 'list:snoozed', 'list:quiet', 'list:completed']);
+  await page.mouse.move(700, 400);
+}
+
+/** Opens the lists an open project folds: its snoozed sessions, the quiet ones inside them, and its completed ones. The pointer leaves the list. */
+export async function openFolds(page: Page, project: Locator): Promise<void> {
+  await openHeadings(page, project, ['fold:snoozed', 'fold:quiet', 'fold:completed']);
+  await page.mouse.move(700, 400);
+}
+
+async function openHeadings(page: Page, within: Locator, ids: readonly string[]): Promise<void> {
+  for (const id of ids) {
+    const heading = within.locator(`[data-tree-id="${id}"]`);
+    if ((await heading.count()) === 0) continue;
+    if ((await heading.getAttribute('aria-expanded')) !== 'true') await heading.click();
+    await expect(heading).toHaveAttribute('aria-expanded', 'true');
+    await settled(page);
+  }
+}
+
+/** The same row in either sidebar, for a scene that drives an earlier build's window too: there, the session's in its "Needs you" block. */
+export async function waitingRowInEither(page: Page, address: string): Promise<Locator> {
+  const earlier = sidebarOf(page).locator(`[data-needs-you="${address}"]`);
+  await expect(sidebarOf(page).getByTestId('sidebar-tree')).toBeVisible({ timeout: 60_000 });
+  if ((await sidebarOf(page).getByRole('tablist', { name: 'Sidebar view' }).count()) === 0) return earlier;
+  await showView(page, 'Attention');
+  return waitingRow(page, address);
+}
 
 // The row of a project, by name (a machine's own row included, named after the machine: P5 O6 M5). The row holds its sessions once expanded.
 export const projectRow = (page: Page, name: string) => sidebarOf(page).locator(`[data-kind="project"][aria-label="${name}"]`);
@@ -100,7 +150,8 @@ export async function closeProject(page: Page, name: string): Promise<void> {
 
 // The "+" on a project's row, revealed on hover: New chat in that project. The click makes the session first (a round
 // trip to main) and only then opens its tab, selected, so this returns once that tab is the selected one: a step taken
-// before it would lose its own tab to it (the library's, presentations-comments.spec.ts:248 on 2026-10-30).
+// before it would lose its own tab to it (the library's, presentations-comments.spec.ts:248 on 2026-10-30). The pointer
+// leaves the list, which under it holds back a session it did not start itself, as one started over the raw bridge.
 export async function newChatIn(page: Page, name: string): Promise<void> {
   await selectDiscoveredProject(page, name);
   await showProjectList(page);
@@ -113,6 +164,7 @@ export async function newChatIn(page: Page, name: string): Promise<void> {
       return id !== null && id.startsWith('session:') && !before.has(id);
     }, { message: `the new chat in ${name} is the selected tab` })
     .toBe(true);
+  await page.mouse.move(700, 400);
 }
 
 export type SessionMatch = string | { appSessionId: string };
