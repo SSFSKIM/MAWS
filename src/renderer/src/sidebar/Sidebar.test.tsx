@@ -4,7 +4,7 @@ import { accessibleDescription, accessibleText } from '../test-support/accessibl
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { REL } from '../test-support/relative-time';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
-import { ProjectRecordSchema, type PreloadBridge, type ProjectRecord } from '@shared/ipc/schema';
+import { type PreloadBridge, type ProjectRecord } from '@shared/ipc/schema';
 import { SessionRecordSchema, type SessionRecord } from '@shared/graph/session';
 import { addressOf, compileAddressing } from '@shared/machine/address';
 import { fakeClient } from '../../../../test/support/fake-client';
@@ -19,7 +19,7 @@ import { registerEmptyChats, registerSessionCreator } from '../keymap/actions-ru
 import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { resetRemoteSpawn, spawnTargetOf } from '../sessions/remote-spawn'; // the project registry's M11
 import { SessionDialogs } from '../sessions/SessionDialogs';
-import { digest, item, project, record, remoteRow, status } from '../../../../test/support/builders';
+import { digest, project, record, remoteRow, status } from '../../../../test/support/builders';
 import { registerRemoteOpener } from '../sessions/remote-openers'; // P5 O8 M2
 import { registerGatewayActions } from '../gateway/actions'; // UX wave U7b: the gear's real handler
 import { useAttention } from '../stores/attention';
@@ -56,7 +56,6 @@ const idOf = (title: string) => page.sessions.find((r) => r.title.text === title
 const bareIdOf = (title: string) => nine.sessions.find((r) => r.title.text === title)!.appId;
 const recordOnPage = (record: SessionRecord) => compileAddressing(SessionRecordSchema).lift(record, TEST_MACHINE) as SessionRecord;
 const recordAsMain = (record: SessionRecord) => compileAddressing(SessionRecordSchema).lower(record).value;
-const projectOnPage = (project: ProjectRecord) => compileAddressing(ProjectRecordSchema).lift(project, TEST_MACHINE) as ProjectRecord;
 const offs: (() => void)[] = [];
 
 const projectsTree = () => screen.getByRole('tree', { name: 'Projects' });

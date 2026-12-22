@@ -345,7 +345,7 @@ function SidebarBody() {
       onPick: (id) => setPicked({ id, over: selectedTab }),
       stay,
       onLeave: (id) => staying === id && release(),
-      onDrag: setDragged,
+      onDrag: (id) => setDragged(id),
     };
   });
   const [tree] = useState((): TreeContextValue => ({
@@ -519,7 +519,7 @@ function SidebarBody() {
                 if (target) setMenuTarget(target);
                 else event.preventDefault(); // no row, no menu
               }}
-              className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-width:none]"
+              className="min-h-0 flex-1 overflow-y-auto px-2 [scrollbar-width:none]" /* no padding at its foot: the headings stick to it */
             >
               {!inProjects ? (
                 <div role="tree" aria-label={SIDEBAR.attention} onKeyDown={onTreeKeyDown} onClickCapture={() => setPicked(null)}>
@@ -536,7 +536,7 @@ function SidebarBody() {
                   )}
                   {listable.length === 0 && !searching && !reconnecting && <EmptyProjects /* not while this Mac's read is refused */ />}
                   {listed.length > 0 && (
-                    <div role="tree" aria-label={SIDEBAR.projects} onKeyDown={onTreeKeyDown} onClickCapture={() => setPicked(null)} /* a listed row picks itself after this */ className="flex flex-col gap-px">
+                    <div role="tree" aria-label={SIDEBAR.projects} onKeyDown={onTreeKeyDown} onClickCapture={() => setPicked(null)} /* a listed row picks itself after this */ className="flex flex-col gap-px last:pb-2">
                       {shown.map(({ entry, open, found }, at) => (
                         <Fragment key={entry.key}>
                           {at === moreAt && moreProjects}
@@ -547,7 +547,7 @@ function SidebarBody() {
                     </div>
                   )}
                   {!searching && (
-                    <div className="mt-1">
+                    <div className="mt-1 pb-2">
                       {(hiddenProjects.length > 0 || registry.removals.length > 0) && <EndLink onPress={() => openDialog({ kind: 'hiddenProjects' })}>Hidden projects…</EndLink>}
                       <EndLink onPress={() => openDialog({ kind: 'archived', projectId: null })}>{SIDEBAR.archived}</EndLink>
                     </div>

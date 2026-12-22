@@ -38,7 +38,7 @@ beforeEach(() => {
   revision = 0;
   fake = fakeClient({
     // As src/services/triage/store.ts answers an act
-    'triage.act': ({ standing: _standing, ...asked }: Record<string, unknown>) => ({ entry: { ...asked, at: new Date().toISOString(), revision: (revision += 1), undoable: true }, changed: true }),
+    'triage.act': (asked: Record<string, unknown>) => ({ entry: { ...asked, standing: undefined, at: new Date().toISOString(), revision: (revision += 1), undoable: true }, changed: true }),
     'session.archive': ({ appSessionId }: { appSessionId: AppSessionId }) => {
       const known = useSessions.getState().records.get(at(appSessionId))!;
       useSessions.getState().applyChanged({ record: { ...known, archived: true }, cause: 'update', revision: useSessions.getState().revision + 1 }, TEST_MACHINE);

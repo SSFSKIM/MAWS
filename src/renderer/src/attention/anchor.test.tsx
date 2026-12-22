@@ -3,7 +3,7 @@
 // transcript has its history (a notification's click, ⌘⇧J, the Needs-you row, the Overview card's Open session). The
 // Needs-you row reads the item's summary; the Overview card offers Mark read for a must-read and answers nothing; the
 // composer neither docks nor shows a notice for either.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';

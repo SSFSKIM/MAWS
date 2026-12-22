@@ -43,8 +43,6 @@ const machineName = (m: MachineRef) => NAMES.get(m) ?? m;
 const input = (over: Partial<ProjectListInput> = {}): ProjectListInput => ({ records, digests, projects: byId, local: TEST_MACHINE, machineName, ...over });
 const base = input();
 const mapOf = (list: ProjectRecord[]) => new Map(list.map((p) => [p.id, p]));
-const titleOf = (id: AppSessionId) => records.get(id)?.title.text ?? id;
-const titles = (list: { appId: AppSessionId }[]) => list.map((r) => titleOf(r.appId));
 const LOCAL_ROW = machineKey(TEST_MACHINE);
 
 // A project and a session on either machine (their ids are addresses, as the page holds them).
