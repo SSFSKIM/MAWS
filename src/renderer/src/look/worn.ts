@@ -3,7 +3,6 @@
 // the line that says whose it is, the sound) reads this one answer, so they change together in one commit.
 import { useEffect } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { ResolvedTheme } from '@shared/ipc/schema';
 import { pageOpen, useLayout } from '../stores/layout';
 import { sessionsInView } from '../stores/layout-model';
 import { useSettings } from '../stores/settings';
@@ -24,7 +23,7 @@ export interface Worn {
   unknown: readonly string[];
 }
 
-export function wear(session: AppSessionId, look: Look, resolved: ResolvedTheme, code: (name: string) => Tokens | undefined): Worn {
+export function wear(session: AppSessionId, look: Look, resolved: Mode, code: (name: string) => Tokens | undefined): Worn {
   const modes = modesOf(look.colors);
   const mode = look.mode ?? (modes.length === 1 ? modes[0]! : resolved);
   const own = ownTokens(mode);
@@ -37,7 +36,7 @@ export function wear(session: AppSessionId, look: Look, resolved: ResolvedTheme,
 
 // The last answer, shared by everything that reads it
 let last: { of: readonly unknown[]; worn: Worn } | null = null;
-function wearOnce(session: AppSessionId, look: Look, resolved: ResolvedTheme, loaded: ReadonlyMap<string, Tokens>): Worn {
+function wearOnce(session: AppSessionId, look: Look, resolved: Mode, loaded: ReadonlyMap<string, Tokens>): Worn {
   const of = [session, look, resolved, loaded];
   if (last === null || last.of.some((part, index) => part !== of[index])) last = { of, worn: wear(session, look, resolved, (name) => loaded.get(name)) };
   return last.worn;

@@ -2,10 +2,9 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { PreloadBridge } from '@shared/ipc/schema';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { item } from '../../../../test/support/builders';
-import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
+import type { FakeClient } from '../../../../test/support/fake-client';
 import { useAttention } from '../stores/attention';
 import { useSettings } from '../stores/settings';
 import { SILENT, useLookChoices } from './choices';
@@ -15,12 +14,17 @@ import type { Worn } from './worn';
 
 const player: { [K in keyof LookPlayer]: ReturnType<typeof vi.fn> } = { volume: vi.fn(), cue: vi.fn(), ambience: vi.fn(), close: vi.fn() };
 vi.mock('./sound', async (real) => ({ ...(await real<typeof import('./sound')>()), createLookPlayer: () => player }));
+vi.mock('../ipc/client', async (real) => {
+  const { fakeClient } = await import('../../../../test/support/fake-client');
+  const fake = fakeClient();
+  return { ...(await real<typeof import('../ipc/client')>()), ipc: fake.client, fake };
+});
 const { LookSound } = await import('./LookSound');
+const { fake } = (await import('../ipc/client')) as unknown as { fake: FakeClient };
 
 const A = 'app-a' as AppSessionId;
 const sound = { ambience: { layers: [{ wave: 'pink', drone: true }] }, cues: { send: { layers: [] }, done: { layers: [] }, error: { layers: [] } } };
 const worn = { session: A, look: { mod: 'pond', mode: null, sound }, mode: 'light', tokens: {}, all: {}, messages: {}, refused: null, unknown: [] } as Worn;
-let fake: FakeClient;
 const happens = (event: Record<string, unknown>, id = A) => fake.event('session.eventBatch', { appSessionId: id, events: [{ agentId: null, at: new Date().toISOString(), ...event }] });
 const audible = (on: boolean) =>
   useSettings.setState({ state: { settings: { ...SETTINGS_DEFAULTS_V21, notifications: { ...SETTINGS_DEFAULTS_V21.notifications, sound: on } }, resolvedTheme: 'light' } as never });
@@ -29,15 +33,12 @@ beforeEach(() => {
   for (const spy of Object.values(player)) spy.mockClear();
   vi.stubGlobal('AudioContext', class { resume = () => Promise.resolve(); });
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-  fake = fakeClient();
-  window.maws = fake.client as unknown as PreloadBridge;
   audible(true);
   useLookChoices.setState({ known: true, off: new Set(), sound: { ...SILENT, on: true } });
 });
 afterEach(() => {
   cleanup();
   useAttention.setState({ bySession: new Map() } as never);
-  delete (window as { maws?: PreloadBridge }).maws;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

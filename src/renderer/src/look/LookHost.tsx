@@ -5,11 +5,10 @@
 // is told by the attribute being set again whenever the colours change.
 import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import type { ResolvedTheme } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
 import { useSettings } from '../stores/settings';
 import { useLookChoices } from './choices';
-import type { Tokens } from './colours';
+import type { Mode, Tokens } from './colours';
 import { connectLooks } from './looks';
 import { LookPill, useLookLines } from './LookLine';
 import { LookSound } from './LookSound';
@@ -20,7 +19,7 @@ import './look.css';
 const OPAQUE = /^#[0-9a-f]{6}$/i;
 
 /** Puts the look, or MAWS's own colours, on the root; answers what it set, to be taken off by the next. */
-export function dress(root: HTMLElement, worn: Worn | null, resolved: ResolvedTheme, before: Tokens): Tokens {
+export function dress(root: HTMLElement, worn: Worn | null, resolved: Mode, before: Tokens): Tokens {
   const tokens = worn?.tokens ?? {};
   const mode = worn?.mode ?? resolved;
   let changed = root.dataset.theme !== mode;
@@ -41,7 +40,7 @@ export function dress(root: HTMLElement, worn: Worn | null, resolved: ResolvedTh
 }
 
 /** The page's own colour behind the page, for the native window: null where it is the theme's. */
-export function groundOf(worn: Worn | null, resolved: ResolvedTheme): string | null {
+export function groundOf(worn: Worn | null, resolved: Mode): string | null {
   if (worn === null || worn.refused) return null;
   const page = worn.all.bg;
   return page !== undefined && OPAQUE.test(page) && (worn.tokens.bg !== undefined || worn.mode !== resolved) ? page : null;
