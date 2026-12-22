@@ -28,7 +28,7 @@ import { LINK, NOTE, PullContext, TONE, usePullUi, type PullUi } from './parts';
 import { PullMenu } from './PullMenu';
 import { PictureBudget, PullText } from './PullText';
 import type { Ask } from './quote';
-import { readAgain, usePullsChanged, useView } from './read';
+import { readAgain, useProjects, usePullsChanged, useView } from './read';
 import { Say } from './Say';
 import { authorIn, useAuthors } from './sessions';
 import { ChooseSession } from './sheets';
@@ -41,24 +41,26 @@ const STATE_TONE: Record<PullUi['view']['state'], Tone> = { open: 'good', draft:
 
 export interface PullViewProps {
   pull: PullRef;
-  projects?: PullList['projects']; // this Mac's projects and their repositories, as the list answered them: a session on its branch is found by them
+  projects?: PullList['projects']; // this Mac's projects and their repositories, as the list answered them: a session on its branch is found by them. Without the list, they are read here
   onClose?: () => void;
   beside?: AppSessionId | null; // in a session's space: that session, offered first where nothing says whose it is
   reading?: Reading; // in a tab, which has no body behind another: where the reader was in it
   onRead?: (read: Pick<View, 'repository' | 'number' | 'title' | 'state'>) => void;
 }
-/** The commit a reader stays at (as it was shown), and how far down they are. */
-export interface Reading { at: View | null; top: number }
+/** The tab it is in, the commit its reader stays at (as it was shown), and how far down they are. */
+export interface Reading { place: string; at: View | null; top: number }
 
 /** Keyed by its pull request, so what one view stays at is never another's. */
 export function PullView(props: PullViewProps) {
   return <One key={pullKey(props.pull)} {...props} />;
 }
 
-function One({ pull, projects = NO_PROJECTS, onClose, beside = null, reading, onRead }: PullViewProps) {
+function One({ pull, projects, onClose, beside = null, reading, onRead }: PullViewProps) {
   const { data, isPending, error } = useView(pull);
   usePullsChanged();
-  const authors = useAuthors(projects);
+  const local = useProjects(projects === undefined);
+  const authors = useAuthors(projects ?? local.data?.projects ?? NO_PROJECTS);
+  const place = reading?.place ?? pullKey(pull);
   const [at, setAt] = useState(reading?.at ?? data?.value ?? null); // what is on screen: it stays at its commit until the person moves it
   const [asking, setAsking] = useState<Ask | null>(null);
   const [pictures] = useState(() => new Set<string>());
@@ -77,8 +79,8 @@ function One({ pull, projects = NO_PROJECTS, onClose, beside = null, reading, on
     if (held === null) return null;
     const author = authorIn(authors, held.shown);
     const likely = [...(author.guess === null ? [] : [{ id: author.guess, note: VIEW.guess }]), ...(beside === null || beside === author.guess ? [] : [{ id: beside, note: VIEW.here }])];
-    return { view: held.shown, fresh: held.moved, author, likely, session: author.made, send: (ask) => (author.made === null ? setAsking(ask) : sendAsk(author.made, held.shown, ask)) };
-  }, [held, authors, beside]);
+    return { place, view: held.shown, fresh: held.moved, author, likely, session: author.made, send: (ask) => (author.made === null ? setAsking(ask) : sendAsk(author.made, held.shown, ask)) };
+  }, [place, held, authors, beside]);
 
   const trouble = data?.trouble ?? null;
   const stale = trouble !== null || error !== null ? <Stale words={trouble !== null ? troubleWords(trouble) : error!.message} readAt={data?.readAt ?? null} pull={pull} /> : null;
@@ -129,7 +131,7 @@ function One({ pull, projects = NO_PROJECTS, onClose, beside = null, reading, on
               placeholder={VIEW.say}
               toSession={(words) => ({ about: 'note', words })}
               toGitHub={(body) => ({ act: 'comment', pull: { repository: view.repository, number: view.number }, body })}
-              onPosted={() => showPart(view, 'talk')}
+              onPosted={() => showPart(place, 'talk')}
             />
           </div>
         </div>
@@ -178,13 +180,13 @@ function Facts({ author, guessed }: { author: AppSessionId | null; guessed: bool
 const TAB = 'h-7 shrink-0 cursor-default rounded-sm px-2.5 whitespace-nowrap text-fg-muted outline-focus -outline-offset-2 hover:bg-bg-hover focus-visible:outline-2 data-[state=active]:bg-bg-active data-[state=active]:font-medium data-[state=active]:text-fg';
 
 function Parts() {
-  const { view } = usePullUi();
-  const part = usePulls((s) => s.parts.get(pullKey(view)) ?? 'over');
+  const { place, view } = usePullUi();
+  const part = usePulls((s) => s.parts.get(place) ?? 'over');
   const talk = view.talk.reduce((count, each) => count + (each.kind === 'thread' ? each.remarks.length + each.more : 1), 0);
   const counts: Record<Part, number> = { over: 0, talk, checks: view.checks.length, files: view.files };
   const parts: Part[] = ['over', 'talk', 'checks', 'files'];
   return (
-    <Tabs.Root value={part} onValueChange={(next) => showPart(view, next as Part)}>
+    <Tabs.Root value={part} onValueChange={(next) => showPart(place, next as Part)}>
       <Tabs.List aria-label={VIEW.tabsLabel} className="-mx-2 mb-3.5 flex flex-wrap gap-0.5 border-b border-border px-2 pb-2">
         {parts.map((each) => (
           <Tabs.Trigger key={each} value={each} className={TAB}>

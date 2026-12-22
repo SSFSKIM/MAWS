@@ -5,7 +5,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { pullKey, type CreatedPull, type PullRef } from '@shared/graph/pull-request';
 import type { CommandName, PreloadBridge } from '@shared/ipc/schema';
 import { record } from '../../../../test/support/builders';
@@ -13,15 +13,15 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
 import { ShownProvider } from '../app/shown';
 import { queryClient } from '../ipc/query';
-import { instanceOf, panelHost, registerPanelTool, usePanelHost } from '../panel/host';
+import { connectPanelHost, instanceOf, panelHost, registerPanelTool, usePanelHost } from '../panel/host';
 import { ToolBody } from '../panel/ToolBody';
 import { useComposerStore } from '../stores/composer';
 import { registerElsewhere, useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
-import { A, B, panelOf, resetPanelStores } from '../test-support/panel';
+import { A, B, C, panelOf, resetPanelStores } from '../test-support/panel';
 import { openWebLink } from '../tools/browser/local-link';
 import { head, oid, read, view } from './fixtures';
-import { marksOf, openedBy, PullMark, PullMarks } from './marks';
+import { marksOf, openedBy, PullLine, PullMark, PullMarks } from './marks';
 import { PULL_TOOL, partOfUrl } from './open';
 import { pullTool, type PullTabState } from './PullTool';
 import { resetPulls, usePulls } from './store';
@@ -31,9 +31,9 @@ const THREAD = at('side-thread' as AppSessionId);
 let fake: ReturnType<typeof fakeClient>;
 let given: Partial<Record<CommandName, unknown>>;
 const start = (answers: Partial<Record<CommandName, unknown>>) => {
-  given = { 'layout.openExternal': undefined, 'pulls.tells': { tells: [] }, 'pulls.read': (input: PullRef) => read(view({ repository: input.repository, number: input.number })), ...answers };
+  given = { 'layout.openExternal': undefined, 'pulls.tells': { tells: [] }, 'pulls.projects': { projects: [] }, 'pulls.read': (input: PullRef) => read(view({ repository: input.repository, number: input.number })), ...answers };
   const answer = (name: CommandName) => (input: unknown) => (typeof given[name] === 'function' ? (given[name] as (i: unknown) => unknown)(input) : given[name]);
-  fake = fakeClient(Object.fromEntries((['layout.openExternal', 'pulls.tells', 'pulls.read', 'pulls.states'] as const).map((name) => [name, answer(name)])));
+  fake = fakeClient(Object.fromEntries((['layout.openExternal', 'pulls.tells', 'pulls.projects', 'pulls.read', 'pulls.states'] as const).map((name) => [name, answer(name)])));
   window.maws = fake.client as unknown as PreloadBridge;
 };
 const tabsOf = (session: AppSessionId) => (panelOf(session)?.tabs ?? []).filter(({ toolId }) => toolId === PULL_TOOL);
@@ -63,7 +63,7 @@ describe('a pull request’s address in a conversation', () => {
     openWebLink('https://github.com/Harbor/Atlas/pull/7/files', A, {});
     expect(tabsOf(A).map(({ id }) => id)).toEqual([seven!.id, eight!.id]);
     expect(panelOf(A)!.activeTabId).toBe(seven!.id);
-    expect(usePulls.getState().parts.get('harbor/atlas#7'), 'on the part it names').toBe('files');
+    expect(usePulls.getState().parts.get(seven!.id), 'on the part it names').toBe('files');
     expect(outside()).toEqual([]);
   });
 
@@ -84,6 +84,22 @@ describe('a pull request’s address in a conversation', () => {
     expect(said).toHaveBeenCalledWith(B);
     openWebLink(URL_7, THREAD);
     expect([tabsOf(A).length, tabsOf(THREAD).length], 'a side thread’s stands beside its parent').toEqual([1, 0]);
+  });
+
+  it('changes nothing of the same pull request’s tab in the session on screen', () => {
+    openWebLink(`${URL_7}#issuecomment-1`, A);
+    openWebLink(`${URL_7}/files`, B);
+    const parts = usePulls.getState().parts;
+    expect([parts.get(tabsOf(A)[0]!.id), parts.get(tabsOf(B)[0]!.id), parts.get('harbor/atlas#7')]).toEqual(['talk', 'files', undefined]);
+    // one shown in every session waits for the session it was asked for
+    const off = connectPanelHost();
+    const { id } = tabsOf(A)[0]!;
+    useLayout.getState().setPanelTabPinned(A, id, true);
+    openWebLink(`${URL_7}/checks`, C);
+    expect(usePulls.getState().parts.get(id)).toBe('talk');
+    act(() => useLayout.getState().goTo(C));
+    expect(usePulls.getState().parts.get(id)).toBe('checks');
+    off();
   });
 
   it('knows the part an address names', () => {
@@ -136,6 +152,16 @@ describe('the tab', () => {
     await waitFor(() => expect(fake.invoked('pulls.read')).toHaveLength(1));
   });
 
+  it('offers the session that works on its branch, told by the folders of this Mac’s projects', async () => {
+    const project = at('atlas' as ProjectId);
+    act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(B, { ...record(B), projectId: project, branch: 'work', title: { text: 'tiles', source: 'user' } }) })));
+    given['pulls.projects'] = { projects: [{ projectId: 'atlas', repositories: ['upstream/atlas', 'harbor/atlas'] }] };
+    openWebLink(URL_7, A);
+    render(<Body />);
+    expect(await screen.findByRole('button', { name: 'tiles' })).toBeTruthy();
+    expect(screen.getByText(/^by.*mika$/), 'a guess is no author').toBeTruthy();
+  });
+
   it('offers the session it stands beside first, where nothing says whose it is', async () => {
     openWebLink(URL_7, A);
     render(<Body />);
@@ -165,13 +191,14 @@ describe('the mark on a session’s row', () => {
   });
 
   it('is read in one request while the list is on screen, again when main says something changed, and not at all with nothing to ask', async () => {
-    const both = (shown: boolean) => <QueryClientProvider client={queryClient}><ShownProvider shown={shown}><PullMarks /></ShownProvider><PullMark session={A} /></QueryClientProvider>;
+    const both = (shown: boolean) => <QueryClientProvider client={queryClient}><ShownProvider shown={shown}><PullMarks /></ShownProvider><PullMark session={A} /><PullLine session={A} /></QueryClientProvider>;
     given['pulls.states'] = () => read(stands('open', 'open'));
     const drawn = render(both(true));
     await act(async () => {});
     expect(fake.invoked('pulls.states')).toEqual([]);
     act(() => useSessions.setState({ records: new Map([[A, { ...record(A), pullRequests: [made(1)] }], [B, { ...record(B), pullRequests: [made(2)] }]]) }));
     expect(await screen.findByRole('img', { name: 'Pull request atlas #1, open' })).toBeTruthy();
+    expect(screen.getByTestId('hover-pull').textContent, 'and its card says it').toBe('Pull request atlas #1, open');
     expect(fake.invoked('pulls.states')).toEqual([{ pulls: [{ repository: 'harbor/atlas', number: 1 }, { repository: 'harbor/atlas', number: 2 }] }]);
     given['pulls.states'] = () => read(stands('merged', 'open'));
     act(() => fake.event('pulls.changed', { pulls: [{ repository: 'harbor/atlas', number: 1 }] }));

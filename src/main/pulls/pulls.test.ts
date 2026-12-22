@@ -149,6 +149,16 @@ describe('what the marks on sessions’ rows are read from', () => {
     expect(calls.at(-1)!.input).not.toContain('"p1"');
   });
 
+  it('asks a hundred at once, and lets no merged one stand in for an open one', async () => {
+    const state = github({ [ATLAS]: repository(Array.from({ length: 101 }, (_, i) => pull({ number: i + 1, ...(i < 100 && { state: 'MERGED' as const }) }))) });
+    const { reads, operations } = over(state);
+    const all = Array.from({ length: 101 }, (_, i) => at(i + 1));
+    expect((await reads.states(all)).value!.filter((each) => each.state === 'open')).toEqual([{ ...at(101), state: 'open' }]);
+    clock += 60_000;
+    await reads.states(all);
+    expect(operations(), 'then about the open one alone').toEqual(['States', 'States', 'States']);
+  });
+
   it('is read afresh after an act, and stays as it was last known while GitHub cannot be asked', async () => {
     const state = one({});
     let down = false;

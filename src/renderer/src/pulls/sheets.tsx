@@ -240,8 +240,8 @@ export function ChooseSession({ title, first, only, onPick, onClose }: { title: 
       [...records.values()]
         .filter((record) => !record.archived && (only?.(record.appId) ?? true))
         .map((record) => ({ id: record.appId, title: displayTitle(record), folder: record.directory.split('/').at(-1) ?? '', at: lastActivity(record, digests.get(record.appId)) }))
-        .map((each) => ({ ...each, place: first.findIndex(({ id }) => id === each.id) }))
-        .sort((a, b) => (a.place === -1 ? first.length : a.place) - (b.place === -1 ? first.length : b.place) || b.at - a.at),
+        .map((each) => { const place = first.findIndex(({ id }) => id === each.id); return { ...each, place: place === -1 ? first.length : place, note: first[place]?.note }; })
+        .sort((a, b) => a.place - b.place || b.at - a.at),
     [records, digests, first, only],
   );
   const wanted = like.trim().toLowerCase();
@@ -255,7 +255,7 @@ export function ChooseSession({ title, first, only, onPick, onClose }: { title: 
             <li key={each.id}>
               <button type="button" onClick={() => onPick(each.id)} className="flex min-h-9 w-full cursor-default items-center gap-2 rounded-sm px-2 text-left outline-focus -outline-offset-2 hover:bg-bg-hover focus-visible:outline-2">
                 <span className="min-w-0 flex-1 truncate">{each.title}</span>
-                <span className="shrink-0 text-ui-sm text-fg-muted">{first[each.place]?.note ?? [each.folder, each.at === 0 ? '' : dateFormats().age(Math.max(0, now - each.at))].filter(Boolean).join(' · ')}</span>
+                <span className="shrink-0 text-ui-sm text-fg-muted">{each.note !== undefined ? each.note : [each.folder, each.at === 0 ? '' : dateFormats().age(Math.max(0, now - each.at))].filter(Boolean).join(' · ')}</span>
               </button>
             </li>
           ))}

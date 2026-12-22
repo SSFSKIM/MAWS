@@ -33,6 +33,7 @@ export const Unread = ({ words, busy, again, className }: { words: string; busy:
 export interface Likely { id: AppSessionId; note: string }
 
 export interface PullUi {
+  place: string; // where it is drawn (`usePulls`' parts)
   view: PullView; // as shown: at the commit the view stays at
   fresh: boolean; // newer commits arrived: nothing is merged or approved until they are looked at
   author: Author;

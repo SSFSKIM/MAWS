@@ -39,7 +39,7 @@ The approved drawing is [the clickable mockup](../../../mockups/pull-requests.ht
 
 **The page**, beside Projects in the left sidebar: open pull requests of every project's GitHub repository, grouped as Ready to merge, Something to settle, Checks running or draft, with finished ones apart. A row says title, repository, number, session, age and the one thing in the way. It offers merge when ready, "Go to session", selection of several to merge or close, and search. A row opens beside the list. Merging several reports each result, and one refusal stops none of the others.
 
-**In a session:** a link to a pull request opens it as a tab in the right sidebar of the shown session, or brings the open one forward. ⌘-click opens the browser. A repository without a MAWS project works the same if `gh` can read it. Issue and commit links keep going where they go today. A session's row carries a small mark, coloured by state, while it has an open pull request, and its card's present pull request line opens the tab.
+**In a session:** a link to a pull request opens it as a tab in the right sidebar of the session it was pressed in (2026-12-23, after `ux-session-tabs` rule 6), or brings the open one forward. ⌘-click opens the browser. A repository without a MAWS project works the same if `gh` can read it. Issue and commit links keep going where they go today. A session's row carries a small mark, coloured by state, while it has an open pull request, and its card's present pull request line opens the tab.
 
 ## Direction, not binding
 

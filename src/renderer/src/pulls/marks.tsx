@@ -18,7 +18,7 @@ import { PullIcon } from './icons';
 import { indexAuthors } from './sessions';
 
 const EVERY_MS = 5 * 60_000;
-const AT_ONCE = 100; // the newest
+const AT_MOST = 1_000; // the newest; main asks about none that it knows was merged
 
 export interface PullMark { state: 'open' | 'draft'; words: string }
 type Marks = ReadonlyMap<AppSessionId, PullMark>;
@@ -32,7 +32,7 @@ export function openedBy(records: ReadonlyMap<AppSessionId, SessionRecord>): Ope
     const record = records.get(session)!;
     return record.archived ? [] : [{ session, pull: record.pullRequests!.find((pull) => pullKey(pull) === key)! }];
   });
-  return opened.sort((a, b) => b.pull.at.localeCompare(a.pull.at)).slice(0, AT_ONCE);
+  return opened.sort((a, b) => b.pull.at.localeCompare(a.pull.at)).slice(0, AT_MOST);
 }
 
 export function marksOf(opened: readonly Opened[], stands: readonly PullStand[]): Marks {
@@ -58,14 +58,27 @@ function Reader() {
   const opened = useMemo(() => openedBy(records), [records]);
   const pulls = useMemo(() => opened.map(({ pull: { repository, number } }): PullRef => ({ repository, number })), [opened]);
   const shown = useShown();
-  const { data } = useCommand('pulls.states', { pulls }, { enabled: shown && pulls.length > 0, staleTime: 60_000, refetchInterval: EVERY_MS, refetchIntervalInBackground: false, refetchOnWindowFocus: true, placeholderData: keepPreviousData });
-  useEffect(() => ipc.on('pulls.changed', () => void queryClient.invalidateQueries({ predicate: ({ queryKey }) => queryKey[1] === 'pulls.states' })), []);
+  const some = pulls.length > 0;
+  const { data } = useCommand('pulls.states', { pulls }, { enabled: shown && some, staleTime: 60_000, refetchInterval: EVERY_MS, refetchIntervalInBackground: false, refetchOnWindowFocus: true, placeholderData: keepPreviousData });
+  useEffect(() => (some ? ipc.on('pulls.changed', () => void queryClient.invalidateQueries({ predicate: ({ queryKey }) => queryKey[1] === 'pulls.states' })) : undefined), [some]);
   const stands = data?.value ?? null;
   useEffect(() => {
     if (stands !== null) setMarks(marksOf(opened, stands));
     else if (opened.length === 0) setMarks(NONE);
   }, [opened, stands]);
   return null;
+}
+
+/** The hover card's line, which the row's focus opens: the mark in words. */
+export function PullLine({ session }: { session: AppSessionId }) {
+  const mark = usePullMarks((s) => s.marks.get(session));
+  if (mark === undefined) return null;
+  return (
+    <p data-testid="hover-pull" className="m-0 flex min-w-0 items-center gap-1.5 text-fg-muted">
+      <PullIcon className={`size-[13px] ${mark.state === 'open' ? 'text-success' : 'text-fg-faint'}`} />
+      <span className="min-w-0 truncate">{mark.words}</span>
+    </p>
+  );
 }
 
 export function PullMark({ session }: { session: AppSessionId }) {

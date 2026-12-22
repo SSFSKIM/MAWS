@@ -11,6 +11,7 @@ import { BASES_QUERY, HEAD_QUERY, LABELS_QUERY, listQuery, MORE_CHECKS_QUERY, MO
 export const HELD_MS = 15_000; // an answer younger than this serves another ask
 const COMPUTING_HELD_MS = 3_000; // while GitHub is still working out whether it can be merged
 const REPOSITORIES_AT_ONCE = 20;
+const STATES_AT_ONCE = 100;
 const FIRST_PAGE = 25;
 const NEXT_PAGE = 50;
 const LIST_ROUNDS = 4;
@@ -165,16 +166,19 @@ export class PullReads {
       });
       const fresh = new Map<string, PullStand['state']>();
       let trouble: PullTrouble | null = null;
-      if (due.length > 0) {
-        const { query, variables } = statesQuery(due);
+      for (const batch of chunks(due, STATES_AT_ONCE)) {
+        const { query, variables } = statesQuery(batch);
         const end = await this.deps.gh.read(query, variables);
-        if (end.ok) due.forEach((pull, i) => {
+        if (!end.ok) {
+          trouble = end.trouble;
+          break;
+        }
+        batch.forEach((pull, i) => {
           const state = stateOf(record(record(end.data[`r${i}`])?.pullRequest) ?? {});
           if (state === null) return;
           fresh.set(pullKey(pull), state);
           if (era === this.era) this.stands.set(pullKey(pull), { state, at: began });
         });
-        else trouble = end.trouble;
       }
       const value = pulls.flatMap(({ repository, number }): PullStand[] => {
         const state = fresh.get(pullKey({ repository, number })) ?? this.stands.get(pullKey({ repository, number }))?.state;

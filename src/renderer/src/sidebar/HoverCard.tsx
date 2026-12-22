@@ -48,6 +48,7 @@ import { selectPendingOf, useAttention } from '../stores/attention';
 import { selectSeenAt, useSessions } from '../stores/sessions';
 import { listedTitle, rowBranch, sessionAge } from './derive';
 import { ownerEntries, ownersLabel } from './owners'; // P5 O8 M5
+import { PullLine } from '../pulls/marks';
 import { ReachLine } from './ReachMark'; // P5 O8 M6b
 import { displayTitle } from '../sessions/title';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
@@ -331,6 +332,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
       </WhereLine>
       <Owners appId={appSessionId} />
       <ReachLine address={appSessionId} />
+      <PullLine session={appSessionId} />
       {place &&
         (place.title === null || atRest ? (
           <>

@@ -72,6 +72,7 @@ export const QUERY_COMMANDS = [
   // Pull requests in the app: GitHub's own answers
   'pulls.list',
   'pulls.states',
+  'pulls.projects',
   'pulls.read',
   'pulls.files',
   'pulls.patch',

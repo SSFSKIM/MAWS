@@ -33,6 +33,9 @@ const SHOWN = { staleTime: 10_000, refetchOnMount: 'always', refetchOnWindowFocu
 export const useList = (finished: boolean, also: string[]) =>
   useCommand('pulls.list', { finished, also, again: false }, { ...SHOWN, refetchInterval: EVERY_MS, placeholderData: keepPreviousData });
 
+/** This Mac's projects and their repositories, from their folders alone: for a view that stands without the list. */
+export const useProjects = (enabled: boolean) => useCommand('pulls.projects', {}, { enabled, staleTime: EVERY_MS });
+
 type ReadAnswer = CommandOutput<'pulls.read'>;
 const computing = (view: PullView | null | undefined): boolean => view?.state === 'open' && view.verdict.state === 'computing';
 

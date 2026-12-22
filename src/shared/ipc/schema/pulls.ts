@@ -68,13 +68,14 @@ export const PullRowSchema = z.strictObject({
 });
 export type PullRow = z.infer<typeof PullRowSchema>;
 
+const ProjectRepositoriesSchema = z.strictObject({ projectId: ProjectIdSchema, repositories: z.array(RepositoryNameSchema) });
 export const PullListSchema = z.strictObject({
   rows: z.array(PullRowSchema),
   repositories: z.array(RepositoryNameSchema), // those asked
   refused: z.array(z.strictObject({ repository: RepositoryNameSchema, detail: z.string() })),
   more: z.array(RepositoryNameSchema), // with pull requests past the bound, not read
   // a local project's repositories on GitHub, its own and what it was forked from: a session's branch is matched on them
-  projects: z.array(z.strictObject({ projectId: ProjectIdSchema, repositories: z.array(RepositoryNameSchema) })),
+  projects: z.array(ProjectRepositoriesSchema),
 });
 export type PullList = z.infer<typeof PullListSchema>;
 
@@ -214,7 +215,9 @@ export const commands = {
   // on other machines, which this Mac has no folder to read them from. `again`: the person asked, whatever is held.
   'pulls.list': main(z.strictObject({ finished: z.boolean(), also: z.array(RepositoryNameSchema).max(100), again: z.boolean() }), readOf(PullListSchema)),
   // What each of these stands at, for the marks on their sessions' rows; one GitHub gave no answer for is left out
-  'pulls.states': main(z.strictObject({ pulls: z.array(PullRefSchema).max(100) }), readOf(z.array(PullStandSchema))),
+  'pulls.states': main(z.strictObject({ pulls: z.array(PullRefSchema).max(1_000) }), readOf(z.array(PullStandSchema))),
+  // The list's `projects` alone, from their folders: nothing is asked of GitHub
+  'pulls.projects': main(z.strictObject({}), z.strictObject({ projects: z.array(ProjectRepositoriesSchema) })),
   'pulls.read': main(PullRefSchema.extend({ again: z.boolean() }).strict(), readOf(PullViewSchema)),
   // The files as of `head` against `base`; `moved`: the pull request has another of either now, and its files are not these
   'pulls.files': main(ComparedSchema, readOf(z.strictObject({ files: z.array(PullFileSchema), more: z.number().int().nonnegative(), moved: z.boolean() }))),

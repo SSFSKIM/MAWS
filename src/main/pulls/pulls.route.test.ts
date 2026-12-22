@@ -30,6 +30,7 @@ const SESSION = 'a1111111-1111-4111-8111-111111111111';
 const INPUTS: Record<keyof typeof commands, unknown> = {
   'pulls.list': { finished: false, also: ['harbor/atlas'], again: true },
   'pulls.states': { pulls: [REF] },
+  'pulls.projects': {},
   'pulls.read': { ...REF, again: true },
   'pulls.files': { ...REF, head: HEAD, base: 'main', baseOid: null },
   'pulls.patch': { ...REF, head: HEAD, base: 'main', baseOid: null, path: 'a.ts' },

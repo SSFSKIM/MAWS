@@ -33,14 +33,14 @@ function Line({ tone, icon, words, small, children }: { tone: Tone; icon: ReactN
 const Send = ({ onClick }: { onClick(): void }) => <button type="button" onClick={onClick} className={SECONDARY}>{VIEW.sendToSession}</button>;
 
 export function Gate() {
-  const { view, send } = usePullUi();
+  const { place, view, send } = usePullUi();
   const { verdict, conflicts, base, unsettled, missing } = view;
   if (view.state === 'merged' || view.state === 'closed') return <Ended />;
   const { failed, running, done } = countChecks(view.checks);
   const all = view.checks.length;
   const first = failed[0];
   const free = first !== undefined && !first.required; // the required ones come first, so none of these is
-  const talk = () => showPart(view, 'talk');
+  const talk = () => showPart(place, 'talk');
   return (
     <section aria-label={G.label} className="mt-4 mb-5 overflow-hidden rounded-lg border border-border bg-bg-raised">
       {missing.includes('checks') ? (

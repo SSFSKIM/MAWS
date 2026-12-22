@@ -33,7 +33,8 @@ export function startPulls({ register, emit, view, invoke, send, file, captured,
   const git = new LocalGit({ captured, env });
   const gh = new Gh({ captured, env, ...(spawn !== undefined && { spawn }) });
   const folders = projectFolders({ projects: () => view.projects(), git: git.read });
-  const reads = new PullReads({ gh, repositories: async () => repositoriesOf(await folders()) });
+  const repositories = async () => repositoriesOf(await folders());
+  const reads = new PullReads({ gh, repositories });
   const changed = (pulls: readonly PullRef[]) => {
     const refs = pulls.map(({ repository, number }) => ({ repository, number }));
     reads.forget(refs);
@@ -64,6 +65,7 @@ export function startPulls({ register, emit, view, invoke, send, file, captured,
   const pictures = new PullPictures(env);
 
   register('pulls.list', ({ finished, also, again }) => reads.list(finished, also, again));
+  register('pulls.projects', async () => ({ projects: [...(await repositories()).projects] }));
   register('pulls.states', ({ pulls }) => reads.states(pulls));
   register('pulls.read', ({ repository, number, again }) => {
     tells.lookedAt({ repository, number }); // a page reads it only while the person has it on screen

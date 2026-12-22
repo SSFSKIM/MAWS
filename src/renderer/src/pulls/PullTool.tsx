@@ -3,7 +3,7 @@
 // the commit they were at, wait here: coming back shows no newer commits by itself.
 import { useCallback, useEffect, useRef, type ComponentType } from 'react';
 import { PullRefSchema, pullKey, type PullRef } from '@shared/graph/pull-request';
-import { PullStateSchema, type PullState } from '@shared/ipc/schema/pulls';
+import { PullStateSchema, type PullState, type PullView as View } from '@shared/ipc/schema/pulls';
 import { instanceOf, setName } from '../panel/host';
 import type { PanelTool, PanelToolContext } from '../panel/tool';
 import { useLayout } from '../stores/layout';
@@ -11,6 +11,7 @@ import { nameOf, PULLS, VIEW } from './copy';
 import { PullIcon } from './icons';
 import { PULL_TOOL, type PullParams } from './open';
 import { PullView, type Reading } from './PullView';
+import { forgetPart, showPart } from './store';
 
 export interface PullTabState {
   tabId: string;
@@ -49,7 +50,7 @@ function PullBody({ state, ctx }: { state: PullTabState; ctx: PanelToolContext }
     focusSeen.set(state, ctx.focusRequest);
     box.current?.focus({ preventScroll: true });
   }, [ctx.focusRequest, state]);
-  const onRead = useCallback(({ repository, number, title, state: at }: Required<PullParams>) => {
+  const onRead = useCallback(({ repository, number, title, state: at }: Pick<View, 'repository' | 'number' | 'title' | 'state'>) => {
     const params = { repository, number, title, state: at };
     nameTab(tabId, params);
     useLayout.getState().setPanelParams(tabId, params);
@@ -72,7 +73,11 @@ export const pullTool: PanelTool<PullTabState, PullParams | undefined> = {
   createState({ instanceId, params }) {
     const held = paramsOf(params);
     if (held !== null) nameTab(instanceId, held);
-    return { tabId: instanceId, pull: held && { repository: held.repository, number: held.number }, reading: { at: null, top: 0 } };
+    if (params?.part) showPart(instanceId, params.part);
+    return { tabId: instanceId, pull: held && { repository: held.repository, number: held.number }, reading: { place: instanceId, at: null, top: 0 } };
+  },
+  open({ tabId }, params) {
+    if (params?.part) showPart(tabId, params.part);
   },
   reuse(refs, params) {
     const wanted = paramsOf(params);
@@ -84,6 +89,6 @@ export const pullTool: PanelTool<PullTabState, PullParams | undefined> = {
     })?.id ?? null;
   },
   beforeClose: async () => true, // words not yet sent are kept with the pull request (`store.ts`)
-  dispose: () => {},
+  dispose: ({ tabId }) => forgetPart(tabId),
   render: PullBody,
 };

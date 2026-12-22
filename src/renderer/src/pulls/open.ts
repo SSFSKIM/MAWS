@@ -7,11 +7,11 @@ import type { PullState } from '@shared/ipc/schema/pulls';
 import { panelHost, shownSession, usePanelHost } from '../panel/host';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
-import { showPart, type Part } from './store';
+import type { Part } from './store';
 
 export const PULL_TOOL = 'pull-request';
-/** What a tab holds: the pull request, and what it was called and stood at when it was read last, for the next start. */
-export type PullParams = PullRef & { title?: string; state?: PullState };
+/** What a tab holds: the pull request, and what it was called and stood at when it was read last, for the next start; an open names the part it is about. */
+export type PullParams = PullRef & { title?: string; state?: PullState; part?: Part };
 
 // A side thread stands beside its parent's conversation, and so does what is opened from it. A conversation this window
 // has no space for (a listed one, read in another's tool) is no place: the tab goes beside what is shown.
@@ -37,8 +37,7 @@ export function openPullUrl(from: AppSessionId | null, url: string): boolean {
   const session = pull === null || !usePanelHost.getState().tools.has(PULL_TOOL) ? null : spaceOf(from);
   if (pull === null || session === null) return false;
   const part = partOfUrl(url);
-  if (part !== null) showPart(pull, part);
-  const tab = panelHost.addTool<PullParams>(PULL_TOOL, { appSessionId: session, params: pull });
+  const tab = panelHost.addTool<PullParams>(PULL_TOOL, { appSessionId: session, params: { ...pull, ...(part !== null && { part }) } });
   const layout = useLayout.getState();
   if (layout.panelParams[tab] === undefined) layout.setPanelParams(tab, pull);
   return true;
