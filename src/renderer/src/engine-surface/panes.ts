@@ -13,12 +13,13 @@ import { remoteUnavailableOf } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { instanceOf, panelHost, registerPanelTool, setTitle, shownSession } from '../panel/host';
 import { pageOpen, useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
+import { mainInView, sideInView, toolRefs } from '../stores/spaces';
 import { panesClient, setPanesClient, usePaneRosters } from './pane-roster';
 import { markGone, PLUGIN_PANE_TOOL, pluginPaneTool, type PluginPaneState } from './PaneTool';
 
 export { usePaneRoster, usePanes } from './pane-roster';
 
-const paneTabs = (appSessionId: AppSessionId) => (useLayout.getState().panelBySession.get(appSessionId)?.tabs ?? []).filter((t) => t.toolId === PLUGIN_PANE_TOOL);
+const paneTabs = (appSessionId: AppSessionId) => toolRefs(useLayout.getState(), appSessionId).filter((t) => t.toolId === PLUGIN_PANE_TOOL);
 const stateOf = (tabId: string) => instanceOf(tabId)?.state as PluginPaneState | undefined;
 
 // The tab showing `paneId` in the session's panel, if any.
@@ -70,7 +71,8 @@ function reconcile(appSessionId: AppSessionId): void {
   shownSeen.set(appSessionId, roster.shownId);
   if (shown && roster.shownId !== null && previous !== undefined && previous !== roster.shownId && kept.has(roster.shownId)) {
     const tab = paneTab(appSessionId, roster.shownId);
-    if (tab !== null && useLayout.getState().panelBySession.get(appSessionId)?.activeTabId !== tab) panelHost.selectTab(tab, { focus: false });
+    const layout = useLayout.getState();
+    if (tab !== null && ![...mainInView(layout), ...sideInView(layout)].some((ref) => ref.id === tab)) panelHost.selectTab(tab, { focus: false });
   }
   // a plugin's `$.ui.open({ focus: true })`: honoured on screen (its tab selected, its body takes the keyboard and says
   // so), refused for a session this window does not show

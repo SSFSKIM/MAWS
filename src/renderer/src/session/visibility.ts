@@ -1,5 +1,5 @@
-// Which sessions are on screen (residue *Unread*; §5.7): a session is visible while its tab is the active tab of a
-// pane, the main region is not covered by a maximized panel, the window has focus and the page is visible. Every change
+// Which sessions are on screen (residue *Unread*; §5.7): a session is visible while its conversation, in its own space or
+// as a guest in another's, is the active tab of a pane or of the open right sidebar, the main region is not covered by a maximized panel, the window has focus and the page is visible. Every change
 // is reported to main as `session.setVisible`, which the source turns into the unread rule and `lastSeen`. A session
 // tab with no record yet (an unstarted session) is reported once its record arrives. E3: a side thread the Side pane
 // draws is visible too while the panel is open on its parent, maximized or not (the pane publishes it only while its
@@ -21,7 +21,8 @@ import { ipc } from '../ipc/client';
 import { surfaceSession, surfaceTabs } from '../panel/surface-model';
 import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
 import { SIDE_TOOL_ID } from '../side/actions';
-import { currentSet, floatingPane } from '../stores/layout-model';
+import { activeTab, currentSet, floatingPane } from '../stores/layout-model';
+import { sideInView, toolInView } from '../stores/spaces';
 import { useSessions } from '../stores/sessions';
 import { isRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { showRemote } from '../lane-b/remote-reading'; // P5 O8 M6a
@@ -54,9 +55,11 @@ export function visibleSessions(
       if (i !== floated && tab?.kind === 'session' && records.has(tab.appSessionId)) visible.add(tab.appSessionId);
     });
   }
+  // A conversation in the open right sidebar is read there, its session's own chat or a guest (session tabs, Binding 4)
+  for (const tab of sideInView(layout)) if (tab.kind === 'session' && records.has(tab.appSessionId)) visible.add(tab.appSessionId);
   // E3 start: the open panel shows the session of the focused pane's active tab (a file tab's included, C5's region),
   // maximized or not; the child its Side pane draws is on screen
-  if (!regions.panel.collapsed && surfaces.some((tab) => tab.toolId === SIDE_TOOL_ID)) {
+  if (toolInView(layout, SIDE_TOOL_ID)) {
     const child = context === null ? undefined : sideChildren.get(context);
     if (child !== undefined && records.has(child)) visible.add(child);
   }
@@ -104,7 +107,6 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
 
   const update = () => {
     const layout = stores.layout.getState();
-    const { main } = layout;
     const windowActive = document.hasFocus() && document.visibilityState === 'visible';
     const next = visibleSessions(layout, stores.sessions.getState().records, windowActive, sideChildrenShown(stores.side.getState()));
     tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()), 'mounted')); // board 951: focused or not
@@ -115,10 +117,8 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
     show(next, (id) => inputOf(id) ?? { lookAt: null, addressedAt: null }); // the attention sidebar: before main is told of the look, which moves it
     for (const id of before) if (!next.has(id)) send(id, false);
     for (const id of next) if (!before.has(id)) send(id, true);
-    const set = currentSet(main);
-    const pane = set.panes[set.focusedPane];
-    const tab = pane?.tabs.find((entry) => entry.id === pane.activeTabId);
-    const focused = tab?.kind === 'session' && next.has(tab.appSessionId) ? tab.appSessionId : null;
+    const front = layout.focusedPlace === 'main' ? [activeTab(layout.main)] : sideInView(layout);
+    const focused = front.flatMap((tab) => (tab?.kind === 'session' && next.has(tab.appSessionId) ? [tab.appSessionId] : []))[0] ?? null;
     if (viewing !== focused) {
       viewing = focused;
       void client.invoke('attention.viewing', { appSessionId: focused });
@@ -126,7 +126,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
   };
 
   const offLayout = stores.layout.subscribe((state, before) => {
-    if (state.overviewOpen !== before.overviewOpen || state.main !== before.main || state.regions !== before.regions || state.panelPinned !== before.panelPinned || state.panelBySession !== before.panelBySession || state.panelActiveNoSession !== before.panelActiveNoSession || state.panelSurfaces !== before.panelSurfaces || state.knownSession !== before.knownSession || state.destination !== before.destination) update();
+    if (state.overviewOpen !== before.overviewOpen || state.shown !== before.shown || state.focusedPlace !== before.focusedPlace || state.panelHome !== before.panelHome || state.main !== before.main || state.regions !== before.regions || state.panelPinned !== before.panelPinned || state.panelBySession !== before.panelBySession || state.panelActiveNoSession !== before.panelActiveNoSession || state.panelSurfaces !== before.panelSurfaces || state.knownSession !== before.knownSession || state.destination !== before.destination) update();
   });
   const offSessions = stores.sessions.subscribe((state, before) => state.records !== before.records && update());
   const offSide = stores.side.subscribe((state, before) => state.panes !== before.panes && update()); // E3

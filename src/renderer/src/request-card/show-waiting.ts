@@ -22,6 +22,7 @@ import { panelInMain } from '../app/regions';
 import { pageOpen, useLayout } from '../stores/layout';
 import { currentSet, floatingPane } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
+import { sideInView } from '../stores/spaces';
 import { registeredActions } from '../transcript/view/registry';
 import { waitingViewsOf, whenWaitingViewMounts } from '../transcript/view/waiting-view';
 
@@ -34,7 +35,8 @@ const sayGone = () => useNotices.getState().toast({ level: 'info', text: GONE_CO
  * all of it, the floating card included: under a destination page the main area and the panel are invisible and inert
  * (`app/Shell.tsx`, `panel/PanelRegion.tsx`, both by `pageOpen`), and behind the Overview no session counts. Else the
  * open floating card's session (`openCardSession`), and each pane's active session tab while the main area is on screen
- * (a maximized or floating panel stands in its place, `panelInMain`), but a pane the split's card draws instead.
+ * (a maximized or floating panel stands in its place, `panelInMain`), but a pane the split's card draws instead; and one
+ * in view in the open right sidebar.
  */
 export function sessionsInFront(): AppSessionId[] {
   const layout = useLayout.getState();
@@ -51,6 +53,7 @@ export function sessionsInFront(): AppSessionId[] {
       if (tab?.kind === 'session') seen.add(tab.appSessionId);
     });
   }
+  for (const tab of sideInView(layout)) if (tab.kind === 'session') seen.add(tab.appSessionId);
   return [...seen];
 }
 let remembered: (() => void) | null = null; // lets the remembered request go

@@ -503,7 +503,7 @@ export class TerminalRegistry {
     renderer.setKeyFilter((ev) => {
       const verdict = terminalKeyFilter(ev, useSettings.getState().state?.settings.keymap ?? {});
       if (verdict === 'pty') return true;
-      if (verdict !== 'app' && ev.type === 'keydown') this.deps.runAction(verdict);
+      if (verdict !== 'app' && ev.type === 'keydown' && !ev.defaultPrevented) this.deps.runAction(verdict);
       return false;
     });
     // ⌘-click opens (Residue *Copy, paste and links*). xterm activates links on any click, and under Playwright's

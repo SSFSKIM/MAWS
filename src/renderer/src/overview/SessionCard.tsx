@@ -63,7 +63,7 @@ interface RowProps {
   needs: boolean;
   selected: boolean;
   stop: boolean;
-  onSelect(split: boolean): void;
+  onSelect(here: boolean): void;
   onKeyDown(event: KeyboardEvent<HTMLButtonElement>): void;
 }
 
@@ -114,7 +114,7 @@ export function SessionRow({ appSessionId, needs, selected, stop, onSelect, onKe
 interface SessionCardProps {
   target: { id: AppSessionId; itemId: AttentionItem['id'] | null; requestId: AttentionItem['request']['requestId'] };
   paneIndex: PaneIndex;
-  onOpen(split: boolean): void;
+  onOpen(here: boolean): void;
 }
 
 export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {

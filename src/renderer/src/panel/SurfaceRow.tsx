@@ -8,7 +8,8 @@ import { pageOpen, useLayout } from '../stores/layout';
 import { currentSet, paramsHoldFile } from '../stores/layout-model'; // UX wave U6b-1; U6b-5a: currentSet
 import { useComposerStore } from '../stores/composer'; // UX wave U6b-5a
 import { focusedSession, focusFocused } from '../composer/ComposerAppKeys'; // UX wave U6b-5a
-import { focusPaneElement } from '../main/pane-dom'; // UX wave U6b-5a
+import { focusPaneElement, paneDomId } from '../main/pane-dom'; // UX wave U6b-5a
+import { spaceKeyOf, toolInView, toolRefs, type PlaceName } from '../stores/spaces';
 import { available, focusSurfaceStop, sideSurfaceOf } from '../keymap/shell-navigation'; // UX wave U6b-5a
 import { usePanes, openPaneTab } from '../engine-surface/panes';
 import { lastInViewOf, panelHost, requestFocus, usePanelHost } from './host';
@@ -20,10 +21,11 @@ const PRIMARY = ['terminal', 'review', 'browser', 'files'];
 const ITEM = 'flex h-8 cursor-default items-center gap-2 rounded-sm px-2 text-ui outline-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
 const MENU = 'z-50 max-h-(--radix-popper-available-height) min-w-56 overflow-y-auto rounded-lg border border-border bg-bg-overlay p-1.5 text-fg shadow-float';
 
-// The one entry of a tool's icon, its menu rows and its `surface.*` action (UX wave U8b, M2, decision 3). The tool in
-// view on an open right side: the column hides, closing nothing. Else its tab comes into view: the one of that tool last
-// in view in this run, else the one a group remembers as shown (what a relaunch restores), else its last in the strip;
-// a tool with no tab is added. Nothing is ever placed under another by it.
+// The one entry of a tool's icon, its menu rows and its `surface.*` action (UX wave U8b, M2, decision 3; session tabs,
+// 2026-12-22). The tool in view on an open right side: the column hides, closing nothing. Else its tab comes into view
+// where it is open, in either place: the one of that tool last in view in the right sidebar in this run, else the one a
+// group remembers as shown (what a relaunch restores), else its last there, else its last in the main area, which has
+// nothing to hide. A tool with no tab is added on the right. Nothing is ever placed under another by it.
 // UX wave U7b (M6, decision 6; the owner's answer to question 4): with a page open it only shows. The page is left, and
 // a tool already in view behind it stays in view, so leaving the page is all it does; any other tool is shown as above.
 // UX wave U6b-5a (M1, decisions 1 to 3): the keyboard follows, the same from every control. A tool shown has it
@@ -45,6 +47,12 @@ export function toggleSurface(toolId: string) {
   const groups = sideGroups(state, session);
   const remembered = [groups.upper.shown, groups.lower?.shown].find((tab) => tab?.toolId === toolId);
   const held = lastInViewOf(session, toolId) ?? remembered ?? surfaceRefs(state, session).findLast((tab) => tab.toolId === toolId);
+  const inMain = held ? undefined : toolRefs(state, spaceKeyOf(session)).findLast((tab) => tab.toolId === toolId);
+  if (inMain) {
+    state.revealMain();
+    state.activateTab(inMain.id);
+    return focusShown(inMain.id, 'main');
+  }
   if (!held && (!session || !usePanelHost.getState().tools.has(toolId))) return;
   state.closeDestination();
   let shown: string | null = null;
@@ -53,7 +61,7 @@ export function toggleSurface(toolId: string) {
     shown = held.id;
   } else if (session) shown = panelHost.addTool(toolId, { appSessionId: session });
   state.setPanel({ collapsed: false });
-  if (shown !== null) focusShown(shown);
+  if (shown !== null) focusShown(shown, 'side');
 }
 
 // The branch panel's fix wave (G3): one hand-over of the keyboard at a time, a show's or a hide's return, owned by the
@@ -70,7 +78,6 @@ interface HandOver {
   end(): void;
   watchers: (() => void)[]; // told once when it ends
 }
-let handOver: HandOver | null = null;
 
 function beginHandOver(tabId: string | null, endsOnPress: boolean): HandOver {
   handOver?.end();
@@ -106,12 +113,15 @@ function beginHandOver(tabId: string | null, endsOnPress: boolean): HandOver {
 // later, once its answer has had a render to land, the keyboard goes to F6's stop for the tab unless it is inside the
 // tab's surface already, or the show has ended (above), or by then the tab is out of view or a dialog holds the keyboard.
 // The show lasts past its frames, for an answer that waits on a listing (Files), until it ends.
-function focusShown(tabId: string): void {
+function focusShown(tabId: string, place: PlaceName): void {
   requestFocus(tabId);
   const own = beginHandOver(tabId, true);
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (own.ended || (sideSurfaceOf(tabId)?.contains(document.activeElement) ?? false)) return;
-    focusSurfaceStop(tabId);
+    if (own.ended) return;
+    if (place === 'main') {
+      const pane = currentSet(useLayout.getState().main).focusedPane;
+      if (!document.getElementById(paneDomId(pane))?.contains(document.activeElement)) focusPaneElement(pane);
+    } else if (!(sideSurfaceOf(tabId)?.contains(document.activeElement) ?? false)) focusSurfaceStop(tabId);
   }));
 }
 
@@ -190,7 +200,7 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
   const session = surfaceSession(state);
   const tools = usePanelHost((s) => s.tools);
   const visible = surfaceTabs(state, session);
-  const held = state.effectivePanelTabs(session);
+  const held = toolRefs(state, spaceKeyOf(session));
   const panes = usePanes(session);
   const candidates = [...new Set([...PRIMARY, ...state.panelSurfaces.pinnedTools, ...visible.map((tab) => tab.toolId)])].filter((id) => tools.has(id));
   const ids = candidates.slice(0, maxIcons);
@@ -204,7 +214,7 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
         const tool = tools.get(id)!;
         const ToolIcon = tool.icon;
         const tab = held.find((tab) => tab.toolId === id);
-        const opened = !state.regions.panel.collapsed && visible.some((tab) => tab.toolId === id);
+        const opened = toolInView(state, id);
         return <SurfaceContext key={id} toolId={id}>
           <IconButton label={tool.title} action={SURFACE_ACTIONS[id]} pressed={opened} unavailable={!session && !tab ? COPY.toolNoSession : null} onClick={() => toggleSurface(id)}><ToolIcon className="size-4.5" /></IconButton>
         </SurfaceContext>;
@@ -249,7 +259,7 @@ function SurfaceContext({ toolId, children }: { toolId: string; children: ReactE
   const pinned = state.panelSurfaces.pinnedTools.includes(toolId);
   // UX wave U6b-1 (Decision 16): the tab "Pin tab" acts on (the word cut's P8; it read "Keep open for every session") is
   // the tool's first that holds no file (for Files, the tree-only tab), and the item is absent when the scope has none
-  const tab = state.effectivePanelTabs(session).find((tab) => tab.toolId === toolId && !paramsHoldFile(state.panelParams[tab.id]));
+  const tab = toolRefs(state, spaceKeyOf(session)).find((tab) => tab.toolId === toolId && !paramsHoldFile(state.panelParams[tab.id]));
   const opened = !state.regions.panel.collapsed && surfaceTabs(state, session).some((tab) => tab.toolId === toolId);
   // The word cut (P9): no "Open surface" (a press on the icon opens it), "Hide surface" while it is open; an icon with
   // nothing to offer opens no menu

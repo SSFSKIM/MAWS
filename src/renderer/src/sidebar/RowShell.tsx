@@ -13,7 +13,10 @@ import { PlaceMark } from '../triage/PlaceMark';
 import { rowActKey, RowActs } from '../triage/RowActs';
 import { useSnoozeMenuOpen } from '../triage/SnoozeMenu';
 import { useListing } from '../triage/use-places';
+import type { RowAt } from './arrange';
 import { formatAge } from './derive';
+import { beginDrag } from '../shell/transfer';
+import { SESSION_DRAG_TYPE } from './drop';
 import { focusVisible } from './HoverCard';
 import { sessionNodeId, useTree, useTreeMark } from './tree';
 
@@ -25,13 +28,15 @@ export interface RowProps {
 }
 
 interface RowShellProps extends RowProps {
-  kind: 'session' | 'listed';
+  kind: RowAt['kind'];
   title: string;
   offline: string | null; // why its machine cannot be reached
   drag: { type: string; effect: DataTransfer['effectAllowed'] };
   age: (now: number) => string | null; // of its last activity; a row that waits says since when, and a snoozed one until when
-  onOpen(how: { newTab: boolean }): void;
+  onOpen(how: { here: boolean }): void;
   card(row: ReactNode): ReactNode; // the row in its hover card
+  mark?: ReactNode; // of a session with no place yet
+  acts?: ReactNode; // its buttons, in place of Snooze and Complete
   children: ReactNode;
 }
 
@@ -42,7 +47,7 @@ function timeOf(listing: Listing | undefined, now: number, age: (now: number) =>
   return place === 'attention' && since !== null ? formatAge(Math.max(0, now - since)) : age(now);
 }
 
-export function RowShell({ id, kind, level, nested, within, title, offline, drag, age, onOpen, card, children }: RowShellProps) {
+export function RowShell({ id, kind, level, nested, within, title, offline, drag, age, onOpen, card, mark, acts, children }: RowShellProps) {
   const tree = useTree();
   const nodeId = sessionNodeId(id);
   const tabStop = useTreeMark((marks) => marks.tabStop === nodeId);
@@ -53,7 +58,7 @@ export function RowShell({ id, kind, level, nested, within, title, offline, drag
   const now = useWhileShown(nowClock, (at) => at);
   const [pointed, setPointed] = useState(false);
   const [focused, setFocused] = useState(false); // by the keyboard, or on one of its buttons
-  const acting = listing !== undefined && (pointed || focused || menu || snoozing);
+  const acting = (listing !== undefined || acts !== undefined) && (pointed || focused || menu || snoozing);
   const markId = `row-mark-${id}`;
   return card(
     <div
@@ -62,7 +67,7 @@ export function RowShell({ id, kind, level, nested, within, title, offline, drag
       aria-selected={selected}
       aria-label={offline === null ? title : `${title}, ${offline}`}
       aria-describedby={`${markId} ${within}`}
-      aria-keyshortcuts="Control+S Control+X"
+      aria-keyshortcuts={acts === undefined ? 'Control+S Control+X' : undefined}
       data-offline={offline !== null || undefined}
       tabIndex={tabStop ? 0 : -1}
       data-tree-id={nodeId}
@@ -71,7 +76,8 @@ export function RowShell({ id, kind, level, nested, within, title, offline, drag
       data-place={listing?.placed.place}
       draggable
       onDragStart={(event) => {
-        event.dataTransfer.setData(drag.type, id);
+        if (drag.type === SESSION_DRAG_TYPE) beginDrag(event, { source: 'session', appSessionId: id }); // either area takes it as a tab
+        else event.dataTransfer.setData(drag.type, id);
         event.dataTransfer.effectAllowed = drag.effect;
         tree.onDrag(id);
       }}
@@ -87,21 +93,21 @@ export function RowShell({ id, kind, level, nested, within, title, offline, drag
         tree.onLeave(id);
       }}
       onKeyDown={(event) => {
-        if (event.target !== event.currentTarget || rowActKey(event, id, tree.stay) || (event.key !== 'Enter' && event.key !== ' ')) return;
+        if (event.target !== event.currentTarget || (acts === undefined && rowActKey(event, id, tree.stay)) || (event.key !== 'Enter' && event.key !== ' ')) return;
         event.preventDefault();
-        onOpen({ newTab: event.metaKey });
+        onOpen({ here: event.metaKey });
       }}
-      // I2: a click replaces the focused pane's session; ⌘-click and a middle click open a tab of its own (Chrome's rule)
-      onClick={(event) => onOpen({ newTab: event.metaKey })}
-      onAuxClick={(event) => event.button === 1 && onOpen({ newTab: true })}
+      // a click goes to the session; ⌘-click and a middle click open its conversation as a tab of the one shown
+      onClick={(event) => onOpen({ here: event.metaKey })}
+      onAuxClick={(event) => event.button === 1 && onOpen({ here: true })}
       className={`group/session relative flex h-(--row-h) cursor-default items-center gap-1.5 rounded-sm pr-2 outline-focus select-none [contain-intrinsic-size:auto_var(--row-h)] [content-visibility:auto] focus-visible:outline-2 focus-visible:-outline-offset-2 ${nested ? 'pl-7' : 'pl-2'} ${selected ? 'bg-bg-active' : menu || snoozing ? 'bg-bg-hover' : 'hover:bg-bg-hover'}`}
     >
       <span id={markId} className="mr-0.5 inline-flex w-4 shrink-0 justify-center">
-        {listing !== undefined && <PlaceMark listing={listing} />}
+        {listing !== undefined ? <PlaceMark listing={listing} /> : mark}
       </span>
       {children}
       {acting ? (
-        <RowActs listing={listing} className="-mr-1 shrink-0" />
+        (acts ?? <RowActs listing={listing!} className="-mr-1 shrink-0" />)
       ) : (
         <span data-session-age className="shrink-0 pl-1 text-ui-sm whitespace-nowrap text-fg-faint tabular-nums">
           {timeOf(listing, now, age)}

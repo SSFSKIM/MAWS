@@ -20,10 +20,10 @@ import { create } from 'zustand';
 import { artifactKey } from './machines';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactKind } from '@shared/artifacts/entity';
-import type { EditorHostScope } from '../panel/editor-host';
+import { editorHostKey, type EditorHostScope } from '../panel/editor-host';
 import { dropSubject } from '../side/card/store'; // UX wave U5a
 import { useLayout } from '../stores/layout';
-import { allTabs } from '../stores/layout-model';
+import { heldTabs } from '../stores/spaces';
 
 export interface ArtifactEditorProps<S = unknown> {
   artifactId: string;
@@ -54,10 +54,6 @@ export interface ArtifactEditor<S = unknown> {
   // P4-B3 (its Decision Log 19): the state was handed to a tab on another surface by a move (`adoptStagedArtifactEditorState`);
   // a state that keeps the surface it was made for follows it here.
   moved?(state: S, target: ArtifactEditorTarget): void;
-  // P4-B3 (its Decision Log 39): a move onto a surface already showing the artifact activates that view and closes the
-  // source (`handArtifactViewOver`); what the source's view holds beyond the artifact itself (the document's unsent
-  // comment) goes to the view kept as the source closes.
-  handOver?(from: S, to: S): void;
 }
 
 // What `artifactEditorFor` answers: the registration with `Main` filled in.
@@ -97,7 +93,7 @@ export interface ArtifactEditorHold<S = unknown> {
 }
 
 const holds = new Map<string, ArtifactEditorHold>();
-const keyOf = (scope: EditorHostScope): string => `${scope.surface}:${scope.tabId}`;
+const keyOf = editorHostKey;
 
 // P3-H (the P3 spec's Decision Log 93): every write to `holds` (a hold made, ended or cleared) is published to the
 // renders reading a scope's hold through `useHeldArtifactEditorState`, so the React Compiler cannot keep one read before.
@@ -233,27 +229,6 @@ export function adoptStagedArtifactEditorState(artifactId: string, machine: Mach
   return true;
 }
 
-// P4-B3 (its Decision Log 39): a move onto a surface that already shows the artifact (T5, T8) activates that view and
-// closes the source rather than handing the source's hold over, so what the source's view holds beyond the artifact's
-// own state (the document's unsent comment) goes to the destination's state, in the same synchronous run as the
-// source's close (after its guard was asked as a move's, `moving`), and the source's close has nothing of it to lose.
-// The destination's state is the one its scope holds, made now when its body has not mounted yet. False, changing
-// nothing, when the source holds nothing, its editor hands nothing over, or the destination holds another showing.
-export function handArtifactViewOver(from: EditorHostScope, to: EditorHostScope): boolean {
-  const source = holds.get(keyOf(from));
-  if (!source?.editor.handOver) return false;
-  const there = holds.get(keyOf(to));
-  if (there && (there.artifactId !== source.artifactId || there.machine !== source.machine || there.kind !== source.kind || there.editor !== source.editor)) return false;
-  const target = holdArtifactEditorState(to, source.artifactId, source.machine, source.kind, source.editor);
-  try {
-    source.editor.handOver(source.state, target.state);
-    return true;
-  } catch (error) {
-    console.error(`[artifacts] handing the ${source.kind} editor's view from ${keyOf(from)} to ${keyOf(to)} over failed`, error);
-    return false;
-  }
-}
-
 // P4-B3 M5 (its Decision Log 25): the view carry. A hold carries the editor's state, not what its mounted body shows
 // (a document's scroll and selection live only in the editor's view), so a body registers `captureView` under its
 // scope while it is mounted, beside its X32 registration; a move captures it as the source stages its hold (the body
@@ -273,8 +248,8 @@ function captureView(key: string, hold: ArtifactEditorHold): unknown {
 
 // Registers what the body in `scope` would need to come back to the same place; returns the removal (a stale removal,
 // after another registration replaced it, leaves the newer one).
-export function registerArtifactViewCapture(scope: EditorHostScope, capture: () => unknown): () => void {
-  const key = keyOf(scope);
+export const registerArtifactViewCapture = (scope: EditorHostScope, capture: () => unknown): (() => void) => captureUnder(keyOf(scope), capture);
+function captureUnder(key: string, capture: () => unknown): () => void {
   captures.set(key, capture);
   return () => {
     if (captures.get(key) === capture) captures.delete(key);
@@ -282,12 +257,13 @@ export function registerArtifactViewCapture(scope: EditorHostScope, capture: () 
 }
 
 // The same, for a body: registered while it is mounted, calling the latest render's capture.
-export function useArtifactViewCapture({ surface, tabId }: EditorHostScope, capture: () => unknown): void {
+export function useArtifactViewCapture(scope: EditorHostScope, capture: () => unknown): void {
+  const key = keyOf(scope);
   const latest = useRef(capture);
   useLayoutEffect(() => {
     latest.current = capture;
   });
-  useLayoutEffect(() => registerArtifactViewCapture({ surface, tabId }, () => latest.current()), [surface, tabId]);
+  useLayoutEffect(() => captureUnder(key, () => latest.current()), [key]);
 }
 
 // The view a move carried to `scope`, once (undefined when none): the target body's first mount restores it.
@@ -311,15 +287,25 @@ export function releaseArtifactEditorState(scope: EditorHostScope): void {
   end(keyOf(scope));
 }
 
-// Main tabs: a held state whose tab is in no pane of any project's tab set any more is disposed, whatever closed it; a
-// tab moving between panes or sets keeps it.
+// A main-kind tab's held state whose tab no space holds any more is disposed, whatever closed it; a tab moving between
+// places, and one whose space is not shown, keeps it.
 const MAIN_PREFIX = 'main:';
 useLayout.subscribe((state, before) => {
-  if (state.main === before.main) return;
+  if (state.main === before.main && state.spaces === before.spaces && state.panelBySession === before.panelBySession && state.panelHome === before.panelHome) return;
   const held = [...holds.keys()].filter((key) => key.startsWith(MAIN_PREFIX));
   if (held.length === 0) return;
-  const open = new Set(allTabs(state.main).map((t) => t.id));
-  for (const key of held) if (!open.has(key.slice(MAIN_PREFIX.length))) end(key);
+  const open = new Set(heldTabs(state).map(({ space, tab }) => keyOf({ surface: 'main', space, tabId: tab.id })));
+  for (const key of held) if (!open.has(key)) end(key);
+});
+
+// A space left with artifacts in view: their bodies go with it, so each one's view is kept for its next mount there.
+useLayout.subscribe((state, before) => {
+  if (state.shown === before.shown) return;
+  for (const key of captures.keys()) {
+    const hold = holds.get(key);
+    const view = hold === undefined ? undefined : captureView(key, hold);
+    if (view !== undefined) carried.set(key, view);
+  }
 });
 
 // Tests: no editors and no held state (nothing disposed).

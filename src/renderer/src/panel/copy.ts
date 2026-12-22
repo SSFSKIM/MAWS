@@ -16,6 +16,9 @@ export const COPY = {
   pinTip: 'Pin',
   unpinTip: 'Unpin',
   closeTip: 'Close',
+  // session tabs: what a pin on a tab says
+  pinnedTip: 'Shown in every session',
+  pinnedFirst: 'Pinned: stays at the front of its row',
   // the word cut (P8): what pins a tab for every session, in an icon's menu and an unavailable tab's submenu
   pinTab: 'Pin tab',
   unpinTab: 'Unpin tab',

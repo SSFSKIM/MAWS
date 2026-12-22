@@ -16,10 +16,10 @@
 import { useEffect } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
-import { storedMain } from '@shared/ipc/schema/layout';
 import { ipc } from '../ipc/client';
 import { registerRemoteOpener } from '../sessions/remote-openers';
 import { useLayout } from '../stores/layout';
+import { spaceValues } from '../stores/spaces-stored';
 import { connectRemoteReadMarks } from './read-marks';
 import { connectRemoteReading } from './remote-reading';
 import { remoteLaneBStateOf, useIsRemoteLaneB } from './remote-session';
@@ -49,17 +49,15 @@ export function useRemotePaneOpening(appSessionId: AppSessionId): void {
 
 /** Try again for a session main could not place: the tabs written again, which makes main open every held address. */
 export function retryRemoteSession(client: MawsBridge = connected ?? ipc): void {
-  const layout = useLayout.getState();
-  if (!layout.hydrated) return; // nothing is written before hydration; the tabs main has are the persisted ones
-  void client.invoke('layout.set', { key: 'main.tabs', value: storedMain(layout.main) }).then((result) => { // U13a: the stored form
+  if (!useLayout.getState().hydrated) return; // nothing is written before hydration; the tabs main has are the persisted ones
+  void client.invoke('layout.set', { key: 'main.tabs', value: spaceValues(useLayout.getState()).get('main.tabs') }).then((result) => { // as it is stored: the projection main reads
     if (!result.ok) console.error('[lane B] could not ask main to open the session again', result.error);
   });
 }
 
 export function connectRemoteLaneB(client: MawsBridge = ipc): () => void {
   const offOpener = registerRemoteOpener('B', (listed, how) => {
-    if (how?.newTab) useLayout.getState().openTab({ kind: 'session', appSessionId: listed.appId }); // P5 O7 M8: Resume…'s ⌘Enter
-    else useLayout.getState().openSession(listed.appId);
+    useLayout.getState().openSession(listed.appId, { here: how?.here });
     if (remoteLaneBStateOf(listed.appId)?.stream === 'ended') retryRemoteSession(client);
   });
   const offReadMarks = connectRemoteReadMarks();

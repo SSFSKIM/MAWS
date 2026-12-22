@@ -145,15 +145,14 @@ export function ResumeChooser({ context, close }: ResumeChooserProps) {
     setPicked(appSessionId);
     setSettled(true);
   };
-  const open = (appSessionId: AppSessionId, newTab: boolean) => {
+  const open = (appSessionId: AppSessionId, here: boolean) => {
     close('opened');
     // P5 O7 M8: a listed session with no record opens through its lane's opener, as its sidebar row does
     const row = shown.find((r) => chooserRowId(r) === appSessionId);
     const listed = row !== undefined && isListedChooserRow(row) ? row.listed : null;
     const opener = listed === null ? null : remoteOpenerFor(listed.lane);
-    if (listed !== null && opener !== null) opener(listed, { newTab });
-    else if (newTab) useLayout.getState().openTab({ kind: 'session', appSessionId });
-    else useLayout.getState().openSession(appSessionId);
+    if (listed !== null && opener !== null) opener(listed, { here });
+    else useLayout.getState().openSession(appSessionId, { here });
   };
   const flip = (key: keyof ChooserToggles) => {
     setToggles((t) => ({ ...t, [key]: !t[key] }));
@@ -313,7 +312,7 @@ export function ResumeChooser({ context, close }: ResumeChooserProps) {
           <kbd className="font-ui">⏎</kbd> {COPY.legend.open}
         </span>
         <span>
-          <kbd className="font-ui">⌘⏎</kbd> {COPY.legend.newTab}
+          <kbd className="font-ui">⌘⏎</kbd> {COPY.legend.here}
         </span>
         <span>
           <kbd className="font-ui">esc</kbd> {COPY.legend.close}

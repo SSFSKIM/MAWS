@@ -44,7 +44,7 @@ import { ARTIFACTS_TOOL_COPY } from './copy';
 import { ArtifactsList, type ArtifactsScope } from './List';
 import { ArtifactRecordView } from './RecordView';
 import { ArtifactsSummary } from './Summary';
-import { cancelOpenRequest, requestArtifactOpen, withdrawVersionRequest } from './viewers/requests'; // P4-B4: the open request; P4-B3: its withdrawal for a carried move
+import { cancelOpenRequest, requestArtifactOpen } from './viewers/requests'; // P4-B4: the open request
 
 // The panel tool's id (shared with `show_pane`'s `artifact` pane); E2's Deliverables tool's (`deliverables`) gave way
 // to it at the cutover (Decision Log 10).
@@ -59,9 +59,6 @@ export interface ArtifactsParams {
   at?: ArtifactOpenAt;
   location?: ArtifactLocation;
   scope?: ArtifactsScope;
-  // P4-B3: the open brings the editor's state with it (a move from a main tab, `shell/transfer.ts`), so its viewer is
-  // asked for no version (`at` is not read): the moved state shows the one it showed. Never persisted.
-  carried?: true;
 }
 
 // What the tool persisted for a restored tab, read back: the record's artifact id, else (anything else stored) the list.
@@ -187,30 +184,20 @@ export class ArtifactsHandle {
     if (params?.scope !== undefined && params.scope !== this.state.scope) this.update({ scope: params.scope, scrollTop: 0 });
     if (params?.target === undefined) return this.back();
     const { target } = params;
-    // P4-B3: a move between surfaces carries its viewer's state and asks for nothing (any ask left for it goes); P4-B4: every
-    // other open asks for its version and a link's place
+    // P4-B4: every open asks for its version and a link's place
     const machine = params.machine ?? sessionArtifactMachine(this.state.appSessionId, target, ipc.localMachine);
-    const serial = params.carried ? null : requestArtifactOpen(target, machine, params.at ?? 'latest', this.editorScope.surface, params.location);
-    if (serial === null) withdrawVersionRequest(target, machine, this.editorScope.surface);
+    const serial = requestArtifactOpen(target, machine, params.at ?? 'latest', this.editorScope.surface, params.location);
     const { view } = this.state;
     if (view.kind === 'record' && view.artifactId === target && view.machine === machine) return this.withdraw();
-    this.leaveThen({ kind: 'record', artifactId: target, machine }, () => serial !== null && cancelOpenRequest(serial));
+    this.leaveThen({ kind: 'record', artifactId: target, machine }, () => cancelOpenRequest(serial));
   };
 
   back = () => {
     if (this.state.view.kind !== 'list') this.leaveThen(LIST);
   };
 
-  // Back, answering whether the list shows once the record's guard has answered (`freePanelFor`).
-  backAsked = (): Promise<boolean> =>
-    new Promise((resolve) => {
-      if (this.state.view.kind === 'list') return resolve(true);
-      this.leaveThen(LIST, () => resolve(false), () => resolve(true));
-    });
-
-  // P4-B3 (its Decision Log 19): the record moves to a main tab, its editor's state staged for the target by the move
-  // (`shell/transfer.ts`) or, when main already shows the artifact, given back after the move asked its guard: Back
-  // without asking the guard here, and at once. False while the tab is closing or it shows no record.
+  // P4-B3 (its Decision Log 19): the record goes into a tab of its own, its editor's state staged for it
+  // (`shell/transfer.ts`): Back without asking the guard here, and at once. False while the tab is closing or it shows no record.
   handOff = (): boolean => {
     if (this.closing || this.state.view.kind !== 'record') return false;
     this.withdraw();

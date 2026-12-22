@@ -23,7 +23,6 @@ import { DeckSession } from '@artifacts/slides/editor/session';
 import { deckCommentCounts } from '@artifacts/slides/comment-counts';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { ArtifactEditorTarget } from '../../artifacts/registry';
-import type { CloseAsk } from '../../panel/editor-host'; // P4-B2
 import { commentDraftOf } from '../document/comment-drafts'; // P4-B2; UX wave U5a: the pass's
 import { artifactViews } from '../../artifacts/registry'; // UX wave U5a
 import { forgetCardActivation } from '../document/comments'; // P4-B2
@@ -221,8 +220,8 @@ export class DeckTabState {
    * P4-B2 (X36's draft rule): an unsent comment typed in this tab's compose card is asked about first; not on a move,
    * whose card goes with the state to the view the move keeps.
    */
-  closeGuard = async (ask?: CloseAsk): Promise<boolean> => {
-    const draft = ask?.moving || artifactViews(this.artifactId, this.machine) > 1 ? null : commentDraftOf(this.artifactId, this.machine); // P4-B2; UX wave U5a: the last view's close asks
+  closeGuard = async (): Promise<boolean> => {
+    const draft = artifactViews(this.artifactId, this.machine) > 1 ? null : commentDraftOf(this.artifactId, this.machine); // P4-B2; UX wave U5a: the last view's close asks
     if (draft && !(await this.deps.confirmDiscard(this.title, 'comment'))) return false;
     const handle = this.current.handle;
     if (!handle) return true;

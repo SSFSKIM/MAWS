@@ -17,6 +17,8 @@ export const SIDEBAR = {
   projects: 'Projects',
   nothing: 'Nothing needs you right now.',
   reconnecting: 'Reconnecting to this Mac’s sessions…',
+  draft: (title: string) => `${title}, not sent yet`, // its row's name
+  discardDraft: 'Discard',
   running: (count: number) => `${count} running`,
   next: (when: string) => `next ${when}`,
   unlisted: (count: number) => `${count} new`, // come up while the pointer holds the list still

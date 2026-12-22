@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
-import { sessionsInView } from '../stores/layout-model';
+import { chatId } from '../stores/spaces';
 import { useSessions, type SessionsState } from '../stores/sessions';
 import { surfaceSession, surfaceTabs } from '../panel/surface-model';
 import { cardColumnShown, isWideColumn, shellGeometry } from './shell-geometry';
@@ -44,10 +44,9 @@ export interface CardColumn { session: AppSessionId | null; sessionTab: boolean;
 // only listed (it has the column's slots, its running work and its listing's card, and none of the cards a record feeds).
 export const cardsSpeakOf = (sessions: Pick<SessionsState, 'records' | 'listed'>, session: AppSessionId | null): boolean =>
   session !== null && (sessions.records.has(session) || sessions.listed.get(session)?.lane === 'A');
-// The session the column speaks of: the focused pane's, else the other pane's of a split, so a focus move between a
-// session's pane and another pane neither places nor removes the column (ticket 692: the press that moved focus also moved the
-// pane's header, and its release landed elsewhere). The focused pane's session wins while both show one.
-export const cardColumnSession = (state: Pick<LayoutState, 'main'>): AppSessionId | null => sessionsInView(state.main)[0] ?? null;
+// The session the column speaks of: the one whose space is shown, while its own chat is in view in the main area.
+export const cardColumnSession = (state: Pick<LayoutState, 'main' | 'shown'>): AppSessionId | null =>
+  state.shown !== null && state.main.panes.some((pane) => pane.activeTabId === chatId(state.shown!)) ? state.shown : null;
 type CardFacts = { known: boolean; opened: boolean; pageOpen: boolean };
 function cardFactsNow(state: LayoutState): CardFacts {
   const view = useShellView.getState();

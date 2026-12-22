@@ -12,7 +12,6 @@ import { displayTitle } from '../../sessions/title';
 import { useSessions } from '../../stores/sessions';
 import { registerArtifactEditor } from '../../artifacts/registry';
 import { confirm } from '../../sessions/dialogs';
-import { handCommentCardOver } from '../document/comments'; // P4-B2
 import { DesignMain, DesignPanel } from './DesignBody';
 import { installDesignSeam } from './e2e-seam';
 import { DesignTabState, type DesignTabDeps } from './tab-state';
@@ -47,6 +46,5 @@ export function registerDesignEditor(deps: (machine: MachineRef) => DesignTabDep
     dispose: (state) => state.dispose(),
     moved: (state, target) => state.moveTo(target.surface), // P4-B3: the e2e seam reports the surface it is on
     // P4-B2 (D16; the review's P1): the compose card and its unsent comment go to the view an activate-existing move keeps
-    handOver: (from, to) => handCommentCardOver(from.artifactId, from.commentHostId, to.commentHostId),
   });
 }

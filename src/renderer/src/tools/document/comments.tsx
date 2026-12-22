@@ -215,21 +215,6 @@ export function forgetCardActivation(hostId: string): void {
   activatedCard.delete(hostId);
 }
 
-/**
- * P4-B3 (its Decision Log 39): a move that activates another view of the document (T5, T8) closes this host's view
- * rather than carrying it, so the card this host draws, the comment typed in it and the drafts it holds go to the kept
- * view's host as this view closes, keeping that view's editor: the card is drawn there with its text, its thread stays, and the
- * closing view has nothing of it to lose. A comment still waiting on its session to start (nothing typed yet) stays
- * with this host and goes with it.
- */
-export function handCommentCardOver(artifactId: string, from: string, to: string): void {
-  if (from === to) return;
-  void artifactId; // UX wave U5a: the comment itself is its pass's, the artifact's whichever view draws it
-  drafts.handTo(from, to);
-  const { open } = useCommentCard.getState();
-  if (open?.hostId === from) handCardTo(open.serial, to);
-}
-
 /** The surface DocumentEditor takes (`comments`), stable while the artifact and the session stay. */
 export function useDocumentComments({ artifactId, machine, appSessionId, context, title, mode = 'panel', visible = true, holdReplica, artifactKind, hostId: kept /* P4-B3 */ }: Options): DocumentComments { // P3-F1: context
   const own = `document:${useId()}`;

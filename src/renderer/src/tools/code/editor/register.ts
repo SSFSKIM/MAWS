@@ -12,12 +12,13 @@
 // is asked by the file's key (`closeGuardOf`), for a file beside the chat in the same words as for a main file tab, and
 // the two actions act on the file whose viewer holds the keyboard before the main tab on screen (`focusedFile`).
 import type { TabRef } from '@shared/ipc/schema/layout';
-import { registerAction, registerCloseGuard, registerReplaceVerdict } from '../../../keymap/actions-runtime';
-import { tabOnScreen, useLayout, type ReplaceVerdict } from '../../../stores/layout';
+import { registerAction, registerCloseGuard } from '../../../keymap/actions-runtime';
+import { tabOnScreen, useLayout } from '../../../stores/layout';
 import { commentOnCursorLine } from '../anchor/anchor'; // E11
 import { connectOpenFile } from '../files/open-chosen'; // UX wave U6e: File › Open File… (⌘O)
 import { connectGoToFile } from '../files/finder'; // UX wave U6b-3b: Go › Go to file (⌘P)
-import type { SideFilesViewer } from '../files/tabs';
+import { shownElsewhere, type SideFilesViewer } from '../files/tabs';
+import { shownKey } from '../../../stores/spaces';
 import { useViewer } from '../viewer/viewer-store';
 import { askClose } from './EditorDialogs';
 
@@ -60,7 +61,9 @@ export async function closeGuardOf(key: string, site: CloseSite = mainTabSite(ke
   return !useViewer.getState().entries.get(key)?.dirty;
 }
 
-const guardFileClose = (ref: TabRef): Promise<boolean> => (ref.kind === 'file' ? closeGuardOf(ref.id) : Promise.resolve(true));
+// Another tab that shows the file, in this space or another, keeps the same document: this one closes unasked.
+const guardFileClose = (ref: TabRef): Promise<boolean> =>
+  ref.kind === 'file' && !shownElsewhere(ref.id, { space: shownKey(useLayout.getState()), tabId: ref.id }) ? closeGuardOf(ref.id) : Promise.resolve(true);
 
 // R4: the file whose viewer holds the keyboard (a file beside the chat while its tab is visible, registered by its body;
 // a main file tab is then the focused pane's tab on screen, since C5's Pane takes the focus on focus-in), else the main
@@ -108,19 +111,9 @@ export const sideFilesViewer: SideFilesViewer = {
     }),
 };
 
-// E11 F2b (plan 2.5): opening a session in this file tab's place keeps the tab while it holds unsaved changes or a save
-// is on its way, and says so; a clean file gives its place.
-export function fileReplaceVerdict(ref: TabRef): ReplaceVerdict {
-  const entry = ref.kind === 'file' ? useViewer.getState().entries.get(ref.id) : undefined;
-  if (entry?.saving) return { keep: `${basename(entry.path)} is being saved` };
-  if (entry?.dirty) return { keep: `${basename(entry.path)} has unsaved changes` };
-  return null;
-}
-
 export function registerEditor(): () => void {
   const offs = [
     registerCloseGuard('file', guardFileClose),
-    registerReplaceVerdict('file', fileReplaceVerdict), // E11 F2b
     registerAction('file.save', saveFocusedFile),
     registerAction('file.commentLine', commentOnFocusedLine),
     connectOpenFile(),

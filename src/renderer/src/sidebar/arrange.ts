@@ -11,7 +11,7 @@ import type { ProjectFold } from './view';
 
 export interface RowAt {
   id: AppSessionId;
-  kind: 'session' | 'listed'; // `listed`: another machine's, of which this window holds no record
+  kind: 'session' | 'listed' | 'draft'; // `listed`: another machine's, of which this window holds no record; `draft`: a chat not started yet
   nestedUnder: AppSessionId | null; // the parent it is drawn under
   depth: number; // 0 for a root, its parent's plus one below it
 }
@@ -48,6 +48,15 @@ export function nestRows(rows: readonly { id: AppSessionId }[], records: Records
 export interface Arranging {
   records: Records;
   leading: ReadonlySet<AppSessionId>; // started from this window, until its first turn ends (`sessions/spawned-here.ts`)
+  drafts?: readonly DraftAt[]; // the chats not started yet, before what works in their project (`drafts.ts`)
+}
+export interface DraftAt { id: AppSessionId; group: GroupKey }
+const draftRow = ({ id }: DraftAt): RowAt => ({ id, kind: 'draft', nestedUnder: null, depth: 0 });
+function withDrafts(groups: RowGroup[], drafts: readonly DraftAt[]): RowGroup[] {
+  const byGroup = Map.groupBy(drafts, (draft) => draft.group);
+  const of = (key: GroupKey) => (byGroup.get(key) ?? []).map(draftRow);
+  const listed = new Set(groups.map((group) => group.key));
+  return [...[...byGroup.keys()].filter((key) => !listed.has(key)).map((key) => ({ key, rows: of(key) })), ...groups.map((group) => ({ ...group, rows: [...of(group.key), ...group.rows] }))];
 }
 // A pin is the person's own order and a session just started what they look for, so both come before the rest that works.
 // They lead nothing that waits: the longest wait stays first.
@@ -85,7 +94,8 @@ export function attentionLists(listings: Iterable<Listing>, { open, limits, ...a
   const list = (key: PlacementKey): ListAt => {
     if (!open.has(key)) return CLOSED;
     const groups = byProject(at[key]).map((group) => ({ key: group.key, rows: nestRows(key === 'working' ? led(group.rows, arranging) : group.rows, arranging.records) }));
-    return key === 'attention' ? { groups, more: 0 } : cut(groups, limits.get(key) ?? LIST_FIRST);
+    if (key === 'attention') return { groups, more: 0 };
+    return cut(key === 'working' ? withDrafts(groups, arranging.drafts ?? []) : groups, limits.get(key) ?? LIST_FIRST);
   };
   return { attention: list('attention'), working: list('working'), snoozed: list('snoozed'), quiet: list('quiet'), completed: list('completed') };
 }
@@ -106,7 +116,7 @@ export function projectLists(listings: readonly Listing[], { sort, open, limits,
     const limit = limits.get(key) ?? LIST_FIRST;
     return { count: rows.length, rows: rows.slice(0, limit), more: Math.max(0, rows.length - limit) };
   };
-  return { top: [...waiting, ...working.slice(0, first)], more: Math.max(0, working.length - first), folds: { snoozed: fold('snoozed'), quiet: fold('quiet'), completed: fold('completed') } };
+  return { top: [...waiting, ...(arranging.drafts ?? []).map(draftRow), ...working.slice(0, first)], more: Math.max(0, working.length - first), folds: { snoozed: fold('snoozed'), quiet: fold('quiet'), completed: fold('completed') } };
 }
 
 /** What a search found in one project, in the order of the places and whole: a session is found wherever it is listed. */

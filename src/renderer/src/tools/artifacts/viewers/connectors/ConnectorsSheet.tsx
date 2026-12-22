@@ -148,7 +148,7 @@ function StartRow({ tab, context }: { tab: ConnectorsTab; context: ArtifactSessi
             {C.start}
           </button>
           {open !== null && (
-            <button type="button" onClick={() => useLayout.getState().openSession(open, { how: 'tab' })} className={SECONDARY}>
+            <button type="button" onClick={() => useLayout.getState().openSession(open)} className={SECONDARY}>
               {C.openSession}
             </button>
           )}

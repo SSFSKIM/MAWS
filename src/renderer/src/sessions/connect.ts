@@ -15,7 +15,7 @@ import { onLaunchMode } from '../app/launch-mode';
 import { registerSlot } from '../app/slots';
 import { registerResubmitProvider } from '../composer/resubmit-seam';
 import { ipc } from '../ipc/client';
-import { NEW_CHAT, registerCloseGuard, registerEmptyChats, registerReplaceVerdict, registerSessionCreator, registerTabRetention, registerUnstartedTitle, unstartedTitlesChanged, type UnstartedTitleAnswer } from '../keymap/actions-runtime';
+import { NEW_CHAT, registerCloseGuard, registerEmptyChats, registerSessionCreator, registerTabRetention, registerUnstartedTitle, unstartedTitlesChanged, type UnstartedTitleAnswer } from '../keymap/actions-runtime';
 import { prefillComposer } from '../stores/composer';
 import { useLayout } from '../stores/layout';
 import { isOpen } from '../stores/layout-model';
@@ -27,7 +27,7 @@ import { registerMessageReturn } from './message-return';
 import { NewSessionEmptyState } from './NewSessionEmptyState';
 import { resubmitProvider } from './record-ops';
 import { connectSetupDock } from './SetupCard';
-import { beforeCloseUnstarted, discardEmptyChat, isEmptyChat, unstartedReplaceVerdict } from './setup-actions'; // E11 F2b: unstartedReplaceVerdict; U13a: the empty chats
+import { beforeCloseUnstarted, discardEmptyChat, isEmptyChat, isBlankChat } from './setup-actions'; // U13a: the empty chats
 import { connectSetup, failureOf, useSetup } from './store';
 import { intentProjectName } from './useSetupIntent';
 import { machineOf } from '@shared/machine/address';
@@ -165,9 +165,8 @@ export function connectSessions(client: MawsBridge = ipc): () => void {
     offs.push(
       registerSessionCreator((projectId, location) => createUnstartedSession(projectId, client, location ?? null)),
       registerCloseGuard('session', (ref) => (ref.kind === 'session' ? beforeCloseUnstarted(ref.appSessionId).then((r) => r === 'closed') : Promise.resolve(true))),
-      registerReplaceVerdict('session', (ref) => (ref.kind === 'session' ? unstartedReplaceVerdict(ref.appSessionId) : null)), // E11 F2b
       registerUnstartedTitle(unstartedTitle),
-      registerEmptyChats({ isEmpty: isEmptyChat, discard: discardEmptyChat }), // U13a: New chat's reuse and close
+      registerEmptyChats({ isEmpty: isEmptyChat, isBlank: isBlankChat, discard: discardEmptyChat }), // U13a: New chat's reuse and close
       watchUnstartedTitles(), // New chat: a project chosen in the row renames the tab
       registerSessionActions(),
       connectSetupDock(),

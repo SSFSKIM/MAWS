@@ -148,7 +148,6 @@ import { connectBrowserAgent } from './tools/browser/agent/connect';
 import { registerTranscriptActions as registerBrowserAgentTranscriptActions } from './transcript';
 // E4c end
 // P3-L start
-import { registerArtifactTabs } from './library/ArtifactTab';
 import { openArtifactTab, showOpenArtifactTab, undeleteSessionArtifact } from './library/actions'; // P3-F wave S (F14); UX wave U6d: showOpenArtifactTab; UX wave U10b: undeleteSessionArtifact
 import { artifactsTool, openArtifactInPanel } from './tools/artifacts/ArtifactsTool';
 import { registerByteViewers } from './tools/artifacts/viewers/register';
@@ -389,7 +388,6 @@ export function App() {
   // P3-L start: the library store reads main's index again at every committed change (`library.changed`), and the
   // `artifact` tab kind's handlers
   useEffect(() => connectLibrary(), []);
-  useEffect(() => registerArtifactTabs(), []); // an `artifact` tab with unsaved changes is not replaced by a session
   useEffect(() => registerSlot('artifactsLibrary', Library), []); // the Artifacts tab's library, in P3-G's slot
   useEffect(() => registerByteViewers(), []); // M5b: the html and file viewers on maws-artifact:, and their frames' console
   // P3-L end

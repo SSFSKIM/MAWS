@@ -90,12 +90,11 @@ import { ipc } from '../../../ipc/client';
 import { remoteStandingOf } from '../../../lane-b/remote-standing';
 import { useLayout } from '../../../stores/layout';
 import { useMachines } from '../../../stores/machines';
-import { allTabs } from '../../../stores/layout-model';
 import type { MachineRef } from '@shared/machine/ref';
 import { machineOf } from '@shared/machine/address';
 import { openedThere, outsideUnavailable, ownersOnly, takesRemoteRoute } from '../files/elsewhere'; // UX wave U6f
 import { useFiles, type WatchHold } from '../files/store';
-import { sideFileKeys } from '../files/tabs'; // UX wave U6b-1
+import { heldFiles } from '../files/tabs';
 import { dirname, sameFile } from '../files/tree';
 import { EDITOR_COPY, REFUSAL, VIEWER_COPY } from '../copy';
 import { CODE_CAP, kindOf, type ViewerKind } from './kinds';
@@ -256,9 +255,6 @@ export interface ViewerStore {
   readAdmission(appSessionId: AppSessionId, real: string): void;
   // UX wave U6b-1 (sequence 6): the prune, run by the side tabs' one subscriber (`files/tabs.ts`) when they change
   prune(): void;
-  // UX wave U6b-1 (Decision 20b): a key on its way between two views (a move) is kept out of the ownership prune and the
-  // cap until its next mount, or until no tab holds it
-  holdKey(key: string): void;
   // UX wave U6b-2 (Interfaces §E)
   frameFailed(token: string): void;
   frameUnplayable(tabId: string): void;
@@ -498,7 +494,6 @@ export function createViewerStore(client: MawsBridge) {
   const admittedAt = new Map<string, number>(); // U6e (decision 6): the number of the read whose answer last set the tab's admission
   let lastAsk = 0; // the numbers reads that can set an admission draw when they are sent, rising
   const used = new Map<string, number>();
-  const held = new Set<string>(); // UX wave U6b-1 (Decision 20b): keys on their way between two views
   // UX wave U6b-2: each living entry's ask in flight, from a counter that only grows; whether a read landed while it was
   // out (one more ask after its answer); and whether the entry has given its frame up (`obsolete`: the answer is released
   // on arrival). Through a kind change or a refusal of the same entry the slot is held until the answer comes, so an entry
@@ -581,7 +576,6 @@ export function createViewerStore(client: MawsBridge) {
       incarnations.delete(tabId);
       stale.delete(tabId);
       used.delete(tabId);
-      held.delete(tabId);
       pressedOpen.delete(tabId);
       guards.delete(tabId); // UX wave U6b-4c
       owed.delete(tabId);
@@ -595,19 +589,16 @@ export function createViewerStore(client: MawsBridge) {
       });
     };
 
-    // Entries of tabs the layout no longer holds go; past the bound, the least recently used unmounted ones go. E5: the
-    // bound passes over an entry with unsaved edits or a save in flight; a closed tab's goes (its close guard asked). A
-    // file tab leaves the layout only by a guarded close: a session's removal and hydration keep file tabs (E11 W-D).
-    // UX wave U6b-1 (Decision 20a): a file a side tab holds is open too, whether its tab is in view or not. (20b) A key held
-    // for a move is passed over by both until its next mount; a hold whose key no tab holds any more ends here.
+    // Entries of files no space holds a tab of go, whether the space is shown or not; past the bound, the least recently
+    // used unmounted ones go. E5: the bound passes over an entry with unsaved edits or a save in flight; a closed tab's goes
+    // (its close guard asked).
     const prune = () => {
       const layout = useLayout.getState();
-      const open = new Set([...allTabs(layout.main).map((tab) => tab.id), ...sideFileKeys(layout)]); // W12: every project's tab set
-      for (const key of held) if (!open.has(key)) held.delete(key);
-      for (const tabId of get().entries.keys()) if (!open.has(tabId) && !mounted.get(tabId) && !held.has(tabId)) remove(tabId);
+      const open = new Set(heldFiles(layout).map((file) => file.key));
+      for (const tabId of get().entries.keys()) if (!open.has(tabId) && !mounted.get(tabId)) remove(tabId);
       for (const tabId of views.keys()) if (!get().entries.has(tabId)) views.delete(tabId);
       const idle = [...get().entries.values()]
-        .filter((entry) => !mounted.get(entry.tabId) && !entry.dirty && !entry.saving && !held.has(entry.tabId))
+        .filter((entry) => !mounted.get(entry.tabId) && !entry.dirty && !entry.saving)
         .map((entry) => entry.tabId)
         .sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0));
       while (get().entries.size > VIEWER_ENTRIES_MAX && idle.length > 0) remove(idle.shift()!);
@@ -1170,7 +1161,7 @@ export function createViewerStore(client: MawsBridge) {
 
       mount(tabId, { appSessionId, path, line, readOnly = false, artifact, agent = false }) {
         used.set(tabId, ++clock);
-        if (!unsubscribe) unsubscribe = useLayout.subscribe((state, prev) => state.main !== prev.main && prune());
+        if (!unsubscribe) unsubscribe = useLayout.subscribe((state, prev) => (state.main !== prev.main || state.spaces !== prev.spaces) && prune());
         if (!unfollowStanding) unfollowStanding = useMachines.subscribe(followStanding);
         const entry = get().entries.get(tabId);
         const source = artifact ?? null;
@@ -1260,7 +1251,6 @@ export function createViewerStore(client: MawsBridge) {
         }
         mounted.set(tabId, (mounted.get(tabId) ?? 0) + 1);
         if (!showing(tabId)) follow(tabId); // group C fix: mounted while hidden, it holds no watch (a new entry's read still lands)
-        held.delete(tabId); // the move's destination has mounted: the hold has done its work
         prune();
         let done = false;
         return () => {
@@ -1506,10 +1496,6 @@ export function createViewerStore(client: MawsBridge) {
 
       prune,
 
-      holdKey(key) {
-        held.add(key);
-      },
-
       // UX wave U6b-2 (event F): main says a read for this token failed. Only the entry that holds it, or whose row came
       // from it, hears it; the token is released, and nothing reads again by itself.
       frameFailed(token) {
@@ -1579,7 +1565,6 @@ export function createViewerStore(client: MawsBridge) {
         stale.clear();
         loading.clear(); // UX wave U6b-4c
         used.clear();
-        held.clear();
         views.clear();
         pressedOpen.clear();
         guards.clear(); // UX wave U6b-4c

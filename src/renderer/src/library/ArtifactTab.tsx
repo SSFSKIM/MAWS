@@ -20,28 +20,25 @@
 // artifact to be restored and reads as read-only (../artifacts/host.ts), the state each kind has for a reader who may only
 // view. After Undo the library lists the artifact again, the view shows it as live, and the replica reconnects and sends
 // what the fence refused. A delete that cannot be undone (the person's own, in the Library) shows today's notice.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { actorDisplay } from '@shared/artifacts/actor';
 import type { ArtifactKind } from '@shared/artifacts/entity';
 import type { ArtifactRow } from '@shared/ipc/schema/artifacts';
 import type { TabRef } from '@shared/ipc/schema/layout';
 import type { LibraryRow } from '@shared/ipc/schema/library';
 import { formatAgo } from '@shared/app/date-format';
-import { panelInMain } from '../app/regions';
+import { useShown } from '../app/shown';
 import { useNow } from '../app/use-now';
 import { DocumentSessionSpace } from '../shell/DocumentSessionSpace';
 import { holdArtifactEditorState, releaseArtifactEditorState, useArtifactEditor, useHeldArtifactEditorState, type RegisteredArtifactEditor } from '../artifacts/registry';
 import { ipc } from '../ipc/client';
-import { registerReplaceVerdict } from '../keymap/actions-runtime';
-import { editorHostOf, useEditorHost, type EditorHostScope } from '../panel/editor-host';
+import { useEditorHost, type EditorHostScope } from '../panel/editor-host';
 import { useHosts } from '../stores/hosts';
-import { pageOpen, useLayout, type ReplaceVerdict } from '../stores/layout';
 import { markArtifactViewed, undeleteArtifact } from './actions';
 import { KIND_LABELS, LIBRARY_COPY } from './copy';
-import { library, libraryRow, refreshLibrary, useLibraryRow, type LibraryRead } from './store';
+import { refreshLibrary, useLibraryRow, type LibraryRead } from './store';
 import { useMachineUndoUnavailable, useUndoAct, useUnsentWhileDeleted } from './undo-delete'; // UX wave U10b
 import { QuietSpinner } from '../ui/spinner';
-import { unsentWhileDeleted } from '../artifacts/deleted-replicas'; // fix wave 4
 import { DesignSystemHostContext } from '@artifacts/design-system/apply';
 import { artifactHost } from '../artifacts';
 import type { MachineRef } from '@shared/machine/ref';
@@ -53,17 +50,13 @@ type ArtifactTabRef = Extract<TabRef, { kind: 'artifact' }>;
 // The holds a markViewed was sent for: one per showing of an artifact in a tab (Decision Log 15, once per open).
 const viewed = new WeakSet<object>();
 
-export function ArtifactTab({ tab }: { tab: ArtifactTabRef }) {
-  const scope = useMemo<EditorHostScope>(() => ({ surface: 'main', tabId: tab.id }), [tab.id]);
-  // A main tab's body is mounted only while it is its pane's active tab; it is on screen unless the panel has taken the
-  // main column's place (maximized or floating).
-  const visible = useLayout((s) => !panelInMain(s.regions) && !pageOpen(s)); // UX wave U7b (§N): not behind a page
-  return <ArtifactView artifactId={tab.artifactId} machine={tab.machine} scope={scope} visible={visible} />;
+export function ArtifactTab({ tab, scope }: { tab: ArtifactTabRef; scope: EditorHostScope }) {
+  return <ArtifactView artifactId={tab.artifactId} machine={tab.machine} scope={scope} visible={useShown()} />;
 }
 
 // One artifact shown in a tab's scope, by whichever surface holds it: an `artifact` main tab mounts the kind's `Main`,
 // the panel's Artifacts tool (its record view, M5) the kind's `Panel`. The surface gives the editor's state back when it
-// stops showing the artifact (a main tab when it leaves the main area, the panel at Back, a re-target and disposal).
+// stops showing the artifact (a tab of its own when it closes, the panel at Back, a re-target and disposal).
 export function ArtifactView({ artifactId, machine, scope, visible }: { artifactId: string; machine: MachineRef; scope: EditorHostScope; visible: boolean }) {
   const read = useLibraryRow(artifactId, machine);
   const host = useHostAnswer(artifactId, machine, read);
@@ -242,25 +235,6 @@ function Gone({ scope, deleted }: { scope: EditorHostScope; deleted: boolean }) 
     </Quiet>
   );
 }
-
-// E11 F2b's replace rule for this kind: a session opened over an unpinned `artifact` tab takes its place unless the
-// editor's header says its changes are not saved yet (saving, unsaved, or waiting to reconnect), when the tab stays and
-// the session opens beside it, as an unsaved file's does. Replacing skips the closeGuard, so the sync answer is the
-// header's saved state, and its pending edits where the header holds "Saving…" back (the word cut, P23).
-// Fix wave 4 (the panel's P1): a replica parked by an agent's delete reads read-only in the header, yet keeps the edit the
-// deletion's fence refused, which a replacement would close away; such a tab stays too.
-export function artifactReplaceVerdict(ref: TabRef): ReplaceVerdict {
-  if (ref.kind !== 'artifact') return null;
-  const header = editorHostOf({ surface: 'main', tabId: ref.id });
-  const saved = header?.pendingEdits === true ? 'saving' : header?.saved;
-  const kept = unsentWhileDeleted(ref.artifactId, ref.machine);
-  if (!kept && saved !== 'saving' && saved !== 'unsaved' && saved !== 'reconnecting') return null;
-  const title = libraryRow(library.getState(), ref.artifactId, ref.machine).value?.title ?? LIBRARY_COPY.fallbackTitle;
-  return { keep: saved === 'saving' ? LIBRARY_COPY.beingSaved(title) : LIBRARY_COPY.unsaved(title) };
-}
-
-// App.tsx's P3-L block: the kind's tab-level handlers.
-export const registerArtifactTabs = (): (() => void) => registerReplaceVerdict('artifact', artifactReplaceVerdict);
 
 const TEXT_BUTTON =
   'rounded-sm border border-border-strong px-2.5 py-1 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';

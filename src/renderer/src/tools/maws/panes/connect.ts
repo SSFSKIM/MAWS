@@ -34,10 +34,11 @@ import type { MawsPaneAnswerResult, MawsPaneShow } from '@shared/ipc/schema/maws
 import { PANES, type Pane } from '@shared/maws/panes';
 import { TOOL_ERRORS } from '@shared/maws/tools';
 import { ipc } from '../../../ipc/client';
-import { panelHost, shownSession } from '../../../panel/host';
+import { panelHost } from '../../../panel/host';
 import type { PanelTool } from '../../../panel/tool';
-import { quietly, useLayout } from '../../../stores/layout';
+import { useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
+import { toolRefs } from '../../../stores/spaces';
 import { FILES_TOOL_ID } from '../../code/files/tabs';
 import { normalizeLexically, openFileWhenRead, type NotOpened, type Opened } from '../../code/open-file';
 
@@ -48,13 +49,11 @@ function paramsOf(pane: Exclude<Pane, 'file'>, target: string | null): Record<st
   return target !== null ? { target } : {};
 }
 
-// The session's Terminal tab, selected (the session brought on screen first, as `addTool`'s activation does); null when
-// it has none.
+// The session's Terminal tab, brought into view in its space, in the place it stands; null when it has none. The space is
+// not brought forward (session tabs, 2026-12-22, Binding 6), nor by any other pane an agent asks for.
 function selectTerminal(tool: PanelTool<unknown, unknown>, appSessionId: AppSessionId): string | null {
-  const layout = useLayout.getState();
-  const existing = layout.panelBySession.get(appSessionId)?.tabs.find((tab) => tab.toolId === tool.id);
+  const existing = toolRefs(useLayout.getState(), appSessionId).find((tab) => tab.toolId === tool.id && !tab.pinned);
   if (!existing) return null;
-  if (shownSession(layout.main) !== appSessionId) quietly(() => layout.openSession(appSessionId));
   panelHost.selectTab(existing.id);
   return existing.id;
 }

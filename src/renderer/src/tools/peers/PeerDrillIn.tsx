@@ -84,7 +84,7 @@ const QUIET = 'h-7 shrink-0 rounded-sm px-2 text-ui-sm text-fg-muted outline-acc
 /** Opens the peer as a tab of its own, or brings its open tab forward: another machine's through its lane's opener. Never
  * in the place of the tab in front, which is the shown session's, whose side panel this is (M5's sitting). */
 export function openPeerTab(target: AppSessionId): void {
-  if (!openListed(target, { newTab: true })) useLayout.getState().openSession(target, { how: 'tab' });
+  if (!openListed(target)) useLayout.getState().openSession(target);
 }
 
 interface Props {

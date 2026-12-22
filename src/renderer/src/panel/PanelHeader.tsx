@@ -28,7 +28,7 @@ import { Tip, UNAVAILABLE_LOOK, UnavailableButton } from '../ui/tip';
 import { useEditorHeaderFocus, useEditorHostRegistration, type EditorHostAction, type EditorHostExport, type EditorHostRegistration, type EditorHostScope } from './editor-host';
 import { COPY } from './copy';
 import { SavedStatus } from './SavedStatus';
-import { shownSession, useTabLabel } from './host';
+import { shownSession, useToolTitle } from './host';
 
 export const HEADER_COPY = {
   comments: (n: number) => `${n} open comment${n === 1 ? '' : 's'}`,
@@ -164,7 +164,7 @@ function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
 // breadcrumb, a saved state, actions, exports; its Mark up with them); a tool that registers nothing has no row, its
 // title being the tab's.
 export function PanelHeader({ tab }: { tab: PanelTabRef }) {
-  const { tool, title, suffix } = useTabLabel(tab);
+  const { tool, title, suffix } = useToolTitle(tab);
   const scope = useMemo(() => ({ surface: 'panel', tabId: tab.id }) as const, [tab.id]);
   const registration = useEditorHostRegistration(scope);
   const surface = useMarkupSurface(scope);
@@ -175,7 +175,9 @@ export function PanelHeader({ tab }: { tab: PanelTabRef }) {
 // What a group's strip ends with: Mark up over its tab in view when that tab registers nothing (a registered one has it
 // in its header row), then, on the column's first strip, the region's controls.
 export function StripControls({ tab, hide }: { tab: PanelTabRef; hide?: () => void }) {
-  const scope = useMemo(() => ({ surface: 'panel', tabId: tab.id }) as const, [tab.id]);
+  const space = useLayout((s) => shownKey(s));
+  const own = tab.tab !== undefined; // a file, a page, a conversation: its scope is its space's
+  const scope = useMemo((): EditorHostScope => (own ? { surface: 'main', space, tabId: tab.id } : { surface: 'panel', tabId: tab.id }), [own, space, tab.id]);
   const registration = useEditorHostRegistration(scope);
   const surface = useMarkupSurface(scope);
   return <>
@@ -187,7 +189,7 @@ export function StripControls({ tab, hide }: { tab: PanelTabRef; hide?: () => vo
 // P3-G (§D4.4): Mark up over the tab's surface, pressed while a session draws over it; greyed with no shown session
 // (nothing to attach the picture to), its reason in its tooltip.
 function MarkupButton({ scope }: { scope: EditorHostScope }) {
-  const shown = useLayout((s) => shownSession(s.main));
+  const shown = useLayout((s) => shownSession(s));
   const active = useMarkup((s) => s.session?.scope.surface === scope.surface && s.session.scope.tabId === scope.tabId);
   return (
     <IconButton label={MARKUP_COPY.markUp} unavailable={shown === null ? MARKUP_COPY.noSession : null} action="markup.start" pressed={active} onClick={() => void startMarkup(scope)}>
@@ -206,7 +208,7 @@ export function RegionControls({ hide }: { hide: () => void }) {
   const shown = useLayout(cardSession);
   const split = useLayout((s) => cardHost(s) === 'split');
   const pill = closed && shown !== null;
-  const nothing = useLayout((s) => !s.regions.panel.floating && cardHost(s) === null && shownSession(s.main) === null);
+  const nothing = useLayout((s) => !s.regions.panel.floating && cardHost(s) === null && shownSession(s) === null);
   return (
     <>
       <ShowChat host="panel" />

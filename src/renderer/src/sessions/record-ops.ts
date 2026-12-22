@@ -35,18 +35,13 @@ export const titleOf = (appSessionId: AppSessionId): string => {
 // A session on another machine (the UX wave, U9): what this window does to one is noted in the sessions store at once.
 export const onAnotherMachine = (appSessionId: AppSessionId): boolean => isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
 
-// A record that leaves the sidebar (archived or deleted) takes its tabs along.
-export function dropTabs(appSessionId: AppSessionId): void {
-  useLayout.getState().dropSession(appSessionId);
-}
-
 // `session.archive`: archived, or the refusal in words (a foreign holder; under `onlyIfIdle`, a session live by now).
 export async function archiveSession(appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean } = {}): Promise<{ archived: true } | { skipped: string } | { error: string }> {
   const result = await ipc.invoke('session.archive', { appSessionId, ...(opts.onlyIfIdle ? { onlyIfIdle: true } : {}) });
   if (!result.ok) return { error: result.error.message };
   const outcome = result.value;
   if ('archived' in outcome) {
-    dropTabs(appSessionId);
+    useLayout.getState().goBackFrom(appSessionId); // its space is kept for its return (session tabs, 2026-12-22)
     // the UX wave, U9: another machine's session leaves this sidebar at once, before its listing does
     if (onAnotherMachine(appSessionId)) useSessions.getState().noteArchived(appSessionId);
     return { archived: true };
@@ -64,13 +59,13 @@ function remoteArchiveRefusal(outcome: Exclude<ArchiveOutcome, { archived: true 
   return `held by ${holderWords(outcome.holder)}; archive it where it runs`;
 }
 
-// `session.delete`: whole or not at all. A delete that finished drops the tabs and any interrupted-delete note; one that
+// `session.delete`: whole or not at all. A delete that finished drops the session's space and any interrupted-delete note; one that
 // stopped half-way leaves its manifest, which the session's tab offers to finish.
 export async function deleteSession(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteOutcome | { status: 'error'; error: string }> {
   const result = await ipc.invoke('session.delete', { appSessionId, stopIfLive });
   if (!result.ok) return { status: 'error', error: result.error.message };
   if (result.value.status === 'deleted') {
-    dropTabs(appSessionId);
+    useLayout.getState().dropSession(appSessionId);
     useSetup.getState().setDeletion(appSessionId, null);
   } else if (result.value.status === 'partial') {
     const manifests = await ipc.invoke('session.deletions.list', undefined);

@@ -115,9 +115,8 @@ function bootstrap(): () => void {
     // C9: the host's ptys are re-adopted before the layout hydrates, so a restored Terminal tab finds its shell.
     const adopted = await adoptTerminals((appSessionId) => FAKE_RECORDS.has(appSessionId as AppSessionId));
     await useLayout.getState().hydrate(ipc, (id) => useSessions.getState().records.has(id));
-    // A first launch shows A; a relaunch shows what the profile's main.tabs held.
-    const layout = useLayout.getState();
-    if (!allTabs(layout.main).some((t) => t.kind === 'session')) layout.openSession(fakeId('A'));
+    // A first launch shows A; a relaunch shows the space the profile held.
+    if (useLayout.getState().shown === null) useLayout.getState().openSession(fakeId('A'));
     return adopted;
   })();
   return () => offs.reverse().forEach((off) => off());
@@ -134,12 +133,7 @@ function tabTitle(tabId: string, toolId: string): string {
 
 const api: PanelHarnessApi = {
   switchSession(id) {
-    if (id === null) {
-      // A strip of no session's tabs (U13a: the one strip, where the no-project set was one), unlike a
-      // document/Diagnostics tab beside a session, which correctly keeps that session’s surface context.
-      useLayout.setState((s) => ({ main: { ...EMPTY_STRIP, closedTabs: s.main.closedTabs } }));
-      useLayout.getState().openTab({ kind: 'diagnostics' });
-    } else useLayout.getState().openSession(fakeId(id));
+    useLayout.getState().goTo(id === null ? null : fakeId(id)); // null: the home space
   },
   addTool(toolId, opts = {}) {
     const appSessionId = opts.appSessionId === undefined ? surfaceSession(useLayout.getState()) : opts.appSessionId === null ? null : fakeId(opts.appSessionId);

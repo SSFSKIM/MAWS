@@ -1,31 +1,25 @@
-// A pane's tab strip (§5.2, D-13; residue *Tab strip*): a custom `role="tablist"`, browser-like.
-// One tab stop (the active tab); ArrowLeft and ArrowRight move focus along the strip, wrapping, Enter activates the
-// focused tab and Delete closes it. Overflow scrolls horizontally with the active tab kept in view. Drops: a tab
-// (`application/x-maws-tab`) moves to the pointer's position, computed against the tabs' midpoints, and a sidebar row
-// (`application/x-maws-session`) opens its session there; P4-B3 (X38): a panel record (`application/x-maws-panel-tab`)
-// moves there as a main tab, its insertion line labelled "Move to tab". Under a split the focused pane's strip carries an
-// accent inset. UX wave U13a: one strip for every project and machine; in a strip that mixes places each session tab
-// names its own (`tab-place.ts`), here and in the All tabs menu.
+// A pane's row of tabs (§5.2, D-13; residue *Tab strip*; session tabs, 2026-12-22): a custom `role="tablist"`,
+// browser-like, holding the shown session's own tabs. One tab stop (the active tab); ArrowLeft and ArrowRight move focus
+// along the strip, wrapping, Enter activates the focused tab and Delete closes it. A row too narrow for its names draws the
+// tools behind the front one as their icons alone (`data-tight`), and then scrolls, the active tab kept in view. Drops: a
+// tab of either place moves to the pointer's position, and a session's row opens its conversation there, both computed
+// against the tabs' midpoints. Under a split the focused pane's strip carries an accent inset.
 import { DropdownMenu } from 'radix-ui';
 import type { TabRef } from '@shared/ipc/schema/layout';
-import { GlyphMark } from '../attention/GlyphMark';
 import { waitingTone, WAITING_TONE_CLASS, type WaitingTone } from '../attention/derive';
-import { ChevronDownIcon, FileIcon, PlusIcon } from '../app/IconButton';
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import type { AppSessionId } from '@shared/graph/ids';
-import { NEW_CHAT, newChat, requestCloseTab, useSessionCreatorRegistered } from '../keymap/actions-runtime';
-import { SESSION_DRAG_TYPE } from '../sidebar/drop';
-import { dragAccepted, dropPanelRecord, endDrag, moveMainTab, PANEL_TAB_DRAG_TYPE } from '../shell/transfer'; // P4-B3
+import { ChevronDownIcon } from '../app/IconButton';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from 'react';
+import { requestCloseTab } from '../keymap/actions-runtime';
+import { dragAccepted, dropOn } from '../shell/transfer'; // P4-B3
 import { pageOpen, useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
-import { TRANSFER_COPY } from '../tools/artifacts/copy'; // P4-B3
-import { Tab, tabName, useTabLabel, TAB_DRAG_TYPE } from './Tab';
-import { useStripPlaces } from './tab-place';
+import { SPACE_COPY } from '../shell/copy';
+import { AddTabMenu } from './AddTabMenu';
+import { Tab } from './Tab';
+import { TabMark, tabName, useTabLabel } from './tab-label';
 import { useKeyChord } from '../keymap/useKeyChord';
 import { focusPaneElement } from './pane-dom';
 import { GLYPH_BUTTON, NamedGlyph } from '../ui/glyph';
-
-export { TAB_DRAG_TYPE };
 
 type Pane = 0 | 1;
 
@@ -41,15 +35,6 @@ function dropPoint(strip: HTMLElement, clientX: number): { index: number; left: 
   const last = tabs.at(-1);
   return { index: tabs.length, left: last ? last.offsetLeft + last.offsetWidth : 0 };
 }
-
-// A panel tab is taken only while the drag under way is a record the transfer allows (P4-B3; a refused one never
-// prevents the event, so the cursor says no-drop).
-const panelRecord = (event: DragEvent) => event.dataTransfer.types.includes(PANEL_TAB_DRAG_TYPE) && dragAccepted('main');
-const accepts = (event: DragEvent) => event.dataTransfer.types.includes(TAB_DRAG_TYPE) || event.dataTransfer.types.includes(SESSION_DRAG_TYPE) || panelRecord(event);
-
-// Moves a tab (open anywhere) to `index` of `pane`, counting the index in the strip as it was seen, with the tab
-// still in it.
-const dropTab = (id: string, pane: Pane, index: number) => moveMainTab(id, pane, index, true);
 
 type WaitingBadge = { count: number; tone: WaitingTone };
 
@@ -90,17 +75,9 @@ function watchWaitingMarks(update: (badge: WaitingBadge) => void) {
 export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean; idPrefix: string }) {
   const state = useLayout((s) => currentSet(s.main).panes[pane]);
   const focused = useLayout((s) => currentSet(s.main).focusedPane === pane);
-  const places = useStripPlaces();
   const strip = useRef<HTMLDivElement>(null);
-  // A strip portaled into the window chrome is outside its pane's native DOM. Own Ctrl+Tab here as well as in the pane.
-  const cycle = (delta: 1 | -1) => {
-    useLayout.getState().focusPane(pane);
-    useLayout.getState().cycleTab(delta);
-    requestAnimationFrame(() => focusPaneElement(pane));
-  };
-  useKeyChord('tab.next', () => cycle(1), { within: strip });
-  useKeyChord('tab.previous', () => cycle(-1), { within: strip });
-  // The insertion line's x while a drag hovers, and the outcome's label for a panel record (P4-B3, Z7).
+  useTightRow(strip, state?.tabs);
+  // The insertion line's x while a drag hovers, and the outcome's label for a tab that comes from the other place (P4-B3, Z7).
   const [marker, setMarker] = useState<{ left: number; label: string | null; labelLeft: number } | null>(null);
   const activeTabId = state?.activeTabId;
   const [overflow, setOverflow] = useState(false);
@@ -170,45 +147,23 @@ export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean
   };
 
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (!accepts(event)) return;
+    if (!dragAccepted('main')) return;
     event.preventDefault();
-    const record = panelRecord(event);
-    event.dataTransfer.dropEffect = record || event.dataTransfer.types.includes(TAB_DRAG_TYPE) ? 'move' : 'copy';
+    event.dataTransfer.dropEffect = 'move';
     const { left } = dropPoint(event.currentTarget, event.clientX);
-    setMarker({ left, label: record ? TRANSFER_COPY.moveToTab : null, labelLeft: left - event.currentTarget.scrollLeft });
+    const across = useLayout.getState().dragging?.source !== 'main';
+    setMarker({ left, label: across ? SPACE_COPY.mainSpace : null, labelLeft: left - event.currentTarget.scrollLeft });
   };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
-    if (!accepts(event)) return;
+    setMarker(null);
+    if (!dragAccepted('main')) return;
     event.preventDefault();
     const { index } = dropPoint(event.currentTarget, event.clientX);
-    setMarker(null);
-    if (event.dataTransfer.types.includes(PANEL_TAB_DRAG_TYPE)) {
-      endDrag();
-      dropPanelRecord(event, { pane, index });
-      return;
-    }
-    const tabId = event.dataTransfer.getData(TAB_DRAG_TYPE);
-    const layout = useLayout.getState();
-    if (tabId) {
-      dropTab(tabId, pane, index);
-      endDrag();
-      return;
-    }
-    const appSessionId = event.dataTransfer.getData(SESSION_DRAG_TYPE) as AppSessionId;
-    if (!appSessionId) return;
-    const id = `session:${appSessionId}`;
-    if (currentSet(layout.main).panes.some((p) => p.tabs.some((t) => t.id === id))) {
-      dropTab(id, pane, index);
-      return;
-    }
-    // Opened after the active tab, then moved to the drop point; the index stays right because the new tab was not in
-    // the strip the pointer saw.
-    layout.openTab({ kind: 'session', appSessionId }, { pane });
-    useLayout.getState().moveTab(id, pane, index);
+    dropOn(event, { place: 'main', pane, index });
   };
 
-  const label = split ? (pane === 0 ? 'Left pane tabs' : 'Right pane tabs') : 'Open tabs';
+  const label = split ? (pane === 0 ? 'Left pane tabs' : 'Right pane tabs') : 'Main space tabs';
   const stop = tabs.some((t) => t.id === state.activeTabId) ? state.activeTabId : tabs[0]?.id;
 
   return (
@@ -224,7 +179,7 @@ export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMarker(null);
         }}
         onDrop={onDrop}
-        className="relative flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]"
+        className="group/strip relative flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]"
       >
         {tabs.map((tab, index) => (
           <Tab
@@ -233,7 +188,6 @@ export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean
             pane={pane}
             domId={`${idPrefix}-tab-${index}`}
             active={tab.id === state.activeTabId}
-            place={places?.get(tab.id) ?? null}
             watchWaiting={overflow ? watchWaiting : undefined}
             stop={tab.id === stop}
             onKeyDown={onTabKeyDown(index)}
@@ -262,38 +216,52 @@ export function TabStrip({ pane, split, idPrefix }: { pane: Pane; split: boolean
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={4} className="z-50 max-h-80 min-w-48 max-w-96 overflow-y-auto rounded-md border border-border-strong bg-bg-overlay p-1 text-fg shadow-float">
           <DropdownMenu.RadioGroup value={activeTabId ?? ''} onValueChange={(id) => { useLayout.getState().focusPane(pane); useLayout.getState().activateTab(id); }}>
-            {tabs.map((tab) => <OverflowTab key={tab.id} tab={tab} place={places?.get(tab.id) ?? null} />)}
+            {tabs.map((tab) => <OverflowTab key={tab.id} tab={tab} />)}
           </DropdownMenu.RadioGroup>
         </DropdownMenu.Content></DropdownMenu.Portal>
       </DropdownMenu.Root>}
-      <NewSessionButton pane={pane} />
+      <AddTabMenu place="main" pane={pane} />
       {/* The focused pane's mark under a split, drawn over the tabs rather than under their backgrounds. */}
       {split && focused && <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-accent" />}
     </div>
   );
 }
 
-// §5.2's "+" at the strip's end: a New chat in this pane (2026-10-01; U13a: `newChat`, in the current project). Disabled until a session creator is registered (C10; the stub's in launch mode scenario), like
-// the sidebar's "+".
-function NewSessionButton({ pane }: { pane: Pane }) {
-  const canCreate = useSessionCreatorRegistered();
-  return (
-    // board ticket 815: the named glyph; greyed, it keeps Tab and says why
-    <NamedGlyph label={NEW_CHAT} unavailable={canCreate ? null : 'Not available here'} onClick={() => void newChat({ pane })} className={`${GLYPH_BUTTON} mx-1 self-center`}>
-      <PlusIcon />
-    </NamedGlyph>
-  );
+// A row whose names do not all fit is `data-tight`, which draws the tools behind the front one as their icons alone (`Tab`).
+// Whether they fit is asked of the row with every name drawn, in one go before paint, so the answer never depends on the
+// last one.
+function useTightRow(strip: RefObject<HTMLDivElement | null>, tabs: readonly TabRef[] | undefined): void {
+  useLayoutEffect(() => {
+    const element = strip.current;
+    if (!element) return;
+    const measure = () => {
+      element.removeAttribute('data-tight');
+      const names = [...element.querySelectorAll<HTMLElement>('[data-tab-title]')];
+      const cut = element.scrollWidth > element.clientWidth + 1 || names.some((name) => name.scrollWidth > name.clientWidth + 1);
+      if (cut) element.setAttribute('data-tight', 'true');
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    // a name that changes (a session's title, a page's) changes what fits with the row as wide as it was
+    const renamed = new MutationObserver(measure);
+    renamed.observe(element, { subtree: true, childList: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      renamed.disconnect();
+    };
+  }, [strip, tabs]);
 }
 
-// A line of the All tabs menu: the tab's full name, its place included while the strip draws places (U13a).
-function OverflowTab({ tab, place }: { tab: TabRef; place: string | null }) {
+// A line of the All tabs menu: the tab's full name.
+function OverflowTab({ tab }: { tab: TabRef }) {
   const label = useTabLabel(tab);
-  const after = place ?? label.secondary;
-  const name = tabName(label, place);
+  const name = tabName(label);
   return <DropdownMenu.RadioItem value={tab.id} textValue={name} aria-label={name} aria-description={label.glyph?.label} className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-ui outline-none data-highlighted:bg-bg-hover data-[state=checked]:bg-bg-active">
     <span aria-hidden className="flex w-4 shrink-0 items-center justify-center">
-      {label.glyph ? <GlyphMark glyph={label.glyph} /> : label.file && <FileIcon className="size-4 text-fg-muted" />}
+      <TabMark label={label} />
     </span>
-    <span className="min-w-0 wrap-anywhere">{label.title}{after && <small className="ml-2 text-ui-sm text-fg-muted">{after}</small>}</span>
+    <span className="min-w-0 wrap-anywhere">{label.title}{label.secondary && <small className="ml-2 text-ui-sm text-fg-muted">{label.secondary}</small>}</span>
   </DropdownMenu.RadioItem>;
 }

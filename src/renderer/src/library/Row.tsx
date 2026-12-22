@@ -53,7 +53,7 @@ function SessionChip({ session, now, tabIndex }: { session: LibrarySession; now:
       <button
         type="button"
         tabIndex={tabIndex}
-        onClick={() => useLayout.getState().openSession(session.appSessionId, { how: 'tab' })}
+        onClick={() => useLayout.getState().openSession(session.appSessionId)}
         className={`${CHIP} outline-accent hover:border-border-strong hover:bg-bg-hover hover:text-fg focus-visible:outline-2`}
       >
         <span className="truncate">{sessionName(session)}</span>

@@ -42,7 +42,6 @@ import type { ArtifactHost, DocumentHandle, DocumentState } from '@artifacts/hos
 import type { ArtifactRow } from '@shared/ipc/schema/artifacts';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { ArtifactEditorTarget } from '../../artifacts/registry';
-import type { CloseAsk } from '../../panel/editor-host'; // P4-B3
 import { ipc } from '../../ipc/client';
 import { ownFileFor } from '../../library/export'; // P5 O7 M5a
 import { toast } from '../../stores/notices'; // P3-F (F7)
@@ -385,8 +384,8 @@ export class DocumentTabState {
    * P4-B3 (its Decision Log 39): not when a move closes it (`moving`), since its card goes to the view the move keeps.
    * UX wave U5a: the comment is the artifact's pass's, which ends with its last view, so only the last view's close asks.
    */
-  closeGuard = async (ask?: CloseAsk): Promise<boolean> => {
-    const draft = ask?.moving || artifactViews(this.artifactId, this.machine) > 1 ? null : commentDraftOf(this.artifactId, this.machine); // P4-B3; UX wave U5a
+  closeGuard = async (): Promise<boolean> => {
+    const draft = artifactViews(this.artifactId, this.machine) > 1 ? null : commentDraftOf(this.artifactId, this.machine); // P4-B3; UX wave U5a
     if (draft && !this.deps.confirm('Discard your unsent comment?')) return false; // P4-B1
     const handle = this.current.handle;
     if (!handle || handle.state().unsaved === 0) return true;

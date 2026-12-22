@@ -26,7 +26,7 @@ export interface PanelToolContext {
   session: SessionRecord | null;
   status: EngineSessionStatus | null; // C3's status when the shown session is live in this app
   pinned: boolean;
-  visible: boolean; // this tab is selected and regions.panel.collapsed is false
+  visible: boolean; // this tab is in view in its place (the right sidebar or the main area) and that place is on screen
   // Increments on selection and on the collapsed → open transition while selected. One counter per tab that only grows
   // and lives as long as the tab's state (across unmounts), so a tool can remember the last value it acted on.
   focusRequest: number;

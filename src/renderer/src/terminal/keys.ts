@@ -1,6 +1,6 @@
 // The terminal keeps ordinary input and its copy/paste/select-all chords. Effective application menu bindings yield
 // to the shell, even without ⌘ (F6's region navigation, or a function-key override). The effective tab-cycle bindings
-// (⌃Tab / ⌃⇧Tab by default) are forwarded explicitly, because the pane dispatcher leaves terminal-owned keys alone.
+// (⌃Tab / ⌃⇧Tab by default) are the app's: the sessions shown lately take them before the terminal sees them (`keymap/RecentSwitcher.tsx`), and a terminal outside the shell forwards them.
 // The registry installs it on every renderer and forwards the two tab verdicts through C5's `runAction`.
 import { ACTIONS, ACTION_IDS, effectiveChord, heldChords, type KeymapOverrides } from '@shared/keymap/actions';
 import { matchesChord, parseChord } from '@shared/keymap/chord';

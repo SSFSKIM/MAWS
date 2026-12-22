@@ -20,7 +20,7 @@ import { remoteSessionActions, runSessionAction, SESSION_ACTIONS, sessionActions
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
-import { newChat, useSessionCreatorRegistered } from '../keymap/actions-runtime';
+import { discardChat, newChat, useSessionCreatorRegistered } from '../keymap/actions-runtime';
 import { openDialog } from '../sessions/dialogs';
 import { idKey, machineKey } from '@shared/machine/org-key';
 import { selectOrgIndex, sessionsOfRow, type RowKey } from '../stores/org-projects';
@@ -29,6 +29,7 @@ import { CHANNEL } from '../channel/copy'; // P5 O8 M7a
 import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { usePeople } from '../stores/people'; // P5 O8 M5
 import { useSessions, type ListedSession } from '../stores/sessions';
+import { useSetup } from '../sessions/store';
 import { openListed, remoteOpenerFor } from '../sessions/remote-openers'; // UX wave U7
 import { useMachines } from '../stores/machines'; // the project registry
 import { locationAddress, type OrgProjectLocation } from '../stores/registry'; // the project registry
@@ -36,7 +37,7 @@ import { REGISTRY } from './registry-copy'; // the project registry
 import { registrySpawnTarget } from './registry-new-chat'; // the project registry
 import { PROJECT_ACTION_IDS, PROJECT_ACTIONS, runProjectAction, useProjectActionEnabled, type ProjectActionId } from './project-actions';
 import { openResumeChooser } from '../resume/host'; // P2-D
-import { KEEP_RUNNING, READING } from './copy'; // P5 O2 M2
+import { KEEP_RUNNING, READING, SIDEBAR } from './copy'; // P5 O2 M2
 import { isRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { setRemoteReading } from '../lane-b/remote-reading'; // P5 O8 M6a
 import { useReaderRowsOf } from '../lane-b/reader-rows'; // P5 O8 M6a
@@ -105,7 +106,7 @@ export function SidebarMenuContent({ target }: { target: MenuTarget | null }) {
   );
 }
 
-const OPENING: readonly SessionActionId[] = ['open', 'openInNewTab', 'resume', 'openInSplit', 'attach'];
+const OPENING: readonly SessionActionId[] = ['open', 'openHereMain', 'openHereSide', 'resume', 'attach'];
 
 function SessionItems({ appSessionId }: { appSessionId: AppSessionId }) {
   const record = useSessions((s) => s.records.get(appSessionId));
@@ -113,8 +114,10 @@ function SessionItems({ appSessionId }: { appSessionId: AppSessionId }) {
   const bridged = useLaneAState(appSessionId)?.bridge === 'live'; // P5 O9 M5
   const kept = useSessions((s) => s.engine.get(appSessionId)?.kept); // P5 O2 M2: undefined while no status reports it
   const remoteReading = useReaderRowsOf(appSessionId) !== 'refused'; // P5 O8 M6a
+  const draft = useSetup((s) => s.intents.has(appSessionId));
   const shareable = useCanShare(appSessionId); // P5 O8 M6b
   const ownable = useCanAddOwner(appSessionId); // P5 O8 M5b
+  if (record === undefined && listing === undefined && draft) return <DraftItems appSessionId={appSessionId} />;
   if (record === undefined && listing === undefined) return shareable ? <ShareItem appSessionId={appSessionId} /> : null;
   const mine = listing?.mine ?? false;
   const actions = record !== undefined
@@ -136,6 +139,18 @@ function SessionItems({ appSessionId }: { appSessionId: AppSessionId }) {
       {kept !== undefined && !foreign && <KeepItem appSessionId={appSessionId} kept={kept} />}
       {shareable && <ShareItem appSessionId={appSessionId} />}
       {ownable && <AddOwnerItem appSessionId={appSessionId} />}
+    </>
+  );
+}
+
+// A chat not started yet: its space, its conversation as a tab here, and its end.
+function DraftItems({ appSessionId }: { appSessionId: AppSessionId }) {
+  const opens: SessionActionId[] = ['open', 'openHereMain', 'openHereSide'];
+  return (
+    <>
+      {opens.map((id) => <SessionItem key={id} id={id} appSessionId={appSessionId} label={SESSION_ACTIONS[id]} />)}
+      <Rule />
+      <Item onSelect={() => void discardChat(appSessionId)}>{SIDEBAR.discardDraft}</Item>
     </>
   );
 }
@@ -189,8 +204,8 @@ function ListedOpenItems({ listed }: { listed: ListedSession }) {
       <Item enabled={enabled} onSelect={() => openListed(listed.appId)}>
         {SESSION_ACTIONS.open}
       </Item>
-      <Item enabled={enabled} onSelect={() => openListed(listed.appId, { newTab: true })}>
-        {SESSION_ACTIONS.openInNewTab}
+      <Item enabled={enabled} onSelect={() => openListed(listed.appId, { here: true })}>
+        {SESSION_ACTIONS.openHereMain}
       </Item>
     </>
   );

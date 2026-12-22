@@ -32,7 +32,7 @@ import { ResumeChooserHost } from '../resume/host'; // P2-D
 import { openDialog } from '../sessions/dialogs';
 import { useSpawnedHere } from '../sessions/spawned-here';
 import { useAttention } from '../stores/attention';
-import { pageOpen, tabOnScreen, useLayout, type LayoutState } from '../stores/layout';
+import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { machineName, selectOrgIndex } from '../stores/org-projects';
 import { usePeople } from '../stores/people';
@@ -50,6 +50,7 @@ import { AddProject } from './AddProject';
 import { attentionLists, foundRows, keepSame, LIST_FIRST, LIST_MORE, projectLists, PROJECT_FIRST, type AttentionLists, type ProjectLists, type RowAt } from './arrange';
 import { AttentionList, FOUR, type Tally } from './AttentionList';
 import { SEARCH_IN_CONVERSATIONS, SIDEBAR } from './copy';
+import { useDrafts } from './drafts';
 import { filterProjectList, listedMatcher, projectList, sessionMatcher, type ProjectEntry, type ProjectKey } from './derive';
 import { holdOrder, useHeldPlaces } from './hold';
 import { HubNotice } from './HubNotice'; // P5 O7 M2
@@ -148,11 +149,8 @@ function SidebarBody() {
   const left = useSidebarView((s) => s.state);
 
   // ---- what is selected ----
-  // Under a page no row is: the tab behind it is not on screen
-  const selectedTab = useLayout((s) => {
-    const tab = tabOnScreen(s);
-    return tab?.kind === 'session' ? tab.appSessionId : null;
-  });
+  // The session whose space is shown, never one that is a tab in it. Under a page no row is: what is behind it is not on screen
+  const selectedTab = useLayout((s) => (pageOpen(s) ? null : s.shown));
   // A listed row clicked with no opener for its lane is the selection until the shown tab changes or another row is
   // clicked. Cleared, not just passed over, at the first render with another tab, so the tab it was picked over coming
   // back does not bring it back.
@@ -226,14 +224,16 @@ function SidebarBody() {
   }, [staying, release]);
 
   // ---- the Attention view ----
+  const drafts = useDrafts();
   const openLists = useMemo(() => new Set<PlacementKey>(left.open), [left.open]);
   const [keepLists] = useState(() => keepSame<AttentionLists>());
   const [keepTally] = useState(() => keepSame<Tally>());
-  const lists = useMemo(() => keepLists(attentionLists(arranged.values(), { records, leading, open: openLists, limits })), [arranged, records, leading, openLists, limits, keepLists]);
+  const lists = useMemo(() => keepLists(attentionLists(arranged.values(), { records, leading, drafts, open: openLists, limits })), [arranged, records, leading, drafts, openLists, limits, keepLists]);
   const tally = useMemo(() => {
     const now = placements([...places.values()].filter((listing) => listing.inAttention));
-    return keepTally({ ...countsOf(now), quiet: now.quiet.length, nextWake: nextWake(now) });
-  }, [places, keepTally]);
+    const counts = countsOf(now);
+    return keepTally({ ...counts, working: counts.working + drafts.length, quiet: now.quiet.length, nextWake: nextWake(now) });
+  }, [places, drafts, keepTally]);
 
   // ---- the projects ----
   const seen = useMemo(() => seenActivity(listedSessions, turnsSeen), [listedSessions, turnsSeen]);
@@ -297,8 +297,8 @@ function SidebarBody() {
     if (openKey === null) return null;
     const group: string = openLocal ? CHATS : openKey;
     const rows = [...arranged.values()].filter((listing) => listing.inProject && listing.group === group && (listing.mine || people.has(openKey as ProjectKey)));
-    return keepProject(projectLists(rows, { records, leading, sort, open: folds, limits }));
-  }, [arranged, openKey, openLocal, people, records, leading, sort, folds, limits, keepProject]);
+    return keepProject(projectLists(rows, { records, leading, drafts: drafts.filter((draft) => draft.group === group), sort, open: folds, limits }));
+  }, [arranged, openKey, openLocal, people, records, leading, drafts, sort, folds, limits, keepProject]);
 
   const matches = useMemo(() => ({ record: sessionMatcher(query, projects), listed: listedMatcher(query) }), [query, projects]);
   // Read only by a search, so a session's place moving draws no project again

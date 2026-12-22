@@ -277,7 +277,7 @@ function Notice({ pending, locate, layoutKey, onClose, inFlow = false /* P4-B1 *
         )}
         {session !== null && (
           <div className="flex justify-end">
-            <button type="button" className={SECONDARY} onClick={() => useLayout.getState().openSession(session, { how: 'tab' })}>
+            <button type="button" className={SECONDARY} onClick={() => useLayout.getState().openSession(session)}>
               {OPEN_SESSION}
             </button>
           </div>

@@ -4,9 +4,7 @@
 // shows and that session's effective panel tabs (the global pins first, D-10); its changes are split back by pin into
 // `panel.pinned` and `panel.<appSessionId>`. What a panel tab is and how it renders is C8's. P3-G (§D1): the fourth state, floating: the divider dragged past the panel's maximum, ⌥⌘B or the
 // Float button floats it (the panel stands in the main column as maximized does and hands its host `maximized`, X5 as
-// amended) and the floating card draws the shown session over the panel body. P4-B3 (X38): while a main tab is dragged,
-// the region (header and body) is covered by one drop target, which moves in an artifact the panel can take and refuses
-// (no drop cursor) everything else.
+// amended) and the floating card draws the shown session over the panel body.
 import { useEffect, useRef, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTabRef } from '@shared/ipc/schema/layout';
@@ -21,9 +19,6 @@ import { Resizer } from '../app/Resizer';
 import { useSlot } from '../app/slots';
 import { FloatingCardLayer } from '../shell/FloatingCard'; // P3-G
 import { floatPanel } from '../shell/floating'; // P3-G
-import { DropOverlay } from '../shell/DropOverlay'; // P4-B3 M4
-import { moveToPanel, TAB_DRAG_TYPE, useCoverState } from '../shell/transfer'; // P4-B3 M4; UX wave U6b-1: a file's too
-import { TRANSFER_COPY } from '../tools/artifacts/copy'; // P4-B3 M4
 import { ShownProvider } from '../app/shown'; // perf-under-load M7
 
 export const PANEL_REGION_ID = 'region-panel';
@@ -44,7 +39,6 @@ export function PanelRegion() {
   const restore = (value: number) => setPanelWidth(value === AUTOMATIC ? null : value);
   const body = useRef<HTMLDivElement>(null); // P3-G: the floating card's layer starts at the host's tool body
   const shown = useShownPanel(); // P3-G: the header and the host read one selection
-  const cover = useCoverState('panel'); // P4-B3 (Z3): the panel is one target for an artifact main tab
   // UX wave U7b (its execution document, M5 decision 2): under a page the column is not drawn and nothing of it changes:
   // invisible and inert at its box, and a sheet's Esc listener not mounted, so Esc reaches the page and folds nothing.
   const page = useLayout(pageOpen);
@@ -94,14 +88,6 @@ export function PanelRegion() {
         </div>
       </div>
       {floating && !collapsed && <FloatingCardLayer body={body} />}
-      {cover !== null && !collapsed && (
-        <DropOverlay
-          data-testid="panel-drop-target"
-          accepts={cover === 'accepted'}
-          label={TRANSFER_COPY.moveToPanel}
-          onDrop={(event) => void moveToPanel(event.dataTransfer.getData(TAB_DRAG_TYPE))}
-        />
-      )}
     </section>
   </>);
 }
@@ -143,15 +129,13 @@ interface ShownPanel {
   activeTabId: string | null;
 }
 
-// The session the focused pane shows and that session's effective panel tabs (the global pins first) with its selection.
+// The session whose space is shown and its side tabs (the global pins first) with its selection.
 function useShownPanel(): ShownPanel {
   const appSessionId = useLayout(surfaceSession);
   const pinned = useLayout((s) => s.panelPinned);
-  const own = useLayout((s) => (appSessionId ? s.panelBySession.get(appSessionId) : undefined));
-  const activeNoSession = useLayout((s) => s.panelActiveNoSession);
-  const tabs = own ? [...pinned, ...own.tabs] : pinned;
-  // A session's selection lives in its own key; with no session in view, the pin selection (P4-B3: persisted too).
-  const activeTabId = appSessionId ? (own?.activeTabId ?? null) : activeNoSession;
+  const own = useLayout((s) => (appSessionId === null ? s.panelHome : s.panelBySession.get(appSessionId)?.tabs));
+  const activeTabId = useLayout((s) => (appSessionId === null ? s.panelActiveNoSession : (s.panelBySession.get(appSessionId)?.activeTabId ?? null)));
+  const tabs = own ? [...pinned, ...own] : pinned;
   return { appSessionId, tabs, activeTabId };
 }
 

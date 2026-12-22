@@ -2,7 +2,7 @@
 // surface or collapsed split can leave its content mounted but inert/hidden. Never move the keyboard into it.
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
-import { focusPaneElement } from '../main/pane-dom';
+import { focusPaneElement, focusSideElement } from '../main/pane-dom';
 import { showSidebar } from '../app/shell-view';
 
 // UX wave U6b-5a (M1, Interfaces §B): exported, for the attach of a terminal's selection (M2).
@@ -146,7 +146,14 @@ export function focusSidebar(): void {
   if (!place()) requestAnimationFrame(place);
 }
 
-export function stepMainTab(delta: 1 | -1): void {
+/** ⌥⌘] and ⌥⌘[: the tabs of the place the keyboard was last in, which keeps the keyboard. */
+export function stepTab(delta: 1 | -1): void {
+  const panel = document.getElementById('region-panel');
+  if (useLayout.getState().focusedPlace === 'side' && panel && available(panel)) {
+    useLayout.getState().cycleTab(delta);
+    requestAnimationFrame(() => available(panel) && focusSideElement());
+    return;
+  }
   const main = document.getElementById('region-main');
   if (main && !available(main)) return;
   const focused = document.activeElement;

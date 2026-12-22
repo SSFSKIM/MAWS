@@ -77,9 +77,6 @@ export interface ShellStores {
 // drain makes are replayed with the rest.
 export const SHELL_BATCH_MS = 16;
 
-// UX wave U13a (its plan's §G): the notice of a read that merged a stored value's sets into the one strip.
-export const ONE_STRIP_NOTICE = 'Tabs from every project are now in one strip';
-
 // P5 O6 M4: each queued event keeps the machine it came from, whose partition it is applied to.
 type Queued = { m: MachineRef } & (
   | { t: 'changed'; e: EventPayload<'session.changed'> }
@@ -121,12 +118,12 @@ export function connectShell(
     return link;
   };
 
-  // l1-sessions-13: an archive main made on its own (the project command's, the inactivity sweep's) closes the session's
-  // tabs as the renderer's own archive does, when the store took the change (a stale one leaves the record and its tabs)
-  // and it is the owner's archive (`update`; a transcript gone from disk archives as `facts`, and keeps its tab open).
-  // Only an archive of a record held unarchived counts, so hydration's snapshot and the archived records it lists keep
-  // their tabs as before.
-  const closeArchived = (events: EventPayload<'session.changed'>[], before: ReadonlyMap<AppSessionId, { archived: boolean }>) => {
+  // l1-sessions-13: an archive main made on its own (the project command's, the inactivity sweep's) leaves the session's
+  // space, which is kept for its return (session tabs, 2026-12-22), as the renderer's own archive does, when the store took
+  // the change (a stale one leaves the record) and it is the owner's archive (`update`; a transcript gone from disk archives
+  // as `facts`, and stays on screen). Only an archive of a record held unarchived counts, so hydration's snapshot and the
+  // archived records it lists change nothing.
+  const leaveArchived = (events: EventPayload<'session.changed'>[], before: ReadonlyMap<AppSessionId, { archived: boolean }>) => {
     const after = sessions().records;
     const closed = new Set<AppSessionId>();
     for (const { record, cause } of events) {
@@ -134,7 +131,7 @@ export function connectShell(
       if (cause !== 'update' || !record.archived || closed.has(id)) continue;
       if (before.get(id)?.archived === false && after.get(id)?.archived === true) {
         closed.add(id);
-        stores.layout.getState().dropSession(id);
+        stores.layout.getState().goBackFrom(id);
       }
     }
   };
@@ -169,7 +166,7 @@ export function connectShell(
           const events = run.map((q) => (q as Extract<Queued, { t: 'changed' }>).e);
           const before = sessions().records;
           sessions().applyChangedMany(events, m);
-          closeArchived(events, before);
+          leaveArchived(events, before);
           askAgainWhereMoved(before, events.map(({ record }) => record.appId));
         } else sessions().applyDigests(run.map((q) => (q as Extract<Queued, { t: 'digest' }>).d), m);
         i = j;
@@ -503,9 +500,7 @@ export function connectShell(
     // UX wave U8b (its M1, decision 1): the first read of a profile asks which tools take several tabs. Every built-in
     // tool registers in App's effects, which run in the same commit as this connection's, before any read answers.
     const multiInstance = (toolId: string) => usePanelHost.getState().tools.get(toolId)?.multiInstance;
-    const { merged } = await stores.layout.getState().hydrate(client, knownTab, { settle: flushNow, rekeyOf, titleOf, multiInstance });
-    // U13a (its plan's §G): a stored value whose sets were merged into the one strip; said at each such read
-    if (merged && connected) toast({ level: 'info', text: ONE_STRIP_NOTICE, actions: [], dismissible: true });
+    await stores.layout.getState().hydrate(client, knownTab, { settle: flushNow, rekeyOf, titleOf, multiInstance });
   });
 
   return () => {

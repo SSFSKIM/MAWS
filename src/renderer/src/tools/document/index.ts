@@ -13,7 +13,6 @@ import { DocumentMain } from './DocumentMain';
 import { DocumentPanel } from './DocumentPanel';
 import { DocumentTabState, type DocumentTabDeps } from './tab-state';
 import { registerCommentsViewActions } from './comments-view'; // P4-B1
-import { handCommentCardOver } from './comments'; // P4-B3
 import { actorSessionOnPage } from '../../ipc/machine';
 
 // P3-E (E2 M3; E's Decision Log 19): exported, so the dashboard's DocumentTabState is made with the same window's deps
@@ -41,7 +40,6 @@ export function registerDocumentEditor(deps: (machine: MachineRef) => DocumentTa
     Main: DocumentMain,
     createState: (target) => new DocumentTabState(target, deps(target.machine)),
     dispose: (state) => state.dispose(),
-    handOver: (from, to) => handCommentCardOver(from.artifactId, from.commentHostId, to.commentHostId), // P4-B3 (Decision Log 39)
   });
   const offActions = registerCommentsViewActions(); // P4-B1: View › Comments (per user, so every document follows)
   return () => {
