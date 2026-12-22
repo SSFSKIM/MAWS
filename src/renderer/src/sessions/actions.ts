@@ -22,7 +22,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { selectOffline, useMachines } from '../stores/machines';
 import { rowOfListed, rowProjects, selectOrgIndex, sessionsOfRow, type RowKey } from '../stores/org-projects';
 import { isRegistryRecord, locationAddress, type OrgProjectLocation } from '../stores/registry'; // the project registry
-import { cancelRemoval, removeLocation } from '../sidebar/registry-acts';
+import { addFolder, cancelRemoval, removeLocation } from '../sidebar/registry-acts';
 import { sayUndoable } from '../triage/acts';
 import { placesStore, type Listing } from '../triage/places';
 
@@ -132,7 +132,13 @@ export async function removeProjects(keys: readonly RowKey[]): Promise<boolean> 
   });
   return true;
 }
+// Another machine's link offers `addFolder` and no plain add. The folder's own link to its project, which removing left
+// on its machine, counts again there, so none is named.
 async function addAgain(directory: string, machine: MachineRef): Promise<string | null> {
+  if (machine !== ipc.localMachine) {
+    const answer = await addFolder(machine, nameOfMachine(machine), { directory });
+    return answer.ok ? null : answer.words;
+  }
   const result = await ipc.invoke('session.projects.add', { directory }, { machine });
   return result.ok ? null : result.error.message;
 }

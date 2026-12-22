@@ -247,6 +247,22 @@ describe('the session and project entries', () => {
       expect(fake.machines('session.projects.remove')).toEqual([TEST_MACHINE, OTHER_MACHINE]);
     });
 
+    it('brings the other machine’s folder back through the act its link offers', async () => {
+      roster('up');
+      fake = fakeClient({
+        'session.projects.remove': () => undefined,
+        'session.projects.add': ({ directory }: { directory: string }) => project('p1', 0, { directory }),
+        'session.projects.addFolder': ({ directory }: { directory: string }) => ({ project: project('p1', 0, { directory }), location: { kind: 'directory', path: directory } }),
+      });
+      install(fake);
+      await removeAndConfirm('Its 2 sessions leave the lists too. Nothing on disk is deleted, and you can add the project again.');
+      await waitFor(() => expect(undoLast()).toBe(true));
+      const { directory } = useSessions.getState().projects.get(THERE)!;
+      await waitFor(() => expect(fake.invoked('session.projects.addFolder')).toEqual([{ directory }]));
+      expect(fake.machines('session.projects.addFolder')).toEqual([OTHER_MACHINE]);
+      expect(fake.machines('session.projects.add')).toEqual([TEST_MACHINE]);
+    });
+
     it('leaves an offline machine’s checkout as it is, and says so first', async () => {
       roster('down');
       await removeAndConfirm('Its 2 sessions leave the lists too. Nothing on disk is deleted, and you can add the project again. Its folder on Studio stays listed while that machine is offline.');
