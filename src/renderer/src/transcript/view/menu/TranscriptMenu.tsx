@@ -19,6 +19,7 @@ import { copiedUserText } from '../../model/user-text';
 import { useOwnerChannelSurface } from '../../surface/context';
 import { RefusedMenuItem } from '../../../ui/refused-menu-item';
 import { useRowSession, useTranscriptContext, type TranscriptActions } from '../context';
+import { useForkRefusal } from '../rows/AnswerActions';
 import { copyText } from '../rows/parts';
 import { menuInstance, modMenuRows, type ModMenuRow } from './mod-rows';
 import { menuTarget, selectedNow, type MenuTarget, type Selected } from './target';
@@ -207,7 +208,7 @@ function Item({ label, detail = null, onSelect, mod }: { label: string; detail?:
 }
 
 function ForkItem({ forkFrom, appSessionId, rewindTo }: { forkFrom: NonNullable<TranscriptActions['forkFrom']>; appSessionId: AppSessionId; rewindTo: MessageUuid | null }) {
-  const unavailable = forkFrom.useUnavailable(appSessionId);
+  const unavailable = useForkRefusal(forkFrom, appSessionId);
   if (unavailable !== null) return <RefusedMenuItem kit={DropdownMenu} label={COPY.fork} reason={unavailable} className={ITEM} />;
   return <Item label={COPY.fork} onSelect={() => void forkFrom.run(appSessionId, rewindTo)} />;
 }

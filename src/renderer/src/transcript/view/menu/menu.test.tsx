@@ -57,7 +57,7 @@ beforeEach(() => {
     return ok(ENGINE(ask.props));
   });
   useSessions.setState({ engine: new Map([[KEY, { ...status(KEY), uiSurface: { clientId: 'maws-main' } }]]) });
-  Object.assign(navigator, { clipboard: { writeText: vi.fn(() => Promise.resolve()) } });
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(() => Promise.resolve()) }, configurable: true });
 });
 afterEach(() => {
   cleanup();
