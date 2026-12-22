@@ -18,12 +18,14 @@ import ptyHostPath from '../pty-host/index?modulePath';
 import { startDaemon, type RunningDaemon } from './daemon';
 import { LOG_ROTATE_BYTES, openSupervisorLog } from '../engine-host/supervisor-log';
 import { DAEMON_FILES } from '@shared/daemon/files';
+import { isElectronRuntime } from '@shared/host/launch-flags';
 import { buildIdOf } from '../engine-host/supervisor-files';
 import { nodeFloorProblem } from './node-floor';
 import { parseRun, USAGE, type RunArgs } from './run-args';
 import { writeE2eResources } from './e2e-seam';
 import type { CliDeps } from './cli';
 import { startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
+import { armE2eCollect } from '@shared/host/e2e-collect'; // perf-under-load DL-67
 
 function main(argv: readonly string[]): void {
   const [command, ...rest] = argv;
@@ -53,6 +55,7 @@ function run({ kind, dir }: RunArgs, profileDir: string): void {
   // Node inspector in a process that reaches every session and terminal; a listener of its own keeps Node from it.
   process.on('SIGUSR1', () => {});
   startLoadProbe('mawsd', { profileDir }); // perf-under-load M0: nothing unless switched on; its SIGUSR2 listener sits beside the e2e report's
+  armE2eCollect('mawsd'); // perf-under-load DL-67: the load scene's collection at `cool`'s end, under MAWS_E2E=1 with its directory alone
   let daemon: RunningDaemon | null = null;
   let log: (line: string) => void = (line) => void process.stderr.write(`${line}\n`);
   // P5 O17 M8: under MAWS_E2E=1 alone, a SIGUSR2 writes what this process holds to <dir>/e2e-resources.json (e2e-seam.ts),
@@ -141,7 +144,7 @@ function commandLine(argv: readonly string[]): void {
     },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
-    self: { runtime: process.execPath, entry: realpathSync(self) },
+    self: { runtime: process.execPath, entry: realpathSync(self), electron: isElectronRuntime() }, // MAWS #1048: this runtime's own
     build: buildIdOf(self),
     follow: { signal: stop.signal },
   })).then((code) => {

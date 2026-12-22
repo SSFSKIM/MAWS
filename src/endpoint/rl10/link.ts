@@ -19,6 +19,8 @@
 //     `(writer, seq)`, durably), a sub-less `raised` or `settled` moves its session's notify count by one request
 //     between the sets, and every message goes to the session listeners (M8's subscriptions);
 //   - `reach?`, answered `reach` (reach.ts, P5 O18 D3), and `snapshots`, the policy cache's rebuild (rebuild.ts);
+//   - `press?`, answered `press` (press.ts, the hosted store's H5 MS13) where the welcome listed `press`, which it does
+//     only where the endpoint was given the message kind on (`Rl10Context.press`); else a frame it does not know;
 //   - `words?`, answered `words` (words.ts); `policy-set`, the policy changed and restated; `legacy-key`, kept (logged
 //     and dropped once the org state retires the key);
 //   - `rpc-result`, handed to the result listeners (M7) and acknowledged `rpc-ack {opId, nonce}`; `queried` and
@@ -64,6 +66,7 @@ import { sheetSrc, type NewHostEntry } from '@shared/ipc/schema/channel';
 import type { LogProject } from '../hub-link';
 import type { SessionLaneMessage } from '../notify';
 import type { EndpointState } from '../state/store';
+import type { HostMessage } from '../message/journal';
 import { InboundIndex } from './inbound-index';
 import { LegacyKey } from './legacy';
 import { localPolicy, digestOf, withdrawnBy, type AudienceContext } from './audiences';
@@ -72,13 +75,14 @@ import { Members, memberChannels, type MembersContext } from './members';
 import { PolicyCache } from './policy-cache';
 import { decideReach } from './reach';
 import { Rebuild } from './rebuild';
-import { formerNames, orgDirectory, revocationSet, type RevocationSet } from './org-directory';
-import { RL10_PROTOCOL, Rl10Server, type Frame, type Rl10Connection } from './server';
+import { formerNames, orgDirectory, revocationSet, type PeerDirectoryContext, type RevocationSet } from './org-directory';
+import { RL10_PROTOCOL, Rl10Server, type Frame, type PeerDoorHandlers, type Rl10Connection } from './server';
 import { OFFERS, RECORD_ACTS, type Offers } from '../offers';
 import type { SessionTarget } from '../sources';
 import { SignatureLedger } from './signature-ledger';
 import { LOCATIONS_CAPABILITY, type DirectoryPart } from '../registry';
 import { decideWords } from './words';
+import type { HeldWord } from '../press-check';
 
 /** What the welcome advertises to sminos (P5 O18 D9): a member frame's `access`, `shares`, `policyRev`, and `reach?`. */
 export const RL10_CAPABILITIES = ['access', 'reach'] as const;
@@ -95,9 +99,21 @@ export const RECORD_CAPABILITY = 'record';
  */
 export const CHANNELS_CAPABILITY = 'channels';
 
-/** The welcome's capabilities: RL10_CAPABILITIES, and `record` exactly when `offers` serve every record act. */
-export function welcomeCapabilities(offers: Offers = OFFERS): string[] {
-  return [...RL10_CAPABILITIES, ...(RECORD_ACTS.every((name) => Object.hasOwn(offers.commands, name)) ? [RECORD_CAPABILITY] : [])];
+/** The hosted store's H5 (MS13): the endpoint answers `press?`, so sminos asks it before it hands a held reply over. */
+export const PRESS_CAPABILITY = 'press';
+
+/** Phase 3: sminos handles peer-machine RPCs (`peer.spawn`, `peer.stop`) and reads enriched live presence in `org`. */
+export const PEER_RPC_CAPABILITY = 'peer-rpc';
+
+/** Composite ledger/routing key isolating peer-machine ops (`peer:<ref>:<opId>`) from device ops (`<opId>`). */
+export const opScopeKey = (opId: string, peer?: string): string => (peer ? `peer:${peer}:${opId}` : opId);
+
+/**
+ * The welcome's capabilities: RL10_CAPABILITIES, `record` exactly when `offers` serve every record act, and `press`
+ * exactly when `press?` is answered (`Rl10Context.press` given).
+ */
+export function welcomeCapabilities(offers: Offers = OFFERS, press = false): string[] {
+  return [...RL10_CAPABILITIES, ...(RECORD_ACTS.every((name) => Object.hasOwn(offers.commands, name)) ? [RECORD_CAPABILITY] : []), ...(press ? [PRESS_CAPABILITY] : [])];
 }
 
 /** Why `draw` sends nothing (P5 O8 M6b: `not-offered` and `no-session`, a record act's). */
@@ -158,6 +174,18 @@ export type Rl10Context = {
    * entry is handed to (`#host`); absent in a suite that hands nothing on.
    */
   channel?: { record(entry: NewHostEntry): void };
+  /**
+   * The hosted store's H5 (M3): where given, every sub-less `host` message whose event's kind is `message` is handed to it,
+   * with MS6's two tests: whether it is news (above the durable mark the older road keeps for its writer) and whether the
+   * endpoint holds its session's record as `private` at that moment.
+   */
+  messages?: { take(message: HostMessage, is: { news: boolean; private: boolean }): void };
+  /**
+   * The hosted store's H5 (MS13): where given, the welcome lists `press`, and a `press?` is answered by calling the step it
+   * resolves to in the step that writes `{ t: 'press', id, verdict }`, on the asking connection while it is the live one.
+   * Given only where the message kind is built and on.
+   */
+  press?: (frame: Record<string, unknown>) => Promise<(() => HeldWord | null) | null>;
   now(): number;
   log(line: string): void;
   /** The uplink's cap, reserve and ask wait (the suites'; uplink.ts's defaults unless given). */
@@ -166,10 +194,14 @@ export type Rl10Context = {
   offers?: Offers;
   /** The project registry's parts of the org frame (registry.ts); none: no hub project, no `locations`. */
   registry?: { directory(): DirectoryPart };
+  /** Phase 3: enriched live peer presence & checkouts for `peer-rpc`-capable sminos. */
+  peerDirectory?: () => PeerDirectoryContext | undefined;
+  /** Phase 3: short-lived local RL10 `peer-hello` door handlers. */
+  peerDoor?: PeerDoorHandlers;
 };
 
 /** A lane A action's result, as sminos reports it. */
-export type RpcResult = { project: string; opId?: string; nonce: string; outcome: unknown };
+export type RpcResult = { project: string; peer?: string; opId?: string; nonce: string; outcome: unknown };
 export type QueryAnswer = { state: string } & Record<string, unknown>;
 
 type Waiting = { resolve(answer: QueryAnswer): void; timer: ReturnType<typeof setTimeout> };
@@ -182,6 +214,7 @@ export class Rl10 {
   readonly #server: Rl10Server;
   readonly #ledger: SignatureLedger;
   readonly #index: InboundIndex;
+  readonly #peerResults = new Set<(result: RpcResult) => void>();
   readonly #results = new Set<(result: RpcResult) => void>();
   readonly #sessions = new Set<(message: SessionLaneMessage) => void>();
   readonly #pendings = new Set<(project: string, raised: readonly unknown[]) => void>();
@@ -253,6 +286,18 @@ export class Rl10 {
           state.setHandedOff(marks);
         },
       },
+      // MAWS #974: the lane B joins, in the state directory (`lane-b-joins.json`); unread while the state is refused
+      joins: {
+        read: () => {
+          const state = ctx.state();
+          return state === null || state.refusing !== null ? null : { ...state.laneBJoins };
+        },
+        write: (joins) => {
+          const state = ctx.state();
+          if (state === null) throw new Error('the endpoint has not started');
+          state.setLaneBJoins(joins);
+        },
+      },
       // Ticket 851 (R4-6): a prestart's held frame is processed in turn with sminos's frames, and what follows a member's
       // move follows it as it follows a frame: its audience (or none kept, for one pulled back), the projects held
       inTurn: (take) => this.#inTurn(take),
@@ -309,6 +354,7 @@ export class Rl10 {
       stateDir: ctx.stateDir,
       build: ctx.build,
       log: ctx.log,
+      ...(ctx.peerDoor === undefined ? {} : { peerDoor: ctx.peerDoor }),
       handlers: {
         // One frame at a time, across a replacement too: the server hands one connection's lines on one at a time, and
         // every connection's hello and frames take their turn here, so nothing of a replacement (its welcome, the
@@ -322,7 +368,7 @@ export class Rl10 {
         },
       },
     });
-    ctx.policy.onChange((policy) => this.send({ t: 'policy', read_only: policy.read_only, ceiling: policy.ceiling }));
+    ctx.policy.onChange((policy) => this.send({ t: 'policy', read_only: policy.read_only, ceiling: policy.ceiling, ...(policy.allow_peer_rpc !== undefined ? { allow_peer_rpc: policy.allow_peer_rpc } : {}) }));
   }
 
   /** The kept records were moved aside (`EndpointState.claimRecords`): what was read of them is dropped. */
@@ -345,6 +391,11 @@ export class Rl10 {
   /** Whether sminos's hello on this connection advertised `channels` (Interfaces §C). */
   get #channels(): boolean {
     return this.#sminos.includes(CHANNELS_CAPABILITY);
+  }
+
+  /** Phase 3: whether the connected sminos daemon advertised `peer-rpc` on this RL10 connection. */
+  get peerRpcSupported(): boolean {
+    return this.connected && this.#sminos.includes(PEER_RPC_CAPABILITY);
   }
 
   /** P5 O8 M6b: what the welcomed sminos's hello advertised, null while none is connected and welcomed. */
@@ -459,6 +510,11 @@ export class Rl10 {
   onResult(listener: (result: RpcResult) => void): () => void {
     this.#results.add(listener);
     return () => this.#results.delete(listener);
+  }
+
+  onPeerResult(listener: (result: RpcResult) => void): () => void {
+    this.#peerResults.add(listener);
+    return () => this.#peerResults.delete(listener);
   }
 
   /** Each session-lane message (M8's subscriptions read them). */
@@ -648,6 +704,44 @@ export class Rl10 {
     return { ok: true, frame: { t: 'rpc', rpc } };
   }
 
+  /** Phase 3: dispatches an authenticated peer-machine RPC (`peer.spawn` | `peer.stop`) down RL10, scoped by `peer`. */
+  peerRpc(
+    peerRef: string,
+    msg: { opId: string; opCreated: string; created: string; nonce: string; rpc: string; project?: string; args: Record<string, unknown> },
+    fingerprint: string,
+  ): { ok: true } | { ok: false; code: string; message: string } {
+    const identity = this.#ctx.identity();
+    if (!this.connected || identity === null) return { ok: false, code: 'unavailable', message: 'local sminos daemon is not connected' };
+    if (!this.peerRpcSupported) return { ok: false, code: 'sminos-no-peer-rpc', message: 'local sminos daemon lacks peer-rpc support' };
+    if (!OP_ID.test(msg.opId)) return { ok: false, code: 'malformed', message: 'invalid opId' };
+    const rpc = {
+      rpc: msg.rpc,
+      peer: peerRef,
+      project: msg.project ?? '',
+      machine: identity.name,
+      created: msg.created,
+      nonce: msg.nonce,
+      opId: msg.opId,
+      opCreated: msg.opCreated,
+      args: msg.args,
+      fingerprint,
+    };
+    this.send({ t: 'rpc', rpc });
+    return { ok: true };
+  }
+
+  /** Phase 3: peer-scoped ledger query (`peer:<peerRef>:<opId>`). */
+  peerQuery(peerRef: string, opId: string, opCreated?: string): Promise<QueryAnswer> {
+    if (!this.peerRpcSupported) return Promise.resolve({ state: 'unavailable' });
+    return this.#ask(this.#queries, opId, { t: 'query', peer: peerRef, opId, ...(opCreated === undefined ? {} : { opCreated }) }, peerRef);
+  }
+
+  /** Phase 3: peer-scoped atomic ledger tombstone (`peer:<peerRef>:<opId>`). */
+  peerTombstone(peerRef: string, opId: string, opCreated?: string): Promise<QueryAnswer> {
+    if (!this.peerRpcSupported) return Promise.resolve({ state: 'unavailable' });
+    return this.#ask(this.#tombstones, opId, { t: 'tombstone', peer: peerRef, opId, ...(opCreated === undefined ? {} : { opCreated }) }, peerRef);
+  }
+
   /** sminos's ledger answer for an op (`query`), or `unavailable` when it can't answer within `ANSWER_MS`. */
   query(opId: string, opCreated?: string): Promise<QueryAnswer> {
     return this.#ask(this.#queries, opId, { t: 'query', opId, ...(opCreated === undefined ? {} : { opCreated }) });
@@ -658,28 +752,31 @@ export class Rl10 {
     return this.#ask(this.#tombstones, opId, { t: 'tombstone', opId, ...(opCreated === undefined ? {} : { opCreated }) });
   }
 
-  #ask(waiting: Map<string, Waiting[]>, opId: string, frame: Frame): Promise<QueryAnswer> {
+  #ask(waiting: Map<string, Waiting[]>, opId: string, frame: Frame, peer?: string): Promise<QueryAnswer> {
     if (!OP_ID.test(opId) || !this.connected) return Promise.resolve({ state: 'unavailable' });
+    const key = opScopeKey(opId, peer);
     return new Promise((resolve) => {
       const entry: Waiting = {
         resolve,
         timer: setTimeout(() => {
-          const left = (waiting.get(opId) ?? []).filter((w) => w !== entry);
-          if (left.length > 0) waiting.set(opId, left);
-          else waiting.delete(opId);
+          const left = (waiting.get(key) ?? []).filter((w) => w !== entry);
+          if (left.length > 0) waiting.set(key, left);
+          else waiting.delete(key);
           resolve({ state: 'unavailable' });
         }, ANSWER_MS),
       };
       entry.timer.unref?.();
-      waiting.set(opId, [...(waiting.get(opId) ?? []), entry]);
+      waiting.set(key, [...(waiting.get(key) ?? []), entry]);
       this.send(frame);
     });
   }
 
   #answered(waiting: Map<string, Waiting[]>, frame: Frame): void {
     if (typeof frame.opId !== 'string') return;
-    const entries = waiting.get(frame.opId) ?? [];
-    waiting.delete(frame.opId);
+    const peer = typeof frame.peer === 'string' && frame.peer !== '' ? frame.peer : undefined;
+    const key = opScopeKey(frame.opId, peer);
+    const entries = waiting.get(key) ?? [];
+    waiting.delete(key);
     const answer: Record<string, unknown> = { ...frame };
     delete answer.t;
     delete answer.opId;
@@ -731,10 +828,10 @@ export class Rl10 {
       // P5 O18 D9: sminos may send a member's access, shares and policyRev, and ask `reach?`; P5 O8 M6b: `record`, while
       // this build serves the record acts; the project registry: `locations`, to an sminos that reads them; sminos's
       // declared channels: `channels`, last, to an sminos that sends them.
-      capabilities: [...welcomeCapabilities(this.#ctx.offers), ...(this.#locations ? [LOCATIONS_CAPABILITY] : []), ...(this.#channels ? [CHANNELS_CAPABILITY] : [])],
+      capabilities: [...welcomeCapabilities(this.#ctx.offers, this.#ctx.press !== undefined), ...(this.#locations ? [LOCATIONS_CAPABILITY] : []), ...(this.#channels ? [CHANNELS_CAPABILITY] : []), ...(this.#sminos.includes(PEER_RPC_CAPABILITY) && this.#ctx.peerDoor !== undefined ? [PEER_RPC_CAPABILITY] : [])],
       build: this.#ctx.build,
       identity: { org: identity.org, hub: identity.hub, name: identity.name, former: formerNames(head.state, identity.ref, identity.name), ref: identity.ref, enrolled: identity.enrolled },
-      policy: { read_only: current.read_only, ceiling: current.ceiling },
+      policy: { read_only: current.read_only, ceiling: current.ceiling, ...(current.allow_peer_rpc !== undefined ? { allow_peer_rpc: current.allow_peer_rpc } : {}) },
       stateVersion: head.state.version,
     });
     this.#welcomed = connection;
@@ -782,7 +879,8 @@ export class Rl10 {
       if (head === null) return;
       const revoked: RevocationSet = await revocationSet(head.state, head.certificates);
       const registry = this.#ctx.registry?.directory() ?? { hub: [], complete: false, locations: null };
-      const directory = await orgDirectory(head.state, head.certificates, new Date(this.#ctx.now()), (name) => this.relay.seen(name), registry.hub);
+      const peerDir = this.#sminos.includes(PEER_RPC_CAPABILITY) ? this.#ctx.peerDirectory?.() : undefined;
+      const directory = await orgDirectory(head.state, head.certificates, new Date(this.#ctx.now()), (name) => this.relay.seen(name), registry.hub, peerDir);
       // The project registry (§D): `complete` and the locations, to an sminos that reads them
       const locations = this.#locations ? registry.locations : null;
       const org = this.#locations ? { ...directory, complete: registry.complete, ...(locations === null ? {} : { locations }) } : directory;
@@ -824,6 +922,8 @@ export class Rl10 {
         return this.#session(frame.message);
       case 'words?':
         return this.#words(frame);
+      case 'press?':
+        return this.#ctx.press === undefined ? this.#unknown(frame) : this.#press(connection, frame, this.#ctx.press);
       case 'reach?':
         return this.#reach(frame);
       case 'snapshots':
@@ -839,11 +939,33 @@ export class Rl10 {
       case 'legacy-key':
         return this.#legacyKey(frame);
       default:
-        if (!this.#said.has(frame.t)) {
-          this.#said.add(frame.t);
-          this.#ctx.log(`endpoint: sminos sent an RL10 \`${frame.t.slice(0, 32)}\` frame, which this endpoint doesn't know; ignored`);
-        }
+        return this.#unknown(frame);
     }
+  }
+
+  /** A frame this endpoint does not know: said once a frame type, and ignored. */
+  #unknown(frame: Frame): void {
+    if (this.#said.has(frame.t)) return;
+    this.#said.add(frame.t);
+    this.#ctx.log(`endpoint: sminos sent an RL10 \`${frame.t.slice(0, 32)}\` frame, which this endpoint doesn't know; ignored`);
+  }
+
+  /**
+   * `press?` (MS13), judged in the link's turn as `words?` is, so one ask at a time; its word made by the step the judgment
+   * resolved to, called with no await in the step that writes the answer, on the connection that asked while it is still
+   * the live one. Null, or a step that answers null, sends nothing: sminos asks again at its deadline and counts nothing.
+   * The endpoint keeps no word by a reply's key: each answer is made for its ask alone.
+   */
+  async #press(connection: Rl10Connection, frame: Frame, decide: NonNullable<Rl10Context['press']>): Promise<void> {
+    let step: (() => HeldWord | null) | null;
+    try {
+      step = await decide(frame);
+    } catch (error) {
+      return this.#ctx.log(`endpoint: a press? could not be judged (${(error as Error).name}); not answered`);
+    }
+    if (step === null || connection !== this.#live) return;
+    const verdict = step();
+    if (verdict !== null) connection.send({ t: 'press', id: frame.id, verdict });
   }
 
   #pending(frame: Frame): void {
@@ -895,6 +1017,7 @@ export class Rl10 {
     this.#journal(message);
     const event = (message.body as { event?: { writer?: unknown; seq?: unknown } } | null)?.event;
     const state = this.#ctx.state();
+    this.#message(message, state);
     if (state === null || typeof event?.writer !== 'string' || !Number.isSafeInteger(event.seq)) return this.#ctx.notifier.hostMessage(message);
     const { writer } = event;
     const seq = event.seq as number;
@@ -908,6 +1031,26 @@ export class Rl10 {
         this.#ctx.log(`endpoint: the host mark could not be kept: ${(error as Error).message}`);
       }
     });
+  }
+
+  /**
+   * The hosted store's H5 (M3): a sub-less host message of kind `message`, handed to the message kind's journal before the
+   * durable mark is read for the older road's `wrote`, and whether or not that `wrote` can go. News is that road's own
+   * test for a message it has not told; with no state, or no writer and number, it is not news.
+   */
+  #message(message: SessionLaneMessage, state: EndpointState | null): void {
+    const take = this.#ctx.messages;
+    const event = (message.body as { event?: unknown } | null)?.event;
+    if (take === undefined || typeof event !== 'object' || event === null || (event as { kind?: unknown }).kind !== 'message') return;
+    const { writer, seq } = event as { writer?: unknown; seq?: unknown };
+    const news = state !== null && typeof writer === 'string' && Number.isSafeInteger(seq) && (state.hosts[message.project]?.[writer] ?? 0) < (seq as number);
+    const session = message.session;
+    const held = typeof session === 'string' ? this.members.recordOf(session) : null;
+    try {
+      take.take({ project: message.project, session, event: event as Record<string, unknown> }, { news, private: held?.access === 'private' });
+    } catch (error) {
+      this.#ctx.log(`endpoint: a host message was not handed to the message journal (${(error as Error).name})`);
+    }
   }
 
   /**
@@ -1017,22 +1160,25 @@ export class Rl10 {
   }
 
   #result(frame: Frame): void {
+    if (frame.peer !== undefined && (typeof frame.peer !== 'string' || !frame.peer)) return this.#ctx.log('endpoint: invalid rpc-result peer');
     if (typeof frame.project !== 'string' || typeof frame.nonce !== 'string') return this.#ctx.log('endpoint: an RL10 rpc-result that is not one was ignored');
-    const result: RpcResult = { project: frame.project, ...(typeof frame.opId === 'string' ? { opId: frame.opId } : {}), nonce: frame.nonce, outcome: frame.outcome };
-    for (const listener of this.#results) {
+    const peer = typeof frame.peer === 'string' && frame.peer !== '' ? frame.peer : undefined;
+    const result: RpcResult = { project: frame.project, ...(peer === undefined ? {} : { peer }), ...(typeof frame.opId === 'string' ? { opId: frame.opId } : {}), nonce: frame.nonce, outcome: frame.outcome };
+    for (const listener of result.peer === undefined ? this.#results : this.#peerResults) {
       try {
         listener(result);
       } catch (error) {
         this.#ctx.log(`endpoint: an rpc-result listener failed: ${(error as Error).message}`);
       }
     }
-    this.send({ t: 'rpc-ack', ...(result.opId === undefined ? {} : { opId: result.opId }), nonce: result.nonce });
+    this.send({ t: 'rpc-ack', ...(peer === undefined ? {} : { peer }), ...(result.opId === undefined ? {} : { opId: result.opId }), nonce: result.nonce });
   }
 
   #policySet(frame: Frame): void {
     const change: Partial<Policy> = {};
     if (typeof frame.read_only === 'boolean') change.read_only = frame.read_only;
     if (typeof frame.ceiling === 'string' && isCeiling(frame.ceiling)) change.ceiling = frame.ceiling;
+    if (typeof frame.allow_peer_rpc === 'boolean') change.allow_peer_rpc = frame.allow_peer_rpc;
     if (Object.keys(change).length === 0) return this.#ctx.log('endpoint: an RL10 policy-set with nothing to set was ignored');
     // The change is written, and every listener (this connection's `policy` among them) told.
     this.#ctx.policy.set(change);
@@ -1059,6 +1205,9 @@ function sheetOf(src: unknown): { session: string; id: string } | null {
 
 function readPolicy(value: unknown): Policy | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { read_only, ceiling } = value as { read_only?: unknown; ceiling?: unknown };
-  return typeof read_only === 'boolean' && typeof ceiling === 'string' && isCeiling(ceiling) ? { read_only, ceiling } : null;
+  const { read_only, ceiling, allow_peer_rpc } = value as { read_only?: unknown; ceiling?: unknown; allow_peer_rpc?: unknown };
+  if (allow_peer_rpc !== undefined && typeof allow_peer_rpc !== 'boolean') return null;
+  return typeof read_only === 'boolean' && typeof ceiling === 'string' && isCeiling(ceiling)
+    ? { read_only, ceiling, ...(allow_peer_rpc !== undefined ? { allow_peer_rpc } : {}) }
+    : null;
 }

@@ -4,10 +4,12 @@
 // holds" from the kind's directory, looked at without a read.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { recordDigest, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, type StoreList, type StoreListAnswer, type StorePrivate, type StoreRecordsCall } from 'org-protocol';
+import { recordDigest, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, STORE_WAITS_MAX, type StoreList, type StoreListAnswer, type StorePrivate, type StoreRecordsCall } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EndpointState } from '../../src/endpoint/state/store';
-import { answers, listOf, prepare } from '../../src/endpoint/store/list';
+import { answers, listOf, prepare, waitsOf } from '../../src/endpoint/store/list';
+import type { PressCheckContext } from '../../src/endpoint/press-check';
+import { decidePress } from '../../src/endpoint/rl10/press';
 import { StoreHub } from './store-hub';
 import { OTHER, OWNER, TestKind, type KindFile } from './store-kind';
 import { daemon, enrolledState, ENROLLED, scratch, sleep, until } from './store-rig';
@@ -852,6 +854,49 @@ describe('the review’s findings, fourth round (M3)', () => {
   });
 });
 
+// H5 M5's review: an answer to `press?` makes no store call (MS13), so it looks at the link through `peekLink`. The
+// engine's own `link()` resumes a paused link it finds listed again, which asks the passes and the press sweep.
+describe('a look at the link that changes nothing (H5, MS13)', () => {
+  const ask = { t: 'press?', id: '0'.repeat(24), project: 'p1', session: '22222222-2222-4222-8222-222222222222', reply: { key: '22222222-2222-4222-8222-000000000001', text: 'Yes.', at: '2026-12-06T09:00:00.000Z', proof: 'eA' } };
+  /** The press check's context as `press?` is judged on it, but for its link: no record is held, so nothing is answered. */
+  const held = (link: PressCheckContext['link']) =>
+    ({
+      ref: () => ENROLLED.ref,
+      org: () => null,
+      link,
+      readOnly: () => false,
+      converse: { machineOwners: () => ({ owners: Promise.resolve([]), stands: () => true }), records: { recordOf: () => null, linked: () => false } },
+      log: () => {},
+    }) as unknown as PressCheckContext;
+
+  it('an ask on a link paused and listed again starts no store request and leaves it paused; the engine’s own look resumes it', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    const d = start({ timing: { pollMs: 60_000 } }); // no slow pass looks at the link meanwhile
+    d.connect();
+    await until(() => mirrors(hub, kind), 'the first sync');
+    await d.idle();
+    const state = d.state.current;
+    const listed = state.enrollment!;
+    state.setEnrollment({ ...listed, state: 'hub-confirmed' });
+    kind.changed(); // a pass meets the enrollment not listed: the link pauses
+    await until(() => d.lines.some((l) => l.includes('its enrollment is not listed now')), 'the pause');
+    await d.idle();
+    hub.wipe(); // the hub lost its copy: a resumed link's owed pass sends the list again
+    state.setEnrollment({ ...listed, state: 'org-listed' }); // eligible again, and nothing has looked
+    const seen = hub.seen.length;
+    expect(d.engine.peekLink()).toMatchObject({ fresh: true });
+    expect(await decidePress(ask, held(() => d.engine.peekLink()))).toBeNull();
+    await sleep(300);
+    expect(hub.seen.length).toBe(seen);
+    expect(hub.records(kind.name)).toEqual([]);
+    // the control: the same ask on the engine's own look resumes the link, whose owed pass and sweep call the store
+    expect(await decidePress(ask, held(() => d.engine.link()))).toBeNull();
+    await until(() => mirrors(hub, kind), 'the list sent again once the link resumed');
+    expect(hub.seen.length).toBeGreaterThan(seen);
+  });
+});
+
 describe('the branch review (M3): a file a stream record lacks is owed until it is sent', () => {
   const at = (seq: number, files: string[]) => task({ title: `Message ${seq}`, stream: { project: 'p1', writer: 'w1', seq }, files });
 
@@ -1048,5 +1093,232 @@ describe('Fleet View FV2’s branch review: nothing goes from a read the source 
     unknown = false;
     kind.changed();
     await until(() => mirrors(hub, kind), 'the hub holding the read once the stamp can be told');
+  });
+});
+
+describe('MAWS #1070: a file is fenced by the stamp once it is open, immediately before its PUT', () => {
+  const slow = { retry: { firstMs: 60_000, capMs: 60_000 } };
+
+  /** The kind's stamp, with `at` run once at the first stamp asked after the kind opened a file: the file's fence. */
+  function atFence(kind: TestKind, at: () => void): () => boolean {
+    const stamp = kind.stamp.bind(kind);
+    let fired = false;
+    kind.stamp = async () => {
+      if (!fired && kind.opened.length > 0) {
+        fired = true;
+        at();
+      }
+      return stamp();
+    };
+    return () => fired;
+  }
+
+  it('a record turned private between its file opening and the PUT sends nothing of the file, and a fresh pass lists the new read at once', async () => {
+    const { hub, kind, start } = await world();
+    kind.file('f1.png', 'a picture');
+    kind.write('t1', task({ files: ['f1.png'], owners: [OWNER] }));
+    kind.write('t2', task({ title: 'Ship it' }));
+    const fired = atFence(kind, () => {
+      kind.remove('t1');
+      kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
+    });
+    const d = start({ timing: slow });
+    d.connect();
+    await until(() => fired() && mirrors(hub, kind) && Object.keys(hubHolds(hub, kind)).length === 1, 'the hub holding the new read');
+    await d.idle();
+    expect(hub.calls('bytes-put')).toHaveLength(0);
+    expect(hub.list('test')?.status.private).toEqual(kind.privates);
+    expect(kind.reads).toBe(2);
+    expect(d.lines.some((l) => l.includes('tried again'))).toBe(false);
+  });
+
+  it('a stamp that cannot be told at the fence sends nothing of the file, and waits out the backoff', async () => {
+    const { hub, kind, start } = await world();
+    kind.file('f1.png', 'a picture');
+    kind.write('t1', task({ files: ['f1.png'] }));
+    const stamp = kind.stamp.bind(kind);
+    let unknown = false;
+    kind.stamp = async () => {
+      if (kind.opened.length > 0) unknown = true;
+      return unknown ? null : stamp();
+    };
+    const d = start({ timing: slow });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('its stamp could not be told')), 'the file held back');
+    await sleep(300);
+    await d.idle();
+    expect(kind.opened).toHaveLength(1);
+    expect(hub.calls('records')).toHaveLength(1);
+    expect(hub.calls('bytes-put')).toHaveLength(0);
+  });
+
+  it('a source that moves while every file opens falls to the backoff after `repass` vetoes, never opening again at once without end', async () => {
+    const { hub, kind, start } = await world();
+    kind.file('f1.png', 'a picture');
+    kind.write('t1', task({ files: ['f1.png'] }));
+    // the check before each file passes; every open moves the stamp before the fence asks it
+    const open = kind.open.bind(kind);
+    kind.open = async (hash) => {
+      const path = await open(hash);
+      kind.file('churn.txt', `open ${kind.opened.length}`);
+      return path;
+    };
+    const d = start({ timing: { ...slow, repass: 3 } });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('its source moved while each file opened')), 'the pass failed');
+    await sleep(300);
+    await d.idle();
+    expect(kind.opened).toHaveLength(4);
+    expect(hub.calls('bytes-put')).toHaveLength(0);
+  });
+
+  it('a hole’s retry whose stamp moves at the fence sends nothing of the file, and the pass it asks for lists the new read', async () => {
+    const { hub, kind, start } = await world();
+    kind.file('f1.png', 'a picture');
+    kind.write('t1', task({ files: ['f1.png'], owners: [OWNER] }));
+    kind.unopenable.add('f1.png');
+    const d = start({ timing: { retry: { firstMs: 100, capMs: 100 } } });
+    d.connect();
+    await until(() => kind.opened.length === 1 && d.lines.some((l) => l.includes('could not be sent')), 'the file a hole');
+    await d.idle();
+    kind.opened.length = 0;
+    kind.unopenable.delete('f1.png');
+    const fired = atFence(kind, () => {
+      kind.remove('t1');
+      kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
+    });
+    await until(() => fired() && Object.keys(hubHolds(hub, kind)).length === 0, 'the hub holding the new read');
+    await sleep(300); // the holes' retry, were one left
+    await d.idle();
+    expect(hub.calls('bytes-put')).toHaveLength(0);
+    expect(hub.list('test')?.status.private).toEqual(kind.privates);
+  });
+});
+
+describe('MAWS #1081: a list the hub answers stale-list or list-reused goes again from a fresh stamp', () => {
+  const named = (hub: StoreHub) => hub.calls('list').filter((s) => s.status === 200).map((s) => (s.body as Extract<StoreList, { form: 'whole' }>).entries.map((e) => e.id));
+  // a backoff no test waits out: what happens at once is not a failed pass
+  const slow = { retry: { firstMs: 60_000, capMs: 60_000 } };
+
+  for (const refused of ['stale-list', 'list-reused'] as const) {
+    it(`a record turned private between a list and its ${refused} answer is not named by the list sent again`, async () => {
+      const { hub, kind, start } = await world();
+      kind.write('t1', task());
+      kind.write('t2', task({ title: 'Ship it', owners: [OWNER] }));
+      const held = hub.hold('list');
+      hub.fault('list', { refused });
+      const d = start({ timing: slow });
+      d.connect();
+      await held.reached;
+      // t2 turns private while the list is on its way, and no watch tells of it
+      kind.remove('t2');
+      kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
+      held.release();
+      await until(() => mirrors(hub, kind) && Object.keys(hubHolds(hub, kind)).length === 1, 'the hub holding the new read');
+      await d.idle();
+      expect(hub.calls('list')[0].status).not.toBe(200);
+      expect(named(hub)).toEqual([['t1']]);
+      expect(hub.list('test')?.status.private).toEqual(kind.privates);
+      expect(hub.calls('records').flatMap((s) => (s.body as StoreRecordsCall).records.map((r) => r.envelope.id))).toEqual(['t1']);
+      expect(d.lines.some((l) => l.includes('tried again'))).toBe(false);
+    });
+  }
+
+  it('a hub that answers every list stale-list, the source still, is sent the list `repass` times again and then the backoff holds it', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    for (let i = 0; i < 10; i += 1) hub.fault('list', { refused: 'stale-list' });
+    const d = start({ timing: { ...slow, repass: 3 } });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('the hub answered its list stale-list') && l.includes('tried again')), 'the pass failed');
+    await sleep(300);
+    await d.idle();
+    expect(lists(hub)).toBe(4);
+    expect(kind.reads).toBe(1);
+  });
+
+  it('a hub that answers every list stale-list while the source moves at every other retry falls to the backoff, the bound held across the passes it asks for', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    // the stamp asked at a pass's start, again before its first retry (unchanged), and again before its second (moved)
+    const stamp = kind.stamp.bind(kind);
+    let asked = 0;
+    kind.stamp = async () => {
+      if (++asked % 3 === 0) kind.file('churn.txt', `stamp ${asked}`);
+      return stamp();
+    };
+    for (let i = 0; i < 50; i += 1) hub.fault('list', { refused: 'stale-list' });
+    const d = start({ timing: { ...slow, repass: 3 } });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('tried again')), 'the pass failed');
+    await sleep(300);
+    await d.idle();
+    expect(lists(hub)).toBeLessThanOrEqual(10);
+    expect(hub.calls('records')).toHaveLength(0);
+  });
+
+  it('a hub that answers every list stale-list while the source moves at each read falls to the backoff after `repass` fresh passes', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    const read = kind.read.bind(kind);
+    kind.read = async () => {
+      const answer = await read();
+      kind.file('churn.txt', `read ${kind.reads}`);
+      return answer;
+    };
+    for (let i = 0; i < 10; i += 1) hub.fault('list', { refused: 'stale-list' });
+    const d = start({ timing: { ...slow, repass: 3 } });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('tried again')), 'the pass failed');
+    await sleep(300);
+    await d.idle();
+    expect(kind.reads).toBe(4);
+    expect(lists(hub)).toBe(4);
+    expect(hub.calls('records')).toHaveLength(0);
+  });
+});
+
+describe('H5’s M6: a status’s `waits`', () => {
+  const member = (n: number) => n.toString(16).padStart(32, '0');
+  const read = (on: boolean, waits?: Array<{ owners: string[]; count: number }>) => ({ form: 'whole' as const, status: { on, set: null, private: [], ...(waits === undefined ? {} : { waits }) }, records: [] });
+
+  it('is one entry an owner set, the set’s tallies summed, none of 0, in the order of the sets’ names; none past STORE_WAITS_MAX sets', () => {
+    expect(waitsOf([])).toEqual([]);
+    expect(
+      waitsOf([
+        { owners: [OTHER], count: 2 },
+        { owners: [OWNER], count: 0 },
+        { owners: [OWNER, OTHER].sort(), count: 1 },
+        { owners: [OTHER], count: 3 },
+      ]),
+    ).toEqual([
+      { owners: [OWNER, OTHER].sort(), count: 1 },
+      { owners: [OTHER], count: 5 },
+    ]);
+    const sets = (n: number) => Array.from({ length: n }, (_, i) => ({ owners: [member(i + 1)], count: 1 }));
+    expect(waitsOf(sets(STORE_WAITS_MAX))).toHaveLength(STORE_WAITS_MAX);
+    expect(waitsOf(sets(STORE_WAITS_MAX + 1))).toBeUndefined();
+    // sets with nothing waiting are not counted against the bound
+    expect(waitsOf([...sets(STORE_WAITS_MAX), { owners: [member(999)], count: 0 }])).toHaveLength(STORE_WAITS_MAX);
+    // a set with something waiting that is no owner set H0 takes: none at all; with nothing waiting it is no entry
+    const tooMany = Array.from({ length: STORE_OWNERS_MAX + 1 }, (_, i) => member(i + 1));
+    expect(waitsOf([{ owners: [OWNER], count: 1 }, { owners: tooMany, count: 1 }])).toBeUndefined();
+    expect(waitsOf([{ owners: tooMany, count: 0 }])).toEqual([]);
+  });
+
+  it('rides a list whose status says on, and is left out of one that says off and of one whose kind said none', () => {
+    const kind = new TestKind(join(scratch(cleanups as Array<() => void>), 'kind'));
+    const waits = [{ owners: [OWNER], count: 2 }];
+    const on = prepare(kind, read(true, waits));
+    if ('error' in on) throw new Error(on.error);
+    expect(JSON.stringify(on.body.status)).toBe(`{"on":true,"readOnly":false,"set":null,"private":[],"waits":[{"owners":["${OWNER}"],"count":2}]}`);
+    const off = prepare(kind, read(false, waits));
+    if ('error' in off) throw new Error(off.error);
+    expect(off.body.status).not.toHaveProperty('waits');
+    const none = prepare(kind, read(true));
+    if ('error' in none) throw new Error(none.error);
+    expect(JSON.stringify(none.body.status)).toBe('{"on":true,"readOnly":false,"set":null,"private":[]}');
+    // a count of 0 is no entry H0 takes: the list is not made
+    expect(prepare(kind, read(true, [{ owners: [OWNER], count: 0 }]))).toEqual({ error: 'a list past its bounds or out of shape' });
   });
 });

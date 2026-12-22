@@ -1,0 +1,1 @@
+{ "name": "Fleet (fixture)", "start_url": "/", "display": "standalone", "icons": [{ "src": "/icons/fleet.svg", "sizes": "any", "type": "image/svg+xml" }] }

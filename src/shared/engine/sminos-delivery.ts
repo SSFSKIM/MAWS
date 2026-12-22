@@ -112,6 +112,66 @@ export function deliveredFrameLine(row: Json): string | null {
   return line && sminosFrameSender(line) !== null ? line : null;
 }
 
+const MESSAGE_FRAME = /^\[sminos message from .+ id=([^\s\]]+)\]$/;
+
+/** The id a sminos message frame line names (`[sminos message from <from> id=<id>]`, `compose_frame`), else null. */
+export function sminosMessageId(line: string): string | null {
+  return MESSAGE_FRAME.exec(line)?.[1] ?? null;
+}
+
+// The line a push of sminos's may put before the frame: a receipt's marker (sminos's `sminos_holder_deliveries.MARKER`,
+// `[sminos receipt <id> attempt <n>]`, ` wake` after a wake's), passed over as sminos's own reader passes it.
+const RECEIPT_MARKER = /^\[sminos receipt [0-9a-f]{24}\.[0-9a-f]{16} attempt [1-9][0-9]{0,8}(?: wake)?\]\n/;
+
+/** The id of the message a text opens with: its first line a whole message frame, with the words after it. */
+const openingId = (text: string): string[] => {
+  const unmarked = text.replace(RECEIPT_MARKER, '');
+  const id = unmarked.includes('\n') ? sminosMessageId(firstLine(unmarked)) : null;
+  return id === null ? [] : [id];
+};
+const textsOf = (content: unknown): string[] =>
+  typeof content === 'string' ? [content] : Array.isArray(content) ? content.flatMap((part) => (typeof part === 'string' ? [part] : isText(part) ? [part.text] : [])) : [];
+
+/**
+ * Whether a row is one a push of sminos's can have made, as sminos's own reader holds it (`_delivered_text`): a peer
+ * message of the engine's inbox; a prompt of the bridge's plugin, submitted as the user, appended or queued, or its note
+ * in a running turn; or the prompt the engine's supervisor gives a session it woke, of origin `human`, queued and marked
+ * to skip slash commands (2.1.330 on). A prompt the person typed, at once or queued behind a turn, another plugin's, and
+ * a row that names no origin, are none: a frame at its start is no push.
+ */
+function pushedBySminos(row: Json): boolean {
+  const attachment = object(row.attachment);
+  const origin = object(row.type === 'user' ? row.origin : attachment?.type === 'queued_command' ? attachment.origin : null);
+  if (row.type === 'attachment' && attachment?.type === 'plugin_note') return isBridgePlugin(attachment.plugin);
+  if (origin?.kind === 'peer') return true;
+  if (origin?.kind === 'plugin') return isBridgePlugin(origin.name);
+  return row.type === 'user' && origin?.kind === 'human' && row.promptSource === 'queued' && row.queueSkipSlashCommands === true;
+}
+
+/**
+ * The ids of the sminos messages a transcript row carries into the session, each a message the session was given to
+ * read (the Peers spec's §9, the receipt: a sender that keeps the id `send` printed knows its message arrived by it).
+ * Only a row sminos's push can have made (`pushedBySminos`), its text opening with the frame: every row the delivery
+ * reader knows (`deliveredPrompts`) of that provenance, and the two M0's fourth question found it does not: a woken
+ * thread's prompt (origin `human`, the supervisor's), and, in a turn that runs, the `plugin_note` attachment the
+ * bridge's plugin hands the model at its next tool round. The bridge's mirror line beside that note (`isMirrorLine`) is
+ * the terminal's notice of it, not the message, and is not read.
+ */
+export function deliveredMessageIds(row: Json): string[] {
+  if (!pushedBySminos(row)) return [];
+  const prompts = deliveredPrompts(row);
+  if (prompts !== null) {
+    if (prompts.kind === 'enveloped') {
+      const id = sminosMessageId(prompts.frame);
+      return id === null ? [] : [id];
+    }
+    return textsOf(prompts.kind === 'queued' ? prompts.prompt : prompts.content).flatMap(openingId);
+  }
+  if (row.type === 'user') return textsOf(object(row.message)?.content).flatMap(openingId);
+  const attachment = object(row.attachment);
+  return row.type === 'attachment' && attachment?.type === 'plugin_note' ? textsOf(attachment.content).flatMap(openingId) : [];
+}
+
 /** The frame a delivered row opens with — who sent it, and whether that is the owner — or null for any other row. */
 export function deliveryFrame(row: Json): { from: string; own: boolean } | null {
   const line = deliveredFrameLine(row);

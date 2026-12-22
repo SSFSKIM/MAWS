@@ -157,6 +157,12 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
   }
 
   function dispatch(link: RemoteLink, name: CommandName, input: Record<string, unknown>, ctx: MainContext): Promise<CommandResult<CommandName>> {
+    // perf-under-load M19 (board 951; Design §7a): a git watch's `shown` never crosses a machine link. The endpoint holds a
+    // call to its schema strictly and this app does not know the other machine's wire minor, so a remote root stays
+    // shown, as it was. The kept watch is the same one either way: the remote counts it as shown.
+    if (name === 'git.watch' || name === 'git.unwatch') {
+      input = Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'shown'));
+    }
     const app = sessionOf(name, input, ctx);
     if (app === undefined) return dispatchOverLink(link, name, input, ctx.session);
     return serial(link.machine, () => watchOrUnwatch(link, name, input, ctx, app));

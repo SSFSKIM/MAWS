@@ -59,6 +59,22 @@ export function stageStep(home: string, name: string): void {
   }
 }
 
+/**
+ * A step of the pin staged as `stageStep` stages it, then its line and its `after` store changed by `change`: an act the
+ * pin holds no step for, made from the nearest one that has (the Task Board's B7, M7: a done with a video and no note,
+ * from `done-with-a-staged-file`). The stand-in replays it as any staged step, and decides nothing of it.
+ */
+export function stageChangedStep(home: string, name: string, change: (step: BoardStep, after: { tasks: Record<string, Record<string, unknown>> }) => void): void {
+  stageStep(home, name);
+  const next = join(home, 'tasks.next');
+  const dir = join(next, String(Math.max(...readdirSync(next).filter((entry) => /^[0-9]+$/.test(entry)).map(Number))));
+  const step = JSON.parse(readFileSync(join(dir, 'case.json'), 'utf8')) as BoardStep;
+  const after = JSON.parse(readFileSync(join(dir, 'after', 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, Record<string, unknown>> };
+  change(step, after);
+  writeFileSync(join(dir, 'case.json'), JSON.stringify(step, null, 1));
+  writeFileSync(join(dir, 'after', 'tasks', 'state.json'), JSON.stringify(after, null, 1));
+}
+
 /** What the stand-in was handed, one entry a call, from the file FAKE_SMINOS_BOARD_HEARD names. */
 export const heardCalls = (file: string): { argv: string[]; stdin: string }[] =>
   existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as { argv: string[]; stdin: string }) : [];

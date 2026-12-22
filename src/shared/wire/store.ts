@@ -103,6 +103,27 @@ export const SubagentMetaSchema = z.looseObject({
 });
 export type SubagentMeta = z.infer<typeof SubagentMetaSchema>;
 
+// MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): what the tail window says needs
+// the person, read from the rows a process other than MAWS's own wrote (a terminal's, a background job's). MAWS's own
+// engine delivers its turns live; a session in a tab that no follow reads reaches the app through this alone (the index
+// tells it on for a session in interest only). Each fact names the row a follow's events would name for it
+// (engine-host/fs/backfill.ts), so the two routes raise one item.
+export const TRANSCRIPT_MARKS_MAX = 64;
+export const TranscriptAttentionSchema = z.strictObject({
+  // the newest prompt of the person's those rows hold: a turn of the person's began then, which ends what came before it
+  // as a prompt read back from disk does
+  promptAt: z.string().nullable(),
+  // the window's newest turn end, when those rows wrote it, it failed, and no prompt followed it: its `turn_duration`
+  // row (the follow's `turn.ended` id) and time, and the engine's error message as its preview line
+  turnError: z.strictObject({ uuid: MessageUuidSchema, at: z.string(), apiError: z.string().nullable() }).nullable(),
+  // the questions and essentials of those rows' finished main-loop text blocks, oldest first, the newest
+  // TRANSCRIPT_MARKS_MAX: each anchored as a follow's block is, at its row's time
+  marks: z
+    .array(z.strictObject({ kind: z.enum(['need-input', 'essential']), messageUuid: MessageUuidSchema, blockIndex: z.number().int().nonnegative(), span: z.number().int().nonnegative(), head: z.string(), at: z.string() }))
+    .max(TRANSCRIPT_MARKS_MAX),
+});
+export type TranscriptAttention = z.infer<typeof TranscriptAttentionSchema>;
+
 // What discovery learns about a transcript from its first and last 64 KiB, without parsing the whole file
 // (SPEC 35.14.2 for which window each fact comes from).
 export const TranscriptSummarySchema = z.strictObject({
@@ -142,6 +163,9 @@ export const TranscriptSummarySchema = z.strictObject({
   continuedIn: SessionIdSchema.optional(),
   continuedAt: z.number().int().nonnegative().optional(),
   continuedThenWrote: z.boolean().optional(),
+  // MAWS #1047: what the window says needs the person (above); absent when it says nothing, and from a producer of a
+  // build before it, which a reader takes as nothing said
+  attention: TranscriptAttentionSchema.optional(),
 });
 export type TranscriptSummary = z.infer<typeof TranscriptSummarySchema>;
 

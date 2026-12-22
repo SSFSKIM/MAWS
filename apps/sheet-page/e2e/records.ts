@@ -23,7 +23,7 @@ export interface Question {
   revision: number;
   question: string;
   header?: string;
-  options: { label: string; description?: string; recommended?: boolean; preview?: string }[];
+  options: { label: string; description?: string; recommended?: boolean; preview?: string; previewFormat?: string }[]; // C9: `previewFormat`, an HTML preview's marker
   multiSelect: boolean;
   context?: string;
   references: unknown[];

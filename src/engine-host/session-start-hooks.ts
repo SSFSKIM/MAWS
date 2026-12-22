@@ -138,8 +138,8 @@ async function hooksOfPlugin(root: string): Promise<unknown[]> {
 
 // The canonical git root above `cwd` as the engine finds it: the nearest directory holding a `.git` entry, and for a
 // linked worktree (a `.git` file naming `<common>/worktrees/<name>` that names it back) its main checkout. Null outside
-// a repository.
-async function canonicalGitRoot(cwd: string): Promise<string | null> {
+// a repository. The release service reads the local settings there too (src/services/sheet/release.ts).
+export async function canonicalGitRoot(cwd: string): Promise<string | null> {
   let dir = resolve(cwd);
   for (;;) {
     const entry = await stat(join(dir, '.git')).catch(() => null);

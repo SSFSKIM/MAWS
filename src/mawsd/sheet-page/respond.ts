@@ -21,6 +21,22 @@ export function sendBytes(res: ServerResponse, status: number, headers: Outgoing
   pump();
 }
 
+/**
+ * Writes `bytes` and waits until the socket has taken them, or the response is gone: a page of a file read in pages
+ * (the board's file route, the sheet's video) is written, and the next read, only once the one before has drained.
+ */
+export const written = (res: ServerResponse, bytes: Buffer): Promise<void> =>
+  new Promise((done) => {
+    if (res.destroyed || res.write(bytes)) return done();
+    const settle = () => {
+      res.off('drain', settle);
+      res.off('close', settle);
+      done();
+    };
+    res.on('drain', settle);
+    res.on('close', settle);
+  });
+
 export type BodyRead = Buffer | 'too-large' | 'aborted';
 
 // A request's body, refused as soon as it is known to pass `max`; 'aborted' when the request ended before its body did,

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings, direction B: tabs and cards</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg, #1f2328); }
+  .page { max-width: 720px; margin: 0 auto; padding: 4px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  header h1 { font-size: 18px; margin: 0; }
+  header .status { font-size: 13px; color: var(--fg-muted, #656d76); transition: opacity .3s; }
+  [role="tablist"] { display: flex; gap: 2px; margin: 14px 0 16px; border-bottom: 1px solid var(--border, #d0d7de); overflow-x: auto; }
+  [role="tab"] { font: inherit; color: var(--fg-muted, #656d76); background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; margin-bottom: -1px; cursor: pointer; white-space: nowrap; }
+  [role="tab"]:hover { color: var(--fg, #1f2328); }
+  [role="tab"][aria-selected="true"] { color: var(--fg, #1f2328); font-weight: 600; border-bottom-color: var(--accent, #0969da); }
+  .count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: rgba(127, 127, 127, .18); font-size: 12px; font-weight: 400; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .card { border: 1px solid var(--border, #d0d7de); border-radius: 10px; padding: 14px 16px; background: var(--bg-raised, #f6f8fa); }
+  .card h2 { font-size: 14px; margin: 0 0 2px; }
+  .card p { margin: 0 0 12px; font-size: 13px; color: var(--fg-muted, #656d76); }
+  .card label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .card input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent, #0969da); }
+  .card select, .card input[type="text"] { width: 100%; font: inherit; color: inherit; padding: 6px 8px; border: 1px solid var(--border, #d0d7de); border-radius: 6px; background: var(--bg, #fff); }
+  .seg { display: inline-flex; border: 1px solid var(--border, #d0d7de); border-radius: 6px; overflow: hidden; }
+  .seg button { font: inherit; color: inherit; background: var(--bg, #fff); border: 0; border-left: 1px solid var(--border, #d0d7de); padding: 5px 12px; cursor: pointer; }
+  .seg button:first-child { border-left: 0; }
+  .seg button[aria-pressed="true"] { background: var(--accent, #0969da); color: #fff; }
+  .card.changed { border-color: var(--accent, #0969da); }
+  .undo { float: right; font: inherit; font-size: 12px; color: var(--accent, #0969da); background: none; border: 0; padding: 0; cursor: pointer; visibility: hidden; }
+  .card.changed .undo { visibility: visible; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Workspace settings</h1>
+    <span class="status" id="status">All changes saved</span>
+  </header>
+  <div role="tablist" aria-label="Settings sections" id="tabs"></div>
+  <div class="cards" id="cards"></div>
+</div>
+<script>
+  const sections = [
+    { id: 'general', title: 'General', cards: [
+      { key: 'name', title: 'Workspace name', text: 'Shown in the sidebar and in invitations.', type: 'text', value: 'Northwind' },
+      { key: 'region', title: 'Region', text: 'Where new projects are created.', type: 'seg', options: ['Frankfurt', 'Virginia', 'Tokyo'], value: 'Frankfurt' },
+      { key: 'previews', title: 'Preview deployments', text: 'Build a preview for every pull request.', type: 'check', label: 'Build previews', value: true }
+    ] },
+    { id: 'notifications', title: 'Notifications', cards: [
+      { key: 'mentions', title: 'Mentions', text: 'When someone names you in a comment.', type: 'check', label: 'Notify me', value: true },
+      { key: 'failures', title: 'Failed deployments', text: 'On the default branch only.', type: 'check', label: 'Notify me', value: true },
+      { key: 'digest', title: 'Weekly digest', text: 'A summary every Monday morning.', type: 'check', label: 'Send the digest', value: false },
+      { key: 'channel', title: 'Deliver to', text: 'One place for everything above.', type: 'seg', options: ['Email', 'Slack', 'Both'], value: 'Email' }
+    ] },
+    { id: 'members', title: 'Members', cards: [
+      { key: 'invite', title: 'Invitations', text: 'Otherwise only owners send them.', type: 'check', label: 'Members can invite', value: false },
+      { key: 'role', title: 'Default role', text: 'Given to everyone who accepts an invitation.', type: 'seg', options: ['Viewer', 'Editor', 'Admin'], value: 'Editor' }
+    ] },
+    { id: 'security', title: 'Security', cards: [
+      { key: 'passkey', title: 'Passkeys', text: 'Passwords stop working once this is on.', type: 'check', label: 'Require a passkey', value: false },
+      { key: 'timeout', title: 'Sign out after', text: 'Of no activity on a device.', type: 'seg', options: ['1 hour', '1 day', '30 days'], value: '30 days' }
+    ] }
+  ];
+  for (const s of sections) for (const c of s.cards) c.initial = c.value;
+  let current = sections[0];
+  let timer = 0;
+
+  const el = (tag, props = {}, ...children) => {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...children);
+    return node;
+  };
+
+  function changed(card) {
+    const status = document.getElementById('status');
+    status.textContent = 'Saving…';
+    clearTimeout(timer);
+    timer = setTimeout(() => { status.textContent = 'All changes saved'; }, 700);
+    draw();
+  }
+
+  function control(card) {
+    if (card.type === 'check') {
+      const box = el('input', { type: 'checkbox', checked: card.value });
+      box.onchange = () => { card.value = box.checked; changed(card); };
+      return el('label', { className: 'check' }, box, card.label);
+    }
+    if (card.type === 'seg') {
+      const seg = el('div', { className: 'seg' });
+      for (const option of card.options) {
+        const b = el('button', { textContent: option });
+        b.setAttribute('aria-pressed', String(option === card.value));
+        b.onclick = () => { card.value = option; changed(card); };
+        seg.append(b);
+      }
+      return seg;
+    }
+    const input = el('input', { type: 'text', value: card.value });
+    input.onchange = () => { card.value = input.value; changed(card); };
+    return input;
+  }
+
+  function draw() {
+    const tabs = document.getElementById('tabs');
+    tabs.replaceChildren();
+    for (const s of sections) {
+      const n = s.cards.filter((c) => c.value !== c.initial).length;
+      const tab = el('button', { textContent: s.title });
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(s === current));
+      if (n) tab.append(el('span', { className: 'count', textContent: String(n) }));
+      tab.onclick = () => { current = s; draw(); };
+      tabs.append(tab);
+    }
+    const cards = document.getElementById('cards');
+    cards.replaceChildren();
+    for (const c of current.cards) {
+      const undo = el('button', { className: 'undo', textContent: 'Undo' });
+      undo.onclick = () => { c.value = c.initial; changed(c); };
+      const card = el('section', { className: 'card' + (c.value !== c.initial ? ' changed' : '') },
+        undo, el('h2', { textContent: c.title }), el('p', { textContent: c.text }), control(c));
+      cards.append(card);
+    }
+  }
+  draw();
+</script>
+</body>
+</html>

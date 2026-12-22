@@ -90,3 +90,16 @@ describe('the board CLI with bytes', () => {
     await expect(runBoard({ path: '/bin/sleep', env: {} }, ['5'], '', 200, collect(100).sink)).resolves.toMatchObject({ started: true, timedOut: true });
   });
 });
+
+// The Peers branch's closing review (scalpel-2#6): the machine's listing ends a read nobody awaits at its last release.
+describe('the board CLI, aborted', () => {
+  it('ends a running command when its abort fires, answered aborted at once, and starts none for one already fired', async () => {
+    const abort = new AbortController();
+    const began = Date.now();
+    const run = runBoard({ path: '/bin/sleep', env: {} }, ['5'], '', 10_000, undefined, abort.signal);
+    setTimeout(() => abort.abort(), 50);
+    await expect(run).resolves.toMatchObject({ started: true, code: null, timedOut: false, aborted: true });
+    expect(Date.now() - began).toBeLessThan(4_000);
+    await expect(runBoard({ path: '/bin/cat', env: {} }, [], 'board', 5_000, undefined, abort.signal)).resolves.toEqual({ started: false });
+  });
+});

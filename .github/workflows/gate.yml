@@ -103,17 +103,20 @@ env:
     default artifacts render-host library side tools to-human deliverables panel browser browser-comment browser-import
     settings transcript terminal code agents widgets c7 scm c12 available document document-app presentations
     design-systems browser-cua browser-chrome desk-web design dashboard connectors connectors-direct connectors-oauth delivery
-    discover supervisor-daemon daemon-unit machines lane-a remote sheet-page ssh-add
+    discover supervisor-daemon daemon-unit machines lane-a remote sheet-page ssh-add fleet-web
   # The groups §3.1's table found green on a Linux runner, the only ones a Linux lane takes (never by default). desk-web
   # (DC5): the desk's web app in a browser, against its DX3 double, which needs no Electron and no Mac. sheet-page (the
   # question sheet's C4, T24): the local page in a browser, against the built mawsd as a process under plain Node.
-  LINUX_E2E: library artifacts available tools agents desk-web sheet-page
+  # fleet-web (Fleet View FV1): the hosted site in a browser at its own https origin, its Workers and the hub's in one
+  # Miniflare under plain Node.
+  LINUX_E2E: library artifacts available tools agents desk-web sheet-page fleet-web
   # The Linux groups that drive no Electron, so the pool's containers, where Electron would lose its sandbox, can run
   # them. They never take the Mac, whatever the lane: they run on the pool when class 1a does, else on the hosted Linux
   # runner (Decision Log 68; on a Mac desk-web's suite drives the system Google Chrome, whose TCC prompts held the mini,
   # Decision Log 72). desk-web drives Playwright's own browsers, which Playwright starts without Chromium's sandbox on
-  # every runner (chromiumSandbox). sheet-page drives Playwright's own Chromium as desk-web does, and no Electron.
-  POOL_E2E: desk-web sheet-page
+  # every runner (chromiumSandbox). sheet-page and fleet-web drive Playwright's own Chromium as desk-web does, and no
+  # Electron.
+  POOL_E2E: desk-web sheet-page fleet-web
   # The groups that render documents through LibreOffice (P3-B's DOCX-to-PDF case, P3-C's render-and-compare).
   LIBREOFFICE_E2E: document presentations
   # Poppler CLI users, derived from the specs and their imports by poppler-dependencies.test.mjs.
@@ -147,7 +150,7 @@ env:
   LIVE_E2E: library-live document-live document-provisional-live presentations-live presentations-provisional-live design-systems-live design-live dashboard-live available-live plugins-library-live plugins-live p1-live tools-live agents-live ask-interrupt-live tool-time-heavy-live board-live board-app-live
   LIVE_GUARD_E2E: tool-time-heavy-live
   # The live groups a run that is not live may take: run with no run flag they call no model. board-live's dry run
-  # (BOARD_LIVE_DRY=1, given its job as `--e2e-env`) does everything the live run does but start a session, and its
+  # (BOARD_LIVE_DRY=1, which the e2e job's env sets for its group) does everything the live run does but start a session, and its
   # config refuses a run with neither MAWS_LIVE nor BOARD_LIVE_DRY at 1, which would pass having run nothing.
   # board-app-live's (BOARD_APP_DRY=1) likewise, starting no session: the app over its scratch, the door and the switch.
   DRY_E2E: board-live board-app-live
@@ -222,11 +225,15 @@ env:
   # board-live's steps stop at 50 minutes and its teardown is bounded within its test's 60, after the page's build;
   # board-app-live's at 55, within its test's 65, after the app's build.
   # The load scene's groups (perf-under-load M1): each cap is its test's own timeout (e2e/load.spec.ts: a pass of the
-  # windows it plays and 8 minutes of setup, three passes for an A/B/A, 20 for a pinned product's own build, and 10 more;
-  # the diagnostics' 90), its builds (the peer's too for an A/B/A) and room for the load rule's settle waits. A repeat
-  # plays the windows before its own unrecorded, so -stream plays seventeen minutes a pass. load-counts, the counted scene, is a macOS lane's
-  # ordinary job after its build.
-  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=170 load-ab-idle=110 load-ab-stream=140 load-diag=110 load-counts=40
+  # windows it plays and 8 minutes of setup, three passes for an A/B/A, 20 for a pinned product's own build or, unpinned,
+  # the arms' waits for quiet (perf-under-load DL-65), and 10 more; the diagnostics' 90), its builds (the peer's too for
+  # an A/B/A) and room for the load rule's settle waits. A repeat plays the windows before its own unrecorded, so -stream
+  # plays seventeen minutes a pass. load-counts, the counted scene, is a macOS lane's ordinary job after its build; its
+  # test's 15 more minutes are the transcript index's shadow launch after the windows.
+  # transcript keeps its class's 30 for its own job; the entry lifts its guest copy's step from gate-plan.mjs's
+  # COPY_STEP_MINUTES, 15, to 30: the group took 14.1 minutes green in a guest copy (run 49414260227, job 152099357019),
+  # so one Playwright retry there would end the step at its bound and turn a flake into a timeout red.
+  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=170 load-ab-idle=110 load-ab-stream=140 load-diag=110 load-counts=60 transcript=30
   # The Mac jobs that may run beside another: e2e groups, and `unit:darwin`, that ask for ci-kit's shared instances
   # ([ci-kit-mac-shared], their only label), which run two jobs at a time on the mini's one desktop (ci-kit's mac-lane
   # concurrency spec, SSFSKIM/ci-kit docs/doperpowers/specs/2026-10-21-mac-lane-concurrency-design.md). Every other Mac
@@ -348,7 +355,8 @@ env:
   # Non-e2e jobs admitted to the direct hosted route. Lane: hosted/no-hosted never changes these.
   # packaged (CI-opt): PR #297 records the admission evidence: 3/3 direct hosted greens on one tree, with the
   # same counts as its mini baseline, plus hosted settings/document checks after selecting overlay scrollbars.
-  # Direct runs two bare-suite shards, each building the unsigned app; shard 1 owns the small packaged checks.
+  # Direct runs four bare-suite shards (gate-plan.mjs's PACKAGED_HOSTED_SHARDS), each building the unsigned app; shard 1
+  # owns the small packaged checks.
   # Every job sweeps launchd. Mirror keeps one unsharded build and all checks on the mini.
   # unit:darwin (CI-opt, 2026-11-13): the mini's exclusive desktop was the single lane for every link's unit:darwin, queued
   # 83-95 minutes behind e2e groups for a job of about a minute. Its 22 guarded files read no keychain, launchd or TCC
@@ -763,8 +771,8 @@ jobs:
           renders: 'false' # node --test over recorded fixtures
       - run: .github/scripts/gate-run.sh '^(ℹ|#) (tests|suites|pass|fail|cancelled|skipped|todo) ' pnpm test:probes
 
-  # The unsigned packaged app (Decision Log 35): HOSTED_MAC_JOBS admits two jobs on direct macos-26, each building dist/
-  # and checking its fuses before half the bare suite, and there the default set holds it. Shard 1 alone runs the small
+  # The unsigned packaged app (Decision Log 35): HOSTED_MAC_JOBS admits four jobs on direct macos-26, each building dist/
+  # and checking its fuses before its share of the bare suite, and there the default set holds it. Shard 1 alone runs the small
   # checks (the daemon shape's supervisor, voice and, on a hosted Mac, the packaged unit), in their existing order. Every job
   # sweeps launchd, even after a failed check. Mirror, an unlisted job or a reserved final ref keeps one unsharded build and
   # all checks on the mini, only by `Gates: packaged`.
@@ -773,7 +781,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.packaged == 'true'
     runs-on: ${{ fromJSON(needs.plan.outputs.packaged_runner || '["self-hosted","macOS","ARM64"]') }}
-    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeouts).packaged || 40 }}
+    # A hosted shard's bound is the plan's; a self-hosted route runs the whole suite as one job, which took 39.9 min on the
+    # mini at swap 14 and was cut at 45 min at test 664 of 793 at swap 15 (12-07, d7a92557f, under another project's load).
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeouts).packaged || 80 }}
     strategy:
       fail-fast: false
       matrix:
@@ -804,11 +814,25 @@ jobs:
       # Each check runs whatever the one before it did, over the same build.
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: .github/scripts/gate-run.sh 'RunAsNode|verify:fuses' pnpm verify:fuses
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      # A hosted shard's files, balanced by the tests that will run (packaged-shard.mjs: Playwright's --shard counts the
+      # tests skipped at load too, and they cluster early in the file order). The list loads the specs and runs none.
+      - id: shard
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.shard != '' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/packaged-list.json
+        run: |
+          pnpm e2e:packaged --list --reporter=json > /dev/null
+          node .github/scripts/packaged-shard.mjs "$SHARD" "$PLAYWRIGHT_JSON_OUTPUT_FILE" > "$RUNNER_TEMP/packaged-files"
+      # One argument per listed file, never split or globbed; the unsharded job passes none.
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' && (matrix.shard == '' || steps.shard.outcome == 'success') }}
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/packaged
           SHARD: ${{ matrix.shard }}
-        run: .github/scripts/gate-run.sh '^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)' pnpm e2e:packaged ${SHARD:+--shard="$SHARD"}
+        run: |
+          files=()
+          if [[ -n $SHARD ]]; then while IFS= read -r file; do files+=("$file"); done < "$RUNNER_TEMP/packaged-files"; fi
+          .github/scripts/gate-run.sh '^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)' pnpm e2e:packaged ${files[@]+"${files[@]}"}
       # P5 O2 M7: the daemon shape's packaged check, a private mawsd of a scratch profile (no LaunchAgent: the spec fails if
       # the job creates, removes or rewrites anything of the account's canonical dev.maws.mawsd it could cause, its plist,
       # the default profile's sockets and lock, or that profile's mawsd/ tree; a live canonical mawsd's own logs and
@@ -943,6 +967,10 @@ jobs:
       MAWS_P1_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
       MAWS_E1_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
       MAWS_C8B_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
+      # Each DRY_E2E group's dry-run flag, `1` for its own job on a run that is not live, so a selection naming the group
+      # runs its dry run; empty on a live run, where MAWS_LIVE runs it for real.
+      BOARD_LIVE_DRY: ${{ needs.plan.outputs.live != 'true' && matrix.group == 'board-live' && '1' || '' }}
+      BOARD_APP_DRY: ${{ needs.plan.outputs.live != 'true' && matrix.group == 'board-app-live' && '1' || '' }}
     # One list for both e2e jobs (a YAML anchor, which e2e-vm aliases): what differs is the entry's `variant`, which only
     # a guest-eligible entry carries.
     steps: &e2e-steps
@@ -1039,6 +1067,10 @@ jobs:
       # The question sheet's C4 (T24): the local page's suite, Chromium alone, with its own Playwright's browsers.
       - if: matrix.group == 'sheet-page' && runner.os == 'Linux'
         run: pnpm --filter sheet-page exec playwright install chromium
+      # Fleet View FV1: Fleet Web's specs, Chromium alone, with its own Playwright's browsers; its rig makes its
+      # certificate with openssl, which ci-kit.yml's apt list carries.
+      - if: matrix.group == 'fleet-web' && runner.os == 'Linux'
+        run: pnpm --filter fleet-web exec playwright install chromium
       # A measured group's out/, built (or restored from this Mac's disk, where the command below finds it again) before a
       # second guard: the first released the job before the setup and the build, whose load then landed in the measured
       # window (O2's idle-bound runs, 2026-10-28: released at a 1-minute load of 2.33 and 3.32, ended at 7.11 and 9.87).
@@ -1101,7 +1133,7 @@ jobs:
       # clears the last job's reports, so a job that failed before it (a refused measured group) would upload another's.
       # A flaky pass keeps the same evidence as a red job, including the failed attempt's attachments.
       # desk-web's suites (desk-web, desk-web-hub) run under apps/desk-web and write their output there; sheet-page's
-      # under apps/sheet-page.
+      # under apps/sheet-page, and fleet-web's under apps/fleet-web.
       - if: (failure() || needs.plan.outputs.evidence == 'true' || steps.e2e.outputs.flaky == 'true') && steps.checkout.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -1111,6 +1143,7 @@ jobs:
             test-results/
             apps/desk-web/test-results/
             apps/sheet-page/test-results/
+            apps/fleet-web/test-results/
           retention-days: 7
           if-no-files-found: ignore
       # Measured samples and the engine host's idle-collection log remain re-readable even on green or cancellation,

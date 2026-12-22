@@ -39,8 +39,9 @@
 #                      run's other e2e groups collect
 #   --runner           the e2e lane, linux or macos (default: $MAWS_GATE_RUNNER, else the repository's variables)
 #   --class1a          class 1a's runner (static, unit, probes): linux, macos or pool, ci-kit's pool (default: the
-#                      repository's variable GATE_RUNNER, else linux). With pool, the POOL_E2E groups (desk-web)
-#                      run on the pool too, on either lane; otherwise they run on the hosted Linux runner, never a Mac
+#                      repository's variable GATE_RUNNER, else linux). With pool, the POOL_E2E groups (desk-web,
+#                      sheet-page, fleet-web) run on the pool too, on either lane; otherwise they run on the hosted
+#                      Linux runner, never a Mac
 #   --lane             where the run's MAC_VM_E2E groups (gate.yml) go on a Mac: vm, ci-kit's macOS guest alone
 #                      ([ci-kit-mac-vm]: a group's trial, a re-measurement, a host you know is held), or vm-trial, the
 #                      guest's trial slot ([ci-kit-mac-vm-trial], which only a candidate image's trial clone carries: the
@@ -98,6 +99,8 @@
 #                      takes a peer of the tree's own wire (same major and minor; never the tested commit itself), for a
 #                      change to a stored form alone, which takes no WIRE_MINOR bump; the transcript says `equal wire:
 #                      stored forms only`, and the spec skips its wire-skew assertions. A different major stays refused.
+#                      And one names the tested commit itself: beside PEER_NAMED_E2E groups alone, on any commit, master's
+#                      or not, the load scene's A/B/A of that build against itself (perf-under-load DL-67).
 #                      A refused run's relaunch line and an alert refusal's override carry --peer-exact with that sha
 #   --hosted-route     override HOSTED_MAC_ROUTE for this run: direct (macos-26 in MAWS) or mirror (maws-app).
 #                      Unset uses the repository variable, which defaults to mirror. Admission and --lane still apply.

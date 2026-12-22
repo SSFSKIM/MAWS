@@ -34,7 +34,7 @@ export function Environment({ appSessionId, record, folder, fold }: { appSession
   const machine = useMachineMark(appSessionId); // P5 O6 M5: where it runs, this Mac's as before, another's by name
   return (
     <FloatingCard title="Environment" summary={status ? (status.branch ?? SUMMARY_COPY.detached(status.head)) : watchFailure(entry)} {...fold}>
-      <Row><span className="text-fg-muted">{machine.local ? 'This Mac' : machine.offline ? `${machine.name} · offline` : machine.name}</span></Row>
+      <Row><span className="text-fg-muted">{machine.local ? 'This Mac' : machine.offline ? SUMMARY_COPY.machineOffline(machine.name) : machine.name}</span></Row>
       <Row action={<ToolButton toolId="files" label="Files" appSessionId={appSessionId} />}>
         {/* the plain CSS cut at the start: right to left, the browser's ellipsis falls at the path's start; the path itself is isolated left to right */}
         <span data-testid="card-folder" dir="rtl" className="block truncate text-left" title={folder.cwd}>

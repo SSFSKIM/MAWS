@@ -1,0 +1,5 @@
+{
+  "note": "The two frames of `press?` (the words set's schema/ask.schema.json, its examples/asks.json), with each value a binding: the suite binds them to the set's own example to hold this copy to it, and to a reply it signs to replay them on a link whose message kind is on.",
+  "ask": { "t": "press?", "id": "{{id}}", "project": "{{project}}", "session": "{{session}}", "reply": { "key": "{{key}}", "text": "{{text}}", "at": "{{at}}", "proof": "{{proof}}" } },
+  "answer": { "t": "press", "id": "{{id}}", "verdict": "{{verdict}}" }
+}

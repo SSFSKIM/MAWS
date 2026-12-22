@@ -1,0 +1,23 @@
+{
+  // The page, typed against the browser: no Node, no Electron, no Workers. It draws MAWS's renderer modules under
+  // MAWS's own `@shared` and `@artifacts` aliases, as apps/sheet-page does. Its configs, suites and browser specs are
+  // tsconfig.node.json's; the two Workers are tsconfig.worker.json's.
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "strict": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    // The protocol package (apps/org-protocol) imports with `.ts` extensions, as desk-web's tsconfig says too.
+    "allowImportingTsExtensions": true,
+    "forceConsistentCasingInFileNames": true,
+    "paths": { "@shared/*": ["../../src/shared/*"], "@artifacts/*": ["../../src/artifacts/*"] }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+}

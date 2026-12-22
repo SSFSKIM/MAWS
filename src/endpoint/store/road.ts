@@ -27,6 +27,11 @@
 // for the network, a door or `stage` that says wait, and every wait of the check send nothing. A file the hub does not
 // have, whose bytes are not its name's, or over `STORE_FILE_MAX_BYTES`, is `file-missing`.
 //
+// An answer leaves only while its kind lets it: a receipt given with `about` keeps it in its entry, across a restart, and
+// before each send of that entry's parts, a retry's included, the kind's `leaves(about)` is asked in the step the call
+// goes; false keeps the part queued, unsent, and tried again from `answerRetry`, as does an entry with `about` whose kind
+// is not built or gives no `leaves`. A receipt with no `about` sends as it always did.
+//
 // A line's verdict is read with the kind's `verdict` after a pass of its kind that found its stamp moved, and at a sweep's
 // end; it is sent only once its press's receipt was confirmed. Parts not confirmed are sent after each page of a sweep and
 // from `answerRetry` while any remain, each answer of the hub held to its guard and to its call.
@@ -65,11 +70,12 @@ import {
   type PressRefusal,
 } from 'org-protocol';
 import type { HubDeps } from '../hub-http';
+import { ANSWER_ABOUT_MAX } from '../state/store';
 import type { HubTarget } from '../hub-link';
 import { judgePress, type PressCheckContext, type PressHeld, type PressJudged } from '../press-check';
 import type { AnswerBook, AnsweredEntry } from './answered';
 import { getFile, storeCall } from './calls';
-import type { DoorAnswer, StoreKind } from './kind';
+import type { DoorAnswer, DoorContext, StoreKind } from './kind';
 import { backoffMs, jittered, type StoreTiming } from './timing';
 
 export type RoadDeps = {
@@ -260,6 +266,14 @@ export class PressRoad {
     return !this.#stopped && this.#deps.link()?.epoch === sweep.epoch;
   }
 
+  /**
+   * What a door is given in the step that judged it: the pair and the step the verdict named, and `holds`, that judgment
+   * asked again on the sweep's link, which a kind's launch look asks last (MAWS #1074).
+   */
+  #doorContext(handed: HandedPress, sweep: Sweep, files: ReadonlyMap<Hex64, string>, judged: Judged, held: Holds): DoorContext {
+    return { recorded: handed.recorded, files, ...pairOf(held), holds: () => this.#on(sweep) && judged.holds(held.kept) };
+  }
+
   #once(key: string, line: string): void {
     if (this.#logged.has(key)) return;
     this.#logged.add(key);
@@ -385,7 +399,7 @@ export class PressRoad {
     if (judged.press.bytes.length > 0 && kind.stage === undefined) return this.#answer(handed, shaped, fingerprint, at, refusalOf('malformed', 'takes-no-file'));
     if (kind.known === undefined) {
       // the door is the lookup: run in the step of the first judgment
-      const ran = await this.#handOver(handed, sweep, judged, (j, h) => kind.door(j.press, { recorded: handed.recorded, files: new Map(), ...pairOf(h) }));
+      const ran = await this.#handOver(handed, sweep, judged, (j, h) => kind.door(j.press, this.#doorContext(handed, sweep, new Map(), j, h)));
       return this.#doorDone(handed, shaped, fingerprint, at, kind, ran);
     }
     // ...then at the door, by `known`, in the step of the first judgment, handed the same pair and step
@@ -437,7 +451,7 @@ export class PressRoad {
           return this.#answer(handed, shaped, fingerprint, at, refusalOf(result.refusal, plain(result.detail)));
         }
       }
-      const ran = await this.#handOver(handed, sweep, null, (j, h) => kind.door(j.press, { recorded: handed.recorded, files, ...pairOf(h) }));
+      const ran = await this.#handOver(handed, sweep, null, (j, h) => kind.door(j.press, this.#doorContext(handed, sweep, files, j, h)));
       return await this.#doorDone(handed, shaped, fingerprint, at, kind, ran);
     } finally {
       if (dir !== null) fs.rmSync(dir, { recursive: true, force: true });
@@ -521,7 +535,8 @@ export class PressRoad {
     const own = new Set(shaped?.lines.map((line) => line.key) ?? []);
     const named = Array.isArray(answer.verdicts) ? answer.verdicts.filter((line): line is string => typeof line === 'string') : [];
     const lines = kind.verdict === undefined ? [] : [...new Set(named)].filter((line) => own.has(line));
-    return this.#record(handed, shaped, fingerprint, at, receipt, Object.fromEntries(lines.map((line) => [line, null])));
+    const about = typeof answer.about === 'string' && answer.about.length >= 1 && answer.about.length <= ANSWER_ABOUT_MAX ? answer.about : undefined;
+    return this.#record(handed, shaped, fingerprint, at, receipt, Object.fromEntries(lines.map((line) => [line, null])), about);
   }
 
   /** A refusal as the press's answer. */
@@ -536,12 +551,12 @@ export class PressRoad {
    * A press's first answer, written to the record before it is sent, under the enrollment the press began under; one
    * not written (a write refused, or the enrollment changed meanwhile) leaves the press waiting.
    */
-  #record(handed: HandedPress, shaped: Press | null, fingerprint: Hex64 | null, at: Begun, answer: PressAnswer, lines: Record<string, null>): Outcome {
+  #record(handed: HandedPress, shaped: Press | null, fingerprint: Hex64 | null, at: Begun, answer: PressAnswer, lines: Record<string, null>, about?: string): Outcome {
     const first = { answer, confirmed: null };
     const entry: AnsweredEntry =
       shaped === null || fingerprint === null
         ? { shapeless: true, recorded: handed.recorded, first }
-        : { fingerprint, kind: shaped.kind, record: shaped.record, signed: shaped.signed, first, lines };
+        : { fingerprint, kind: shaped.kind, record: shaped.record, signed: shaped.signed, first, lines, ...(about === undefined ? {} : { about }) };
     return this.#deps.book.first(handed.press.key, entry, at.generation) ? 'answered' : 'wait';
   }
 
@@ -627,7 +642,8 @@ export class PressRoad {
       for (const made of answerBatches(parts)) {
         for (const part of made) tried.add(part);
         if (book.generation !== generation || !this.#on(sweep)) return;
-        const batch = made.filter((part) => book.owes(part));
+        // its kind's leave asked last, in the step the call goes, with no await between
+        const batch = made.filter((part) => book.owes(part) && this.#leaves(part));
         if (batch.length === 0) continue;
         const call = { v: 1, answers: batch } as const;
         if (!isStoreAnswersCall(call)) {
@@ -646,6 +662,26 @@ export class PressRoad {
     }
     if (book.unsent().length > 0) return this.#armAnswers(); // named in neither list: sent again
     this.#answerTries = 0;
+  }
+
+  /**
+   * Whether `part` may leave now: an entry whose receipt was given with `about` leaves only where its kind is built,
+   * gives `leaves` and says yes (a throw is no); a receipt kept for a decision nobody can make now stays queued. An
+   * entry with no `about` leaves as it is owed.
+   */
+  #leaves(part: PressAnswer): boolean {
+    const entry = this.#deps.book.get(part.key);
+    if (entry === undefined || 'shapeless' in entry || entry.about === undefined) return true;
+    const kind = this.#deps.kinds.get(entry.kind);
+    let leaves: boolean;
+    try {
+      leaves = kind?.leaves?.(entry.about) === true;
+    } catch {
+      leaves = false;
+    }
+    if (!leaves) this.#once(`held:${part.key}`, `endpoint: the store's answer to press ${part.key} is held: its ${kind?.name ?? 'absent'} kind lets it leave not now`);
+    else this.#logged.delete(`held:${part.key}`);
+    return leaves;
   }
 
   #armAnswers(): void {

@@ -152,7 +152,7 @@ export class StoreMachine {
   }
 
   /** A list, then every record it wants, then every file they lack (from `files`, by hash): one whole sync. */
-  async sync(kind: string, records: StoreRecord[], files: Map<Hex64, Uint8Array> = new Map(), options: { form?: 'whole' | 'streams' } = {}): Promise<{ list: StoreList; want: unknown[] }> {
+  async sync(kind: string, records: StoreRecord[], files: Map<Hex64, Uint8Array> = new Map(), options: { form?: 'whole' | 'streams'; status?: StoreStatus } = {}): Promise<{ list: StoreList; want: unknown[] }> {
     const list = this.list(kind, records, options);
     const answered = await this.sendList(list);
     if (answered.status !== 200) throw new Error(`list: ${answered.status} ${JSON.stringify(answered.body)}`);

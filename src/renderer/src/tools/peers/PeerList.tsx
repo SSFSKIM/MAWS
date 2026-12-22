@@ -9,7 +9,8 @@
 // against the panel's session at every depth. The spawner's row has no
 // disclosure: what it spawned is the shown session and its siblings, which its own Peers lists.
 //
-// Nothing is drawn before the first answer; a listing that could not be read says which failure it is, with Try again
+// Before the first answer it says it is reading (a cold read of sminos's listing takes seconds, and a blank body reads as
+// broken); a listing that could not be read says which failure it is, with Try again
 // (none for a sminos older than S1, which an update mends, and the list returns by itself); it never shows an empty
 // list for a list it could not read. Empty, the tool says so in words.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -32,7 +33,7 @@ interface Props {
   endedShown: number;
   scrollTop: number;
   inView: boolean;
-  onOpen?: (peer: Peer) => void; // the drill-in's hook (M3)
+  onOpen?: (peer: Peer, path: readonly AppSessionId[]) => void; // the drill-in's hook (M3): the peer, and the keys of the answers that led to it
 }
 
 // What one row of the tree needs besides its peer: the shown session (whose opened rows are kept), whether the tool is
@@ -42,7 +43,7 @@ interface Tree {
   machine: MachineRef; // the panel's session's, which every row's machine is named against
   inView: boolean;
   open: ReadonlySet<AppSessionId>;
-  onOpen?: (peer: Peer) => void;
+  onOpen?: (peer: Peer, path: readonly AppSessionId[]) => void;
 }
 
 export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTop, inView, onOpen }: Props) {
@@ -54,7 +55,13 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
     if (scroller.current) scroller.current.scrollTop = restoreTo;
   }, [restoreTo]);
 
-  if (answer === undefined) return <div data-view="list" aria-busy="true" className="h-full" />;
+  if (answer === undefined) {
+    return (
+      <p data-view="list" aria-busy="true" className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">
+        {PEERS_COPY.reading}
+      </p>
+    );
+  }
   if (!answer.ok) return <Failure read={answer} retry={() => retryPeers(appSessionId, appSessionId)} />;
   const tree: Tree = { appSessionId, machine: machineOf(appSessionId), inView, open, ...(onOpen && { onOpen }) };
   const started = answer.spawned.filter((peer) => peer.state !== 'ended');
@@ -67,7 +74,7 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
       {answer.spawner !== null && (
         <Section name="spawner" heading={PEERS_COPY.startedBy}>
           {answer.spawner.kind === 'peer' ? (
-            <PeerRow peer={answer.spawner.peer} depth={0} shownMachine={tree.machine} under={null} {...(onOpen && { onOpen })} />
+            <PeerRow peer={answer.spawner.peer} depth={0} shownMachine={tree.machine} under={null} {...(onOpen && { onOpen: (peer: Peer) => onOpen(peer, [appSessionId]) })} />
           ) : (
             <p data-part="withheld" className="px-3.5 py-2 text-ui-sm text-fg-muted">
               {PEERS_COPY.withheld}
@@ -78,7 +85,7 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
       {started.length > 0 && (
         <Section name="started" heading={PEERS_COPY.started(started.length)}>
           {started.map((peer) => (
-            <PeerTree key={peer.target} peer={peer} depth={0} tree={tree} />
+            <PeerTree key={peer.target} peer={peer} depth={0} path={[appSessionId]} tree={tree} />
           ))}
         </Section>
       )}
@@ -87,7 +94,7 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
           {endedOpen && (
             <>
               {ended.slice(0, endedShown).map((peer) => (
-                <PeerTree key={peer.target} peer={peer} depth={0} tree={tree} />
+                <PeerTree key={peer.target} peer={peer} depth={0} path={[appSessionId]} tree={tree} />
               ))}
               {ended.length > endedShown && (
                 <button type="button" onClick={() => handle.showMoreEnded(ended.length)} className="ml-12 h-7 self-start rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2">
@@ -120,26 +127,29 @@ function Section({ name, heading, fold, children }: { name: string; heading: str
 }
 
 // A row and, while its disclosure is open, its own level beneath it.
-function PeerTree({ peer, depth, tree }: { peer: Peer; depth: number; tree: Tree }) {
+// `path`: the keys of the answers from the shown session's to the one that holds the row (its parent's level), each
+// holding the next: an open keeps them all, and the drill-in stands only while every one still holds the next (the
+// closing review's scalpel-1#3).
+function PeerTree({ peer, depth, path, tree }: { peer: Peer; depth: number; path: readonly AppSessionId[]; tree: Tree }) {
   const live = peer.spawned > 0;
   const opened = live && tree.open.has(peer.target);
   const under = live ? { open: opened, onToggle: () => useOpenPeers.getState().toggle(tree.appSessionId, peer.target) } : null;
   return (
     <>
-      <PeerRow peer={peer} depth={depth} shownMachine={tree.machine} under={under} {...(tree.onOpen && { onOpen: tree.onOpen })} />
-      {opened && <Level target={peer.target} depth={depth + 1} tree={tree} />}
+      <PeerRow peer={peer} depth={depth} shownMachine={tree.machine} under={under} {...(tree.onOpen && { onOpen: (opened: Peer) => tree.onOpen!(opened, path) })} />
+      {opened && <Level target={peer.target} path={path} depth={depth + 1} tree={tree} />}
     </>
   );
 }
 
 // One peer's own spawned sessions: kept while the disclosure is open, asked for while the tool is in view.
-function Level({ target, depth, tree }: { target: AppSessionId; depth: number; tree: Tree }) {
+function Level({ target, path, depth, tree }: { target: AppSessionId; path: readonly AppSessionId[]; depth: number; tree: Tree }) {
   const answer = usePeers((s) => s.answers.get(target));
   useEffect(() => keepLevel(target), [target]);
   useEffect(() => (tree.inView ? showLevel(target) : undefined), [target, tree.inView]);
   if (answer === undefined) return null;
   if (!answer.ok) return <Failure read={answer} depth={depth} retry={() => retryPeers(tree.appSessionId, target)} />;
-  return answer.spawned.filter((peer) => peer.state !== 'ended').map((peer) => <PeerTree key={peer.target} peer={peer} depth={depth} tree={tree} />);
+  return answer.spawned.filter((peer) => peer.state !== 'ended').map((peer) => <PeerTree key={peer.target} peer={peer} depth={depth} path={[...path, target]} tree={tree} />);
 }
 
 function Failure({ read, retry, depth }: { read: Extract<PeersRead, { ok: false }>; retry: () => void; depth?: number }) {

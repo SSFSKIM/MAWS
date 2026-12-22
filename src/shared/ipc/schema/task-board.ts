@@ -12,9 +12,19 @@
 // The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32, Y18 to Y22): a file's bytes
 // read in pages (`taskBoard.file`), and a staging as an upload in pieces (`taskBoard.stage`), both through the service,
 // which runs `sminos task file` and `sminos task stage`. Each piece and each page is at most ATTACHED_PAGE_BYTES, base64.
+//
+// The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §41, L14 to L16): what crosses gains
+// a task's and an outcome's `deferred`, a read's `defers` and `taskBoard.act`'s `deferred`, each an optional property of
+// the model's answers; a defer and an undefer are lines like any, strings the service reads. B8's M5 (the same document's
+// §46, L35 and L36): a closing's `by` and `dismissed`, an outcome's `by`, a task's `closings`, a read's `dismisses` and
+// `taskBoard.act`'s `dismissed`, each optional likewise; a dismiss is a line like any.
+//
+// The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, N17, N18): a page of a
+// linked copy's bytes (`taskBoard.linked`), as a file's is read but of any of the nine kinds; and what crosses gains a
+// task's and a comment's `links` and a read's `links`, each an optional property of the model's answers.
 import * as z from 'zod';
 import { ATTACHED_PAGE_BYTES } from '../../attached-files/kinds';
-import { BoardActResultSchema, BoardFileReadSchema, BoardReadSchema, BoardStageSchema, BoardUnreadableSchema, TaskReadSchema } from '../../task-board/model';
+import { BoardActResultSchema, BoardFileReadSchema, BoardLinkedReadSchema, BoardReadSchema, BoardStageSchema, BoardUnreadableSchema, TaskReadSchema } from '../../task-board/model';
 import type { CommandSpec } from './common';
 
 /**
@@ -75,6 +85,8 @@ export const commands = {
   // B7: a page of a file's bytes, through `sminos task file`; an id that is no file's form is `gone`
   'taskBoard.file': { input: z.strictObject({ id: z.string(), offset: z.number().int().min(0), length: z.number().int().min(1).max(ATTACHED_PAGE_BYTES) }), output: BoardFileReadSchema, owner: 'machine' },
   'taskBoard.stage': { input: BoardStageStepSchema, output: BoardStageSchema, owner: 'machine' }, // B7: a staging, an upload in pieces, through `sminos task stage`
+  // B9: a page of a linked copy's bytes, through `sminos task file`; an id that is no copy's form is `gone`
+  'taskBoard.linked': { input: z.strictObject({ id: z.string(), offset: z.number().int().min(0), length: z.number().int().min(1).max(ATTACHED_PAGE_BYTES) }), output: BoardLinkedReadSchema, owner: 'machine' },
 } as const satisfies Record<`taskBoard.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

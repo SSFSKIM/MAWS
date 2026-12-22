@@ -108,12 +108,12 @@ afterEach(async () => {
   }
 });
 
-it('exhausts superseded sidebar hover timers during teardown', async () => {
+it('exhausts pending sidebar hover timers during teardown', async () => {
   render(<Shell />);
   const row = sidebarRow('Charter + research');
   fireEvent.pointerEnter(row, { pointerType: 'mouse' });
-  fireEvent.pointerEnter(row, { pointerType: 'mouse' });
-  expect(vi.getTimerCount()).toBeGreaterThanOrEqual(2);
+  fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 5, clientY: 5 }); // a movement on the row arms its card (board 939)
+  expect(vi.getTimerCount()).toBeGreaterThanOrEqual(1);
   await cleanupShell();
   expect(vi.getTimerCount()).toBe(0);
 });

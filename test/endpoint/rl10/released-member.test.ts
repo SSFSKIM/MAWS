@@ -1,0 +1,286 @@
+// MAWS #974 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-57): a lane B session MAWS released to save
+// memory stays a sminos member, `stopped`, with no engine row. Across a restart of the endpoint and of the engine host it
+// has no live row and, unless spawned, no spawn act to be placed by, so it is joined by the join the endpoint made before
+// the restart (kept in its state directory) and stays listed. With it, the two notes the sminos side's reading found:
+// a member held early at `restated` (the engine host not answering at start) has its listing judged once it is processed,
+// not withdrawn while it is held; and a member placed by the kept join leaves the spawners' bridges open while the spine
+// is not loaded.
+import { describe, expect, it, vi } from 'vitest';
+import type { SessionReport } from '../../../src/endpoint/listings';
+import { EARLY_HOLD_MS, Members } from '../../../src/endpoint/rl10/members';
+
+const P = '7d2b9c40-1f3e-4a6b-8c5d-9e0f1a2b3c4d';
+const ENG = 'e0ad139c-18bc-45bd-9489-be8653145f80';
+const APP = 'b4d1e2f3-0a1b-4c2d-9e3f-4a5b6c7d8e9f';
+const OTHER = 'c5e2f3a4-1b2c-4d3e-8f4a-5b6c7d8e9fa0';
+
+const memberFrame = (session: string, fields: Record<string, unknown> = {}): Record<string, unknown> => ({
+  t: 'member', session, alias: 'main', project: P, lane: 'B', state: 'stopped', title: 'a released session', cwd: '/work/checkout', owners: ['m-owner'], ownersProof: [], origin: { kind: 'maws' }, ...fields,
+});
+
+/**
+ * One start of the endpoint's members on a machine: the engine host's live rows (`live`, engine session to app session;
+ * `away`, it does not answer), the listings at the hub (`listed`), and the joins kept on disk (`joins`, shared across
+ * starts as the state directory is).
+ */
+function start(disk: { joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { live?: Record<string, string>; away?: boolean; bindingsReady?: boolean; bound?: Record<string, { appSessionId: string; engineSessionId: string }>; get?: () => Promise<{ t: 'res'; id: string; ok: false; error: { code: 'internal'; message: string } }> } = {}) {
+  const asked: string[] = [];
+  const withdrawn: string[] = [];
+  const members = new Members({
+    dispatch: async (owner, name) => {
+      asked.push(`${owner} ${name}`);
+      if (owner === 'engine-host' && machine.away === true) throw new Error('the engine host is away');
+      if (name === 'engine.sessions') return { t: 'res', id: '0', ok: true, value: Object.entries(machine.live ?? {}).map(([engineSessionId, appSessionId]) => ({ engineSessionId, appSessionId })) };
+      if (name === 'session.get' && machine.get !== undefined) return machine.get(); // the record's read, which a test may hold open
+      return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
+    },
+    listings: {
+      report: async (report) => void disk.listed.set(report.session, report),
+      gone: async (session) => {
+        if (disk.listed.delete(session)) withdrawn.push(session);
+      },
+    },
+    listed: () => [...disk.listed.keys()],
+    forget: () => {},
+    bindings: { ready: () => machine.bindingsReady ?? false, of: (engine) => machine.bound?.[engine] ?? null }, // the index's binding: the app session whose record names it, and the engine session that record names now
+    joins: {
+      read: () => disk.joins,
+      write: (joins) => void (disk.joins = { ...joins }),
+    },
+    log: () => {},
+    now: Date.now,
+  });
+  return { members, asked, withdrawn };
+}
+
+const freshDisk = () => ({ joins: {} as Record<string, string> | null, listed: new Map<string, SessionReport>() });
+
+describe('a released member across a restart (MAWS #974)', () => {
+  it('stays joined and listed after an engine-host restart, by the join kept from before it', async () => {
+    const disk = freshDisk();
+    const before = start(disk, { live: { [ENG]: APP } });
+    await before.members.member(memberFrame(ENG, { state: 'idle' }));
+    expect(before.members.appSessionId(ENG)).toBe(APP);
+    expect(disk.joins).toEqual({ [ENG]: APP });
+    // MAWS released it; then the endpoint and the engine host start again: no live row names it
+    const after = start(disk, { live: {} });
+    after.members.welcome();
+    await after.members.member(memberFrame(ENG));
+    await after.members.restated();
+    expect(after.members.appSessionId(ENG)).toBe(APP);
+    expect(after.withdrawn).toEqual([]);
+    expect(disk.listed.get(APP)).toMatchObject({ session: APP, lane: 'B', state: 'stopped' });
+  });
+
+  it('keeps one engine session per app session: after a `/clear`, the older one is not joined by the kept join', async () => {
+    const disk = freshDisk();
+    const NEW = 'f1be24ad-29cd-46ce-a59a-cf9764256091';
+    const before = start(disk, { live: { [ENG]: APP } });
+    await before.members.member(memberFrame(ENG, { state: 'idle' }));
+    const cleared = start(disk, { live: { [NEW]: APP } });
+    await cleared.members.member(memberFrame(NEW, { state: 'idle' }));
+    expect(disk.joins).toEqual({ [NEW]: APP });
+    const after = start(disk, { live: {} });
+    await after.members.member(memberFrame(ENG));
+    expect(after.members.appSessionId(ENG)).toBeNull();
+  });
+
+  it('forgets the join of a member gone, so it is not joined by it again', async () => {
+    const disk = freshDisk();
+    const before = start(disk, { live: { [ENG]: APP } });
+    await before.members.member(memberFrame(ENG, { state: 'idle' }));
+    await before.members.member({ t: 'member', session: ENG, gone: true });
+    expect(disk.joins).toEqual({});
+  });
+
+  it('forgets a kept join at an explicit `gone`, for a session this start never joined as a member', async () => {
+    const disk = { ...freshDisk(), joins: { [ENG]: APP, [OTHER]: 'app-other' } };
+    const after = start(disk, { live: {} });
+    await after.members.member({ t: 'member', session: OTHER, gone: true });
+    expect(disk.joins).toEqual({ [ENG]: APP });
+  });
+
+  it('forgets the kept joins a completed restatement left out (sminos no longer reports them: ended, or past its 30 days)', async () => {
+    const LEFT = 'd6f3a4b5-2c3d-4e4f-9a5b-6c7d8e9fa0b1';
+    const disk = { ...freshDisk(), joins: { [ENG]: APP, [LEFT]: 'app-left' } };
+    const after = start(disk, { live: {} });
+    after.members.welcome();
+    await after.members.member(memberFrame(ENG));
+    expect(disk.joins, 'nothing forgotten before the restatement completes').toEqual({ [ENG]: APP, [LEFT]: 'app-left' });
+    await after.members.restated();
+    expect(disk.joins).toEqual({ [ENG]: APP });
+  });
+
+  it('leaves the spawners’ bridges open while the spine is not loaded: the kept join places it, nothing waits on the index', async () => {
+    const disk = freshDisk();
+    const before = start(disk, { live: { [ENG]: APP } });
+    await before.members.member(memberFrame(ENG, { state: 'idle' }));
+    const after = start(disk, { live: {}, bindingsReady: false });
+    after.members.startMarks();
+    await vi.waitFor(() => expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(false));
+    await after.members.member(memberFrame(ENG));
+    expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(false);
+  });
+});
+
+// the L4 panel's scalpel-4#2: a released member with no kept join (released before the joins were kept, or the file lost)
+// and no spawn act is placed by the index's binding of its engine session, while that binding is the record's current one
+describe('a released member with no kept join and no spawn, after an engine-host restart (MAWS #974)', () => {
+  it('is joined by its current index binding and listed', async () => {
+    const disk = freshDisk();
+    const after = start(disk, { live: {}, bindingsReady: true, bound: { [ENG]: { appSessionId: APP, engineSessionId: ENG } } });
+    after.members.welcome();
+    await after.members.member(memberFrame(ENG));
+    await after.members.restated();
+    expect(after.members.appSessionId(ENG)).toBe(APP);
+    expect(after.members.listingId(ENG)).toBe(APP);
+    expect(disk.listed.get(APP)).toMatchObject({ session: APP, lane: 'B', state: 'stopped' });
+    expect(disk.joins, 'kept, so the next restart joins it with no binding').toEqual({ [ENG]: APP });
+  });
+
+  it('is not joined by a binding whose record went on to another engine session (a /clear since): that one is the listing’s', async () => {
+    const disk = freshDisk();
+    const NEW = 'f1be24ad-29cd-46ce-a59a-cf9764256091';
+    const after = start(disk, { live: {}, bindingsReady: true, bound: { [ENG]: { appSessionId: APP, engineSessionId: NEW } } });
+    await after.members.member(memberFrame(ENG));
+    expect(after.members.appSessionId(ENG)).toBeNull();
+    expect(disk.listed.size).toBe(0);
+  });
+
+  it('leaves the spawners’ bridges open while its binding cannot be read, and is joined and listed once it can', async () => {
+    const disk = freshDisk();
+    const machine = { live: {}, bindingsReady: false, bound: { [ENG]: { appSessionId: APP, engineSessionId: ENG } } };
+    const after = start(disk, machine);
+    after.members.startMarks();
+    await vi.waitFor(() => expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(false));
+    await after.members.member(memberFrame(ENG));
+    expect(after.members.appSessionId(ENG)).toBeNull();
+    expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER }), 'a stopped member has no successor a bridge could be').toBe(false);
+    machine.bindingsReady = true;
+    await after.members.recordChanged({ appId: APP, engineSessionId: ENG, archived: false }); // the index's word
+    await vi.waitFor(() => expect(disk.listed.get(APP)).toMatchObject({ session: APP, state: 'stopped' }));
+    expect(after.members.appSessionId(ENG)).toBe(APP);
+    after.members.stopMarks();
+  });
+
+  // the confirming review's A: after a /clear the host can name the new engine session while the index still names the old
+  const NEWER = 'f1be24ad-29cd-46ce-a59a-cf9764256091';
+  it('a lagging binding does not displace the live engine session joined to the app session first', async () => {
+    const disk = freshDisk();
+    const after = start(disk, { live: { [NEWER]: APP }, bindingsReady: true, bound: { [ENG]: { appSessionId: APP, engineSessionId: ENG } } });
+    await after.members.member(memberFrame(NEWER, { state: 'idle' }));
+    expect(after.members.appSessionId(NEWER)).toBe(APP);
+    await after.members.member(memberFrame(ENG)); // the old engine session's late frame
+    expect(after.members.appSessionId(ENG)).toBeNull();
+    expect(disk.joins).toEqual({ [NEWER]: APP });
+    expect(disk.listed.get(APP)).toMatchObject({ session: APP, state: 'idle' });
+  });
+
+  it('a lagging binding does not displace a kept join naming another engine session', async () => {
+    const disk = { ...freshDisk(), joins: { [NEWER]: APP } };
+    const after = start(disk, { live: {}, bindingsReady: true, bound: { [ENG]: { appSessionId: APP, engineSessionId: ENG } } });
+    await after.members.member(memberFrame(ENG));
+    expect(after.members.appSessionId(ENG)).toBeNull();
+    expect(disk.joins).toEqual({ [NEWER]: APP });
+    expect(disk.listed.size).toBe(0);
+  });
+
+  // the confirming review's B: a join made after the member's frame publishes in order with the frames that follow it
+  const unanswered = () => ({ t: 'res' as const, id: '0', ok: false as const, error: { code: 'internal' as const, message: 'no such session' } });
+  async function joinedLateWithTheReadHeld() {
+    const disk = freshDisk();
+    let answer!: () => void;
+    const machine: Parameters<typeof start>[1] & object = { live: {}, bindingsReady: false, bound: { [ENG]: { appSessionId: APP, engineSessionId: ENG } } };
+    machine.get = () => new Promise((resolve) => (answer = () => resolve(unanswered())));
+    const after = start(disk, machine);
+    await after.members.member(memberFrame(ENG));
+    machine.bindingsReady = true;
+    void after.members.recordChanged({ appId: OTHER }); // another record's word: the index moved, the binding reads now
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    expect(after.members.appSessionId(ENG)).toBe(APP);
+    machine.get = async () => unanswered();
+    return { disk, after, answer: () => answer() };
+  }
+
+  it('a late join whose record read is overtaken by the member’s `gone` lists nothing', async () => {
+    const { disk, after, answer } = await joinedLateWithTheReadHeld();
+    await after.members.member({ t: 'member', session: ENG, gone: true });
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(disk.listed.size).toBe(0);
+  });
+
+  it('a late join whose record read is overtaken by a newer frame does not put the older one back', async () => {
+    const { disk, after, answer } = await joinedLateWithTheReadHeld();
+    await after.members.member(memberFrame(ENG, { title: 'the newer frame' }));
+    expect(disk.listed.get(APP)).toMatchObject({ title: 'the newer frame' });
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(disk.listed.get(APP)).toMatchObject({ title: 'the newer frame' });
+  });
+
+  // the confirming review's C: a ready index that answers null before it holds the record
+  it('is joined when its binding first appears with the record’s change, after a ready index answered none', async () => {
+    const disk = freshDisk();
+    const machine: Parameters<typeof start>[1] & object = { live: {}, bindingsReady: true, bound: {} };
+    const after = start(disk, machine);
+    await after.members.member(memberFrame(ENG));
+    expect(after.members.appSessionId(ENG)).toBeNull();
+    machine.bound = { [ENG]: { appSessionId: APP, engineSessionId: ENG } };
+    await after.members.recordChanged({ appId: APP, engineSessionId: ENG, archived: false });
+    expect(after.members.appSessionId(ENG)).toBe(APP);
+    expect(disk.listed.get(APP)).toMatchObject({ session: APP, state: 'stopped' });
+  });
+
+  it('a running member whose binding cannot be read still closes the bridges: a /clear may have moved it', async () => {
+    const disk = freshDisk();
+    const after = start(disk, { live: {}, bindingsReady: false });
+    after.members.startMarks();
+    await vi.waitFor(() => expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(false));
+    await after.members.member(memberFrame(ENG, { state: 'idle' }));
+    expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(true);
+    after.members.stopMarks();
+  });
+});
+
+describe('a member held early at `restated` (the engine host not answering at start)', () => {
+  it('has its listing judged once its hold ends, not withdrawn while it is held; a listing no member reports is withdrawn then', async () => {
+    vi.useFakeTimers();
+    try {
+      const disk = freshDisk();
+      const before = start(disk, { live: { [ENG]: APP } });
+      await before.members.member(memberFrame(ENG, { state: 'idle' }));
+      disk.listed.set(OTHER, { session: OTHER, project: P, lane: 'B', state: 'idle', title: 'left while away', owners: ['m-owner'] });
+      const after = start(disk, { away: true });
+      after.members.welcome();
+      await after.members.member(memberFrame(ENG)); // held early: the host cannot say whether it is a prestart's
+      await after.members.restated();
+      expect(after.withdrawn).toEqual([]);
+      await vi.advanceTimersByTimeAsync(EARLY_HOLD_MS);
+      expect(after.members.appSessionId(ENG)).toBe(APP);
+      expect(after.withdrawn).toEqual([OTHER]);
+      expect([...disk.listed.keys()]).toEqual([APP]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('forgets the kept join of a member a `gone` ends while it is held early, leaving no other trace', async () => {
+    vi.useFakeTimers();
+    try {
+      const disk = freshDisk();
+      const before = start(disk, { live: { [ENG]: APP } });
+      await before.members.member(memberFrame(ENG, { state: 'idle' }));
+      const after = start(disk, { away: true });
+      after.members.welcome();
+      await after.members.member(memberFrame(ENG)); // held early
+      await after.members.member({ t: 'member', session: ENG, gone: true });
+      expect(disk.joins).toEqual({});
+      await after.members.restated();
+      await vi.advanceTimersByTimeAsync(EARLY_HOLD_MS);
+      expect(after.members.appSessionId(ENG)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

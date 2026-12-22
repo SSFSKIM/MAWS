@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { NO_ACTIONS, setHostActions, TranscriptProvider, turnFileLinks, useTranscriptContext, type TranscriptActions } from '../context';
+import { NO_ACTIONS, OwnTranscriptActionsProvider, setHostActions, TranscriptProvider, turnFileLinks, useTranscriptContext, type TranscriptActions } from '../context';
 import { DEFAULT_ACTIONS } from '../default-actions';
 import { ARTIFACT_LINK_TITLE, openArtifactMention } from './Link';
 import { Markdown } from './Markdown';
@@ -77,6 +77,14 @@ describe.each([false, true])('markdown links and images (live: %s)', (live) => {
     expect(actions.openFile).toHaveBeenCalledWith('src/y.ts', 42, null, { main: false });
   });
 
+  // A range or a column after the line, as agents and editors write them: the file opens at the first line named
+  it('a path link naming a line range or a column opens the file at its first line', () => {
+    const forms = ['#L42-L50', '#L42-50', '#L42C3', '#L42C3-L50C7', ':42-50', ':42:3'];
+    const { actions } = renderWith(forms.map((form, i) => `[f${i}](src/f${i}.ts${form})`).join(' '), live);
+    forms.forEach((_, i) => fireEvent.click(screen.getByRole('button', { name: `f${i}` })));
+    expect(vi.mocked(actions.openFile).mock.calls).toEqual(forms.map((_, i) => [`src/f${i}.ts`, 42, null, { main: false }]));
+  });
+
   // UX wave U6b-1 (L3): a click opens the file beside the chat, a ⌘-click in the main area
   it('a ⌘-click on a path chip asks for the main area', () => {
     const { actions } = renderWith('Open [x.ts](src/renderer/x.ts#L3).', live);
@@ -89,12 +97,13 @@ describe.each([false, true])('markdown links and images (live: %s)', (live) => {
   it('a file: link with no host is the path link of its path, with its line; ⌘-click asks for the main area', () => {
     turnFileLinks(true);
     try {
-      const { actions } = renderWith('Open [x.ts](file:///work/x.ts#L12), [y](FILE:///work/y.ts:7) and [h](file://host/work/h.ts).', live, 'app-local-session');
+      const { actions } = renderWith('Open [x.ts](file:///work/x.ts#L12), [y](FILE:///work/y.ts:7), [l](file://localhost/work/l.ts) and [h](file://host/work/h.ts).', live, 'app-local-session');
       const link = screen.getByRole('button', { name: 'x.ts' });
       expect([link.dataset.chip, accessibleDescription(link)]).toEqual(['path', '/work/x.ts']);
       fireEvent.click(link);
       fireEvent.click(screen.getByRole('button', { name: 'y' }), { metaKey: true });
-      expect(vi.mocked(actions.openFile).mock.calls).toEqual([['/work/x.ts', 12, 'app-local-session', { main: false }], ['/work/y.ts', 7, 'app-local-session', { main: true }]]);
+      fireEvent.click(screen.getByRole('button', { name: 'l' }));
+      expect(vi.mocked(actions.openFile).mock.calls).toEqual([['/work/x.ts', 12, 'app-local-session', { main: false }], ['/work/y.ts', 7, 'app-local-session', { main: true }], ['/work/l.ts', undefined, 'app-local-session', { main: false }]]);
       expect(screen.queryByRole('button', { name: 'h' })).toBeNull();
       expect(screen.getByText('h').closest('[data-chip], a')).toBeNull();
     } finally {
@@ -119,9 +128,58 @@ describe.each([false, true])('markdown links and images (live: %s)', (live) => {
     expect(container.querySelector('img')).toBeNull();
     const chips = [...container.querySelectorAll('[data-chip="image"]')];
     expect(chips.map((chip) => chip.textContent)).toEqual(['a diagram · https://example.com/d.png', 'local · ./shot.png']);
-    expect(chips.map((chip) => [chip.className, chip.getAttribute('role')]), 'the image chip keeps its box and opens nothing (U6d)').toEqual([['transcript-chip', null], ['transcript-chip', null]]);
+    expect(chips.map((chip) => chip.className), 'the image chip keeps its box (U6d)').toEqual(['transcript-chip', 'transcript-chip']);
     fireEvent.click(chips[0]);
     expect(actions.openExternal).not.toHaveBeenCalled();
+  });
+
+  // The owner's report (files agents link do not open when pressed): the chip of an image whose source is a path is
+  // pressed as that path's link is, through the same openFile with the row's session and ⌘ for the main area; it stays a
+  // chip, now a button. A web address's chip opens nothing.
+  it('an image chip of a path opens the file as its path link does; a web image’s chip opens nothing', () => {
+    const session = 'app-local-session';
+    const { container, actions } = renderWith('![shot](/abs/a.png), ![alt](name.png) and ![web](https://example.com/d.png)', live, session);
+    const [shot, alt, web] = [...container.querySelectorAll<HTMLElement>('[data-chip="image"]')];
+    expect([shot.tagName, shot.getAttribute('type'), shot.className, shot.dataset.path, alt.dataset.path]).toEqual(['BUTTON', 'button', 'transcript-chip', '/abs/a.png', 'name.png']);
+    fireEvent.click(shot);
+    fireEvent.click(alt, { metaKey: true });
+    expect(vi.mocked(actions.openFile).mock.calls).toEqual([['/abs/a.png', undefined, session, { main: false }], ['name.png', undefined, session, { main: true }]]);
+    expect([web.tagName, web.dataset.path]).toEqual(['SPAN', undefined]);
+    fireEvent.click(web);
+    expect(actions.openFile).toHaveBeenCalledTimes(2);
+    expect(actions.openExternal).not.toHaveBeenCalled();
+  });
+
+  it('an image chip of a `file:` URL naming this machine opens its path where the window turned the form on; another host’s opens nothing', () => {
+    turnFileLinks(true);
+    try {
+      const { container, actions } = renderWith('![a](file:///abs/a.png) ![b](file://localhost/abs/b.png#L2) ![h](file://host/abs/h.png)', live);
+      const chips = [...container.querySelectorAll<HTMLElement>('[data-chip="image"]')];
+      for (const chip of chips) fireEvent.click(chip);
+      expect(vi.mocked(actions.openFile).mock.calls).toEqual([['/abs/a.png', undefined, null, { main: false }], ['/abs/b.png', 2, null, { main: false }]]);
+      expect(chips.map((chip) => chip.tagName)).toEqual(['BUTTON', 'BUTTON', 'SPAN']);
+    } finally {
+      turnFileLinks(false);
+    }
+  });
+
+  it('an image chip inside a path link opens the image alone, by a click and by the keyboard', () => {
+    const { container, actions } = renderWith('[![shot](/abs/a.png)](src/x.ts)', live);
+    const image = container.querySelector<HTMLElement>('button[data-chip="image"]')!;
+    fireEvent.click(image);
+    fireEvent.keyDown(image, { key: 'Enter' });
+    fireEvent.keyDown(image, { key: ' ' });
+    expect(vi.mocked(actions.openFile).mock.calls).toEqual([['/abs/a.png', undefined, null, { main: false }]]);
+  });
+
+  it('on a surface whose actions open no file, an image chip stays inert', () => {
+    const { container } = render(
+      <OwnTranscriptActionsProvider>
+        <Markdown markdown="![shot](/abs/a.png)" live={live} />
+      </OwnTranscriptActionsProvider>,
+    );
+    const chip = container.querySelector<HTMLElement>('[data-chip="image"]')!;
+    expect([chip.tagName, chip.dataset.path, chip.textContent]).toEqual(['SPAN', undefined, 'shot · /abs/a.png']);
   });
 
   it('an inline data image renders as an image', () => {

@@ -2,7 +2,8 @@
 // replay moved in the stubs' counts, the two halves of the appends contrast held to one replay, the deltas a stub
 // delivered, and a least-squares slope.
 import { describe, expect, test } from 'vitest';
-import { contrastOf, countsMoved, deliveredDeltas, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts } from './load-diag-math';
+import type { Sample } from './load';
+import { contrastOf, countsMoved, deliveredDeltas, idleReading, probeCost, replayMismatch, replayState, roundTripSummary, slope, stretchValidity, type DiagCounts } from './load-diag-math';
 
 const c = (pid: number, frames: Record<string, number>, images = 0, toolWrites = 0): DiagCounts => ({ pid, frames, images, toolWrites });
 
@@ -85,5 +86,40 @@ describe('roundTripSummary: only answered requests are times', () => {
   test('the median of the answered ones, the failed ones counted apart', () => {
     expect(roundTripSummary([{ ok: true, ms: 4 }, { ok: false, ms: 1 }, { ok: true, ms: 8 }, { ok: true, ms: 6 }])).toEqual({ medianMs: 6, answered: 3, failed: 1 });
     expect(roundTripSummary([{ ok: false, ms: 1 }])).toEqual({ medianMs: null, answered: 0, failed: 1 });
+  });
+});
+
+describe("idleReading and probeCost (perf-under-load M12: the probe's own cost in an idle stretch)", () => {
+  const sample = (at: number, procs: [string, number, number, number | null][]): Sample => ({ at, window: null, procs: procs.map(([role, pid, cpuMs, wakeups]) => ({ pid, role, footprintKiB: 1, cpuMs, wakeups })) });
+  // one minute: main spends 1.2 s and 600 wakeups with the probe on, 0.4 s and 120 with it off; the engine host 0.5 and 0.3
+  const on = [sample(0, [['main', 1, 1_000, 100], ['engine-host', 2, 0, 0]]), sample(60_000, [['main', 1, 2_200, 700], ['engine-host', 2, 500, 300]])];
+  const off = [sample(0, [['main', 3, 5_000, 0], ['engine-host', 4, 0, 0]]), sample(60_000, [['main', 3, 5_400, 120], ['engine-host', 4, 300, 60]])];
+
+  test("a role's CPU seconds and wakeups per minute over the stretch's outside readings; unread is null, never zero", () => {
+    expect(idleReading(on, ['main', 'engine-host', 'mawsd'])).toEqual({ main: { cpu: 1.2, wakeups: 600 }, 'engine-host': { cpu: 0.5, wakeups: 300 }, mawsd: { cpu: null, wakeups: null } });
+  });
+
+  test('with the probe on against off, by role: each side and the difference, null where either side is unread', () => {
+    const roles = ['main', 'engine-host', 'mawsd'];
+    expect(probeCost(idleReading(on, roles), idleReading(off, roles))).toEqual({
+      main: { on: { cpu: 1.2, wakeups: 600 }, off: { cpu: 0.4, wakeups: 120 }, cost: { cpu: 0.8, wakeups: 480 } },
+      'engine-host': { on: { cpu: 0.5, wakeups: 300 }, off: { cpu: 0.3, wakeups: 60 }, cost: { cpu: 0.2, wakeups: 240 } },
+      mawsd: { on: { cpu: null, wakeups: null }, off: { cpu: null, wakeups: null }, cost: { cpu: null, wakeups: null } },
+    });
+  });
+});
+
+describe('an idle stretch reads the processes it started with (perf-under-load M12)', () => {
+  const tree = [{ pid: 10, role: 'main' }, { pid: 11, role: 'engine-host' }, { pid: 12, role: 'mawsd' }];
+  test('the same processes at both ends: valid', () => {
+    expect(stretchValidity(tree, [...tree].reverse())).toEqual({ valid: true, reason: null });
+  });
+  test('a process that restarted (a new pid for its role) makes the stretch invalid, naming the role', () => {
+    const after = [tree[0]!, { pid: 21, role: 'engine-host' }, tree[2]!];
+    expect(stretchValidity(tree, after)).toEqual({ valid: false, reason: 'the processes changed during the stretch (engine-host left, engine-host came)' });
+  });
+  test('a process that only came, or only left, makes it invalid too', () => {
+    expect(stretchValidity(tree, [...tree, { pid: 30, role: 'tab' }]).valid).toBe(false);
+    expect(stretchValidity(tree, tree.slice(1)).valid).toBe(false);
   });
 });

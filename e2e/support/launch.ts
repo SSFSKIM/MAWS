@@ -68,6 +68,8 @@ export interface MawsLaunchOptions {
 // wrote. A launch given `userData` runs over that directory instead of a fresh one and leaves it in place at cleanup;
 // whoever created it removes it.
 export interface ShellLaunchOptions extends MawsLaunchOptions {
+  /** A private test profile can never export process logs, even with a synthetic engine. */
+  privateEvidence?: boolean;
   userData?: string;
   // E6 start: writes into the launch's scratch homes before the app starts (E6 execution document, Interfaces *Harness and
   // e2e*): the scratch shell home's startup files (so the captured login-shell PATH is the test's) and the engine store's
@@ -206,7 +208,7 @@ export async function launchMaws(opts: ShellLaunchOptions = {}): Promise<MawsLau
   let keychainWatch: { stop(): Error | null } | null = null;
 
   const info = base.info();
-  const canKeepEvidence = () => captureAllowed({ file: info.file, env, userData, syntheticEngineBin: opts.syntheticEngineBin ?? replayEngine, realEngine: Boolean(opts.realEngine), ownerConfigHome: opts.ownerConfigHome });
+  const canKeepEvidence = () => !opts.privateEvidence && captureAllowed({ file: info.file, env, userData, syntheticEngineBin: opts.syntheticEngineBin ?? replayEngine, realEngine: Boolean(opts.realEngine), ownerConfigHome: opts.ownerConfigHome });
   let evidence: ReturnType<typeof processEvidence> | null = null;
   let app: ElectronApplication | null = null;
   let child: ReturnType<ElectronApplication['process']> | null = null;

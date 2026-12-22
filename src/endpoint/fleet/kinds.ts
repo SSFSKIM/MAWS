@@ -28,7 +28,7 @@ function kind(name: typeof SESSION_KIND | typeof CHANNEL_KIND, reader: FleetRead
     stub,
     open: async () => null,
     admit: async (press) => (reader === null ? { ok: false, refusal: 'switched-off' } : presses === null ? { ok: false, refusal: 'malformed' } : presses.admit(press)),
-    door: async (press) => (presses === null ? { is: 'refusal', refusal: 'malformed' } : presses.run(press)),
+    door: async (press, ctx) => (presses === null ? { is: 'refusal', refusal: 'malformed' } : presses.run(press, ctx)),
   };
 }
 

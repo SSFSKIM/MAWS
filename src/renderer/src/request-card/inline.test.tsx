@@ -10,9 +10,9 @@ import { resetSlots, useSlot } from '../app/slots';
 import { useAttention } from '../stores/attention';
 import { resetComposerStore } from '../stores/composer';
 import { resetShellStores } from '../test-support/shell-stores';
-import { TranscriptSlot, useTranscriptStore } from '../transcript';
+import { registerRequestRenderer, TranscriptSlot, useTranscriptStore } from '../transcript';
 import { builder, request, tool } from '../transcript/model/test-events';
-import { connectRequestCard, renderInlineRequest, RequestCard } from './index';
+import { connectRequestCard, renderInlineRequest, renderSessionRequest, RequestCard } from './index';
 import { itemFor, permission, type RequestEvent } from './test-requests';
 import { accessibleText } from '../test-support/accessible-text'; // board ticket 815
 
@@ -156,5 +156,46 @@ describe("request renderer registers through C6's seam", () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Run a command' })).toBeTruthy());
     const other = render(<>{renderInlineRequest(at('app-other' as AppSessionId))(slotRow)}</>); // another session holds no such item
     expect(other.container.innerHTML).toBe('');
+  });
+});
+
+// Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7; the review's findings 2 and 6): a peer's
+// conversation in the Peers panel, mounted through the real slot with the registered card.
+describe('a peer’s mount', () => {
+  // the twin of `bash` in another session under the same request and tool use ids, which the slot cannot tell apart
+  const same = permission({ requestId: request('r1'), toolUseId: tool('b1'), toolName: 'Edit', displayName: 'Edit', input: { file_path: '/p/b.ts' } });
+  const slotRow = { id: 'slot:r1', turnId: null, at: bash.at, kind: 'request_slot', requestId: 'r1', toolUseId: 'b1', requestKind: 'permission', toolName: 'Bash', requestedAt: bash.at } as never;
+
+  it('hands the card its session, so a request id another session shares answers the peer', async () => {
+    act(() => useAttention.getState().applySnapshot([itemFor(same, TWIN), itemFor(bash, APP)], TEST_MACHINE)); // the twin's session listed first
+    const scopes: unknown[] = [];
+    act(() => {
+      disposeRenderer = registerRequestRenderer((slot, scope) => {
+        scopes.push(scope);
+        return renderSessionRequest(slot, scope);
+      });
+    });
+    render(<TranscriptSlot appSessionId={APP} mount="peer-live" />);
+    await waitFor(() => expect(scopes.length).toBeGreaterThan(0));
+    expect(scopes.every((scope) => JSON.stringify(scope) === JSON.stringify({ appSessionId: APP, readOnly: false }))).toBe(true);
+    cleanup();
+    render(<>{renderSessionRequest(slotRow, { appSessionId: APP, readOnly: false })}</>);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Run a command' })).toBeTruthy());
+    expect(screen.queryByRole('heading', { name: 'Edit b.ts' })).toBeNull();
+  });
+
+  it('read only, draws every waiting request at the end as words, with no card and no control; a row’s form too', async () => {
+    act(() => {
+      disposeRenderer = connectRequestCard();
+    });
+    act(() => useAttention.getState().applySnapshot([itemFor(bash, APP, { summary: 'Run git status' }), itemFor(read, APP, { summary: 'Read a.ts' })], TEST_MACHINE));
+    render(<TranscriptSlot appSessionId={APP} mount="peer-read-only" />);
+    await waitFor(() => expect(end()).not.toBeNull());
+    expect([...end()!.querySelectorAll('[data-waiting-line]')].map((line) => line.textContent)).toEqual([expect.stringContaining('Run git status'), expect.stringContaining('Read a.ts')]);
+    expect(end()!.querySelectorAll('button, [data-request-card]')).toHaveLength(0);
+    cleanup();
+    const row = render(<>{renderSessionRequest(slotRow, { appSessionId: APP, readOnly: true })}</>);
+    expect(row.container.textContent).toContain('Run git status');
+    expect(row.container.querySelectorAll('button, [data-request-card]')).toHaveLength(0);
   });
 });

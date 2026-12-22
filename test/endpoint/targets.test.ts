@@ -394,6 +394,70 @@ describe('the spawner as owner (P5 O12 M11)', () => {
     expect(await gone).toBe('grade');
   });
 
+  // Ticket 851's panel (docs/doperpowers/plans/2026-11-24-prestart-engine.md, Decision Log 21): a first record held early
+  // while the engine host is asked whether it is a hidden prestart's is withheld from being told, not from being read
+  // through: the spawner's bridge stands through the hold, for the spawner alone, and the record decides once it settles
+  it('keeps the spawner’s bridge, and nobody else’s, while its first record is held early, and lets that record decide once the hold settles', async () => {
+    const f = await startEndpoint(org, started, withSminosRecords());
+    spawned(f, 'app-s', org.B, { recorded: 'eng-s', live: 'eng-s' });
+    f.host.attach(true);
+    const b = await openRemote(f, org.b1, org.B);
+    const a = await openRemote(f, org.a1, org.A);
+    expect(await subscribe(b, 'sb', { lane: 'B', id: 'app-s' })).toMatchObject({ t: 'subbed' });
+    const sm = await sminos(f);
+    f.host.hold('engine.sessions');
+    const from = b.inbox.length;
+    sm.send({ t: 'member', ...laneBMember('eng-s', [org.B]) });
+    await until(() => marksOf(f).engineSessionIds.includes('eng-s'), 'the sight on disk');
+    const held = async (step: string) => {
+      expect(codeOf(await call(b, 'session.events', { appSessionId: 'app-s', afterSeq: null, limit: 10 })), step).toBe('ok');
+      expect(await subscribe(b, `sb-${step}`, { lane: 'B', id: 'app-s' }), step).toMatchObject({ t: 'subbed' });
+      expect(await statusOf(a, 'app-s'), step).toBe('grade');
+      expect(await subscribe(a, `sa-${step}`, { lane: 'B', id: 'app-s' }), step).toMatchObject({ t: 'ended', reason: 'grade' });
+    };
+    await held('at its sight');
+    f.host.row('app-s', 1);
+    await waitFor(b, (m) => m.sub === 'sb' && m.t === 'ev', 'the event in the hold, by the bridge', from);
+    // the spine's word of the session (its first turn moving its record) passes the sight's mark to its app session on
+    // disk: still the sight's, and still no record of it decides
+    f.host.emitMachine('session.changed', { record: { appId: 'app-s', engineSessionId: 'eng-s', archived: false, title: { text: 'spawned', source: 'none' } } });
+    await until(() => handedOff(f).includes('app-s'), 'the mark passed by the index');
+    await held('after the index’s word');
+    expect(f.endpoint.rl10.members.get('eng-s')).toBeNull();
+    f.host.release('engine.sessions');
+    await until(() => f.endpoint.rl10.members.appSessionId('eng-s') === 'app-s', 'the record out of its hold, joined');
+    expect(await statusOf(b, 'app-s')).toBe('ok');
+    expect(await statusOf(a, 'app-s')).toBe('grade');
+    for (const sub of ['sb', 'sb-at its sight', 'sb-after the index’s word']) expect(of(b, sub).some((m) => m.t === 'ended'), sub).toBe(false);
+  });
+
+  // Decision Log 21: a decision taken by the bridge while the record is held early, which the hold's settling moves, is
+  // taken again on the record, never answered on the two readings mixed
+  it('takes a decision again when its first record’s early hold settles during it', async () => {
+    const f = await startEndpoint(org, started, withSminosRecords());
+    const s = spawned(f, 'app-s', org.B, { recorded: 'eng-s', live: 'eng-s' });
+    f.host.request('app-s', 'question', 'rq-1');
+    const sm = await sminos(f);
+    const b = await openRemote(f, org.b1, org.B);
+    f.host.hold('engine.sessions');
+    sm.send({ t: 'member', ...laneBMember('eng-s', [org.C], { access: 'private' }) });
+    await until(() => marksOf(f).engineSessionIds.includes('eng-s'), 'the sight on disk');
+    const pendingReads = () => f.host.calls.filter((c) => c.name === 'session.pendingRequest').length;
+    const before = pendingReads();
+    f.host.hold('session.pendingRequest');
+    const acked = act(
+      b,
+      b.device.action({ machine: f.ref, action: 'session.answer', session: 'app-s', context: { lane: 'B', launchId: s.launchId, engineSessionId: 'eng-s' }, args: { appSessionId: 'app-s', requestId: 'rq-1', answer: { kind: 'question', answers: { 'Which way?': 'left' } } } }),
+    );
+    await until(() => pendingReads() > before, 'the decision, by the bridge, reading the pending request');
+    f.host.release('engine.sessions');
+    await until(() => f.endpoint.rl10.members.get('eng-s') !== null, 'the record out of its hold');
+    f.host.release('session.pendingRequest');
+    expect(await acked).toBe('grade');
+    expect(pendingReads()).toBe(before + 1); // the second decision stopped at the record
+    expect(f.host.answered).toEqual([]);
+  });
+
   // docs/doperpowers/plans/2026-11-18-mw-sminos-channels.md, Interfaces §D, and M2's review: a first lane B record whose
   // project is a sminos declared channel's id is refused, never held, and is still a record seen: the bridge ends there
   it('ends the bridge at a first record whose project is a declared channel’s id, though the record is refused and never held', async () => {
@@ -436,23 +500,36 @@ describe('the spawner as owner (P5 O12 M11)', () => {
   });
 
   // the review's finding: before M11 a first record could only grant; under the bridge it can take, and its join awaits
-  // the engine host, so the held subscription is held at the record, by its engine session, not after the join
-  it('holds a subscription the bridge granted as soon as a first record grants its spawner nothing, before its join answers', async () => {
+  // the engine host, so the held subscription is held at the record, by its engine session, not after the join. Ticket
+  // 851's panel (docs/doperpowers/plans/2026-11-24-prestart-engine.md, Decision Log 21): the record takes once its early
+  // hold settles, here as an ordinary member's (the host's first rows name no engine session for it), the bridge standing
+  // until then
+  it('ends a subscription the bridge granted once a first record granting its spawner nothing settles out of its early hold, before its join answers', async () => {
     const f = await startEndpoint(org, started, withSminosRecords());
-    spawned(f, 'app-s', org.B, { recorded: 'eng-s', live: 'eng-s' });
+    const s = spawned(f, 'app-s', org.B, { recorded: 'eng-s', live: 'eng-s' });
     f.host.attach(true);
     const b = await openRemote(f, org.b1, org.B);
     expect(await subscribe(b, 'sb', { lane: 'B', id: 'app-s' })).toMatchObject({ t: 'subbed' });
     const sm = await sminos(f);
+    const rowReads = () => f.host.calls.filter((c) => c.name === 'engine.sessions').length;
+    const before = rowReads();
     f.host.hold('engine.sessions');
-    const from = b.inbox.length;
+    s.engineSessionId = null; // the rows the first sight reads name no engine session for it
     sm.send({ t: 'member', ...laneBMember('eng-s', [org.C], { access: 'private' }) });
-    // ticket 851 (the prestart panel, scalpel-4#6): held early while the host is asked whether it is a prestart's, its
-    // sight on disk (passed to its app session as the held subscription is decided again) and the session closed meanwhile
-    await until(() => marksOf(f).engineSessionIds.includes('eng-s') || handedOff(f).includes('app-s'), 'the record seen');
+    await until(() => rowReads() > before, 'the first sight reading the rows');
+    s.engineSessionId = 'eng-s';
+    const from = b.inbox.length;
     f.host.row('app-s', 1);
-    expect(await waitFor(b, (m) => m.sub === 'sb' && m.t === 'ended', 'the held subscription’s end', from)).toMatchObject({ reason: 'removed' });
-    expect(evs(b, 'sb', from)).toEqual([]);
+    await waitFor(b, (m) => m.sub === 'sb' && m.t === 'ev', 'the event in the hold, by the bridge', from);
+    // the hold settles (no live row, not hidden), and its join reads the rows again, held
+    f.host.release('engine.sessions');
+    f.host.hold('engine.sessions');
+    const settled = b.inbox.length;
+    expect(await waitFor(b, (m) => m.sub === 'sb' && m.t === 'ended', 'the held subscription’s end', settled)).toMatchObject({ reason: 'removed' });
+    await until(() => rowReads() === before + 2, 'the join reading the rows');
+    expect(f.endpoint.rl10.members.appSessionId('eng-s')).toBeNull();
+    expect(evs(b, 'sb', settled)).toEqual([]);
+    expect(await statusOf(b, 'app-s')).toBe('grade');
     f.host.release('engine.sessions');
   });
 
@@ -666,6 +743,34 @@ describe('the spawner as owner (P5 O12 M11)', () => {
       const b = await openRemote(g, org.b1, org.B);
       expect(await statusOf(b, 'app-h')).toBe('grade');
       f.host.release('engine.sessions');
+    });
+
+    // Decision Log 21 (ticket 851's panel): the bridge through an early hold is the holding process's alone. A restart in
+    // the hold finds the sight's mark on disk and no hold, and the record sminos states again is held early again with
+    // that mark older than its sight: closed to the spawner until the record decides
+    it('after an endpoint restart while its first record was held early, until that record decides', async () => {
+      const f = await startEndpoint(org, started, withSminosRecords());
+      spawned(f, 'app-h', org.B, { recorded: 'eng-h', live: 'eng-h' });
+      f.host.hold('engine.sessions');
+      const sm = await sminos(f, [laneAMember()]);
+      sm.send({ t: 'member', ...laneBMember('eng-h', [org.B]) });
+      await until(() => marksOf(f).engineSessionIds.includes('eng-h'), 'the sight on disk');
+      expect(await statusOf(await openRemote(f, org.b1, org.B), 'app-h')).toBe('ok'); // held early here: the bridge stands
+      f.sminos?.close();
+      await f.endpoint.stop();
+      started.splice(started.indexOf(f), 1);
+      const g = await startEndpoint(org, started, withSminosRecords(f));
+      const b = await openRemote(g, org.b1, org.B);
+      expect(await statusOf(b, 'app-h')).toBe('grade');
+      const rowReads = () => g.host.calls.filter((c) => c.name === 'engine.sessions').length;
+      const before = rowReads();
+      const again = await sminos(g, [laneAMember()]);
+      again.send({ t: 'member', ...laneBMember('eng-h', [org.B]) });
+      await until(() => rowReads() > before, 'held early again, on the rows still held');
+      expect(await statusOf(b, 'app-h')).toBe('grade');
+      g.host.release('engine.sessions');
+      await until(() => g.endpoint.rl10.members.get('eng-h') !== null, 'the record decided');
+      expect(await statusOf(b, 'app-h')).toBe('ok');
     });
   });
 

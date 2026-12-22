@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { Action } from 'org-protocol';
+import { MESSAGE_MAX_BYTES, type Action } from 'org-protocol';
 import type { CommandName } from '@shared/ipc/schema';
 import { validateCommandInput } from '@shared/ipc/validate';
 import { gradeOf } from '@shared/ipc/grades';
@@ -19,7 +19,7 @@ import { KEPT_WITHOUT_ACTION } from '../../src/endpoint/actions';
 import { OFFERS, type Offers } from '../../src/endpoint/offers';
 import { registerFilesHandlers } from '../../src/services/files/register';
 import { FILES_REFUSAL } from '../../src/services/files/service';
-import { act, CHECKOUT, makeOrg, openRemote, sminos, startEndpoint, stopAll, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
+import { act, CHECKOUT, makeOrg, openRemote, sminos, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -274,6 +274,26 @@ describe('the git reads’ offer rows (U5b-2)', () => {
       expect([name, code(await call(a, name, gitCalls(dir)[name], { session: SESSION }))]).toEqual([name, 'not-offered']);
       expect([name, reached(f, from, 'machine', 'git.worktree.list'), reached(f, from, 'machine', name)]).toEqual([name, [], []]);
     }
+  });
+});
+
+// board 951, Landing 3's xhigh review (scalpel-3#3): a `git.watch` the machine answered holds the root for the channel's
+// client, so one whose answer the channel cannot carry (`too-large`) is given back by the endpoint: the device, refused,
+// has no watch to give back, and the hold would outlive every page while the channel stays up.
+describe('a git watch whose answer the channel cannot carry', () => {
+  it('is refused `too-large` and given back to the machine with the same input', async () => {
+    const { f, dir, a } = await setup();
+    const big = { repoRoot: dir, files: Array.from({ length: 1 }, () => ({ path: 'x'.repeat(MESSAGE_MAX_BYTES) })) };
+    f.spine.handle('git.watch', () => big);
+    const input = gitCalls(dir)['git.watch'];
+    const from = f.host.calls.length;
+    expect(code(await call(a, 'git.watch', input, { session: SESSION }))).toBe('too-large');
+    expect(await until(() => reached(f, from, 'machine', 'git.unwatch', input).length === 1, 'the hold given back').catch(() => false)).toBe(true);
+    // a status the channel carries is the device's hold, never given back here
+    f.spine.handle('git.watch', () => ({ asked: 'git.watch' }));
+    const next = f.host.calls.length;
+    expect(code(await call(a, 'git.watch', input, { session: SESSION }))).toBe('ok');
+    expect(reached(f, next, 'machine', 'git.unwatch')).toEqual([]);
   });
 });
 

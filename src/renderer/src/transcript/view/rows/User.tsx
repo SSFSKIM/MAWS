@@ -77,7 +77,7 @@ function ConsentLine({ row, consent }: { row: UserRowData; consent: NonNullable<
 
 function UserBubble({ row }: { row: UserRowData }) {
   const actions = useActions();
-  const { storeKey, variant, promptAuthor } = useTranscriptContext();
+  const { storeKey, variant, promptAuthor, acts } = useTranscriptContext(); // Peers M3: acts
   const author = promptAuthor?.(row) ?? null; // board 525
   const renderEditor = useRegisteredBubbleEditor();
   const [open, toggle] = useDisclosure(`bubble:${row.id}`);
@@ -168,7 +168,7 @@ function UserBubble({ row }: { row: UserRowData }) {
         <button type="button" onClick={() => copyText(copiedUserText(row))}>
           Copy
         </button>
-        {row.editable && !row.pending && editAbove !== false && (
+        {row.editable && !row.pending && editAbove !== false && acts === undefined && (
           <Tip content={EDIT_TIP} description={EDIT_TIP}>
             <button type="button" onClick={() => actions.editAndResubmit(row)}>
               Edit
@@ -199,7 +199,7 @@ function UserBubble({ row }: { row: UserRowData }) {
   return (
     <section className="transcript-user" aria-label={author === null ? 'Your message' : `${author}'s message`} data-author={author === null ? undefined : 'other'} data-pending={row.pending} data-steer={row.steer ? '' : undefined} data-dropped={row.dropped ? '' : undefined}>
       {author !== null && <div className="transcript-user-author">{author}</div>}
-      {renderEditor && variant === 'session' ? renderEditor({ storeKey, row, children: bubble }) : bubble}
+      {renderEditor && variant === 'session' && acts === undefined ? renderEditor({ storeKey, row, children: bubble }) : bubble /* Peers M3: an edit started in the tab never draws in a peer's mount */}
     </section>
   );
 }

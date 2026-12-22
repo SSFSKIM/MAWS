@@ -456,7 +456,8 @@ export const DETAIL = {
 // A hook that got in the way (model/hooks.ts; Claude Desktop's words for the blocked prompt and the re-prompt). A reason
 // is the hook's own first line, when it gave one.
 const because = (reason: string | null) => (reason ? ` · ${reason}` : '');
-// W13: the engine host's notice that a newer Claude Code sent what MAWS did not understand links to Settings › Engine
+// W13: the engine host's notice that a newer Claude Code sent what MAWS did not understand links to Settings › Engine, as
+// does its notice that Claude Code is too old for the built-in mod (board ticket 1115)
 export const ENGINE_NOTICE = { settings: 'Settings › Engine' } as const;
 
 export const HOOK = {

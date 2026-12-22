@@ -43,4 +43,10 @@ describe('renderer uses tokens only', () => {
     const violations = scanRendererSources(join(__dirname, '../../apps/sheet-page/src'));
     expect(violations.map((v) => `${v.file}:${v.line} ${v.match}`)).toEqual([]);
   });
+
+  // Fleet View FV1: Fleet Web's page draws with the app's tokens too, light only
+  it("holds for Fleet Web's own sources", () => {
+    const violations = scanRendererSources(join(__dirname, '../../apps/fleet-web/src'));
+    expect(violations.map((v) => `${v.file}:${v.line} ${v.match}`)).toEqual([]);
+  });
 });

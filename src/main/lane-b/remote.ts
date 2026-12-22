@@ -19,7 +19,10 @@
 //   engine-host act on a session with no `ready` status (released, opening, or its launch `exited` with the row kept)
 //   resumes it first, `session.acquire` unless one is out, and is sealed with the first `ready` status the resumed launch
 //   delivers; one whose launch is `starting` or `initializing` waits for its `ready`. An act on a session no tab holds is refused
-//   `not-open`. Step-up is the link's `if-asked`.
+//   `not-open`. Step-up is the link's `if-asked`. The Peers spec (§8, §9): a send's or a steer's `resume` is judged at that
+//   resume, at the act's turn, and never crosses to the machine: `never` refuses it `not-running`, `standing` reads where the
+//   thread stands first and refuses it ended or unread; a launch already on its way, or a resume another act has out, is
+//   joined, since that starts nothing.
 // - Sends (`session.send`, `session.steer`) go one at a time per session: the next act is made at the one before's
 //   outcome or at the pending bound, at most `sendQueueMax` waiting; an interrupt or an answer never waits behind them.
 // - The pending bound. Every act answers at its outcome (./remote-outcomes.ts), never earlier, or at `sendPendingMs` from
@@ -32,7 +35,8 @@
 //   directory first, else the built-in list.
 // - `session.events`, offered as a call, read in pages the channel carries when one answer would be too large
 //   (./remote-history.ts): the pane's hydration of a long launch, or one holding large inline images; from M4, within the
-//   machine's byte budget when its endpoint listed `rl2.events-budget`.
+//   machine's byte budget when its endpoint listed `rl2.events-budget`. One refused `grade` while the session opens on the
+//   machine is read again on the record read's steps (`refusedWhileOpening`).
 // - P5 O7 M4: the checkout. Its writes (`files.write`, the scm acts) are `machine` acts like `session.acquire`, so the
 //   editor saves to an idle session's checkout without resuming it; `files.upload` crosses in parts, one upload at a time
 //   per session (./remote-upload.ts); `session.spawn` is a `machine` act on the machine itself that always takes step-up
@@ -108,7 +112,7 @@ import { requestDigestOf } from '@shared/host/request-digest';
 import type { SessionEvent } from '@shared/graph/events';
 import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
-import { PROJECT_ACTS_CAPABILITY } from '@shared/ipc/schema/session';
+import { PROJECT_ACTS_CAPABILITY, RESUME_REFUSED, SPECULATIVE_ACQUIRE_CAPABILITY, type Resume } from '@shared/ipc/schema/session';
 import { ENGINE_MODELS_CAPABILITY } from '@shared/ipc/schema/engine'; // the UX wave (obs 4)
 import { failureWords, REMOTE_NEEDS } from '@shared/ipc/remote-unavailable';
 import { validateCommandOutput } from '@shared/ipc/validate';
@@ -126,6 +130,7 @@ import { budgetedMs } from '../machines/budgets'; // U9 (M2): a fork's answer wi
 import { REMOTE_TIMING } from '../machines/remote/timing'; // the UX wave (U6f): the link's hold of a carried call
 import { peerLists } from '../machines/remote/capabilities';
 import { needsProjectActs } from '../machines/project-acts-peer';
+import { isSpeculativeAcquire } from '../machines/speculative-acquire-peer'; // board 951
 import { callOverLink, dispatchOverLink, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
@@ -158,6 +163,12 @@ export interface RemoteLaneBTiming extends RemoteSessionTiming, RemoteCheckoutTi
   sendPendingMs: number;
   /** Sends waiting behind the one in flight. */
   sendQueueMax: number;
+  /**
+   * The Peers spec (§9): the part of a send's bound kept for its resume (the acquisition and the launch's first `ready`)
+   * once the thread's standing is read; a read not answered by then is taken as unread, so it refuses rather than hold
+   * the queue past a bound it could no longer keep.
+   */
+  resumeReserveMs: number;
   /** P5 O7 M4: a spawn answers by then from the moment it went out (after the sheet): the machine's own bound on it and a margin. */
   spawnPendingMs: number;
   /** M4c fix wave 2: how long a spawn's outcome no caller waited for is kept for the tab that asked (remote-spawn.ts). */
@@ -179,6 +190,10 @@ export const REMOTE_LANE_B_TIMING: RemoteLaneBTiming = {
   idleProbeMaxMs: 30 * 60_000,
   sendPendingMs: REMOTE_ACT_PENDING_MS, // shared with the renderer, whose waits are bounded above it
   sendQueueMax: 8,
+  // the read before a remote resume (a listing of sminos, 11 to 32 s on M0's loaded Mac, and it can queue behind another)
+  // gets nearly the whole minute; the resume takes what remains, under the send's own deadline as before the guard (the
+  // fix check of round 2: a larger reserve refused sends that would have finished)
+  resumeReserveMs: 5_000,
   batchMax: 500,
   // the machine's own bound on a spawn (`session.spawn`'s command budget, 200 s: the configure gate, a git call, the
   // launch watchdog and a margin; src/services/command-budgets.ts) and ten seconds for the round trip
@@ -240,6 +255,11 @@ export interface RemoteLaneBDeps {
   isAppPage?(client: ClientRef): boolean;
   /** The UX wave (U6f): whether the person owns the machine, as the roster says (`MachineState.owner`); null, the default: not known. */
   owns?(machine: MachineRef): boolean | null;
+  /**
+   * The Peers spec (§9): where a thread stands, from a read of sminos made for the ask (main's `peers.standing`), for the
+   * resume of a send whose rule is `standing`; without it every such resume is refused, its standing unread.
+   */
+  standing?(machine: MachineRef, session: string): Promise<'live' | 'stopped' | 'ended' | 'unknown'>;
   timing?: Partial<RemoteLaneBTiming>;
   now?(): number;
   log(line: string): void;
@@ -341,7 +361,9 @@ const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.l
  */
 const GIT_READ_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['git.branchCommits', 'git.commitDiff', 'git.changesSince']);
 /** The capability an act carries as `requires`: the project registry's, else the one REMOTE_NEEDS names. */
-const requiredBy = (name: CommandName, fields: Fields): string | undefined => (needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : REMOTE_NEEDS[name]);
+// board 951: and the keystroke's speculative acquisition, the capability of an endpoint that reads `speculative`
+const requiredBy = (name: CommandName, fields: Fields): string | undefined =>
+  needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : name === 'session.acquire' && isSpeculativeAcquire(fields) ? SPECULATIVE_ACQUIRE_CAPABILITY : REMOTE_NEEDS[name];
 // `needsProjectActs` (../machines/project-acts-peer.ts) names what needs the capability; this Mac's daemon is checked by it too
 /** Acts the endpoint always asks a step-up of, signed before the first copy goes (no round trip to be asked). */
 const STEPPED_UP: ReadonlySet<CommandName> = new Set<CommandName>(['session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.fork']);
@@ -394,13 +416,22 @@ export function standInForMachines(standIn: MachineStandIn): () => void {
  * `base`; `session.search` refused `not-offered` (an endpoint older than M6) is answered `host_unavailable`. A `session.get` of an RL2 machine's session is a pane's opening read, after its page subscribed: once answered,
  * the adapter says that session's state again, so a reloaded page or a second window has what was said before it listened.
  */
+const withoutResume = (input: unknown): unknown => {
+  if (typeof input !== 'object' || input === null || !('resume' in input)) return input;
+  const rest: Fields = { ...input };
+  delete rest.resume;
+  return rest;
+};
+
 export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) => RemoteLink | null, laneB: RemoteLaneB): RemoteDispatch {
   const routed: RemoteDispatch = async (machine, name, input, ctx) => {
     const stood = machineStandIn?.(machine, name, input); // a harness build's fixture alone (above)
     if (stood !== undefined) return stood;
     const link = laneB.handles(name) ? remote(machine) : null;
     if (link !== null) return laneB.dispatch(link, name, input, ctx);
-    const result = await base(machine, name, input, ctx);
+    // Peers: a send's `resume` is this adapter's to judge; a machine reached another way decides no resume on a send, and
+    // its host may be older than the field
+    const result = await base(machine, name, SENDS.has(name) ? withoutResume(input) : input, ctx);
     const app = (input as { appSessionId?: unknown } | null | undefined)?.appSessionId;
     if (name === 'session.get' && typeof app === 'string' && remote(machine) !== null) laneB.replay(machine, app);
     // P5 O7 M6 fix wave 1: an endpoint older than M6 offers no search; to the renderer's merge it is a machine left out, as
@@ -840,9 +871,26 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     return context ?? failure('host_unavailable', `Not sent: ${link.name} didn’t resume the session in time`);
   }
 
+  /** Peers (§9): the standing read, or unknown when it fails or has not answered by `by`. */
+  function standingBy(read: Promise<'live' | 'stopped' | 'ended' | 'unknown'>, by: number): Promise<'live' | 'stopped' | 'ended' | 'unknown'> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'unknown'>((resolve) => (timer = setTimeout(() => resolve('unknown'), Math.max(0, by - now()))));
+    return Promise.race([read.catch(() => 'unknown' as const), late]).finally(() => clearTimeout(timer));
+  }
+
+  /** Peers (§8, §9): why the act's own resume of a thread may not start, or null to start it. */
+  async function resumeRefusal(link: RemoteLink, app: string, resume: Resume | undefined, deadline: number): Promise<CommandResult<CommandName> | null> {
+    if (resume === undefined) return null;
+    if (resume === 'never') return failure('internal', RESUME_REFUSED.notRunning, { refusal: 'not-running' });
+    const standing = deps.standing === undefined ? 'unknown' : await standingBy(deps.standing(link.machine, app), deadline - timing.resumeReserveMs);
+    if (standing === 'ended' || standing === 'unknown') return failure('internal', RESUME_REFUSED[standing], { standing });
+    return null;
+  }
+
   /** An engine-host act on the session's live launch, resuming it first when it has none. */
-  async function engineAct(link: RemoteLink, lane: Lane, name: CommandName, fields: Fields, deadline: number): Promise<CommandResult<CommandName>> {
+  async function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number): Promise<CommandResult<CommandName>> {
     const app = lane.session.state.app;
+    const { resume, ...fields } = asked as Fields & { resume?: Resume }; // the Peers rule is judged here alone
     let context = lane.session.context();
     const resuming = context === null;
     // U9: a pane's request died with the launch that asked it, so its answer resumes nothing and acquires nothing. U4b: a
@@ -852,13 +900,19 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       const words = name === 'maws.pane.answer' ? `${name}: the pane’s request ended with its session’s launch on ${link.name}` : failureWords(name, `the session isn’t running on ${link.name}`);
       return failure('internal', words, { refusal: 'not-live' });
     }
+    // Peers: this act's own resume, refused before it starts; the read of a standing may span a launch another act began
+    if (context === null && !lane.session.launching() && lane.acquiring === null) {
+      const refusal = await resumeRefusal(link, app, resume, deadline);
+      if (refusal !== null) return refusal;
+      context = lane.session.context();
+    }
     if (context === null) {
       // A launch already on its way is waited for; one that ended (its row kept, `exited`) or none is resumed first.
-      const resume = lane.session.launching()
+      const resumedTo = lane.session.launching()
         ? ((await lane.session.whenContext(deadline, now)) ?? failure('host_unavailable', `Not sent: ${link.name} didn’t resume the session in time`))
         : await resumed(link, app, lane, deadline);
-      if ('ok' in resume) return resume;
-      context = resume;
+      if ('ok' in resumedTo) return resumedTo;
+      context = resumedTo;
     }
     let requestDigest: NonNullable<ReturnType<typeof requestDigestOf>> | undefined;
     if (name === 'session.answer') {
@@ -1007,6 +1061,25 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     return { ok: true, value: { models: [...BUILTIN_MODELS], source: 'builtin', at: null } } as CommandResult<CommandName>;
   }
 
+  /**
+   * A history read the machine refused `grade` while the session opens there, which a read again a moment later passes.
+   * The machine's endpoint answers `grade` to every reader, the session's spawner included, while it can't place a session
+   * whose engine has not reported its id yet (src/endpoint/targets.ts, `laneB`), and while it holds sminos's first record
+   * of it early, the record seen and not yet decided on (src/endpoint/rl10/members.ts, `#firstSight`). A pane opened on a
+   * session just started there meets either; its first read refused for good, the pane read "Couldn’t load this
+   * conversation" and drew no turn (e2e:remote's "its turn in A's pane", 2026-12-04 to 07). So a refused history read is
+   * asked again on the record read's steps (./remote-session.ts), while a tab here holds the session, its stream has not
+   * ended (the record read's ladder spent, or the stream's own refused past its steps, or for any other reason) and its
+   * record read was not refused as the person's own grade (board #525's `readRefused`, said at once there).
+   */
+  function refusedWhileOpening(link: RemoteLink, app: string, answer: CommandResult<CommandName>): boolean {
+    if (answer.ok || (answer.error.issues as { refusal?: unknown } | undefined)?.refusal !== 'grade') return false;
+    const held = machines.get(link.machine);
+    const lane = held?.link === link ? held.lanes.get(app) : undefined;
+    if (lane === undefined || !lane.open || lane.session.standing() === null) return false;
+    return lane.session.state.readRefused !== true && lane.session.state.ended === null;
+  }
+
   async function run(link: RemoteLink, name: CommandName, fields: Fields, ctx: MainContext): Promise<CommandResult<CommandName>> {
     if (SHEET_OVER_LINK.has(name)) return sheets.dispatch(link, name, fields); // C6.2: its own gate, before REMOTE_NEEDS' refusal below
     const deadline = now() + timing.sendPendingMs;
@@ -1016,6 +1089,13 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       if (!peers.includes(PROJECT_ACTS_CAPABILITY)) return refusalError(name, link.name, { code: 'not-offered' });
       // only on the channel checked: one that ends fails it `offline`, never carried to the next channel's peer unchecked
       if (PROJECT_CALLS.has(name)) return callOverLink(link, name, fields, { oneChannel: true });
+    }
+    // board 951 (perf-under-load M14): the keystroke's speculative acquisition only to an endpoint that reads the field; an
+    // older one would refuse it as malformed, so nothing goes to it and the keystroke asks nothing of that machine
+    if (name === 'session.acquire' && isSpeculativeAcquire(fields)) {
+      const peers = link.peerCapabilities();
+      if (peers === null) return failure('host_unavailable', `${name}: machine ${link.name} is not reachable`);
+      if (!peers.includes(SPECULATIVE_ACQUIRE_CAPABILITY)) return refusalError(name, link.name, { code: 'not-offered' });
     }
     if (outside.handles(name)) return outside.dispatch(link, name, fields, ctx.client); // the UX wave (U6f): its own module's
     const needs = REMOTE_NEEDS[name];
@@ -1042,15 +1122,23 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       const app = String(fields.appSessionId);
       const opened = fields.before === undefined && fields.seek === undefined ? opens.get(`${link.machine}/${app}`) : undefined; // M5: the open's history read
       opened?.asked();
-      const read = await readEventsInPages(link, fields, {
-        budget: peerLists(link, 'rl2.events-budget'), // P5 O7 M4: the architect's ruling, the field only to a peer that reads it
-        launch: () => lanesOf(link).get(app)?.session.state.launch ?? null,
-        gap: (launchId, at) => deps.emit(link.machine, 'remote.gap', { appSessionId: app as EventPayload<'remote.gap'>['appSessionId'], launchId, at }),
-        tooLarge: (window) => deps.emit(link.machine, 'remote.historyTooLarge', { appSessionId: app as EventPayload<'remote.historyTooLarge'>['appSessionId'], window }),
-        log: deps.log,
-      });
-      if (read.ok) opened?.rows();
-      return read;
+      const read = () =>
+        readEventsInPages(link, fields, {
+          budget: peerLists(link, 'rl2.events-budget'), // P5 O7 M4: the architect's ruling, the field only to a peer that reads it
+          launch: () => lanesOf(link).get(app)?.session.state.launch ?? null,
+          gap: (launchId, at) => deps.emit(link.machine, 'remote.gap', { appSessionId: app as EventPayload<'remote.gap'>['appSessionId'], launchId, at }),
+          tooLarge: (window) => deps.emit(link.machine, 'remote.historyTooLarge', { appSessionId: app as EventPayload<'remote.historyTooLarge'>['appSessionId'], window }),
+          log: deps.log,
+        });
+      let answer = await read();
+      for (let step = 0; step < timing.recordRetryMs.length && refusedWhileOpening(link, app, answer); step += 1) {
+        deps.log(`lane B: session.events of ${link.name}/${app} refused grade while the session opens there; read again in ${timing.recordRetryMs[step]} ms`);
+        await new Promise((resolve) => setTimeout(resolve, timing.recordRetryMs[step]));
+        if (!refusedWhileOpening(link, app, answer)) break; // the tab let it go, or the machine said the person can't read it
+        answer = await read();
+      }
+      if (answer.ok) opened?.rows();
+      return answer;
     }
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads

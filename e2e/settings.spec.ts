@@ -82,7 +82,7 @@ test('settings: a v2 file migrates; ⌘, opens the dialog; a chord is recorded, 
         gateway: { defaultRoute: 'gateway', relayUnreachable: 'ask', offerDirect: true },
         permissions: { autoFallback: 'acceptEdits' }, // W3
         mods: { toHuman: { enabled: true } }, // P2-C
-        supervisor: { idleExitMinutes: 10 }, // E10
+        supervisor: { idleExitMinutes: 15 }, // E10; perf-under-load M14: the default, 15
         artifacts: { defaultDesignSystem: null, spaceDesignSystems: {} }, // P3-D
         sessions: { archiveInactiveDays: null }, // UX1
       });

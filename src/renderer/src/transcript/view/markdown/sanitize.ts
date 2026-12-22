@@ -15,7 +15,7 @@ const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 type MdNode = Node & { url?: string; title?: string | null; alt?: string | null; value?: string };
 
 // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, R1): the path a `file:` link with an empty
-// host names, when the link is an inline one; null for any other link. An autolink (`<file:///a>`) stays text, as the rule
+// host (or `localhost`) names, when the link is an inline one; null for any other link. An autolink (`<file:///a>`) stays text, as the rule
 // of a file the transcript names reads it as no link: its node spans the URL and its two brackets exactly (Markdown does
 // not decode an autolink), where an inline link's spans at least four more characters (`[`, `](`, `)`; a destination as
 // written is never shorter than its decoded form). Told by the node's own offsets, never by an index into the text: the
@@ -58,8 +58,10 @@ export const remarkTranscriptSources: Plugin = () => (tree) =>
       }
     }
     if (node.type === 'image' && !/^data:image\//i.test(node.url!)) {
-      // a markdown image that is not inline data becomes a chip naming its source
-      parent.children[index] = { type: 'link', url: `maws-image:${node.url}`, title: node.title, children: [{ type: 'text', value: node.alt ?? '' }] } as Node;
+      // a markdown image that is not inline data becomes a chip naming its source, which Link.tsx opens as the path link of
+      // the same source; a `file:` source naming this machine is its rest there, as a link's is (U6b-4b)
+      const rest = fileLinksTurned() ? fileUrlRest(node.url!) : null;
+      parent.children[index] = { type: 'link', url: `maws-image:${rest ?? node.url}`, title: node.title, children: [{ type: 'text', value: node.alt ?? '' }] } as Node;
     }
   });
 

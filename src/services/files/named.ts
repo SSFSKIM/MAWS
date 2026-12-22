@@ -11,6 +11,11 @@
 // line, so a search of the whole bound does not hold the daemon's other work. It never throws, puts no path in a
 // message, and writes nothing.
 //
+// The Task Board's B7c (MAWS issue 1055, the seam agreed with ux-wave): where the transcript names the path by no counted form,
+// `names` asks each of its providers of named text in turn (`NamedTextProvider`); a link in one of their texts names
+// the path by the link pass an assistant text block is read by, resolved against the text's base, and counts as such a
+// block's does. A provider that fails admits nothing and leaves the transcript's answer.
+//
 // UX wave U6b-4c (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4c-markdown-links.md, Interfaces §E, decision 8, W3):
 // `namesInAgent` is the same search over one subagent's transcript, for a follow that names the agent. Its file is found
 // under the session's own transcript folder by reading directories alone, opened with no link anywhere on its way (only
@@ -25,8 +30,9 @@ import { constants } from 'node:fs';
 import { lstat, open as openFile, readdir, realpath, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { agentRowClaimSteps, callClass, needlesOf, PAUSE, rowClaimSteps, type PendingCall, type RowClaim } from '@shared/files/named';
+import { agentRowClaimSteps, callClass, fileLinkSteps, linkNamesPath, needlesOf, PAUSE, rowClaimSteps, type PendingCall, type RowClaim } from '@shared/files/named';
 import type { AppSessionId } from '@shared/graph/ids';
+import { machineHome } from '@shared/machine/machine-home';
 import { confirmOpened, NO_LINK, OPENS_CONFIRMED, walk, WALKED } from '../fs/no-link';
 
 export const NAMED_SCAN_BYTES = 1024 ** 3; // read back from the transcript's end, at most: completeness, not cost
@@ -79,11 +85,31 @@ export interface NamedPathsOptions {
   // then its engine session); absent: its transcript's alone
   chain?: (appSessionId: AppSessionId) => Promise<readonly string[]>;
   open?: OpenTranscript; // tests: the suite counts the bytes read
+  home?: () => string; // this machine's home, under which a link's `~/…` names a path; tests: an invented one
   bounds?: { scan?: number; chunk?: number; row?: number; entries?: number; waiting?: number; waitMs?: number; pending?: number; dirs?: number }; // tests
   // tests: after a job has opened the file and read its size; after a search, before its answer is proven and remembered;
   // U6b-4c: after the walk found a subagent's file, before it is opened; where the open walks first (Linux), between its
   // walk of the file's folders and the open
   hooks?: { at?(point: 'opened' | 'searched' | 'found' | 'walked', appSessionId: AppSessionId): Promise<void> };
+  // The Task Board's B7c (MAWS issue 1055): texts the session wrote outside its transcript, asked in turn where the transcript
+  // names the path by no counted form (`NamedTextProvider`)
+  providers?: readonly NamedTextProvider[];
+}
+
+/**
+ * A second source of the session's own text (the Task Board's B7c, MAWS issue 1055; agreed with ux-wave): the texts it holds
+ * of the session, each with the absolute folder a relative link in it resolves against (null: none), or null where it
+ * holds none it can vouch for. It reads what its owner already holds and starts nothing; `signal` ends at the waiter's
+ * patience. A link of a text names a path as a link of the agent's own text in the transcript does: by the same link
+ * pass, with its bounds.
+ */
+export interface NamedText {
+  text: string;
+  base: string | null;
+}
+export interface NamedTextProvider {
+  name: string;
+  texts(appSessionId: AppSessionId, signal: AbortSignal): Promise<readonly NamedText[] | null>;
 }
 // UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, decision 22): which kind of form
 // names the path: a counted one (the person's message, the agent's own text, a tool call's input), only a result one
@@ -174,8 +200,8 @@ async function parse(line: Buffer): Promise<unknown> {
 // The rule on one parsed row, given the event loop back at every pause of its scan (each 64 KiB of the scan's metered
 // work, Decision Log 24) and every NAMED_CLAIM_STEPS of its other steps (a value looked at, a link met): a row under the
 // row bound may hold a great many links. It stops at the first that names the path.
-async function claimOf(row: unknown, path: string, rule: Rule): Promise<RowClaim> {
-  const steps = rule(row, path);
+async function claimOf(row: unknown, path: string, rule: Rule, home: string): Promise<RowClaim> {
+  const steps = rule(row, path, home);
   for (let n = 1; ; n += 1) {
     const step = steps.next();
     if (step.done) return step.value;
@@ -191,7 +217,7 @@ async function fingerprint(read: Read, offset: number, span: number): Promise<st
   return hash.digest('hex');
 }
 
-export function createNamedPaths({ transcript, chain, open = openFile, bounds = {}, hooks }: NamedPathsOptions): NamedPaths {
+export function createNamedPaths({ transcript, chain, open = openFile, home = machineHome, bounds = {}, hooks, providers = [] }: NamedPathsOptions): NamedPaths {
   const dirsMax = bounds.dirs ?? NAMED_AGENT_DIRS_MAX;
   const scanBytes = bounds.scan ?? NAMED_SCAN_BYTES;
   const chunkBytes = bounds.chunk ?? NAMED_CHUNK_BYTES;
@@ -230,7 +256,7 @@ export function createNamedPaths({ transcript, chain, open = openFile, bounds = 
   // A remembered or just-found name, read again from its record (and its call's): does it still name the path, by the
   // same kind of form?
   async function proves(read: Read, found: Found, path: string, kind: 'counted' | 'result', reading: Reading): Promise<boolean> {
-    const claim = await claimOf(await lineAt(read, found.record, reading), path, reading.rule);
+    const claim = await claimOf(await lineAt(read, found.record, reading), path, reading.rule, home());
     if (claim.names) return kind === 'counted';
     if (kind === 'counted') return false;
     const { call } = found;
@@ -242,7 +268,8 @@ export function createNamedPaths({ transcript, chain, open = openFile, bounds = 
   // The newest record of a region that names the path by a counted form (`found`), the newest result form whose call
   // resolves (`result`), and the calls the results it met wait for, newest first.
   function scanner(read: Read, path: string, reading: Reading) {
-    const needles = needlesOf(path).map((needle) => Buffer.from(needle));
+    const atHome = home();
+    const needles = needlesOf(path, atHome).map((needle) => Buffer.from(needle));
     const pending = new Map<string, { when: PendingCall['when']; record: Span }[]>(); // per call id, the newest results waiting for it
     const state = { found: null as Found | null, result: null as Found | null, pending };
     const note = (result: Found) => {
@@ -273,7 +300,7 @@ export function createNamedPaths({ transcript, chain, open = openFile, bounds = 
       const row = reading.own(await parse(line));
       const span = { offset: base + start, length };
       if (candidate) {
-        const claim = await claimOf(row, path, reading.rule);
+        const claim = await claimOf(row, path, reading.rule, atHome);
         if (claim.names) {
           state.found = { record: span, call: null };
           return;
@@ -615,9 +642,49 @@ export function createNamedPaths({ transcript, chain, open = openFile, bounds = 
     });
   }
 
+  // B7c: whether a provider's text links the path, each provider asked in turn within what is left of the patience. One
+  // that throws, rejects, answers null or not in time admits nothing, and so does a match made once the patience ran out,
+  // its timer not yet run (a stretch of work that held the loop); the link pass gives the event loop back at its pauses.
+  async function provided(appSessionId: AppSessionId, path: string, signal: AbortSignal | undefined, patienceMs: number): Promise<boolean> {
+    const until = Date.now() + patienceMs;
+    const atHome = home(); // a `~/…` link names a path under it, as the agent's own text's does
+    for (const provider of providers) {
+      if (signal?.aborted || Date.now() >= until) return false;
+      const patience = new AbortController();
+      const end = () => patience.abort();
+      const timer = setTimeout(end, until - Date.now());
+      signal?.addEventListener('abort', end, { once: true });
+      try {
+        const ended = new Promise<null>((resolve) => patience.signal.addEventListener('abort', () => resolve(null), { once: true }));
+        const texts = await Promise.race([Promise.resolve().then(() => provider.texts(appSessionId, patience.signal)), ended]);
+        for (const { text, base } of texts ?? []) {
+          if (!text.includes('](')) continue;
+          for (const step of fileLinkSteps(text, base ?? '')) {
+            if (patience.signal.aborted) return false;
+            if (step === PAUSE) await nextTurn();
+            else if (linkNamesPath(step.path, path, atHome)) return Date.now() < until; // a match found after the patience ran out admits nothing
+          }
+        }
+      } catch {
+        // a provider's failure admits nothing
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', end);
+      }
+    }
+    return false;
+  }
+
   const unlocated = () => {};
   return {
-    names: (appSessionId, path, signal, located = unlocated) => ask(appSessionId, path, signal, null, located),
+    // B7c: where the transcript names the path by no counted form, the providers' texts may, as the agent's own text does,
+    // within what is left of the request's patience
+    names: async (appSessionId, path, signal, located = unlocated) => {
+      const began = Date.now();
+      const verdict = await ask(appSessionId, path, signal, null, located);
+      if (verdict === 'counted' || providers.length === 0 || signal?.aborted || Buffer.byteLength(path) > NAMED_PATH_MAX) return verdict;
+      return (await provided(appSessionId, path, signal, waitMs - (Date.now() - began))) ? 'counted' : verdict;
+    },
     // U6b-4c (Interfaces §E): where an open cannot be confirmed to have followed no link, no subagent's file is a source:
     // not named, nothing opened, and no locator asked
     namesInAgent: (appSessionId, agent, path, signal, located = unlocated) => {

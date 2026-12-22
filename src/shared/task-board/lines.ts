@@ -9,6 +9,11 @@
 // The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32): a done, a decline and a
 // comment may name staged files, written last and only where there is one, so a line with none is byte for byte the
 // line it was before the set's version 7.
+//
+// The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §38, §41): the human's `defer`, with
+// the revision the card showed, the note, the day (null for no date) and the wake choice, and the `undefer`, naming the
+// task alone. From the set's version 9 (M5, §43, §46), the human's `dismiss`, with the revision the card showed and the
+// note, and no wake and no files.
 import type * as z from 'zod';
 import { hasLoneSurrogate } from '@shared/sheet/text';
 import { BoardActLineSchema, BoardTellLineSchema, TELL_KEYS_MAX, type BoardActLine, type BoardTellLine } from './model';
@@ -46,6 +51,20 @@ export const seenLine = ({ key, task, seq }: Fields<'seen'>): Line<'seen'> => ({
  * reason (`""` for none); no wake. Sent only where a read on the present connection said the door takes one.
  */
 export const reopenLine = ({ key, task, revision, text }: Fields<'reopen'>): Line<'reopen'> => ({ v: 1, key, act: 'reopen', task, revision, text });
+/**
+ * The human's Defer (the set's version 8; B8's §38), with the revision the card showed, the note (`""` for none), the day
+ * it returns as YYYY-MM-DD or null for no date, and the wake choice (null: none shown). Whether the day has come is the
+ * door's to say. Sent only where a read on the present connection said the service and the door take one (L16).
+ */
+export const deferLine = ({ key, task, revision, text, until, wake }: Fields<'defer'>): Line<'defer'> => ({ v: 1, key, act: 'defer', task, revision, text, until, wake });
+/** The human's Move to Open (the set's version 8): the task alone; there is nobody to tell. */
+export const undeferLine = ({ key, task }: Fields<'undefer'>): Line<'undefer'> => ({ v: 1, key, act: 'undefer', task });
+/**
+ * The human's Dismiss (the set's version 9; B8's §43): an open task closed as done with nobody told, with the revision the
+ * card showed and the note (`""` for none); no wake and no files. Sent only where a read on the present connection said
+ * the service and the door take one (L36).
+ */
+export const dismissLine = ({ key, task, revision, text }: Fields<'dismiss'>): Line<'dismiss'> => ({ v: 1, key, act: 'dismiss', task, revision, text });
 
 /**
  * MAWS's waker's `tell` (B3's §20): the door is asked to send the board's notice for `keys`, outcomes of `task`, to
@@ -55,8 +74,8 @@ export const tellLine = (key: string, task: string, session: string, keys: reado
 
 /**
  * The compact text a line is sent as, its members in B1's §3 order (B6's §23 for a reopen; B7's §29 for a line's files,
- * after `wake` and only where there are some) whatever order the object holds them in: a surface's five acts, and the
- * waker's `tell`.
+ * after `wake` and only where there are some; B8's §38 for a defer and an undefer, §43 for a dismiss) whatever order the
+ * object holds them in: a surface's eight acts, and the waker's `tell`.
  */
 export function lineText(line: BoardActLine | BoardTellLine): string {
   switch (line.act) {
@@ -70,6 +89,12 @@ export function lineText(line: BoardActLine | BoardTellLine): string {
     case 'seen':
       return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, seq: line.seq });
     case 'reopen':
+      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text });
+    case 'defer':
+      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text, until: line.until, wake: line.wake });
+    case 'undefer':
+      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task });
+    case 'dismiss':
       return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text });
   }
 }
@@ -85,8 +110,8 @@ function wellFormed(value: unknown): boolean {
 /**
  * The line a text is, for the service to read and never to send: null unless the text is exactly the compact
  * serialization of its own parse, its strings are well formed, and its parse is a `done`, a `decline`, a `comment`, a
- * `seen` or a `reopen` of the pin's closed shape (from the set's version 7, a done's, a decline's or a comment's files
- * among it).
+ * `seen`, a `reopen`, a `defer`, an `undefer` or a `dismiss` of the pin's closed shape (from the set's version 7, a done's,
+ * a decline's or a comment's files among it; a defer's `until` a day the calendar has).
  */
 export function readLine(text: string): BoardActLine | null {
   return readAs(text, BoardActLineSchema);

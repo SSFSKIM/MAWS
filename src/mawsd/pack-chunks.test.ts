@@ -11,7 +11,6 @@
 // `no-bundle` and opens no port.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { builtinModules } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -21,7 +20,6 @@ import { RawApp, until } from '../../test/support/mawsd-scene';
 const REPO = resolve(__dirname, '../..');
 const MAWSD = join(REPO, 'out/main/mawsd.js');
 const ENDPOINT_MARKER = 'endpoint: refusing its state'; // endpoint.ts's own log line, as the bundle guard reads it
-const EXTERNALS = ['zod', '@modelcontextprotocol/sdk']; // the engine host's, which mawsd's own graph may require
 
 const scratch = mkdtempSync(join(tmpdir(), 'maws-pack-chunks-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -50,8 +48,7 @@ describe.skipIf(!existsSync(MAWSD))('the Linux pack of this build', () => {
   it('carries every chunk mawsd’s graph names, deferred ones included, the endpoint’s among them', () => {
     const at = packOfThisBuild();
     const packed = join(at, 'out/main/mawsd.js');
-    const allowed = (name: string) => name.startsWith('node:') || builtinModules.includes(name) || EXTERNALS.some((external) => name === external || name.startsWith(`${external}/`));
-    expect(guardedEntryProblems({ entry: packed, root: join(at, 'out'), externals: allowed, deferred: true })).toEqual([]);
+    expect(guardedEntryProblems({ entry: packed, root: join(at, 'out'), deferred: true })).toEqual([]); // Node's builtins alone
 
     const built = graphOf(MAWSD, join(REPO, 'out'));
     expect(graphOf(packed, join(at, 'out'))).toEqual(built);

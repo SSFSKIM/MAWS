@@ -21,15 +21,49 @@
 // decline or comment may name staged files, and the door may refuse one `file-missing`. A surface takes a task's files
 // only from a read whose `set` is 7 or more and whose service said it reads and stages files (`files: true`), never from
 // the fields' presence: a reader older than 7 hands on the `files` a newer command stored.
+//
+// The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §41, L14 to L16): from the set's
+// version 8 a task carries `deferred`, the deferral that stands at the read as its reader judged it by the machine's
+// date, and an outcome its own `deferred`, the day a deferral named; the door takes a `defer` and an `undefer`, whose
+// verdicts ride `deferred` beside the others. A reader older than 8 hands on a stored `deferred` unjudged, so the board's
+// service drops both from a read whose `set` is under 8 (L14), and a read says the service takes deferrals (`defers`).
+//
+// The Task Board's B8 (M5; the same document's §46, L35 and L36): from the set's version 9 a closing says who made it, a
+// session's done its closer (`by`) and the human's dismissal `dismissed`; an outcome another session made names it
+// (`by`); a task keeps in `closings` the closings that made no outcome, which no reopen touches; and the door takes a
+// `dismiss`, whose verdicts ride `dismissed` beside the others. Each is a fact of a step that no reader judges and no
+// later step changes, so a reader older than 9 hands it on as stored and the service drops none of it. Because such a
+// reader hands on what the store holds unchecked, a `by` that does not read is read as none (absent on a closing, null
+// on an outcome) and an entry of `closings` that does not read is left out, where any other malformed member still
+// fails the parse: who closed a task is never worth an unreadable board. Each is read exactly as the pin's readers read
+// it (`closer_reads`, `closing_entry`), so a store reads alike through either.
+//
+// The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, N17 to N20): from the
+// set's version 11 a task and an agent's comment carry `links`, the records of the files their words linked, each copied
+// to the board as it was then. A surface takes them only from a read whose `set` is SET_LINKS or more and whose service
+// said it reads linked copies (`links: true`), never from the field's presence: a reader older than 11 hands on the
+// `links` a newer command stored, and a daemon of before B9 drops them. A `links` that is no list is read as none and an
+// entry that does not read is left out (N20), as the pin's readers leave one out (`is_link_record`): a linked copy is
+// never worth an unreadable board.
+//
+// The Task Board's B10 (M2; docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9): from the set's version
+// 10 every reader gives each outcome its `delivery`, what became of a notice sent for it as the reader judged it at its
+// read from sminos's own record (delivered, woken, owed, not delivered, or no longer owed with nothing kept), or null
+// where nothing was sent as a notice or the machine cannot judge. It is computed at the read and never stored, so no
+// reader older than 10 hands one on and no `set` or word of the service is asked: an outcome that carries one was
+// judged. A `delivery` that does not read is read as absent, as a reader that gives none: what became of a notice is
+// never worth an unreadable board. A sent notice's `event`, the log's event it appended, is the store's and MAWS reads
+// none of it.
 import * as z from 'zod';
 import { ATTACHED_KINDS } from '@shared/attached-files/kinds';
+import { LINKED_KINDS } from '@shared/attached-files/linked';
 import { codePoints, hasLoneSurrogate } from '@shared/sheet/text';
+import { DATE, isCalendarDay } from './day';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TASK_ID = /^t[1-9][0-9]*$/;
 const OUTCOME_KEY = /^t[1-9][0-9]*\.[1-9][0-9]*$/;
 const TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
-const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const TAG = /^[a-z0-9-]{1,32}$/;
 const AGENT_ID = /^[A-Za-z0-9_.@-]{1,128}$/;
 const AGENT_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -78,6 +112,64 @@ export const setTakesFiles = (set: number | undefined): boolean => set !== undef
  */
 export const readTakesFiles = (set: number | undefined, files: boolean | undefined): boolean => files === true && setTakesFiles(set);
 
+/** The set's version from which the door takes a `defer` and an `undefer` and a reader judges a task's `deferred` (B8). */
+export const SET_DEFERS = 8;
+
+/** Whether a read whose answer carried `set` is of a command that judges a deferral and takes a `defer` and an `undefer`. */
+export const setTakesDefer = (set: number | undefined): boolean => set !== undefined && set >= SET_DEFERS;
+
+// The set's version 8: a day as the pin writes it, YYYY-MM-DD. Whether it has come is never the model's to say (§41).
+const Day = z.string().regex(DATE);
+
+export { isCalendarDay }; // ./day.ts's, which imports nothing, so the live rigs' notice reader can load it
+
+/** The set's version from which the door takes a `dismiss` and a reader gives who closed a task (B8's M5). */
+export const SET_DISMISS = 9;
+
+/** Whether a read whose answer carried `set` is of a command that says who closed a task and takes a `dismiss`. */
+export const setTakesDismiss = (set: number | undefined): boolean => set !== undefined && set >= SET_DISMISS;
+
+/** The set's version from which the readers give a task's and an agent's comment's linked copies (`links`, B9). */
+export const SET_LINKS = 11;
+
+/** Whether a read whose answer carried `set` is of a command that copies a linked file and gives its record. */
+export const setTakesLinks = (set: number | undefined): boolean => set !== undefined && set >= SET_LINKS;
+
+/**
+ * Whether a read may be drawn with its linked copies (N17): the reader's `set` is SET_LINKS or more, and the service that
+ * answered said it reads linked copies. Nothing else decides it: a daemon of before B9 hands on the reader's `set` 11 with
+ * every `links` dropped, and knows no `taskBoard.linked`.
+ */
+export const readTakesLinks = (set: number | undefined, links: boolean | undefined): boolean => links === true && setTakesLinks(set);
+
+// A time in the store's form that the calendar and the clock have, as the pin's `_stamp_reads` reads one: year one onward,
+// a day its month has, no hour past 23 and no second past 59 (the round trip refuses each; the year is checked apart,
+// since year zero round-trips)
+const isStoreTime = (value: string): boolean => {
+  if (!TIME.test(value) || Number(value.slice(0, 4)) < 1) return false;
+  const at = new Date(value);
+  return !Number.isNaN(at.getTime()) && at.toISOString() === value;
+};
+
+// eslint-disable-next-line no-control-regex -- the control characters are what is refused
+const LINK_PATH = /^[^\x00-\x1f\x7f-\x9f]+$/;
+/**
+ * The set's version 11: a linked copy's record (§48), read as the pin's `is_link_record` reads one: the link's path, 1 to
+ * 1,024 code points with no control character and no lone surrogate; the copy's id, 64 hex; its kind, one of the nine;
+ * its size; and when it was made, a time the calendar and the clock have.
+ */
+export const BoardLinkSchema = z.object({
+  path: text(1, 1_024).refine((path) => LINK_PATH.test(path) && !hasLoneSurrogate(path), 'a link’s path'),
+  id: FileId,
+  kind: z.enum(LINKED_KINDS),
+  bytes: Int0,
+  at: Time.refine(isStoreTime, 'a time the calendar and the clock have'),
+});
+export type BoardLink = z.infer<typeof BoardLinkSchema>;
+// A task's or a comment's `links`, where it is there: `[]` where it is no list, and every entry that does not read left
+// out (N20), as the pin's `links_of` reads them
+const Links = z.preprocess((value) => (Array.isArray(value) ? value.filter((entry) => BoardLinkSchema.safeParse(entry).success) : []), z.array(BoardLinkSchema)).optional();
+
 const AgentSchema = z.object({ id: z.string().regex(AGENT_ID), name: nullable(z.string().regex(AGENT_NAME)) });
 const AskerSchema = z.object({ thread: nullable(Uuid), session: Uuid, alias: nullable(z.string()), agent: nullable(AgentSchema) });
 const CommentSchema = z.object({
@@ -89,8 +181,47 @@ const CommentSchema = z.object({
   outcome: nullable(OutcomeKey),
   files: ActFiles.optional(), // the set's version 7: an agent's own, a human's those of its outcome
   wordless: z.boolean().optional(), // the set's version 7: the text is the store's "(1 file)", not the human's words (Y13)
+  links: Links, // the set's version 11: an agent's own linked copies, a human's none; read only under readTakesLinks (N17)
 });
-const ClosedSchema = z.object({ how: z.enum(['done', 'declined', 'withdrawn']), seq: Int1, at: Time, text: text(0, 10_000) });
+/**
+ * The set's version 9: the session a session's done or reopen records (§43's `closer_reads`): its thread or null, the
+ * session, and its alias and project each a string or null, every member there.
+ */
+export const BoardCloserSchema = z.object({ thread: nullable(Uuid), session: Uuid, alias: nullable(z.string()), project: nullable(z.string()) });
+export type BoardCloser = z.infer<typeof BoardCloserSchema>;
+const closerReads = (value: unknown): boolean => BoardCloserSchema.safeParse(value).success;
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+// A closing as stored and as a reader gives it; from the set's version 9 with its closer (`by`), a session's done's, and
+// `dismissed`, the human's dismissal's. A `by` that does not read is the human's: it is read as absent (L35)
+const ClosedSchema = z.preprocess(
+  (value) => (isRecord(value) && 'by' in value && !closerReads(value.by) ? Object.fromEntries(Object.entries(value).filter(([name]) => name !== 'by')) : value),
+  z.object({ how: z.enum(['done', 'declined', 'withdrawn']), seq: Int1, at: Time, text: text(0, 10_000), by: BoardCloserSchema.optional(), dismissed: z.boolean().optional() }),
+);
+// An outcome's and a waiting row's `by` (the set's version 9): the closer of another session's done or reopen, null for
+// the human's acts and wherever it does not read (L35)
+const OutcomeBy = z.preprocess((value) => (value === undefined || value === null || closerReads(value) ? value : null), nullable(BoardCloserSchema).optional());
+// A text of the store that a reader's schema admits: at most 10,000 code points, with no lone surrogate
+const wellFormedText = text(0, 10_000).refine((value) => !hasLoneSurrogate(value), 'a lone surrogate');
+const entryOf = { how: z.literal('done'), seq: Int1, at: Time.refine(isStoreTime, 'a time the calendar and the clock have'), text: wellFormedText };
+/**
+ * An entry of a task's `closings` (the set's version 9), read as the pin's `closing_entry` reads it, a decoder of its own
+ * and not ClosedSchema: a done's closing with a positive `seq`, an `at` that is a real time and a well formed note, that is
+ * the human's dismissal (`dismissed` true; a `by` beside it dropped, its note being the human's) or a session's done (a
+ * `by` that reads; given without `dismissed`). A dismissal wins where both are there.
+ */
+export const BoardClosingEntrySchema = z.union([z.object({ ...entryOf, dismissed: z.literal(true) }), z.object({ ...entryOf, by: BoardCloserSchema })]);
+export type BoardClosingEntry = z.infer<typeof BoardClosingEntrySchema>;
+// A task's `closings`: every entry that does not read as one is left out, never failing the board (L35)
+const Closings = z.preprocess((value) => (Array.isArray(value) ? value.filter((entry) => BoardClosingEntrySchema.safeParse(entry).success) : value), z.array(BoardClosingEntrySchema));
+/**
+ * The set's version 8: the deferral that stands on a task (§38): the step's `seq` and time, the day it returns or null,
+ * the note, and the key of the outcome that told of it.
+ */
+export const BoardDeferralSchema = z.object({ seq: Int1, at: Time, until: nullable(Day), text: text(0, 10_000), outcome: OutcomeKey });
+export type BoardDeferral = z.infer<typeof BoardDeferralSchema>;
+// An outcome's `deferred` (the set's version 8): the day a deferral named, null on any other outcome
+const OutcomeDeferred = nullable(z.object({ until: nullable(Day) })).optional();
+
 // The set's version 6: the human's reopen of a closed task, with its reason ("" for none) and the closing it undid
 const ReopenSchema = z.object({ seq: Int1, at: Time, text: text(0, 10_000), was: ClosedSchema });
 export type BoardReopen = z.infer<typeof ReopenSchema>;
@@ -114,6 +245,17 @@ export const BoardSendSchema = nullable(
 );
 export type BoardSend = z.infer<typeof BoardSendSchema>;
 
+/**
+ * The set's version 10: what became of the notice sent for an outcome, as the reader judged it at its read (B10's §53):
+ * its state, the time sminos's receipt or the sending's own push gives (null for one still owed or no longer owed with
+ * nothing kept), and sminos's own word for the settlement (`sent?` and `woken?` among them; null where none is kept).
+ */
+// its time one the calendar and the clock have, since the line formats it (a shape alone lets `2026-13-01T…` through to a NaN)
+export const BoardDeliverySchema = z.object({ state: z.enum(['delivered', 'woken', 'owed', 'not-delivered', 'unknown']), at: nullable(Time.refine(isStoreTime, 'a time the calendar and the clock have')), answer: nullable(z.string()) });
+export type BoardDelivery = z.infer<typeof BoardDeliverySchema>;
+// An outcome's `delivery` (the set's version 10): the reader's judgment, or null; one that does not read is read as absent
+const OutcomeDelivery = z.preprocess((value) => (value === undefined || value === null || BoardDeliverySchema.safeParse(value).success ? value : undefined), nullable(BoardDeliverySchema).optional());
+
 const OutcomeSchema = z.object({
   key: OutcomeKey,
   seq: Int1,
@@ -128,6 +270,9 @@ const OutcomeSchema = z.object({
   endedLine: nullable(Time),
   form: Int1.optional(), // the set's version 6: the notice's form its telling takes (1 where the store has none)
   files: ActFiles.optional(), // the set's version 7: the files the human attached to the act
+  deferred: OutcomeDeferred, // the set's version 8: a deferral's day; dropped by the service from a read under 8 (L14)
+  by: OutcomeBy, // the set's version 9: who made another session's done or reopen; null for the human's and where it does not read
+  delivery: OutcomeDelivery, // the set's version 10: what became of the notice sent for it, judged at the read; absent where it does not read
 });
 export type BoardOutcome = z.infer<typeof OutcomeSchema>;
 
@@ -171,8 +316,14 @@ export const BoardTaskSchema = z.object({
   updatedAt: Time.optional(), // the set's version 6: when the task last changed; read only under setTakesReopen
   reopens: z.array(ReopenSchema).optional(), // the set's version 6: the human's reopens, oldest first; likewise
   files: TaskFiles.optional(), // the set's version 7: the task's files; read only under readTakesFiles
+  deferred: nullable(BoardDeferralSchema).optional(), // the set's version 8: the deferral that stands; the service drops it from a read under 8 (L14)
+  closings: Closings.optional(), // the set's version 9: the closings that made no outcome, oldest first; an entry that does not read left out (L35)
+  links: Links, // the set's version 11: the body's linked copies; an entry that does not read left out (N20); read only under readTakesLinks (N17)
 });
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
+
+/** Whether a task is deferred (B8's L17): its `deferred` is there and not null, which the service's rule makes safe to test. */
+export const isDeferred = (task: Pick<BoardTask, 'deferred'>): boolean => task.deferred !== undefined && task.deferred !== null;
 
 /** `sminos task list --json`, and `list --closed --json`. */
 export const BoardSnapshotSchema = z.object({ v: z.literal(1), seq: Int0, tasks: z.array(BoardTaskSchema), set: Int1.optional() });
@@ -205,6 +356,8 @@ export const BoardWaitingSchema = z.object({
       retold: nullable(Time).optional(),
       target: BoardTargetSchema,
       form: Int1.optional(), // the set's version 6
+      deferred: OutcomeDeferred, // the set's version 8
+      by: OutcomeBy, // the set's version 9
     }),
   ),
   set: Int1.optional(), // the set's version 6
@@ -239,6 +392,16 @@ export const BoardActLineSchema = z.discriminatedUnion('act', [
   // The set's version 6 (W11): the human's reopen of a closed task, naming the revision its card showed, with a reason
   // that may be empty and no `wake`, there being nobody to wake. A door older than 6 refuses the whole call that holds one.
   z.strictObject({ ...head, act: z.literal('reopen'), revision: Int1, text: actText(0) }),
+  // The set's version 8 (§38): the human's deferral, naming the revision the card showed, with a note that may be empty,
+  // the day it returns (a day the calendar has, or null for no date) and the wake choice; and the undefer, naming the
+  // task alone. Whether the day is still to come is the door's verdict, never the line's. A door older than 8 refuses the
+  // whole call that holds either.
+  z.strictObject({ ...head, act: z.literal('defer'), revision: Int1, text: actText(0), until: nullable(Day.refine(isCalendarDay, 'a day the calendar has')), wake: Wake }),
+  z.strictObject({ ...head, act: z.literal('undefer') }),
+  // The set's version 9 (§43): the human's dismissal, closing an open task as done with nobody told, naming the revision
+  // the card showed, with a note that may be empty, and no wake and no files. A door older than 9 refuses the whole call
+  // that holds one.
+  z.strictObject({ ...head, act: z.literal('dismiss'), revision: Int1, text: actText(0) }),
 ]);
 export type BoardActLine = z.infer<typeof BoardActLineSchema>;
 
@@ -285,6 +448,39 @@ export const BoardReopenVerdictSchema = z.union([
 export type BoardReopenVerdict = z.infer<typeof BoardReopenVerdictSchema>;
 
 /**
+ * The door's verdicts on a `defer` and an `undefer` (the set's version 8, §38). A defer applied makes an outcome and says
+ * how its asker is told; `stale` names an open task at another revision; `until-past` refuses a day that has come. An
+ * undefer applied, or `open` (no deferral stood), names the open task. Either is `closed` on a closed task, `unknown`
+ * for no such task, and `key-reused`. They stand apart from BoardVerdictSchema, as a reopen's do, since a changed member
+ * of that union would break the wire (L15): they ride `deferred`, beside the verdicts.
+ */
+export const BoardDeferVerdictSchema = z.union([
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('defer'), verdict: z.literal('applied'), task: TaskId, revision: Int1, state: z.literal('open'), outcome: OutcomeKey, told: z.enum(['now', 'wake', 'next-start', 'ended', 'maws']) }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('defer'), verdict: z.literal('stale'), task: TaskId, revision: Int1, state: z.literal('open') }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('undefer'), verdict: z.enum(['applied', 'open']), task: TaskId, revision: Int1, state: z.literal('open') }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['defer', 'undefer']), verdict: z.literal('closed'), task: TaskId, revision: Int1, state: z.enum(['done', 'declined', 'withdrawn']) }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['defer', 'undefer']), verdict: z.literal('unknown'), task: TaskId }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.enum(['defer', 'undefer']), verdict: z.literal('refused'), reason: z.literal('key-reused') }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('defer'), verdict: z.literal('refused'), reason: z.literal('until-past') }),
+]);
+export type BoardDeferVerdict = z.infer<typeof BoardDeferVerdictSchema>;
+
+/**
+ * The door's verdicts on a `dismiss` (the set's version 9, §43): applied, the task `done` at its revision, with no outcome
+ * and nobody told; `stale` names an open task at another revision; `closed` a closed one; `unknown`; and `key-reused`. They
+ * stand apart from BoardVerdictSchema, as a reopen's and a defer's do, since a changed member of that union would break the
+ * wire (L36): they ride `dismissed`, beside the verdicts.
+ */
+export const BoardDismissVerdictSchema = z.union([
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('dismiss'), verdict: z.literal('applied'), task: TaskId, revision: Int1, state: z.literal('done') }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('dismiss'), verdict: z.literal('stale'), task: TaskId, revision: Int1, state: z.literal('open') }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('dismiss'), verdict: z.literal('closed'), task: TaskId, revision: Int1, state: z.enum(['done', 'declined', 'withdrawn']) }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('dismiss'), verdict: z.literal('unknown'), task: TaskId }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('dismiss'), verdict: z.literal('refused'), reason: z.literal('key-reused') }),
+]);
+export type BoardDismissVerdict = z.infer<typeof BoardDismissVerdictSchema>;
+
+/**
  * The door's refusal of a line that names a file the store does not hold (the set's version 7, Y12), kept by its key. It
  * stands apart from BoardVerdictSchema as a reopen's verdict does, since a changed member of that union would break the
  * wire (Y21): a line answered so is named by its key in `fileMissing`, beside the verdicts.
@@ -308,27 +504,46 @@ const cannot = { ok: z.literal(false), why: BoardUnreadableSchema, detail: z.str
 
 // B7's Y23: the service that answered reads and stages files; absent from a service of before B7
 const takesFiles = z.literal(true).optional();
+// B8's L16: the service that answered judges and sends deferrals; absent from a service of before B8
+const takesDefers = z.literal(true).optional();
+// B8's L36: the service that answered sends dismissals; absent from a service of before B8's M5
+const takesDismisses = z.literal(true).optional();
+// B9's N17: the service that answered hands on a task's and a comment's linked copies and reads their bytes; absent from a
+// service of before B9
+const takesLinks = z.literal(true).optional();
 
 /**
  * The board, or why it cannot be read. `wakesMaws`: MAWS on this machine starts a MAWS-run session an act asked to
  * wake (P12); absent in everything B2 builds, and read as no. B3's service fills it. `files` (B7): the service reads and
- * stages files.
+ * stages files. `defers` (B8): the service hands on a task's deferral only from a reader that judged it, and sends a
+ * `defer` and an `undefer`. `dismisses` (B8's M5): the service sends a `dismiss`. `links` (B9): the service hands on
+ * linked copies and reads their bytes (`taskBoard.linked`).
  */
-export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: BoardSnapshotSchema, wakesMaws: z.boolean().optional(), files: takesFiles }), z.object(cannot)]);
+export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: BoardSnapshotSchema, wakesMaws: z.boolean().optional(), files: takesFiles, defers: takesDefers, dismisses: takesDismisses, links: takesLinks }), z.object(cannot)]);
 export type BoardRead = z.infer<typeof BoardReadSchema>;
 
+/**
+ * Whether a board read is drawn with its deferred tasks apart, under Later (B8's L16, K43): it was answered, by a service
+ * that said it judges deferrals (`defers`), over a reader of the set's version 8 or more. It is the read's own word, kept
+ * whatever the connection has become since, so a lost connection hides no task; whether a deferral can be sent is the
+ * connection's (`takesDeferOf`).
+ */
+export const showsLater = (read: BoardRead | null): boolean => read !== null && read.ok && read.defers === true && setTakesDefer(read.board.set);
+
 /** One task, none (the store holds no such task), or why it cannot be read. */
-export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema, set: Int1.optional(), files: takesFiles }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
+export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema, set: Int1.optional(), files: takesFiles, defers: takesDefers, dismisses: takesDismisses, links: takesLinks }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
 export type TaskRead = z.infer<typeof TaskReadSchema>;
 
 /**
  * What became of a call of the door: a verdict for each line, or why none was given. A reopen's verdict is in `reopened`
  * and every other in `verdicts`, each list in its lines' order; `reopened` is absent where the call held no reopen (W12).
  * B7's Y21: the keys of the lines the door refused `file-missing` are in `fileMissing`, in their lines' order, and absent
- * where none was.
+ * where none was. B8's L15: a `defer`'s and an `undefer`'s verdicts are in `deferred`, in their lines' order, absent where
+ * the call held neither. B8's L36: a `dismiss`'s verdicts are in `dismissed`, in their lines' order, absent where the
+ * call held none.
  */
 export const BoardActResultSchema = z.union([
-  z.object({ ok: z.literal(true), verdicts: z.array(BoardVerdictSchema), reopened: z.array(BoardReopenVerdictSchema).optional(), fileMissing: z.array(Uuid).optional() }),
+  z.object({ ok: z.literal(true), verdicts: z.array(BoardVerdictSchema), reopened: z.array(BoardReopenVerdictSchema).optional(), fileMissing: z.array(Uuid).optional(), deferred: z.array(BoardDeferVerdictSchema).optional(), dismissed: z.array(BoardDismissVerdictSchema).optional() }),
   z.object({ ok: z.literal(false), why: z.enum(['refused', 'busy', 'failed', 'not-installed', 'not-runnable', 'old-sminos']), message: z.string() }),
 ]);
 export type BoardActResult = z.infer<typeof BoardActResultSchema>;
@@ -346,6 +561,15 @@ export const BoardFileReadSchema = z.union([
   z.object({ ok: z.literal(false), why: z.enum(['gone', 'failed']) }),
 ]);
 export type BoardFileRead = z.infer<typeof BoardFileReadSchema>;
+
+// B9's §51: a page of a linked copy's bytes, as the service read them through `sminos task file` and holds them, or why
+// it has none: as a file's page, but of any of the nine kinds, read from the bytes. `gone`: no such copy, or bytes past
+// their kind's bound; `failed`: it could not be read now.
+export const BoardLinkedReadSchema = z.union([
+  z.object({ ok: z.literal(true), kind: z.enum(LINKED_KINDS), bytes: Int0, content: z.string() }),
+  z.object({ ok: z.literal(false), why: z.enum(['gone', 'failed']) }),
+]);
+export type BoardLinkedRead = z.infer<typeof BoardLinkedReadSchema>;
 
 /** Why a step of a staging was refused (§32): each with a sentence a card can show, holding no path. */
 export const BoardStageRefusalSchema = z.object({ ok: z.literal(false), why: z.enum(['busy', 'gone', 'too-large', 'kind', 'full', 'old-sminos', 'failed']), message: z.string() });

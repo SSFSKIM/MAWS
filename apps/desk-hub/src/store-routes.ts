@@ -26,6 +26,10 @@
 // (`GET storeBytesPath`), and its answers.
 //
 // M4 holds a browser's store subscription: `PUT` and `DELETE /api/store/push`, a session's alone (store-push.ts).
+//
+// H5 holds a member's read of their own count (`GET /api/store/waiting`, `StoreWaiting`), by either way in. The Worker
+// takes a list whose status says `waits`, and a notice with an `alias`, by H5's guards; the relay says so in its welcome
+// only for an upgrade this Worker routed (worker.ts, `RELAY_SOCKET_URL`).
 import {
   decodeStoreRequest,
   isHex64,
@@ -345,6 +349,7 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
   if (pathname === STORE_MEMBER_PATHS.session && method === 'GET') return result(await registry.storeSession(identity, asked));
   if (pathname === STORE_MEMBER_PATHS.session && method === 'DELETE') return result(await registry.storeSignOut(identity, asked), { 'Set-Cookie': endedCookie() });
   if (pathname === STORE_MEMBER_PATHS.machines && method === 'GET') return result(await registry.storeMachines(identity, asked));
+  if (pathname === STORE_MEMBER_PATHS.waiting && method === 'GET') return result(await registry.storeWaiting(identity, asked));
   // A body out of shape is refused after the way in, as on every route.
   if (pathname === STORE_MEMBER_PATHS.push && method === 'PUT') return result(await registry.storeKeepPush(identity, asked, body.value));
   if (pathname === STORE_MEMBER_PATHS.push && method === 'DELETE') return result(await registry.storeDropPush(identity, asked, body.value));
@@ -366,7 +371,8 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
     // Typed as the Registry answers it: the RPC's own typing of a press, whose lines are the kind's open shape, loses it.
     const admitted = (await registry.storeAdmitPress(identity, asked, ref, press)) as Awaited<ReturnType<Registry['storeAdmitPress']>>;
     if (!admitted.ok) return result(admitted);
-    const taken = await store.takePress(admitted.value.caller, admitted.value.press, admitted.value.verdict);
+    // Typed as the Store answers it, for the same reason: a view's lines are the kind's open shape.
+    const taken = (await store.takePress(admitted.value.caller, admitted.value.press, admitted.value.verdict)) as Awaited<ReturnType<Store['takePress']>>;
     return taken.ok ? json(taken.value.made ? 201 : 200, taken.value.view) : memberAnswer(taken);
   }
   // An upload is a write the Registry's pass must know of: the machine may never have made a store call of its own.
@@ -388,7 +394,7 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
       if (!isStoreMarkCall(body.value)) return refuseMember('bad-shape', 'the body is a StoreMarkCall');
       return memberAnswer(await store.mark(caller.value, body.value));
     case 'press':
-      return memberAnswer(await store.fate(member, at.key));
+      return memberAnswer(await store.fate(member, at.key, url.searchParams.get('lines') === '1'));
     case 'cancel':
       return memberAnswer(await store.cancel(member, at.key));
     case 'uploads': {

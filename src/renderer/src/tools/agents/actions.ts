@@ -33,7 +33,11 @@ function sessionAtClick(holds: (key: string) => boolean): AppSessionId | null {
 export function openSubagent(ref: SubagentRef): void {
   const store = useTranscriptStore.getState();
   const appSessionId = sessionAtClick((key) => store.activity(key).some((turn) => turn.subagents.some((r) => r.taskId === ref.taskId)));
-  if (appSessionId === null) return;
+  if (appSessionId !== null) openSubagentOf(appSessionId, ref);
+}
+
+/** Subagents (or Background work's widget) on the agent `ref` names in `appSessionId`: a mount that knows its session (Peers M3). */
+export function openSubagentOf(appSessionId: AppSessionId, ref: SubagentRef): void {
   if (ref.kind === 'workflow') {
     // a pinned tab still on another session follows this one first, as Subagents does. E7 (Design §2): the run's widget,
     // by the ref's task id and, when the Workflow result named it, its run id
@@ -54,10 +58,15 @@ export function openSubagent(ref: SubagentRef): void {
 export function openFullLog(cell: Cell): void {
   const store = useTranscriptStore.getState();
   const appSessionId = sessionAtClick((key) => cell.toolUseId !== null && (store.entries[key]?.state.index.toolUses.has(cell.toolUseId) ?? false));
-  if (appSessionId === null) return;
+  if (appSessionId !== null) openFullLogOf(appSessionId, cell, false);
+}
+
+/** "Open full log" for a cell of `appSessionId`; `named`, its Edit cell's file opens on that session too (Peers M3). */
+export function openFullLogOf(appSessionId: AppSessionId, cell: Cell, named = true): void {
   const detail = cell.detail;
   if (detail.kind === 'edit') {
-    registeredActions().openFile(detail.filePath, detail.hunks[0]?.newStart);
+    if (named) registeredActions().openFile(detail.filePath, detail.hunks[0]?.newStart, appSessionId);
+    else registeredActions().openFile(detail.filePath, detail.hunks[0]?.newStart);
     return;
   }
   const spill = detail.kind === 'shell' || detail.kind === 'mcp' || detail.kind === 'generic' ? detail.spill : null;

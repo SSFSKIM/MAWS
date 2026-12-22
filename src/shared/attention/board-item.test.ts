@@ -29,6 +29,17 @@ const task = (changes: Partial<Omit<BoardTask, 'target'>> & { target?: Partial<B
 const snapshot = (...tasks: BoardTask[]): BoardSnapshot => ({ v: 1, seq: 9, tasks });
 const sessions = (known: Record<string, AppSessionId>) => (engine: string) => known[engine] ?? null;
 
+describe('a deferred task (the Task Board’s B8: L17, K51)', () => {
+  it('marks no session: a deferred blocking task waits on nobody until its day, and marks its session again once it does not stand', () => {
+    const deferral = { seq: 7, at: '2026-11-27T16:20:00.000Z', until: '2099-12-10', text: 'after the release', outcome: 't1.1' };
+    const known = sessions({ [ASKER]: APP });
+    expect(boardItemsOf(snapshot(task({ deferred: deferral })), known).size).toBe(0);
+    expect(boardItemsOf(snapshot(task({ deferred: { ...deferral, until: null } })), known).size).toBe(0);
+    expect([...(boardItemsOf(snapshot(task({ deferred: null })), known).get(APP) ?? [])].map((item) => item.id)).toEqual([boardItemId('t1')]);
+    expect([...(boardItemsOf(snapshot(task({ deferred: deferral }), task({ id: 't9', deferred: null })), known).get(APP) ?? [])].map((item) => item.id)).toEqual([boardItemId('t9')]);
+  });
+});
+
 describe('a board item’s id', () => {
   it('is `board:<task>`, read back bare and as the address a window holds', () => {
     const id = boardItemId('t7');

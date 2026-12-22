@@ -108,6 +108,8 @@ export const INPUTS: Record<string, unknown> = {
   // The question sheet's C6.1: a view and a lookup of the same session, which has no record: no sheet, nothing named
   'sheet.view': { session: '00000000-0000-4000-8000-00000000c0b5' },
   'sheet.lookup': { session: '00000000-0000-4000-8000-00000000c0b5' },
+  // The question sheet's C9, Track V: a page of a video by a hash no record names, of a session with no record: gone
+  'sheet.file': { session: '00000000-0000-4000-8000-00000000c0b5', video: '0'.repeat(64), offset: 0, length: 1 },
 };
 
 // A command whose own handler refuses an input that names no real file: `side.screenshot.preview` reads an image under

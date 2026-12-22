@@ -184,6 +184,36 @@ describe('the spine and the checkouts composed under plain Node', () => {
     for (const { name } of bus.emitted) expect(REGISTRY.machineEvents, name).toContain(name);
   });
 
+  // The replay fixtures are read at the first listing, never on the load: a checkout's trees hold thousands of files, and
+  // every client of the daemon whose spine loads waits on the load (a client's hello is answered within 3 s or given up)
+  it('reads the checkout\'s replay fixtures at the first listing, not on the load', async () => {
+    writeFileSync(join(dir.path, 'package.json'), '{}'); // the app path is a checkout
+    const bus = fakeBus();
+    compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus);
+    const probe = join(dir.path, 'spikes/protocol-probe/fixtures');
+    mkdirSync(probe, { recursive: true });
+    writeFileSync(join(probe, 'after-the-load.jsonl'), readFileSync(JOURNAL));
+    const listed = await bus.invoke('session.replay.fixtures', undefined);
+    if (!listed.ok) throw new Error(listed.error.message);
+    expect(listed.value.fixtures.map(({ name, kind }) => ({ name, kind }))).toEqual([{ name: 'after-the-load', kind: 'journal' }]);
+  });
+
+  // A release or a yield (an older app's hello) may checkpoint the index but changes none of its rows: a first listing's
+  // seed under way when it begins writes no further fixture
+  it('writes no replay fixture once the spine\'s release has begun', async () => {
+    writeFileSync(join(dir.path, 'package.json'), '{}'); // the app path is a checkout
+    const probe = join(dir.path, 'spikes/protocol-probe/fixtures');
+    mkdirSync(probe, { recursive: true });
+    for (const name of ['a', 'b', 'c']) writeFileSync(join(probe, `${name}.jsonl`), readFileSync(JOURNAL));
+    const bus = fakeBus();
+    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus);
+    const listing = bus.invoke('session.replay.fixtures', undefined);
+    spine.releasing?.();
+    const listed = await listing;
+    if (!listed.ok) throw new Error(listed.error.message);
+    expect(listed.value.fixtures).toEqual([]);
+  });
+
   // P5 O3-D M2 (Interfaces §A, D26): a process that loads the spine more than once holds the lock itself and opens
   // each load's data under it; a second one-shot open in the same process would refuse itself
   it('opens a second load under the lock the process holds, after the first load stopped', async () => {
@@ -309,8 +339,10 @@ describe('the spine and the checkouts composed under plain Node', () => {
     const bus = fakeBus();
     const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus);
     expect(spine.sheetBindings?.ready()).toBe(true);
-    expect(spine.sheetBindings?.of(discovered)).toEqual({ appSessionId: found, launchedBy: null });
-    expect(spine.sheetBindings?.of(spawned)).toEqual({ appSessionId: launched.record.appId, launchedBy: 'member-spawner' });
+    // MAWS #974 (the L4 panel's scalpel-4#2): with the engine session the record names now, which the endpoint's members
+    // join a released member by
+    expect(spine.sheetBindings?.of(discovered)).toEqual({ appSessionId: found, launchedBy: null, engineSessionId: discovered });
+    expect(spine.sheetBindings?.of(spawned)).toEqual({ appSessionId: launched.record.appId, launchedBy: 'member-spawner', engineSessionId: spawned });
     expect(spine.sheetBindings?.of(unknown)).toBeNull();
     expect(await bus.main('sheet.session', { session: discovered })).toEqual({ ok: true, value: { placement: { appSessionId: found } } });
     expect(await bus.main('sheet.session', { session: spawned })).toEqual({ ok: true, value: { placement: { appSessionId: launched.record.appId, launchedBy: { member: 'member-spawner' } } } });

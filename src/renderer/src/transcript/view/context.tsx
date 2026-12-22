@@ -339,6 +339,10 @@ export interface TranscriptContextValue {
   // additive (board 525): who wrote a prompt, as the reader names them; null, or absent, where it is the reader's own
   // ("Your message"): a session another member owns names its owners
   promptAuthor?: (row: { id: string; messageUuid: string | null }) => string | null;
+  // additive (Peers M3, docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7): a mount that withholds the rows'
+  // acts that change the session (a bubble's Edit, a message's Reply, a listing's Message): 'answers' leaves only a
+  // waiting request's answer, 'none' leaves none; absent, every act is drawn as before
+  acts?: 'answers' | 'none';
   answerActions?: AnswerActionsSource; // additive (UX wave U3b): absent outside a mounted transcript, which places none
   editAbove?: EditAboveSource; // additive (UX wave U3b, landing 2): absent outside a mounted transcript, whose rows keep today's Edit
   findMarks?: FindMarks; // additive (UX wave U3b, landing 2, M10): absent outside a mounted transcript, whose rows are never marked

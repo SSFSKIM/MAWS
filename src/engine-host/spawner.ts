@@ -23,3 +23,16 @@ export function spawnerProcess(spawnedByMawsd: boolean, ppid: number, procStartO
   if (ppid === 1) return GONE;
   return { pid: ppid, procStart: procStartOf(ppid) ?? '' };
 }
+
+// MAWS #974 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-57): a private daemon (a profile other than
+// the default one) exits once its hosts park, and with it the watch on sminos's held listing that runs a released
+// session again for a message, so the engine host it spawns runs no idle release: mawsd names `off` here. The budget's
+// release still runs, marking the session with sminos first; the spine's held reader resumes it when the app opens.
+export const ENGINE_HOST_IDLE_RELEASE_ENV = 'MAWS_ENGINE_HOST_IDLE_RELEASE';
+
+// Whether this host may run the idle release; the variable is removed from `env` either way
+export function takeIdleReleaseAllowed(env: NodeJS.ProcessEnv): boolean {
+  const value = env[ENGINE_HOST_IDLE_RELEASE_ENV];
+  delete env[ENGINE_HOST_IDLE_RELEASE_ENV];
+  return value !== 'off';
+}

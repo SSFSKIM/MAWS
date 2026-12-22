@@ -2203,7 +2203,9 @@ async function settingsM1(app: ElectronApplication, page: Page) {
   const budget = () => row('supervisor.memoryBudget').locator('[role="switch"]');
   const budgetIs = async (on: boolean) => {
     await expect(budget(), `the memory budget ${on ? 'on' : 'off'}`).toHaveAttribute('aria-checked', String(on), { timeout: 5_000 });
-    for (const id of ['supervisor.limit', 'supervisor.stateful']) await expect(row(id), `${id} ${on ? 'drawn' : 'gone'}`).toHaveCount(on ? 1 : 0, { timeout: 5_000 });
+    await expect(row('supervisor.limit'), `supervisor.limit ${on ? 'drawn' : 'gone'}`).toHaveCount(on ? 1 : 0, { timeout: 5_000 });
+    // perf-under-load M14 (DL-21): from M14 the stateful row stays while the idle release is on, so off it is not read
+    if (on) await expect(row('supervisor.stateful'), 'supervisor.stateful drawn').toHaveCount(1, { timeout: 5_000 });
   };
   // the limit at its default: no limit set, the field empty, the default's size (a number of GB) its placeholder
   const limitField = row('supervisor.limit').locator('input');

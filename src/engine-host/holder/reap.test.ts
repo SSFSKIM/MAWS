@@ -68,6 +68,8 @@ function scene(opts: { outcome?: 'exited' | 'ignored'; gate?: Gate; leaseMs?: nu
     descendants: 0 as number | 'unreadable',
     reaped: [] as ReapReason[],
     cancelled: [] as ReapReason[],
+    byInterest: [] as boolean[], // perf-under-load M14: each cancellation's `vetoedByInterest`
+    mayTerm: null as (() => Promise<boolean>) | null, // the SIGTERM's gate the last signal handed the session
     ignored: 0,
     views: [] as ReapView[],
     logs: [] as string[],
@@ -80,14 +82,15 @@ function scene(opts: { outcome?: 'exited' | 'ignored'; gate?: Gate; leaseMs?: nu
     stateful: () => NONE,
     interest: () => s.interest,
     descendants: () => s.descendants,
-    reap: (reason) => {
+    reap: (reason, mayTerm) => {
       s.reaped.push(reason);
+      s.mayTerm = mayTerm;
       if (opts.outcome) return Promise.resolve(opts.outcome);
       return new Promise((resolve) => (s.settle = resolve));
     },
     now: () => Date.now(),
     log: (line) => void s.logs.push(line),
-    cancelled: (reason) => void s.cancelled.push(reason),
+    cancelled: (reason, byInterest) => void (s.cancelled.push(reason), s.byInterest.push(byInterest)),
     ignored: () => void (s.ignored += 1),
     changed: (view) => void s.views.push(view),
     leaseMs: opts.leaseMs ?? LEASE,
@@ -165,6 +168,41 @@ describe('no observer ever seen (owner Q1)', () => {
     expect(s.reaped).toEqual([]);
     expect(s.cancelled).toEqual(['idle']);
     expect(s.reap.state).toBe('idle');
+  });
+
+  // perf-under-load M14: the end_session cannot be recalled, but the fallback SIGTERM reads interest again; an idle reap
+  // withholds it as interest's veto (the row's clock kept when attention alone holds it), a budget reap does not
+  it('interest that returns after the signal withholds an idle reap’s SIGTERM as interest’s veto; a budget reap’s goes on', async () => {
+    const idle = scene();
+    idle.reap.due('idle');
+    idle.interest = true;
+    expect(await idle.mayTerm!()).toBe(false);
+    expect(idle.cancelled).toEqual(['idle']);
+    expect(idle.byInterest).toEqual([true]);
+    expect(idle.reap.state).toBe('idle');
+    expect(idle.logs.at(-1)).toMatch(/no SIGTERM: interest held/);
+    const budget = scene();
+    budget.reap.due('budget');
+    budget.interest = true;
+    expect(await budget.mayTerm!()).toBe(true);
+    expect(budget.cancelled).toEqual([]);
+  });
+
+  // MAWS #974 (the L4 panel's scalpel-1#1): a reap carries the engine session sminos was asked to hold for; a row that runs
+  // another (a /clear) is held at the due and at the step, and an idle reap's SIGTERM is withheld for it
+  it('holds a row that moved on from the engine session sminos was told of, and withholds an idle reap’s SIGTERM for it', async () => {
+    const held = scene();
+    held.status = status({ engineSessionId: 'eng-b' as never });
+    expect(held.reap.due('idle', 'eng-r')).toBe(false);
+    expect(held.reaped).toEqual([]);
+    expect(held.logs.at(-1)).toMatch(/held: it moved on from engine session eng-r/);
+    const signalled = scene();
+    expect(signalled.reap.due('idle', 'eng-r')).toBe(true);
+    expect(signalled.reaped).toEqual(['idle']);
+    signalled.status = status({ engineSessionId: 'eng-b' as never });
+    expect(await signalled.mayTerm!()).toBe(false);
+    expect(signalled.cancelled).toEqual(['idle']);
+    expect(signalled.logs.at(-1)).toMatch(/no SIGTERM: it moved on from engine session eng-r/);
   });
 
   it('a budget reap ignores interest and the keep mark (they exempt the idle release only), and nothing else', () => {

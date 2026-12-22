@@ -6,6 +6,7 @@ import { loadEngineJournal, loadJournal } from '../../test/support/fixtures';
 import { askSteerText } from '@shared/maws/ask';
 import { Normalizer, type NormalizerWarning } from './normalizer';
 import { spillPathOf } from './normalizer-support';
+import { JOIN_ONE } from '../../test/support/plugin-join-frames'; // board ticket 1120
 
 const APP = 'app-1' as AppSessionId;
 const SESSION = 'sess-1' as SessionId;
@@ -448,6 +449,23 @@ describe('normaliser: requests, responses and boundaries', () => {
     expect(events[3]).toMatchObject({ outcome: 'clear_and_implement' });
   });
 
+  // Board ticket 1120: the engine's plugin join question never holds the session, so its withdrawal (shown or still held)
+  // leaves no row: its card retiring is enough. Every other question's withdrawal keeps its request error row.
+  it('an engine withdrawal of the plugin join question raises nothing; another question’s raises the request error as before', () => {
+    const consent = structuredClone(JOIN_ONE);
+    consent.request_id = 'mods-1';
+    const input = consent.request.input as { questions: Record<string, unknown>[] };
+    input.questions = [{ ...input.questions[0]!, header: 'Mods' }];
+    const events = feed(make(), [
+      inRow(JOIN_ONE),
+      inRow({ type: 'control_cancel_request', request_id: 'join-1' }),
+      inRow(consent),
+      inRow({ type: 'control_cancel_request', request_id: 'mods-1' }),
+    ]);
+    expect(kinds(events)).toEqual(['question.requested', 'question.requested', 'error.raised']);
+    expect(events[2]).toMatchObject({ scope: 'request', message: 'question request withdrawn by the engine', code: 'abort', requestId: 'mods-1' });
+  });
+
   it('the broker\'s answer note (a meta row before our response) folds into permission.resolved.message', () => {
     const n = make();
     const events = feed(n, [
@@ -610,6 +628,44 @@ describe('normaliser: meta rows, system subtypes and the unknown', () => {
     expect(kinds(events)).toEqual(['notice.posted', 'notice.posted']);
     expect(events[0]).toMatchObject({ level: 'warning', text: 'Switched to Haiku: claude-x was not found', key: null });
     expect(events[1]).toMatchObject({ level: 'warning', text: 'Switched to Opus for this session', key: null });
+  });
+
+  // P5 E337 (spikes/protocol-probe/findings-p5-e337-engine.txt): the same rule for 2.1.337. The lost writes would show
+  // nowhere else (the engine's own line goes to stderr), so they are the run's last notice; a mod's placed rows have no
+  // surface that draws them.
+  it('P5 E337: the normal-use frames of 2.1.337 map knowingly, none unknown', () => {
+    const sys = (subtype: string, extra: Record<string, unknown>) => inRow({ type: 'system', subtype, session_id: 'sess-1', uuid: `s-${subtype}`, ...extra });
+    const events = feed(make(), [
+      sys('ui_placed', { rows: [{ plugin: 'notes', id: 'r1', request_id: 'p-1', after_uuid: 'm-1' }] }),
+      sys('session_writes_lost', { error_code: 'ENOSPC', lost: ['transcript'], transcript_session_ids: ['sess-1'] }),
+      sys('session_writes_lost', { error_code: 'EDQUOT', lost: ['transcript', 'global_config'] }),
+      sys('session_writes_lost', { error_code: 'EIO', lost: ['global_config'] }), // both sets are open
+    ]);
+    expect(kinds(events)).toEqual(['notice.posted', 'notice.posted', 'notice.posted']);
+    expect(events.map((e) => e.kind === 'notice.posted' && [e.level, e.key, e.text])).toEqual([
+      ['warning', 'session_writes_lost', 'Claude Code could not save part of the session\'s transcript because the disk was full. Resuming the session may miss part of the conversation. Free up space before the next run.'],
+      ['warning', 'session_writes_lost', 'Claude Code could not save part of a conversation\'s transcript or its changes to ~/.claude.json because the disk quota was used up. Resuming that conversation may miss part of it. Free up space before the next run.'],
+      ['warning', 'session_writes_lost', 'Claude Code could not save its changes to ~/.claude.json because of a disk error (EIO). Free up space before the next run.'],
+    ]);
+  });
+
+  // The frame comes at exit, and `/clear` gives the engine a new session id in the same process: the transcripts that
+  // lost lines may be an earlier conversation's, which resuming this session would not miss.
+  it('P5 E337: the lost-writes notice speaks of resuming this session only when its own transcript is among those that lost lines', () => {
+    const lost = (ids?: string[]) => inRow({
+      type: 'system', subtype: 'session_writes_lost', session_id: 'sess-2', uuid: `s-lost-${ids?.join('-') ?? 'none'}`, error_code: 'ENOSPC', lost: ['transcript'], ...(ids && { transcript_session_ids: ids }),
+    });
+    const events = feed(make(), [
+      lost(['sess-1', 'sess-2']), // this session's, and the one before a /clear
+      lost(['sess-1']), // only the one before a /clear
+      lost(), // none named
+    ]);
+    const elsewhere = 'Claude Code could not save part of a conversation\'s transcript because the disk was full. Resuming that conversation may miss part of it. Free up space before the next run.';
+    expect(events.map((e) => e.kind === 'notice.posted' && e.text)).toEqual([
+      'Claude Code could not save part of the session\'s transcript because the disk was full. Resuming the session may miss part of the conversation. Free up space before the next run.',
+      elsewhere,
+      elsewhere,
+    ]);
   });
 
   it('maps every named system subtype and the other top-level frames', () => {

@@ -69,7 +69,8 @@ describe('the sample’s census and detail read (perf-under-load M10)', () => {
       expect(parseTree(await runPs(PS_SAMPLE_ARGS, 'all')).get(child.pid!)).toEqual({ pid: child.pid, ppid: process.pid, stat: '', start: '', command: '' }); // three columns
       const tree = parseTree(await readDetail([process.pid, child.pid!]));
       expect(tree.get(process.pid)).toMatchObject({ ppid: process.ppid, start: expect.stringMatching(/^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}$/) });
-      expect(tree.get(child.pid!)).toMatchObject({ ppid: process.pid, command: 'sleep 30', stat: expect.stringMatching(/^[SR]/) });
+      // U: macOS's uninterruptible wait, which a hosted VM catches the child in mid-exec ("U<", run 47453918174)
+      expect(tree.get(child.pid!)).toMatchObject({ ppid: process.pid, command: 'sleep 30', stat: expect.stringMatching(/^[SRU]/) });
       expect([...tree.keys()].sort((x, y) => x - y)).toEqual([process.pid, child.pid!].sort((x, y) => x - y)); // the listed pids alone
     } finally {
       child.kill('SIGKILL');

@@ -108,6 +108,9 @@ function startState(intent: SetupIntent): string {
 // P2-A: what an acquisition that ran nothing leaves: the record and its conversation as they were.
 const UNTOUCHED: SetupResources = { worktree: null, record: 'kept', transcript: 'kept' };
 
+/** MAWS #974: the engine session an acquisition acts for, and who is told of each process its own resume launches. */
+export type AcquireBound = { engineSessionId: string; onLaunched?: () => void };
+
 export class SessionService {
   private setup: Setup | null = null;
   private readyPromise: Promise<void> | null = null;
@@ -800,7 +803,7 @@ export class SessionService {
     const joinable = early === null ? this.inflight.get(appSessionId) : undefined;
     if (joinable !== undefined && joinable.kind !== 'take-over' && args.message === null && this.deps.intents.get(appSessionId) === null) {
       const own = canonicalOptions(args.options);
-      if (own === '{}' || own === joinable.options) return joinable.guarded;
+      if (own === joinable.options || (own === '{}' && !joinable.speculative)) return joinable.guarded; // board 951: never a keystroke's
       const settled = () => this.startSession(appSessionId, args);
       return joinable.done.then(settled, settled);
     }
@@ -1061,9 +1064,13 @@ export class SessionService {
   // a run already in flight (a take-over excepted, and a run with other options: those wait for it, then run their
   // own), or runs the guarded resume, and answers after the launch: `ready`, a card, a refusal, or `failed`. Only owner
   // gestures call it (nothing on mount, on a poll or on a timer); `reason` is logged and nothing branches on it.
-  acquire(appSessionId: AppSessionId, reason: AcquireReason, options: StartOptions = {}): Promise<AcquireOutcome> {
+  // MAWS #974: `bound`, the engine session the caller acts for (the held reader's, sminos's word names it): a launch of
+  // this acquisition's own is refused, under the id's lock, where the record names another one now (a /clear, a
+  // continuation), since that session's messages are not the ones held; `onLaunched` is told of each process this
+  // acquisition's own resume launches (a join, or a session already ready, launches none)
+  acquire(appSessionId: AppSessionId, reason: AcquireReason, options: StartOptions = {}, bound?: AcquireBound): Promise<AcquireOutcome> {
     this.log(`acquire ${appSessionId} (${reason})`);
-    return this.acquireOrJoin(appSessionId, options, false);
+    return this.acquireOrJoin(appSessionId, options, false, bound);
   }
 
   // Observation set 4's review: `session.acquire` asked from another machine (the handler's context carries the
@@ -1076,15 +1083,17 @@ export class SessionService {
     return this.acquireOrJoin(appSessionId, options, true);
   }
 
-  private acquireOrJoin(appSessionId: AppSessionId, options: StartOptions, elsewhere: boolean): Promise<AcquireOutcome> {
+  private acquireOrJoin(appSessionId: AppSessionId, options: StartOptions, elsewhere: boolean, bound?: AcquireBound): Promise<AcquireOutcome> {
     const entry = this.inflight.get(appSessionId);
-    if (entry === undefined) return this.acquirable(appSessionId) ? this.acquireOnce(appSessionId, options, elsewhere) : this.refuseUnknown(appSessionId);
+    if (entry === undefined) return this.acquirable(appSessionId) ? this.acquireOnce(appSessionId, options, elsewhere, bound) : this.refuseUnknown(appSessionId);
     const own = canonicalOptions(options);
-    if (entry.kind !== 'take-over' && (own === '{}' || own === entry.options)) {
+    // board 951: an attempt never joins a speculative one unless it is one: a Send waits for the keystroke's, then runs its
+    // own under its own guards (the keystroke's typing-only `requireEmptyMessage` must never answer it)
+    if (entry.kind !== 'take-over' && (own === entry.options || (own === '{}' && !entry.speculative))) {
       entry.joinedByAcquisition(); // W2-A: the rest of a record start's phases stream tagged; this reply tells its end
       return entry.done.then((outcome) => (outcome.status === 'ready' ? { ...outcome, joined: true } : outcome));
     }
-    const settled = () => this.acquireOrJoin(appSessionId, options, elsewhere);
+    const settled = () => this.acquireOrJoin(appSessionId, options, elsewhere, bound);
     return entry.done.then(settled, settled);
   }
 
@@ -1107,25 +1116,30 @@ export class SessionService {
   }
 
   // One acquisition: registered in the caller's tick, its memory published (in flight, the last answer cleared), the
-  // steps run, and the answer remembered when it is a card, a missing directory or a failure.
-  private async acquireOnce(appSessionId: AppSessionId, options: StartOptions, elsewhere: boolean): Promise<AcquireOutcome> {
-    this.lastAttempt.delete(appSessionId);
+  // steps run, and the answer remembered when it is a card, a missing directory or a failure. Board 951: a speculative
+  // one (a keystroke's, ahead of Send) shows only that it is in flight: it clears the last answer only by reaching ready
+  // and remembers none, so nothing it meets reaches the digest before Send asks for itself.
+  private async acquireOnce(appSessionId: AppSessionId, options: StartOptions, elsewhere: boolean, bound?: AcquireBound): Promise<AcquireOutcome> {
+    const speculative = options.speculative === true;
+    if (!speculative) this.lastAttempt.delete(appSessionId);
     const registration = this.inflight.open(appSessionId, 'acquire', options);
     let outcome: AcquireOutcome;
     try {
-      outcome = await this.acquisition(appSessionId, options, registration, elsewhere);
+      outcome = await this.acquisition(appSessionId, options, registration, elsewhere, bound);
     } catch (error) {
-      this.remember(appSessionId, 'failed', error instanceof Error ? error.message : String(error));
+      if (!speculative) this.remember(appSessionId, 'failed', error instanceof Error ? error.message : String(error));
       registration.end({ error });
       throw error;
     }
-    if (outcome.status === 'needs_trust' || outcome.status === 'missing_directory') this.remember(appSessionId, outcome.status, null);
-    if (outcome.status === 'failed') this.remember(appSessionId, 'failed', outcome.message);
+    if (speculative) {
+      if (outcome.status === 'ready') this.lastAttempt.delete(appSessionId);
+    } else if (outcome.status === 'needs_trust' || outcome.status === 'missing_directory') this.remember(appSessionId, outcome.status, null);
+    else if (outcome.status === 'failed') this.remember(appSessionId, 'failed', outcome.message);
     registration.end({ outcome });
     return outcome;
   }
 
-  private async acquisition(appSessionId: AppSessionId, options: StartOptions, registration: Registration, elsewhere: boolean): Promise<AcquireOutcome> {
+  private async acquisition(appSessionId: AppSessionId, options: StartOptions, registration: Registration, elsewhere: boolean, bound?: AcquireBound): Promise<AcquireOutcome> {
     const s = await this.ready();
     if (!this.acquirable(appSessionId)) return this.refusal(appSessionId); // the intents are loaded only once ready
     // the watch before the reservation read, so a ready status landing between the two is not missed
@@ -1146,22 +1160,23 @@ export class SessionService {
     } finally {
       watch.dispose();
     }
-    return this.resumeForAcquisition(appSessionId, options, registration, elsewhere);
+    return this.resumeForAcquisition(appSessionId, options, registration, elsewhere, bound);
   }
 
   // The guarded resume under the id's lock and the `starting` mark, the record read again first: an archive or a delete
   // holds the same lock and may have run while the steps above waited. Nothing is retained (no message), so a card's
   // continuation is the caller's own next acquisition.
-  private async resumeForAcquisition(appSessionId: AppSessionId, options: StartOptions, registration: Registration, elsewhere: boolean): Promise<AcquireOutcome> {
+  private async resumeForAcquisition(appSessionId: AppSessionId, options: StartOptions, registration: Registration, elsewhere: boolean, bound?: AcquireBound): Promise<AcquireOutcome> {
     const release = await this.lock(appSessionId);
     this.starting.add(appSessionId);
     if (this.unrecovered !== null) this.startedSince.add(appSessionId); // E10
     try {
       const record = this.deps.index.sessions.get(appSessionId);
       if (record === null || this.deps.intents.get(appSessionId) !== null) return this.refusal(appSessionId);
+      if (bound !== undefined && record.engineSessionId !== bound.engineSessionId) return { status: 'refused', appSessionId, reason: 'no_engine_session', message: `the session runs engine session ${record.engineSessionId ?? 'none'} now, not ${bound.engineSessionId}` }; // MAWS #974
       const captured = capturingSetup(this.s, appSessionId, registration.tagged); // its phases stream tagged: the reply tells its end
       const setup = elsewhere ? heldToCeiling(captured.setup, appSessionId) : captured.setup; // observation set 4's review
-      const [guard, run] = await guardResumeStart(setup, record, { message: null, options }, this.resumeMessages);
+      const [guard, run] = await guardResumeStart(setup, record, { message: null, options, ...(bound?.onLaunched && { onLaunched: bound.onLaunched }) }, this.resumeMessages);
       registration.guard(guard);
       if (run === null) return acquireOutcomeOfGuard(guard);
       await run();
@@ -1309,13 +1324,25 @@ export class SessionService {
   }
 
   archive(appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean; eligible?: () => Promise<boolean>; stillEligible?: () => boolean } = {}): Promise<ArchiveOutcome> {
-    return this.serial(appSessionId, async () => archiveRecord(await this.ready(), appSessionId, opts));
+    return this.serial(appSessionId, async () => {
+      const outcome = await archiveRecord(await this.ready(), appSessionId, opts);
+      if ('archived' in outcome) this.endRelease(this.deps.index.sessions.get(appSessionId)); // MAWS #974
+      return outcome;
+    });
+  }
+
+  // MAWS #974: the person is done with the session, so sminos's release of it ends (`release --end`, release-end.ts),
+  // whether MAWS released it or not: on a session with no mark sminos changes nothing
+  private endRelease(record: { engineSessionId: string | null; directory: string } | null): void {
+    if (record !== null && record.engineSessionId !== null) this.deps.releaseEnd?.({ session: record.engineSessionId, cwd: record.directory });
   }
 
   remove(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteOutcome> {
     return this.serial(appSessionId, async () => {
+      const retiring = this.deps.index.sessions.get(appSessionId); // MAWS #974: read before the record goes
       const outcome = await deleteRecord(await this.ready(), { manifests: this.manifests, trash: this.deps.trash }, appSessionId, stopIfLive);
       if (outcome.status === 'deleted') {
+        this.endRelease(retiring); // MAWS #974
         await this.rewinds.clear(appSessionId); // P5 O3-D M4: no conversation to repair
         // P5 O12 M11: the spawner's proof goes with the record; one left behind names a session that is gone
         await this.spawnerProofs.remove(appSessionId).catch((error: unknown) => this.log(`the spawner's proof of ${appSessionId} was not removed: ${error instanceof Error ? error.message : String(error)}`));

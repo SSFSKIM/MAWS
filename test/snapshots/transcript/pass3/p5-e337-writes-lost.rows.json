@@ -1,0 +1,83 @@
+[
+  {
+    "at": "2026-12-07T02:44:54.821Z",
+    "id": "time:turn:7ea34e9c-6fb0-4692-90db-1acd8c53493a",
+    "kind": "time",
+    "label": "Dec 7, 2026 2:44 AM",
+    "turnId": "turn:7ea34e9c-6fb0-4692-90db-1acd8c53493a"
+  },
+  {
+    "at": "2026-12-07T02:44:54.821Z",
+    "attachments": [],
+    "dropped": false,
+    "editable": true,
+    "id": "user:7ea34e9c-6fb0-4692-90db-1acd8c53493a",
+    "kind": "user",
+    "lines": 1,
+    "messageUuid": "7ea34e9c-6fb0-4692-90db-1acd8c53493a",
+    "placeholders": [],
+    "steer": false,
+    "text": "Reply with exactly E337 OK",
+    "turnId": "turn:7ea34e9c-6fb0-4692-90db-1acd8c53493a"
+  },
+  {
+    "at": "2026-12-07T02:44:56.015Z",
+    "blockIndex": 0,
+    "id": "text:msg_stub_3:0",
+    "kind": "assistant_text",
+    "live": false,
+    "markdown": "E337 OK",
+    "messageUuid": "a290dae2-d52e-4c82-95a1-30fcd3709a72",
+    "model": "claude-haiku-5-5",
+    "phase": "answer",
+    "turnId": "turn:7ea34e9c-6fb0-4692-90db-1acd8c53493a"
+  },
+  {
+    "at": "2026-12-07T02:44:56.211Z",
+    "attachments": [],
+    "dropped": false,
+    "editable": true,
+    "id": "user:2216759a-c6c6-49a8-b29c-c5f66e8982d7",
+    "kind": "user",
+    "lines": 1,
+    "messageUuid": "2216759a-c6c6-49a8-b29c-c5f66e8982d7",
+    "placeholders": [],
+    "steer": false,
+    "text": "Reply with exactly E337 OK",
+    "turnId": "turn:2216759a-c6c6-49a8-b29c-c5f66e8982d7"
+  },
+  {
+    "at": "2026-12-07T02:44:56.508Z",
+    "blockIndex": 0,
+    "id": "text:msg_stub_5:0",
+    "kind": "assistant_text",
+    "live": false,
+    "markdown": "E337 OK",
+    "messageUuid": "1367c759-a5d7-4c17-a824-c851cbbb29e3",
+    "model": "claude-haiku-5-5",
+    "phase": "answer",
+    "turnId": "turn:2216759a-c6c6-49a8-b29c-c5f66e8982d7"
+  },
+  {
+    "at": "2026-12-07T02:44:56.605Z",
+    "attempt": null,
+    "id": "error:replay:journal:45:0",
+    "kind": "error",
+    "lostAttentionCount": null,
+    "scope": "notice",
+    "severity": "notice",
+    "text": "Claude Code could not save part of the session's transcript because the disk was full. Resuming the session may miss part of the conversation. Free up space before the next run.",
+    "turnId": null
+  },
+  {
+    "at": "2026-12-07T02:44:56.954Z",
+    "attempt": null,
+    "id": "error:replay:journal:46:0",
+    "kind": "error",
+    "lostAttentionCount": 0,
+    "scope": "exit",
+    "severity": "notice",
+    "text": "Session process exited (unknown)",
+    "turnId": null
+  }
+]

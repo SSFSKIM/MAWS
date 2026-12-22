@@ -102,3 +102,5 @@ export const CLIENT_HEADER = 'X-Desk-Client';
 /** The machine's ref (RL DL 19) the Worker resolved for an RL1 socket or an app's socket to the machine (O11 M6): the
  * ref-addressed `Machine` object keeps it as its own. */
 export const REF_HEADER = 'X-Desk-Machine-Ref';
+/** The calling peer machine's ref resolved by the Worker for `GET /machine/peer/:ref` (Phase 3). */
+export const PEER_REF_HEADER = 'X-Desk-Peer-Ref';

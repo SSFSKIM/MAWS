@@ -1,6 +1,6 @@
 // The question sheet's MAWS-run live check (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, M6 and
 // Concrete Steps' M6 table): every clause of "The gates, by clause" seen in the running system, the app built from this
-// checkout, the pinned engine and the real sminos of a doperpowers checkout, one test per scene. A driver, not a test of
+// checkout, the engine the owner runs and the real sminos of a doperpowers checkout, one test per scene. A driver, not a test of
 // any group: this file is not a *.spec.ts, so no e2e group collects it; its own config (e2e/sheet-maws-live.config.ts)
 // is the whole selection. It runs on demand on a Mac whose console session is logged in (it opens app windows), under
 // the load rule, with tmux and python3 (3.10 or later):
@@ -8,10 +8,20 @@
 //   pnpm install && scripts/e2e-build.sh plain
 //   SHEET_LIVE_DOPERPOWERS=<doperpowers at the commit of main that holds M1> \
 //   SHEET_LIVE_DOPERPOWERS_OLD=<doperpowers before M1 (scene 16's plugin)> \
-//   SHEET_LIVE_ENGINE=<the pinned engine's binary> SHEET_LIVE_OUT=<a new directory outside the repository> \
+//   SHEET_LIVE_ENGINE=<the engine the owner runs> SHEET_LIVE_OUT=<a new directory outside the repository> \
 //   [SHEET_LIVE_FEATURES=<a feature-gate cache for the scratch config>] [SHEET_LIVE_GATEWAY=<the real model's Messages API,
-//   else the relay's loopback address>] [SHEET_LIVE_CAP_USD=<at most 0.5>] [SHEET_LIVE_KEEP=1] \
-//     pnpm exec playwright test --config e2e/sheet-maws-live.config.ts
+//   else the relay's loopback address>] SHEET_LIVE_CAP_USD=<the run's budget, at most 0.5> [SHEET_LIVE_KEEP=1] \
+//     pnpm exec playwright test --config e2e/sheet-maws-live.config.ts [-g '\[c9-html\]' | -g '\[c9-video\]']
+//
+// The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16) adds the `[c9-html]` scene, a
+// session of its own on the real model that rests on no scene before it: `-g '\[c9-html\]'` runs it alone (the world
+// still needs SHEET_LIVE_DOPERPOWERS_OLD, which that scene never loads; the same checkout serves). It reads its question
+// in the app and then on a page paired to the same scratch machine, which needs `pnpm --filter sheet-page build` and
+// Playwright's Chromium. Before its first paid request a preflight shows the gateway serves the model the guard's price is
+// for (e2e/support/sheet-live.ts's GUARD_BOUND says what the cap then bounds), and a request the guard refuses fails it.
+// Track V's M8 adds the `[c9-video]` scene, likewise a session of its own (`-g '\[c9-video\]'` runs it alone): before its
+// first paid request it reads SHEET_LIVE_ENGINE's build and the loaded plugin's VIDEO_ROUTE_BUILDS (2.1.337 its first),
+// and stops, having spent nothing, where the build is not on the list.
 //
 // Every scene but 12, 13 and 20 is answered by the scripted model (e2e/support/model-stub.ts's script, below), so it
 // spends nothing and every request the model was sent is on record; 12, 13 and 20 go on to the gateway's real model under
@@ -54,7 +64,7 @@ import { reachMachine } from '../src/mawsd/machine-client';
 import { sheetOfSrc } from '../src/shared/ipc/schema/channel';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
-import { startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
+import { offersTool, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
 import { processesNaming } from './support/processes';
 import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/sheet-look';
@@ -62,9 +72,15 @@ import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import { installToHumanPlugin } from '../test/support/to-human-plugin';
 import {
-  deliveriesIn, inboxLines, lastUserText, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, recordState, ringLines, ringRows, settingsOfSpawn, spawnRows, textsOf, transcriptRows,
-  spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig, type MawsScratch, type RecordState, type Scratch,
+  commitOf, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, liveGuard, recordState, sheetCalls, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, SHEET_TOOL, Terminals,
+  type LiveConfig, type RecordState, type Scratch,
 } from './support/sheet-live';
+import {
+  deliveriesIn, lastUserText, mawsJournal, mawsLiveConfig, mawsScratchRoot, messagesOf, metaRows, outUsers, removeMawsScratch, ringLines, ringRows, settingsOfSpawn, spawnRows, textsOf, writeMawsScratch,
+  type JournalRow, type MawsLiveConfig, type MawsScratch,
+} from './support/sheet-live-maws';
+import { columnsPictured, pageDaemon, placedRead, previewsRead } from './support/sheet-live-c9-surfaces';
+import { LIVE_HTML, liveHtmlShape, liveVideoShape, refusalsShape, videoSetup, withBroadRead, type LiveQuestion } from './support/sheet-live-c9';
 
 const TURN_MS = 180_000; // a scripted turn and what follows it on a loaded Mac
 const STAMP_SLACK_MS = 25; // two journal stamps compared against a wait the host armed between them
@@ -76,9 +92,6 @@ const PASS_SLACK_MS = 1_000; // past a pass's due time, for the pass itself on a
 // project's files): a wait past a teller's pass that wrote no line covers that retry
 const TELLER_QUIET_MS = 5_000 + PASS_SLACK_MS;
 const SEND_LINE = 'From the human, through the question tool, not from your coordinator'; // the tool's send to a running subagent opens with it (M2's W10)
-// The real model: the smallest, priced per million tokens (input, output, cache write, cache read) for its usage numbers
-const REAL_MODEL = 'claude-haiku-5-5';
-const REAL_PRICE = { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 };
 const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 type Entry = { question: string; header?: string; options: { label: string }[] };
@@ -245,6 +258,11 @@ function tailParts(r: ModelRequest): { text: string; results: string[] } {
   return { text: blocks.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('\n'), results: blocks.filter((b) => b.type === 'tool_result').map((b) => b.tool_use_id ?? '') };
 }
 
+/** Whether a scripted answer calls the sheet's tool. */
+function callsSheet(turn: StubAnswer): boolean {
+  return turn !== undefined && !('then' in turn) && 'blocks' in turn && turn.blocks.some((b) => b.type === 'tool_use' && b.name === SHEET_TOOL);
+}
+
 function script(r: ModelRequest): StubAnswer {
   const w = world;
   if (w === null) return undefined;
@@ -260,7 +278,14 @@ function script(r: ModelRequest): StubAnswer {
     return held ?? textTurn('Read the sheet’s answers.');
   }
   // a call's result is matched by its call's id (a result's own text may quote another call's), a prompt by its words
-  for (const [needle, answer] of RULES) if (needle.startsWith('toolu_') ? results.some((id) => id.startsWith(needle)) : text.includes(needle)) return answer(r);
+  for (const [needle, answer] of RULES) {
+    if (!(needle.startsWith('toolu_') ? results.some((id) => id.startsWith(needle)) : text.includes(needle))) continue;
+    const turn = answer(r);
+    // a scripted call of the sheet's tool where the session was not offered it (its plugin's tool did not load): the
+    // scene fails naming the request (scene's check), as the paid scenes' guard refuses such a request
+    if (callsSheet(turn) && !offersTool(r.body, SHEET_TOOL)) r.error = `unoffered: request ${r.n} does not offer ${SHEET_TOOL} to the model, so the scripted call cannot reach it`;
+    return turn;
+  }
   r.error = `unscripted: ${JSON.stringify({ results, text: text.slice(-200) })}`; // kept in requests.jsonl: what the fixed text answered
   return undefined; // the fixed text: a task's notification, "go on", anything unscripted
 }
@@ -271,60 +296,71 @@ const test = base.extend<{ w: World }, { worldW: World }>({
     async ({}, use) => {
       const cfg = mawsLiveConfig();
       mkdirSync(cfg.out, { recursive: true });
-      const s = writeMawsScratch(cfg);
-      const stub = await startModelStub('ok', { script, forward: { url: cfg.gateway, model: REAL_MODEL, price: REAL_PRICE, capUsd: cfg.capUsd } });
-      const launch = (extra: Record<string, string> = {}) =>
-        launchMaws({
-          userData: s.userData,
-          keepConfigHome: true,
-          defaultRoute: 'gateway',
-          env: {
-            CLAUDE_CONFIG_DIR: s.config,
-            SMINOS_HOME: s.sminosHome,
-            MAWS_SMINOS_CLI: join(cfg.doperpowers, 'sminos/bin/sminos'),
-            MAWS_E2E_ENGINE_BIN: s.engine,
-            MAWS_RELAY_URL: stub.url,
-            MAWS_E2E_PRESTART: '1',
-            MAWS_SHEET_PAGE: '0',
-            MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS),
-            MAWS_SPINE_QUIET_MS: String(3 * 60 * 60_000), // the spine stays loaded through the run, as an owner's does while a session runs
-            ...extra,
+      // MAWS issue 1124: the scratch root is removed however the run ends, a setup that failed included, once everything
+      // that could still write under it has ended (removeMawsScratch); the run's own failure is the one reported first
+      await releasing(async (own) => {
+        const root = mawsScratchRoot();
+        own('the scratch root', () => removeMawsScratch(root, cfg.keep));
+        const s = writeMawsScratch(cfg, root);
+        // the real model's requests through the run's guard: the smallest model, each priced from its own usage numbers,
+        // its prompt bounded by the gateway's count (e2e/support/sheet-live.ts's liveGuard)
+        const stub = await liveGuard(cfg.gateway, cfg.capUsd, script);
+        const launch = (extra: Record<string, string> = {}) =>
+          launchMaws({
+            userData: s.userData,
+            keepConfigHome: true,
+            defaultRoute: 'gateway',
+            env: {
+              CLAUDE_CONFIG_DIR: s.config,
+              SMINOS_HOME: s.sminosHome,
+              MAWS_SMINOS_CLI: join(cfg.doperpowers, 'sminos/bin/sminos'),
+              MAWS_E2E_ENGINE_BIN: s.engine,
+              MAWS_RELAY_URL: stub.url,
+              MAWS_E2E_PRESTART: '1',
+              MAWS_SHEET_PAGE: '0',
+              MAWS_MACHINE_NAME: 'studio', // a picture names no runner
+              MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS),
+              MAWS_SPINE_QUIET_MS: String(3 * 60 * 60_000), // the spine stays loaded through the run, as an owner's does while a session runs
+              ...extra,
+            },
+            prepare: ({ userData }) => {
+              // "Default" is every new chat's question tool unless a scene says otherwise (18 and 19 set MAWS's)
+              if (!existsSync(join(userData, 'machine-session-defaults.json'))) writeFileSync(join(userData, 'machine-session-defaults.json'), JSON.stringify({ version: 1, mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } }));
+            },
+          });
+        const maws = await launch();
+        const w: World = {
+          cfg, s, stub, maws, page: maws.page, sessions: new Map(), holds: new Map(), real: new Set(), gates: s.gates,
+          // the launch's cleanup ends the profile's processes (mawsd and its hosts among them) and keeps the given profile
+          async relaunch(env = {}) {
+            await w.maws.cleanup();
+            w.maws = await launch(env);
+            w.page = w.maws.page;
           },
-          prepare: ({ userData }) => {
-            // "Default" is every new chat's question tool unless a scene says otherwise (18 and 19 set MAWS's)
-            if (!existsSync(join(userData, 'machine-session-defaults.json'))) writeFileSync(join(userData, 'machine-session-defaults.json'), JSON.stringify({ version: 1, mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } }));
-          },
-        });
-      const maws = await launch();
-      const w: World = {
-        cfg, s, stub, maws, page: maws.page, sessions: new Map(), holds: new Map(), real: new Set(), gates: s.gates,
-        // the launch's cleanup ends the profile's processes (mawsd and its hosts among them) and keeps the given profile
-        async relaunch(env = {}) {
-          await w.maws.cleanup();
-          w.maws = await launch(env);
-          w.page = w.maws.page;
-        },
-      };
-      world = w;
-      log('setup', { ok: true, admissionLoad: loadavg().map((n) => n.toFixed(2)), engine: versionOf(cfg.engine), sminos: pluginVersion(s.plugins.main), sminosOld: pluginVersion(s.plugins.old), root: '<scratch>' });
-      let unkept: unknown = null;
-      try {
-        await use(w);
-      } finally {
-        // the evidence before anything ends; a run whose evidence cannot be written fails, after its cleanup
+        };
+        world = w;
+        let unkept: unknown = null;
         try {
-          keepEvidence(w);
-        } catch (error) {
-          unkept = error;
+          // within the teardown's reach: a setup that fails once the app runs ends it before the root is removed
+          log('setup', { ok: true, admissionLoad: loadavg().map((n) => n.toFixed(2)), engine: versionOf(cfg.engine), sminos: pluginVersion(s.plugins.main), sminosOld: pluginVersion(s.plugins.old), root: '<scratch>' });
+          await use(w);
+        } finally {
+          // the evidence before anything ends; a run whose evidence cannot be written fails, after its cleanup
+          try {
+            keepEvidence(w);
+          } catch (error) {
+            unkept = error;
+          }
+          for (const hold of w.holds.values()) hold.release();
+          await w.maws.cleanup().catch((error: unknown) => console.error('[sheet-maws-live] the app’s cleanup', error));
+          await stub.finish(SETTLE_MS); // what is in flight booked before the spend is written
+          await stub.close();
+          log('teardown', { ok: unkept === null, spentUsd: stub.spentUsd(), reservedUsd: stub.reservedUsd(), forwarded: stub.requests.filter((r) => r.answered === 'forwarded').length, refused: stub.requests.filter((r) => r.answered === 'refused').length, ...(unkept !== null && { evidence: String(unkept) }) });
+          world = null;
         }
-        for (const hold of w.holds.values()) hold.release();
-        await w.maws.cleanup().catch((error: unknown) => console.error('[sheet-maws-live] the app’s cleanup', error));
-        await stub.close();
-        log('teardown', { ok: unkept === null, spentUsd: stub.spentUsd(), reservedUsd: stub.reservedUsd(), forwarded: stub.requests.filter((r) => r.answered === 'forwarded').length, refused: stub.requests.filter((r) => r.answered === 'refused').length, ...(unkept !== null && { evidence: String(unkept) }) });
-        world = null;
-        if (!cfg.keep) execFileSync('/bin/rm', ['-rf', s.root]);
-      }
-      if (unkept !== null) throw new Error(`the run’s evidence could not be kept: ${String(unkept)}`);
+        if (unkept !== null) throw new Error(`the run’s evidence could not be kept: ${String(unkept)}`);
+        guardClean(stub); // the guard's whole verdict once it has finished: a halt, or any request it refused
+      });
     },
     { scope: 'worker', timeout: 5 * 60_000 },
   ],
@@ -355,8 +391,11 @@ function snapshot(w: World, label: string): string {
  * of each window and a snapshot, and thrown. */
 async function scene(w: World, name: string, body: (note: (step: string, evidence?: Record<string, unknown>) => void) => Promise<void>): Promise<void> {
   const note = (step: string, evidence: Record<string, unknown> = {}) => log(`${name}/${step}`, { ok: true, snapshot: snapshot(w, `${name}-${step}`), ...evidence });
+  const from = w.stub.requests.length;
   try {
     await body(note);
+    const unoffered = w.stub.requests.slice(from).find((r) => r.error?.startsWith('unoffered:'));
+    if (unoffered) throw new Error(unoffered.error);
     log(name, { ok: true, spentUsd: w.stub.spentUsd() });
   } catch (error) {
     log(name, { ok: false, snapshot: snapshot(w, `${name}-FAILED`), error: String(error).slice(0, 6_000) });
@@ -1141,7 +1180,7 @@ test('scene 10: a terminal session answered while closed, resumed in MAWS with i
     const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'en_US.UTF-8', TERM: 'xterm-256color', HOME: w.s.home, CLAUDE_CONFIG_DIR: w.s.config, SMINOS_HOME: w.s.sminosHome, CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '1', SMINOS_QUESTION_SHEET: '1', DISABLE_AUTOUPDATER: '1', ANTHROPIC_BASE_URL: w.stub.url, ANTHROPIC_AUTH_TOKEN: 'stand-in' };
     const envFile = join(w.s.root, 'env');
     writeFileSync(envFile, Object.entries(env).map(([k, v]) => `export ${k}='${v.replaceAll("'", `'\\''`)}'\n`).join(''), { mode: 0o600 });
-    const cfg: LiveConfig = { doperpowers: w.cfg.doperpowers, out: w.cfg.out, claude: w.cfg.engine, model: 'haiku', gateway: {}, keep: false };
+    const cfg: LiveConfig = { doperpowers: w.cfg.doperpowers, out: w.cfg.out, claude: w.cfg.engine, model: 'haiku', gateway: {}, capUsd: w.cfg.capUsd, keep: false };
     const terminals = new Terminals(cfg, { ...scratchOf(w), work: dir, envFile, plugin: w.s.plugins.main });
     const t: Session = { scene: 'T', dir, appId: '' as AppSessionId, sid: '', sids: [] };
     // C2's stand-in surface, as C3's driver runs it: a terminal takes the sheet only while a surface is alive (MAWS's own
@@ -1531,6 +1570,135 @@ test('scene 17: the channel shows q1 and its outcome once (A.m)', async ({ w }) 
     expect(forQ1.map((e) => (e as { kind?: string }).kind).sort(), 'one question entry and one answered entry for q1').toEqual(['answered', 'question']);
     note('channel', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind) });
     // A.n, a session set to MAWS still asking with `ask`, ended at C7's flip: scene 18 holds what such a session gets now
+  });
+});
+
+// The question sheet's C9, Track H's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M4 and E16): a
+// MAWS-run session on the real model asks one question whose two options' previews are HTML (e2e/support/sheet-live-c9.ts's
+// LIVE_HTML), in a folder of its own; the record keeps the marker on the two; the app's side sheet runs each in a frame
+// and draws the Markdown preview's and the context's blocks as text; then a page paired to the same scratch machine does
+// the same, by the same steps (previewsRead). It rests on no scene before it.
+test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML previews; each runs in a frame in the app and on the page (C9: L2, Acceptance 21)', async ({ w, browser }) => {
+  await scene(w, 'c9-html', async (note) => {
+    // before its first request: the plugin it loads and what it was given
+    const given = { doperpowers: commitOf(w.cfg.doperpowers), sminos: pluginVersion(w.s.plugins.main), capUsd: w.cfg.capUsd, engine: versionOf(w.cfg.engine) };
+    console.log(`[sheet-maws-live c9-html] plugin ${given.doperpowers}, cap US$${given.capUsd}`);
+    note('given', { ...given, bound: GUARD_BOUND, ...spend(w) });
+    // every request from here is the scene's: one the guard refused, or its halt, fails it, naming it, through the turn's
+    // end and before the scene passes
+    const ours = w.stub.requests.length;
+    const refusals = () => guardClean(w.stub, w.stub.requests.slice(ours));
+    w.real.add(w.s.projects[17]!);
+    const h = await startSession(w, 'C9', 18, LIVE_HTML.prompt(SHEET_TOOL));
+    await until('C9 asked', TURN_MS, () => {
+      refusals();
+      return state(w, h).questions.length >= 1 || null;
+    });
+    await idle(w, h);
+    refusals();
+    const question = state(w, h).questions[0]! as Parameters<typeof liveHtmlShape>[0];
+    const shape = liveHtmlShape(question);
+    note('asked', { ...spend(w), question: question.id, shape: shape.shape });
+    expect(shape.ok, `the two HTML previews marked, each whole, and the Markdown one and the context as given: ${JSON.stringify(shape.shape)}`).toBe(true);
+
+    await openCard(w, h, question.id);
+    const app = await previewsRead(w.page, sheetTool(w.page), question.id, 'app');
+    const appPicture = await columnsPictured(w.page, cardOf(w.page, question.id), join(w.cfg.out, 'c9-html-app.png'));
+    note('app', { ...app, picture: appPicture, ...spend(w) });
+
+    await releasing(async (own) => {
+      const daemon = await pageDaemon({ ...w.s, sminos: join(w.cfg.doperpowers, 'sminos/bin/sminos') }, own);
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      own('the page’s browser context', () => context.close());
+      const page = await context.newPage();
+      await daemon.open(page, h.sid);
+      const read = await previewsRead(page, page.locator('body'), question.id, 'page');
+      const picture = await columnsPictured(page, page.locator(`article[data-sheet-question="${question.id}"]`), join(w.cfg.out, 'c9-html-page.png'));
+      note('page', { ...read, picture, ...spend(w) });
+    });
+    // what the scene's session still has in flight is booked before its verdict (a paid side request among it)
+    await w.stub.settle(SETTLE_MS);
+    note('settled', { ...spend(w), preflight: w.stub.preflighted(), halted: w.stub.halted() });
+    refusals();
+  });
+});
+
+// The question sheet's C9, Track V's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M8 and E16): a
+// MAWS-run session on the real model, in a folder of its own, asks Acceptance 21's one question (e2e/support/
+// sheet-live-c9.ts's LIVE_VIDEO): a picture and a recording placed in its context, a second recording not placed, two HTML
+// previews and a Markdown one. Before its first paid request it reads the engine's build and the loaded plugin's
+// VIDEO_ROUTE_BUILDS and stops, having spent nothing, where the build is not on it; then it writes the files into the
+// folder the session is launched in (videoSetup, which test/support/sheet-live-c9.test.ts runs in the unit gate). The
+// app's side sheet and then a page paired to the same scratch machine read the question by the same steps, in the
+// acceptance's order (placedRead, then previewsRead); then a second turn asks for a recording outside that folder and a
+// text under a video's name, each refused, with nothing of either under the sheet's directory. It rests on no scene
+// before it.
+test('scene c9v: [c9-video] real model: a MAWS-run session asks one question with a picture and a recording placed in its context, a recording not placed and two HTML previews, read in the app and on the page; a recording outside its folder and a text under a video’s name are refused (C9: L1, Acceptance 21)', async ({ w, browser }) => {
+  await scene(w, 'c9-video', async (note) => {
+    const folder = w.s.projects[18]!;
+    // before its first request: the engine's build on the plugin's list (else stopped, nothing spent), the plugin's
+    // commit, what it was given; then the question's files where the session is launched, the refused ones beside
+    const setup = videoSetup({ engine: w.cfg.engine, plugin: w.s.plugins.main, work: folder, outsideDir: join(w.s.root, 'outside'), tool: SHEET_TOOL });
+    const given = { doperpowers: commitOf(w.cfg.doperpowers), sminos: pluginVersion(w.s.plugins.main), engine: setup.build, videoRouteBuilds: setup.builds, capUsd: w.cfg.capUsd };
+    console.log(`[sheet-maws-live c9-video] plugin ${given.doperpowers}, engine ${setup.build} (the plugin's VIDEO_ROUTE_BUILDS: ${setup.builds.join(', ')}), cap US$${given.capUsd}`);
+    note('given', { ...given, bound: GUARD_BOUND, ...spend(w) });
+    // a recording outside is the plugin's to refuse, not the permission's ask; the world's settings put back after
+    const restore = withBroadRead(join(w.s.config, 'settings.json'));
+    try {
+      // every request from here is the scene's: one the guard refused, or its halt, fails it, naming it, through each
+      // turn's end and before the scene passes
+      const ours = w.stub.requests.length;
+      const refusals = () => guardClean(w.stub, w.stub.requests.slice(ours));
+      w.real.add(folder);
+      const v = await startSession(w, 'C9V', 19, setup.ask);
+      await until('C9V asked', TURN_MS, () => {
+        refusals();
+        return state(w, v).questions.length >= 1 || null;
+      });
+      await idle(w, v);
+      refusals();
+      const question = state(w, v).questions[0]! as LiveQuestion;
+      const shape = liveVideoShape(question);
+      note('asked', { ...spend(w), question: question.id, shape: shape.shape });
+      expect(shape.ok, `the picture and the recording placed, the other recording listed, each the file written, and the previews as given: ${JSON.stringify(shape.shape)}`).toBe(true);
+
+      await openCard(w, v, question.id);
+      const files = await placedRead(sheetTool(w.page), question.id);
+      const previews = await previewsRead(w.page, sheetTool(w.page), question.id, 'app');
+      const appPicture = await columnsPictured(w.page, cardOf(w.page, question.id), join(w.cfg.out, 'c9-video-app.png'));
+      note('app', { files, previews, picture: appPicture, ...spend(w) });
+
+      await releasing(async (own) => {
+        const daemon = await pageDaemon({ ...w.s, sminos: join(w.cfg.doperpowers, 'sminos/bin/sminos') }, own);
+        const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+        own('the page’s browser context', () => context.close());
+        const page = await context.newPage();
+        await daemon.open(page, v.sid);
+        const onPage = await placedRead(page.locator('body'), question.id);
+        const read = await previewsRead(page, page.locator('body'), question.id, 'page');
+        const picture = await columnsPictured(page, page.locator(`article[data-sheet-question="${question.id}"]`), join(w.cfg.out, 'c9-video-page.png'));
+        note('page', { files: onPage, previews: read, picture, ...spend(w) });
+      });
+
+      const before = state(w, v).questions;
+      const calls = sheetCalls(transcript(w, v)).length;
+      await say(w, v, setup.refuse);
+      const call = await until('C9V refused', TURN_MS, () => {
+        refusals();
+        return sheetCalls(transcript(w, v)).slice(calls).find((c) => c.result !== null) ?? null;
+      });
+      await idle(w, v);
+      refusals();
+      const read = refusalsShape({ result: call.result, files: setup.files, outsideClause: setup.outsideClause, sheetDir: join(w.s.sminosHome, 'sheet'), before, after: state(w, v).questions });
+      note('refused', { result: call.result, ...(read.shape as Record<string, unknown>), ...spend(w) });
+      expect(read.ok, `nothing done; the recording outside refused with the plugin's reason, the text under a video's name with its own; the record as it was; nothing of either under the sheet: ${JSON.stringify(read.shape)}`).toBe(true);
+      // what the scene's session still has in flight is booked before its verdict (a paid side request among it)
+      await w.stub.settle(SETTLE_MS);
+      note('settled', { ...spend(w), preflight: w.stub.preflighted(), halted: w.stub.halted() });
+      refusals();
+    } finally {
+      restore();
+    }
   });
 });
 

@@ -129,11 +129,13 @@ describe('the list', () => {
     expect(screen.queryByText('No peer sessions')).toBeNull();
   });
 
-  it('says so in words when there is no peer, and draws nothing before the first answer', async () => {
+  it('says it is reading before the first answer, and says so in words when there is no peer', async () => {
     await mount();
     expect(screen.queryByText('No peer sessions')).toBeNull();
     expect(document.querySelector('[data-view="list"]')!.getAttribute('aria-busy')).toBe('true');
+    expect(screen.getByText('Reading peers…')).toBeTruthy();
     await answer(read(1));
+    expect(screen.queryByText('Reading peers…')).toBeNull();
     expect(screen.getByText('No peer sessions')).toBeTruthy();
   });
 
@@ -166,6 +168,13 @@ describe('a row’s state', () => {
     expect(rowOf(H).querySelector('[data-part="waiting"]')).toBeNull();
   });
 
+  it('a session MAWS released to save memory reads Stopped, whatever the listing says (acceptance 19)', async () => {
+    await mount();
+    await answer(read(1, { spawned: [peer(H, 'helper')] }));
+    act(() => useSessions.setState({ digests: new Map([[H, digest(H, { phase: 'idle', released: { at: T0, reason: 'idle', limitKiB: null } })]]) }));
+    expect(stateOf(H)).toBe('Stopped');
+  });
+
   it('a session a terminal holds with no bridge driving it reads the listing’s word', async () => {
     await mount();
     await answer(read(1, { spawned: [peer(H, 'helper', { state: 'working' })] }));
@@ -193,6 +202,7 @@ describe('a row’s disclosure', () => {
     expect(fake.invoked('peers.list')).toHaveLength(2); // sub's level waits for its own disclosure
     fireEvent.click(under);
     expect(rows('started')).toEqual(['helper', 'writer']);
+    await settle(); // the level is forgotten a microtask later, so a drill-in into it can keep it
     expect(usePeers.getState().answers.has(H)).toBe(false);
   });
 
@@ -337,6 +347,13 @@ describe('what it holds', () => {
     act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'working' })]]) }));
     act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'idle' })]]) }));
     expect(fake.invoked('peers.touch')).toHaveLength(1);
+  });
+
+  it('says no turn end for an engine that starts and settles idle with no turn', async () => {
+    useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'starting' })]]) });
+    await mount();
+    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'idle' })]]) }));
+    expect(fake.invoked('peers.touch')).toEqual([]);
   });
 
   it('lets its watch go while the window is hidden, and asks again once it is shown', async () => {

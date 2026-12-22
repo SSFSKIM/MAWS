@@ -16,7 +16,11 @@
 // this person's cards. A second member signed in to the same browser meets nothing of the first's, and pairs as
 // themself after Forget; and a Forget in one tab stops the same sheet open in another, whose late receipt writes
 // nothing. Against an endpoint that does not list `rl2.sheet-cards`, the page asks nothing of the sheet and the cards
-// are answered as cards.spec.ts answers them.
+// are answered as cards.spec.ts answers them. The question sheet's C9 (its MAWS plan's M3, §8.4, E9; L11): a question whose
+// options' previews are HTML mockups draws each as its text under the sheet's sentence, makes no frame, and is answered.
+// Its Track V (M7, E8; L11, §I6 row 25): a question with a picture and a recording placed in its context and a second
+// recording in its list draws each recording as its name and the sentence, styled as the file part draws it, the picture
+// as the chip whose row asks for its body, asks the machine for no recording's bytes, and is answered.
 //
 // The harness is MAWS's own TypeScript, loaded through Vite's module runner as cards.spec.ts loads it.
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -25,6 +29,8 @@ import { join, resolve } from 'node:path';
 import { expect, test, type Browser, type BrowserContext, type CDPSession, type Page, type WebSocketRoute } from '@playwright/test';
 import { runnerImport } from 'vite';
 import { fixtureSession, SHEET_FIXTURES } from '../../../test/support/sheet-records';
+import { CONTEXT_BLOCK, dashboardQuestion, MARKDOWN_BLOCK, MOCKUPS, settingsQuestion } from '../../../test/support/sheet-html';
+import { onDisk, PLACED, PATHS, placedFiles, placedQuestion, SHEET_MEDIA } from '../../../test/support/sheet-files';
 import type { World, WorldOptions } from '../test/local/endpoint';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -44,6 +50,8 @@ const LOST = '5eed0000-0000-4000-8000-0000000000d7';
 const NEVER = '5eed0000-0000-4000-8000-0000000000d8';
 const OF_B = '5eed0000-0000-4000-8000-0000000000d9';
 const STALE = '5eed0000-0000-4000-8000-0000000000da';
+const HTML = '5eed0000-0000-4000-8000-0000000000db';
+const VIDEO = '5eed0000-0000-4000-8000-0000000000dc';
 
 let harness: typeof import('../test/local/endpoint');
 
@@ -222,6 +230,17 @@ test.describe('the sheet on the cards screen', () => {
     terminal(world, STALE, 'Rewritten after a busy door');
     questionRecord(home, OF_B, [question(1, { question: 'Which way should B’s part go?' })]);
     terminal(world, OF_B, 'B’s terminal', 'idle', [world.B]);
+    // C9: two questions whose options' previews are the mockups, marked HTML, as the record stores them
+    questionRecord(home, HTML, [settingsQuestion(1), dashboardQuestion(2)] as unknown as Question[]);
+    terminal(world, HTML, 'HTML previews');
+    // C9, Track V: a picture and a recording placed in the context, a second recording in the list, their bytes in the record
+    // its files where the record says they are, so no row reads as changed since asked (C9 M8's picture 14)
+    questionRecord(home, VIDEO, [onDisk(placedQuestion(1, 'run.webm'), join(home, 'c9-work')) as unknown as Question]);
+    for (const [path, bytes] of Object.entries(placedFiles())) {
+      mkdirSync(join(recordOf(home, VIDEO), path, '..'), { recursive: true });
+      writeFileSync(join(recordOf(home, VIDEO), path), bytes);
+    }
+    terminal(world, VIDEO, 'Recordings');
     phone = await phoneOf(browser, world);
     page = phone.page;
   });
@@ -355,7 +374,8 @@ test.describe('the sheet on the cards screen', () => {
     await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
     await until(async () => (await gestures(phone)) === before + 1, 'the gesture');
     const stored = await until(
-      () => page.evaluate(() => Object.keys(localStorage).find((key) => key.startsWith('desk.sheet.') && key.endsWith('.send'))),
+      // this session's hold only: earlier tests on the shared page may leave another session's, in an order localStorage does not fix
+      () => page.evaluate((session) => Object.keys(localStorage).find((key) => key.startsWith('desk.sheet.') && key.includes(`.${session}.`) && key.endsWith('.send')), NEVER),
       'the stored Send',
     );
     const key = await page.evaluate((name) => (JSON.parse(localStorage.getItem(name)!) as { lines: Array<{ key: string }> }).lines[0]!.key, stored);
@@ -402,6 +422,90 @@ test.describe('the sheet on the cards screen', () => {
     // the draft is back on its card, as written against the question before
     await expect(card(page, 'q1').getByText('You wrote this before the question changed.')).toBeVisible();
     await expect(again).toHaveCount(0);
+  });
+
+  test('a question with HTML previews: each preview is its text under the sheet’s sentence, no frame is made, the context’s and a Markdown preview’s blocks are text, and a Send of it reaches the door (C9)', async () => {
+    await openCards(page, world, HTML);
+    await expect(card(page, 'q1')).toBeVisible({ timeout: 20_000 });
+    const preview = (id: string) => card(page, id).locator('[data-sheet-preview]');
+    const notRun = (id: string) => preview(id).locator('[data-sheet-not-run]');
+    // a preview's text is the whole document as the record holds it, byte for byte: nothing of it cut, read or dropped
+    const source = (id: string) => notRun(id).locator('code').evaluate((code) => code.textContent);
+    // the recommended options' previews, each its text under the sentence
+    await expect(preview('q1')).toHaveAttribute('data-sheet-preview', 'Sidebar');
+    await expect(notRun('q1')).toContainText('Not run here.');
+    expect(await source('q1')).toBe(MOCKUPS.sidebar);
+    await expect(preview('q2')).toHaveAttribute('data-sheet-preview', 'Chart first');
+    expect(await source('q2')).toBe(MOCKUPS.dashboard);
+    // the other mockup, and the Markdown preview, each as its text; the context's block as its text
+    await card(page, 'q1').getByRole('radio', { name: /^Keep/ }).click();
+    await expect(preview('q1')).toContainText(MARKDOWN_BLOCK);
+    await expect(notRun('q1')).toHaveCount(0);
+    await expect(card(page, 'q1')).toContainText(CONTEXT_BLOCK.slice(0, CONTEXT_BLOCK.indexOf('<script>')));
+    await card(page, 'q1').getByRole('radio', { name: /^Tabs/ }).click();
+    await expect(preview('q1')).toHaveAttribute('data-sheet-preview', 'Tabs');
+    await expect(notRun('q1').locator('code')).toBeVisible();
+    expect(await source('q1')).toBe(MOCKUPS.tabs);
+    // no frame anywhere, nothing of a mockup's or a block's made an element, and no script of the context ran
+    expect(page.frames()).toHaveLength(1);
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(await page.locator('#rows, #tiles, #markdown-block, #context-block').count()).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { __contextRan?: number }).__contextRan)).toBeUndefined();
+
+    const before = await gestures(phone);
+    await card(page, 'q2').getByRole('radio', { name: /^Table first/ }).click();
+    await foot(page).getByRole('button', { name: 'Send 2 answers' }).click();
+    await until(() => inboxOf(world.sheet.home, HTML).length === 2, 'the two answers');
+    expect(inboxOf(world.sheet.home, HTML).map((line) => [line.kind, line.id, line.picks, line.by])).toEqual([
+      ['answer', 'q1', ['Tabs'], 'desk'],
+      ['answer', 'q2', ['Table first'], 'desk'],
+    ]);
+    await expect(card(page, 'q1').getByText('Queued. The session has not picked it up yet.')).toBeVisible({ timeout: 20_000 });
+    expect(await gestures(phone)).toBe(before + 1);
+  });
+
+  test('a question with recordings: each is its name and the sentence where it stands, styled as the file part draws it, the picture its chip whose row alone asks for a body, no recording’s bytes asked, and a Send of it reaches the door (C9, Track V)', async () => {
+    const [bodies, files] = [asked(world, 'sheet.cardsBody'), asked(world, 'sheet.file')];
+    await openCards(page, world, VIDEO);
+    const q1 = card(page, 'q1');
+    await expect(q1).toBeVisible({ timeout: 20_000 });
+    const context = q1.locator('[data-sheet-markdown]');
+    // the recording placed in the sentence: its name and the sentence, in the file part's tile as its styles draw it
+    const placed = context.locator(`[data-attached-file="${SHEET_MEDIA.webm.id}"] [data-attached-cannot]`);
+    await expect(placed).toHaveText('run.webmThis file can’t be shown here.');
+    await expect(placed, 'the tile’s width, a class only the file part writes').toHaveCSS('max-width', '360px');
+    // the picture placed above it: the chip of its file, no picture drawn
+    const chip = context.locator('[data-chip="path"]', { hasText: PLACED.picture });
+    await expect(chip).toBeVisible();
+    await expect(q1.locator('img, video, iframe, button[aria-label^="Play"]')).toHaveCount(0);
+    // the question sheet's C9, M8 (§I7, picture 14; E19): the question at a phone's size, the recording its name where it
+    // was placed, written beside the run's results (the gate's evidence keeps it); the suite's own size put back
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await q1.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(400); // the layout settles at the new width
+    await page.screenshot({ path: test.info().outputPath('c9-14-desk-web-390.png'), animations: 'disabled', caret: 'hide' });
+    if (size !== null) await page.setViewportSize(size);
+    // the recording not placed: its row says video and, opened, its name and the sentence
+    const row = q1.locator(`[data-sheet-reference="${SHEET_MEDIA.mp4.id}"]`);
+    await expect(row.getByRole('button').first()).toHaveText(new RegExp(`^${PATHS.recording('run.mp4').replace('.', '\\.')}\\s*video`));
+    await row.getByRole('button').first().click();
+    await expect(row.locator('[data-attached-cannot]')).toHaveText('run.mp4This file can’t be shown here.');
+    expect(asked(world, 'sheet.cardsBody'), 'no body asked before a picture’s row is opened').toBe(bodies);
+    // the chip opens the picture's row, which asks the machine for its body once and draws it
+    await chip.click();
+    await expect(q1.locator(`[data-sheet-reference="${SHEET_MEDIA.picture.id}"] img[data-reference-body="image"]`)).toBeVisible({ timeout: 20_000 });
+    expect(asked(world, 'sheet.cardsBody')).toBe(bodies + 1);
+    expect(asked(world, 'sheet.file'), 'no page of a recording asked').toBe(files);
+    await expect(q1.locator('video, iframe')).toHaveCount(0);
+
+    const before = await gestures(phone);
+    await q1.getByRole('radio', { name: /^Something is off/ }).click();
+    await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
+    await until(() => inboxOf(world.sheet.home, VIDEO).length === 1, 'the answer');
+    expect(inboxOf(world.sheet.home, VIDEO).map((line) => [line.kind, line.id, line.picks, line.by])).toEqual([['answer', 'q1', ['Something is off'], 'desk']]);
+    await expect(q1.getByText('Queued. The session has not picked it up yet.')).toBeVisible({ timeout: 20_000 });
+    expect(await gestures(phone)).toBe(before + 1);
   });
 
   test('the session’s address opens its cards; an id the member’s listings do not name says it is not on their cards', async () => {

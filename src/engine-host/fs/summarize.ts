@@ -4,15 +4,18 @@
 // window's cut edge is dropped), rather than scanned for byte needles, because 64 KiB parses in well under a
 // millisecond and a parsed record cannot be fooled by a value inside a torn line.
 import { basename } from 'node:path';
+import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint'; // MAWS #1047
 import { asTyped } from '@shared/engine/grant';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
+import { marksOf } from '@shared/owner/marks'; // MAWS #1047
 import { isMadeUpFinalAnswer, isMessageTool, messageCallText } from '@shared/owner/message-call'; // P4-R7
 import { messageLine, previewLine } from '@shared/owner/preview';
 import { isRingDropRecord } from '@shared/maws/sheet-ring'; // the question sheet's C5 (F39)
 import { branchName } from '@shared/sessions/branch';
 import { flatPersonsWords, personsWords } from '@shared/engine/persons-message'; // ticket 704
-import type { TranscriptSummary } from '@shared/wire/store';
+import { TRANSCRIPT_MARKS_MAX, type TranscriptAttention, type TranscriptSummary } from '@shared/wire/store';
 import { isNoContent, TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
+import { isNoResponseMarker, opensTurn, startsTurn } from './backfill'; // MAWS #1047
 import { SESSION_ID } from './watcher';
 
 export const HEAD_TAIL_BYTES = 64 * 1024;
@@ -91,7 +94,76 @@ export function summarize(
     rootUuid: (root?.uuid as MessageUuid | undefined) ?? launchRoot, // E3; board 940: past the head when the head holds none
     birthtimeMs: stat.birthtimeMs, // E3
     ...(continuation && { continuedIn: continuation.successor, continuedAt: continuation.at, continuedThenWrote: continuation.thenWrote }),
+    ...withAttention(attentionOf(tailReversed)), // MAWS #1047
   };
+}
+
+const withAttention = (attention: TranscriptAttention | null): { attention?: TranscriptAttention } => (attention === null ? {} : { attention });
+
+// MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): what the tail window says needs
+// the person (`TranscriptAttentionSchema`), from `records` given newest first; null when it says nothing. Only the rows a
+// process other than MAWS's own wrote raise anything: MAWS's own engine delivers its turns live, under other ids. Each
+// fact is the backfill's for the same rows (backfill.ts): a failed turn is a `turn_duration` row whose turn's last
+// assistant row is the engine's API error, with no turn opened between them (`lastAssistantWasApiError`); any prompt of
+// the person's after it, whoever wrote it, ended it; a mark is `finishedTextOf`'s and `marksOf`'s, at its row's time.
+// A main-loop row only: an agent's row in an older engine's main file is the agent's.
+function attentionOf(records: TranscriptRecord[]): TranscriptAttention | null {
+  let promptAt: string | null = null;
+  let turnError: TranscriptAttention['turnError'] = null;
+  // the newest turn end: looked for, found (its turn's assistant row still to be read), or decided
+  let end: 'seeking' | TranscriptRecord | 'decided' = 'seeking';
+  const marks: TranscriptAttention['marks'] = []; // newest first until the end
+  for (const record of records) {
+    if (record.isSidechain === true) continue;
+    const foreign = record.entrypoint !== OWN_ENTRYPOINT;
+    if (startsTurn(record) && isPersonsRow(record)) {
+      if (foreign && promptAt === null && typeof record.timestamp === 'string') promptAt = record.timestamp;
+      end = 'decided'; // a prompt after the newest turn end ended its error; between the end and its reply, it ran nothing
+      continue;
+    }
+    if (end === 'seeking' && record.type === 'system' && record.subtype === 'turn_duration') {
+      end = foreign ? record : 'decided';
+      continue;
+    }
+    if (typeof end === 'object' && opensTurn(record)) end = 'decided'; // another's turn opened between: none of its reply
+    if (record.type !== 'assistant') continue;
+    if (typeof end === 'object') {
+      const failure = end;
+      end = 'decided';
+      if (record.isApiErrorMessage === true && foreign && typeof failure.uuid === 'string' && typeof failure.timestamp === 'string') {
+        turnError = { uuid: failure.uuid as MessageUuid, at: failure.timestamp, apiError: apiErrorLine(record) };
+      }
+    }
+    if (foreign && marks.length < TRANSCRIPT_MARKS_MAX) marks.push(...rowMarks(record).reverse());
+  }
+  const kept = marks.slice(0, TRANSCRIPT_MARKS_MAX).reverse();
+  return promptAt === null && turnError === null && kept.length === 0 ? null : { promptAt, turnError, marks: kept };
+}
+
+// The engine's words in an API error row, as the attention service reads them off its last block (`messageLine`, 200).
+function apiErrorLine(record: TranscriptRecord): string | null {
+  const content = (record.message as { content?: unknown } | undefined)?.content;
+  const last = Array.isArray(content) ? content.filter(isBlock).at(-1) : undefined;
+  return last?.type === 'text' && typeof last.text === 'string' ? messageLine(last.text, TEXT_CAP) : null;
+}
+
+const MARK_TAG = /<(?:need-input|essential)>/; // a text without either holds no mark: not parsed
+
+// The marks of an assistant row's finished text blocks, anchored as the backfill's `assistant.block.complete` is: the
+// row's uuid and the block's index, offset by the row's `apiBlockIndex` when it carries one.
+function rowMarks(record: TranscriptRecord): TranscriptAttention['marks'] {
+  if (record.isApiErrorMessage === true || isNoResponseMarker(record) || isMadeUpFinalAnswer(record)) return [];
+  if (typeof record.uuid !== 'string' || typeof record.timestamp !== 'string') return [];
+  const content = (record.message as { content?: unknown } | undefined)?.content;
+  const blocks = Array.isArray(content) ? content.filter(isBlock) : [];
+  const offset = typeof record.apiBlockIndex === 'number' ? record.apiBlockIndex : 0;
+  const messageUuid = record.uuid as MessageUuid;
+  const at = record.timestamp;
+  return blocks.flatMap((block, i) =>
+    block.type === 'text' && typeof block.text === 'string' && MARK_TAG.test(block.text)
+      ? marksOf(block.text, { messageUuid, blockIndex: offset + i }).map((mark) => ({ kind: mark.kind, ...mark.anchor, head: mark.head, at }))
+      : [],
+  );
 }
 
 // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §1): the session a `continued-in` record names

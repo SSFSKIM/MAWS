@@ -22,6 +22,8 @@ export interface ResolutionInput {
   outMain: string; // the app's out/main (inside app.asar when packaged)
   marker: string;
   limit?: number;
+  // texts the chunk is asked to carry: read here, by the binary, since a chunk inside app.asar reads only under its fs
+  carries?: string[];
 }
 
 export interface ResolvedPackage {
@@ -39,6 +41,7 @@ export interface Resolution {
   missing: { from: string | null; name: string }[]; // a package found nowhere the binary looks (`from` null: the chunk)
   truncated: boolean;
   limit: number;
+  carried?: string[]; // which of the input's `carries` the chunk's text holds, when it asked
 }
 
 // Plain CommonJS for the binary's `-e`; its input is MAWS_RESOLUTION_INPUT, its answer one JSON line on stdout.
@@ -54,8 +57,10 @@ try {
   out.chunk = files.find((file) => fs.readFileSync(file, 'utf8').includes(input.marker)) || null;
   if (out.chunk !== null) {
     const text = fs.readFileSync(out.chunk, 'utf8');
+    if (input.carries) out.carried = input.carries.filter((wanted) => text.includes(wanted));
     const builtin = (name) => name.startsWith('node:') || builtinModules.includes(name) || name === 'electron';
-    const specifiers = [...new Set([...text.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)].map((match) => match[1]))].filter((name) => !builtin(name) && !name.startsWith('.'));
+    // a call, not its text in a string or a template (a bundled ajv's code generator writes require("ajv/dist/...") into one)
+    const specifiers = [...new Set([...text.matchAll(/(?<![\w$.'"\x60])require\(\s*["']([^"']+)["']\s*\)/g)].map((match) => match[1]))].filter((name) => !builtin(name) && !name.startsWith('.'));
     const fromChunk = createRequire(out.chunk);
     const packageName = (specifier) => specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/');
     const locate = (fromFile, name) => {
@@ -119,12 +124,12 @@ export const resourcesOf = (executable: string) => resolve(dirname(executable), 
 // the scrub main's supervisorEnv (src/shared/host/detached-transport.ts) makes for a packaged app: no NODE_OPTIONS (a
 // preload, loader or inspector flag the actual supervisor never receives), no MAWS_HOST_MODE, no dev relay override.
 // Written out here, not imported: that module is main's, and the e2e project compiles only the files it names.
-export function packagedResolution(executable: string, userData: string): Resolution {
+export function packagedResolution(executable: string, userData: string, carries?: string[]): Resolution {
   const env: Record<string, string> = { ...launchEnvironment(process.env, userData), ELECTRON_RUN_AS_NODE: '1' };
   delete env.NODE_OPTIONS;
   delete env.MAWS_HOST_MODE;
   delete env.MAWS_RELAY_URL;
-  return runResolution(executable, [], env, { outMain: join(resourcesOf(executable), 'app.asar', 'out', 'main'), marker: ENGINE_HOST_MARKER });
+  return runResolution(executable, [], env, { outMain: join(resourcesOf(executable), 'app.asar', 'out', 'main'), marker: ENGINE_HOST_MARKER, ...(carries !== undefined && { carries }) });
 }
 
 // The repository's exact production pin of `name` (package.json `dependencies`).

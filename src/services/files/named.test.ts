@@ -294,18 +294,35 @@ describe('names: what the transcript names', () => {
 
   // UX wave U6b-4b (R1, N1.7): an inline `file:` link with an empty host names its path as the scheme-less link does; a
   // transcript whose only mention of the path is another `file:` form names nothing
-  it('a `file:` link with an empty host names the path; one with a host, without `//`, as an autolink or a reference does not', async () => {
-    const others = [`[r](file://host${P})`, `[r](file://localhost${P})`, `[r](file:${P})`, `<file://${P}>`, `[r][l]\n\n[l]: file://${P}`];
+  it('a `file:` link with an empty host or `localhost` names the path; one with another host, without `//`, as an autolink or a reference does not', async () => {
+    const others = [`[r](file://host${P})`, `[r](file:${P})`, `<file://${P}>`, `[r][l]\n\n[l]: file://${P}`];
     await writeTranscript([...filler(4), ...others.map((form) => assistant(text(form))), ...filler(4)]);
     expect(await paths().names(S, P)).toBe(false);
     await writeTranscript([...filler(4), ...others.map((form) => assistant(text(form))), assistant(text(`Wrote [the report](file://${P}).`)), ...filler(4)]);
     expect(await paths().names(S, P)).toBe('counted');
     await writeTranscript([...filler(4), call('t1', 'mcp__docs__save', {}), result('t1', `Saved to [r](FILE://${P})`), ...filler(4)]);
     expect(await paths().names(S, P)).toBe('result');
+    await writeTranscript([...filler(4), ...others.map((form) => assistant(text(form))), assistant(text(`Wrote [the report](file://localhost${P}).`)), ...filler(4)]);
+    expect(await paths().names(S, P)).toBe('counted');
   });
 
   // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, L14): a subagent's own transcript adds no
   // evidence; the search reads the session's transcript alone
+  // `~` is the home of the machine whose daemon reads the file: the window expands it with that home, and the search takes
+  // a `~` link and the path it expands to as one, though the record holds none of the home's own letters
+  it('a `~` link names the path under the machine’s home; under another home it names nothing', async () => {
+    const home = '/home/user';
+    await writeTranscript([...filler(4), assistant(text('Wrote [the notes](~/out/notes.md).')), ...filler(4)]);
+    expect(await paths({ home: () => home }).names(S, `${home}/out/notes.md`)).toBe('counted');
+    expect(await paths({ home: () => '/Users/me' }).names(S, `${home}/out/notes.md`)).toBe(false);
+  });
+
+  // The owner's report (files agents link do not open): an image whose source is the path is pressed as its link is
+  it('an image whose source is the path names it as a link does', async () => {
+    await writeTranscript([...filler(4), assistant(text(`The shot: ![shot](${P})`)), ...filler(4)]);
+    expect(await paths().names(S, P)).toBe('counted');
+  });
+
   it('a path written only in a subagent’s transcript file is not named; written in the session’s own, it is', async () => {
     await writeTranscript([...filler(4), assistant(text('Started a subagent.')), ...filler(4)]);
     const subagent = join(dirname(file!), 'engine-session-1', 'subagents', 'agent-a1.jsonl');

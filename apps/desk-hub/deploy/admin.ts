@@ -38,6 +38,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  addedPasskeyClashes,
   base64urlEncode,
   canonicalize,
   certificateViews,
@@ -62,6 +63,7 @@ import {
   NO_CERTIFICATES,
   NO_USE_CAP,
   pairingFingerprint,
+  passkeyHolders,
   prefixProblem,
   printable,
   resolveMachine,
@@ -549,6 +551,12 @@ async function anchored(ctx: Context, needsSigner: boolean, { unsent = 'refuse' 
     if (problems.length > 0) {
       refuse(`version ${next.version} would be refused: ${problems.map((p) => (p.detail === undefined ? p.code : `${p.code} (${printable(p.detail)})`)).join('; ')}: nothing was signed`);
     }
+    // A writer's rule no verifier holds (org-protocol's passkeys.ts): a passkey two devices list certifies nothing.
+    // `pair`'s edit refuses one before it endorses; this is the backstop for whatever an edit added.
+    const clashes = addedPasskeyClashes(head.state, next);
+    if (clashes.length > 0) {
+      refuse(`version ${next.version} would add a passkey another device lists: ${clashes.map((c) => `${printable(c.device)} (listed by ${printable(c.holders.join(', '))})`).join('; ')}: nothing was signed`);
+    }
     const signed = await signOrgState(next, [keys.stepUp]);
     save({ ...anchor, pending: signed, ...(unsent ? { unsent: true as const } : {}) });
     return signed;
@@ -851,10 +859,15 @@ async function pair(ctx: Context): Promise<number> {
     const listed = new Set(from.head.state.members.flatMap((m) => m.devices.map((d) => d.id)));
     const found: Array<Omit<Device, 'endorsement'>> = [];
     for (const entry of pending) {
-      const judged = await judgeEntry(entry, { org, member, k, class: cls, listed });
+      const judged = await judgeEntry(entry, { org, member, k, class: cls, listed, head: from.head.state });
       if (judged.ok) {
         found.push(judged.device);
         continue;
+      }
+      // An entry answering the code whose passkey a device of the head lists: a passkey two devices list certifies
+      // nothing (org-protocol's passkeys.ts), so the pairing stops here, before its fingerprint is shown.
+      if (judged.holders !== undefined) {
+        refuse(`${printable(String(entry.deviceId))}'s passkey is listed already, by device ${printable(judged.holders.join(', '))}: a passkey two devices list certifies nothing, so sign in with it there, or remove that device and pair again; nothing was signed (the code is spent)`);
       }
       const seen = `${entry.deviceId} ${entry.mac}`;
       if (!named.has(seen)) ctx.io.out(`not this pairing's: ${printable(String(entry.deviceId))} (${judged.why})`);
@@ -885,6 +898,10 @@ async function pair(ctx: Context): Promise<number> {
     const pubs = [device.channelPub, device.stepUpPub].filter((k) => k !== undefined);
     const listed = s.members.some((x) => x.devices.some((d) => d.id === device.id || pubs.includes(d.channelPub) || (d.stepUpPub !== undefined && pubs.includes(d.stepUpPub))));
     if (!m || listed) return changedMeanwhile('device');
+    // The head it signs on may list the passkey by now (another approval landed while it waited): refused before the
+    // endorsement, as the app's checks refuse it before Touch ID.
+    const holders = device.passkey === undefined ? [] : passkeyHolders(s, device.passkey);
+    if (holders.length > 0) refuse(`the head lists ${printable(device.id)}'s passkey already, by device ${printable(holders.join(', '))}: a passkey two devices list certifies nothing; nothing was signed`);
     m.devices.push({ ...device, endorsement: await endorseDevice(org, member, device, from.keys.stepUp.privateKey, from.keys.stepUp.pub) });
   });
   ctx.io.out(`listed: version ${signed.state.version}`);

@@ -7,8 +7,9 @@
 // What a kind must hold to, which the engine relies on and cannot check:
 //   - its door applies a key once and answers its first verdict again, before it reads the record, for longer than a
 //     press can arrive (30 days); the engine's own record of answers can be lost, the door's cannot;
-//   - `read` is whole or nothing, at one moment of the source; `stamp` moves whenever a read would differ, private
-//     counts and what a read computes among it; `stamp` and `watch` load no spine, and `watch` alone moves nothing;
+//   - `read` is whole or nothing, at one moment of the source, and bound to the kind's last `stamp` (on `read`); `stamp`
+//     moves whenever a read would differ, private counts and what a read computes among it; `stamp` and `watch` load no
+//     spine, and `watch` alone moves nothing;
 //   - the envelope is the kind's: `whose` with the owners as the machine reads them, `lapses`, `bytes`, and a notice
 //     whose id is the same every time the record is sent for the same cause;
 //   - a private record is not in a read: it is counted in `status.private`;
@@ -19,11 +20,16 @@
 //     press was shown, and a thread by the session its signed line says the owner was shown, which the check holds to
 //     the machine's own listing and records;
 //   - `known` answers what running the door again would, for a key the door applied; `door` runs the door and nothing
-//     before it.
-import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWhose } from 'org-protocol';
+//     before it, and a door that awaits before its command starts asks `DoorContext.holds()` last, in the step it starts.
+import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWaits, StoreWhose } from 'org-protocol';
 import type { SheetKept, SheetStanding } from '../sheet-standing';
 
-export type KindStatus = { on: boolean; set: number | null; private: StorePrivate[] };
+/**
+ * `waits` (H5's MS14): for each owner set, how many of the kind's things wait on it now, sent and private alike, by
+ * `waitsOf`; given only where the hub said it reads them (the kind's own `hubReads`, in its stamp) and the kind counted
+ * everything it holds. Absent, the hub cannot tell what waits here. A kind that says it is off gives none.
+ */
+export type KindStatus = { on: boolean; set: number | null; private: StorePrivate[]; waits?: StoreWaits[] };
 export type KindRead =
   | { form: 'whole'; status: KindStatus; records: StoreRecord[] }
   | { form: 'streams'; status: KindStatus; streams: Array<{ project: string; writer: string; whose: StoreWhose; records: StoreRecord[] }> };
@@ -32,7 +38,8 @@ export type KindRead =
 export type PressTarget =
   | { of: 'machine' } // an owner of the machine
   | { of: 'sheet'; session: string } // an owner of the record's keeper as the machine holds it, by sheet-standing.ts
-  | { of: 'channel'; thread: string; session: string; machine?: true }; // an owner of the session the machine holds for the thread, which must be `session` (with `machine`, of the machine too), by channel-standing.ts
+  | { of: 'channel'; thread: string; session: string; machine?: true } // an owner of the session the machine holds for the thread, which must be `session` (with `machine`, of the machine too), by channel-standing.ts
+  | { of: 'converse'; session: string }; // one who may converse with the session, by converse-standing.ts (H5's MS11)
 export type KindAdmit =
   | { ok: true; target: PressTarget; stands(): boolean } // stands: synchronous; false once anything admit read has moved
   | { ok: false; refusal: 'malformed' | 'switched-off' | 'old-door'; detail?: string }
@@ -43,9 +50,17 @@ export type DoorContext = {
   files: ReadonlyMap<Hex64, string>; // each file the press names, fetched and checked, by its path
   kept?: SheetKept; // a sheet target's: the pair the verdict named, which the door is given
   standing?: SheetStanding; // a sheet target's: the step prepared for the member, for the receipt's cut
+  /**
+   * The engine's judgment of the press asked again, with no await: false once anything it rested on moved (the link and
+   * its `sites`, the head, the press's age, read-only, the kind's `stands()`, the standing, a sheet's pair). A door that
+   * awaits before it acts asks it last in its launch look, in the step it launches (MAWS #1074).
+   */
+  holds(): boolean;
 };
 export type DoorAnswer =
-  | { is: 'receipt'; receipt: Record<string, unknown>; verdicts?: string[] } // verdicts: line keys whose verdict follows
+  // verdicts: line keys whose verdict follows. about: what the receipt says something of, in the kind's own words, kept
+  // beside it and handed to the kind's `leaves` before each send of the press's answer (road.ts)
+  | { is: 'receipt'; receipt: Record<string, unknown>; verdicts?: string[]; about?: string }
   | { is: 'refusal'; refusal: PressRefusal; detail?: string }
   | { is: 'wait'; why: string };
 
@@ -56,7 +71,15 @@ export type StoreKind = {
   stamp(): Promise<string | null>;
   /** Tells of a possible change, from outside the spine; returns its stop. A lost call costs at most the slow pass. */
   watch(changed: () => void): () => void;
-  /** One whole read at one moment of the source, in the order records should reach the hub; null or a throw: no list. */
+  /**
+   * One whole read at one moment of the source, in the order records should reach the hub; null or a throw: no list.
+   * Bound to its stamp: a read answers only from exactly the inputs the kind's last `stamp()` captured, or answers null.
+   * The engine keeps a read under the stamp it asked just before, and before it sends from that read checks only that
+   * the stamp is the same again: a record private at the stamp, listed at the read and private again by the check (or
+   * owners that widened and narrowed back) passes that check, and only the kind can see the moment between. Where a
+   * ruling lets the stamp leave a change out (Fleet View's paced state), a read may show that change; never one of
+   * whether a record is sent, or to whom.
+   */
   read(): Promise<KindRead | null>;
   /** The title and the state a record too large for the hub is shown by. */
   stub(record: StoreRecord): { title: string; state: string };
@@ -70,6 +93,13 @@ export type StoreKind = {
   known?(press: Press, ctx: Pick<DoorContext, 'kept' | 'standing'>): Promise<DoorAnswer | null>;
   /** Runs the door, and does nothing else before it. */
   door(press: Press, ctx: DoorContext): Promise<DoorAnswer>;
+  /**
+   * Whether an answer whose receipt was given with `about` may leave now, asked synchronously in the step of each send
+   * of it, a retry's and one after a restart's among them; false keeps it queued, unsent. A receipt given with no
+   * `about` asks nothing and leaves as it is owed; one given with `about` leaves only on an explicit true, so a kind
+   * that tags its receipts must give this hook, and a tagged receipt whose kind is absent or has none stays queued.
+   */
+  leaves?(about: string): boolean;
   /** A line's verdict from the record, by its key; null: not yet; 'never': it will not come. Absent where no receipt names one. */
   verdict?(press: { key: string; record: string | null }, line: string): Promise<Record<string, unknown> | null | 'never'>;
 };

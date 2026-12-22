@@ -3,7 +3,9 @@
 // navigates the renderer; `maws-path:` is a path link opening the file (whether it exists is not known here; beside the
 // chat, and ⌘-click in the main area: UX wave U6b-1), made of a scheme-less destination or, in the window, of an inline
 // `file:` link with an empty host, whose rest it names (UX wave U6b-4b: sanitize.ts, `remarkTranscriptSources`);
-// `maws-image:` is an image chip naming its source, loading nothing (§4.1); `maws-artifact:` (P3-F wave S, F14) is an
+// `maws-image:` is an image chip naming its source, loading nothing (§4.1), which a press opens as the path link of the same
+// source does when the source is a path and the surface opens files (the owner's report that the files agents link do not
+// open: a button, so the keyboard reaches it and it keeps its box); `maws-artifact:` (P3-F wave S, F14) is an
 // artifact mention; a link whose href the gates removed is its text. P5 O7 M3: a web link carries its row's session, whose
 // machine decides whether a loopback link is a forward (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md). UX
 // wave U6b-4b (R3): its ⌘-click carries `{ external: true }`, so a loopback link of a session on this Mac, which opens in
@@ -18,12 +20,17 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { artifactLink, parseArtifactLink, type ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
 import { isAddress, machineOf } from '@shared/machine/address';
 import { Tip } from '../../../ui/tip';
-import { useActions, useRowSession, type TranscriptActions } from '../context';
+import { NO_ACTIONS, useActions, useRowSession, type TranscriptActions } from '../context';
 
-const LINE = /(?:#L(\d+)|:(\d+))$/;
+const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/; // sanitize.ts's: a source with one is no path
 
-// `src/x.ts#L42` and `src/x.ts:42` name a line.
-function pathOf(href: string): { path: string; line: number | undefined } {
+// A range or a column may follow the line (`#L42-L50`, `#L42-50`, `#L42C3`, `:42-50`, `:42:3`); the file opens at the
+// first line named. The rule of a file the transcript names keeps the same suffix (@shared/files/named, `LINE`).
+const LINE = /(?:#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:(\d+)(?::\d+)?(?:-\d+(?::\d+)?)?)$/;
+
+// `src/x.ts#L42` and `src/x.ts:42` name a line. Exported for the question sheet, which matches a path link to a captured
+// reference by the path this reads (MAWS issue 1073).
+export function pathOf(href: string): { path: string; line: number | undefined } {
   let path = href;
   try {
     path = decodeURI(href);
@@ -143,11 +150,39 @@ export function TranscriptLink({ href, children }: ComponentProps<'a'> & ExtraPr
   }
   if (href.startsWith('maws-image:')) {
     const source = href.slice('maws-image:'.length);
-    return (
-      <span className="transcript-chip" data-chip="image" title={source}>
+    const chip = (
+      <>
         {children}
         <span className="transcript-chip-detail"> · {source}</span>
-      </span>
+      </>
+    );
+    if (source === '' || SCHEME.test(source) || actions.openFile === NO_ACTIONS.openFile) {
+      return (
+        <span className="transcript-chip" data-chip="image" title={source}>
+          {chip}
+        </span>
+      );
+    }
+    const { path, line } = pathOf(source);
+    // Inside a link's text (`[![shot](a.png)](b.md)`) the press is the image's alone: the link's own handlers, its key
+    // handler among them, never see it, and a web link's navigation is not started.
+    return (
+      <button
+        type="button"
+        className="transcript-chip"
+        data-chip="image"
+        data-path={path}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          actions.openFile(path, line, session, { main: event.metaKey });
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+        }}
+      >
+        {chip}
+      </button>
     );
   }
   return (

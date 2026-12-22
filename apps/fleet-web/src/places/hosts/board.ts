@@ -1,0 +1,129 @@
+// One machine's board host over the store (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M7), as the
+// hosted store's H7 writes it (Z7, "What a store's board host holds to": docs/doperpowers/plans/2026-12-06-hosted-store-
+// h7-components.md). An adapter, and nothing more: each member does what that table says from the store layer
+// (`StoreCopy`, `pressing`) and holds no rule of its own. What a card offers is read from the part's status by the
+// model's own tests (S14); how a press is drawn, folded and counted is the components'. What the copy holds of a task
+// is H7's `boardOfCopy`'s reading of the machine's records, the one the part is drawn from (`copiedBoard`), so the card
+// and its host never read a record two ways. Diagrams are off: Fleet's origin draws no agent's text as HTML (S19, V6).
+import { STORE_KINDS, type PressLine, type StoreRead } from 'org-protocol';
+import { checkAttached, inTurn, STAGE_LET_GO } from '@shared/attached-files/stage';
+import type { SealedFrameHost } from '@shared/sealed-frame/host';
+import { boardOfCopy, type CopiedBoard } from '@shared/task-board/copied';
+import { BoardActLineSchema, setTakesDefer, setTakesDismiss, setTakesReopen, type BoardActLine } from '@shared/task-board/model';
+import type { PartCopy, StorePress } from '@shared/store-host/host';
+import { TASK_PRESS_ACTS } from '@shared/task-store/acts';
+import type { StoreBoardHost } from '../../../../../src/renderer/src/task-board';
+import { openTab } from '../../frames/host';
+import type { StoreCopy } from '../../store/copy';
+import { refusalWords, type Pressing } from '../../store/press';
+import { partCopyOf, unitPresses } from '../parts';
+
+const TASK = STORE_KINDS.task;
+
+/** H7's reading of one machine's task records under the kind's status, kept by the records' list (which the copy
+ * replaces whenever it changes) and the status it was read under, so the part and its host share one reading. */
+const readings = new WeakMap<readonly StoreRead[], { status: string; board: CopiedBoard }>();
+export function copiedBoard(records: readonly StoreRead[], status: Pick<PartCopy, 'on' | 'readOnly' | 'set'>): CopiedBoard {
+  const key = `${status.on}/${status.readOnly}/${status.set}`;
+  const held = readings.get(records);
+  if (held !== undefined && held.status === key) return held.board;
+  const board = boardOfCopy(records, { on: status.on, readOnly: status.readOnly, set: status.set });
+  readings.set(records, { status: key, board });
+  return board;
+}
+
+export type BoardHostDeps = {
+  machine: string; // the machine's ref
+  copy: Pick<StoreCopy, 'machines' | 'records' | 'presses' | 'bytesUrl'>;
+  acts: Pick<Pressing, 'press' | 'again' | 'cancelPress' | 'upload'>;
+  frames: SealedFrameHost;
+  openLink?: (url: string) => void;
+  log?: (line: string, error?: unknown) => void;
+};
+
+/** A store's board host for one machine. */
+export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
+  const { machine, copy, acts } = deps;
+  const records = () => copy.records(machine, TASK);
+  const status = () => {
+    const held = copy.machines().find((m) => m.ref === machine);
+    return held === undefined ? null : partCopyOf(held, TASK);
+  };
+  /** S14's two conditions beside an act's own: the kind is on at the machine and not read-only. */
+  const takes = () => {
+    const now = status();
+    return now !== null && now.on && !now.readOnly;
+  };
+  /** An act the set takes, the part takes acts, and H3's kind names (S14). */
+  const takesAct = (act: string, bySet: (set: number | undefined) => boolean) => takes() && bySet(status()?.set ?? undefined) && Object.hasOwn(TASK_PRESS_ACTS, act);
+  const copied = () => copiedBoard(records(), status() ?? { on: false, readOnly: false, set: null });
+  const log = deps.log ?? ((line: string, error?: unknown) => console.warn(`fleet: ${line}`, error ?? ''));
+  const staging = inTurn(async (file, admitted) => {
+    const check = await checkAttached(file);
+    if (!check.ok) return { ok: false, why: check.why, message: check.why === 'kind' ? 'Not a picture or a video this page can attach.' : 'Too large to attach.' };
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!admitted()) return { ok: false, why: 'failed', message: STAGE_LET_GO };
+    try {
+      const id = await acts.upload(machine, bytes);
+      return { ok: true, file: { id, kind: check.kind, bytes: bytes.byteLength } };
+    } catch (error) {
+      return { ok: false, why: 'failed', message: refusalWords(error) };
+    }
+  });
+
+  return {
+    newKey: () => crypto.randomUUID(),
+    current: (task) => {
+      const card = copied().card(task);
+      return card !== 'none' && 'task' in card;
+    },
+    get wakesMawsSessions() {
+      return copied().wakesMaws; // one for the machine as of its sync
+    },
+    get takesReopen() {
+      return takesAct('reopen', setTakesReopen);
+    },
+    get takesDefer() {
+      return takesAct('defer', setTakesDefer);
+    },
+    get takesDismiss() {
+      return takesAct('dismiss', setTakesDismiss);
+    },
+    takesFiles: false, // S14: until H3's M7 says from which version a press brings files
+    markdown: { diagrams: false }, // S19: no diagram's markup from an agent's text on Fleet's origin (V6)
+    openLink: deps.openLink ?? openTab,
+    async file(id, kind) {
+      const record = records().find((r) => r.envelope.bytes.some((b) => b.sha256 === id));
+      const named = record?.envelope.bytes.find((b) => b.sha256 === id);
+      if (record === undefined || named === undefined || named.type !== kind) return { ok: false, why: 'gone' };
+      // The route's own address, under the session's cookie, so a video's ranges are the route's.
+      return { ok: true, url: copy.bytesUrl(machine, TASK, record.envelope.id, id), release: () => {} };
+    },
+    admit: () => () => takes(),
+    stage: (file, admitted) => staging(file, () => takes() && (admitted?.() ?? true)),
+    frame: (document) => deps.frames.frame(document),
+    open: (href) => deps.frames.open(href),
+    press: (line) =>
+      acts.press({
+        machine,
+        kind: TASK,
+        record: line.task,
+        bound: null,
+        lines: [line as PressLine],
+        bytes: 'files' in line && line.files !== undefined ? line.files.map((f) => f.id) : [],
+      }),
+    again: (press) => acts.again(press),
+    cancel: (press) => void acts.cancelPress(machine, press).catch((error: unknown) => log(`cancelling ${press}`, error)),
+  };
+}
+
+/** A board's press as the door takes its one line; null where the press is not one line the model reads. */
+const boardLines = unitPresses<BoardActLine>((lines) => {
+  if (lines.length !== 1) return null;
+  const line = BoardActLineSchema.safeParse(lines[0]);
+  return line.success ? [line.data] : null;
+});
+
+/** The board part's `presses` for one machine (Z7: every press of the member's the copy shows for tasks, and every one
+ * this page sent from the moment its sending settled). */
+export const boardPresses = (copy: Pick<StoreCopy, 'presses'>, machine: string): StorePress<BoardActLine>[] => boardLines(copy.presses(machine, TASK));

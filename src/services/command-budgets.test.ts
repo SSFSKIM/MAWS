@@ -71,6 +71,11 @@ describe('the spine’s command budgets', () => {
     expect(FILE_TIMING.fillWaitMs).toBe(COMMAND_BUDGETS_MS['taskBoard.file']); // a read waiting for room past its caller's bound starts nothing
   });
 
+  // B9 (§51): a linked copy's page is read from the same held copies, filled by one run of `sminos task file`
+  it('a linked copy’s page covers one reader’s bound, as a file’s', () => {
+    expect(COMMAND_BUDGETS_MS['taskBoard.linked']).toBe(COMMAND_BUDGETS_MS['taskBoard.file']);
+  });
+
   it('names only machine-owned commands, each budgeted past the default it replaces', () => {
     for (const [name, budget] of Object.entries(COMMAND_BUDGETS_MS)) {
       expect(REGISTRY.commands[name as keyof typeof REGISTRY.commands]?.owner, name).toBe('machine');

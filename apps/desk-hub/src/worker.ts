@@ -20,10 +20,10 @@ import {
   REGISTRY_APP_PARAM,
 } from 'org-protocol';
 import { drain, readLimited } from './drain';
-import { CLIENT_HEADER, hubConfig, MACHINE_HEADER, MEMBER_HEADER, ORG_HEADER, PROJECT_HEADER, REF_HEADER, type Env } from './env';
+import { CLIENT_HEADER, hubConfig, MACHINE_HEADER, MEMBER_HEADER, ORG_HEADER, PEER_REF_HEADER, PROJECT_HEADER, REF_HEADER, type Env } from './env';
 import { AccessError, certsKeySource, verifyAccessAssertion, type KeySource } from './identity/access';
 import type { PostedKey, Principal, Registry, Result } from './objects/registry';
-import { relayObjectName } from './objects/relay';
+import { RELAY_SOCKET_URL, relayObjectName } from './objects/relay';
 import { lacksMethod } from './objects/retry';
 import { isStoreFile, isStoreMember, isStoreRoute, setFileHeaders, storeRoute } from './store-routes';
 import {
@@ -48,7 +48,7 @@ import {
   type MachineSelf,
   type PushSubscriptions,
 } from './protocol/identity';
-import { APP_SOCKET_PATH, MACHINE_SOCKET_PATH } from './protocol/machine';
+import { APP_SOCKET_PATH, MACHINE_PEER_SOCKET_PATH, MACHINE_SOCKET_PATH } from './protocol/machine';
 import { FRAME_LIMIT } from './protocol/parts';
 
 export { Machine } from './objects/machine';
@@ -120,7 +120,7 @@ async function refFrom<T>(lookup: () => Promise<T>): Promise<T | Response> {
   try {
     return await lookup();
   } catch (error) {
-    if (lacksMethod(error, 'machineRefOf') || lacksMethod(error, 'machineRefNamed')) return json(503, { error: 'hub-updating', message: 'connect again' });
+    if (lacksMethod(error, 'machineRefOf') || lacksMethod(error, 'machineRefNamed') || lacksMethod(error, 'peerMachineRef')) return json(503, { error: 'hub-updating', message: 'connect again' });
     throw error;
   }
 }
@@ -367,6 +367,44 @@ async function machine(request: Request, url: URL, env: Env, registry: DurableOb
     const posted = (await body(request)) as { record?: unknown } | undefined;
     return kept(await stub.keepAttestation(principal.org.id, attestations[1], typeof posted === 'object' && posted !== null ? posted.record : undefined));
   }
+  // Phase 3: machine-to-machine blind RL2 relay (`GET /machine/peer/:ref`).
+  const peerSocket = MACHINE_PEER_SOCKET_PATH.exec(url.pathname);
+  if (peerSocket && request.method === 'GET') {
+    const caller = await refFrom(async () => {
+      const resolved = await registry.machineRefOf(principal.machine);
+      return 'error' in resolved ? { error: resolved.error } : { ref: resolved.ref };
+    });
+    if (caller instanceof Response) return caller;
+    if ('error' in caller) {
+      return json(409, {
+        error: caller.error,
+        message:
+          caller.error === 'no-ref'
+            ? 'peer relay needs the calling machine’s ref: post its key or certificate first'
+            : 'the org state lists no machine of this name',
+      });
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(peerSocket[1]);
+    } catch {
+      return json(400, { error: 'unknown-machine' });
+    }
+    if (!isMachineRef(decoded)) return json(404, { error: 'unknown-machine' });
+    const targetRef = await refFrom(() => registry.peerMachineRef(decoded));
+    if (targetRef instanceof Response) return targetRef;
+    if (targetRef === null) return json(404, { error: 'unknown-machine' });
+    if (targetRef === caller.ref) return json(400, { error: 'wrong-machine', message: 'a machine cannot open a peer relay to itself' });
+    const stub = env.MACHINE.get(env.MACHINE.idFromName(relayObjectName(principal.org.id, targetRef)));
+    return stub.fetch(
+      forward(request, 'https://machine/peer', {
+        [ORG_HEADER]: principal.org.id,
+        [REF_HEADER]: targetRef,
+        [PEER_REF_HEADER]: caller.ref,
+        [MACHINE_HEADER]: principal.machine.name,
+      }),
+    );
+  }
   // RL1 (O11 M6): the endpoint's one socket, held by the object its ref addresses; its ref is the hub's own record of
   // this machine, never the client's word.
   if (url.pathname === MACHINE_SOCKET_PATH && request.method === 'GET') {
@@ -386,7 +424,8 @@ async function machine(request: Request, url: URL, env: Env, registry: DurableOb
       });
     }
     const relay = env.MACHINE.get(env.MACHINE.idFromName(relayObjectName(principal.org.id, found.ref)));
-    return relay.fetch(forward(request, 'https://machine/socket', { ...identity, [REF_HEADER]: found.ref }));
+    // The URL says what this Worker reads (H5's `store-waits`); a header could not, since `forward` copies the caller's.
+    return relay.fetch(forward(request, RELAY_SOCKET_URL, { ...identity, [REF_HEADER]: found.ref }));
   }
   return json(404, { error: 'not-found' });
 }

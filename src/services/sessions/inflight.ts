@@ -15,6 +15,7 @@ export type InflightKind = 'acquire' | 'record-start' | 'setup' | 'take-over';
 export interface Inflight {
   readonly kind: InflightKind;
   readonly options: string; // canonical JSON of the run's start options (`{}` for none): equal options join
+  readonly speculative: boolean; // board 951: a keystroke's acquisition ahead of Send, which only its like joins
   readonly guarded: Promise<StartOutcome>;
   readonly done: Promise<AcquireOutcome>;
   // An acquisition joins the run: it is answered from the run's end in its reply, so a record's start streams the rest
@@ -57,6 +58,7 @@ export class InflightRegistry {
     const entry: Inflight = {
       kind,
       options: canonicalOptions(options),
+      speculative: options.speculative === true,
       guarded: guarded.promise,
       done: done.promise,
       joinedByAcquisition: () => {

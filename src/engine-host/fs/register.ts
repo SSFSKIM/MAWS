@@ -6,14 +6,25 @@
 import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
 import type { FsHoldersQuery, FsScanKnown } from '@shared/ipc/schema/fs';
+import type { IndexStore } from '../store/index-store';
 import { resolveStorePaths } from './paths';
 import { ReplayHost } from './replay/host';
 import { engineNormalizer } from './replay/normalizer';
-import { FsService } from './service';
+import { onProbeRequest } from '@shared/perf/load-probe';
+import { followReleaseMsOf, followShadowOf, FsService, INDEX_EVICT_REQUEST, INDEX_STORE_REQUEST, indexEvictSeamOf, openCpuSeamOf } from './service';
 
 // W7: `ownPids` names MAWS's own live engine processes (C3's process table), whose registry records are never holders.
-export function registerFs(on: HostOn, emit: HostEmit, env: NodeJS.ProcessEnv = process.env, options: { ownPids?: () => ReadonlySet<number>; activity?: () => void /* P5 Decision Log 273 */ } = {}): FsService {
-  const service = new FsService({ paths: resolveStorePaths(env), emit, holders: { ownPids: options.ownPids }, activity: options.activity });
+export function registerFs(on: HostOn, emit: HostEmit, env: NodeJS.ProcessEnv = process.env, options: { indexStore?: IndexStore; ownPids?: () => ReadonlySet<number>; activity?: () => void /* P5 Decision Log 273 */ } = {}): FsService {
+  const releaseMs = followReleaseMsOf(env); // perf-under-load M12: a test launch's shorter grace, never a setting
+  // the transcript index's shadow switch (B-15): a test launch's, counted, never a setting
+  const service = new FsService({ paths: resolveStorePaths(env), indexStore: options.indexStore, emit, holders: { ownPids: options.ownPids }, activity: options.activity, ...(releaseMs !== undefined && { releaseMs }), ...(followShadowOf(env) && { followShadow: 'count' as const }), ...(openCpuSeamOf(env) && { openCpu: true }) });
+  // the transcript index's eviction seam (IX-24): a test launch's, served by the load probe, never a setting; a request
+  // naming no session (empty, as a file read between its writer's open and write is) drops nothing
+  if (indexEvictSeamOf(env)) service.onStop(onProbeRequest(INDEX_EVICT_REQUEST, (text) => void (text === '' ? 0 : service.evictDormant(text))));
+  // Stored index §8: only the load diagnostic may switch it. Ignore an empty or partial request.
+  if (env.MAWS_E2E === '1' && env.MAWS_E2E_INDEX_STORE === '1') service.onStop(onProbeRequest(INDEX_STORE_REQUEST, (text) => {
+    if (text === 'on' || text === 'off') service.switchStore(text === 'on');
+  }));
   // The runtime hands a handler the schema's parsed value, typed as its input; the ids in it passed the branded
   // id schemas, which is what the brands stand for.
   on('fs.sessionText', async ({ sessionId, cursor, resume }) => service.searchText(sessionId as SessionId, cursor, resume));
@@ -23,7 +34,7 @@ export function registerFs(on: HostOn, emit: HostEmit, env: NodeJS.ProcessEnv = 
   on('fs.unbind', async ({ appSessionId }) => service.unbind(appSessionId as AppSessionId));
   on('fs.holders', async (query) => service.holdersNow(query as FsHoldersQuery));
   // P5 O7 M8: an agent's follow is held by each client that asked for it, and only let go by its own unfollow or end
-  on('fs.unfollow', async ({ appSessionId, agentId }, { client }) => service.unfollow(appSessionId as AppSessionId, agentId as AgentId | null, client));
+  on('fs.unfollow', async ({ appSessionId, agentId, keep }, { client }) => service.unfollow(appSessionId as AppSessionId, agentId as AgentId | null, client, keep));
   on('fs.subagents', async ({ appSessionId }) => service.subagents(appSessionId as AppSessionId));
   on('fs.agentEvents', async ({ appSessionId, agentId, before, seek }, { client }) => service.agentEvents(appSessionId as AppSessionId, agentId as AgentId, { before: (before ?? null) as EventId | null, seek: (seek ?? null) as MessageUuid | null }, client));
   on('fs.workflows', async ({ appSessionId }) => service.workflows(appSessionId as AppSessionId));

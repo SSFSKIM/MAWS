@@ -22,6 +22,9 @@
 //     on, is left unsent by the older road to an owner who has such a subscription reading that kind (the machine sends
 //     that cause only for a kind it syncs to the store on that link); any other `notify` goes as before;
 //   - the older road never sends to a store subscription, whose worker cannot draw its payload.
+//
+// The count (H5, MS14): each push carries what waits on the member it goes to, where every machine could tell it
+// (`waiting`), so a planned push is split by member before it is made ready (`withWaiting`).
 import { isStorePushCall, STORE_KINDS, type MemberId, type NotifyCause, type OrgState, type StorePush } from 'org-protocol';
 import type { PushSubscriptionRecord } from '../protocol/identity';
 import type { Result } from './registry';
@@ -46,6 +49,27 @@ export type PushWire = {
 };
 /** A push a Store's report raises: its payload, and the subscriptions it goes to. */
 export type PlannedPush = { targets: PushSubscriptionRecord[]; payload: StorePush };
+
+/** The kinds whose lists count toward a member's `waiting` (the owner's ruling: open questions and blocking tasks). */
+export const WAITING_KINDS: readonly string[] = [STORE_KINDS.task, STORE_KINDS.question];
+
+/**
+ * Each planned push split by its targets' member, each part carrying that member's `waiting` where it is told (a number
+ * in `waiting`), and none where it cannot be (null, or a member `waiting` does not name): a push is made ready for one
+ * payload, and a count is one member's alone.
+ */
+export function withWaiting(planned: readonly PlannedPush[], waiting: ReadonlyMap<MemberId, number | null>): PlannedPush[] {
+  const split: PlannedPush[] = [];
+  for (const { targets, payload } of planned) {
+    const by = new Map<MemberId, PushSubscriptionRecord[]>();
+    for (const target of targets) by.set(target.member, [...(by.get(target.member) ?? []), target]);
+    for (const [member, mine] of by) {
+      const count = waiting.get(member);
+      split.push({ targets: mine, payload: typeof count === 'number' ? { ...payload, waiting: count } : payload });
+    }
+  }
+  return split;
+}
 
 /** The credential id of the passkey a lookup holds for a member's device; undefined for none. */
 type Passkeys = (member: MemberId, device: string) => string | undefined;
@@ -191,7 +215,8 @@ export class StorePushes {
     };
     const head = { v: 1 as const, machine: machine.ref, name: machine.name };
     for (const n of report.notices) {
-      add(n.whose === 'machine' ? machine.owners : n.whose, n.kind, { ...head, store: 'notice', kind: n.kind, record: n.record, notice: n.notice, line: n.line, session: n.session });
+      const from = n.alias === undefined ? {} : { alias: n.alias };
+      add(n.whose === 'machine' ? machine.owners : n.whose, n.kind, { ...head, store: 'notice', kind: n.kind, record: n.record, notice: n.notice, line: n.line, session: n.session, ...from });
     }
     for (const p of report.privates) {
       if (ownersOnly(p.kind) && !machine.owners.includes(p.member)) continue;

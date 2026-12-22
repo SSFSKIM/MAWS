@@ -66,6 +66,7 @@ export interface ConnectionManagerDeps {
   // panel scalpel-3#2: this machine's capabilities as main reads them (the project acts' as its daemon's welcome says,
   // ./project-acts-peer.ts), null while not known, and when they change; absent, the local state lists none
   localCapabilities?: { read(): readonly string[] | null; onChange(listener: () => void): () => void };
+  localHome?: string; // this machine's home, the local state's `home`; absent, none is said
   log(line: string): void;
 }
 
@@ -126,7 +127,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
 
   function list(): MachineState[] {
     const localCapabilities = deps.localCapabilities?.read() ?? null;
-    const machines: MachineState[] = [{ ref: local, name: localName, local: true, state: 'up', since: started, generation: 0, ...(localCapabilities === null ? {} : { capabilities: [...localCapabilities] }) }];
+    const machines: MachineState[] = [{ ref: local, name: localName, local: true, state: 'up', since: started, generation: 0, ...(localCapabilities === null ? {} : { capabilities: [...localCapabilities] }), ...(deps.localHome === undefined ? {} : { home: deps.localHome }) }];
     for (const entry of listed()) {
       const carrier = entry.state !== 'up' ? undefined : entry.dir !== null ? 'socket' : (entry.link.carrier?.() ?? undefined);
       const refusal = entry.dir === null ? (entry.link.refusal?.() ?? undefined) : undefined;

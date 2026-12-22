@@ -12,8 +12,20 @@ const K = new Uint32Array([
 
 const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
 
+/** SHA-256 of a string's UTF-8 bytes, as lowercase hex. */
 export function sha256Hex(text: string): string {
-  const bytes = new TextEncoder().encode(text);
+  return Array.from(sha256Words(new TextEncoder().encode(text)), (word) => word.toString(16).padStart(8, '0')).join('');
+}
+
+/** SHA-256 of bytes (the hosted store's H4: a private count's keyed notice id, `src/shared/sheet/store.ts`). */
+export function sha256Bytes(bytes: Uint8Array): Uint8Array {
+  const out = new Uint8Array(32);
+  const view = new DataView(out.buffer);
+  sha256Words(bytes).forEach((word, i) => view.setUint32(i * 4, word));
+  return out;
+}
+
+function sha256Words(bytes: Uint8Array): Uint32Array {
   // message, the 0x80 marker, zero padding to 56 mod 64, then the bit length as a 64-bit big-endian integer
   const padded = new Uint8Array(Math.ceil((bytes.length + 9) / 64) * 64);
   padded.set(bytes);
@@ -53,5 +65,5 @@ export function sha256Hex(text: string): string {
     h[6] = (h[6]! + g) >>> 0;
     h[7] = (h[7]! + hh) >>> 0;
   }
-  return Array.from(h, (word) => word.toString(16).padStart(8, '0')).join('');
+  return h;
 }

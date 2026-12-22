@@ -25,6 +25,11 @@ export function paneControlsIn(pane: HTMLElement): PaneControls | null {
   return registered.findLast((controls) => controls.root.isConnected && pane.contains(controls.root)) ?? null;
 }
 
+/** The registered transcript whose root holds `element`, the latest registered when two do; null when none (Peers M3). */
+export function paneControlsHolding(element: Element): PaneControls | null {
+  return registered.findLast((controls) => controls.root.isConnected && controls.root.contains(element)) ?? null;
+}
+
 // What each of the five keys does to the pane it acts on (decisions 20, 24 and 32). One table, which the app's handlers
 // run once they have picked the pane (`transcript/keys.ts`) and which the transcript harness runs on its one transcript.
 export type PaneKey = 'transcript.find' | 'transcript.findNext' | 'transcript.findPrevious' | 'transcript.previousPrompt' | 'transcript.nextPrompt';

@@ -444,15 +444,17 @@ describe('another machine’s terminal session in the toolbar', () => {
     expect(accessibleDescription(takeOver), 'the reason is its description and note (ticket 815)').toBe(LANE_A_WORDS.remoteTakeOver);
   });
 
-  // UX wave U8b (UC-9): only listed, it has no record here, so the column holds no record card.
-  it('has the card column with no record card, and Session cards toggles it', async () => {
+  // UX wave U8b (UC-9): only listed, it has no record here, so the column holds no record card; the owner's decision
+  // (2026-12-06): it holds its listing's thin card in their place, so the column it is given is never blank.
+  it('has the card column with its listing’s card and no record card, and Session cards toggles it', async () => {
     const user = userEvent.setup();
     renderShell();
     act(() => useLayout.setState({ main: withActive(sessionTab(REMOTE)) }));
     const icon = within(screen.getByRole('banner')).getByRole('button', { name: 'Session cards' });
     expect([icon.getAttribute('aria-pressed'), (icon as HTMLButtonElement).disabled]).toEqual(['true', false]);
     const cards = screen.getByRole('complementary', { name: 'Session cards' });
-    expect(within(cards).queryAllByRole('region')).toEqual([]);
+    expect(within(cards).queryAllByRole('region').map((card) => card.getAttribute('aria-label'))).toEqual(['Session']);
+    expect(within(cards).getByText(/^Runs outside MAWS on /)).toBeTruthy();
     await user.click(icon);
     expect(screen.queryByRole('complementary', { name: 'Session cards' })).toBeNull();
     expect(icon.getAttribute('aria-pressed')).toBe('false');

@@ -47,6 +47,16 @@ describe('the state directory', () => {
     expect(state.machineKey).toBeNull();
   });
 
+  it('opens a corrupt peer toggle closed and allows a subsequent policy repair', () => {
+    open();
+    fs.writeFileSync(join(dir, 'policy.json'), '{"read_only":false,"ceiling":"plan","allow_peer_rpc":"yes"}', { mode: 0o600 });
+    const state = open();
+    expect(state.refusing).toBeNull();
+    expect(state.policy).toEqual({ read_only: true, ceiling: 'plan', allow_peer_rpc: false });
+    state.setPolicy({ read_only: false, ceiling: 'plan', allow_peer_rpc: true });
+    expect(open().policy?.allow_peer_rpc).toBe(true);
+  });
+
   it('writes every file 0600 and reads back what it wrote', async () => {
     const state = open();
     const key = await machineKey();
@@ -143,6 +153,17 @@ describe('refusing a state that is not private', () => {
     fs.renameSync(join(root, 'grants.json'), join(dir, 'grants.json'));
     expect(EndpointState.open(dir, { uid: 4242 }).refusing).toBe('state-owner');
     expect(open().refusing).toBeNull();
+  });
+
+  // MAWS #974: the kept lane B joins (rl10/members.ts), a file of its own that refuses nothing
+  it('keeps the lane B joins 0600 across a start; one that does not hold its shape is nothing kept, not a refusal', () => {
+    open().setLaneBJoins({ 'eng-1': 'app-1' });
+    expect(mode(join(dir, 'lane-b-joins.json'))).toBe(0o600);
+    expect(open().laneBJoins).toEqual({ 'eng-1': 'app-1' });
+    fs.writeFileSync(join(dir, 'lane-b-joins.json'), '{"version": 2}', { mode: 0o600 });
+    const again = open();
+    expect(again.refusing).toBeNull();
+    expect(again.laneBJoins).toEqual({});
   });
 
   it('refuses a file that does not hold its shape', () => {

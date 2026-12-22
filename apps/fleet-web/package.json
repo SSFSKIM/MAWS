@@ -1,0 +1,44 @@
+{
+  "name": "fleet-web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Fleet Web, the hosted site the owner serves every Mac's sessions from, and its two Workers (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md)",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.worker.json",
+    "test": "vitest run",
+    "e2e": "vite build && playwright test",
+    "deployment": "node --experimental-strip-types --disable-warning=ExperimentalWarning deploy/bin.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "1.8.0",
+    "desk-hub": "workspace:*",
+    "org-protocol": "workspace:*",
+    "radix-ui": "^1.6.7",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261012.1",
+    "@playwright/test": "^1.63.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^24",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "8.18.1",
+    "@vitejs/plugin-react": "^5.2.0",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "esbuild": "0.28.2",
+    "happy-dom": "^20.14.5",
+    "miniflare": "5.20261012.0-beta",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.6",
+    "vitest": "^5.0.2",
+    "wrangler": "4.151.0",
+    "ws": "8.22.0"
+  }
+}

@@ -2,7 +2,7 @@
 
 Spec: `docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md`, milestones M7, M7a and M8 to M11. Branch `ux-wave/U3b-2`, cut from master `d426106861d5a236dedfc1b708f2103f2680d9e5`, with master `ede53b5b1be93ad62564b37a200962200519f991` merged at `3f27e01fe548eb01ad5db10819f3b689f8fe0c18`. Board ticket 698.
 
-**Status:** done, pending the architect's steps: the branch's xhigh panel (Proof 9), the Mac runs (Proof 10, 11 and 14), the owner's look (Proof 12) and the pull request.
+**Status:** done, pending the architect's steps: the branch's xhigh panel (Proof 9), the Mac runs (Proof 10, 11 and 14) and the pull request.
 
 **The range for the panel:** `ede53b5b1be93ad62564b37a200962200519f991..` the commit that adds this report, which is the branch's head at hand-back. The base is the master this branch last merged, which is also its merge base with `origin/master`. The range covers 97 files, +9,946 and −263. The last code head is `b492c8993736702477cf4f09858fa220efcb2cec`; the commits after it touch the spec and this report only.
 
@@ -102,6 +102,7 @@ Then the groups: `e2e:transcript`, `e2e:c7`, `e2e:panel`, `e2e:code`, `e2e:brows
   - Enter while an input method composes in the find field;
   - whether ⌥⌘↓ also scrolls the list natively;
   - the cleared marks while typing (the architect's look, 2026-12-02).
+- 2026-12-04 (UTC): the owner made the four hands-on checks in their own app after the merge (PR #1029) and all four behaved as expected: Enter while an input method composes, ⌥⌘↓ moving the list once, the marks clearing while typing, and a browser page's keys coming first.
 
 ## Confusions
 

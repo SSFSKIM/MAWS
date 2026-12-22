@@ -99,6 +99,11 @@ export function isCertifiedKey(value: unknown): value is CertifiedKey {
 
 const isPressLine = (value: unknown): value is PressLine => isJsonObject(value) && isStoreKey(value.key);
 
+/** A press's lines: one to `STORE_PRESS_MAX_LINES`, no line key twice. */
+export function isPressLines(value: unknown): value is PressLine[] {
+  return isListOf(value, STORE_PRESS_MAX_LINES, isPressLine, (line) => line.key) && value.length > 0;
+}
+
 const PRESS_KEYS = ['v', 'key', 'org', 'machine', 'member', 'device', 'kind', 'record', 'bound', 'lines', 'bytes', 'signed', 'sig'] as const;
 
 /** A press in its exact shape and within its bounds: at least one line, no line key and no file twice. */
@@ -116,8 +121,7 @@ export function isPress(value: unknown): value is Press {
     isStoreKind(value.kind) &&
     (value.record === null || isStoreId(value.record)) &&
     (value.bound === null || isJsonObject(value.bound)) &&
-    isListOf(lines, STORE_PRESS_MAX_LINES, isPressLine, (line) => line.key) &&
-    lines.length > 0 &&
+    isPressLines(lines) &&
     isListOf(value.bytes, STORE_PRESS_MAX_FILES, isHex64, (sha256) => sha256) &&
     isIsoMillis(value.signed) &&
     (value.certified === undefined || isCertifiedKey(value.certified)) &&

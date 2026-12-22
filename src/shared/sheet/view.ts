@@ -13,8 +13,8 @@ import {
   SheetModelSchema,
   SheetOutcomeSchema,
   SheetQuestionSchema,
-  SheetSentSchema,
   SheetSessionIdSchema,
+  SheetWireSentSchema,
   type SheetAsker,
   type SheetBody,
   type SheetBy,
@@ -23,6 +23,7 @@ import {
   type SheetOutcome,
   type SheetQuestion,
   type SheetSent,
+  type SheetWireSent,
 } from './model';
 import { codePoints, cut } from './text';
 
@@ -51,7 +52,7 @@ type StubAsker = 'main' | { agentId: string; name: string };
 export type SheetViewItem =
   | { part: 'pending'; outcome: SheetOutcome }
   | { part: 'hidden'; hidden: { id: string; key: string } }
-  | { part: 'sent'; sent: SheetSent } // a queued line: an entry of the model's `sent` whose state is `queued`
+  | { part: 'sent'; sent: SheetWireSent } // a queued line: an entry of the model's `sent` whose state is `queued`
   | { part: 'open'; question: SheetQuestion } // with `queued` on it where the model has it
   | { part: 'stub'; of: 'open'; id: string; revision: number; handle: string; header?: string; asker: SheetAsker; askedAt: string; callId: string; multiSelect: boolean }
   | {
@@ -87,7 +88,7 @@ export function viewItems(model: SheetModel): SheetViewItem[] {
   return [
     ...model.pending.map((outcome): SheetViewItem => ({ part: 'pending', outcome })),
     ...model.hidden.map((hidden): SheetViewItem => ({ part: 'hidden', hidden })),
-    ...model.sent.filter((sent) => sent.state === 'queued').map((sent): SheetViewItem => ({ part: 'sent', sent })),
+    ...model.sent.filter((sent): sent is SheetWireSent => sent.state === 'queued').map((sent): SheetViewItem => ({ part: 'sent', sent })),
     ...model.open.map((question): SheetViewItem => ({ part: 'open', question })),
   ];
 }
@@ -258,7 +259,7 @@ export interface SheetTooLarge {
 /** What a lookup answers: the named keys' fates, the named questions' closings, and the names too large to answer. */
 export interface SheetLookup {
   seq: number;
-  sent: SheetSent[];
+  sent: SheetWireSent[];
   closed: Record<string, SheetClosed>;
   tooLarge: { keys: string[]; ids: string[] };
 }
@@ -302,12 +303,12 @@ function stubOutcome(stub: PendingStub): SheetOutcome {
  * view's queued lines; `closed` the questions page 0 says the fallback withdrew (C8), with the lookups' closings over
  * them. `tooLarge` is the only thing that says which are stubs.
  */
-export function modelOfView(whole: SheetViewWhole, known?: Pick<SheetLookup, 'sent' | 'closed'>): { model: SheetModel; tooLarge: SheetTooLarge } | null {
+export function modelOfView(whole: SheetViewWhole, known?: { sent: readonly SheetSent[]; closed: Record<string, SheetClosed> }): { model: SheetModel; tooLarge: SheetTooLarge } | null {
   if (!whole.exists) return null;
   const open: SheetQuestion[] = [];
   const pending: SheetOutcome[] = [];
   const hidden: { id: string; key: string }[] = [];
-  const queued: SheetSent[] = [];
+  const queued: SheetWireSent[] = [];
   const questions = new Set<string>();
   const outcomes = new Set<string>();
   for (const item of whole.items) {
@@ -348,7 +349,7 @@ const stubBase = { part: z.literal('stub'), id: QuestionId, revision: Revision, 
 export const SheetViewItemSchema = z.union([
   z.strictObject({ part: z.literal('pending'), outcome: SheetOutcomeSchema }),
   z.strictObject({ part: z.literal('hidden'), hidden: SheetModelSchema.shape.hidden.element }),
-  z.strictObject({ part: z.literal('sent'), sent: SheetSentSchema }),
+  z.strictObject({ part: z.literal('sent'), sent: SheetWireSentSchema }),
   z.strictObject({ part: z.literal('open'), question: SheetQuestionSchema }),
   z.strictObject({ ...stubBase, of: z.literal('open'), handle: SheetQuestionSchema.shape.handle, callId: atMost(256, z.string().min(1)) }),
   z.strictObject({
@@ -385,7 +386,7 @@ export const SheetViewPageSchema = z.strictObject({
 
 export const SheetLookupSchema = z.strictObject({
   seq: Int0,
-  sent: z.array(SheetSentSchema),
+  sent: z.array(SheetWireSentSchema),
   closed: z.record(z.string(), SheetClosedSchema),
   tooLarge: z.strictObject({ keys: z.array(Key), ids: z.array(QuestionId) }),
 });

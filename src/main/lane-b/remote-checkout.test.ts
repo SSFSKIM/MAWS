@@ -220,6 +220,16 @@ describe('the checkout feed', () => {
 });
 
 describe('the watches across a reopening', () => {
+  // perf-under-load M19: whether the holder is shown is never sent over the link; the remote reads every watch as shown
+  it('sends no shown flag over the link, so a watch and its unwatch are the plain ones the remote counts', async () => {
+    const l = lab();
+    l.checkout.open(l.link, APP);
+    l.opened();
+    await l.cmd('git.watch', { directory: REPO, shown: false });
+    await l.cmd('git.unwatch', { directory: REPO, shown: false });
+    expect(l.link.calls.filter((c) => c.name.startsWith('git.')).map((c) => c.input)).toEqual([{ directory: REPO }, { directory: REPO }]);
+  });
+
   it('sends a page’s watch with the session it was made from, and at a new channel’s opening makes each git watch again and invalidates each files watch', async () => {
     const l = lab();
     l.checkout.open(l.link, APP);

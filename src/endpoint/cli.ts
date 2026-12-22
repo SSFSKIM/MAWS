@@ -37,7 +37,7 @@ type Out = { code: number; out: string };
 
 const USAGE = `usage: mawsd endpoint enroll [--name N] [--replace] [--wait [s]] [--json] | provision [--name N] [--wait [s]] [--json]
                      | retire [--not-after ISO] [--json] | unenroll [--json] | keys [--json] | status [--json] | sync [--json]
-                     | revoke <file|-> | grant <file|-> | policy [--read-only on|off] [--ceiling MODE|settings] | legacy status | legacy purge
+                     | revoke <file|-> | grant <file|-> | policy [--read-only on|off] [--ceiling MODE|settings] [--peer-rpc on|off] | legacy status | legacy purge
                      | attest-history [--former NAME]… [--project ID] [--check] [--json]`;
 /** `--wait` with no number waits this long (O2 M6). */
 const DEFAULT_WAIT_S = 300;
@@ -260,13 +260,19 @@ async function grant(endpoint: Endpoint, args: readonly string[], secret: string
 }
 
 function policy(endpoint: Endpoint, args: readonly string[]): Out {
-  const { values } = parse(args, { 'read-only': { type: 'string' }, ceiling: { type: 'string' }, json: { type: 'boolean' } });
+  const { values } = parse(args, { 'read-only': { type: 'string' }, ceiling: { type: 'string' }, 'peer-rpc': { type: 'string' }, json: { type: 'boolean' } });
   const readOnly = values['read-only'];
+  const peerRpc = values['peer-rpc'];
   if (readOnly !== undefined && readOnly !== 'on' && readOnly !== 'off') throw new UsageError('--read-only is on or off');
+  if (peerRpc !== undefined && peerRpc !== 'on' && peerRpc !== 'off') throw new UsageError('--peer-rpc is on or off');
   if (values.ceiling !== undefined && !isCeiling(values.ceiling)) throw new UsageError('the ceiling is one of plan, default, acceptEdits, auto, dontAsk, bypassPermissions, or settings for the machine\'s defaultMode');
-  if (readOnly !== undefined || values.ceiling !== undefined) {
+  if (readOnly !== undefined || values.ceiling !== undefined || peerRpc !== undefined) {
     if (endpoint.parts!.state.refusing !== null) return { code: EXIT.failed, out: `the endpoint's state is refused (${endpoint.parts!.state.refusing}): nothing is written` };
-    endpoint.policy.set({ ...(readOnly === undefined ? {} : { read_only: readOnly === 'on' }), ...(values.ceiling === undefined || !isCeiling(values.ceiling) ? {} : { ceiling: values.ceiling }) });
+    endpoint.policy.set({
+      ...(readOnly === undefined ? {} : { read_only: readOnly === 'on' }),
+      ...(values.ceiling === undefined || !isCeiling(values.ceiling) ? {} : { ceiling: values.ceiling }),
+      ...(peerRpc === undefined ? {} : { allow_peer_rpc: peerRpc === 'on' }),
+    });
     // P5 O7 M3: a machine made read-only ends the terminals and forwards its devices hold open (`removed`).
     endpoint.streams.recheck();
   }

@@ -158,7 +158,8 @@ export function wantsHistory(rows: readonly SminosRow[], shown: Shown): boolean 
  * withdrawn (§2), so a history row's spawner reads withheld. A spawn that no session made stays one.
  */
 export function withHistory(live: readonly SminosRow[], history: readonly SminosRow[]): SminosRow[] {
-  const known = new Set(live.map((row) => row.session));
+  // this machine's live rows only: another machine's row of the same id leaves the collision for the derivation to see
+  const known = new Set(live.filter((row) => row.local).map((row) => row.session));
   const ended = history.filter((row) => row.local && !known.has(row.session));
   const decided = (row: SminosRow): SminosRow => {
     const origin = row.origin;

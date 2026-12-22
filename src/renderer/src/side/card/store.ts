@@ -100,10 +100,14 @@ const subjectPrefix = (host: CardHostKind, subject: string) => `${host}\u0000${s
 interface CardState {
   open: OpenCard | null;
   shownThread: ShownThread | null;
+  // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7): the peers whose conversation the Peers tool's
+  // drill-in draws on screen, by how many drill-ins draw each; read where `shownThread` is, so a message read there is
+  // not left unread and attention navigation knows where the session is drawn
+  shownPeers: ReadonlyMap<AppSessionId, number>;
   notes: ReadonlyMap<string, PlaceNote>; // the line a host draws in the card's place, by pass key
   passes: ReadonlyMap<string, CommentPass>;
 }
-export const useCommentCard = create<CardState>()(() => ({ open: null, shownThread: null, notes: new Map(), passes: new Map() }));
+export const useCommentCard = create<CardState>()(() => ({ open: null, shownThread: null, shownPeers: new Map(), notes: new Map(), passes: new Map() }));
 
 let serials = 0;
 let comments = 0;
@@ -499,6 +503,24 @@ export function showCardThread(parent: AppSessionId, child: AppSessionId): void 
 }
 export function hideCardThread(child: AppSessionId): void {
   if (useCommentCard.getState().shownThread?.child === child) useCommentCard.setState({ shownThread: null });
+}
+
+// Peers M3: a drill-in draws the peer's conversation on screen until the returned release.
+export function showPeerThread(peer: AppSessionId): () => void {
+  const count = (by: number) => {
+    const shown = new Map(useCommentCard.getState().shownPeers);
+    const next = (shown.get(peer) ?? 0) + by;
+    if (next > 0) shown.set(peer, next);
+    else shown.delete(peer);
+    useCommentCard.setState({ shownPeers: shown });
+  };
+  count(1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    count(-1);
+  };
 }
 
 // UX wave U5a: the place's line, replacing whatever it showed. A sent line leaves after SENT_NOTE_MS unless replaced

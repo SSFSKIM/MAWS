@@ -265,6 +265,16 @@ describe('the reader, on deliveries written by hand', () => {
     }
   });
 
+  // The hosted store's H5 (M5): a reply sminos hands over on the endpoint's `peer` is framed `from press`. Only `from human`
+  // is the owner's own, so it is a peer's message on every route, and never the owner's words.
+  it('a reply handed over on `peer`, framed `from press`, is a peer’s message and never the owner’s own', () => {
+    const frame = '[sminos message from press id=0a1b2c3d]';
+    const text = `${frame}\nYes, push it once the tests pass.`;
+    for (const arrivals of [readArrivals(inbox(text, { kind: 'peer', from: 'unknown', name: 'press' })), readArrivals(inbox(text)), readArrivals(submitted(text)), readArrivals(seatPrompt(text))]) {
+      expect(arrivals).toMatchObject([{ class: 'peer', frame, body: 'Yes, push it once the tests pass.' }]);
+    }
+  });
+
   it('the owner’s words that alone read as the engine’s interrupt marker keep their frame line', () => {
     expect(readArrivals(inbox('[sminos message from human id=0f0e0d0c]\n[Request interrupted by user]'))).toEqual([
       { class: 'own', via: 'chat', words: '[sminos message from human id=0f0e0d0c]\n[Request interrupted by user]', frame: '[sminos message from human id=0f0e0d0c]', note: null },

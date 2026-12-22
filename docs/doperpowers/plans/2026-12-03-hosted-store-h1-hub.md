@@ -307,7 +307,7 @@ export type StoreIndexStream = { project: string; writer: string; session: strin
 export function shownStreamDigest(shown: ReadonlyArray<{ seq: number; digest: Hex64 }>): Hex64;   // SHA-256, hex, of the canonical list of [seq, record digest] pairs in rising seq
 type IndexKind = { kind: string; listed: string; status: { on: boolean; readOnly: boolean; set: number | null }; private: number };
 export type StoreIndexKind = (IndexKind & { form: 'whole'; records: Array<{ id: string; digest: Hex64 }> }) | (IndexKind & { form: 'streams'; streams: StoreIndexStream[] });
-export type StorePressView = { fate: PressFate; kind: string; record: string | null; recorded: string };
+export type StorePressView = { fate: PressFate; kind: string; record: string | null; recorded: string; lines?: PressLine[] };   // lines: on a read that asks for them, while the press waits or is handed (MAWS #1087)
 export type StorePressSummary = { key: string; kind: string; record: string | null; recorded: string; state: PressState; parts: number };   // parts: the answer's parts held; it rises when the fate is worth reading again
 export type StoreIndex = { v: 1; machine: string; heard: string | null; silent: boolean; kinds: StoreIndexKind[]; presses: StorePressSummary[] };
 export type StoreRead = { envelope: StoreEnvelope; body: StoreBody; digest: Hex64 };
@@ -341,7 +341,7 @@ The routes, all under the hub's `/api/store`, each a path builder in `store-memb
 | `PUT <m>/marks` | `StoreMarkCall` → `StoreMark` | |
 | `PUT <m>/uploads/<sha256>` | the bytes → `StoreBytesAnswer` | `Content-Length` required |
 | `POST <m>/presses` | `StorePressCall` → `StorePressView` | `201` when recorded, `200` for the same press again |
-| `GET <m>/presses/<key>` | → `StorePressView` | its member's alone; the whole fate, receipt and verdicts |
+| `GET <m>/presses/<key>` | → `StorePressView` | its member's alone; the whole fate, receipt and verdicts; with `?lines=1` (`storePressLinesPath`), its lines while it waits or is handed |
 | `POST <m>/presses/<key>/cancel` | → `StorePressView` | |
 | `PUT`, `DELETE /api/store/push` | `StorePushCall`; `{ v: 1, endpoint }` → `{ v: 1 }` | a browser's session only |
 | `GET /api/store/socket` | a WebSocket of `StoreFeedFrame`, text `ping` answered `pong` | closed `4403` when its session or its member ends |

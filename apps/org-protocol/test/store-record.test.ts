@@ -8,6 +8,7 @@ import {
   isStoreKey,
   isStoreKind,
   isStoreNotice,
+  isStoreNoticeId,
   isStoreRecord,
   isStoreStub,
   PUSH_CAPABILITIES,
@@ -67,6 +68,30 @@ describe('a record’s envelope', () => {
     for (const key of ['00000000-0000-4000-8000-000000000001', 'page:1.2-x.y', 'x'.repeat(128)]) expect(isStoreKey(key), key).toBe(true);
     for (const key of ['short', 'has space1', 'x'.repeat(129), null]) expect(isStoreKey(key), String(key)).toBe(false);
     expect(isStoreNotice({ id: 'notice-0001', line: 'A title' })).toBe(true);
+  });
+
+  it('takes a notice that names who it is from, and one that does not (H5, M1)', () => {
+    const notice = { id: 'bold-italic', line: 'Can I push to main?' };
+    expectExact(isStoreNotice, { ...notice, alias: 'release-train' }, ['alias']);
+    expect(isStoreNotice({ ...notice, alias: 'x'.repeat(64) }), 'an alias at its bound').toBe(true);
+    expectRefused(isStoreNotice, notice, { 'an empty alias': { alias: '' }, 'an alias past its bound': { alias: 'x'.repeat(65) }, 'an alias that is no string': { alias: 7 } });
+    expect(isStoreEnvelope({ ...message.envelope, notice: { ...notice, alias: 'release-train' } })).toBe(true);
+    expect(isStoreEnvelope({ ...message.envelope, notice: { ...notice, alias: 'half \ud800 a pair' } }), 'an alias RFC 8785 cannot write').toBe(false);
+  });
+
+  it('takes a notice’s id that is a key or a sheet’s question id, and nothing else (H4, M1)', () => {
+    // A question's id is sminos's grammar: `q`, then a number with no leading zero, at most nine digits.
+    for (const id of ['q7', 'q1', 'q999999999']) {
+      expect(isStoreNoticeId(id), id).toBe(true);
+      expect(isStoreNotice({ id, line: 'Which branch ships?' }), id).toBe(true);
+    }
+    for (const id of ['q0', 'q07', 'Q7', 'q', 'q 7', 'q7 ', 7, null]) {
+      expect(isStoreNoticeId(id), String(id)).toBe(false);
+      expect(isStoreNotice({ id, line: 'Which branch ships?' }), String(id)).toBe(false);
+    }
+    // Every key is taken as before: `q1234567890` is one by its length, and is no question id.
+    for (const id of ['00000000-0000-4000-8000-000000000001', 'page:1.2-x.y', 'notice-0001', 'q1234567890', 'x'.repeat(128)]) expect(isStoreNoticeId(id), id).toBe(true);
+    for (const id of ['short', 'has space1', 'x'.repeat(129)]) expect(isStoreNoticeId(id), id).toBe(false);
   });
 });
 

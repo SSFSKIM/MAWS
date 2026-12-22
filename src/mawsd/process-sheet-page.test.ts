@@ -113,7 +113,7 @@ async function cli(argv: string[]): Promise<{ code: number; out: string; err: st
     run: () => ({ status: 1, stdout: '', stderr: 'no unit manager here' }),
     sleep: async () => {},
     now: () => clock,
-    self: { runtime: '/opt/maws/node', entry: '/opt/maws/out/main/mawsd.js' },
+    self: { runtime: '/opt/maws/node', entry: '/opt/maws/out/main/mawsd.js', electron: false },
     build: 'process-sheet-page',
   };
   const code = await runCli(argv, deps);

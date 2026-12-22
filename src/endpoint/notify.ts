@@ -47,6 +47,11 @@
 // after a restart it is read from the confirmed snapshot where a sheet is counted (that number less the sheets' part),
 // and a listing whose last frame was never confirmed is told again once its requests restate. A sheet alone never makes
 // a first `settled 0`. With no sheet anywhere every frame is the rule above, unchanged.
+//
+// The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS15): a `waiting` frame told
+// for a sheet's fresh question alone carries `cause: 'question'` while the store's engine syncs that kind on the present
+// link (`storeSyncs`). H5 (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, MS9): a `wrote` carries
+// `cause: 'message'` while the engine syncs the `message` kind on the present link. No other frame carries a cause.
 import type { NotifyFrame } from 'org-protocol';
 import { SheetTally } from './sheet-tally';
 import type { NotifiedFile, SheetCountedFile } from './state/store';
@@ -60,6 +65,11 @@ export type NotifyContext = {
   store: { read(): NotifiedFile; write(file: NotifiedFile): void };
   /** C6.3: `sheet-counted.json`, read and written whole (null: nothing kept). Absent while sheets are not counted. */
   sheets?: { read(): SheetCountedFile | null; write(file: SheetCountedFile): void };
+  /**
+   * The hosted store's H4 (QS15) and H5 (MS9): whether the store's engine syncs the `question` or the `message` kind on the
+   * present link (a list of it sent on that link was answered, and said it is on). Absent: no cause is ever told.
+   */
+  storeSyncs?(kind: 'question' | 'message'): boolean;
   log(line: string): void;
 };
 
@@ -340,7 +350,8 @@ export class Notifier {
       }
       const known = this.#counts.has(session) || this.#tally.bears(session);
       const pending = known ? this.#sumOf(session) : (this.#told.get(session) ?? 0);
-      if (this.#ctx.send({ t: 'notify', session, project: listed.project, kind: 'wrote', pending }) !== false) {
+      const cause = this.#ctx.storeSyncs?.('message') === true ? { cause: 'message' as const } : {}; // H5 (MS9)
+      if (this.#ctx.send({ t: 'notify', session, project: listed.project, kind: 'wrote', pending, ...cause }) !== false) {
         this.#setTold(session, listed.project, pending, known ? this.#requestsOf(session) : undefined);
         held.sent?.();
       } else kept.push(held);
@@ -393,7 +404,11 @@ export class Notifier {
     // a sheet alone never makes a first frame of zero: the hub holds nothing of a listing it was never told
     if (told === undefined && sum === 0 && !known && !again) return;
     const kind = requestsRose || fresh.length > 0 ? 'waiting' : 'settled';
-    const frame = this.#ctx.send({ t: 'notify', session, project: listed.project, kind, pending: sum });
+    // the hosted store's H4 (QS15): a frame that is a sheet's new question alone, while the store carries questions on
+    // this link, says so, and the hub then leaves its push to the store's notice for an owner who reads the store; a frame
+    // in which a request also rose says nothing, since only the older road announces a request
+    const cause = fresh.length > 0 && !requestsRose && this.#ctx.storeSyncs?.('question') === true ? { cause: 'question' as const } : {};
+    const frame = this.#ctx.send({ t: 'notify', session, project: listed.project, kind, pending: sum, ...cause });
     if (frame === false) return;
     this.#setTold(session, listed.project, sum, requests);
     this.#again.delete(session);

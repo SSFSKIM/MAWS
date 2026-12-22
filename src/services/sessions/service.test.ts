@@ -561,9 +561,10 @@ describe('session service', () => {
       expect(bootstrap.resume).toBeNull();
       const order = () => h.host.calls.map((c) => c.name).filter((n) => n === 'fs.unfollow' || n === 'session.launch');
       // the bootstrap, the handover, the resume, then the index source's own unfollow at the tick after the resume's
-      // first status (a follow a read restarted between the handover and the launch stops there too; debt wave 3)
+      // first status (a follow a read restarted between the handover and the launch stops there too; debt wave 3), which
+      // keeps the session's history follow (ticket 1176, IX-36)
       await expect.poll(order).toEqual(['session.launch', 'fs.unfollow', 'session.launch', 'fs.unfollow']);
-      expect(h.host.calledWith('fs.unfollow')).toEqual([{ appSessionId: record.appId, agentId: null }, { appSessionId: record.appId, agentId: null }]);
+      expect(h.host.calledWith('fs.unfollow')).toEqual([{ appSessionId: record.appId, agentId: null }, { appSessionId: record.appId, agentId: null, keep: 'history' }]);
       // the bootstrap touched nothing of the conversation's record
       expect(h.index.sessions.get(record.appId)).toMatchObject({ engineSessionId: SID, model: { requested: 'opus' } });
       expect(readdirSync(join(h.userData, 'sessions', 'bootstraps'))).toEqual([]);
@@ -812,6 +813,22 @@ describe('session service', () => {
       expect(h.host.calledWith('session.stop')).toEqual([{ appSessionId: record.appId, reason: 'archive' }]);
       expect(h.index.sessions.get(record.appId)!.archived).toBe(true);
       expect(h.host.disk.stores.has(record.appId)).toBe(true);
+    });
+
+    // MAWS #974: an archive or a delete ends sminos's release of the session (`release --end`); a refused one does not
+    it('an archive and a delete end the session’s release in sminos; a refusal ends nothing', async () => {
+      h.trustDirectory(h.work);
+      const kept = h.index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xa7), directory: h.work })).record;
+      h.host.hold(sessionIdFor(0xa7), { kind: 'terminal', pid: 9 }, h.work);
+      expect(await h.service.archive(kept.appId)).toMatchObject({ status: 'held' });
+      expect(h.releaseEnded).toEqual([]);
+      const archived = h.index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xa8), directory: h.work })).record;
+      expect(await h.service.archive(archived.appId)).toEqual({ archived: true });
+      expect(h.releaseEnded).toEqual([sessionIdFor(0xa8)]);
+      const transcript = h.writeTranscript(h.work, sessionIdFor(0xa9));
+      const deleted = h.index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xa9), directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      expect(await h.service.remove(deleted.appId, false)).toMatchObject({ status: 'deleted' });
+      expect(h.releaseEnded).toEqual([sessionIdFor(0xa8), sessionIdFor(0xa9)]);
     });
 
     // C12 start: a released session's exited row is archived through the host as a live one is, so the host drops the

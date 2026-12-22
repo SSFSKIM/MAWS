@@ -20,18 +20,21 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { ServiceHandler } from '@shared/spine/bus';
 import type { EventPayload } from '@shared/ipc/schema';
-import { SheetBodyRequestSchema, SheetLineSchema, isSheetSession, keeperOf, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetJudged, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary } from '@shared/sheet/model';
-import { lineError, summaryOf } from '@shared/sheet/read';
+import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
+import { SheetBodyRequestSchema, SheetLineSchema, filesOf, isSheetSession, isVideoHash, keeperOf, type SheetBody, type SheetBodyRequest, type SheetFileRead, type SheetImageType, type SheetJudged, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary, type SheetVideo } from '@shared/sheet/model';
+import { lineError, summaryOf, wireModel } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
 import { DOOR_NOT_STARTED, putLines } from './door';
-import { GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, writeUpload } from './files';
+import { FILE_FAILED, FILE_GONE, GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, readVideo, writeUpload } from './files';
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
 import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, recordStampSync, sheetRoot, type RecordIo, type RecordKept, type Unreadable } from './reader';
 import { SHEET_TIMING, type SheetTiming } from './timing';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { admitPut, byOf, keptOf } from './remote'; // the question sheet's C6.1
 import { HeldRecords, type SheetResolved } from './keepers'; // the question sheet's C8 (§T7), C7
+import type { QuestionDoorSet, QuestionKeys, QuestionPutRun, QuestionStaged, QuestionStart } from '@shared/sheet/store-source';
+import { createSheetPresses, storedKeys } from './press'; // the hosted store's H4 (M4)
 
 export type { DoorState } from '@shared/ipc/schema/sheet';
 export type { SheetResolved } from './keepers';
@@ -60,6 +63,14 @@ export type SheetListener = (summary: SheetSummary | null, session: string, was:
  * the record holds.
  */
 export type VerifiedRead = { fresh: true; model: SheetModel | null } | { fresh: false };
+
+/**
+ * The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS9): one record by its storage
+ * session exactly, never through the address a keeper or former keeper is (`resolve`): `none`, no record there; its model;
+ * or a record this build cannot read, with the keeper its own state names (null: none). `fresh: false`: its files could
+ * not be paired now.
+ */
+export type StoredRead = { fresh: true; is: 'none' } | { fresh: true; is: 'model'; model: SheetModel } | { fresh: true; is: 'unreadable'; kept: RecordKept | null } | { fresh: false };
 
 /**
  * What the service holds after a scan (the question sheet's C6.3, §Q5): every record it holds or its last scan listed (a
@@ -108,6 +119,10 @@ export interface SheetService {
   // are the record's, and answers `moved` otherwise; a local put names none
   put(session: string, lines: SheetLine[], judged?: SheetJudged): Promise<SheetPutResult>;
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>;
+  // The question sheet's C9, Track V (E3, §I2): a page of a video's bytes, only for a hash a video of an open question of
+  // the session's model carries, that model's stamp the disk's, from `videos/` of the record it was read from; `failed`
+  // while the record is mid-write, `gone` otherwise
+  file(session: string, video: string, offset: number, length: number): Promise<SheetFileRead>;
   upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
   onChange(listener: SheetListener): () => void; // what §H's items are made from
   verified(session: string): SheetModel | null; // the model last verified, as the last announcement stood: no read, nothing located (§H's items)
@@ -117,6 +132,28 @@ export interface SheetService {
   door(): DoorState; // what is known now; it starts nothing
   readonly ready: Promise<void>; // the first scan of the home has announced every record it found (at once with no home)
   stop(): void;
+}
+
+/**
+ * The hosted store's calls on the sheet's service (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md): a
+ * second interface the same service object implements, not members of `SheetService`, whose typed stand-ins in the
+ * sheet's suites would each need an edit for a member added there (that plan's acceptance 16).
+ */
+export interface SheetStoreCalls {
+  // QS9: the record whose directory `storage` names, never resolved as an address: the entry the service holds where its
+  // files have not moved since that entry's read, else what a read of this call verifies
+  readStored(storage: string): Promise<StoredRead>;
+  // M4 (QS12): `sminos sheet version`, kept by the installed sminos's token (./press.ts)
+  doorSet(): Promise<QuestionDoorSet>;
+  // M4 (QS13): `sminos sheet version --session`
+  start(storage: string): Promise<QuestionStart | null>;
+  // M4: what one verified read of the record `storage` names (`readStored`) holds of `keys`; `busy` with no home, `none`
+  // only where that record's directory is seen absent
+  keys(storage: string, keys: readonly string[]): Promise<QuestionKeys>;
+  // M4: a fetched file saved as the record's upload under `name` (./files.ts, `stageUpload`)
+  stage(storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<QuestionStaged>;
+  // M4: one run of the door with a press's lines, at the sminos whose token is `token`, returned as it ran
+  pressPut(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string, stands: () => boolean): Promise<QuestionPutRun>;
 }
 
 // One record as the service last verified it: its model (null when unreadable), its summary, what an announcement is
@@ -140,15 +177,19 @@ const NO_SHEET: SheetPutResult = { ok: false, why: 'no-sheet', message: 'This se
 const UNREADABLE_PUT = 'This sheet was written by a newer sminos, so it can’t be answered from another device.';
 const OUT_OF_TIME: SheetPutResult = { ok: false, why: 'failed', message: 'The sminos command did not answer in time; send again.' };
 const sameDoor = (a: DoorState, b: DoorState): boolean => JSON.stringify(a) === JSON.stringify(b); // each built here, keys in one order
+const SHA256 = /^[0-9a-f]{64}$/; // a video named by its hash (C9, Track V)
 // Something a person could act on: an open question, or a dismissal they could take back.
 const answerable = (model: SheetModel): boolean => model.open.length > 0 || model.hidden.length > 0;
+const NO_STORED: StoredRead = { fresh: true, is: 'none' };
+const storedOf = (entry: Pick<Entry, 'model' | 'kept'>): StoredRead => (entry.model !== null ? { fresh: true, is: 'model', model: entry.model } : { fresh: true, is: 'unreadable', kept: entry.kept ?? null });
+const verifiedOf = (read: StoredRead): VerifiedRead => (read.fresh ? { fresh: true, model: read.is === 'model' ? read.model : null } : read);
 
-export function createSheetService(deps: SheetServiceDeps): SheetService {
+export function createSheetService(deps: SheetServiceDeps): SheetService & SheetStoreCalls {
   const timing: SheetTiming = { ...SHEET_TIMING, ...deps.timing };
   const io = deps.io ?? recordIo;
   const entries = new HeldRecords<Entry>(); // C8 (§T7), C7: with the reverse map of the keepers they name (./keepers.ts)
   const listeners = new Set<SheetListener>();
-  const reading = new Map<string, { again: boolean; done: Promise<VerifiedRead> }>();
+  const reading = new Map<string, { again: boolean; done: Promise<StoredRead> }>();
   const found = new Map<string, SheetRecordRead>(); // what each record's latest read found: `readStatus`'s answer
   const debounces = new Map<string, NodeJS.Timeout>();
   const proofs: ProofCache = new Set();
@@ -200,7 +241,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   // One read of a record, and its announcement when it appeared, went, or its seq, its inbox's length, its count of
   // queued lines or its join to the index moved. A read that cannot pair changes nothing and is made again at the next
   // tick. It answers what it verified (C6.3).
-  async function readOnce(session: string): Promise<VerifiedRead> {
+  async function readOnce(session: string): Promise<StoredRead> {
     const stamp = await stampOf(session);
     const result = await readRecord(home!, session, io).catch((): Unreadable => ({ unreadable: UNREADABLE.record }));
     if (stopped) return { fresh: false };
@@ -212,7 +253,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
         entries.delete(session);
         announce(session, null, was.summary);
       }
-      return { fresh: true, model: null };
+      return NO_STORED;
     }
     if ('busy' in result) {
       if (was !== null) was.stamp = null;
@@ -231,18 +272,18 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     }
     entries.set(session, entry);
     if (was === null || was.mark !== entry.mark || !sameFacts(was.summary, entry.summary)) announce(session, entry.summary, was?.summary ?? null);
-    return { fresh: true, model: entry.model };
+    return storedOf(entry);
   }
 
   // Reads a record, one read of it at a time: asked again while one is under way, it reads once more after, so what it
   // answers is what a read begun after the ask verified.
-  function refresh(session: string): Promise<VerifiedRead> {
+  function refresh(session: string): Promise<StoredRead> {
     const current = reading.get(session);
     if (current !== undefined) {
       current.again = true;
       return current.done;
     }
-    const state: { again: boolean; done: Promise<VerifiedRead> } = { again: false, done: Promise.resolve<VerifiedRead>({ fresh: false }) };
+    const state: { again: boolean; done: Promise<StoredRead> } = { again: false, done: Promise.resolve<StoredRead>({ fresh: false }) };
     state.done = (async () => {
       try {
         for (;;) {
@@ -444,6 +485,20 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     }
   }
 
+  // QS9: the record whose directory `storage` names, never resolved as an address
+  async function readStored(storage: string): Promise<StoredRead> {
+    if (!isSheetSession(storage)) return NO_STORED;
+    await ready;
+    if (home === null) return NO_STORED;
+    const entry = entries.get(storage);
+    // the files' stamp, as the poll compares it: unchanged since the entry's read, the entry is what the disk holds
+    if (entry !== undefined && entry.stamp !== null && entry.stamp === (await stampOf(storage).catch(() => null))) return storedOf(entry);
+    return refresh(storage);
+  }
+
+  // M4: a press's calls of the door (./press.ts), under the same home, shell and locator as `put`
+  const presses = createSheetPresses({ home: deps.home, shell: deps.shell, env: deps.env, configHome: deps.configHome, ...(deps.locate === undefined ? {} : { locate: deps.locate }), timing: { probeMs: timing.probeMs, putMs: timing.putMs } });
+
   async function modelOf(session: string): Promise<SheetModel | null> {
     if (!entries.has(session)) await refresh(session);
     return entries.get(session)?.model ?? null;
@@ -461,6 +516,9 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     }
     if (model === null) return GONE;
     if ('ref' in of) {
+      // C9, Track V (E4): a video is never a body. Its hash is refused here, before `references` is looked at, so the
+      // refusal does not rest on the lookup's finding no reference by it; the bytes are only `file`'s
+      if (isVideoHash(model, of.ref)) return GONE;
       const reference = model.open.flatMap((question) => question.references).find((candidate) => candidate.sha256 === of.ref);
       if (reference === undefined) return GONE;
       return readBody(record, 'refs', reference.sha256, reference.kind === 'text' ? 'text' : (reference.mediaType ?? ''));
@@ -493,11 +551,25 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       await ready;
       if (home === null) return { fresh: true, model: null };
       const storage = storageOf(session);
-      const verified = await refresh(storage);
+      const verified = verifiedOf(await refresh(storage));
       // the phone's page draws a verified model and states its door as `read` would; an admission locates nothing
       if (verified.fresh && options?.locate === true) await located(storage, verified.model, true);
       return verified;
     },
+
+    readStored,
+
+    async keys(storage, keys) {
+      if (!isSheetSession(storage)) return { is: 'busy' };
+      await ready;
+      if (home === null) return { is: 'busy' };
+      return storedKeys(join(sheetRoot(home), storage), await readStored(storage), keys);
+    },
+
+    doorSet: () => presses.doorSet(),
+    start: (storage) => presses.start(storage),
+    stage: (storage, name, from, judged) => presses.stage(storage, name, from, judged),
+    pressPut: (storage, lines, judged, token, stands) => presses.put(storage, lines, judged, token, stands),
 
     async readStatus(session) {
       if (!isSheetSession(session)) return NO_RECORD;
@@ -567,6 +639,20 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       return bodyFrom(session, 'upload' in of ? null : await modelOf(session), of);
     },
 
+    async file(asked, video, offset, length) {
+      if (!isSheetSession(asked) || !SHA256.test(video) || !Number.isInteger(offset) || offset < 0 || !Number.isInteger(length) || length < 1 || length > ATTACHED_PAGE_BYTES) return FILE_GONE;
+      await ready;
+      if (home === null) return FILE_GONE;
+      const session = storageOf(asked);
+      // each page admitted by a model whose files' stamp is the disk's, as `readStored` gives it: a question closed since
+      // the cache's read names no video, though its file stays on the disk until the watcher sees it (the review of M5)
+      const read = await readStored(session);
+      if (!read.fresh) return FILE_FAILED; // the record mid-write: no model proves the video's question open now
+      const model = read.is === 'model' ? read.model : null;
+      const found = model?.open.flatMap(filesOf).find((file): file is SheetVideo => file.kind === 'video' && file.sha256 === video);
+      return found === undefined ? FILE_GONE : readVideo(join(sheetRoot(home), session), found, offset, length);
+    },
+
     async current(session) {
       if (!isSheetSession(session)) return null;
       await ready;
@@ -597,7 +683,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       if (home === null) return { fresh: true, model: null, body: GONE };
       for (let reads = 0; reads < 2; reads++) {
         const storage = storageOf(asked);
-        const verified = await refresh(storage);
+        const verified = verifiedOf(await refresh(storage));
         if (!verified.fresh) return { fresh: false };
         const model = verified.model;
         if (model !== null && admits !== undefined && !admits(model)) return { fresh: true, model, body: null };
@@ -647,6 +733,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
 
     stop() {
       stopped = true;
+      presses.stop();
       offSessions();
       watcher?.close();
       watcher = null;
@@ -660,7 +747,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   };
 }
 
-type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.upload';
+type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.upload' | 'sheet.file';
 type Register = <N extends SheetCommand>(name: N, handler: ServiceHandler<N>) => void;
 
 /**
@@ -675,7 +762,7 @@ export function registerSheet(service: SheetService, register: Register): void {
   register('sheet.read', async ({ session }, context) => {
     if (context.remote) return { model: null, door: NEUTRAL_DOOR };
     const model = await service.read(session);
-    return { model, door: service.door() };
+    return { model: model === null ? null : wireModel(model), door: service.door() }; // H4: as a peer of another build parses it
   });
   register('sheet.put', async ({ session, lines, bound, judged }, context) => {
     if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const }))); // a local caller's `bound` and `judged` are not read
@@ -706,6 +793,9 @@ export function registerSheet(service: SheetService, register: Register): void {
     if (!read.fresh) throw new Error('The sheet is being written: its body cannot be verified now.');
     return { ...(read.body ?? GONE), ...keptOf(service, session, read.model) };
   });
+  // C9, Track V (E4): a video's bytes are this machine's windows' alone; a remote caller, which the endpoint offers no row
+  // for, is answered `gone` before anything is read, the model included
+  register('sheet.file', async ({ session, video, offset, length }, context) => (context.remote ? FILE_GONE : service.file(session, video, offset, length)));
   register('sheet.upload', async ({ session, mediaType, data }, context) =>
     context.remote ? { ok: false as const, why: 'This device cannot add an image to a sheet.' } : service.upload(session, { mediaType, data }),
   );

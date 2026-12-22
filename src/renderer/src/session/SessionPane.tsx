@@ -20,6 +20,9 @@
 // UX wave U1b (M5; acceptance 10): the compact composer of a closed floating card, which shows no transcript, has one
 // line above it while requests of the session wait, "Waiting for you N" (the word cut, N113); its click opens the card and goes to the oldest
 // of them. The composer's own toolbar is not touched (the architect's ruling A4).
+// Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §9): a sminos thread Peers showed reads "Ended" in
+// its composer's place once known ended, and, with no process running it, says above the composer that a send restarts it
+// in MAWS (sessions/thread-standing.ts).
 import { useRef, type ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
@@ -47,6 +50,7 @@ import { showWaiting, waitingBoardTask } from '../request-card/show-waiting'; //
 import { openCard } from '../shell/floating'; // UX wave U1b
 import { WAITING } from '../request-card/copy'; // the word cut, N113
 import { Tip } from '../ui/tip'; // the word cut, N113
+import { STANDING_COPY, useTabStanding } from '../sessions/thread-standing'; // Peers M3
 
 type PaneIndex = 0 | 1;
 
@@ -126,6 +130,10 @@ function StartedPane({ appSessionId: id, record, paneIndex, compact }: { appSess
   const readOnly = useSessionControls(id) === null; // P5 O9 M4: no port drives the session
   const bridgeReason = useLaneAState(id)?.reason ?? null; // P5 O9 M5: a bridge that answered but can't be driven
   const noticed = readOnly && holder !== null && (holder.kind === 'terminal' || holder.kind === 'background_job'); // the holder notice stands in the composer's place
+  // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §9, R9): a sminos thread Peers showed. Ended, it
+  // draws "Ended" where its composer was; with no process running it, the composer says first that a send restarts it in
+  // MAWS, which runs it from then on (the tab's deliberate hand-off)
+  const thread = useTabStanding(id);
 
   return (
     <div className="flex h-full flex-col">
@@ -158,9 +166,20 @@ function StartedPane({ appSessionId: id, record, paneIndex, compact }: { appSess
               <ViewSwitch appSessionId={id} />
               <HolderNotice appSessionId={id} holder={holder} reason={bridgeReason} />
             </>
+          ) : thread === 'ended' ? (
+            <p role="status" data-thread-standing="ended" className="m-0 py-2 text-center text-ui text-fg-muted">
+              {STANDING_COPY.ended}
+            </p>
           ) : (
-            // eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render
-            <Composer appSessionId={id} paneIndex={paneIndex} />
+            <>
+              {thread === 'stopped' && (
+                <p role="status" data-thread-standing="stopped" className="m-0 px-2 text-ui-sm text-fg-muted">
+                  {STANDING_COPY.stopped}
+                </p>
+              )}
+              {/* eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render */}
+              <Composer appSessionId={id} paneIndex={paneIndex} />
+            </>
           )}
         </ComposerColumn>
       </div>

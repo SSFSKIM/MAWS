@@ -11,9 +11,11 @@ import type { AskAnswer, AskQuestion } from '@shared/maws/tools';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { OTHER_MACHINE, TEST_MACHINE, at } from '../../../../../test/support/machine';
-import { item, remoteRow } from '../../../../../test/support/builders'; // P5 O9 M9; UX wave U1b: item
+import { item, record, remoteRow } from '../../../../../test/support/builders'; // P5 O9 M9; UX wave U1b: item; Peers round 2: record
 import { Chain, SESSION } from '../../lane-a/test-support/chain-rows'; // P5 O9 M9
-import { resetRemoteTranscripts } from '../../lane-a/remote-source'; // P5 O9 M9
+import { holdRemoteTranscript, remoteTranscriptOf, resetRemoteTranscripts } from '../../lane-a/remote-source'; // P5 O9 M9; Peers round 2: a holder that is no view
+import { resetServedFor } from '../../sessions/share/served-for'; // Peers, scalpel-1#1
+import { connectReaderGrades } from '../../sessions/share/reader-connect'; // Peers round 2: a lane B record's reader is noted
 import { laneAState } from '../../lane-a/test-support/lane-a-state'; // P5 O9
 import { resetLaneAWatches, watchLaneA } from '../../lane-a/watches'; // P5 O9
 import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a'; // P5 O9
@@ -28,7 +30,7 @@ import { chunksSettled } from '../lazy'; // the U4a landing's unit shard
 import { BASH_RESULT, builder, request, task, tool, uuid } from '../model/test-events';
 import type { Row } from '../model/rows';
 import { registeredActions } from './registry';
-import { viewLaneOf } from './TranscriptSlot'; // UX wave U2b
+import { peerActions, viewLaneOf } from './TranscriptSlot'; // UX wave U2b; Peers M3: peerActions
 import { resetOwnerChannelStore, useOwnerChannelStore } from '../../stores/owner-channel'; // UX wave U2b
 import { useSettings } from '../../stores/settings'; // UX wave U2b
 import { noteOwnPrompt, resetReader } from '../../sessions/share/reader'; // board 525
@@ -147,6 +149,42 @@ describe('TranscriptSlot', () => {
     act(() => dispose());
     fireEvent.click(document.querySelector<HTMLElement>('[data-chip="path"]')!);
     expect(openFile).toHaveBeenCalledTimes(2);
+  });
+
+  // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7): a peer's mount says what it may do to the
+  // session. On a real editable bubble and a real receipt of a file edit: no Edit and no Restore files on either mount
+  // (and no rewind interface installed), while a mount with no option draws both.
+  it.each([undefined, 'peer-live', 'peer-read-only'] as const)('a mount of %s draws Edit and Restore files only with no peer option', async (mount) => {
+    const b = builder();
+    b.turn('u1', 'Open the file');
+    b.text('m1', 0, 'Opened.');
+    b.end(['u1']);
+    b.turn('u2', 'Edit the file');
+    b.toolUse('e1', 'Edit', { file_path: '/p/a.ts', old_string: 'a', new_string: 'b' });
+    b.result('e1', 'done');
+    b.text('m2', 0, 'Edited.');
+    b.end(['u2']);
+    const events = b.events;
+    const invoke = vi.fn((name: string) => Promise.resolve({ ok: true, value: name === 'session.queue.list' ? EMPTY : name === 'session.appEvents' ? { events: [] } : { events, lastSeq: 9, complete: true } }));
+    window.maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
+    const id = at(`app-slot-mount-${mount ?? 'none'}` as AppSessionId);
+    const editAndResubmit = vi.fn();
+    act(() => void register({ editAndResubmit }));
+    render(<TranscriptSlot appSessionId={id} {...(mount && { mount })} />);
+    await settle();
+    expect(screen.getAllByRole('region', { name: 'Your message' })).toHaveLength(2);
+    expect(screen.queryAllByRole('button', { name: 'Edit' }).length > 0).toBe(mount === undefined);
+    for (const summary of screen.getAllByRole('button', { name: 'Turn summary' })) fireEvent.click(summary);
+    expect(screen.queryAllByRole('button', { name: 'Restore files to before this turn' })).toHaveLength(mount === undefined ? 1 : 0);
+    expect(editAndResubmit).not.toHaveBeenCalled();
+  });
+
+  // Peers M3 (§7; the review's finding 3): an artifact of the peer's opens from its conversation, and none is restored
+  // from it; the delete row draws its Undo only with the action (rows/Artifact.tsx), which neither mount keeps
+  it('keeps an artifact’s opening on a peer’s mount and withholds its Undo', () => {
+    const kept = peerActions({ openArtifact: vi.fn(), undeleteArtifact: vi.fn(async () => null) });
+    expect(kept.openArtifact).toBeDefined();
+    expect('undeleteArtifact' in kept).toBe(false);
   });
 
   // The word cut (T20): the session's own folder is not named, so a call that ran in the record's worktree checkout names
@@ -765,6 +803,89 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
     expect(useRunningLaunch).not.toHaveBeenCalled();
   });
 
+  // Peers, the closing review's scalpel-1#1: a Peers answer proves the reader may list the peer, not read it, so a peer's
+  // mount draws no rows the page kept of it until a snapshot was served for the reader and the session's policy now
+  describe('a peer’s mount, its rows kept from an earlier reader', () => {
+    const snapshotOf = (text: string) => {
+      const c = new Chain('c4a1f200', 'sminos');
+      c.prompt('List the files.');
+      c.answer(text);
+      return { project: 'p', machine: OTHER_MACHINE, session: SESSION, kind: 'snapshot', sub: 'up-1', n: 0, body: { rows: [...c.rows].reverse(), more: false, subagents: [], presence: { record: { status: 'idle' }, bridge: true }, streaming: [] } };
+    };
+    const answer = () => document.querySelector('[data-kind="assistant_text"]')?.textContent ?? null;
+    async function drawnOnceAs(member: string) {
+      useSessions.setState({ member });
+      listed();
+      const listeners = new Map<string, (payload: unknown, machine: string) => void>();
+      const invoke = vi.fn((name: string) => Promise.resolve(name === 'laneA.watch' ? { ok: true, value: { watch: 'w1' } } : { ok: false, error: { code: 'internal', message: 'unexpected' } }));
+      const on = vi.fn((name: string, listener: (payload: unknown, machine: string) => void) => (listeners.set(name, listener), () => {}));
+      window.maws = { localMachine: TEST_MACHINE, invoke, on } as unknown as PreloadBridge;
+      const first = render(<TranscriptSlot appSessionId={REMOTE} mount="peer-read-only" />);
+      await settle();
+      act(() => listeners.get('laneA.plane')!({ appSessionId: SESSION, watch: 'w1', messages: [snapshotOf('Two files.')] }, OTHER_MACHINE));
+      await settle();
+      await settle();
+      expect(answer()).toContain('Two files.');
+      first.unmount();
+      await settle();
+      return listeners;
+    }
+    afterEach(() => {
+      useSessions.setState({ member: null });
+      resetServedFor();
+    });
+
+    it('draws none of them for another member until a snapshot is served for that member', async () => {
+      const listeners = await drawnOnceAs('m1');
+      act(() => useSessions.setState({ member: 'm2' }));
+      listed();
+      render(<TranscriptSlot appSessionId={REMOTE} mount="peer-read-only" />);
+      await settle();
+      expect(answer()).toBeNull();
+      act(() => listeners.get('laneA.plane')!({ appSessionId: SESSION, watch: 'w1', messages: [snapshotOf('Three files.')] }, OTHER_MACHINE));
+      await settle();
+      await settle();
+      expect(answer()).toContain('Three files.');
+    });
+
+    it('draws none of them once the session’s policy moved, and draws them at once for the same reader and policy', async () => {
+      await drawnOnceAs('m1');
+      render(<TranscriptSlot appSessionId={REMOTE} mount="peer-read-only" />);
+      await settle();
+      expect(answer()).toContain('Two files.'); // the same reader, the same policy: what was served stays drawn
+      cleanup();
+      await settle();
+      act(() => useSessions.setState((s) => ({ listed: new Map([[REMOTE, { ...s.listed.get(REMOTE)!, policyRev: 7 }]]) })));
+      render(<TranscriptSlot appSessionId={REMOTE} mount="peer-read-only" />);
+      await settle();
+      expect(answer()).toBeNull();
+    });
+
+    // Peers round 2: a holder that is no view (a grant's hold, the Agents task feed) opened the transcript and took its
+    // snapshot for the reader now; the peer's mount joins it, with no snapshot of its own to come
+    it('draws at once a snapshot another holder took for the reader and policy now', async () => {
+      useSessions.setState({ member: 'm1' });
+      listed();
+      const listeners = new Map<string, (payload: unknown, machine: string) => void>();
+      const invoke = vi.fn((name: string) => Promise.resolve(name === 'laneA.watch' ? { ok: true, value: { watch: 'w1' } } : { ok: false, error: { code: 'internal', message: 'unexpected' } }));
+      const on = vi.fn((name: string, listener: (payload: unknown, machine: string) => void) => (listeners.set(name, listener), () => {}));
+      window.maws = { localMachine: TEST_MACHINE, invoke, on } as unknown as PreloadBridge;
+      const release = holdRemoteTranscript(REMOTE, remoteTranscriptOf(REMOTE));
+      try {
+        await settle();
+        act(() => listeners.get('laneA.plane')!({ appSessionId: SESSION, watch: 'w1', messages: [snapshotOf('Two files.')] }, OTHER_MACHINE));
+        await settle();
+        render(<TranscriptSlot appSessionId={REMOTE} mount="peer-read-only" />);
+        await settle();
+        await settle();
+        expect(answer()).toContain('Two files.');
+      } finally {
+        cleanup();
+        release();
+      }
+    });
+  });
+
   // Fix wave 2: an underfilled pane cannot scroll to ask again, so an older page the link could not carry says why at
   // the top with a Retry, and the pane does not ask again by itself meanwhile.
   it('offers Retry with the reason for an older page the link could not carry, and asks it again on a click', async () => {
@@ -1041,5 +1162,67 @@ describe('the lane of the to-human view', () => {
     act(() => useOwnerChannelStore.setState({ bySession: new Map([[LOCAL, { ...channel(true), appSessionId: LOCAL }]]) }));
     await settle();
     expect(useTranscriptStore.getState().entries[LOCAL]?.state.ui.ownerLane).toBe(true);
+  });
+});
+
+// Peers round 2 (the closing review's scalpel-1#1, its fix check): another machine's session MAWS runs there draws from
+// its record main read for the reader; a peer's mount of it draws the rows the page kept only for the reader and policy
+// that record was read for
+describe('a peer’s mount of another machine’s session MAWS runs there', () => {
+  const REMOTE_B = addressOf(OTHER_MACHINE, 'app-b-peer' as AppSessionId);
+  const EMPTY_QUEUE = { entries: [], paused: false, pauseReason: null, steers: [], withdrawn: [] };
+  const answer = () => document.querySelector('[data-kind="assistant_text"]')?.textContent ?? null;
+  let off = () => {};
+  afterEach(() => {
+    off();
+    resetServedFor();
+    useSessions.setState({ member: null, listed: new Map(), records: new Map() });
+  });
+
+  it('draws none of them for another member until main reads its record for that member', async () => {
+    const b = builder();
+    b.turn('u1', 'Open the file');
+    b.text('m1', 0, 'Opened it.');
+    b.end(['u1']);
+    const events = b.events;
+    const invoke = vi.fn((name: string) => Promise.resolve({ ok: true, value: name === 'session.queue.list' ? EMPTY_QUEUE : name === 'session.appEvents' ? { events: [] } : { events, lastSeq: 3, complete: true } }));
+    window.maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
+    useSessions.setState({ member: 'm1', listed: new Map([[REMOTE_B, { ...remoteRow(OTHER_MACHINE, 'app-b-peer', { lane: 'B', mine: false }), appId: REMOTE_B }]]) });
+    off = connectReaderGrades(() => {});
+    act(() => useSessions.setState({ records: new Map([[REMOTE_B, record(REMOTE_B)]]) }));
+    render(<TranscriptSlot appSessionId={REMOTE_B} mount="peer-read-only" />);
+    await settle();
+    await settle();
+    expect(answer()).toContain('Opened it.');
+    cleanup();
+    await settle();
+    act(() => useSessions.setState({ member: 'm2' }));
+    render(<TranscriptSlot appSessionId={REMOTE_B} mount="peer-read-only" />);
+    await settle();
+    expect(answer()).toBeNull();
+    act(() => useSessions.setState({ records: new Map([[REMOTE_B, record(REMOTE_B, { title: { text: 'read again', source: 'user' } })]]) }));
+    await settle();
+    await settle();
+    expect(answer()).toContain('Opened it.');
+  });
+
+  it('keeps drawing for the same member when only the session’s policy moves, since nothing rereads its record then', async () => {
+    const b = builder();
+    b.turn('u1', 'Open the file');
+    b.text('m1', 0, 'Opened it.');
+    b.end(['u1']);
+    const events = b.events;
+    const invoke = vi.fn((name: string) => Promise.resolve({ ok: true, value: name === 'session.queue.list' ? EMPTY_QUEUE : name === 'session.appEvents' ? { events: [] } : { events, lastSeq: 3, complete: true } }));
+    window.maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
+    useSessions.setState({ member: 'm1', listed: new Map([[REMOTE_B, { ...remoteRow(OTHER_MACHINE, 'app-b-peer', { lane: 'B', mine: false }), appId: REMOTE_B }]]) });
+    off = connectReaderGrades(() => {});
+    act(() => useSessions.setState({ records: new Map([[REMOTE_B, record(REMOTE_B)]]) }));
+    render(<TranscriptSlot appSessionId={REMOTE_B} mount="peer-read-only" />);
+    await settle();
+    await settle();
+    expect(answer()).toContain('Opened it.');
+    act(() => useSessions.setState((s) => ({ listed: new Map([[REMOTE_B, { ...s.listed.get(REMOTE_B)!, policyRev: 7 }]]) })));
+    await settle();
+    expect(answer()).toContain('Opened it.');
   });
 });

@@ -2,6 +2,7 @@
 // is on; `__maws_loadProbe.read()` answers what was counted, without stopping it.
 import { afterEach, describe, expect, it } from 'vitest';
 import { count, probing } from '@shared/perf/counters';
+import { useTranscriptStore, type TranscriptEntry } from '../stores/transcript';
 import { parseCacheOn, setParseCache } from '../transcript/view/markdown/parse-cache';
 import { installLoadProbe } from './load-probe';
 
@@ -34,6 +35,29 @@ describe("the page's load probe", () => {
       stop();
     }
     expect(win.__maws_loadProbe).toBeUndefined();
+  });
+
+  it('switched on, tells a listener each phase a transcript key moves to, and reads it now (perf-under-load M12)', () => {
+    const win: ProbeWindow = { __maws_loadProbeOn: true };
+    const stop = installLoadProbe(win);
+    const entries = useTranscriptStore.getState().entries;
+    const put = (key: string, phase: TranscriptEntry['phase']) => useTranscriptStore.setState({ entries: { ...useTranscriptStore.getState().entries, [key]: { phase } as TranscriptEntry } });
+    try {
+      expect(win.__maws_loadProbe!.transcriptPhase('m/a')).toBeNull(); // no entry yet
+      const heard: string[] = [];
+      const off = win.__maws_loadProbe!.onTranscriptPhase('m/a', (phase) => heard.push(phase));
+      put('m/a', 'hydrating');
+      put('m/b', 'hydrating'); // another key: not this listener's
+      put('m/a', 'hydrating'); // the same phase again: no change
+      put('m/a', 'live');
+      off();
+      put('m/a', 'hydrating');
+      expect(heard).toEqual(['hydrating', 'live']);
+      expect(win.__maws_loadProbe!.transcriptPhase('m/a')).toBe('hydrating');
+    } finally {
+      stop();
+      useTranscriptStore.setState({ entries });
+    }
   });
 
   it('switched on, turns the markdown parse cache off and on for the switch diagnostic (perf-under-load M18)', () => {

@@ -4,6 +4,7 @@
   "host": "desk-hub.opencognita-platform.workers.dev",
   "ownerEmail": "supremekim17@gmail.com",
   "sessionDuration": "720h",
+  "store": "on",
   "org": { "id": "ssfskim", "name": "SSFSKIM" },
   "orgGenesis": "cbjUJ570nzMBTIvnYdl51NfYYTBHJ6RD-Gu6kCeruFo"
 }

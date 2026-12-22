@@ -13,7 +13,11 @@
 // Find's off-screen drawing of a row (the context's `offscreen`, view/find/words.ts) draws every fence as a fence whose
 // diagram has not loaded, its code unhighlighted, and never loads mermaid: the container is skipped chrome for find
 // (view/find/scope.ts), so no fence gives searched words, drawn or not.
-import { useEffect, useMemo, useState } from 'react';
+//
+// A Markdown handed `diagrams={false}` (the hosted store's H7, S19: a surface whose host draws no diagram, such as a page
+// on Fleet Web's origin, where agent-written Markdown shows a diagram's fence as code) draws every fence as code, its
+// lines highlighted as any code block's, and never loads mermaid for it, whatever another Markdown of the page has loaded.
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Streamdown, type CustomRendererProps } from 'streamdown';
 import { DIAGRAM } from '../../model/copy';
 import { useTranscriptContext } from '../context';
@@ -31,15 +35,21 @@ function fencedOf(source: string, isIncomplete: boolean, marked: string | undefi
   return { complete, fenced: complete ? `${opening}\n${source}\n\`\`\`` : `${opening}\n${source}` };
 }
 
+/** Whether the Markdown a fence stands in draws diagrams (S19): its `diagrams` prop, on unless a surface turns it off. */
+export const DiagramsContext = createContext(true);
+
 export function MermaidFence(props: CustomRendererProps) {
-  return useTranscriptContext().offscreen ? <UnloadedFence {...props} /> : <DrawnFence {...props} />;
+  const offscreen = useTranscriptContext().offscreen;
+  const diagrams = useContext(DiagramsContext);
+  return offscreen ? <UnloadedFence {...props} plugins={NO_PLUGINS} /> : diagrams ? <DrawnFence {...props} /> : <UnloadedFence {...props} plugins={CODE_ONLY} />;
 }
 
-function UnloadedFence({ code: source, isIncomplete, meta: marked }: CustomRendererProps) {
+// The fence as code, never loading mermaid: unhighlighted off-screen, highlighted where diagrams are off
+function UnloadedFence({ code: source, isIncomplete, meta: marked, plugins }: CustomRendererProps & { plugins: typeof NO_PLUGINS | typeof CODE_ONLY }) {
   const { fenced } = fencedOf(source, isIncomplete, marked);
   return (
     <div className="transcript-mermaid">
-      <Streamdown {...STREAMDOWN_OPTIONS} mode="static" plugins={NO_PLUGINS}>
+      <Streamdown {...STREAMDOWN_OPTIONS} mode="static" plugins={plugins}>
         {fenced}
       </Streamdown>
     </div>

@@ -17,6 +17,8 @@ import { replayRowDelayMs } from './replay-transport'; // E10
 import { replayTranscriptProjects } from './replay-transcript'; // P3-F L242
 // C3 end
 // C4 start
+import { IndexStore, indexStoreDir } from './store/index-store';
+import { reportStore } from './fs/stored-index';
 import { registerFs } from './fs/register';
 // C4 end
 // E10 start
@@ -66,10 +68,11 @@ import { registerConnectors } from './connectors/register'; // P3-H H3b
 import { hostDatasetRefresh } from './connectors/dataset-requests'; // E3
 import { registerAttachment } from './attachment'; // P5 O3-D M3
 import { e2eHoldFor, registerBrowserWork } from './browser-work'; // P5 O17 M7; M8's scene 6: e2eHoldFor
-import { spawnerProcess, takeSpawnedByMawsd } from './spawner'; // P5 O17 M7 fix 4; the landing fix wave: spawnerProcess
+import { spawnerProcess, takeIdleReleaseAllowed, takeSpawnedByMawsd } from './spawner'; // P5 O17 M7 fix 4; the landing fix wave: spawnerProcess; MAWS #974: takeIdleReleaseAllowed
 import { Gate } from './holder/gate'; // O16 M5
 import { keepArtifactWrites } from './ops'; // P5 O7 M5a
 import { gauge, lineField, startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
+import { armE2eCollect } from '@shared/host/e2e-collect'; // perf-under-load DL-67
 import { engineEntries } from './load-counts'; // perf-under-load M0: the line's engines
 
 const HOST_VERSION = __MAWS_VERSION__;
@@ -81,8 +84,10 @@ const userData = process.env.MAWS_USER_DATA;
 if (!userData) throw new Error('the engine host needs MAWS_USER_DATA (main forwards app.getPath("userData"))');
 // C3 end
 startLoadProbe('engine-host'); // perf-under-load M0: nothing unless switched on
+armE2eCollect('engine-host'); // perf-under-load DL-67: the load scene's collection at `cool`'s end, under MAWS_E2E=1 with its directory alone
 // P5 O17 M7 fix 4: whether `mawsd` spawned this host, taken out of the environment before anything captures or builds one
 const spawnedByMawsd = takeSpawnedByMawsd(process.env);
+const idleReleaseAllowed = takeIdleReleaseAllowed(process.env); // MAWS #974: a private daemon's host runs no idle release
 const spawner = spawnerProcess(spawnedByMawsd, process.ppid, procStartOf); // the landing fix wave: browser work's first producer
 
 // E10 start: the mode, decided at load. `process.parentPort` is Electron's, present only in a utility process; under
@@ -157,7 +162,17 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   // W7: a registry record of one of the process table's live pids is MAWS's own, never a holder; ticket 851 (R4-3): a
   // prestart's hidden row's among them (the table's internal view)
   let table: ProcessTable | null = null;
-  const fs = registerFs(on, emit, process.env, { activity: () => idle.activity(), ownPids: () => new Set(table?.all().flatMap((s) => (s.pid !== null && s.lifecycle !== 'exited' ? [s.pid] : [])) ?? []) });
+  // SB-6, SB-11: the same entry the supervisor identifies (bundle-guard.test.ts). If it cannot
+  // be named, do no checkpoint I/O except erases; never share a fallback identity across builds.
+  let buildId: string | null = null;
+  try {
+    buildId = buildIdOf(entryFile);
+  } catch {
+    console.error('[fs] transcript index: no build identity');
+  }
+  const indexStore = new IndexStore({ dir: indexStoreDir(userData), buildId, report: reportStore });
+  gauge('fs.store.bytes', () => indexStore.totalBytes);
+  const fs = registerFs(on, emit, process.env, { indexStore, activity: () => idle.activity(), ownPids: () => new Set(table?.all().flatMap((s) => (s.pid !== null && s.lifecycle !== 'exited' ? [s.pid] : [])) ?? []) });
   // C4 end
   // P3-A: the artifact store and its document service, closed at the end of engine.shutdown's body, which both modes run
   // on the way out (utility: main's quit; detached: the exit order and host.stopAll). M4: `artifacts.*`, `spaces.*` and
@@ -211,12 +226,13 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
     },
     duringShutdown: async () => {
       idle.stop(); // every exit runs this body (main's quit, a stop-all, the detached exit order): no collection after
-      await connectors?.closeDirect(); // P3-HD M2: route D's owned processes, ended beside the sessions
+      await Promise.all([indexStore.stop(), connectors?.closeDirect()]); // P3-HD M2: route D's owned processes, ended beside the sessions
     },
     userData, replayEnabled: process.env.MAWS_ENGINE_REPLAY === '1', appVersion: HOST_VERSION,
     replayRowMs: replayRowDelayMs(process.env), // E10: the e2e pacing seam
     replayTranscripts: replayTranscriptProjects(process.env), // P3-F L242: a replay's transcript, into the e2e scratch store only
-    diskEvents: (id, request, quiet) => fs.eventsSnapshot(id, null, request, quiet) /* C4 */, diskSeam: (id, journal) => fs.historySeam(id, journal) /* UX wave, ticket 777 */, heldElsewhere: (id, since) => fs.heldElsewhere(id, since) /* W7 */,
+    purgeAppSession: (id) => fs.purgeAppSession(id),
+    diskEvents: (id, request, quiet) => fs.eventsSnapshot(id, null, request, quiet) /* C4 */, diskSeam: (id, journal, page) => fs.historySeam(id, journal, page) /* UX wave, ticket 777; page: perf-under-load M12's probe */, diskTranscript: (id) => fs.transcriptOf(id) /* perf-under-load M12 */, heldElsewhere: (id, since) => fs.heldElsewhere(id, since) /* W7 */,
     onConnect: client.onConnect, hasClient: client.hasClient, // E10: the connect burst; a refused batch told from a client gone
     appAttached: client.presence.attached, // P5 O3-D M3: the bridges ask only an attached app
     rendersAnswered: attachment.answersRenders, // P5 O5 M4: the capture and export bridges ask a client that renders, app or no app
@@ -257,9 +273,12 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   gauge('sessions.live', () => probed.all().filter((s) => s.lifecycle !== 'exited').length);
   gauge('follows', () => fs.state().followed.length);
   lineField('engines', () => engineEntries(probed.all()));
-  // A follow lives while some client holds its session open, and FOLLOW_RELEASE_MS after (fs/service.ts)
+  lineField('indexes', () => fs.indexEntries()); // the transcript index's spec, §10: each live index's report, on every line
+  lineField('pinned', () => fs.pinnedBytes()); // IX-30: the bytes the first windows' pins hold now
+  // A follow lives while some client holds its session open, and FOLLOW_RELEASE_MS after (fs/service.ts); perf-under-load
+  // M12: a quiet one, while some client shows it
   const interested = table;
-  fs.watchInterest({ set: () => interested.interest(), onChange: (listener) => interested.onHoldChanged(listener) });
+  fs.watchInterest({ set: () => interested.interest(), shown: () => interested.shown(), onChange: (listener) => interested.onHoldChanged(listener) });
   // C3 end
   // P3-H H3b: route E's engine leg and the grant store's commands, main's alone; ended when the app goes (P5 O3-D M3), or,
   // for a client listing `host.connectors`, at its connection's end (P5 O4 M2, Interfaces §D)
@@ -287,8 +306,10 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
     collector: idle,
     startup: designSystems.ready, // the register's gate: no collection lands mid-seed
     gate: { path: () => (gateFailed ? null : gatePath), counts: () => rows.gateCounts() }, // O16 M5
+    stopIndexStore: () => indexStore.stop(), // SB-17: the writer stops at the freeze, before detach
     handingOver: () => datasetRefresh.handOver(), // P5 O16 M3b fix wave 4: a refresh in flight fails, retryable
     e2eRace: E2E_HANDOVER_RACE?.race, // P5 O16 M3c fix wave 2: under MAWS_E2E alone
+    idleRelease: idleReleaseAllowed, // MAWS #974
   });
   supervision.register(on, client);
   return designSystems.ready; // one bounded startup admission gate, before any request handler may run

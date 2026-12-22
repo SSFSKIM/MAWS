@@ -67,23 +67,3 @@ export async function prepareChannelStanding(member: string, ctx: ChannelStandin
     return HOLDS;
   };
 }
-
-/**
- * The once-more rule of sheet-standing.ts' `judgedOnce`, for this standing: `judge` is called in the step of the
- * hand-over with the prepared step, and answers what goes, or null for `moved`; on null the standing is prepared again
- * and `judge` called once more, and a second null (or a preparation's ChannelUnavailable) is `unavailable()`. What it
- * answers is either what goes now, or a promise of the next step, so the hand-over itself stays in the step `judge` ran in.
- */
-export function channelJudgedOnce<T>(standing: ChannelStanding, prepare: () => Promise<ChannelStanding>, judge: (standing: ChannelStanding) => T | null, unavailable: () => T): () => T | Promise<() => T> {
-  return () => {
-    const first = judge(standing);
-    if (first !== null) return first;
-    return prepare().then(
-      (again) => () => judge(again) ?? unavailable(),
-      (error: unknown) => {
-        if (!(error instanceof ChannelUnavailable)) throw error;
-        return () => unavailable();
-      },
-    );
-  };
-}

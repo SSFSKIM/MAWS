@@ -12,7 +12,7 @@ import { hostStatus, supervisorStatus, updatedStatus, waitingStatus } from '../t
 import { ENGINE_HOST_UPDATE, SUPERVISOR_NOTICES } from './copy';
 import { connectSupervisorNotices, SUPERVISOR_NOTICE_IDS } from './supervisor-notices';
 
-type Refused = (name: CommandName, error: IpcError) => void;
+type Refused = (name: CommandName, error: IpcError, machine: unknown, input: unknown) => void;
 const AT = '2026-10-06T12:00:00.000Z';
 const LATER = '2026-10-06T12:05:00.000Z';
 
@@ -39,7 +39,7 @@ async function setup(initial: HostStatus = hostStatus(), { restart = true }: { r
   disconnects.push(connectSupervisorNotices({ client: fake.client, hosts, notices, refusals }));
   await new Promise((resolve) => setTimeout(resolve, 0)); // the snapshot lands
   const status = (next: HostStatus) => fake.event('host.status', next);
-  const refuse = (name: CommandName, code: IpcError['code'] = 'host_unavailable') => refusedListeners.forEach((listener) => listener(name, { code, message: 'no host' }));
+  const refuse = (name: CommandName, code: IpcError['code'] = 'host_unavailable', input: unknown = {}) => refusedListeners.forEach((listener) => listener(name, { code, message: 'no host' }, 'machine-local', input));
   const shown = () => notices.getState().notices;
   const one = (id: string) => shown().find((n) => n.id === id);
   return { fake, hosts, notices, status, refuse, shown, one };
@@ -155,6 +155,17 @@ describe('the incompatibility banner (supervisor.incompatible)', () => {
       t.refuse(launch); // a fork launches its new session; a take-over resumes the session here
       expect(t.one(SUPERVISOR_NOTICE_IDS.incompatible), launch).toBeDefined();
     }
+  });
+
+  // Board 951 (the Landing 1 panel's scalpel-4#3): a keystroke's acquisition in a released session is speculative and
+  // stays invisible until Send: refused while waiting, it is no launch, and the owner's Wait stands
+  it('a speculative acquisition refused with host_unavailable while waiting does not show it again; Send’s does', async () => {
+    const t = await setup(waitingStatus(2));
+    t.one(SUPERVISOR_NOTICE_IDS.incompatible)!.actions[1]!.run(); // Wait
+    t.refuse('session.acquire', 'host_unavailable', { appSessionId: 'a', reason: 'send', options: { requireEmptyMessage: true, speculative: true } });
+    expect(t.shown()).toEqual([]);
+    t.refuse('session.acquire', 'host_unavailable', { appSessionId: 'a', reason: 'send' });
+    expect(t.one(SUPERVISOR_NOTICE_IDS.incompatible)?.text).toBe(SUPERVISOR_NOTICES.incompatible(2));
   });
 
   it('a refused launch while not waiting shows nothing; the banner goes when the wait ends', async () => {

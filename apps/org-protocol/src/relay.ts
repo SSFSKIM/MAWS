@@ -114,7 +114,10 @@ export type Rl1Welcome = { t: 'welcome'; generation: number; heartbeat_ms: numbe
  * hub's parts up at different moments); on the hello, the endpoint syncs and takes presses. A machine sends nothing of
  * the store to a hub that has not said it, and the hub no `store-ask` to an endpoint that has not.
  */
-export const RL1_CAPABILITIES = { audience: 'audience', projects: 'projects', store: 'store' } as const;
+/** `store-waits` (H5): the hub reads a status's `waits`, a notice's `alias` and a push's `alias` and `waiting`, so a
+ * machine may send them. Listed beside `store` only where the Worker that routed the connection and the machine's
+ * `Store` object both say they read them. */
+export const RL1_CAPABILITIES = { audience: 'audience', projects: 'projects', store: 'store', storeWaits: 'store-waits', peers: 'peers' } as const;
 /** The capabilities this hub's welcome advertises whatever its Registry object runs. `projects` is added per connection,
  * once the Registry has answered that it keeps projects records. */
 export const HUB_CAPABILITIES: readonly string[] = [RL1_CAPABILITIES.audience];
@@ -218,6 +221,85 @@ export const isSiteHost = (value: unknown): value is string => typeof value === 
 
 export function isStoreReady(frame: unknown): frame is StoreReadyFrame {
   return only(frame, ['t']) && frame.t === 'store-ready';
+}
+
+/** Hub-reported live presence of one enrolled machine (Phase 3, RL1 `peers`). Advisory discovery only. */
+export type MachinePresence = {
+  ref: string;
+  online: boolean;
+  seen: string | null;
+  endpointPeerRpc: boolean;
+  sminosPeerRpc: boolean;
+  readOnly: boolean | null;
+  allowPeerRpc: boolean | null;
+  ceiling: string | null;
+};
+
+/** Whole presence snapshot sent to a `peers`-capable endpoint after its welcome; `rev` orders against `machines` deltas. */
+export type MachinesAllFrame = { t: 'machines-all'; rev: number; machines: MachinePresence[] };
+/** Incremental presence change for one machine ref, ordered by monotonic `rev`. */
+export type MachinesDeltaFrame = { t: 'machines'; rev: number; machine: MachinePresence };
+/** Endpoint -> hub report of its local peer-RPC readiness and resolved effective policy. */
+export type PeerStatusFrame = {
+  t: 'peer-status';
+  sminosPeerRpc: boolean;
+  readOnly: boolean;
+  allowPeerRpc: boolean;
+  ceiling: string;
+};
+/** Hub -> endpoint nudge that delegation certificates or retirements changed (`GET /machine/org/state`). */
+export type CertsNotice = { t: 'certs' };
+/** What the hub tells a peer socket on `GET /machine/peer/:ref`: online state only, never pending session counts. */
+export type PeerPresence = { t: 'presence'; online: boolean };
+
+const PEER_CEILINGS = new Set(['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions']);
+const isOptionalCeiling = (value: unknown): value is string | null => value === null || (typeof value === 'string' && PEER_CEILINGS.has(value));
+const isOptionalBool = (value: unknown): value is boolean | null => value === null || typeof value === 'boolean';
+const isOptionalSeen = (value: unknown): value is string | null => value === null || isText(value, 64);
+
+export function isMachinePresence(value: unknown): value is MachinePresence {
+  return (
+    isObject(value) &&
+    isMachineRef(value.ref) &&
+    typeof value.online === 'boolean' &&
+    isOptionalSeen(value.seen) &&
+    typeof value.endpointPeerRpc === 'boolean' &&
+    typeof value.sminosPeerRpc === 'boolean' &&
+    isOptionalBool(value.readOnly) &&
+    isOptionalBool(value.allowPeerRpc) &&
+    isOptionalCeiling(value.ceiling)
+  );
+}
+
+export function isMachinesAll(frame: unknown): frame is MachinesAllFrame {
+  return (
+    isObject(frame) &&
+    frame.t === 'machines-all' &&
+    isCount(frame.rev, 0) &&
+    Array.isArray(frame.machines) &&
+    frame.machines.length <= 4096 &&
+    frame.machines.every(isMachinePresence)
+  );
+}
+
+export function isMachinesDelta(frame: unknown): frame is MachinesDeltaFrame {
+  return isObject(frame) && frame.t === 'machines' && isCount(frame.rev, 0) && isMachinePresence(frame.machine);
+}
+
+export function isPeerStatus(frame: unknown): frame is PeerStatusFrame {
+  return (
+    only(frame, ['t', 'sminosPeerRpc', 'readOnly', 'allowPeerRpc', 'ceiling']) &&
+    frame.t === 'peer-status' &&
+    typeof frame.sminosPeerRpc === 'boolean' &&
+    typeof frame.readOnly === 'boolean' &&
+    typeof frame.allowPeerRpc === 'boolean' &&
+    typeof frame.ceiling === 'string' &&
+    PEER_CEILINGS.has(frame.ceiling)
+  );
+}
+
+export function isCertsNotice(frame: unknown): frame is CertsNotice {
+  return isObject(frame) && frame.t === 'certs';
 }
 
 export function isStoreAsk(frame: unknown): frame is StoreAskFrame {

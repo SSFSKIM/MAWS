@@ -73,7 +73,7 @@ const SHEET_WATCH_POLL_MS = 60_000; // src/mawsd/sheet-watch.ts
  * `.local/bin/claude`): a session's launch (on the stream-json wire) runs the terminal's `claude` with the checkout's
  * plugin, function hooks on and the gateway's variables (from a file of the scratch, mode 600), by `exec`, so the
  * engine's parent is still the host (sminos's membership check). It refuses a launch whose work folder is not under
- * /tmp. Any other run (a version probe) is the binary as it is. C5's wrapper (e2e/support/sheet-live.ts), reduced.
+ * /tmp. Any other run (a version probe) is the binary as it is. C5's wrapper (e2e/support/sheet-live-maws.ts), reduced.
  */
 function writeEngine(cfg: LiveConfig, s: Scratch): void {
   const env = join(s.root, 'engine-env');

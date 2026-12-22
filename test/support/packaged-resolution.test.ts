@@ -49,6 +49,14 @@ afterEach(() => {
 });
 
 describe('the packaged resolution script', () => {
+  it('reports which asked-for texts the host chunk carries, and nothing when none was asked', () => {
+    chunk(['zod']);
+    pkg(app, 'zod', { version: '4.6.5' });
+    const input = { outMain: join(app, 'out', 'main'), marker: ENGINE_HOST_MARKER };
+    expect(runResolution(process.execPath, [], {}, { ...input, carries: ['require("zod")', 'class StreamableHTTPClientTransport'] }).carried).toEqual(['require("zod")']);
+    expect(runResolution(process.execPath, [], {}, input).carried).toBeUndefined();
+  });
+
   it('finds the host chunk, resolves its packages through their export maps and walks their production closure, cycle-safe', () => {
     // the SDK-like root exports subpaths only: `<name>/package.json` is not exported
     pkg(app, '@scope/sdk', { version: '1.32.1', exports: { './client/index.js': './dist/client.js' }, dependencies: { dep: '^1', zod: '^4' }, peerDependencies: { zod: '^4', optional: '^1' }, peerDependenciesMeta: { optional: { optional: true } } }, { 'dist/client.js': 'module.exports = 1;' });
@@ -72,6 +80,14 @@ describe('the packaged resolution script', () => {
     expect(result.missing).toEqual([]);
     expect(result.truncated).toBe(false);
     expect(resolutionProblems(result, resources, { '@scope/sdk': '1.32.1' })).toEqual([]);
+  });
+
+  // Acceptance 14: the host chunk bundles the SDK, whose ajv writes require calls into the code it generates
+  it('takes no require written inside a string or a template for one the chunk makes', () => {
+    pkg(app, 'zod', { version: '4.6.5' });
+    mkdirSync(join(app, 'out', 'main'), { recursive: true });
+    writeFileSync(join(app, 'out', 'main', 'host.js'), `const z=require("zod");x.code='require("ajv/dist/runtime/equal").default';y=_\`require("ajv-formats/dist/formats").\${n}\`;throw new Error("${ENGINE_HOST_MARKER}");\n`);
+    expect(run().required).toEqual([{ specifier: 'zod', file: join(app, 'node_modules', 'zod', 'index.js') }]);
   });
 
   it('reports a dependency installed nowhere, and one found only above Resources', () => {

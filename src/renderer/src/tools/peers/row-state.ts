@@ -35,6 +35,9 @@ export function rowStateOf(peer: Peer, digest: SessionDigest | undefined, listed
 }
 
 function liveStateOf(peer: Peer, digest: SessionDigest | undefined, listed: ListedSession | undefined): PeerState {
+  // A session MAWS released to save memory has no process, and its digest reads idle with the released mark: it is
+  // stopped, and a message restarts it (acceptance 19; ticket 974, after Peers was built).
+  if (digest?.released !== undefined) return 'stopped';
   switch (digest?.phase) {
     case 'working':
     case 'starting':

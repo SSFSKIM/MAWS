@@ -8,6 +8,8 @@ import { MACHINE_EVENTS } from '../schema';
 import { classifyWireChange, type WireManifest } from '../wire';
 import { validateCommandInput, validateCommandOutput, validateEventPayload } from '../validate';
 import { commands, events } from './sheet';
+import { SheetModelSchema } from '../../sheet/model';
+import { wireModel } from '../../sheet/read';
 import { readerModel } from '../../../../test/support/sheet-records';
 
 const FIXTURES = join(__dirname, '../../../../test/fixtures/sheet/set/fixtures');
@@ -26,11 +28,12 @@ describe('the sheet namespace on the wire', () => {
     expect(validateCommandOutput('sheet.cards', { page: { ...page, withdrawn: [entry(1)] }, unreadable: false, fresh: true }).ok).toBe(true);
   });
 
-  it('is the machine’s, ten commands and one event, and the event is among the machine host’s', () => {
+  it('is the machine’s, eleven commands and one event, and the event is among the machine host’s', () => {
     expect(Object.fromEntries(Object.entries(commands).map(([name, spec]) => [name, spec.owner]))).toEqual({
       'sheet.list': 'machine', 'sheet.read': 'machine', 'sheet.put': 'machine', 'sheet.body': 'machine', 'sheet.upload': 'machine',
       'sheet.view': 'machine', 'sheet.lookup': 'machine', 'sheet.session': 'machine', // the question sheet's C6.1
       'sheet.cards': 'machine', 'sheet.cardsBody': 'machine', // the question sheet's C6.3
+      'sheet.file': 'machine', // the question sheet's C9, Track V
     });
     expect(Object.keys(events)).toEqual(['sheet.changed']);
     expect(MACHINE_EVENTS).toContain('sheet.changed');
@@ -65,7 +68,8 @@ describe('the sheet namespace on the wire', () => {
     expect(validateCommandOutput('sheet.list', { sessions: [], door: { known: true } }).ok).toBe(false);
     for (const name of readdirSync(FIXTURES)) {
       for (const side of ['before', 'after'] as const) {
-        const model = readerModel(name, side); // C10 (§W11): the model this build's reader computes
+        const raw = readerModel(name, side); // the model this build's reader computes, as the handler carries it (H4)
+        const model = raw === null ? null : wireModel(SheetModelSchema.parse(raw));
         expect(validateCommandOutput('sheet.read', { model, door: { known: false } }).ok, `${name} ${side}`).toBe(true);
       }
     }

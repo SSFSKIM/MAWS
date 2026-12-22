@@ -41,7 +41,7 @@ export function useShellGeometry() {
 // page is open. A page hides a placed column without taking its place (decision 2).
 export interface CardColumn { session: AppSessionId | null; sessionTab: boolean; room: number; placed: boolean; shown: boolean }
 // The column speaks of a session that has a record in this window, or of another machine's terminal session that is
-// only listed (it has the column's slots and its running work, and none of the cards a record feeds).
+// only listed (it has the column's slots, its running work and its listing's card, and none of the cards a record feeds).
 export const cardsSpeakOf = (sessions: Pick<SessionsState, 'records' | 'listed'>, session: AppSessionId | null): boolean =>
   session !== null && (sessions.records.has(session) || sessions.listed.get(session)?.lane === 'A');
 // The session the column speaks of: the focused pane's, else the other pane's of a split, so a focus move between a

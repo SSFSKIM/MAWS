@@ -36,6 +36,8 @@ export const STORE_FILE_MAX_BYTES = 64 * 1024 * 1024;
 export const STORE_OWNERS_MAX = 64;
 export const STORE_PRIVATE_MAX = 16;
 export const STORE_PRIVATE_NOTICES_MAX = 32;
+/** The owner sets one status's `waits` counts apart (store-sync.ts). */
+export const STORE_WAITS_MAX = 64;
 /** The hosted site's hosts a hub names. */
 export const STORE_SITES_MAX = 8;
 /** The UTF-8 length of the largest press's canonical text, and what one may hold. */
@@ -52,7 +54,8 @@ export const STORE_CLOCK_MS = 60_000;
 
 export type StoreWhose = { of: 'machine' } | { of: 'session'; session: string; project: string | null; owners: MemberId[] };
 export type StoreBytes = { sha256: Hex64; size: number; type: string };
-export type StoreNotice = { id: string; line: string };
+/** `alias`: who a notice is from where the Mac's name does not say: a message's thread, as it was named when it wrote. */
+export type StoreNotice = { id: string; line: string; alias?: string };
 export type StoreStreamAt = { project: string; writer: string; seq: number };
 export type StoreEnvelope = {
   v: 1;
@@ -77,8 +80,11 @@ type Fields = Record<string, unknown>;
 
 export const isStoreKind = (value: unknown): value is string => typeof value === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(value);
 export const isStoreId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:~/@-]{0,199}$/.test(value);
-/** A press's key, a line's, a notice's id: the sheet's key grammar, which a UUID fits. */
+/** A press's key, a line's, a private count's notice id: the sheet's key grammar, which a UUID fits. */
 export const isStoreKey = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]{8,128}$/.test(value);
+/** A notice's id: a key, or a sheet's question id (the composite's H4, "A notice's id, for the build"). The question's
+ * id is sminos's own grammar (MAWS's `ID`, `src/shared/sheet/read.ts`), so a question's notice is its own id. */
+export const isStoreNoticeId = (value: unknown): value is string => isStoreKey(value) || (typeof value === 'string' && /^q[1-9][0-9]{0,8}$/.test(value));
 
 /**
  * A session, a project or a writer as the store names one: the characters ids and writers are made of, so a list's
@@ -112,7 +118,7 @@ export function isStoreBytes(value: unknown): value is StoreBytes {
 }
 
 export function isStoreNotice(value: unknown): value is StoreNotice {
-  return exactly(value, ['id', 'line']) && isStoreKey(value.id) && isStoreText(value.line, 240);
+  return exactly(value, ['id', 'line'], ['alias']) && isStoreNoticeId(value.id) && isStoreText(value.line, 240) && (value.alias === undefined || isStoreText(value.alias, 64));
 }
 
 /** A stream: a writer in a project, since a writer's numbers start again in another project. */

@@ -34,6 +34,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DAEMON_FILES } from '@shared/daemon/files';
 import { defaultProfileDir } from '@shared/daemon/profile';
 import { readUnitLines, UNIT_PROFILE_SCRIPT, unitProfileOf, unitProfileRefusal } from '@shared/daemon/unit-profile';
+import { memoryPoolFlags } from '@shared/host/launch-flags';
 import { makePrivateDirectory } from '@shared/host/private-listen';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import type { MachineRef } from '@shared/machine/ref';
@@ -109,16 +110,17 @@ export const wrapperPath = (profileDir: string, command: Command = 'mawsd'): str
 const sh = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
 // The command line for one profile: the unit's program, with the profile and its label. ELECTRON_RUN_AS_NODE makes the
-// app binary Node on a Mac and is inert under a plain Node.
+// app binary Node on a Mac and is inert under a plain Node; the runtime's V8 options are the unit's (MAWS #1048).
 export function wrapperText({ label, profileDir, program }: UnitSpec, command: Command = 'mawsd'): string {
   const what = command === 'maws' ? "maws, mawsd's project commands," : "mawsd's command line";
+  const flags = ['--disable-sigusr1', ...memoryPoolFlags(program.electron)].join(' ');
   return [
     '#!/bin/sh',
     `# ${what} for the profile ${profileDir.replace(/\n/g, ' ')}, written by \`mawsd install\``,
     `export MAWS_USER_DATA=${sh(profileDir)}`,
     `export ${LABEL_ENV}=${sh(label)}`,
     'export ELECTRON_RUN_AS_NODE=1',
-    `exec ${sh(program.runtime)} --disable-sigusr1 ${sh(program.entry)}${command === 'maws' ? ' maws' : ''} "$@"`,
+    `exec ${sh(program.runtime)} ${flags} ${sh(program.entry)}${command === 'maws' ? ' maws' : ''} "$@"`,
     '',
   ].join('\n');
 }

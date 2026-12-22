@@ -27,6 +27,7 @@ import { ORPHANED_CALL_TEXT } from '../tool-server/server';
 import { launchRows } from './restore';
 import { SHEET_RING } from '@shared/maws/sheet-ring';
 import { SheetOwed } from '../sheet-ring';
+import { ENGINE_MOD_FLOOR_NOTICE_KEY, modFloorNotice } from '../engine-compat'; // board ticket 1115
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 async function until(check: () => boolean, what: string, ms = 5_000): Promise<void> {
@@ -606,6 +607,29 @@ describe('an adopted session, fix wave 1', () => {
     expect(a.session.sminosRoots()).toEqual(['/u/.claude/plugins/cache/doperpowers/sminos/1.31.0']);
     a.transport.exit(0);
     await a.session.exited;
+  });
+
+  // board ticket 1115: an engine too old for the built-in mod is told once per process, which an adoption continues: the
+  // next init (every turn's repeats it) tells it only when the journal does not hold it yet
+  it('the mod floor\'s notice the old manager posted is not posted again; one it never posted is, at the next init', async () => {
+    const init = (plan: LaunchPlan, uuid: string) => ({ type: 'system', subtype: 'init', cwd: '/w', session_id: plan.sessionId, tools: [], mcp_servers: [], model: 'm', permissionMode: 'default', slash_commands: [], claude_code_version: '2.1.327', output_style: 'default', uuid, plugins: [{ name: 'maws-tell', path: '/x/mods/maws-tell', source: 'maws-tell@inline', version: '1.0.0' }] });
+    const told = (rows: JournalRow[]) => rows.filter((row) => row.direction === 'meta' && (row.frame as { key?: string }).key === ENGINE_MOD_FLOOR_NOTICE_KEY);
+    for (const posted of [true, false]) {
+      const plan = planOf();
+      predecessor(plan, (w) => {
+        w.row('in', init(plan, 'i-1'));
+        if (posted) w.row('meta', { event: 'notice', level: 'warning', key: ENGINE_MOD_FLOOR_NOTICE_KEY, text: modFloorNotice('2.1.327') });
+      });
+      const a = adopter(plan);
+      await a.session.start();
+      a.caughtUp();
+      await until(() => a.session.lifecycle === 'ready', 'ready');
+      a.transport.push(init(plan, 'i-2'), 1);
+      await until(() => a.transport.journaledSeqs.length === 1, 'the next init journaled');
+      expect(told(a.rows())).toHaveLength(1);
+      a.transport.exit(0);
+      await a.session.exited;
+    }
   });
 
   // M3a fix wave 2 (the re-review's three ordering residuals)

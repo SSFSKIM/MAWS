@@ -3,10 +3,13 @@
 // added there adds its name here.
 export const commands = [
   'attention.list', 'attention.request', 'attention.viewing', 'attention.pendingNavigate', 'attention.acknowledge',
+  'attention.onScreen', // perf-under-load M12
+  'attention.windowFocus', // ticket 979
 ] as const;
 
 export const events = [
   'attention.changed', 'attention.notified', 'attention.navigate',
+  'attention.windowFocusChanged', // ticket 979
 ] as const;
 
 // The question sheet's C6.1: the endpoint's read of the items and their silence, never a window's

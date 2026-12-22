@@ -289,17 +289,19 @@ test('the three keys on their buttons; ⌘Enter inside the first 400 ms answers 
   await show(page, [{ appSessionId: 'c7-keys', placement: 'docked' }, null]);
   const frame = page.getByRole('region', { name: 'pane 0' }).getByRole('group', { name: 'Approval needed' });
   await expect(frame.getByRole('heading', { name: 'Read a file' })).toBeVisible();
+  // the premise first, before anything else reads the prompt: a press that went past the grace may already have
+  // answered it, and then the buttons below are gone, so the case would fail on them rather than skip
+  const early = await earlyPress(page);
+  expect(early.focused, 'the early ⌘Enter went to the prompt’s row holding the focus').toBe(true);
+  // the premise, not a bound: a loaded page that delivered the press past the grace (with a frame's margin) stages
+  // nothing this scene can read, so the case skips rather than fails (the gate guard's form for a staging window)
+  test.skip(early.after >= 350, `the early ⌘Enter went ${Math.round(early.after)} ms after the prompt was drawn, past the grace it tests`);
   const lasting = frame.getByRole('button', { name: 'Allow for this session', exact: true });
   for (const [name, keys, hint] of [['Deny', 'Escape', '⎋'], ['Allow for this session', 'Meta+Shift+Enter', '⌘⇧↩'], ['Allow once', 'Meta+Enter', '⌘↩']] as const) {
     const button = frame.getByRole('button', { name, exact: true });
     await expect(button).toHaveAttribute('aria-keyshortcuts', keys);
     await expect(button.locator('kbd')).toHaveText(hint);
   }
-  const early = await earlyPress(page);
-  expect(early.focused, 'the early ⌘Enter went to the prompt’s row holding the focus').toBe(true);
-  // the premise, not a bound: a loaded page that delivered the press past the grace (with a frame's margin) stages
-  // nothing this scene can read, so the case skips rather than fails (the gate guard's form for a staging window)
-  test.skip(early.after >= 350, `the early ⌘Enter went ${Math.round(early.after)} ms after the prompt was drawn, past the grace it tests`);
   await page.waitForTimeout(300);
   expect(await resolved(page, 'c7-keys', 'permission.resolved'), 'a key inside the first 400 ms answers nothing').toEqual([]);
   await answerByKey(page, { focus: rowOf(frame), control: lasting, key: ALLOW_LASTING_KEY, answered: async () => (await resolved(page, 'c7-keys', 'permission.resolved')).length > 0, what: 'c7-keys' });

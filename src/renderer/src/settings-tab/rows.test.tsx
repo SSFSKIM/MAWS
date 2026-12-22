@@ -153,7 +153,7 @@ describe('every row drawn from the table', () => {
   });
 
   it('with the page empty, every declared row not drawn is revealed by one that is', async () => {
-    await renderPage({ ...SETTINGS_DEFAULTS_V21, engine: { ...SETTINGS_DEFAULTS_V21.engine, memoryBudget: { enabled: false } } }, false);
+    await renderPage({ ...SETTINGS_DEFAULTS_V21, engine: { ...SETTINGS_DEFAULTS_V21.engine, memoryBudget: { enabled: false } }, supervisor: { ...SETTINGS_DEFAULTS_V21.supervisor, idleExitMinutes: null } }, false); // perf-under-load M14: the stateful row hides only with the idle release off too
     // read once the probes have answered: the Helper and Recognition rows stand while `voice.status` is read (G58)
     await vi.waitFor(() => {
       const ids = expectEveryRowDeclaredAndEveryDeclarationDrawn(PREDATES_THE_CHOICE).map((row) => row.id);

@@ -314,8 +314,10 @@ describe('a machine that goes', () => {
     for (const m of [a, b]) await m.sync('task', [wholeRecord('task', 't-pass', { ref: m.ref })]);
     await remove(a);
     await remove(b);
-    await hub.storeOwed(DAY_MS);
+    // Armed before the purges fall due: the Registry's own alarm, which the removals set about a second on, can run the
+    // pass that reaches them as well as the suite's sweep, and whichever pass reaches one first is held there.
     for (const m of [a, b]) await hub.storeHold(m.ref, 'purge');
+    await hub.storeOwed(DAY_MS);
     const sweep = hub.registrySweep();
     const first = await heldAt('purge', a, b);
     const other = first === a ? b : a;

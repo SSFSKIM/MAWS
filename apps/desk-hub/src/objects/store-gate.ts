@@ -31,6 +31,15 @@
 // M4's part: a Store's notices are pushed (store-push.ts plans them and holds the subscriptions registered for the
 // store), to the members who may read the record as the head reads them in the step that sends; and a browser's
 // session registers and drops its store subscriptions (`storeKeepPush`, `storeDropPush`).
+//
+// H5's part (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, M1, MS14): every push carries what waits on
+// the member it goes to across the machines the store served. The judgement under the head that plans the pushes also
+// reads, for each of those machines, whether it has left and who owns it; after it, each machine that has not left is
+// asked once (`Store.waiting`) for every member the plan sends to, and each push is split by member with its count
+// (`withWaiting`). A machine that left adds nothing; one whose departure could not be judged, or whose Store throws,
+// lacks the method or answers null, makes the count unknown, and a push then carries none. A member reads their own
+// count by the same computation (`storeWaiting`). No tally is kept: a push is rare, and a kept one would be a second
+// copy each list must keep true.
 import {
   base64urlEncode,
   certificateViews,
@@ -53,6 +62,7 @@ import {
   type StoreChallenge,
   type StoreMachines,
   type StoreSession,
+  type StoreWaiting,
 } from 'org-protocol';
 import { storeConfig, type Env } from '../env';
 import type { AccessIdentity } from '../identity/access';
@@ -60,9 +70,10 @@ import type { OrgChain } from './org-chain';
 import type { OrgRecords } from './org-records';
 import { described } from './project';
 import type { Principal, Result } from './registry';
+import { lacksMethod } from './retry';
 import { storeObjectName, type StoreAudience, type StoreCaller } from './store-copy';
 import { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, StoreFeeds, type FeedAttachment, type FeedAudience } from './store-feed';
-import type { StorePushes } from './store-push';
+import { withWaiting, type StorePushes } from './store-push';
 import { DAY_MS } from './store-times';
 
 export type { StoreAudience, StoreCaller } from './store-copy';
@@ -86,9 +97,14 @@ export type StoreWay = { session: Hex64 } | { proof: unknown; method: string; pa
 export type StoreReport = {
   changed: Array<{ kind: string; whose: FeedAudience }>;
   presses: Array<{ member: MemberId; key: string }>;
-  notices: Array<{ kind: string; record: string; notice: string; line: string; whose: StoreAudience; session: string | null }>;
+  /** `alias`: the notice's own (H5), handed on to the push and kept nowhere. */
+  notices: Array<{ kind: string; record: string; notice: string; line: string; whose: StoreAudience; session: string | null; alias?: string }>;
   privates: Array<{ kind: string; member: MemberId; count: number }>;
 };
+
+/** A machine the store served, as one head reads it for a count: whether it has left (null: that could not be judged),
+ * and its owners. */
+type Counted = { ref: string; left: boolean | null; owners: MemberId[] };
 
 /** How long a sign-in's challenge holds, how many a member holds at once, and how many sessions. */
 const CHALLENGE_MS = 120_000;
@@ -483,6 +499,88 @@ export class StoreGate {
     );
   }
 
+  /**
+   * What waits on the caller across their machines (H5): the number a push to them would carry now, or null where a
+   * push would carry none. The caller's alone; under the same two ways in as every member route. The machines are asked
+   * after the step that admitted the caller, so the answer is given only from a step that finds the head, the
+   * certificates and a browser's session where that step judged them, as a push's delivery is: where any moved, or a
+   * session ended, while the machines answered, the request is judged again from the top (`ask`), and a judgement the
+   * state kept moving under is answered as `ask` answers one.
+   */
+  async storeWaiting(identity: AccessIdentity, way: StoreWay): Promise<Result<StoreWaiting>> {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      const asked = await this.ask(
+        identity,
+        way,
+        null,
+        async (state, certificates) => ({ org: state.org, version: state.version, machines: await this.countedUnder(state, certificates) }),
+        (caller, under) => ({ ok: true, value: { member: caller.member, certs: this.records.certsVersion(), ...under } }),
+      );
+      if (!asked.ok) return asked;
+      const { member, org, version, certs, machines } = asked.value;
+      const waiting = (await this.waitingOf(org, [member], machines)).get(member) ?? null;
+      // What may leave is judged where it leaves: no await between this look and the answer.
+      const head = this.chain.head()?.state;
+      if (head?.version !== version || this.records.certsVersion() !== certs) continue;
+      if ('session' in way) {
+        const row = this.sessionHeld(way.session, member, head, Date.now());
+        if (typeof row === 'string') return noSession(SESSION_LOST[row], row);
+      }
+      return { ok: true, value: { v: 1, waiting } };
+    }
+    return fail(503, 'hub-unavailable', 'the org state moved while the request was judged: send it again');
+  }
+
+  // ---- The count (H5) --------------------------------------------------------------------------------------------
+
+  /** Each machine the store served, as `state` and `certificates` read it (`Counted`). */
+  private async countedUnder(state: OrgState, certificates: Certificates): Promise<Counted[]> {
+    const refs = this.sql.exec<{ ref: string }>('SELECT ref FROM store_machines').toArray().map((r) => r.ref);
+    return Promise.all(
+      refs.map(async (ref): Promise<Counted> => {
+        try {
+          if (await leftUnder(state, certificates, ref)) return { ref, left: true, owners: [] };
+          return { ref, left: false, owners: ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []) };
+        } catch (error) {
+          console.log(JSON.stringify({ desk: 'registry', event: 'store-waiting-unjudged', ref, error: described(error) }));
+          return { ref, left: null, owners: [] };
+        }
+      }),
+    );
+  }
+
+  /**
+   * What waits on each of `members` across `machines`: the sum of what each machine that has not left answers for them
+   * (`Store.waiting`), or null for a member any machine could not tell it for (a departure not judged, a Store that
+   * throws, lacks the method, or answers null).
+   */
+  private async waitingOf(org: string, members: readonly MemberId[], machines: readonly Counted[]): Promise<Map<MemberId, number | null>> {
+    const sums = new Map<MemberId, number | null>(members.map((m) => [m, 0]));
+    if (members.length === 0) return sums;
+    const answers = await Promise.all(
+      machines.map(async (m): Promise<Array<number | null> | 'left' | null> => {
+        if (m.left === true) return 'left';
+        if (m.left === null) return null;
+        try {
+          return await this.env.STORE.get(this.env.STORE.idFromName(storeObjectName(org, m.ref))).waiting(members.map((member) => ({ member, owns: m.owners.includes(member) })));
+        } catch (error) {
+          console.log(JSON.stringify({ desk: 'registry', event: 'store-waiting-failed', ref: m.ref, error: lacksMethod(error, 'waiting') ? 'hub-updating' : described(error) }));
+          return null;
+        }
+      }),
+    );
+    for (const answer of answers) {
+      if (answer === 'left') continue;
+      members.forEach((member, i) => {
+        const sum = sums.get(member);
+        const n = answer?.[i];
+        // A sum past what a push can carry (`isStoreCount`) cannot be told either.
+        sums.set(member, sum === null || sum === undefined || typeof n !== 'number' || !Number.isSafeInteger(sum + n) ? null : sum + n);
+      });
+    }
+    return sums;
+  }
+
   // ---- The feed (store-feed.ts) ----------------------------------------------------------------------------------
 
   /**
@@ -537,12 +635,13 @@ export class StoreGate {
       const judged = await this.underHead(
         async (state, certificates) => {
           const name = await nameUnder(state, certificates, ref);
-          return name === null ? null : { name, owners: ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []) };
+          const machine = name === null ? null : { name, owners: ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []) };
+          return { machine, counted: machine === null || !pushing ? [] : await this.countedUnder(state, certificates) };
         },
-        (machine, state) => {
+        ({ machine, counted }, state) => {
           if (feeds) this.feeds.changed(ref, report, machine?.owners ?? null, holdsUnder(state));
           const planned = machine === null || !pushing ? [] : this.pushes.plan({ ref, ...machine }, new Set(state.members.map((m) => m.id)), report);
-          return { planned, version: state.version, certs: this.records.certsVersion() };
+          return { planned, counted, org: state.org, version: state.version, certs: this.records.certsVersion() };
         },
       );
       if (judged === null || judged === undefined) {
@@ -550,7 +649,10 @@ export class StoreGate {
         break;
       }
       if (!pushing) return;
-      const prepared = await this.pushes.prepare(judged.planned);
+      // The count rides each push, one member's to each part; the last look below guards it as it guards the plan.
+      const to = [...new Set(judged.planned.flatMap((p) => p.targets.map((t) => t.member)))];
+      const waiting = await this.waitingOf(judged.org, to, judged.counted);
+      const prepared = await this.pushes.prepare(withWaiting(judged.planned, waiting));
       // What may leave is judged where it leaves: no await between this look and the fetches `deliver` begins.
       if (this.chain.head()?.state.version === judged.version && this.records.certsVersion() === judged.certs) return this.pushes.deliver(prepared, report);
     }

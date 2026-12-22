@@ -35,7 +35,15 @@ export function launchEnvironment(runner: Env, userData: string, sminosHome?: st
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.SMINOS_HOME; // P5 O9 M5: the runner's, which may be the owner's
   delete env.DAEMON_HOME;
+  delete env.SMINOS_RL10; // overrides the scratch MAWS_USER_DATA even after restart
   delete env.MAWS_SHEET_PORT; // the question sheet's C4 (T2)
+  // perf-under-load: the load probe and the follow release's grace are the launch's own to set (e2e/support/load-scene.ts);
+  // a runner's would switch the probe on in a launch recorded without it, or shorten the product's grace
+  delete env.MAWS_LOAD_PROBE_DIR;
+  delete env.MAWS_LOAD_PROBE_MS;
+  delete env.MAWS_E2E_FOLLOW_RELEASE_MS;
+  delete env.MAWS_E2E_INDEX_EVICT; // the transcript index's eviction seam: the follow-release launch's own to arm
+  delete env.MAWS_E2E_FOLLOW_SHADOW; // the transcript index's shadow: the shadow launch's own; a runner's would answer every read twice
   return {
     ...env,
     MAWS_E2E: '1',

@@ -318,6 +318,21 @@ export type SystemModelConsentFallbackFrame = z.infer<typeof SystemModelConsentF
 export const SystemDevIntentFrameSchema = systemFrame('dev_intent', { kind: z.string(), trigger: z.string().optional() });
 export type SystemDevIntentFrame = z.infer<typeof SystemDevIntentFrameSchema>;
 
+// P5 E337 (spikes/protocol-probe/findings-p5-e337-engine.txt): the same for 2.1.337, typed from its schema registry.
+// The engine could not save transcript lines, its changes to ~/.claude.json, or both, because the disk filled; sent at
+// most once, as a stream-json run exits with status 0, after the last result. The engine names both sets as open.
+export const SystemSessionWritesLostFrameSchema = systemFrame('session_writes_lost', {
+  error_code: z.string(), lost: z.array(z.string()), transcript_session_ids: z.array(z.string()).optional(),
+});
+export type SystemSessionWritesLostFrame = z.infer<typeof SystemSessionWritesLostFrameSchema>;
+
+// A plugin placed a row in the main conversation with `$.ui.place` (and the rows again to a client as it joins): each
+// row follows `after_uuid` and is drawn by asking `ui_render` for component "Placed" with `request_id` as its instance.
+export const SystemUiPlacedFrameSchema = systemFrame('ui_placed', {
+  rows: z.array(z.looseObject({ plugin: z.string(), id: z.string(), request_id: z.string(), after_uuid: z.string().optional() })),
+});
+export type SystemUiPlacedFrame = z.infer<typeof SystemUiPlacedFrameSchema>;
+
 // The validator for every `system` frame: one entry per typed subtype; a subtype absent here parses as UnknownSystemFrame.
 export const SYSTEM_SUBTYPE_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.freeze({
   init: SystemInitFrameSchema,
@@ -358,6 +373,8 @@ export const SYSTEM_SUBTYPE_SCHEMAS: Readonly<Record<string, z.ZodType>> = Objec
   model_fallback: SystemModelFallbackFrameSchema, // P5 E312
   model_consent_fallback: SystemModelConsentFallbackFrameSchema, // P5 E312
   dev_intent: SystemDevIntentFrameSchema, // P5 E312
+  session_writes_lost: SystemSessionWritesLostFrameSchema, // P5 E337
+  ui_placed: SystemUiPlacedFrameSchema, // P5 E337
 });
 
 export type SystemFrame =
@@ -371,6 +388,7 @@ export type SystemFrame =
   | SystemUiPanesFrame | SystemUiScrollFrame | SystemUiFocusFrame // R2
   | SystemSessionTitleChangedFrame | SystemVcsStateChangedFrame | SystemCodeChangePublishedFrame | SystemPermissionCheckStatusFrame // P5 E312
   | SystemPerTurnEffortChangedFrame | SystemMemoryRecallFrame | SystemModelFallbackFrame | SystemModelConsentFallbackFrame | SystemDevIntentFrame // P5 E312
+  | SystemSessionWritesLostFrame | SystemUiPlacedFrame // P5 E337
   | UnknownSystemFrame;
 
 // Table lookup that ignores inherited keys, so a frame typed `constructor` or `toString` is unknown, not a prototype method.

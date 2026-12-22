@@ -5,9 +5,13 @@
 // starts and `window.__maws_loadProbe.read()` answers what has been counted since, which a test reads with
 // `page.evaluate`. Otherwise nothing counts and nothing is put on the window. perf-under-load M18: the switch diagnostic
 // also turns the markdown parse cache off and on through it (`parseCache(on)`), to time switches both ways in one run,
-// and reads what the cache holds (`parseCacheSize()`).
+// and reads what the cache holds (`parseCacheSize()`). perf-under-load M12: the follow-release diagnostic times a switch
+// back to a released session up to its transcript's `phase: 'live'`, so it reads a key's phase and hears it change.
 import { holdProbe, readProbe, type Counters } from '@shared/perf/counters';
+import { useTranscriptStore, type TranscriptEntry } from '../stores/transcript';
 import { parseCacheOn, parseCacheSize, setParseCache } from '../transcript/view/markdown/parse-cache';
+
+type Phase = TranscriptEntry['phase'];
 
 export interface PageLoadProbe {
   read(): { at: number; counters: Counters; gauges: Record<string, number>; hist: Record<string, number[]> };
@@ -15,7 +19,13 @@ export interface PageLoadProbe {
   parseCache(on?: boolean): boolean;
   /** What the parse cache holds now: entries, their source characters and the objects in their trees. */
   parseCacheSize(): { entries: number; chars: number; objects: number };
+  /** The transcript store's phase for `key` now (a session's key is its address), or null with no entry. */
+  transcriptPhase(key: string): Phase | null;
+  /** Calls `listener` each time `key`'s phase changes, in the store's own update; the returned call stops it. */
+  onTranscriptPhase(key: string, listener: (phase: Phase) => void): () => void;
 }
+
+const phaseOf = (key: string): Phase | null => useTranscriptStore.getState().entries[key]?.phase ?? null;
 
 declare global {
   interface Window {
@@ -41,6 +51,16 @@ export function installLoadProbe(win: ProbeWindow): () => void {
       return parseCacheOn();
     },
     parseCacheSize,
+    transcriptPhase: phaseOf,
+    onTranscriptPhase(key, listener) {
+      let last = phaseOf(key);
+      return useTranscriptStore.subscribe(() => {
+        const phase = phaseOf(key);
+        if (phase === last) return;
+        last = phase;
+        if (phase !== null) listener(phase);
+      });
+    },
   };
   return () => {
     release();

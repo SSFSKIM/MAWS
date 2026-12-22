@@ -10,9 +10,10 @@
 //   - the session is opened from its sidebar row and a turn played (its engine resumes the transcript), then a second
 //     turn with no release, the control: what a live turn repeats of the prefix;
 //   - five times: the tab is closed, so no client holds the session, and the product's own idle release stops its engine
-//     (src/engine-host/idle-release.ts, its idle time set short by MAWS_E2E_SUPERVISOR_IDLE_MS; the journal's exit row
-//     reads `idle`); the row is opened again, a prompt typed and sent from the composer, and Send to the first painted row
-//     of the reply timed in the page (e2e/support/prestart-measure.ts's stamps), the resumed launch's spawn to its
+//     (src/engine-host/idle-release.ts, its idle time set short by MAWS_E2E_SUPERVISOR_IDLE_MS, and M14's attention
+//     grace by MAWS_E2E_ATTENTION_GRACE_MS, since the session was shown in the focused window until its tab closed;
+//     the journal's exit row reads `idle`); the row is opened again, a prompt typed and sent from the composer, and
+//     Send to the first painted row of the reply timed in the page (e2e/support/prestart-measure.ts's stamps), the resumed launch's spawn to its
 //     initialize row read from its journal by the real-profile reading's own rule (scripts/resume-times.mjs), a lower
 //     bound on launch to ready, which no journal row marks;
 //   - each resume's first request against the last request before the release, block by block in the cache's order up
@@ -56,6 +57,7 @@ const SIZES = [{ label: '1 MB', bytes: 1 << 20 }, { label: '100 MB', bytes: 100 
 const RESUMES = 5;
 const TAIL_BYTES = 400_000; // the context after the last compaction, at both sizes: about 100k tokens, a working session's
 const IDLE_MS = 3_000; // the release's idle time here; the product's default, which the verdict weighs, is DEFAULT_IDLE_MS
+const ATTENTION_GRACE_MS = 1_000; // M14 (DL-16): a session attended until its tab closed is due no sooner than this after; 2 min in the product
 const DEFAULT_IDLE_MS = 15 * 60_000; // Design §3: `supervisor.idleExitMinutes`' default once M14 lands
 const PAINT_MS = 180_000;
 const TURN_MS = 120_000;
@@ -201,7 +203,7 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
       userData,
       realEngine: { projects: 1 },
       defaultRoute: 'gateway',
-      env: { MAWS_RELAY_URL: stub.url, MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS) },
+      env: { MAWS_RELAY_URL: stub.url, MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS), MAWS_E2E_ATTENTION_GRACE_MS: String(ATTENTION_GRACE_MS) },
       prepare: ({ claudeConfigDir }) => {
         writeFileSync(join(claudeConfigDir, 'settings.json'), `${JSON.stringify({ permissions: { defaultMode: 'default' }, hooks: { SessionStart: [{ hooks: hooksIn(hooks) }] } }, null, 2)}\n`);
         // the two servers at user scope, beside the trust the Discover scratch already wrote

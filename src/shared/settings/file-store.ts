@@ -19,6 +19,9 @@ export interface SettingsFileRules<T> {
 
 export interface SettingsFileStore<T> {
   readonly value: T;
+  // What the open read: the file (`file`), no file (`missing`, a first run), or one it could not read or that was
+  // invalid, whose value is the defaults (`defaults`; perf-under-load M14: a migration must not take it as migrated)
+  readonly opened: 'file' | 'missing' | 'defaults';
   update(change: (current: T) => T): T; // persists before returning; throws when the file may not be written
 }
 
@@ -26,11 +29,13 @@ export interface SettingsFileStore<T> {
 // read, a migration of it is not persisted, and every update throws.
 export function openSettingsFile<T>(file: string, rules: SettingsFileRules<T>, options: { refused?: string | null } = {}): SettingsFileStore<T> {
   const refused = options.refused ?? null;
-  let current = read(file, rules, refused);
+  let opened: SettingsFileStore<T>['opened'] = 'file';
+  let current = read(file, rules, refused, false, (from) => void (opened = from));
   return {
     get value() {
       return current;
     },
+    opened,
     update(change) {
       if (refused !== null) throw new Error(`${file} is not written this run: ${refused}`);
       const next = rules.validate(change(read(file, rules, refused, true)));
@@ -41,15 +46,15 @@ export function openSettingsFile<T>(file: string, rules: SettingsFileRules<T>, o
   };
 }
 
-function read<T>(file: string, rules: SettingsFileRules<T>, refused: string | null, forUpdate = false): T {
+function read<T>(file: string, rules: SettingsFileRules<T>, refused: string | null, forUpdate = false, from?: (opened: SettingsFileStore<T>['opened']) => void): T {
   let text: string;
   try {
     text = readFileSync(file, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return rules.defaults();
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return from?.('missing'), rules.defaults();
     if (forUpdate) throw error;
     console.warn(`[settings] cannot read ${file}; using defaults`, error);
-    return rules.defaults();
+    return from?.('defaults'), rules.defaults();
   }
   let reading: ReturnType<SettingsFileRules<T>['read']>;
   try {
@@ -57,7 +62,7 @@ function read<T>(file: string, rules: SettingsFileRules<T>, refused: string | nu
   } catch (error) {
     if (forUpdate) throw error;
     console.warn(`[settings] invalid ${file}; using defaults`, error);
-    return rules.defaults();
+    return from?.('defaults'), rules.defaults();
   }
   if (reading.readOnly !== undefined) {
     if (forUpdate) throw new Error(`${file} is not written this run: ${reading.readOnly}`);

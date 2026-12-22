@@ -35,7 +35,13 @@ async function readLineFrom(fd: number): Promise<string> {
     try {
       n = readSync(fd, one, 0, 1, null);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') {
+        // A terminal hanging up can fail a read before its SIGHUP is sent (a Linux pty reads EIO from its master's close
+        // until its hangup, and the end of input after it): the loop turns first, as at the end of input below, so the
+        // run lock's handler ends the run as the hangup it is; an error no SIGHUP follows is thrown after the turn.
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        throw error;
+      }
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       continue;
     }

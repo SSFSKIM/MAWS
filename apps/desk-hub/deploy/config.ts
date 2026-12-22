@@ -50,6 +50,10 @@ export function checkTarget(config: DeployConfig, refusing: string): void {
 /** Production, by name: what no command that writes org state for a test may act on, whatever a configuration says. */
 export const PRODUCTION_WORKER = 'desk-hub';
 export const PRODUCTION_HOST = 'desk-hub.opencognita-platform.workers.dev';
+/** The other deployment's Worker of a hub Worker: staging's for production, production's for staging; none for any
+ * other Worker (a suite's). */
+export const otherDeploymentWorker = (worker: string): string | null => (worker === PRODUCTION_WORKER ? STAGING_WORKER : worker === STAGING_WORKER ? PRODUCTION_WORKER : null);
+
 /** Staging, by name: the one Worker and host a command that writes org state for a test may act on. Exact names, not a
  * pattern: wrangler names a version's preview alias `<alias>-<worker>.<subdomain>.workers.dev`, so a name merely
  * starting with `desk-hub-staging` can be one of production's (`desk-hub-staging-desk-hub.…`). */

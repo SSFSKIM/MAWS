@@ -7,6 +7,7 @@
 // directory until its write set is whole: while it is held nothing is moved aside, and the endpoint's start completes the
 // set from it (provision.ts). `unenroll` takes the directory back to unenrolled: the private keys destroyed, their ids
 // kept, the enrollment's other files moved to a `stale-<time>/` of its own (state/unenroll.ts).
+import { createHash, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
@@ -37,7 +38,7 @@ import {
 import * as z from 'zod';
 import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-path';
 import { checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, writeAtomic } from './files';
-import { moveAnsweredAside, moveRecordsAside, moveStoreAside, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
+import { MESSAGES, moveAnsweredAside, moveRecordsAside, moveStoreAside, removeMessagesDirectory, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
 import type { ListBody } from '../store/list';
 import { FleetPaceSchema } from '../fleet/kept';
 
@@ -97,7 +98,7 @@ const OrgSchema = z.strictObject({
   acceptedTransitions: z.array(custom<RootTransition>(isRootTransition)),
   highWater: z.number().int().nonnegative(),
 });
-const PolicySchema = z.strictObject({ read_only: z.boolean(), ceiling: z.enum([...PERMISSION_MODES, 'settings']) });
+const PolicySchema = z.strictObject({ read_only: z.boolean(), ceiling: z.enum([...PERMISSION_MODES, 'settings']), allow_peer_rpc: z.boolean().optional() });
 /**
  * Each listed session's last listing (listings.ts): its revision, when it was issued, the hash of its fields, and the
  * signed record itself, which each welcome sends again byte for byte (the hub takes a resend of what it holds, and
@@ -168,6 +169,12 @@ const HostsSchema = z.record(z.string().min(1), z.record(z.string().min(1), z.nu
  * spine's `launchedBy` never applies to them. Not the enrollment's: an unenroll leaves it, so a later enrollment never
  * hands a session back to its spawner.
  */
+/**
+ * MAWS #974: each lane B session's join, engine session to app session (rl10/members.ts's kept joins), so a member with
+ * no live row after the engine host's restart (one MAWS released to save memory) is joined as before it. A machine's own
+ * fact, not the enrollment's. A file of its own; absent, or not holding its shape, it is nothing kept (it refuses nothing).
+ */
+const LaneBJoinsSchema = z.strictObject({ version: z.literal(1), joins: z.record(z.string().min(1), z.string().min(1)) });
 const HandedOffSchema = z.strictObject({ version: z.literal(1), appSessionIds: z.array(z.string().min(1)), engineSessionIds: z.array(z.string().min(1)) });
 
 /**
@@ -236,6 +243,22 @@ const StoreSyncedSchema = z.strictObject({
 const FleetKeptSchema = FleetPaceSchema.extend({ of: StoreOfSchema });
 
 /**
+ * The hosted store's `question` kind (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS8): the secret a
+ * private count's notice ids are keyed under, 32 random bytes that never leave the machine, made at first need under one
+ * enrollment (`of`, as `store-synced.json`). One made under another, absent or out of shape is nothing held: losing it
+ * costs one more push for each private sheet with a question waiting.
+ */
+const QuestionSecretSchema = z.strictObject({ v: z.literal(1), of: StoreOfSchema, secret: Hex64Text });
+
+/**
+ * The board kind's notice key (the hosted store's H3, T5; src/endpoint/tasks/kind.ts): 32 random bytes under which a
+ * private count's notice ids are keyed, so they name no task to whoever tries each number. Made at its first need under
+ * one enrollment (`of`, as `store-synced.json`). Absent, out of shape or another enrollment's, a new one is made: each
+ * private count is then announced once more, as a number.
+ */
+const StoreTaskKeySchema = z.strictObject({ v: z.literal(1), of: StoreOfSchema, key: Hex64Text });
+
+/**
  * The hosted store's record of answers (the H2 plan, M3; src/endpoint/store/answered.ts): each press this machine
  * answered, by its key, with the answer's parts as they were sent and when the hub confirmed each. A press in shape is
  * kept with its fingerprint, kind, record and signing time, and its lines whose verdict follows (null: not read yet); one
@@ -243,10 +266,13 @@ const FleetKeptSchema = FleetPaceSchema.extend({ of: StoreOfSchema });
  * the hub holds a receipt, the lines still owed a verdict are known only here, so one that does not hold its shape is
  * moved aside, never written over.
  */
+/** The longest `about` an answered entry keeps (a kind's words for what its receipt is about). */
+export const ANSWER_ABOUT_MAX = 256;
 const AnsweredPartSchema = z.strictObject({ answer: custom<PressAnswer>(isPressAnswer), confirmed: z.number().int().nonnegative().nullable() });
-// `heldBack`: the hub hands another press under the key, so nothing of the entry is sent while it does (road.ts)
+// `heldBack`: the hub hands another press under the key, so nothing of the entry is sent while it does (road.ts);
+// `about`: what the kind said its receipt is about, which its `leaves` is asked of before each send (store/kind.ts)
 const AnsweredEntrySchema = z.union([
-  z.strictObject({ fingerprint: Hex64Text, kind: z.string().min(1), record: z.string().min(1).nullable(), signed: z.string().min(1), first: AnsweredPartSchema, lines: z.record(z.string().min(1), AnsweredPartSchema.nullable()), heldBack: z.literal(true).optional() }),
+  z.strictObject({ fingerprint: Hex64Text, kind: z.string().min(1), record: z.string().min(1).nullable(), signed: z.string().min(1), first: AnsweredPartSchema, lines: z.record(z.string().min(1), AnsweredPartSchema.nullable()), heldBack: z.literal(true).optional(), about: z.string().min(1).max(ANSWER_ABOUT_MAX).optional() }),
   z.strictObject({ shapeless: z.literal(true), recorded: z.string().min(1), first: AnsweredPartSchema, heldBack: z.literal(true).optional() }),
 ]);
 /**
@@ -341,6 +367,8 @@ export type StoreSyncedFile = z.infer<typeof StoreSyncedSchema>;
 export type StoreOf = StoreSyncedFile['of'];
 export type StoreAnsweredFile = z.infer<typeof StoreAnsweredSchema>;
 export type FleetKeptFile = z.infer<typeof FleetKeptSchema>;
+export type QuestionSecretFile = z.infer<typeof QuestionSecretSchema>;
+export type StoreTaskKeyFile = z.infer<typeof StoreTaskKeySchema>;
 export type WebAuthnFile = z.infer<typeof WebAuthnSchema>;
 export type LegacyFile = z.infer<typeof LegacySchema>;
 export type HostsFile = z.infer<typeof HostsSchema>;
@@ -369,6 +397,8 @@ export const FILES = {
   storeSynced: 'store-synced.json', // the hosted store's H2: what the sync holds of each kind
   storeAnswered: 'store-answered.json', // the hosted store's H2: what this machine answered of each press
   fleetKept: 'fleet-kept.json', // Fleet View's FV2: the reader's pace and copies
+  questionSecret: 'question-secret.json', // the hosted store's H4: what a private count's notice ids are keyed under
+  storeTaskKey: 'store-task-key.json', // the hosted store's H3: the board kind's notice key
   webauthn: 'webauthn.json',
   hosts: 'hosts.json',
   delegation: 'delegation.json',
@@ -376,6 +406,7 @@ export const FILES = {
   retirement: 'retirement.json',
   authority: 'records-authority.json',
   handedOff: 'handed-off.json', // P5 O12 M11
+  laneBJoins: 'lane-b-joins.json', // MAWS #974
   projects: 'projects.json', // the project registry: the machine's own record and its statements
   projectsHeld: 'projects-held.json', // the project registry: the other machines' records
 } as const;
@@ -401,6 +432,10 @@ export class EndpointState {
   #storeAnswered: StoreAnsweredFile | null | undefined = undefined;
   /** The same for Fleet View's reader (read only where its kinds are on). */
   #fleetKept: FleetKeptFile | null | undefined = undefined;
+  /** The same for the `question` kind's secret (read only where that kind is given). */
+  #questionSecret: QuestionSecretFile | null | undefined = undefined;
+  /** The same for the board kind's notice key (read only where that kind asks). */
+  #storeTaskKey: StoreTaskKeyFile | null | undefined = undefined;
   #uid: number | undefined = undefined;
   #log: (line: string) => void = () => {};
   #now: () => number = Date.now;
@@ -408,6 +443,7 @@ export class EndpointState {
   #legacy: LegacyFile | null = null;
   #hosts: HostsFile = {};
   #handedOff: Omit<HandedOffFile, 'version'> = { appSessionIds: [], engineSessionIds: [] }; // P5 O12 M11
+  #laneBJoins: Record<string, string> = {}; // MAWS #974
   #delegation: DelegationFile | null = null;
   #provisioning: ProvisioningFile | null = null;
   #retirement: RetirementFile | null = null;
@@ -444,7 +480,12 @@ export class EndpointState {
       const ledger = read(FILES.ledger, LedgerSchema);
       const enrollment = read(FILES.enrollment, EnrollmentSchema);
       const org = read(FILES.org, OrgSchema);
-      const policy = read(FILES.policy, PolicySchema);
+      const policy = read(FILES.policy, z.preprocess((value) => {
+        if (typeof value === 'object' && value !== null && 'allow_peer_rpc' in value && typeof value.allow_peer_rpc !== 'boolean') {
+          return { ...value, read_only: true, allow_peer_rpc: false };
+        }
+        return value;
+      }, PolicySchema));
       const listings = read(FILES.listings, ListingsSchema);
       const notified = read(FILES.notified, NotifiedSchema);
       // C6.3: kept by this module alone; one that does not hold its shape is nothing kept, never a refusal
@@ -453,6 +494,7 @@ export class EndpointState {
       const legacy = read(FILES.legacy, LegacySchema);
       const hosts = read(FILES.hosts, HostsSchema);
       const handedOff = read(FILES.handedOff, HandedOffSchema);
+      const laneBJoins = checkPrivateFile(join(dir, FILES.laneBJoins), options.uid) ? (LaneBJoinsSchema.safeParse(parseJson(fs.readFileSync(join(dir, FILES.laneBJoins), 'utf8'))).data ?? null) : null; // MAWS #974
       const delegation = read(FILES.delegation, DelegationSchema);
       const provisioning = read(FILES.provisioning, ProvisioningSchema);
       const retirement = read(FILES.retirement, RetirementSchema);
@@ -488,6 +530,7 @@ export class EndpointState {
       state.#legacy = legacy;
       state.#hosts = hosts ?? {};
       if (handedOff !== null) state.#handedOff = { appSessionIds: handedOff.appSessionIds, engineSessionIds: handedOff.engineSessionIds };
+      if (laneBJoins !== null) state.#laneBJoins = laneBJoins.joins; // MAWS #974
       state.#delegation = delegation;
       state.#provisioning = provisioning;
       state.#retirement = retirement;
@@ -607,6 +650,41 @@ export class EndpointState {
     const held = this.#fleetKept;
     return held !== null && sameStoreOf(held.of, of) ? held : null;
   }
+  /** The `question` kind's secret, where it was made under `of`; null otherwise (or when none is, or it is out of shape). */
+  questionSecret(of: StoreOf): Uint8Array | null {
+    if (this.#questionSecret === undefined) {
+      const path = join(this.dir, FILES.questionSecret);
+      try {
+        this.#questionSecret = checkPrivateFile(path, this.#uid) ? (QuestionSecretSchema.safeParse(parseJson(fs.readFileSync(path, 'utf8'))).data ?? null) : null;
+      } catch {
+        this.#questionSecret = null;
+      }
+    }
+    const held = this.#questionSecret;
+    return held !== null && sameStoreOf(held.of, of) ? Uint8Array.from(Buffer.from(held.secret, 'hex')) : null;
+  }
+  /**
+   * The board kind's notice key under `of`, which must be the enrollment held now (`storeOf`): the one kept under it, or
+   * one made now and kept. Throws where `of` is not the enrollment held or the key cannot be written.
+   */
+  taskNoticeKey(of: StoreOf): Uint8Array {
+    if (this.#storeTaskKey === undefined) {
+      const path = join(this.dir, FILES.storeTaskKey);
+      try {
+        this.#storeTaskKey = checkPrivateFile(path, this.#uid) ? (StoreTaskKeySchema.safeParse(parseJson(fs.readFileSync(path, 'utf8'))).data ?? null) : null;
+      } catch {
+        this.#storeTaskKey = null;
+      }
+    }
+    const held = this.#storeTaskKey;
+    if (held !== null && sameStoreOf(held.of, of)) return Buffer.from(held.key, 'hex');
+    const now = this.storeOf();
+    if (now === null || !sameStoreOf(now, of)) throw new Error('store-task-key.json is not written: it would be made under another enrollment than the one held');
+    const value = StoreTaskKeySchema.parse({ v: 1, of, key: randomBytes(32).toString('hex') });
+    this.#write(FILES.storeTaskKey, value);
+    this.#storeTaskKey = value;
+    return Buffer.from(value.key, 'hex');
+  }
   /** What the hosted store answered of each press, where it was made under `of`; null otherwise (or when nothing is). */
   storeAnswered(of: StoreOf): StoreAnsweredFile['presses'] | null {
     const held = this.#readStoreAnswered();
@@ -700,6 +778,14 @@ export class EndpointState {
     this.#write(FILES.fleetKept, parsed);
     this.#fleetKept = parsed;
   }
+  /** Writes the `question` kind's secret, made under `of`, which must be the enrollment held now (`storeOf`). */
+  setQuestionSecret(of: StoreOf, secret: Uint8Array): void {
+    const now = this.storeOf();
+    if (now === null || !sameStoreOf(now, of)) throw new Error('question-secret.json is not written: it was made under another enrollment than the one held');
+    const value = QuestionSecretSchema.parse({ v: 1, of, secret: Buffer.from(secret).toString('hex') });
+    this.#write(FILES.questionSecret, value);
+    this.#questionSecret = value;
+  }
   /**
    * Writes what the hosted store answered, made under `of`, which must be the enrollment held now (`storeOf`). A file
    * that could not be read is never written over: it was moved aside when it was read, and if that failed nothing is
@@ -725,6 +811,15 @@ export class EndpointState {
   setHosts(value: HostsFile): void {
     this.#write(FILES.hosts, HostsSchema.parse(value));
     this.#hosts = value;
+  }
+  /** MAWS #974: the kept lane B joins, engine session to app session; empty when none was kept (or it did not parse). */
+  get laneBJoins(): Readonly<Record<string, string>> {
+    return this.#laneBJoins;
+  }
+  setLaneBJoins(value: Record<string, string>): void {
+    const file = LaneBJoinsSchema.parse({ version: 1, joins: { ...value } });
+    this.#write(FILES.laneBJoins, file);
+    this.#laneBJoins = file.joins;
   }
   setHandedOff(value: { appSessionIds: readonly string[]; engineSessionIds: readonly string[] }): void {
     const file = HandedOffSchema.parse({ version: 1, appSessionIds: [...value.appSessionIds], engineSessionIds: [...value.engineSessionIds] });
@@ -773,12 +868,16 @@ export class EndpointState {
       if (this.#authority === null) this.#setAuthority(authority);
       return false;
     }
+    // the message journal of the authority before is destroyed first: it holds text, and nothing of it is sent after
+    this.removeMessages();
     const moved = moveRecordsAside(this.dir, now) !== null;
     // the hosted store's files of the authority before: nothing of them is sent to the hub after
     if (moveStoreAside(this.dir, now) !== null) {
       this.#storeSynced = null;
       this.#storeAnswered = null;
       this.#fleetKept = null;
+      this.#questionSecret = null;
+      this.#storeTaskKey = null;
     }
     this.#setAuthority(authority);
     return moved;
@@ -801,8 +900,8 @@ export class EndpointState {
   /**
    * Takes the directory back to unenrolled (`mawsd endpoint unenroll`, and `retire`'s local part; O14 M1): every private
    * key it holds, at its top and under each earlier `stale-*\/`, destroyed, their ids kept in the new `stale-<time>/`'s
-   * `keys.json`; the enrollment's files moved there; `signatures/`, `inbound/`, `policy.json`, `hosts.json` and the
-   * profile's `machine.json` kept.
+   * `keys.json`; the enrollment's files moved there; the message journal (`messages/`) destroyed; `signatures/`,
+   * `inbound/`, `policy.json`, `hosts.json` and the profile's `machine.json` kept.
    * The key ids are read before anything is touched; the pending provisioning's record goes first, so no crash can leave
    * a record that would write a destroyed key back.
    */
@@ -813,6 +912,7 @@ export class EndpointState {
     if (authority !== null) this.#setAuthority(authority);
     const ids = new Set<string>();
     for (const dir of [this.dir, ...staleDirectories(this.dir)]) for (const id of await privateKeyIds(dir)) ids.add(id);
+    this.removeMessages(); // destroyed, not set aside, before the enrollment is retired
     const aside = unenrollDirectory(this.dir, now, [...ids]);
     this.#machineKey = null;
     this.#ledger = null;
@@ -825,6 +925,8 @@ export class EndpointState {
     this.#storeSynced = null;
     this.#storeAnswered = null;
     this.#fleetKept = null;
+    this.#questionSecret = null;
+    this.#storeTaskKey = null;
     this.#projectsHeld = {};
     this.#delegation = null;
     this.#provisioning = null;
@@ -869,6 +971,31 @@ export class EndpointState {
       deleted.push(name);
     }
     return deleted;
+  }
+
+  /**
+   * The message journal's directory for the enrollment `of` (`messages/<digest of of>/`), which the journal makes at its
+   * first write: a journal is read only under the enrollment it was made under. Makes nothing.
+   */
+  messageJournalDir(of: StoreOf): string {
+    const named = createHash('sha256').update(JSON.stringify([of.org, of.hub, of.recoveryPub, of.ref])).digest('hex').slice(0, 32);
+    return join(this.dir, MESSAGES, named);
+  }
+
+  /**
+   * Destroys the message journal, every enrollment's (`messages/`), where it is a private directory of its own; makes
+   * nothing where there is none, and leaves a link, or a directory another uid owns or more open than 0700, as it is,
+   * said in the log. A journal that cannot be read is removed as any other. The message kind calls it when it is off;
+   * an unenrollment and a claim under another authority call it before the enrollment is retired.
+   */
+  removeMessages(): void {
+    this.#refuseWrites();
+    try {
+      if (removeMessagesDirectory(this.dir, this.#uid)) this.#log('endpoint: the message journal was removed');
+    } catch (error) {
+      if (!(error instanceof PrivatePathError)) throw error;
+      this.#log(`endpoint: ${MESSAGES}/ is not a private directory of its own (${error.reason}); left as it is`);
+    }
   }
 
   /**

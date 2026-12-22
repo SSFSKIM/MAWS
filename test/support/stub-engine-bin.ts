@@ -21,6 +21,7 @@ export interface StubEngineOptions {
   printEnv?: string[]; // these variables of its environment, on stderr at its start
   burst?: { file: string; lines: number }; // padded status lines once `file` exists (P5 O16 M3a fix waves 1 and 2)
   mcpStatus?: unknown; // every `mcp_status` read answered with this response (the question sheet's C5, M4)
+  inbox?: string; // MAWS #974: the peer inbox's directory (stub-engine.ts `--stub-inbox`)
 }
 
 // The bundle, written once into `dir`.
@@ -55,6 +56,7 @@ export function writeStubEngine(path: string, bundle: string, opts: StubEngineOp
   if (opts.printEnv?.length) args.push('--stub-print-env', opts.printEnv.join(','));
   if (opts.burst) args.push('--stub-burst', `${opts.burst.file},${opts.burst.lines}`);
   if (opts.mcpStatus !== undefined) args.push('--stub-mcp-status', JSON.stringify(opts.mcpStatus));
+  if (opts.inbox !== undefined) args.push('--stub-inbox', opts.inbox);
   writeFileSync(path, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(bundle)} ${args.map(quote).join(' ')} -- "$@"\n`, { mode: 0o755 });
   return path;
 }

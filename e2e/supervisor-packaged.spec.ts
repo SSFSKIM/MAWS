@@ -3,7 +3,8 @@
 // launcher, starts the private `mawsd` of a scratch profile from its own binary in Node mode (`ELECTRON_RUN_AS_NODE=1`,
 // which needs the `runAsNode` fuse enabled), named `mawsd`, its entry inside `app.asar`; the engine host it starts is
 // the app binary named `maws-supervisor`, its chunk read from inside `app.asar`. Both lead their own process groups and
-// start with `--disable-sigusr1`, and a same-user SIGUSR1 opens no inspector in the engine host. It installs no
+// start with `--disable-sigusr1` and (MAWS #1048) `--no-memory-pool`, which the packaged binary's V8 takes, and a
+// same-user SIGUSR1 opens no inspector in the engine host. It installs no
 // LaunchAgent, and fails if it creates, removes or rewrites anything of the account's canonical `dev.maws.mawsd` that
 // the job could cause: its plist, the default profile's sockets and lock, or that profile's mawsd/ tree, less what a live
 // canonical mawsd writes on its own (O14 residue 18: the gate's Mac runs a real one; ./support/canonical-mawsd.ts).
@@ -98,7 +99,7 @@ test('packaged, the daemon shape: mawsd is the app binary run as Node, named maw
     const command = ps(daemonPid, 'command');
     expect(command.split(' ')[0], 'argv0').toBe('mawsd');
     expect(command, 'the entry is read from inside the asar').toContain(`${bundle}/Contents/Resources/app.asar/out/main/mawsd.js run --private --dir ${join(userData, 'mawsd')}`);
-    expect(command, 'mawsd starts with --disable-sigusr1').toMatch(/^mawsd --disable-sigusr1 /);
+    expect(command, 'mawsd starts with --disable-sigusr1 and --no-memory-pool (MAWS #1048)').toMatch(/^mawsd --disable-sigusr1 --no-memory-pool /);
     expect(realpathOr(executableOf(daemonPid)), 'mawsd runs the app binary itself').toBe(exe);
     expect(Number(ps(daemonPid, 'pgid')), 'mawsd leads its own process group').toBe(daemonPid);
     // the engine host it started: the app binary as Node too, from the same asar, in a process group of its own
@@ -114,7 +115,7 @@ test('packaged, the daemon shape: mawsd is the app binary run as Node, named maw
     // spec's SIGUSR1 route; `--disable-sigusr1` at the spawn, src/shared/host/detached-transport.ts, and the entry's
     // listener, src/engine-host/detached.ts): it stays alive, listens on no new TCP address and its log (its stderr)
     // holds no inspector line; with 9229 taken an inspector could not bind, so the port must be free first
-    expect(engine, 'the engine host starts with --disable-sigusr1').toMatch(/^maws-supervisor --disable-sigusr1 /);
+    expect(engine, 'the engine host starts with --disable-sigusr1 and --no-memory-pool (MAWS #1048)').toMatch(/^maws-supervisor --disable-sigusr1 --no-memory-pool /);
     expect(inspectorPortHolders(), 'something already listens on 127.0.0.1:9229: free it, or an inspector could not bind and this check would pass falsely').toEqual([]);
     const listenersBefore = tcpListeners(enginePid);
     process.kill(enginePid, 'SIGUSR1');

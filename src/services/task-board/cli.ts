@@ -33,7 +33,7 @@ export function boardEnvironment(env: Record<string, string | undefined>): Recor
  * What a run of the command came to; a started run says whether its output passed its bound (`BOARD_OUTPUT_MAX`, or a
  * sink's `max`), and, where its output went to a sink, how many bytes were written there.
  */
-export type BoardRun = Extract<SminosRun, { started: false }> | (Extract<SminosRun, { started: true }> & { overflowed: boolean; written?: number });
+export type BoardRun = Extract<SminosRun, { started: false }> | (Extract<SminosRun, { started: true }> & { overflowed: boolean; written?: number; aborted?: true });
 
 /** The command's standard input: a text, or a descriptor it reads from where it stands (an upload's nameless file). */
 export type BoardInput = string | { fd: number };
@@ -57,9 +57,11 @@ const OVERFLOW = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
  * whatever the command does, sends it SIGTERM, and SIGKILL after a short grace. An output past `BOARD_OUTPUT_MAX` ends
  * the command and is answered `overflowed`, its output not kept. Never rejects. With a descriptor for its input or a
  * sink for its output (B7), the bytes go between the command and the service's own files, never through memory whole.
+ * An `abort` that fires ends the command as the bound does and answers `aborted` at once; one already fired starts none.
  */
-export function runBoard(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[], input: BoardInput, timeoutMs: number, sink?: BoardSink): Promise<BoardRun> {
-  if (typeof input !== 'string' || sink !== undefined) return runBytes(cli, args, input, timeoutMs, sink);
+export function runBoard(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[], input: BoardInput, timeoutMs: number, sink?: BoardSink, abort?: AbortSignal): Promise<BoardRun> {
+  if (abort?.aborted) return Promise.resolve({ started: false });
+  if (typeof input !== 'string' || sink !== undefined) return runBytes(cli, args, input, timeoutMs, sink, abort);
   const started = probing() ? performance.now() : null; // perf-under-load M0: measured only while the probe is on
   return new Promise((resolve) => {
     let settled = false; // `settle` runs only from callbacks, after `bound` is set
@@ -67,6 +69,7 @@ export function runBoard(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly st
       if (settled) return;
       settled = true;
       clearTimeout(bound);
+      abort?.removeEventListener('abort', aborted);
       if (started !== null && run.started) countSpawn('sminos', performance.now() - started); // perf-under-load M0: the board's CLI, whatever its path
       resolve(run);
     };
@@ -78,20 +81,28 @@ export function runBoard(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly st
       if (typeof code === 'string' && child.pid === undefined) return settle({ started: false });
       settle({ started: true, code: typeof code === 'number' ? code : null, timedOut: false, overflowed: false, stdout, stderr });
     });
-    const bound = setTimeout(() => {
-      settle({ started: true, code: null, timedOut: true, overflowed: false, stdout: '', stderr: '' });
+    const end = () => {
       child.kill('SIGTERM');
       setTimeout(() => {
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       }, KILL_GRACE_MS).unref();
+    };
+    const bound = setTimeout(() => {
+      settle({ started: true, code: null, timedOut: true, overflowed: false, stdout: '', stderr: '' });
+      end();
     }, timeoutMs);
+    function aborted() {
+      settle({ started: true, code: null, timedOut: false, overflowed: false, stdout: '', stderr: '', aborted: true });
+      end();
+    }
+    abort?.addEventListener('abort', aborted, { once: true });
     child.stdin?.on('error', () => {}); // a command that exits before reading its input closes the pipe: its exit says why
     child.stdin?.end(input);
   });
 }
 
 // A run whose input is a descriptor or whose output goes to a sink: spawned, its standard output read piece by piece.
-function runBytes(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[], input: BoardInput, timeoutMs: number, sink: BoardSink | undefined): Promise<BoardRun> {
+function runBytes(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[], input: BoardInput, timeoutMs: number, sink: BoardSink | undefined, abort: AbortSignal | undefined): Promise<BoardRun> {
   const started = probing() ? performance.now() : null; // perf-under-load M0
   return new Promise((resolve) => {
     let settled = false; // `settle` runs only from callbacks, after `bound` is set
@@ -99,6 +110,7 @@ function runBytes(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[],
       if (settled) return;
       settled = true;
       clearTimeout(bound);
+      abort?.removeEventListener('abort', aborted);
       if (started !== null && run.started) countSpawn('sminos', performance.now() - started); // perf-under-load M0
       resolve(run);
     };
@@ -171,6 +183,11 @@ function runBytes(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[],
       settle({ started: true, code: null, timedOut: true, overflowed: false, stdout: '', stderr: '' });
       end();
     }, timeoutMs);
+    function aborted() {
+      settle({ started: true, code: null, timedOut: false, overflowed: false, stdout: '', stderr: '', aborted: true });
+      end();
+    }
+    abort?.addEventListener('abort', aborted, { once: true });
     if (typeof input === 'string') {
       child.stdin!.on('error', () => {}); // a command that exits before reading its input closes the pipe
       child.stdin!.end(input);

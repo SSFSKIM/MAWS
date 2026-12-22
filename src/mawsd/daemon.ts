@@ -108,6 +108,7 @@ import { createHostSupervisor, ENGINE_HOST_BUDGETS_MS, type HostSupervisor } fro
 import { supervisorEnv, type DetachedTransportOptions } from '@shared/host/detached-transport';
 import type { RelayPort } from '@shared/host/doc-relay';
 import { appIdentity } from '@shared/host/identity';
+import { isElectronRuntime, memoryPoolFlags } from '@shared/host/launch-flags'; // MAWS #1048
 import { cuaSocketDir, renderCuaSocketDir } from '@shared/daemon/files'; // P5 O5 M5; P5 O17 M5: the render host's sockets
 import { daemonCuaSocketPath } from '@shared/browser/cua-socket';
 import { BrowserRefused, type BrowserFeed } from '@shared/browser/screencast'; // P5 O17 M6
@@ -124,7 +125,9 @@ import { endableClientRef, type ClientRef, type Reader } from '@shared/ipc/clien
 import { ipcError } from '@shared/ipc/errors';
 import { HostCommandError } from '@shared/host/runtime';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import { MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host';
+import { INTEREST_ATTENDED_MINOR, INTEREST_SHOWN_MINOR, MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host'; // perf-under-load M12: INTEREST_SHOWN_MINOR; M14: INTEREST_ATTENDED_MINOR
+import { REGISTRY } from '@shared/ipc/registry'; // perf-under-load M12: host.interest read as the cross-build contract reads it
+import { codecOf } from '@shared/ipc/validate';
 import type { DaemonHost, DaemonStatus } from '@shared/ipc/schema/daemon';
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { WIRE_MINOR } from '@shared/ipc/wire';
@@ -135,7 +138,7 @@ import { settingsPaths } from '@shared/settings/paths'; // P5 O5 M4: the export 
 import type { MachineRef } from '@shared/machine/ref';
 import { readMachineRole, type MachineRole } from '../engine-host/role';
 import { buildIdOf, currentBuildIdOf, isAlive, procStartOf, readLock, START_EXIT_HELD, takeLock } from '../engine-host/supervisor-files';
-import { ENGINE_HOST_SPAWNER_ENV } from '../engine-host/spawner'; // P5 O17 M7 fix 4
+import { ENGINE_HOST_IDLE_RELEASE_ENV, ENGINE_HOST_SPAWNER_ENV } from '../engine-host/spawner'; // P5 O17 M7 fix 4; MAWS #974: the idle release's switch
 import { RELAY_URL } from '../engine-host/relay-url'; // P5 O7 M9: engine.models to an older host (not launch.ts, whose graph is off mawsd's run path)
 import { effectiveBaseUrl, type BaseUrlResolution } from '../engine-host/models-cache'; // P5 O7 M9
 import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
@@ -147,9 +150,16 @@ import { engineRequests } from './engine-requests';
 import { createArtifactsEndpoint, loadEndpointChunk } from './artifacts-endpoint'; // P5 O5 M2
 import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointExtras, type EndpointModule } from './endpoint-seam';
 import { spineProjects } from './projects-seam'; // the project registry
+import { watchHeldForSpine, type HeldWatch } from './held-watch'; // MAWS #974
+import { HELD_TAKEN_FILE, readHeldTaken } from '../services/sheet/held'; // MAWS #974: the held reader's record
+import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: what the held watch saw
 import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
 import { storeExtras } from './store-seam'; // the hosted store's H2: the kinds the machine keeps on the hub (none yet)
 import { fleetExtras } from './fleet-seam'; // Fleet View's FV2: its two kinds, behind MAWS_FLEET_STORE
+import { questionExtras } from './question-seam'; // the hosted store's H4: the question kind, behind MAWS_QUESTION_STORE
+import { taskExtras } from './task-store-seam'; // the hosted store's H3: the board's kind, behind MAWS_STORE_TASKS
+import { messageExtras } from './message-seam'; // the hosted store's H5: the message kind, behind MAWS_MESSAGE_STORE
+import { boardOn } from '../services/task-board/on'; // the board's own switch, which the board's kind follows (Node builtins alone)
 import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
 import { tellEngineHandover } from './engine-handover-event'; // P5 O16 M3c fix wave 2
@@ -158,7 +168,7 @@ import { createRenderHandle, loadRenderChunk, type RenderChunk } from './render-
 import { readRenderRuntime, renderCacheRoot, watchRenderCache } from './render-runtime'; // P5 O5 M6: the Linux render runtime, read at each check
 import type { RenderChild, RenderRuntime, RenderService } from './render-seam'; // types alone: the chunk loads at the first request
 import { DEPARTURE_BOUND_MS, Relay, type RelayRequest } from './relay';
-import { createLazySpine, loadServicesEntry, type SpineEntry, type SpineTiming } from './spine-seam';
+import { createLazySpine, loadServicesEntry, SpineUnavailable, type SpineEntry, type SpineTiming } from './spine-seam';
 import { refusalLog } from './refusal-log';
 import { SpineReaders } from './spine-readers';
 import { discoveryWake } from './discovery-wake';
@@ -195,6 +205,10 @@ export const SUCCESSOR_READY_MS = 30_000;
 export const ADOPTIONS_WAIT_MS = 60_000;
 const ADOPTIONS_POLL_MS = 250;
 const MAX_INTEREST = 10_000; // host.interest's bound
+const interestCodec = codecOf(REGISTRY); // perf-under-load M12: the tolerant reader (unknown keys dropped, known ones checked)
+// The idle diagnosis's labels name registered commands and events alone: a peer's own names are `unknown`
+const commandLabel = (name: unknown): string => (interestCodec.isCommandName(name) ? name : 'unknown');
+const eventLabel = (name: unknown): string => (interestCodec.isEventName(name) ? name : 'unknown');
 
 export interface DaemonOptions {
   kind: 'unit' | 'private';
@@ -218,12 +232,13 @@ export interface DaemonOptions {
   role?: MachineRole;
   tmp?: string;
   execPath?: string;
+  electron?: boolean; // MAWS #1048: whether the runtime both hosts run is Electron's (isElectronRuntime() unless a test says)
   halfOpen?: boolean; // engine-host.sock's server allows half-open (default true; a test shows the drain needs it)
   departureBoundMs?: number;
   helloHoldMs?: number;
   restartBackoffMs?: readonly number[];
   collect?: Collect; // the idle collection (@shared/host/idle-collect.ts's lastResortCollect)
-  idleQuiet?: { quietMs: number; heap(): HeapSize }; // P5 Decision Log 273: a test's quiet period and heap reading
+  idleQuiet?: { quietMs: number; heap(): HeapSize; diagnose?: { afterMs: number; everyMs: number } }; // P5 Decision Log 273: a test's quiet period and heap reading; the diagnosis's times
   // P5 O3-D M2: the spine seam's (spine-seam.ts): the chunk's load, whether a batch while cold loads the spine (on in the
   // product since M5b, when main stopped composing its own spine; off, an app quitting would leave its last batches to
   // mawsd's link, and a spine loaded by them would hold spine.lock against an embedded app's next launch), the timings
@@ -339,6 +354,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const role = options.role ?? readMachineRole(env);
   const packaged = /\.asar[/\\]/.test(options.modules.self);
   const execPath = options.execPath ?? process.execPath;
+  // MAWS #1048: Electron's binary as Node (a Mac) gives both hosts `--no-memory-pool`; Linux's pinned Node would
+  // refuse it
+  const electron = options.electron ?? isElectronRuntime();
   const identity: SupervisorIdentity = { protocol: SOCKET_PROTOCOL, minor: WIRE_MINOR, buildId, capabilities: PEER_CAPABILITIES.daemon, wire: wireFingerprint(), pid: process.pid, startedAt }; // P5 O3-D: its own list
   // P5 O3-D M3: `host.attachment` declared only with the permanent client on, since a declaring client must send it;
   // P5 O4 M2 (Interfaces §D): `host.connectors` with it, since only a connection that outlives every app owns the
@@ -417,7 +435,31 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const store = storeExtras({ ensure: (reason) => spine.ensure(reason), root: () => spine.root() }, [], log);
   // Fleet View (fleet-seam.ts, F2): its two kinds, only where `MAWS_FLEET_STORE` asks for them (off at landing)
   const fleet = fleetExtras({ ensure: (reason) => spine.ensure(reason) }, env, log);
-  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach, ...store, ...fleet };
+  // The board's kind (task-store-seam.ts, T2): only where `MAWS_STORE_TASKS` asks for it, or asked for it in this profile
+  // once (off at landing). Its switches are read as the page server and the spine read them, from the daemon's own
+  // environment and else the login shell's; the waker's module, with what it imports, loads only when the switch is asked
+  const tasks = taskExtras(
+    { ensure: (reason) => spine.ensure(reason) },
+    {
+      home: sheetHome,
+      boardOn: () => boardOn(env, () => captureShellEnvironment()),
+      wakeOn: () =>
+        import('../services/task-board/waker').then(
+          (waker) => waker.wakeOn(env, () => captureShellEnvironment()),
+          () => false,
+        ),
+      profile: profileDir,
+    },
+    env,
+    (line) => log(`[task store] ${line}`),
+  );
+  // The hosted store's H4 (question-seam.ts, QS2): the question kind, over the sheet watch's sminos home, only where
+  // `MAWS_QUESTION_STORE` asks for it (off at landing)
+  const question = questionExtras({ ensure: (reason) => spine.ensure(reason) }, sheetHome, env, log);
+  // The hosted store's H5 (message-seam.ts, MS2): the message kind, only where `MAWS_MESSAGE_STORE` asks for it, or asked
+  // for it in this profile once (off at landing)
+  const message = messageExtras({ profile: profileDir, spine: { ensure: (reason) => spine.ensure(reason) } }, env, (line) => log(`[message store] ${line}`));
+  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach, ...store, ...fleet, ...tasks, ...question, ...message };
   const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;
   // The machine's enrollment, the endpoint's in process (D16, D38): machine.identity's project and the spine's org projects
   const enrollment = () => machineEnrollment(() => endpoint?.enrollment() ?? null);
@@ -425,10 +467,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // --- the upstreams --------------------------------------------------------------------------------------------------
   let stopping: Promise<void> | null = null;
   const parked = { 'engine-host': true, 'pty-host': true };
+  const noIdleRelease = engineHostIdleReleaseOff({ kind, env, packaged });
   const hosts = createHostSupervisor({
     hosts: {
       // P5 O17 M7 fix 4: the engine host's spawn names mawsd as its spawner (engine-host/spawner.ts); the pty host's does not
-      'engine-host': { modulePath: options.modules.engineHost, serviceName: 'maws-supervisor', transport: 'detached', readyBy: 'external', onDemand: true, detached: { buildPolicy: 'replace', identity: engineIdentity, env: () => ({ ...(options.detached?.env?.() ?? env), [ENGINE_HOST_SPAWNER_ENV]: 'mawsd' }) }, requestBudgetsMs: ENGINE_HOST_BUDGETS_MS },
+      'engine-host': { modulePath: options.modules.engineHost, serviceName: 'maws-supervisor', transport: 'detached', readyBy: 'external', onDemand: true, detached: { buildPolicy: 'replace', identity: engineIdentity, env: () => ({ ...(options.detached?.env?.() ?? env), [ENGINE_HOST_SPAWNER_ENV]: 'mawsd', ...(noIdleRelease && { [ENGINE_HOST_IDLE_RELEASE_ENV]: 'off' }) }) }, requestBudgetsMs: ENGINE_HOST_BUDGETS_MS },
       'pty-host': {
         modulePath: options.modules.ptyHost,
         serviceName: 'maws-pty-host',
@@ -438,14 +481,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
           buildPolicy: 'replace',
           files: ptyHostFiles(paths.ptyHost),
           identity: appIdentity(options.modules.ptyHost, env, 'utility', PEER_CAPABILITIES.daemonToPtyHost), // never the e2e seams, which are the engine host's
-          start: { kind: 'spawn', command: execPath, args: ['--disable-sigusr1', options.modules.ptyHost, '--detached', paths.ptyHost], env: supervisorEnv(env, { userData: profileDir, packaged }), argv0: 'maws-pty-host' },
+          start: { kind: 'spawn', command: execPath, args: ['--disable-sigusr1', ...memoryPoolFlags(electron), options.modules.ptyHost, '--detached', paths.ptyHost], env: supervisorEnv(env, { userData: profileDir, packaged }), argv0: 'maws-pty-host' },
         },
       },
     },
     emit: () => true, // every event is relayed as received (onRaw), none through this build's schemas
     userData: () => profileDir,
     packaged: () => packaged,
-    detached: { env: () => env, log: (line) => log(`[hosts] ${line}`), beforeSpawn: bundleReplaced, ...options.detached },
+    detached: { env: () => env, log: (line) => log(`[hosts] ${line}`), beforeSpawn: bundleReplaced, electron, ...options.detached }, // electron: the engine host's default spawn
     restartBackoffMs: options.restartBackoffMs,
     onReplaced: (host) => {
       // an embedded-shape app took the engine host: stop reaching it and exit 0, so no unit restarts into a tug of war
@@ -486,6 +529,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
 
   // --- the spine (P5 O3-D M2; spine-seam.ts): cold at start, loaded from the services chunk at the first trigger ---------
   const spineQuietMs = positiveInteger(env.MAWS_SPINE_QUIET_MS); // the measured scene's quiet period (D6)
+  let heldWatch: HeldWatch | null = null; // MAWS #974: made once the spine is (below)
   const spine = createLazySpine({
     profileDir,
     build: `${options.build.version}+${options.build.commit}`,
@@ -526,7 +570,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     // again from the need, and a host that is not streaming is sent a ping, which the supervisor holds while the host
     // starts or closes and for which it launches a parked one.
     needEngine: () => {
-      clocks.engineNeeded();
+      clocks.engineNeeded(true); // it waits on the next host: one that comes up past the idle time has it from its ready
       if (hosts.streaming('engine-host')) return;
       log(`[spine] a command waits on the engine host, which is ${hosts.parked('engine-host') ? 'parked' : hosts.snapshot('engine-host').state}: waking it`);
       void hosts.dispatch('engine-host', 'engine.ping', undefined).then((result) => {
@@ -547,12 +591,43 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       sheetPage.spineState(state); // the question sheet's C4 (T15)
       sheetWaiting.spineState(state); // the question sheet's C6.3: the loaded service's inventories, for the count
       sheetReach.spineState(state); // the question sheet's C6.4: no cards registration while yielded to an older app (R6)
+      if (state === 'cold') heldWatch?.spineReleased(); // MAWS #974: what its reader left pending is asked for again
     },
     onYield: (yielding) => sheetReach.yielding(yielding), // C6.4: withdrawn from the yield's first moment, not only at `yielded`
     log,
     // a provisional yield waits as long as a hello may wait for its upstream (the relay's hold)
     timing: { ...(options.helloHoldMs !== undefined && { provisionalYieldMs: options.helloHoldMs }), ...options.spine?.timing },
     ...(options.spine?.lockWaitMs !== undefined && { lockWaitMs: options.spine.lockWaitMs }),
+  });
+
+  // MAWS #974 (held-watch.ts): sminos's held listing watched while the spine is released, so a message to a session MAWS
+  // released loads it (as an event, waking no engine host) and its held reader starts the session. An event stays
+  // pending until the reader took or passed it (its record in the profile); the loads asked for each are kept beside
+  // the log, so a daemon started again counts on.
+  const heldAskedPath = join(dir, 'held-asked.json');
+  let heldAsked: Record<string, number> = {};
+  try {
+    const kept = JSON.parse(fs.readFileSync(heldAskedPath, 'utf8')) as unknown;
+    if (typeof kept === 'object' && kept !== null && !Array.isArray(kept)) heldAsked = Object.fromEntries(Object.entries(kept).filter((pair): pair is [string, number] => Number.isInteger(pair[1])));
+  } catch {
+    // none kept yet, or unreadable: nothing asked
+  }
+  heldWatch = watchHeldForSpine({
+    home: sheetHome,
+    loaded: () => spine.state() === 'loaded' || spine.state() === 'loading',
+    load: () => spine.ensure('event').then(
+      () => 'loaded' as const,
+      (error: unknown) => (error instanceof SpineUnavailable ? ('refused' as const) : Promise.reject(error)), // a refusal waits for a change outside; a failure is counted
+    ),
+    taken: () => readHeldTaken(join(profileDir, HELD_TAKEN_FILE)),
+    asked: {
+      get: () => heldAsked,
+      set: (asked) => {
+        heldAsked = asked;
+        void atomicWriteFile(heldAskedPath, JSON.stringify(asked)).catch((error: unknown) => log(`[held watch] what it asked for was not kept: ${error instanceof Error ? error.message : String(error)}`));
+      },
+    },
+    log,
   });
 
   // --- the lock's daemon side (P5 O3-D M5a, Interfaces §L) -------------------------------------------------------------
@@ -629,7 +704,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // P5 Decision Log 124's lever: a collection at each quiet entry, asked again as it collects. Decision Log 273: and once
   // per quiet period with clients connected. Activity is a line a client sends on any of the three sockets, an event from
   // either host that is news (the engine host's periodic memory samples are not: eventNews), a hold or a client's engine
-  // request beginning or ending, an endpoint document frame and each chunk a cua pipe carries.
+  // request beginning or ending, an endpoint document frame and each chunk a cua pipe carries. Each is told with a short
+  // label of its source, and the collection's diagnosis (log-only) names the holds and the clocks' facts behind a run it
+  // held off.
   // Work, held open until it settles, is each request a relay or the front took (its client gone or not), each endpoint
   // dispatch, each artifacts.sock request until its response closes and each artifact fetch until its body ends; the
   // endpoint holds the daemon through a hub sync. The I/O any of it starts is the collector's own last check.
@@ -644,14 +721,28 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       spineWaited = root;
       void root.settled().then(() => {
         spineWaited = null;
-        idle.activity();
+        idle.activity('spine settled');
       });
     }
     return false;
   };
+  // The daemon's holds by reason (DaemonServices.hold, below), standing or an operation's
+  const holds = new Map<number, { reason: string; standing: boolean }>();
+  const explainIdle = (): string => {
+    const facts = clocks.diagnosis();
+    const byReason = new Map<string, number>();
+    for (const { reason, standing } of holds.values()) {
+      const named = standing ? `${reason} (standing)` : reason;
+      byReason.set(named, (byReason.get(named) ?? 0) + 1);
+    }
+    if (byReason.size > 0) facts.push(`holds: ${[...byReason].map(([named, n]) => (n > 1 ? `${named} ${n}` : named)).join(', ')}`);
+    if (spine.root()?.busy() === true) facts.push('spine busy');
+    return facts.join('; ');
+  };
   const idle = idleCollector({
     log, collect: options.collect, quiet: () => clocks.quiet(), ...(options.idleQuiet && { heap: options.idleQuiet.heap }),
     activity: { settled: () => clocks.settled() && spineSettled(), quietMs: options.idleQuiet?.quietMs },
+    diagnose: { explain: explainIdle, ...options.idleQuiet?.diagnose },
   });
   const clocks = new DaemonClocks(kind, {
     armEnginePark: (why) => {
@@ -675,7 +766,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       idle.set(quiet);
       spine.quiet(quiet); // the spine's release runs on the daemon's quiet, with no working session (spine-seam.ts)
     },
-    activity: () => idle.activity(),
+    activity: (source) => idle.activity(source),
   });
 
   // P5 O5 (landing 1; engine-requests.ts): a client's request to the engine host (the front's, the endpoint's, the artifact
@@ -684,22 +775,52 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const clientEngine = engineRequests({ hosts, clocks, log });
 
   // --- the interest union (OX5): the relay connection's set and the endpoint's remote viewers -------------------------
-  const interests = new Map<string, readonly AppSessionId[]>();
+  // perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): with what the
+  // app shows. A remote viewer's sessions are listed as shown, since no reader reports whether its page is visible, so a
+  // session a reader has open keeps its follow as it did. The list goes upstream only while the app names one, and only
+  // to an engine host of its minor; otherwise the union alone, all of it shown (today's reading). M14 (Design §3): with
+  // what the app attends, on the same terms: a remote viewer's sessions are listed as attended too, so a session a reader
+  // has open holds as it did; the list goes upstream only while the app names one, independently of `shown` (an app that
+  // names no attended list keeps today's hold for its whole set), and only to an engine host of its own minor.
+  type Holding = { sessions: readonly AppSessionId[]; shown?: readonly AppSessionId[]; attended?: readonly AppSessionId[] };
+  const interests = new Map<string, Holding>(); // 'app', or a remote viewer's `viewer:<id>`
   let interestSent = '';
-  const union = (): AppSessionId[] => [...new Set([...interests.values()].flat())].sort();
-  const sendInterest = async (force = false): Promise<HostResponse> => {
-    const sessions = union();
-    clocks.interest(sessions.length === 0);
-    const key = sessions.join('\n');
-    const ok: HostResponse = { t: 'res', id: 'interest', ok: true, value: undefined };
-    if ((!force && key === interestSent) || hosts.parked('engine-host')) return ok; // a parked host hears it at its next link
-    interestSent = key;
-    if (sessions.length > MAX_INTEREST) log(`the interest union holds ${sessions.length} sessions; sending the first ${MAX_INTEREST}`);
-    return hosts.forward('engine-host', { name: 'host.interest', input: { sessions: sessions.slice(0, MAX_INTEREST) } });
+  const union = (pick: (holding: Holding, holder: string) => readonly AppSessionId[] = (holding) => holding.sessions): AppSessionId[] =>
+    [...new Set([...interests].flatMap(([holder, holding]) => pick(holding, holder)))].sort();
+  const interestInput = (): CommandInput<'host.interest'> => {
+    const sessions = union().slice(0, MAX_INTEREST);
+    const app = interests.get('app');
+    const minor = hosts.peer('engine-host')?.minor ?? -1;
+    if (app?.shown === undefined && app?.attended === undefined) return { sessions };
+    const kept = new Set(sessions);
+    // the app's own list, with every viewer's sessions beside it
+    const list = (own: readonly AppSessionId[]) => union((holding, holder) => (holder === 'app' ? own : holding.sessions)).filter((id) => kept.has(id));
+    return {
+      sessions,
+      ...(app.shown !== undefined && minor >= INTEREST_SHOWN_MINOR && { shown: list(app.shown) }),
+      ...(app.attended !== undefined && minor >= INTEREST_ATTENDED_MINOR && { attended: list(app.attended) }), // M14
+    };
   };
-  const setInterest = (holder: string, sessions: readonly AppSessionId[] | null) => {
+  const sendInterest = async (force = false): Promise<HostResponse> => {
+    const all = union();
+    clocks.interest(all.length === 0);
+    const ok: HostResponse = { t: 'res', id: 'interest', ok: true, value: undefined };
+    if (hosts.parked('engine-host')) return ok; // a parked host hears it at its next link
+    // M12 (M14's review): nor is a link with no welcome yet sent anything: what it would carry is read against the host's
+    // minor, and a send queued now would arrive after the link's ready sends the whole state (below, at each fresh link)
+    // and overwrite it. The state is kept and that send carries it; the asker is answered now, since the welcome may never
+    // come (a relaunch that does not answer) and an answer waiting on it would hold the relay's work.
+    if (hosts.peer('engine-host') === null) return ok;
+    const input = interestInput();
+    const key = JSON.stringify(input);
+    if (!force && key === interestSent) return ok;
+    interestSent = key;
+    if (all.length > MAX_INTEREST) log(`the interest union holds ${all.length} sessions; sending the first ${MAX_INTEREST}`);
+    return hosts.forward('engine-host', { name: 'host.interest', input });
+  };
+  const setInterest = (holder: string, sessions: readonly AppSessionId[] | null, lists: Omit<Holding, 'sessions'> = {}) => {
     if (sessions === null) interests.delete(holder);
-    else interests.set(holder, sessions);
+    else interests.set(holder, { sessions, ...(lists.shown !== undefined && { shown: lists.shown }), ...(lists.attended !== undefined && { attended: lists.attended }) });
   };
 
   // --- browser work (P5 O17 M3; browser-work.ts): the fence's daemon side ----------------------------------------------
@@ -797,7 +918,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const engineRelay = new Relay({
     owner: 'engine-host',
     hosts,
-    work: () => idle.work(), // P5 Decision Log 273
+    work: (name) => idle.work(`engine-host.sock ${commandLabel(name)}`), // P5 Decision Log 273
     log: (line) => log(`engine-host.sock: ${line}`),
     startedAt: (pid) => lockStartedAt(join(profileDir, 'supervisor'), pid),
     // P5 O3-D M5a (D44(3)): a post-D app's request the spine intercepts goes through it, the spine loaded for it if cold;
@@ -876,8 +997,13 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const input = (request.input ?? {}) as Record<string, unknown>;
     switch (request.name) {
       case 'host.interest': {
-        if (!Array.isArray(input.sessions) || !input.sessions.every((id) => typeof id === 'string')) return null; // the host refuses it as it is
-        setInterest('app', input.sessions as AppSessionId[]);
+        // perf-under-load M12 (its reviews): read as the cross-build contract reads any command (a key this build does not
+        // know is dropped; a known key with a bad value is refused) and refused here when it fails. Never forwarded as it
+        // came: an older engine host would read its `sessions` alone and replace the union, dropping the readers' holds.
+        // The last accepted report stands. M14: with `attended`, read the same way.
+        const read = interestCodec.readCommandInput('host.interest', request.input);
+        if (!read.ok) return Promise.resolve({ t: 'res', id: request.id, ok: false, error: read.error });
+        setInterest('app', read.value.sessions as AppSessionId[], { shown: read.value.shown as AppSessionId[] | undefined, attended: read.value.attended as AppSessionId[] | undefined });
         return sendInterest();
       }
       case 'host.stopAll':
@@ -947,7 +1073,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const ptyRelay = new Relay({
     owner: 'pty-host',
     hosts,
-    work: () => idle.work(), // P5 Decision Log 273
+    work: (name) => idle.work(`pty-host.sock ${commandLabel(name)}`), // P5 Decision Log 273
     log: (line) => log(`pty-host.sock: ${line}`),
     startedAt: (pid) => lockStartedAt(paths.ptyHost, pid),
     refuseHello: (peer, appPid) => refuseConnectorless('pty-host.sock', peer, appPid), // P5 O4 M4 (D45): no socket for a refused app
@@ -1022,7 +1148,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     }
   });
   hosts.onRaw('engine-host', (message) => {
-    if (engineNews.news(message.name, message.payload)) idle.activity(); // P5 Decision Log 273: a change of state, not a periodic sample
+    if (engineNews.news(message.name, message.payload)) idle.activity(`engine ${eventLabel(message.name)}`); // P5 Decision Log 273: a change of state, not a periodic sample
     if (render.event(message.name, message.payload)) return; // P5 O5 M4: the render seam answers it, no client hears it
     if (message.name === 'host.browserIdle') return browserIdle(message.payload); // P5 O17 M3, M5: mawsd's own, no app hears it
     if (message.name === 'session.status') engineSeen(message.payload); // P5 O5 M5: the cua socket's peer check
@@ -1036,7 +1162,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     ptyRelay.dropApp(`the pty host is ${state.state}`);
   });
   hosts.onRaw('pty-host', (message) => {
-    idle.activity(); // P5 Decision Log 273
+    idle.activity(`pty ${eventLabel(message.name)}`); // P5 Decision Log 273
     ptyRelay.deliver(message);
     each(eventListeners, 'pty-host', message);
     const payload = message.payload as { ptyId?: unknown; offset?: unknown; data?: unknown } | null;
@@ -1469,7 +1595,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   let retellHandover = (): void => {}; // #473: the handover's tell, from its start below
   const front = createServicesFront({
     spine,
-    work: () => idle.work(), // P5 Decision Log 273
+    work: (name) => idle.work(`machine.sock ${name}`), // P5 Decision Log 273
     hosts: { forward: clientEngine.forward, onRaw: hosts.onRaw, onStreaming: hosts.onStreaming, parked: hosts.parked }, // P5 O5: forward through the park's guard
     intercept: (request) => interceptEngine(request),
     daemon: daemonCommand,
@@ -1521,13 +1647,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       return refused === null ? loadEndpointChunk() : Promise.reject(new Error(refused));
     },
     log: (line) => log(`[artifacts] ${line}`),
-    work: () => idle.work(), // P5 Decision Log 273
+    work: () => idle.work('artifacts'), // P5 Decision Log 273
   });
 
   // --- the endpoint seam -----------------------------------------------------------------------------------------------
-  const holds = new Map<number, { reason: string; standing: boolean }>();
   // P5 Decision Log 273: the clocks told every hold (the exit's guard) and the operations among them (the collection's)
-  const tellHolds = () => clocks.holds(holds.size, [...holds.values()].filter((hold) => !hold.standing).length);
+  const tellHolds = (reason: string) => clocks.holds(holds.size, [...holds.values()].filter((hold) => !hold.standing).length, `hold ${reason}`);
   let nextHold = 0;
   const endpointChannels = new Map<number, EndpointChannel>();
   const endpointNeeds = new Map<number, () => void>(); // P5 O7 M5b: each open channel's park need, released at its end
@@ -1613,14 +1738,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       if (upstreamConnected) listener({ connected: true, generation });
       return () => void upstreamListeners.delete(listener);
     },
-    activity: () => idle.activity(), // P5 Decision Log 273
+    activity: () => idle.activity('endpoint stream'), // P5 Decision Log 273
     hold(reason, standing = false) {
       const id = ++nextHold;
       holds.set(id, { reason, standing });
-      tellHolds();
+      tellHolds(reason);
       return () => {
         if (!holds.delete(id)) return;
-        tellHolds();
+        tellHolds(reason);
       };
     },
     interest: {
@@ -1644,11 +1769,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // P5 Decision Log 273: the endpoint's dispatches are work until they settle, and its document frames activity
   const untrackedDispatch = services.dispatch.bind(services);
   services.dispatch = (...args) => {
-    const end = idle.work();
+    const end = idle.work(`endpoint ${commandLabel(args[1])}`);
     return untrackedDispatch(...args).finally(end);
   };
   const untrackedFrame = services.documents.frame.bind(services.documents);
-  services.documents.frame = (channel, bytes) => (idle.activity(), untrackedFrame(channel, bytes));
+  services.documents.frame = (channel, bytes) => (idle.activity('endpoint document frame'), untrackedFrame(channel, bytes));
 
   // --- (6) the sockets --------------------------------------------------------------------------------------------------
   const servers: Server[] = [];
@@ -1673,7 +1798,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const appPath = join(dirname(options.modules.self), '..', '..');
     const loadAddon = options.cua?.loadAddon ?? (() => loadPeerAddon(peerAddonPath({ packaged, resourcesPath: dirname(appPath), appRoot: appPath })));
     cua = createCuaSockets({
-      activity: () => idle.activity(), // P5 Decision Log 273
+      activity: () => idle.activity('cua'), // P5 Decision Log 273
       dir: cuaDir,
       loadAddon: () => {
         const addon = loadAddon();
@@ -1710,7 +1835,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       token: () => token,
       onExit: (when, from) => engineRelay.exit(when, from),
       log: (line) => log(`engine-host.sock: ${line}`),
-      onActivity: () => idle.activity(), // P5 Decision Log 273
+      onActivity: () => idle.activity('engine-host.sock'), // P5 Decision Log 273
     });
     engineRelay.bind(engineClients);
     const ptyServer = createServer();
@@ -1724,7 +1849,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       onExit: (when, from) => ptyRelay.exit(when, from),
       onClient: announced,
       log: (line) => log(`pty-host.sock: ${line}`),
-      onActivity: () => idle.activity(), // P5 Decision Log 273
+      onActivity: () => idle.activity('pty-host.sock'), // P5 Decision Log 273
     });
     ptyRelay.bind(ptyClients);
     const machineServer = createServer();
@@ -1750,7 +1875,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         return own ? { kind: 'refuse', line: own, own: true } : { kind: 'welcome', identity, counts: { liveSessions: 0, rows: 0 } };
       },
       log: (line) => log(`machine.sock: ${line}`),
-      onActivity: () => idle.activity(), // P5 Decision Log 273
+      onActivity: () => idle.activity('machine.sock'), // P5 Decision Log 273
     });
     for (const [server, path] of [
       [engineServer, paths.sockets['engine-host']],
@@ -1778,6 +1903,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       log(`exiting (${reason})`);
       for (const server of servers) server.close(); // no new client
       await sheetPage.stop(); // the question sheet's C4: its listeners and connections, bounded (STOP_MS), before the endpoint's
+      heldWatch?.stop(); // MAWS #974
       clocks.stop();
       idle.stop(); // nothing collects through the bounded exit, an entry the last evaluation queued included
       if (endpoint) {
@@ -1933,6 +2059,14 @@ function runCommand(command: string, args: string[]): { status: number | null; s
 
 // A host's start, as its lock recorded it, when the lock names `pid`; otherwise its process's start as `ps` reads it, the
 // same at each welcome (a client keys the process by pid and start), now only when `ps` knows no such process.
+// MAWS #974 (engine-host/spawner.ts ENGINE_HOST_IDLE_RELEASE_ENV): a private daemon exits once its hosts park, and nothing
+// then watches sminos's held listing, so its engine host runs no idle release. The e2e harness's daemons, all private and
+// all run from a checkout's build, stand in for the unit's; MAWS_E2E alone is no such fact (an installed app's daemon can
+// inherit it from the shell that opened it), so a packaged build never takes the exception.
+export function engineHostIdleReleaseOff(daemon: { kind: DaemonOptions['kind']; env: Readonly<Record<string, string | undefined>>; packaged: boolean }): boolean {
+  return daemon.kind === 'private' && !(daemon.env.MAWS_E2E === '1' && !daemon.packaged);
+}
+
 export function lockStartedAt(dir: string, pid: number): string {
   const lock = readLock(dir);
   return lock?.pid === pid ? lock.startedAt : (procStartOf(pid) ?? new Date().toISOString());

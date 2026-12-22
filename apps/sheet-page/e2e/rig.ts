@@ -14,6 +14,11 @@
 // from a side of the board's pin; the spec then moves an asker's state through the stand-in's targets, replaces the
 // store as the door does, stages a step of the pin, arms one failure of the stand-in's door, and reads what the
 // stand-in was handed, what its readers print and the store's bytes.
+//
+// With `ingress` (the question sheet's C9, M2's review): every request the daemon's page server takes in, recorded where it
+// arrives, before the server answers it. A hook the daemon's Node loads first (`--require`) records each `request` event of
+// every HTTP server in the process, one JSON line a request in the scratch, so a spec can say what reached the page
+// server, its frame host included, whatever the browser made of the answer.
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -57,6 +62,28 @@ export interface BoardRig {
   read(...args: string[]): unknown; // the stand-in's reader (`task <args> --json`) over the store as it stands, its targets with it
 }
 
+/** A request as the daemon's page server took it in: its method, its Host, its path and query, and its Origin (null: none). */
+export interface Ingress {
+  method: string;
+  host: string | null;
+  path: string;
+  origin: string | null;
+}
+
+// The hook the daemon's Node loads first, for `ingress`
+const INGRESS_HOOK = `const { appendFileSync } = require('node:fs');
+const http = require('node:http');
+const file = process.env.SHEET_RIG_INGRESS;
+const emit = http.Server.prototype.emit;
+http.Server.prototype.emit = function (event, ...args) {
+  if (event === 'request' && file) {
+    const req = args[0];
+    appendFileSync(file, JSON.stringify({ method: req.method, host: req.headers.host ?? null, path: req.url, origin: req.headers.origin ?? null }) + '\\n');
+  }
+  return emit.call(this, event, ...args);
+};
+`;
+
 export interface Mawsd {
   url: string; // the page's origin, http://sheet.localhost:<port>
   port: number;
@@ -74,6 +101,7 @@ export interface Mawsd {
   kill(): void; // SIGKILL, as a death; its engine host is sent its stop, which the next stop() waits out
   restart(): Promise<void>; // the same scratch home and profile, and the port it had: the page's origin does not move
   dispose(): Promise<void>; // stopped, and its scratch removed
+  ingress(): Ingress[]; // with `ingress`: every request the page server took in, in order; none otherwise
 }
 
 export const until = async (check: () => boolean | Promise<boolean>, ms: number, what: string): Promise<void> => {
@@ -89,7 +117,7 @@ export interface BoardOptions {
   targets?: Record<string, Record<string, unknown>>;
 }
 
-export async function startMawsd(options: { records?: string[]; sessions?: SeededSession[]; barrier?: boolean; env?: Record<string, string>; board?: BoardOptions } = {}): Promise<Mawsd> {
+export async function startMawsd(options: { records?: string[]; sessions?: SeededSession[]; barrier?: boolean; env?: Record<string, string>; board?: BoardOptions; ingress?: true } = {}): Promise<Mawsd> {
   if (!existsSync(MAWSD)) throw new Error(`${MAWSD} is not built (pnpm -w run build:main-preload)`);
   if (!existsSync(join(ROOT, 'out/sheet-page/index.html'))) throw new Error('out/sheet-page is not built (vite build)');
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'sheet-rig-'))); // the index keeps a project's real directory
@@ -109,6 +137,7 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
     MAWS_ENGINE_REPLAY: '1', // no engine runs
     MAWS_SMINOS_CLI: options.board ? FAKE_SMINOS_BOARD : FAKE_SMINOS, // C3's stand-in door (§E), or the board's in front of it: no test reaches an installed sminos
     ...(options.barrier && { FAKE_SMINOS_BARRIER: join(scratch, 'barrier') }), // a put waits until the file exists
+    ...(options.ingress && { SHEET_RIG_INGRESS: join(scratch, 'ingress.jsonl') }),
     ...(options.board && {
       MAWS_TASK_BOARD: options.board.on === false ? '0' : '1',
       FAKE_SMINOS_BOARD_HEARD: join(scratch, 'board-heard.jsonl'),
@@ -163,7 +192,9 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
 
   async function start(): Promise<void> {
     output = '';
-    const running = spawn(process.execPath, ['--disable-sigusr1', MAWSD, 'run', '--private', '--dir', join(dirs.profile, 'mawsd')], { env: { ...base, MAWS_SHEET_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const hook = options.ingress ? ['--require', join(scratch, 'ingress-hook.cjs')] : [];
+    if (options.ingress) writeFileSync(join(scratch, 'ingress-hook.cjs'), INGRESS_HOOK);
+    const running = spawn(process.execPath, ['--disable-sigusr1', ...hook, MAWSD, 'run', '--private', '--dir', join(dirs.profile, 'mawsd')], { env: { ...base, MAWS_SHEET_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
     child = running;
     running.stdout!.on('data', (chunk: Buffer) => void (output += chunk.toString()));
     running.stderr!.on('data', (chunk: Buffer) => void (output += chunk.toString()));
@@ -254,6 +285,13 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
     scratch,
     board,
     release: () => writeFileSync(join(scratch, 'barrier'), ''),
+    ingress: () =>
+      existsSync(join(scratch, 'ingress.jsonl'))
+        ? readFileSync(join(scratch, 'ingress.jsonl'), 'utf8')
+            .split('\n')
+            .filter((line) => line !== '')
+            .map((line) => JSON.parse(line) as Ingress)
+        : [],
     cli,
     async pair(page) {
       const { code, out } = await cli('sheet', 'pair');

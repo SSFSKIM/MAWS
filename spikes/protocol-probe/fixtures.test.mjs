@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {judgeQc9} from './qsheet-c9-facts.mjs';
 const dir=new URL('./fixtures/',import.meta.url);
 const load=n=>readFileSync(new URL(n+'.jsonl',dir),'utf8').trim().split('\n').map(JSON.parse);
 for(const file of readdirSync(dir).filter(f=>f.endsWith('.jsonl')))test(file+' is ordered, complete NDJSON with correlated RPC replies',()=>{
@@ -2004,6 +2006,37 @@ test('question sheet C7, the flip: the resume is a sheet launch; sminos chooses 
   const [before,after]=metaQ5(rows,'qc7_sheet_files');assert.equal(before.files,null,n);assert.ok(Object.hasOwn(after.files,`${sid}/state.json`),n);
   assert.equal(inQ5(rows,f=>f.type==='result').at(-1).frame.result,'SHEET ASKED',n);
  }
+});
+
+// Question sheet C9, M0: Track V's probe (doperpowers docs/doperpowers/plans/2026-12-06-question-sheet-c9-sminos.md,
+// §S9; findings-qsheet-c9.txt; scenarios/pass3/qsheet-c9.mjs and qsheet-c9-terminal.mjs): a Read check and a Read call
+// of an MP4, a QuickTime and a WebM file from a probe mod, beside a stand-in guard, a settings PreToolUse hook and a deny
+// rule; the stand-in model; both halves, the wire's journals (.jsonl) and the terminal's records (.ndjson). The facts
+// are judgeQc9's (qsheet-c9-facts.mjs), the one function the rerun's command (qsheet-c9-reprobe.mjs) holds a new
+// build's records to: here it is given the committed records, which are the proved build's, in its legacy mode (M0's
+// run predates the cell wd-launch and the terminal's read after /add-dir).
+const J9=judgeQc9(fileURLToPath(dirQ5),{legacy:true});
+const filesQ9=readdirSync(dirQ5).filter(f=>/^qsheet-c9-.*\.(jsonl|ndjson)$/.test(f));
+for(const file of filesQ9)test(`qsheet/${file}: no path or socket of the machine`,()=>{
+ const text=readFileSync(new URL(file,dirQ5),'utf8');
+ assert.ok(!/\/Users\/[a-z]/.test(text),'no home path');assert.ok(!text.includes('sk-ant-'));assert.ok(!/cc-socks|\.sock\b/.test(text),'no socket path');
+});
+// The rerun's live run, kept for the judge's tests (qsheet-c9-reprobe.test.mjs): the engine's path there is invented.
+// And 2.1.346's compaction rows, trimmed to what the judge reads of them (qsheet-c9-reprobe.test.mjs).
+for(const sub of ['qsheet-c9-rerun-2026-12-06/','qsheet-c9-reprobe-2.1.346/']){const dir=new URL(sub,dirQ5);
+ for(const file of readdirSync(dir))test(`qsheet/${sub}${file}: no path or socket of the machine`,()=>{
+  const text=readFileSync(new URL(file,dir),'utf8');
+  assert.ok(!/\/Users\/[a-z]|~\//.test(text),'no home path');assert.ok(!text.includes('sk-ant-'));assert.ok(!/cc-socks|\.sock\b/.test(text),'no socket path');
+ });}
+test('question sheet C9: every cell of both halves is whole (ordered, its replies correlated, contained under /tmp, nothing left running, every act recorded), every control held, one build',()=>{
+ assert.deepEqual(J9.invalid,[]);
+});
+test('question sheet C9: the proved build\'s line: authorization no, provenance pass, compaction pass, a read carried as its contents',()=>{
+ assert.deepEqual(J9.line,{build:'2.1.337',builtAt:'2026-12-04T04:46:11Z',valid:true,authorization:'no',provenance:'pass',compaction:'pass',compactionCarries:{wire:'contents',terminal:'contents'},addDirAtLaunch:{wire:null,terminal:null},same:true});
+});
+for(const key of [...new Set(J9.facts.map(f=>`${f.half} ${f.cell}`))])test(`question sheet C9 facts, ${key}`,()=>{
+ const mine=J9.facts.filter(f=>`${f.half} ${f.cell}`===key);assert.ok(mine.length>0);
+ assert.deepEqual(mine.filter(f=>!f.ok).map(f=>f.name+(f.error?` (${f.error})`:'')),[]);
 });
 
 // The owner's observation set 4, item 2 (findings-uxwave-obs4-bypass.txt; scenarios/pass3/uxwave-obs4-bypass.mjs): MAWS's

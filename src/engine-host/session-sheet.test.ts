@@ -14,6 +14,7 @@ import { parseJournalRow, type JournalRow } from '@shared/wire/journal';
 import { ENGINE_BIN, ENGINE_VERSION } from '../../test/support/engine-pin';
 import { FIXTURE_DIR, loadEngineJournal } from '../../test/support/fixtures';
 import { MemoryJournal, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
+import { ENGINE_SHEET_FLOOR_NOTICE_KEY, MOD_FLOOR_ENGINE_VERSION, sheetFloorNotice, TESTED_ENGINE_VERSION } from './engine-compat'; // board ticket 1114
 import { buildLaunch, RELAY_URL } from './launch';
 import { EngineSession, SESSION_START_HOOK_MS } from './session';
 import { SheetOwed, type RingerClock } from './sheet-ring';
@@ -62,10 +63,11 @@ class Clock implements RingerClock {
 // An answer per control request: its response, or an error; null leaves the request for the test to answer
 type Answers = Record<string, (request: Record<string, unknown>) => { response?: unknown; error?: string } | null>;
 // `hosted`: a process under a session host, whose Stop saves the owed interrupt before anything else; `owedSave`, a wait
-// before that save lands (M4 fix wave 1)
-function setup(opts: { spec?: LaunchSpec; mcp?: unknown; answers?: Answers; hosted?: boolean; owedSave?: () => Promise<void> } = {}) {
+// before that save lands (M4 fix wave 1); `engineVersion`, the binary probe's, else the tested one (board ticket 1114: at
+// or above the sheet's floor whatever engine the machine running the test has installed)
+function setup(opts: { spec?: LaunchSpec; mcp?: unknown; answers?: Answers; hosted?: boolean; owedSave?: () => Promise<void>; engineVersion?: string } = {}) {
   const launchSpec = opts.spec ?? sheetSpec();
-  const plan = buildLaunch(launchSpec, { PATH: '/usr/bin', HOME: '/Users/x' }, { relayUrl: RELAY_URL, bin: ENGINE_BIN, engineVersion: ENGINE_VERSION, spawnerPid: 4242 });
+  const plan = buildLaunch(launchSpec, { PATH: '/usr/bin', HOME: '/Users/x' }, { relayUrl: RELAY_URL, bin: ENGINE_BIN, engineVersion: opts.engineVersion ?? TESTED_ENGINE_VERSION, spawnerPid: 4242 });
   const answers: Answers = {
     initialize: () => ({ response: responseOf(3) }),
     get_status: () => ({ response: responseOf(5) }),
@@ -178,6 +180,37 @@ describe('the ringer’s evidence of a sheet launch (F31, P8)', () => {
     await flush();
     expect(t.transport.requestsOf('mcp_status').length).toBeGreaterThanOrEqual(2);
     expect(ringsOf(t.transport)).toHaveLength(1);
+  });
+});
+
+// Board ticket 1114: a sheet launch on an engine below the sheet's floor is made without the sheet (launch.ts,
+// sheetBelowFloor) and says so once, at its spawn; it is never rung, whatever mcp_status shows
+describe('a sheet launch below the sheet’s floor', () => {
+  const floorNotices = (t: ReturnType<typeof setup>) => t.journal.rows.filter((row) => row.direction === 'meta' && (row.frame as { key?: unknown }).key === ENGINE_SHEET_FLOOR_NOTICE_KEY);
+
+  it('says why once, right after its spawn row, and never rings', async () => {
+    const t = setup({ engineVersion: '2.1.312' });
+    expect(t.plan.env).not.toHaveProperty('MAWS_QUESTION_SHEET');
+    await tell(t.sheet, ['k-main-0001']);
+    await t.session.start();
+    await flush();
+    await personTurn(t);
+    t.transport.push(result([usersOf(t.transport).at(-1)!.uuid!]));
+    await flush();
+    t.clock.advance(60 * 60_000);
+    await flush();
+    const notices = floorNotices(t);
+    expect(notices.map((row) => row.frame)).toEqual([{ event: 'notice', level: 'warning', key: ENGINE_SHEET_FLOOR_NOTICE_KEY, text: sheetFloorNotice('2.1.312') }]);
+    expect(t.journal.rows[t.journal.rows.indexOf(notices[0]!) - 1]!.frame).toMatchObject({ event: 'spawn', engineVersion: '2.1.312' });
+    expect(ringsOf(t.transport)).toEqual([]);
+  });
+
+  it('at the floor, above it, and for a launch that is no sheet launch, says nothing', async () => {
+    for (const t of [setup({ engineVersion: MOD_FLOOR_ENGINE_VERSION }), setup(), setup({ spec: sheetSpec(null), engineVersion: '2.1.312' })]) {
+      await t.session.start();
+      await flush();
+      expect(floorNotices(t)).toEqual([]);
+    }
   });
 });
 

@@ -76,4 +76,6 @@ export const BOARD = {
   noAnswer: 'MAWS did not answer.', // this child's own: an act with no answer, or not one of the door's
   notConnected: 'Not connected to MAWS.', // this child's own: an act not sent, no connection being proven
   notRead: 'This task is being read again.', // this child's own: a new act on a task not yet read on this connection (P21)
+  stageBusy: 'Another file is being attached.', // the Task Board's B7 (§37), own: a staging answered `busy`, sent again
+  stageTooLarge: 'The file is larger than the board takes.', // the Task Board's B7, own: a staging past the most a file may hold
 } as const;

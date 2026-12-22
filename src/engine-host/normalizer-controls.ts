@@ -21,6 +21,7 @@ import { browserCallOf, browserToolResultSchemaOf, isBrowserToolName, parseBrows
 import type { ControlRequestFrame, ControlResponseFrame } from '@shared/wire/frames';
 import { compact, stringOrNull, type Attribution, type EventSink } from './normalizer-support';
 import { isStopCallbackId } from './host-hooks'; // P5 O2 M2
+import { pluginJoinOf } from './plugin-join'; // board ticket 1120
 
 function withoutLastMessage(input: Record<string, unknown>): Record<string, unknown> {
   const rest = { ...input };
@@ -37,6 +38,7 @@ export interface InboundEntry {
   parentToolUseId: ParentToolUseId | null;
   agentId: AgentId | null;
   mcp: McpCall | null; // E1: a `tools/call` of the `maws` server (kind 'mcp'), else null
+  join?: true; // board ticket 1120: the engine's plugin join question (`pluginJoinOf`)
 }
 // E1: one call of the `maws` server, remembered by its raw name and arguments (as the wire carried them) until the host's
 // answer; `admitted` whether the arguments parse with the tool's input schema, decided once at the call (residue 1:
@@ -74,7 +76,7 @@ export function mapInboundRequest(inbound: InboundTable, frame: ControlRequestFr
       const agentId = (typeof req.agent_id === 'string' ? (req.agent_id as AgentId) : null) ?? attribution.agentId;
       const attributed = { parentToolUseId: attribution.parentToolUseId, agentId };
       if (req.tool_name === 'AskUserQuestion') {
-        remember({ kind: 'question', toolUseId, callbackId: null }, agentId);
+        remember({ kind: 'question', toolUseId, callbackId: null, ...(pluginJoinOf(request) !== null ? { join: true as const } : {}) }, agentId);
         const raw = (req.input as { questions?: unknown[] } | undefined)?.questions ?? [];
         out.emit({ kind: 'question.requested', requestId, toolUseId, questions: raw.map(questionOf) }, attributed);
         return;
@@ -368,6 +370,9 @@ export function mapInboundCancel(inbound: InboundTable, requestId: RequestId, ou
     case 'mcp': // E1: a withdrawn tool call is never answered; its tool.result (if the engine writes one) says the rest
       return;
     default: // question, plan, hook: X1 has no withdrawn form; the request scope error says why the card went away
+      // board ticket 1120: but the engine's plugin join question never holds the session (asked only while it is idle; a
+      // turn waits at most 10 s for it), so its withdrawal, shown or not, needs no row: its card retiring is enough
+      if (entry.join === true) return;
       out.emit({ kind: 'error.raised', scope: 'request', message: `${entry.kind} request withdrawn by the engine`, code: 'abort', toolUseId: entry.toolUseId, taskId: null, requestId }, attribution);
   }
 }

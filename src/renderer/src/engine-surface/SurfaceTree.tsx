@@ -14,8 +14,8 @@ import { NamedGlyph } from '../ui/glyph';
 import { Tip } from '../ui/tip';
 import { parseArtifactLink } from '@shared/artifacts/link'; // P4-B4
 import { SURFACE_VALUE_MAX } from '@shared/engine/surface';
-import { endsSelection, Markdown, openArtifactMention, registeredActions } from '../transcript';
-import { TranscriptActionsProvider } from '../transcript/view/context';
+import { endsSelection, Markdown, openArtifactMention, registeredActions, useRegisteredActions } from '../transcript';
+import { NO_ACTIONS, TranscriptActionsProvider } from '../transcript/view/context';
 import { input as sendInput, press as sendPress, select as sendSelect, type Site } from './actions';
 import { boxStyle, textStyle } from './style';
 import { firstEngineNode, type SurfaceNode } from './tree';
@@ -306,7 +306,9 @@ export function fenced(source: string, language: string): string {
 // UX wave U6b-4b (R4): the file action of the surface's Markdown, for the site's session.
 function SiteFiles({ children }: { children: ReactNode }) {
   const { site } = useSurface();
-  return <TranscriptActionsProvider actions={{ openFile: (path, line, _session, options) => registeredActions().openFile(path, line, site.appSessionId, options) }}>{children}</TranscriptActionsProvider>;
+  // where the app registered no file opener (the desk) the no-op stays itself, so an image's chip there opens nothing
+  const opens = useRegisteredActions().openFile !== NO_ACTIONS.openFile;
+  return <TranscriptActionsProvider actions={{ openFile: opens ? (path, line, _session, options) => registeredActions().openFile(path, line, site.appSessionId, options) : NO_ACTIONS.openFile }}>{children}</TranscriptActionsProvider>;
 }
 
 function CodeNode({ node }: { node: Extract<SurfaceNode, { type: 'Code' }> }) {
@@ -331,6 +333,8 @@ function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' 
   // rule (`openArtifactMention`: the main tab that already shows it, else the panel; a ⌘-click, its main tab, on the
   // session's machine), not on a click that ends a selection in its words; Enter and Space on it arrive here as a click.
   const onClickCapture = (event: MouseEvent<HTMLDivElement>) => {
+    // an image's chip inside a mention or a link opens its own file (Link.tsx), as in a transcript: neither is asked
+    if ((event.target as HTMLElement).closest('button[data-chip="image"]')) return;
     const mention = (event.target as HTMLElement).closest<HTMLElement>('[data-chip="artifact"]');
     const link = mention ? parseArtifactLink(`maws-artifact:${mention.dataset.artifactId ?? ''}${mention.dataset.artifactAt ?? ''}`) : null;
     if (mention && link) {

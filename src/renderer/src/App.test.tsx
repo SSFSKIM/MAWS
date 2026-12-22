@@ -120,7 +120,10 @@ function fakeMain(initial: SettingsState['settings']['theme'], { onAnnounce }: {
       case 'layout.setEnabledActions':
       case 'session.setVisible':
       case 'attention.viewing':
+      case 'attention.onScreen': // perf-under-load M12
         return undefined;
+      case 'attention.windowFocus': // ticket 979
+        return { focused: false };
       // C5 end
       // C7 start: the status line's shared ClaudeUsage read (none installed here); its dismissed banners come through
       // `layout.get` above. The composer's slot and key registrations make no call on mount (no session is open).

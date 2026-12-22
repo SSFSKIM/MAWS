@@ -10,6 +10,9 @@
 // Approve. Closing the sheet while the pairing runs cancels it, since its code can't be shown again. Reopened on a
 // running pairing (`follow`), the sheet takes it up without the code.
 //
+// A pairing ends as `passkey-listed` (Fleet View FV1 M3) when the new device's passkey is one another device already lists:
+// the sheet names that device, before any fingerprint is shown.
+//
 // An approval's answer shows below whatever the pairing's status says, since main publishes the pairing's end (an expiry,
 // a cancel) before it answers. Beside Approve, and while an approval is pending, the sheet says what a cancel no longer
 // withdraws once the signed state is kept, and that Discard is the way back. Once this Mac can't sign (`may`), Make a
@@ -148,7 +151,7 @@ export function PairSheet({ member, pairing, follow, may, onClose }: { member: M
             </p>
           ) : problem !== null ? (
             <p role="alert" className="m-0 text-warning">
-              {ORG.pairProblems[problem]}
+              {problem === 'passkey-listed' && ours?.holders !== undefined ? ORG.pairPasskeyListed(ours.holders) : ORG.pairProblems[problem]}
             </p>
           ) : gone ? (
             <p className="m-0 text-fg-muted">{ORG.pairGone}</p>

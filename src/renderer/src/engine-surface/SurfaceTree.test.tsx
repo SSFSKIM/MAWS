@@ -1,6 +1,6 @@
 // R2: each element of the desktop surface's table as SurfaceTree draws it, and what each sends the engine, over a fake
 // X2 bridge (the trees as 2.1.287 answered them in pass3/mods-surface-*).
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -346,6 +346,53 @@ describe('a path in a surface’s Markdown (U6b-4b)', () => {
     ]);
     expect(fake.invoked('session.ui.press')).toEqual([]);
     expect(fake.invoked('layout.openExternal')).toEqual([]);
+  });
+
+  // The medium review's finding 5: the surface takes a web link's click before its contents, so an image chip inside a web
+  // link is left to open its own file, as it does in a transcript
+  it('an image chip inside a web link opens its file, and neither the link nor the plugin is asked', async () => {
+    const openFile = vi.fn();
+    offs.push(registerTranscriptActions({ openFile }));
+    const fake = draw('[![shot](/work/shot.png)](https://example.com/page)');
+    const image = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('button[data-chip="image"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    fireEvent.click(image);
+    expect(openFile.mock.calls).toEqual([['/work/shot.png', undefined, ID, { main: false }]]);
+    expect(fake.invoked('session.ui.press')).toEqual([]);
+    expect(fake.invoked('layout.openExternal')).toEqual([]);
+  });
+
+  // The confirming review's finding 3: the same inside an artifact mention, which the surface also takes before its contents
+  it('an image chip inside an artifact mention opens its file, and the artifact is not opened', async () => {
+    const openFile = vi.fn();
+    const openArtifact = vi.fn();
+    const openArtifactTab = vi.fn();
+    offs.push(registerTranscriptActions({ openFile, openArtifact, openArtifactTab }));
+    setHostActions({ ...DEFAULT_ACTIONS, openArtifactTab }); // App.tsx's: the mention is drawn where a main tab can open
+    offs.push(() => setHostActions(DEFAULT_ACTIONS));
+    draw('[![shot](/work/shot.png)](maws-artifact:0b4f3c1e-6a2d-4c8e-9f1a-2b3c4d5e6f70)');
+    const image = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-chip="artifact"] button[data-chip="image"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    fireEvent.click(image);
+    expect(openFile.mock.calls).toEqual([['/work/shot.png', undefined, ID, { main: false }]]);
+    expect([openArtifact, openArtifactTab].map((open) => open.mock.calls.length)).toEqual([0, 0]);
+  });
+
+  // The medium review's finding 4: where the app registered no file opener (the desk), an image chip stays inert here too
+  it('with no file opener registered, an image chip is no control', async () => {
+    draw('![shot](/work/shot.png)');
+    const chip = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-chip="image"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(chip.tagName).toBe('SPAN');
   });
 
   it('inside a transcript row of another session, the chip still opens for the site’s session, and the row’s opener is not asked', async () => {

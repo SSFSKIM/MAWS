@@ -15,6 +15,7 @@ import engineHostPath from '../../engine-host/index?modulePath';
 import ptyHostPath from '../../pty-host/index?modulePath';
 import { daemonPaths } from '@shared/daemon/files';
 import { appIdentity } from '@shared/host/identity';
+import { isElectronRuntime } from '@shared/host/launch-flags';
 import type { HostSpec } from '@shared/host/host-supervisor';
 import type { DaemonStatus } from '@shared/ipc/schema/daemon';
 import type { MainBuild } from '@shared/ipc/schema/host'; // E11 §2.7
@@ -43,7 +44,7 @@ const program = (): UnitProgram => {
   } catch {
     // not built beside main (a test's main): the path as it is
   }
-  return { runtime: process.execPath, entry };
+  return { runtime: process.execPath, entry, electron: isElectronRuntime() };
 };
 
 // The account's name; $USER where the system has no passwd entry to give it (userInfo throws then)
@@ -126,7 +127,7 @@ export function createHosts(mainBuild: MainBuild, launch: LaunchShape, { machine
   const unit = () => unitFor(DEFAULT_LABEL, unitDeps());
   const engineHandover = watchEngineHandover(); // P5 O16 M3c fix wave 2: mawsd's report, on machine.sock
   const supervisor = createHostSupervisor({
-    hosts: daemonHostSpecs(paths, daemonStart(launch.daemon, { paths, modules, execPath: process.execPath, env: process.env, packaged: app.isPackaged, unitStart: () => unit().start() }), modules, process.env, machineBudgetsMs, () => engineHandover.drainingAt()),
+    hosts: daemonHostSpecs(paths, daemonStart(launch.daemon, { paths, modules, execPath: process.execPath, electron: isElectronRuntime(), env: process.env, packaged: app.isPackaged, unitStart: () => unit().start() }), modules, process.env, machineBudgetsMs, () => engineHandover.drainingAt()),
     emit: hostEventToWindows(emit), // P5 O17 M9b: but what is main's alone
     detached: { identity },
     relayedVerdict: (owner, incarnation) => (owner === 'engine-host' ? engineHandover.verdict(incarnation) : null), // #473: mawsd's verdict on a drained host's exit

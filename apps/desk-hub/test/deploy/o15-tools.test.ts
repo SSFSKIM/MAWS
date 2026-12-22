@@ -85,7 +85,9 @@ describe('the row 10 script’s end of its session', () => {
     await sleep(10); // the fake's own launch timer has fired
     const before = timers();
     expect(await endSession(m.link, 'app-1', start, { startMs: 600_000, settleMs: 50, everyMs: 10, seenLive: true })).toMatchObject({ ok: true });
-    expect(timers()).toBe(before); // the start's 600 s wait, which lost its race, was called off
+    // The start's 600 s wait, which lost its race, was called off: no timer more than before. The count is process-wide, so
+    // a timer of the worker's own that ends meanwhile can make it one fewer (read 3 against 4 twice on 12-05).
+    expect(timers()).toBeLessThanOrEqual(before);
   });
 
   it('never reads host_unavailable as ended', async () => {

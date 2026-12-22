@@ -8,11 +8,14 @@
     // relative imports carry `.ts` extensions; as in tsconfig.node.json, this option admits them
     "rewriteRelativeImportExtensions": true
   },
+  // The Node Vitest case that imports the real renderer driver. Explicit roots bypass the RW suite exclusion.
+  "files": ["test/support/rw/target.test.ts"],
   "include": [
     "playwright.config.ts",
     "playwright.dashboard.config.ts", // P3-E (E2 M6): the dashboard acceptance invocation's own config
     "playwright.words.config.ts", // the word cut's M0: the words rig's own invocation
     "e2e/**/*",
+    "test/support/rw/*.ts",
     "src/renderer/src/env.d.ts",
     "src/shared/**/*",
     // What the specs import outside e2e/ and src/shared/, directly or through what they import (P2-F W-T, the tracker's
@@ -109,6 +112,11 @@
     "test/support/spine-fixture.ts",
     "test/support/sheet-records.ts", // the question sheet's C3 M4: the lane A spec seeds a record of the pinned set
     "test/support/task-board-records.ts", // the Task Board's B3 M2: the lane A spec seeds a store of the pinned set and stages its door steps
+    "test/support/task-board-files.ts", // the Task Board's B7 M5: the lane A spec seeds a store whose tasks carry the generated media
+    "test/support/task-board-html.ts", // the Task Board's B7 M6: the lane A spec writes the HTML bodies the page's spec writes too
+    "test/support/sheet-html.ts", // the question sheet's C9 M2: the lane A spec seeds the HTML previews the page's spec seeds too
+    "test/support/sheet-files.ts", // the question sheet's C9 M6: the lane A spec seeds the placed files the page's spec seeds too
+    "test/support/task-board-delivery.ts", // the Task Board's B10 M2: the lane A spec draws each delivery the pin's reader printed
     "test/support/task-toolbar.ts", // the Task Board's B6 M6: the lane A pictures judge K19's two rows by it
     "test/support/transcript-scrub.ts", // the question sheet's C3 M6: the live check records its transcript scrubbed
     // the Task Board's B3 M5: the MAWS-app live run (e2e/board-live.rig.ts) and the supports it shares with B2's
@@ -201,7 +209,10 @@
     "test/support/load-prices.ts", // perf-under-load M1: the price list of the spawned forms
     "test/support/load-failure.ts", // perf-under-load M1: a failed reading by step and code (DL-12)
     "test/support/load-diag-math.ts", // perf-under-load M1: the diagnostics' arithmetic
+    "test/support/load-memory.ts", // MAWS #1048: the diagnostics' memory section
     "test/support/heap-summary.ts", // perf-under-load M1: the owners diagnostic's heap summary
+    "test/support/load-release.ts", // perf-under-load M12: the follow-release diagnostic's arithmetic
+    "test/support/profile-summary.ts", // perf-under-load M12: main's idle CPU profile by function
     "test/support/fixtures.ts", // perf-under-load M1: the scene's ClaudeUsage directory is the redacted fixture
     "scripts/load-compare.d.mts", // perf-under-load M1: the stop rule and the landing table
     "scripts/heap-owners.d.mts", // perf-under-load M1: through heap-summary.ts
@@ -210,7 +221,8 @@
     "test/support/main-log.ts", // P5 O15 M2b: the wake case's reading of main.log, mawsd.log and host.log
     "test/support/remote-latency.ts", // P5 O7 M7: the remote bench's bounds, validity and live clock
     "test/support/remote-wake.ts", // P5 O15 M2b: the wake case's record, its failures and its bounds
-    "test/support/remote-bench.ts", // P5 O7 M7: the live bench's runner (the bench agent is bundled by path, never imported)
+    "test/support/remote-bench.ts", // P5 O7 M7: the live bench's runner
+    "test/support/remote-bench-agent.ts", // RW1: stop only owned hosts through their private sockets
     "test/support/sminos-frames.ts", // P5 O7 M7: the fake sminos's frames, shared with the live bench's agent
     "test/support/bench-sign-in.ts", // P5 O7 M7: the live bench app's sign-in
     "test/support/live-seed.ts",
@@ -252,5 +264,5 @@
     // P3-E (E2 M6): e2e/dashboard-scale.spec.ts binds and draws the scale bench
     "src/artifacts/dashboard/fixtures/bench.ts"
   ],
-  "exclude": ["src/shared/**/*.test.ts", "src/shared/**/*.test-d.ts", "src/artifacts/**/*.test.ts"]
+  "exclude": ["test/support/rw/*.test.ts", "src/shared/**/*.test.ts", "src/shared/**/*.test-d.ts", "src/artifacts/**/*.test.ts"]
 }

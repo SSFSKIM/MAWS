@@ -85,6 +85,14 @@ export const SUMMARY_COPY = {
   running: (n: number) => `${n} running`, // the word cut (P67): the heading's bare count's meaning, its name and tooltip
   more: (n: number) => `${n} more`,
   finished: (n: number) => `${n} finished`,
+  // The owner's decision (2026-12-06): the card of another machine's session that runs outside MAWS (a listed lane A row,
+  // no record here), its title, its facts' labels and the line that says why it holds no more
+  listedCard: 'Session',
+  listedMachine: 'Machine',
+  listedProject: 'Project',
+  listedState: 'State',
+  machineOffline: (machine: string) => `${machine} · offline`, // the Environment card's machine row says it so too
+  runsOutside: (machine: string) => `Runs outside MAWS on ${machine}, so this window holds no record of it.`,
   // Sources
   noSources: 'No sources yet',
   openSession: 'Open the session to list its sources',

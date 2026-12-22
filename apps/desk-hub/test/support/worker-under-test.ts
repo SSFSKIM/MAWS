@@ -130,6 +130,8 @@ import {
   STORE_OWED_PATH,
   STORE_PRESS_CLOCK_PATH,
   STORE_PUSH_HOLD_PATH,
+  RELAY_WORKER_BEFORE_PATH,
+  CLAIMED_READS_HEADER,
 } from './send-fault';
 import { lacksMethod } from '../../src/objects/retry';
 
@@ -282,6 +284,27 @@ export class Registry extends DeployedRegistry {
   keepsStore(): ReturnType<DeployedRegistry['keepsStore']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'keepsStore') throw new TypeError('The RPC receiver does not implement the method "keepsStore".');
     return super.keepsStore();
+  }
+
+  async setRelayPresence(...args: Parameters<DeployedRegistry['setRelayPresence']>): ReturnType<DeployedRegistry['setRelayPresence']> {
+    const fault = this.ctx.storage.kv.get<string>('lacks');
+    const update = args[1];
+    if (!update.renewOnly) {
+      if ((fault === 'presence-offline' && !update.online) || (fault === 'presence-status' && update.sminosPeerRpc)) throw new Error('injected presence failure');
+      if (fault === 'presence-short' && update.sminosPeerRpc) update.expires = Date.now() + 300;
+    }
+    return super.setRelayPresence(...args);
+  }
+
+  machinesPresence(): ReturnType<DeployedRegistry['machinesPresence']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'presence-snapshot') throw new Error('injected snapshot failure');
+    return super.machinesPresence();
+  }
+
+  /** Armed `peers`, refused as a Registry on the code before Phase 3 peer presence would refuse it. */
+  keepsPeers(): ReturnType<DeployedRegistry['keepsPeers']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'peers') throw new TypeError('The RPC receiver does not implement the method "keepsPeers".');
+    return super.keepsPeers();
   }
 
   /** Armed, a read throws while the fault has throws left; every read is counted. */
@@ -622,6 +645,16 @@ export class Machine extends DeployedMachine {
       release?.();
       return new Response(release ? 'released' : 'none');
     }
+    if (url.pathname === RELAY_WORKER_BEFORE_PATH) {
+      this.ctx.storage.kv.put('worker-before', ((await request.json()) as { before: boolean }).before);
+      return new Response('armed');
+    }
+    if (url.pathname === '/socket' && this.ctx.storage.kv.get<boolean>('worker-before') === true) {
+      // As a Worker of before H5 forwards an upgrade: the one fixed URL, every header of the caller's copied through.
+      const before = new Request('https://machine/socket', request);
+      before.headers.set(CLAIMED_READS_HEADER, 'waits');
+      return super.fetch(before);
+    }
     if (url.pathname === '/socket' && this.upgradeHeld) {
       this.upgradeHeld = false;
       await new Promise<void>((resolve) => (this.upgradeRelease = resolve));
@@ -723,6 +756,15 @@ export class Machine extends DeployedMachine {
     if (left <= 0) return;
     this.ctx.storage.kv.put(`relay-fault:${method}`, left - 1);
     throw new Error(`a failure the suite injected into ${method}`);
+  }
+
+  relayPresence(...args: Parameters<DeployedMachine['relayPresence']>): ReturnType<DeployedMachine['relayPresence']> {
+    this.relayFault('relayPresence');
+    return super.relayPresence(...args);
+  }
+  relayCerts(...args: Parameters<DeployedMachine['relayCerts']>): ReturnType<DeployedMachine['relayCerts']> {
+    this.relayFault('relayCerts');
+    return super.relayCerts(...args);
   }
 
   relayRevoke(...args: Parameters<DeployedMachine['relayRevoke']>): ReturnType<DeployedMachine['relayRevoke']> {

@@ -1497,6 +1497,21 @@ describe('a waiting request, as sequences through the reducer', () => {
     expect(rowsOf(withAllExpanded(reduce(b.events)))).toEqual(before);
   });
 
+  // Board ticket 1120: the engine's own question (an engine confirm, tool-use id `confirm_<uuid>`) names no call, so asked
+  // and answered between turns it makes no row; its card is drawn only from a pending attention item
+  it('an engine confirm asked and answered between turns: the same rows as before it came', () => {
+    const b = builder();
+    b.turn('u1');
+    b.text('m1', 0, 'Installed.');
+    b.end(['u1']);
+    const before = rowsOf(withAllExpanded(reduce(b.events)));
+    const confirm = tool('confirm_5f0e2c1a-7d3b-4e6f-9a21-3c8b0d4e7f12');
+    const question = 'Turn on the plugin e8-probe@e8-scratch?\n\nIt was installed while this session was open. This reloads your plugins, as /reload-plugins does.';
+    b.emit('question.requested', { requestId: request('join-1'), toolUseId: confirm, questions: [{ question, header: 'Plugins', options: [{ label: 'Not now', description: '', preview: null }, { label: 'Turn it on', description: '', preview: null }], multiSelect: false }] });
+    b.emit('question.answered', { requestId: request('join-1'), toolUseId: confirm, answers: { [question]: 'Turn it on' } });
+    expect(rowsOf(withAllExpanded(reduce(b.events)))).toEqual(before);
+  });
+
   it('a question with no run open has its own row in place', () => {
     const b = builder();
     b.turn('u1');

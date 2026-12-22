@@ -101,7 +101,8 @@ export const VoiceSettingsSchema = z.strictObject({ locale: z.string().min(2).ma
 // E9 end
 // E10 start: version 10, the background supervisor (E10 execution document, Interfaces "Settings version 10"; A-29 (4)).
 // idleExitMinutes: how long the supervisor waits, with no app connected and no live session, before it exits (and how
-// long a kept session with no hard reason runs while no app is connected); null = never. keepRunningDefault: whether
+// long a kept session with no hard reason runs while no app is connected); null = never. Perf-under-load M14 (DL-17): also
+// how long an idle session's engine runs on a laptop, tabbed or not, before it is released; 15 by default (10 before). keepRunningDefault: whether
 // "Quit and keep sessions running" is the quit question's default button when work is in flight.
 export const MAX_IDLE_MINUTES = 1440; // a day; host.configure's millisecond cap is derived from it (schema/host.ts)
 // P5 O2 M7 (version 20; docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, M7 "The shape setting"): shape, where the
@@ -224,6 +225,15 @@ export type MachineRoute = z.infer<typeof MachineRouteSchema>;
 export const MACHINE_SESSION_DEFAULTS_VERSION = 1;
 export const MachineSessionDefaultsSchema = z.looseObject({ version: z.literal(MACHINE_SESSION_DEFAULTS_VERSION), mawsTools: MawsToolSetSchema.optional() });
 export type MachineSessionDefaults = z.infer<typeof MachineSessionDefaultsSchema>;
+
+// Performance under load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17):
+// the machine file's migrations, numbered beside its version, which stays 1 (a changed literal is a wire major: P5 O7
+// M9). `<profile>/machine-migrations.json` holds `applied`, how many of them have run on this machine's file, written at
+// the spine's open once they ran, so a value written after (by this build, or an older one during a rollback) is never
+// migrated. Read loosely, like the session defaults. Only builds from M14 on read it.
+export const MACHINE_MIGRATIONS_VERSION = 1;
+export const MachineMigrationsSchema = z.looseObject({ version: z.literal(MACHINE_MIGRATIONS_VERSION), applied: z.number().int().min(0) });
+export type MachineMigrations = z.infer<typeof MachineMigrationsSchema>;
 
 // C11: a section is patched by field (each section `.partial()`), and `notifications.kinds` one level further, so one
 // kind is patched alone; `applySettingsPatch` (src/shared/settings/defaults.ts) is the one merge. The keymap is a

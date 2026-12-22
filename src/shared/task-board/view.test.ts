@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BoardSnapshotSchema, type BoardTask } from './model';
 import { boardOrder } from './order';
-import { changedAt, closedRows, CLOSED_SORTS, DEFAULT_BOARD_VIEW, OPEN_SORTS, openRows, optionsOf, pageKept, readBoardView, readPageView, type BoardFilters, type BoardView } from './view';
+import { changedAt, closedRows, CLOSED_SORTS, DEFAULT_BOARD_VIEW, laterRows, OPEN_SORTS, openRows, optionsOf, pageKept, readBoardView, readPageView, type BoardFilters, type BoardView } from './view';
 
 const LIST = BoardSnapshotSchema.parse(JSON.parse(readFileSync(join(__dirname, '../../../test/fixtures/task-board/set/examples/list.json'), 'utf8')));
 const T1 = LIST.tasks.find((task) => task.id === 't1')!;
@@ -228,5 +228,65 @@ describe('the view as it is kept (W16, W17)', () => {
     for (const value of [null, '{', { version: 1, ...chosen }, { ...pageKept(chosen), version: 2 }, { ...pageKept(chosen), tag: 'keys' }, { version: 1, open: { class: null, sort: 'updated' } }]) {
       expect(readPageView(value), JSON.stringify(value)).toEqual(DEFAULT_BOARD_VIEW);
     }
+  });
+});
+
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, L18): Later is the Open tab's other
+// half, the deferred open tasks, drawn by the same rule with the Open tab's filters, search and sort; under the board's
+// own order a class's rows stand by their day, the soonest first, no date last, then by the id's number.
+describe('Later (B8’s L18)', () => {
+  const deferral = (until: string | null) => ({ seq: 30, at: at(30), until, text: '', outcome: 't1.1' });
+  const LATER = [
+    task('t21', { class: 'blocking', createdAt: at(21), updatedAt: at(45), deferred: deferral('2099-12-10'), project_name: 'quayside' }),
+    task('t5', { class: 'blocking', createdAt: at(5), updatedAt: at(5), deferred: deferral(null) }),
+    task('t22', { class: 'blocking', createdAt: at(22), updatedAt: at(22), deferred: deferral('2099-01-02'), tags: ['keys'] }),
+    task('t6', { class: 'blocking', createdAt: at(6), updatedAt: at(6), deferred: deferral('2099-01-02') }),
+    task('t23', { class: 'needed', createdAt: at(23), updatedAt: at(23), due: '2027-03-01', deferred: deferral(null), title: 'Renew the Harbour lease' }),
+    task('t7', { class: 'needed', createdAt: at(7), updatedAt: at(55), due: '2027-01-01', deferred: deferral('2099-06-01') }),
+  ];
+  const ALL = [...OPEN, ...LATER, closed('t30', 31, { deferred: null })];
+
+  it('Open lists no deferred task, and Later lists them alone, in the same shape', () => {
+    expect(openRows(ALL, open(), '', 8).groups.flatMap((group) => ids(group.rows))).toEqual(ids(boardOrder(OPEN)));
+    expect(laterRows(ALL, open(), '', 8).shown).toBe(6);
+    expect(laterRows(OPEN, open(), '', 8)).toEqual({ groups: [], shown: 0, hidden: { open: 0, blocking: 0 } });
+  });
+
+  it('under the board’s order a class’s rows stand by their day, the soonest first, no date last, then by the id’s number', () => {
+    expect(grouped(laterRows(ALL, open(), '', 8))).toEqual([
+      ['blocking', ['t6', 't22', 't21', 't5']],
+      ['needed', ['t7', 't23']],
+    ]);
+  });
+
+  it('every other sort orders Later as it orders Open, the class headings standing', () => {
+    expect(grouped(laterRows(ALL, open({ sort: 'newest' }), '', 8))).toEqual([
+      ['blocking', ['t22', 't21', 't6', 't5']],
+      ['needed', ['t23', 't7']],
+    ]);
+    expect(grouped(laterRows(ALL, open({ sort: 'oldest' }), '', 8))).toEqual([
+      ['blocking', ['t5', 't6', 't21', 't22']],
+      ['needed', ['t7', 't23']],
+    ]);
+    expect(grouped(laterRows(ALL, open({ sort: 'updated' }), '', 8))).toEqual([
+      ['blocking', ['t21', 't22', 't6', 't5']],
+      ['needed', ['t7', 't23']],
+    ]);
+    expect(grouped(laterRows(ALL, open({ sort: 'due' }), '', 8)), 'by due date, no date last, then the id').toEqual([
+      ['blocking', ['t5', 't6', 't21', 't22']],
+      ['needed', ['t7', 't23']],
+    ]);
+  });
+
+  it('a filter and the search narrow Later as they narrow Open, and what they hide is counted among the deferred, the blocking ones apart', () => {
+    const narrowed = laterRows(ALL, open({ filters: { ...NO_FILTER, project: 'quayside' } }), '', 8);
+    expect(grouped(narrowed)).toEqual([['blocking', ['t21']]]);
+    expect(narrowed.hidden).toEqual({ open: 5, blocking: 3 });
+    expect(grouped(laterRows(ALL, open({ filters: { ...NO_FILTER, tag: 'keys' } }), '', 8))).toEqual([['blocking', ['t22']]]);
+    expect(grouped(laterRows(ALL, open({ filters: { ...NO_FILTER, class: 'needed' } }), '', 8))).toEqual([['needed', ['t7', 't23']]]);
+    const searched = laterRows(ALL, open(), 'harbour LEASE', 8);
+    expect(grouped(searched)).toEqual([['needed', ['t23']]]);
+    expect(searched.hidden).toEqual({ open: 5, blocking: 4 });
+    expect(openRows(ALL, open(), 'harbour lease', 8).shown, 'Open finds no deferred task').toBe(0);
   });
 });

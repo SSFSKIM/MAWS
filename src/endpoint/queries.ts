@@ -52,7 +52,8 @@ import type { QueryAnswer, Rl10 } from './rl10/link';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
 import { outcomeAsSeen } from './sheet-handover';
-import { classFloor, judgedOnce, prepareSheetStanding, refusedAs, UNREAD, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { judgedOnce } from './judged-once';
+import { classFloor, prepareSheetStanding, refusedAs, UNREAD, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { SessionTarget } from './sources';
 import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, SheetUnavailable, verifiedSheet, type SheetIndexed, type Spawner } from './targets';
 
@@ -199,7 +200,7 @@ export class Queries {
       const word = refusedAs(channel.clientClass, verdict);
       return word === 'unavailable' ? unavailable() : queried({ state: 'refused', reason: word });
     };
-    return judgedOnce(standing, prepare, judge, unavailable);
+    return judgedOnce(standing, prepare, judge, unavailable, SheetUnavailable);
   }
 
   /** An artifact op's outcome as the asker may be told it, made as the answer goes; null when it can't be (`unavailable`). */

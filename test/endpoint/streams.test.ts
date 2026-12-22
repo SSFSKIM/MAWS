@@ -6,7 +6,7 @@
 // channel (and past its window), a grant withdrawn mid-stream, two devices on one pty.
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer, type Socket } from 'node:net';
+import { connect, createServer as createTcpServer, type AddressInfo, type Server as TcpServer, type Socket } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { keyId, signRecord, SIGNING_DOMAINS, type Action, type Grant } from 'org-protocol';
 import type { Decision } from '../../src/endpoint/authorize';
@@ -919,14 +919,37 @@ describe('a forward to a server on ::1 alone', () => {
     if (ipv6) await new Promise((resolve) => probe.close(resolve));
   });
 
+  /** Whether 127.0.0.1 refuses `port` now (a connection, or any other error, is no refusal). */
+  const refusedOnIpv4 = (port: number) =>
+    new Promise<boolean>((resolve) => {
+      const socket = connect(port, '127.0.0.1');
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(false);
+      });
+      socket.once('error', (error: NodeJS.ErrnoException) => resolve(error.code === 'ECONNREFUSED'));
+    });
+
+  /** A server on ::1 alone, at a port 127.0.0.1 refuses as this answers. The OS may give a ::1 listener a port number
+   * another listener holds on 127.0.0.1 (the case's own endpoint, or a test elsewhere on the machine): such a server
+   * stays listening till the case ends, so the next listen is given another port, and that one is tried. */
+  async function onIpv6Alone(): Promise<number> {
+    for (let tries = 0; tries < 20; tries++) {
+      const server = createServer((req, res) => res.end(`hello over ::1 from ${req.url}`));
+      servers.push(server);
+      await new Promise<void>((resolve) => server.listen(0, '::1', resolve));
+      const { port } = server.address() as AddressInfo;
+      if (await refusedOnIpv4(port)) return port;
+    }
+    throw new Error('20 ::1 listeners in a row were given a port 127.0.0.1 answers');
+  }
+
   it('carries an HTTP round trip: 127.0.0.1 is refused, so ::1 is tried once and connects', async (ctx) => {
     if (!ipv6) ctx.skip();
     const f = await start();
-    const server = createServer((req, res) => res.end(`hello over ::1 from ${req.url}`));
-    servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, '::1', resolve));
     const a = await openRemote(f, org.a1, org.A);
-    const { action, outcome } = await run(f, a, 'forward.open', { port: (server.address() as AddressInfo).port });
+    // The port is chosen last, just before the forward dials it: the case rests on 127.0.0.1 refusing it then.
+    const { action, outcome } = await run(f, a, 'forward.open', { port: await onIpv6Alone() });
     const { id, answer } = await openTcp(a, action.opId, outcome.result!.forward as string);
     expect(answer).toMatchObject({ t: 'streamOpened' });
     await a.channel.send({ t: 'streamData', id, offset: 0, data: GET('/vite') });

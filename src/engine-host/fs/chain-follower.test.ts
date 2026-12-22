@@ -566,6 +566,19 @@ describe('follows the leaf across a rewind', () => {
     expect(out.of('frame.unknown')).toEqual([]);
   });
 
+  // P5 E337 (spikes/protocol-probe/findings-p5-e337-engine.txt): the anonymous records 2.1.33x transcripts hold that the
+  // follower had no name for, in the key sets they were written with: a request route per session (2.1.337), and the
+  // data-flow bookkeeping with its lineage (2.1.325, where the engine's data-flow tracking is on).
+  it('keeps the engine’s request routes and data-flow records silent', async () => {
+    const { out } = await started(joined([
+      line({ type: 'api-request-route', provider: 'firstParty', credential: 'login', sessionId: SESSION }),
+      line({ type: 'data-flow-records', v: 1, sessionId: SESSION, records: [], snapshot: true }),
+      line({ type: 'data-flow-incomplete', v: 1, sessionId: SESSION, agentId: 'a0123456789abcdef', codes: [] }),
+      line({ type: 'derived-from', v: 1, sessionId: SESSION, sessions: [] }),
+    ]));
+    expect(out.of('frame.unknown')).toEqual([]);
+  });
+
   it('delivers events in batches of at most 500 and materialises everything delivered', async () => {
     const lines: string[] = [];
     let parent: string | null = null;
@@ -1067,6 +1080,25 @@ describe('survives torn tails and rewrites', () => {
     expect(out.of('user.message').map((e) => e.messageUuid)).toEqual(['u1', 'huge', 'u2']);
   });
 
+  // The transcript index's diagnostics (its spec, §10's `bytesRead`; the panel's scalpel-4#6): every byte the resolver reads
+  // is counted, the re-read of a sealed oversized line and a rejoining record's re-read too, so a wake that seals one says
+  // what it read, not the newline that sealed it
+  it('counts every byte it reads, a sealed oversized line read again included, and a wake says what it read', async () => {
+    const first = line({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/d', timestamp: at(0), message: { role: 'user', content: 'one' } });
+    const { reader, follower } = await started(joined([first]), 'S' as SessionId);
+    const returned = () => reader.ranges.reduce((sum, range) => sum + Math.max(0, Math.min(range.length, reader.size - range.offset)), 0);
+    reader.append(Buffer.from('{"type":"user","uuid":"huge","parentUuid":"u1","message":{"role":"user","content":"' + 'x'.repeat(8 * 1024 * 1024) + '"}}'));
+    await follower.poke();
+    expect(follower.readSoFar).toBe(returned());
+    const before = returned();
+    expect(follower.sleep()).toBe(true);
+    reader.append(Buffer.from('\n'));
+    const report = await follower.wake();
+    expect(report!.bytesRead).toBe(returned() - before);
+    expect(report!.bytesRead).toBeGreaterThan(8 * 1024 * 1024); // the line read again whole, not the one byte that sealed it
+    expect(follower.readSoFar).toBe(returned());
+  });
+
   it('a rewrite that drops the abandoned branch (the GC shape) reloads to the same chain with nothing delivered twice', async () => {
     const { reader, follower, out } = await started(joined(REWIND_LINES));
     const before = out.events().length;
@@ -1364,7 +1396,7 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
     reader.rewriteInPlaceAt(u2.offset, rewrite);
     await follower.poke();
     expect(reader.renamed).toBe(true);
-    expect(await reader.stat()).toEqual({ ino: 1, size });
+    expect(await reader.stat()).toMatchObject({ ino: 1, size });
     expect(follower.snapshot().chain).toEqual(['u1', 'u2', 'u4']);
     expect(out.of('user.message').map((e) => e.id)).toEqual(['u1#1', 'u2#1', 'u3#1', 'u2@2#1', 'u4#1']);
     expect(out.states().slice(-2)).toEqual(['reloading', 'following']);
@@ -1546,5 +1578,26 @@ describe('a transcript a terminal and MAWS both write (W7)', () => {
     const settled = out.events().length;
     await follower.refold();
     expect(out.events().length).toBe(settled);
+  });
+
+  // the panel's scalpel-1#1: an awake holder call told before a reload owed for the same reading (a page's row failed its
+  // check) is made first, in the order told: the re-fold reconciles and retracts the held branch as W7 does, and its
+  // reload discharges the owed one, which no longer replaces the held reading ahead of it
+  it('a re-fold told, then a reload owed for the same reading before the drain: the re-fold first, W7\'s retraction and notice, one reload', async () => {
+    const pinned = { on: true };
+    const { out, follower } = await feed(pinned);
+    pinned.on = false;
+    const before = out.events().length;
+    const reloads = follower.epoch;
+    const refolding = follower.refold();
+    void follower.invalidate(follower.epoch); // owed before the drain that makes the re-fold begins
+    await refolding;
+    await follower.poke();
+    const refold = out.events().slice(before);
+    expect(refold.filter((e) => e.kind === 'boundary.retraction').map((e) => [e.reason, e.retractedMessageUuids])).toEqual([['transcript_branch', turnOf(2)]]);
+    expect(refold.filter((e) => e.kind === 'notice.posted').map((e) => e.key)).toEqual(['transcript_refold']);
+    expect(wordsOnChain(follower)).toEqual(['MAWS_ONE', 'TERMINAL_ONE', 'TERMINAL_TWO']);
+    expect(follower.epoch).toBe(reloads + 1); // the re-fold's reload, which the owed one was for
+    expectWellFormed(out.events());
   });
 });

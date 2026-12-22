@@ -61,6 +61,21 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/store-presses.test.ts', // the hosted store's H2: a press's road, its sweeps and answers on real timers against the hub's double
   'test/endpoint/fleet-sync.test.ts', // Fleet View's FV2: its two kinds' reads, pace and kept file on real timers against the hub's double
   'test/endpoint/fleet-presses.test.ts', // Fleet View's FV2: the channel kind's presses, pressed while the daemon is off, on real timers against the hub's double
+  'test/endpoint/question-sync.test.ts', // the hosted store's H4 M3: the question kind's reads and private counts on real timers against the hub's double
+  'test/endpoint/question-press.test.ts', // the hosted store's H4 M4: the question kind's presses, the scripted door run, on real timers against the hub's double
+  'test/endpoint/fleet-store.local.test.ts', // Fleet View's FV2 M4: its acceptance with built mawsd daemons, a scripted sminos and the store's scripted member, through desk-hub's Worker in Miniflare
+  'test/endpoint/question-store.local.test.ts', // the hosted store's H4 M5: its acceptance with built mawsd daemons, a seeded sminos home, the scripted door and the store's scripted member, through desk-hub's Worker in Miniflare
+  'test/endpoint/message-store.local.test.ts', // the hosted store's H5 M7: its acceptance with built mawsd daemons, the scripted words door and sminos's RL10 side, and the store's scripted member, through desk-hub's Worker in Miniflare
+  'test/endpoint/store-file.local.test.ts', // the hosted store's H3 M1: the engine and desk-hub's Worker in Miniflare together with a file and a door, an endpoint in process given the kind made for H2's tests
+  'test/endpoint/task-store.local.test.ts', // the hosted store's H3 M5: its acceptance with built mawsd daemons, the board's stand-in and the store's scripted member, through desk-hub's Worker in Miniflare
+  'src/mawsd/task-store-seam.test.ts', // the hosted store's H3 M2: the board seam's watch of the store's directory on real file events
+  'test/endpoint/task-kind.test.ts', // the hosted store's H3 M3: the board kind's link wait and file copies on real timers
+  'test/endpoint/task-sync.test.ts', // the hosted store's H3 M3: the board kind's reads and files on real timers against the hub's double
+  'test/endpoint/task-presses.test.ts', // the hosted store's H3 M4: the board kind's presses, their retries on real timers against the hub's double
+  'test/endpoint/rl10/host-messages.test.ts', // the hosted store's H5 M3: RL10's hand-over of a host message to the journal, polled over a real socket, a `press?` against a real wait
+  'test/endpoint/rl10/press.test.ts', // the hosted store's H5 M5: `press?` answered over a real socket, its frames polled and a replacement against a real wait
+  'test/endpoint/message-sync.test.ts', // the hosted store's H5 M3: the message kind's reads, notices and private counts on real timers against the hub's double
+  'test/endpoint/message-press.test.ts', // the hosted store's H5 M4: the message kind's replies, the scripted words door run, on real timers against the hub's double
   'test/endpoint/hub-link.local.test.ts', // P5 O10 M3: RL1 against desk-hub's Worker in Miniflare (cuts, redeploys, leases)
   'test/endpoint/sheet-push.local.test.ts', // the question sheet's C6.3 M3: the sheet's count and push through desk-hub's Worker in Miniflare, its confirmation by the real hb-ack
   'test/endpoint/sheet-reach.local.test.ts', // the question sheet's C6.4 M2: the cards registration judged at the moments an endpoint enrolled on desk-hub's Worker in Miniflare meets, its beat a real one
@@ -74,6 +89,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/subscriptions.local.test.ts', // P5 O10 M8: subscriptions across a forced drop over the hub's multiplex (desk-hub's Worker in Miniflare) and the direct listener
   'test/endpoint/mixed-fleet.local.test.ts', // MW M2: the endpoint's frames for an sminos without `channels` against the baseline captured from 77af813a4, through desk-hub's Worker in Miniflare
   'test/endpoint/projects.local.test.ts', // the project registry's M9: two endpoints' projects records through desk-hub's Worker in Miniflare, sminos's stand-in told the locations, a restart with the hub away
+  'test/endpoint/peer-rpc.local.test.ts', // Phase 3 A3: live host presence, RL10 peer-hello door, and end-to-end confidential peer-machine RL2 RPC through desk-hub's Worker in Miniflare
   'test/endpoint/rl10/uplink.test.ts', // P5 O10: the log plane's uploads held at a stand-in hub's real socket and RL10's, a burst signed and sent
   'test/endpoint/rl10/held-read.test.ts', // P5 O10: a started endpoint's held events and revocations against a stand-in hub's real socket and RL10's
   'test/machines/remote-link.test.ts', // P5 O7 M1: main's RL2 link against a real endpoint on its direct listener (real sockets, the handshake's WebCrypto)
@@ -252,6 +268,7 @@ export default defineConfig({
       'apps/desk-web/vitest.config.ts', // DC5: the web app's client, log, and key, against the DX3 double
       'apps/desk-web/vitest.local.config.ts', // P5 O13 M4: the cards client against the real endpoint on the local hub (a wrangler dev child)
       'apps/sheet-page/vitest.config.ts', // the question sheet's C4: the local page's client, its proof and its built shell
+      'apps/fleet-web/vitest.config.ts', // Fleet View FV1: Fleet Web's page, and its two Workers in front of the hub on workerd
       'apps/org-protocol/vitest.config.ts', // P5-O11 M1: the protocol package's vectors, in Node and in workerd
     ],
   },

@@ -9,8 +9,34 @@
 // another machine gets that machine's host. It says `by: 'maws'` and mints keys as this one does; a Send is `sheet.put`
 // at the machine (main's adapter makes it one act there and answers it in the sheet's own terms), a body `sheet.body`
 // there, a body the machine could not send to this device `{ kind: 'too-large' }`. It has no `saveImage` (a paste is not
-// offered for another machine in this unit) and no `openFile` (a reference's file lives on the other Mac).
-import type { AppSessionId } from '@shared/graph/ids';
+// offered for another machine in this unit). MAWS issue 1077: a reference's Open file opens its file at that machine, as
+// the transcript opens that session's files and the path link below does (U6f), through the window's registered `openFile`.
+//
+// MAWS issue 1073: a path link naming no reference opens as the transcript's path link does, through the window's registered
+// `openFile` (in the app, tools/code/open-file.ts's `codeTranscriptActions.openFile`), for `appSessionId`, the session
+// the sheet is drawn for, whose working folder a relative path resolves against (a subagent asks under its parent, in its
+// folder); a subagent's question names the subagent, so the open is read as a link of its text. Another machine's
+// session's host opens one as the transcript opens that session's links, at its machine (U6f). `held`: whether the
+// window holds that session's record (./use-session-sheet.ts), without which a relative path link is drawn refused, never
+// resolved against another session's folder; no session is none held.
+//
+// The question sheet's C9 (its MAWS plan's E6, §I4): an option's HTML preview is framed at a sealed token of main's file
+// frames, minted for its document with `layout.sealedFrame` and released once with `layout.releaseFrame`, one a mount and
+// none reused, as the Task Board's frames are (R/task-board-app/host.ts); a frame's pressed web link opens as a link does.
+// Another machine's session's preview (its M3) is framed the same way, by this Mac's main: the frame is the app's own, and
+// nothing of it is asked of the other machine.
+//
+// Track V (its E3, E6, §I4): a question's file is read for B7's file part, a picture through `sheet.body` and a video
+// through `sheet.file` in pages of ATTACHED_PAGE_BYTES until its length is read, each page's kind and length the first's,
+// and drawn from an object URL of the bytes, made only once their first bytes are read as the kind asked, within its
+// bound: anything else is `gone`, whatever kind an answer declared. A read the card ended answers `failed` at once and
+// asks for no further page; a page already asked of main may finish there (the bridge has no cancel), and its answer is
+// let go. The loop is the board's (R/task-board-app/host.ts) written again on purpose (E14). Another machine's session's
+// host reads no file (M7's): its card draws a picture as its chip and a video as its name.
+import type { AttachedFileLoad } from '@shared/attached-files/host';
+import { ATTACHED_HEAD_BYTES, ATTACHED_PAGE_BYTES, boundOf, isVideo, kindOfBytes, type AttachedKind } from '@shared/attached-files/kinds';
+import type { SealedFrameLoad } from '@shared/sealed-frame/host';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -23,8 +49,8 @@ import { registeredActions } from '../../transcript/view/registry';
 
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
 
-export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBridge = ipc): SheetHost {
-  if (appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine) return remoteSheetHost(appSessionId, machineOf(appSessionId), client);
+export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBridge = ipc, held = appSessionId !== null): SheetHost {
+  if (appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine) return remoteSheetHost(appSessionId, machineOf(appSessionId), client, held);
   return {
     by: 'maws',
     newKey: () => `maws-${crypto.randomUUID()}`,
@@ -49,11 +75,134 @@ export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBrid
       }
     },
     openFile: (abs, line) => void openFile(appSessionId, abs, line),
+    openPath: openPathFor(appSessionId, true),
+    sessionHeld: held,
+    frame: (document) => sealedFrame(client, document),
+    file: (session, { sha256, kind }, signal) => (isVideo(kind) ? readVideo(client, session, sha256, kind, signal) : readPicture(client, session, sha256, kind, signal)),
   };
 }
 
+const GONE: AttachedFileLoad = { ok: false, why: 'gone' };
+const FAILED: AttachedFileLoad = { ok: false, why: 'failed' };
+
+function bytesOf(content: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(content);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+// The wire's answer to a call, or `ended` as soon as `signal` ends the read: the bridge has no cancel, so a call already
+// made may still be answered, and its answer, arriving late, is let go
+function untilEnded<T>(call: Promise<T>, signal: AbortSignal): Promise<T | 'ended'> {
+  if (signal.aborted) {
+    call.catch(() => undefined); // the call started all the same: its failure is no one's to hear
+    return Promise.resolve('ended');
+  }
+  return new Promise((resolve, reject) => {
+    const end = () => resolve('ended');
+    signal.addEventListener('abort', end, { once: true });
+    call.then(
+      (value) => {
+        signal.removeEventListener('abort', end);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', end);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
+// An object URL of `pages` typed `kind`, made only where their first bytes are that kind's and their length within its bound
+function urlOf(pages: readonly Uint8Array<ArrayBuffer>[], kind: AttachedKind): AttachedFileLoad {
+  const length = pages.reduce((sum, page) => sum + page.length, 0);
+  const head = new Uint8Array(Math.min(ATTACHED_HEAD_BYTES, length));
+  for (let at = 0, i = 0; at < head.length; i += 1) {
+    const part = pages[i]!.subarray(0, head.length - at);
+    head.set(part, at);
+    at += part.length;
+  }
+  if (length > boundOf(kind) || kindOfBytes(head) !== kind) return GONE;
+  const url = URL.createObjectURL(new Blob([...pages], { type: kind }));
+  return { ok: true, url, release: () => URL.revokeObjectURL(url) };
+}
+
+// C9, Track V: a picture's bytes, as `sheet.body` answers an image reference
+async function readPicture(client: MawsBridge, session: string, sha256: string, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad> {
+  if (signal.aborted) return FAILED; // a read ended before it began asks nothing
+  try {
+    const result = await untilEnded(client.invoke('sheet.body', { session, of: { ref: sha256 } }), signal);
+    if (result === 'ended' || !result.ok) return FAILED;
+    const body = result.value;
+    if (body.kind !== 'image') return GONE; // a text, or a body the record no longer holds
+    if (signal.aborted) return FAILED; // ended while the answer was decoded: no URL to release
+    return urlOf([bytesOf(body.data)], kind);
+  } catch {
+    return FAILED;
+  }
+}
+
+// C9, Track V: a video's bytes, read in pages over `sheet.file` until its length, each page's kind and length the first's
+async function readVideo(client: MawsBridge, session: string, video: string, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad> {
+  const pages: Uint8Array<ArrayBuffer>[] = [];
+  let size: number | null = null;
+  let offset = 0;
+  try {
+    while (size === null || offset < size) {
+      if (signal.aborted) return FAILED;
+      const result = await untilEnded(client.invoke('sheet.file', { session, video, offset, length: ATTACHED_PAGE_BYTES }), signal);
+      if (result === 'ended' || !result.ok) return FAILED;
+      const page = result.value;
+      if (!page.ok) return size === null ? { ok: false, why: page.why } : FAILED; // §I4: gone is the first page's word; a later refusal is a failed read
+      if (size === null) {
+        if (page.kind !== kind || page.bytes > boundOf(kind)) return GONE;
+        size = page.bytes;
+      } else if (page.kind !== kind || page.bytes !== size) return FAILED;
+      const bytes = bytesOf(page.content);
+      if (bytes.length === 0 || offset + bytes.length > size) return FAILED; // a page that moves nothing, or past the length
+      pages.push(bytes);
+      offset += bytes.length;
+    }
+  } catch {
+    return FAILED;
+  }
+  if (signal.aborted) return FAILED;
+  return urlOf(pages, kind);
+}
+
+// C9: a sealed frame's token for a document, released at most once; a call the wire did not carry, or main refused, is none
+async function sealedFrame(client: MawsBridge, document: string): Promise<SealedFrameLoad> {
+  try {
+    const result = await client.invoke('layout.sealedFrame', { document });
+    if (!result.ok) return { ok: false };
+    const { token, url } = result.value;
+    let released = false;
+    return {
+      ok: true,
+      url,
+      release: () => {
+        if (released) return;
+        released = true;
+        void client.invoke('layout.releaseFrame', { token }).catch(() => {});
+      },
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+// MAWS issue 1073: a path link opened as the transcript's open of its session's path link; a subagent's, with the conversation
+// it asked in, which the daemon needs to search that subagent's transcript (as the transcript's drill-in passes it). Only
+// this Mac's sheet key is an engine session: another machine's is its address, and its open follows no subagent's link.
+const openPathFor =
+  (appSessionId: AppSessionId | null, here: boolean): NonNullable<SheetHost['openPath']> =>
+  (path, line, { main, agent, conversation }) =>
+    registeredActions().openFile(path, line, appSessionId, { main, ...(agent !== undefined && { agent, ...(here && conversation !== undefined && { conversation: conversation as SessionId }) }) });
+
 // Z15: another machine's session's host.
-function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client: MawsBridge): SheetHost {
+function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client: MawsBridge, held: boolean): SheetHost {
   return {
     by: 'maws',
     newKey: () => `maws-${crypto.randomUUID()}`,
@@ -69,5 +218,9 @@ function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client
       if (result?.ok) return result.value;
       return (result?.error.issues as { refusal?: unknown } | undefined)?.refusal === 'too-large' ? { kind: 'too-large' } : { kind: 'gone' };
     },
+    openFile: (abs, line) => registeredActions().openFile(abs, line ?? undefined, appSessionId),
+    openPath: openPathFor(appSessionId, false),
+    sessionHeld: held,
+    frame: (document) => sealedFrame(client, document),
   };
 }

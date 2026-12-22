@@ -20,7 +20,7 @@ export function sheetSeam(root: () => SpineRoot | null): SheetBindingSource {
     ready: () => root()?.sheetBindings?.ready() === true,
     of: (session) => {
       const bound = root()?.sheetBindings?.of(session) ?? null;
-      return bound === null ? null : { appSessionId: bound.appSessionId, ...(bound.launchedBy === null ? {} : { launchedBy: { member: bound.launchedBy } }) };
+      return bound === null ? null : { appSessionId: bound.appSessionId, ...(bound.launchedBy === null ? {} : { launchedBy: { member: bound.launchedBy } }), ...(typeof bound.engineSessionId === 'string' ? { engineSessionId: bound.engineSessionId } : {}) }; // MAWS #974
     },
     stale: (session) => root()?.sheet?.stale(session) === true, // C8 (M4's fix round 2)
     record: (session) => {

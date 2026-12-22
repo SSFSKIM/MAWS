@@ -2492,9 +2492,10 @@ test.describe('UX wave U6b-3b: Go to file', () => {
   // of src/app.ts (the scratch's modified file) with its letter M: the witness that the working folder's status has reached
   // the window, which the finder takes as its baseline without a refresh (a first status that already held the new file
   // would set nothing off). Then waits on the list not busy and holding the two files of `quayberth`, then on the second
-  // row's highlight after ↓; writes a third matching file from the test's process, presses no key, and waits up to 30 s
+  // row's highlight after ↓; writes a third matching file from the test's process, presses no key, and waits up to 65 s
   // (a refresh's two asks and the status that sets it off) on its row; then reads the highlighted row's path.
   test('G4: an open filter follows a new file', async () => {
+    test.setTimeout(150_000); // the setup and a lost event's 65 s
     await withProduct(async (p) => {
       const quay = ['quay/berth.ts', 'quay/berth-plan.txt'].map((relative) => p.scratch.path(relative));
       await goToFile(p.maws.app);
@@ -2508,7 +2509,9 @@ test.describe('UX wave U6b-3b: Go to file', () => {
 
       const annex = p.scratch.path('quay/berth-annex.ts');
       writeFileSync(annex, "export const annex = 'an invented annex';\n");
-      await expect(resultOf(p, annex), 'the file written in the working folder joins the list, no key pressed').toBeVisible({ timeout: 30_000 });
+      // perf-under-load M19 (Design §7a, DL-53): up to 65 s, since a lost file event is found by the shown root's timed
+      // re-read, once a minute on a Mac with no recent miss (#908's merge saw this case pass under event loss by it)
+      await expect(resultOf(p, annex), 'the file written in the working folder joins the list, no key pressed').toBeVisible({ timeout: 65_000 });
       expect((await resultPaths(p)).sort(), 'the three files').toEqual([...quay, annex].sort());
       await expect(answered(p).locator('[data-files-result][aria-selected="true"]'), 'the highlight on the row it was on').toHaveAttribute('data-path', held);
     }, goToFileRepository, { gitHome: true });

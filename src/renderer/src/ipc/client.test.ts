@@ -77,8 +77,9 @@ describe('renderer ipc client', () => {
     const { bridge } = fakeBridge({ ok: false, error });
     const heard = vi.fn();
     const off = onCommandRefused(heard);
-    await createClient(() => bridge).invoke('session.start', { appSessionId: addressOf(LOCAL, 'a' as AppSessionId), message: null, options: {} as never });
-    expect(heard).toHaveBeenCalledExactlyOnceWith('session.start', error, LOCAL);
+    const input = { appSessionId: addressOf(LOCAL, 'a' as AppSessionId), message: null, options: {} as never };
+    await createClient(() => bridge).invoke('session.start', input);
+    expect(heard).toHaveBeenCalledExactlyOnceWith('session.start', error, LOCAL, input); // board 951: with the input as asked
     off();
     await createClient(() => bridge).invoke('session.start', { appSessionId: addressOf(LOCAL, 'a' as AppSessionId), message: null, options: {} as never });
     expect(heard).toHaveBeenCalledOnce();
@@ -101,7 +102,7 @@ describe('renderer ipc client', () => {
     const off = onCommandRefused(heard);
     try {
       await expect(createClient(() => bridge).invoke('session.start', { appSessionId: addressOf(LOCAL, 'a' as AppSessionId), message: null, options: {} as never })).resolves.toEqual({ ok: false, error });
-      expect(heard).toHaveBeenCalledExactlyOnceWith('session.start', error, LOCAL);
+      expect(heard).toHaveBeenCalledExactlyOnceWith('session.start', error, LOCAL, expect.anything());
       expect(logged).toHaveBeenCalledWith(expect.stringContaining('session.start'), failure);
     } finally {
       offBroken();

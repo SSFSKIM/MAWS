@@ -4,13 +4,19 @@
 // answer to the read from the start. The shapes the tail cannot see past (a rewind or a branch to before it, a turn
 // longer than it, a task started before it) each fall back; an `Agent` tool use's child is found without the listing.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { collectCounts } from '@shared/perf/counters';
 import type { SessionEvent } from '@shared/graph/events';
 import type { WindowBudget } from '@shared/graph/history-window';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
+import type { SubagentEntry } from '@shared/ipc/schema/fs';
 import { longTranscript, turnLines, LONG_DIR as DIR, LONG_SESSION as SESSION } from '../../../test/support/long-transcript';
 import { StoreFixture } from '../../../test/support/store-fixture';
-import { FsService } from './service';
+import { MemoryFileReader } from '../../../test/support/memory-reader';
+import type { FileReader } from './chain-follower';
+import { FsFileReader, QuietFollow, type Follow } from './follow';
+import { FsService, type FsServiceOptions } from './service';
+import { readTail } from './tail-first';
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
 
 const APP = 'app-tail' as AppSessionId;
@@ -35,8 +41,8 @@ describe('a provisional window read from the transcript\'s end', () => {
     await fixture.dispose();
   });
 
-  const start = async () => {
-    service = new FsService({ paths: fixture.paths, emit: (name, payload) => (emitted.push({ name, payload } as Emitted), true), window: SMALL, tailRungs: RUNGS });
+  const start = async (pinBudgetBytes?: number, options: Partial<FsServiceOptions> = {}) => {
+    service = new FsService({ paths: fixture.paths, emit: (name, payload) => (emitted.push({ name, payload } as Emitted), true), window: SMALL, tailRungs: RUNGS, ...(pinBudgetBytes !== undefined && { pinBudgetBytes }), ...options });
     await service.start();
     await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
     service.bind([{ sessionId: SESSION, appSessionId: APP }]);
@@ -50,9 +56,9 @@ describe('a provisional window read from the transcript\'s end', () => {
     throw new Error('the follow never read the transcript through');
   };
   // The provisional answer, and the window the read from the start answers once it is done.
-  const both = async (lines: string[]) => {
+  const both = async (lines: string[], pinBudgetBytes?: number) => {
     await fixture.addTranscript(DIR, SESSION, lines);
-    const fs = await start();
+    const fs = await start(pinBudgetBytes);
     const first = await fs.eventsSnapshot(APP, null, { provisional: true });
     await followed();
     const full = await fs.eventsSnapshot(APP, null);
@@ -226,5 +232,155 @@ describe('a provisional window read from the transcript\'s end', () => {
     const second = await fs.eventsSnapshot(APP, null, { provisional: true });
     expect(second.provisional).toBeUndefined();
     await reading;
+  });
+
+  it("pins the tail under the service's shared budget (IX-30; 2026-12-15): one it refuses is read back from its rows, the same window", async () => {
+    const counts = collectCounts();
+    const { first, full } = await both(longTranscript(200), 1); // a budget that refuses every first read: the tail's and the follow's
+    expect(first.provisional).toBe(true);
+    sameWindow(first, full);
+    expect(counts()['fs.index.pin.refused']?.n).toBe(2);
+    expect(service!.pinnedBytes()).toBe(0);
+  });
+
+  // Readers the tests hold: the tail's (the first the service opens for a read that takes a tail) and the follow's (the
+  // second), each read waiting while `hold` says so (`n`, the reader's reads so far; `back`, a read of bytes it read before)
+  const heldReaders = (hold: (which: 'tail' | 'full', n: number, back: boolean) => boolean) => {
+    const waiting: Array<() => void> = [];
+    let opened = 0;
+    const openReader = (locate: () => string | null): FileReader => {
+      const which = opened++ === 0 ? 'tail' : 'full';
+      const inner = new FsFileReader(locate);
+      let n = 0;
+      let end = 0;
+      return {
+        get path() {
+          return inner.path;
+        },
+        stat: () => inner.stat(),
+        read: async (offset, length) => {
+          n += 1;
+          const back = offset < end;
+          while (hold(which, n, back)) await new Promise<void>((resolve) => waiting.push(resolve));
+          const bytes = await inner.read(offset, length);
+          end = Math.max(end, offset + bytes.length);
+          return bytes;
+        },
+      };
+    };
+    return { openReader, wake: () => waiting.splice(0).forEach((resolve) => resolve()) };
+  };
+
+  // the panel's scalpel-4#3: a follow that sends events answers nothing until its first window is out, which a refused
+  // pin reads back from its rows after `following`; a tail that answers meanwhile is the answer, not that not-ready page
+  it('a tail answered while the follow reads its first window back: the tail\'s window, not a page not ready', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(200));
+    let readingBack = false;
+    let released = false;
+    const readers = heldReaders((which, _n, back) => {
+      if (which === 'tail') return !readingBack; // the tail waits until the follow reads its window back
+      readingBack ||= back; // a row read again: the window, after the first read
+      return readingBack && !released;
+    });
+    const fs = await start(1, { openReader: readers.openReader }); // a budget that refuses every pin
+    const ticking = setInterval(readers.wake, 5);
+    try {
+      const first = await fs.eventsSnapshot(APP, null, { provisional: true });
+      expect(readingBack).toBe(true);
+      expect(first.provisional).toBe(true);
+      released = true;
+      await followed();
+      const full = await fs.eventsSnapshot(APP, null);
+      sameWindow(first, full);
+    } finally {
+      released = true;
+      clearInterval(ticking);
+      readers.wake();
+    }
+  });
+
+  // the panel's scalpel-4#4: a read answered without its tail lets the tail go at once: its follow is stopped and its pin
+  // given back while the tail's own read is still out
+  it('a read answered while its tail still reads: the tail\'s pin given back at the answer', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(900)); // past the follower's 1 MiB page: a tail read in two reads
+    let released = false;
+    const readers = heldReaders((which, n) => which === 'tail' && n >= 3 && !released); // its second page held
+    const fs = await start(undefined, { openReader: readers.openReader, tailRungs: [1536 * KIB] });
+    const ticking = setInterval(readers.wake, 5);
+    try {
+      const page = await fs.eventsSnapshot(APP, null, { provisional: true });
+      expect(page.provisional).toBeUndefined(); // the read from the start answered
+      expect((service as unknown as { tails: Set<Follow> }).tails.size).toBe(0);
+      expect(fs.pinnedBytes()).toBe(0); // while the tail's read is still held
+    } finally {
+      released = true;
+      clearInterval(ticking);
+      readers.wake();
+    }
+  });
+
+  it('lets each tail\'s follow go when its read is over: none held after the answer', async () => {
+    const { first } = await both(longTranscript(200));
+    expect(first.provisional).toBe(true);
+    expect((service as unknown as { tails: Set<Follow> }).tails.size).toBe(0);
+  });
+});
+
+describe('a tail whose mapping fails (M4)', () => {
+  it('stops every follow it made: the agents written since an `Agent` tool use could not be read', async () => {
+    const use = 'toolu_lost';
+    const lines = [
+      ...longTranscript(200),
+      JSON.stringify({ ...base(201), type: 'user', uuid: 'u201', parentUuid: 'd200', message: { role: 'user', content: 'prompt 201' } }),
+      JSON.stringify({ ...base(201), type: 'assistant', uuid: 't201', parentUuid: 'u201', message: { id: 'msg_t201', role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: use, name: 'Agent', input: { description: 'look', prompt: 'look around', subagent_type: 'Explore' } }] } }),
+    ];
+    const made: Follow[] = [];
+    const read = readTail({
+      reader: new MemoryFileReader(`${lines.join('\n')}\n`),
+      follow: (reader, startAt, subagents) => {
+        const follow = new QuietFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, startAt, subagents, emit: () => true, index: true, window: SMALL });
+        made.push(follow);
+        return follow;
+      },
+      agents: { listed: () => [], recent: () => Promise.reject(new Error('cannot list')), lookup: () => ({ byToolUseId: () => null }) },
+      accept: () => null,
+      live: () => true,
+      rungs: RUNGS,
+    });
+    await expect(read).rejects.toThrow('cannot list');
+    expect(made.length).toBeGreaterThan(0);
+    expect(made.map((follow) => follow.state)).toEqual(made.map(() => 'stopped'));
+  });
+
+  // the panel's scalpel-4#4: a read let go while it looked up the agents written since makes no follow after the lookup
+  it('makes no follow once its reader lets it go during the agents\' lookup', async () => {
+    const use = 'toolu_late';
+    const lines = [
+      ...longTranscript(200),
+      JSON.stringify({ ...base(201), type: 'user', uuid: 'u201', parentUuid: 'd200', message: { role: 'user', content: 'prompt 201' } }),
+      JSON.stringify({ ...base(201), type: 'assistant', uuid: 't201', parentUuid: 'u201', message: { id: 'msg_t201', role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: use, name: 'Agent', input: { description: 'look', prompt: 'look around', subagent_type: 'Explore' } }] } }),
+    ];
+    const made: Follow[] = [];
+    let live = true;
+    const child = { agentId: 'a-late' } as unknown as SubagentEntry;
+    const read = readTail({
+      reader: new MemoryFileReader(`${lines.join('\n')}\n`),
+      follow: (reader, startAt, subagents) => {
+        const follow = new QuietFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, startAt, subagents, emit: () => true, index: true, window: SMALL });
+        made.push(follow);
+        return follow;
+      },
+      agents: {
+        listed: () => [],
+        recent: async () => ((live = false), [child]), // the reader lets the read go while the lookup is out
+        lookup: (agents) => ({ byToolUseId: (id) => (id === use && agents.length > 0 ? (agents[0] as never) : null) }),
+      },
+      accept: () => null,
+      live: () => live,
+      rungs: RUNGS,
+    });
+    expect(await read).toBeNull();
+    expect(made).toHaveLength(1); // no second mapping
+    expect(made[0]!.state).toBe('stopped');
   });
 });

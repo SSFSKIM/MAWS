@@ -18,12 +18,12 @@ import { LingerError } from './units/unit';
 let home: string;
 let managers: FakeManagers;
 let memory: MemoryLock;
-const PROGRAM = { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js' };
+const PROGRAM = { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js', electron: true };
 const DELEGATION = '0123456789abcdef0123456789abcdef';
 // a command line run from a pack (pnpm mawsd:pack's dist/mawsd/<release>), as devenv/setup.sh runs `mawsd install`
 const linuxProgram = (commit = 'a1b2c3d4') => packProgram(fakePack(join(home, 'checkout', 'dist', 'mawsd'), commit));
 const current = () => join(home, '.local/share/maws/mawsd/current');
-const CHECKOUT = { runtime: '/Users/u/src/MAWS/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', entry: '/Users/u/src/MAWS/out/main/mawsd.js' };
+const CHECKOUT = { runtime: '/Users/u/src/MAWS/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', entry: '/Users/u/src/MAWS/out/main/mawsd.js', electron: true };
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'maws-in-'));
@@ -68,10 +68,17 @@ describe('the wrapper', () => {
         "export MAWS_USER_DATA='/Users/o'\\''k/MAWS'",
         "export MAWS_MAWSD_LABEL='dev.maws.mawsd'",
         'export ELECTRON_RUN_AS_NODE=1',
-        `exec '${PROGRAM.runtime}' --disable-sigusr1 '${PROGRAM.entry}' "$@"`,
+        `exec '${PROGRAM.runtime}' --disable-sigusr1 --no-memory-pool '${PROGRAM.entry}' "$@"`,
         '',
       ].join('\n'),
     );
+  });
+
+  // MAWS #1048: the unit's program, so the unit's runtime decides: a plain Node would refuse the option
+  it('runs a plain Node runtime without --no-memory-pool', () => {
+    const node = { runtime: '/opt/node/bin/node', entry: '/opt/maws/out/main/mawsd.js', electron: false };
+    expect(wrapperText({ label: 'dev.maws.mawsd.e2e-1', profileDir: '/p', program: node })).toContain(`exec '/opt/node/bin/node' --disable-sigusr1 '/opt/maws/out/main/mawsd.js' "$@"\n`);
+    expect(wrapperText({ label: 'dev.maws.mawsd.e2e-1', profileDir: '/p', program: node }, 'maws')).not.toContain('--no-memory-pool');
   });
 });
 
@@ -87,7 +94,7 @@ describe('the maws wrapper', () => {
         "export MAWS_USER_DATA='/Users/me/MAWS'",
         "export MAWS_MAWSD_LABEL='dev.maws.mawsd'",
         'export ELECTRON_RUN_AS_NODE=1',
-        `exec '${PROGRAM.runtime}' --disable-sigusr1 '${PROGRAM.entry}' maws "$@"`,
+        `exec '${PROGRAM.runtime}' --disable-sigusr1 --no-memory-pool '${PROGRAM.entry}' maws "$@"`,
         '',
       ].join('\n'),
     );
@@ -132,7 +139,7 @@ describe('install and uninstall on macOS', () => {
     expect(managers.changes()).toEqual([]);
 
     managers.calls.length = 0;
-    const moved = { runtime: '/Volumes/x/MAWS.app/Contents/MacOS/MAWS', entry: '/Volumes/x/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js' };
+    const moved = { runtime: '/Volumes/x/MAWS.app/Contents/MacOS/MAWS', entry: '/Volumes/x/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js', electron: true };
     await expect(installDaemon({ profileDir, label: 'dev.maws.mawsd', program: moved }, deps('darwin'))).resolves.toMatchObject({ change: 'updated' });
     expect(managers.changes()).toEqual(['launchctl bootout gui/501/dev.maws.mawsd', `launchctl bootstrap gui/501 ${plist}`]);
     expect(readFileSync(plist, 'utf8')).toContain(moved.entry);
@@ -188,6 +195,7 @@ describe('install and uninstall on Linux', () => {
     expect(readlinkSync(current())).toBe('releases/0.0.0-a1b2c3d4');
     expect(readFileSync(wrapperPath(profileDir), 'utf8')).toContain('export ELECTRON_RUN_AS_NODE=1');
     expect(readFileSync(wrapperPath(profileDir), 'utf8')).toContain(`exec '${current()}/runtime/bin/node' --disable-sigusr1 '${current()}/out/main/mawsd.js' "$@"`);
+    for (const file of [join(home, '.config', 'systemd', 'user', 'mawsd.service'), wrapperPath(profileDir), wrapperPath(profileDir, 'maws')]) expect(readFileSync(file, 'utf8'), file).not.toContain('--no-memory-pool'); // MAWS #1048: the pack's Node would refuse it
 
     managers.calls.length = 0;
     await expect(installDaemon({ profileDir, label: 'dev.maws.mawsd', program }, deps('linux'))).resolves.toMatchObject({ change: 'unchanged', release: { flipped: false } });
@@ -334,7 +342,7 @@ describe('the canonical unit runs a packaged build only (residue 21)', () => {
   it('on Linux, refuses a program that is not a pack, before writing anything', async () => {
     const profileDir = linuxProfile();
     await expect(installDaemon({ profileDir, label: 'dev.maws.mawsd', program: CHECKOUT }, deps('linux'))).rejects.toThrow(`${CHECKOUT.entry} is not a mawsd release (pnpm mawsd:pack makes one)`);
-    const named = { runtime: join(current(), 'runtime/bin/node'), entry: join(current(), 'out/main/mawsd.js') }; // current/ with nothing installed there
+    const named = { runtime: join(current(), 'runtime/bin/node'), entry: join(current(), 'out/main/mawsd.js'), electron: false }; // current/ with nothing installed there
     await expect(installDaemon({ profileDir, label: 'dev.maws.mawsd', program: named }, deps('linux'))).rejects.toThrow('is not a mawsd release');
     const bare = packProgram(fakePack(join(home, 'mac-dist'), 'ffffffff', { runtime: false })); // a pack made on a Mac carries no runtime
     await expect(installDaemon({ profileDir, label: 'dev.maws.mawsd', program: bare }, deps('linux'))).rejects.toThrow('has no runtime/bin/node');

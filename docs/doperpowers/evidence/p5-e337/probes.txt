@@ -1,0 +1,168 @@
+P5-E337 probes on Claude Code 2.1.337 (spikes/protocol-probe/findings-p5-e337-engine.txt; board ticket 1115)
+A devcloud VM (GCE), deleted once its recordings were fetched and checked (70 journals and the files two scenarios write
+into the worktree, sha256 equal on both ends). Every step ran through spikes/protocol-probe/vm-run.sh (VM.md): the
+managed settings hidden for the step alone, a scratch home, the engine a copy of the release under /opt/maws-probe/engines
+(2.1.337; 2.1.327 for the floor arm), DISABLE_AUTOUPDATER=1, `--out /tmp/e337-out` so no committed fixture was overwritten.
+The relay steps reached the Messages API through the VM's loopback forward to the relay; p5-e337 and uxwave-tell-direct
+answer from the scripted stand-in (stub-api.mjs) and spend nothing. Before every step this Mac read the mini's ci-hold
+(read only): none held. The relay steps waited until the live groups on the mini had finished (live-mini.txt).
+
+== the stand-in steps
+2026-12-07T02:43:58Z start pass3:p5-e337 on 2.1.337
+2026-12-07T02:44:22Z end pass3:p5-e337: exit 0 after 24 s      (superseded by the next two; its files overwritten)
+2026-12-07T02:44:46Z start pass3:p5-e337 on 2.1.337 (E337_ARM=writes-lost,placed, E337_FULL_DIR a small tmpfs)
+2026-12-07T02:45:06Z end pass3:p5-e337: exit 0 after 20 s
+2026-12-07T02:45:07Z start pass3:p5-e337 on 2.1.327 (E337_ARM=floor)
+2026-12-07T02:45:39Z end pass3:p5-e337: exit 0 after 32 s
+2026-12-07T02:46:38Z start pass3:uxwave-tell-direct on 2.1.337 (21 scenarios)
+2026-12-07T02:49:26Z end pass3:uxwave-tell-direct: exit 0 after 168 s
+
+== the sweep, through the relay
+2026-12-07T03:11:20Z start pass1:init on 2.1.337
+2026-12-07T03:11:30Z end pass1:init: exit 0 after 10 s
+2026-12-07T03:11:31Z start pass1:permission-roundtrip on 2.1.337
+2026-12-07T03:11:45Z end pass1:permission-roundtrip: exit 0 after 14 s
+2026-12-07T03:11:45Z start pass1:question-roundtrip on 2.1.337
+2026-12-07T03:11:55Z end pass1:question-roundtrip: exit 0 after 10 s
+2026-12-07T03:11:55Z start pass1:subagent on 2.1.337
+2026-12-07T03:12:10Z end pass1:subagent: exit 0 after 15 s
+2026-12-07T03:12:11Z start pass1:reads on 2.1.337
+2026-12-07T03:12:20Z end pass1:reads: exit 0 after 9 s
+2026-12-07T03:12:21Z start pass1:queue-and-interrupt on 2.1.337
+2026-12-07T03:12:32Z end pass1:queue-and-interrupt: exit 0 after 11 s
+2026-12-07T03:12:33Z start pass1:resume-fork on 2.1.337
+2026-12-07T03:12:48Z end pass1:resume-fork: exit 0 after 15 s
+2026-12-07T03:12:49Z start pass2:bash-context on 2.1.337
+2026-12-07T03:13:06Z end pass2:bash-context: exit 0 after 17 s
+2026-12-07T03:13:07Z start pass2:hooks on 2.1.337
+2026-12-07T03:13:17Z end pass2:hooks: exit 0 after 10 s
+2026-12-07T03:13:17Z start pass2:rewind on 2.1.337
+2026-12-07T03:13:30Z end pass2:rewind: exit 0 after 13 s
+2026-12-07T03:13:31Z start pass2:per-task-stop on 2.1.337
+2026-12-07T03:15:00Z end pass2:per-task-stop: exit 0 after 89 s
+2026-12-07T03:15:02Z start pass2:dialogs on 2.1.337
+2026-12-07T03:15:19Z end pass2:dialogs: exit 0 after 17 s
+2026-12-07T03:15:20Z start pass2:workflow on 2.1.337
+2026-12-07T03:15:43Z end pass2:workflow: exit 0 after 23 s
+2026-12-07T03:15:44Z start pass3:p5-e312 on 2.1.337
+2026-12-07T03:16:34Z end pass3:p5-e312: exit 0 after 50 s
+2026-12-07T03:16:35Z start pass3:context-sample on 2.1.337
+2026-12-07T03:16:46Z end pass3:context-sample: exit 0 after 11 s
+2026-12-07T03:16:47Z start pass3:interrupt-text on 2.1.337
+2026-12-07T03:16:57Z end pass3:interrupt-text: exit 0 after 10 s
+2026-12-07T03:16:58Z start pass3:question-deny on 2.1.337
+2026-12-07T03:17:08Z end pass3:question-deny: exit 0 after 10 s
+2026-12-07T03:17:09Z start pass3:w4-question-skip on 2.1.337
+2026-12-07T03:17:24Z end pass3:w4-question-skip: exit 0 after 15 s
+2026-12-07T03:17:25Z start pass3:p1-side-question on 2.1.337
+2026-12-07T03:18:00Z end pass3:p1-side-question: exit 1 after 35 s      (the probe's own disk check; below)
+2026-12-07T03:18:00Z start pass3:p1-fork on 2.1.337
+2026-12-07T03:18:17Z end pass3:p1-fork: exit 0 after 17 s
+2026-12-07T03:18:17Z start pass3:p1-question-preview on 2.1.337
+2026-12-07T03:18:32Z end pass3:p1-question-preview: exit 0 after 15 s
+2026-12-07T03:18:33Z start pass3:p1-sdk-mcp on 2.1.337
+2026-12-07T03:18:53Z end pass3:p1-sdk-mcp: exit 0 after 20 s
+2026-12-07T03:18:54Z start pass3:e7-cron on 2.1.337
+2026-12-07T03:23:35Z end pass3:e7-cron: exit 0 after 281 s
+2026-12-07T03:23:35Z start pass3:terminal-queued on 2.1.337
+2026-12-07T03:25:34Z end pass3:terminal-queued: exit 0 after 119 s
+2026-12-07T03:25:36Z start pass3:nested-agents on 2.1.337
+2026-12-07T03:26:00Z end pass3:nested-agents: exit 0 after 24 s
+2026-12-07T03:26:01Z start pass3:stop-task on 2.1.337
+2026-12-07T03:26:45Z end pass3:stop-task: exit 0 after 44 s
+2026-12-07T03:26:46Z start pass3:relay-to-child on 2.1.337
+2026-12-07T03:28:43Z end pass3:relay-to-child: exit 0 after 117 s
+2026-12-07T03:28:44Z start pass3:mods-pushes on 2.1.337
+2026-12-07T03:28:59Z end pass3:mods-pushes: exit 0 after 15 s
+2026-12-07T03:28:59Z start pass3:mods-surface-render-sites on 2.1.337
+2026-12-07T03:29:11Z end pass3:mods-surface-render-sites: exit 0 after 12 s
+2026-12-07T03:29:12Z start pass3:mods-surface-panes on 2.1.337
+2026-12-07T03:29:23Z end pass3:mods-surface-panes: exit 0 after 11 s
+34 steps, 33 exit 0.
+
+== p1-side-question's exit 1
+Every check up to the last passed: the idle side question answered ZEBRA, the one with history answered, the mid-turn one
+answered before the Bash tool's result, and the main turn ended with SLEPT_OK. The last check failed:
+  check failed: the transcript holds no record of the three side questions
+  {"matches":[],"querySources":[null,"sdk"],"forkOrigins":[null]}
+No record held any side question's text and none a fork origin; the one querySource was "sdk", on the main turns'
+`api-request` records, which 2.1.312 began writing (E312's residue 6, which this check had not yet absorbed). A side
+question's own request runs as querySource "side_question" (2.1.337 cli.pretty.js:667229, :667254), so the check now
+ignores the main loop's "sdk" and fails on any other source (scenarios/pass3/p1-side-question.mjs). Against the recorded
+notes: this run's passes, the committed 2.1.290 fixture's passes, and a record with querySource "side_question" fails.
+The probe's fault, not the engine's: 2.1.337 still keeps side questions out of the transcript.
+
+== spend: each journal's largest result total_cost_usd (a process's running total), US$
+  ('init.jsonl', 0.00261)
+  ('pass2/bash-context-alone.jsonl', 0.05042)
+  ('pass2/bash-context-echoed.jsonl', 0.01971)
+  ('pass2/dialogs.jsonl', 0.02512)
+  ('pass2/hooks.jsonl', 0.02225)
+  ('pass2/per-task-stop-off.jsonl', 0.02886)
+  ('pass2/per-task-stop-on.jsonl', 0.02898)
+  ('pass2/rewind.jsonl', 0.03171)
+  ('pass2/workflow.jsonl', 0.19583)
+  ('pass3/context-sample.jsonl', 0.00199)
+  ('pass3/e7-cron-resume.jsonl', 0.00664)
+  ('pass3/e7-cron.jsonl', 0.00596)
+  ('pass3/interrupt-text.jsonl', 0.00177)
+  ('pass3/mods-pushes.jsonl', 0.0026)
+  ('pass3/mods-surface-panes.jsonl', 0.00114)
+  ('pass3/mods-surface-render-sites.jsonl', 0.00116)
+  ('pass3/nested-agents.jsonl', 0.09597)
+  ('pass3/p1-fork-session-flag.jsonl', 0.0014)
+  ('pass3/p1-fork-start.jsonl', 0.00118)
+  ('pass3/p1-question-preview-html.jsonl', 0.00302)
+  ('pass3/p1-question-preview-unset.jsonl', 0.00148)
+  ('pass3/p1-sdk-mcp-roundtrip.jsonl', 0.0032)
+  ('pass3/p1-side-question-session.jsonl', 0.00239)
+  ('pass3/p5-e312-auto.jsonl', 0.06349)
+  ('pass3/p5-e312-devintent.jsonl', 0.00113)
+  ('pass3/p5-e312-fallback.jsonl', 0.0009)
+  ('pass3/p5-e312-memory.jsonl', 0.00151)
+  ('pass3/p5-e312-title-resume.jsonl', 0.00322)
+  ('pass3/p5-e312-title.jsonl', 0.0026)
+  ('pass3/p5-e312-vcs.jsonl', 0.00244)
+  ('pass3/question-deny.jsonl', 0.00143)
+  ('pass3/relay-to-child.jsonl', 0.09441)
+  ('pass3/stop-task.jsonl', 0.04654)
+  ('pass3/w4-question-none.jsonl', 0.00151)
+  ('pass3/w4-question-partial.jsonl', 0.00153)
+  ('permission-roundtrip.jsonl', 0.00235)
+  ('question-roundtrip.jsonl', 0.00159)
+  ('queue-and-interrupt.jsonl', 0.00158)
+  ('reads.jsonl', 0.00112)
+  ('resume-fork-cli.jsonl', 0.00215)
+  ('resume-fork-no-replay.jsonl', 0.00173)
+  ('resume-fork-replay.jsonl', 0.00194)
+  ('resume-fork-start.jsonl', 0.00113)
+  ('subagent.jsonl', 0.00559)
+  journals 44 total USD 0.7753
+  terminal-queued (an interactive session under a PTY, no journal): its transcript's cost-state, US$0.0734
+  the stand-in steps' 26 journals: US$0 (the stand-in's usage prices at US$0.00008 in all)
+  in all US$0.849 through the relay; the VM about US$0.10 for its hour
+
+== replay of every journal through this branch's Normalizer (a scratch vitest file, not committed)
+  70 journals (44 relay, 26 stand-in), 6,089 rows, 4,880 from the engine: frame.unknown 0, invalid_frame 0, rows that
+  failed to parse 0, normaliser throws 0. The three transcripts the sweep wrote (terminal-queued's and nested-agents' two
+  sidecars) hold no record type the chain follower lacks; terminal-queued's, backfilled, gives no frame.unknown, and its
+  queued prompt is still a steer at its delivery position (disk.test.ts's case, on this recording).
+== against the committed recordings of the same names (65 files: 42 on 2.1.283 to 2.1.312, the 21 uxwave-tell-direct
+   on 2.1.331, p5-e337-placed and -writes-lost on 2.1.337)
+  frame kinds new on 2.1.337: none (reads.jsonl's session_title_changed is E312's; a thinking_tokens frame in
+  mods-surface-render-sites is an existing kind); fewer thinking_tokens frames on Haiku 5.5; relay-to-child had no
+  tool_progress (its `sleep 45` refused, below).
+  keys gained, all optional and kept by MAWS's loose schemas: `written_at` on every system message and on result and
+  command_lifecycle; init `sandbox_enabled`, `served_by_anthropic`, `ultrathink_available`, `ultrathink_typed_raises`;
+  command_lifecycle `idle`, `wakeup_source`; stream_event `abandoned_blocks`, `owed_rows`, `thinking_display`; assistant
+  `agent_id`, `thinking_display`; user `agent_id`; result `begun_message_ids`, `first_request_cache_read_input_tokens`;
+  task_notification `owned_by_subagent`, `summary_is_report`, `workflow_progress`, `workflow_progress_omitted`,
+  `duration_ms`; task_started `parent_task_id`; the `mcp_message` and `hook_callback` control requests `flush` (and
+  E312's, again). No key was lost: assistant's `wire_tool_inputs` and `thinking_duration_ms` ride on some messages only
+  (a tool use's, a thinking block's), so files differ on them both ways.
+  The sleep guard (E312) refused relay-to-child's and stop-task's leading `sleep` ("Blocked: standalone sleep …"), as on
+  2.1.312.
+  e7-cron's durable job stayed session-only ("Session-only (not written to disk …)"), so no scheduled_tasks.json was
+  written: by 2.1.331 (not in the 2.1.325 bundle) a durable job is saved only when the engine can tell which
+  organization the session is signed in to, which a relay's key cannot say. The committed e7-cron-durable files (2.1.291) stand.
+  Kept as fixtures: none. No recording holds a frame kind or a path the committed fixtures and the p5-e337 four do not.

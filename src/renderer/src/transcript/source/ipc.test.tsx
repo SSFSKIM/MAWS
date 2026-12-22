@@ -2,7 +2,7 @@
 // from `session.eventBatch`, the snapshot from `session.events`, or `fs.agentEvents` for a child), the default
 // `loadSpill` over `fs.readSpill`, and the receipt's rewind interface over `session.rewindFiles`.
 import type { SessionEvent } from '@shared/graph/events';
-import { FOLLOW_RELEASED } from '@shared/graph/history-window';
+import { FOLLOW_RECOVERED, FOLLOW_RELEASED } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, TaskId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, EventName, EventPayload, EventSource, MawsBridge } from '@shared/ipc/schema';
 import { act, render } from '@testing-library/react';
@@ -20,7 +20,7 @@ import { builder, tool, uuid } from '../model/test-events';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../view/context';
 import { RowView } from '../view/rows/Row';
 import { Transcript } from '../view/Transcript';
-import { ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNATTACHED_SOURCE_MS, UNREACHABLE_REASK_MS } from './ipc';
+import { BACKFILL_WAIT_MS, ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNATTACHED_SOURCE_MS, UNREACHABLE_REASK_MS } from './ipc';
 import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
 import { useMachines } from '../../stores/machines'; // P5 O7 M2
@@ -1043,6 +1043,45 @@ describe('ipcSource', () => {
       }
     });
 
+    // A New chat whose engine was started ahead (ticket 851's prestart): Send's record opens the pane while the engine host
+    // still holds the row hidden for its adopt, and refuses the read in its word for a hidden row, naming the bare id
+    // (docs/doperpowers/plans/2026-11-24-prestart-engine.md, Decision Log 11, finding 3).
+    describe('a New chat whose prestart is still being adopted', () => {
+      const HIDDEN = { ok: false, error: { code: 'internal', message: `unknown session ${MAIN_APP}` } } as const;
+
+      it('stays hydrating through the hidden row’s refusal and reads again at the reveal’s status, then goes live', async () => {
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        fake.calls[0].answer(HIDDEN);
+        await settle();
+        expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'hydrating', error: null });
+        fake.emit('session.status', { appSessionId: APP, status: {} as never });
+        await settle();
+        expect(fake.calls.map((call) => call.name)).toEqual(['session.events', 'session.events']);
+        const events = builder();
+        events.turn('u1');
+        fake.calls[1].answer({ ok: true, value: { events: events.events, lastSeq: events.events.length - 1, complete: true } } as never);
+        await hydrated;
+        expect(useTranscriptStore.getState().entries[APP].phase).toBe('live');
+        expect(useTranscriptStore.getState().entries[APP].rows.some((row) => row.kind === 'user')).toBe(true);
+      });
+
+      it('still fails at the watchdog when the row is never revealed', async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        await vi.advanceTimersByTimeAsync(0);
+        fake.calls[0].answer(HIDDEN);
+        await vi.advanceTimersByTimeAsync(KNOWN_WAIT_MS - 1);
+        expect(useTranscriptStore.getState().entries[APP].phase).toBe('hydrating');
+        await vi.advanceTimersByTimeAsync(1);
+        await hydrated;
+        expect(fake.calls).toHaveLength(1);
+        expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'failed', error: HIDDEN.error.message });
+      });
+    });
+
     it('gives up at once when the key detaches while it waits, and fails the key when no sign comes in time', async () => {
       const fake = fakeClient();
       const store = useTranscriptStore.getState();
@@ -1404,6 +1443,86 @@ describe('child source provenance', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  // The transcript index, Stage 2 (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, IX-27): `fs.followState`
+  // does not cross the machine link, and a reload that delivers nothing sends no batch, so the session source reading
+  // another machine's session asks again every REMOTE_FOLLOW_POLL_MS while its last answer was empty and incomplete, and
+  // stops at the first complete one. A session on this machine waits for its signs, as before.
+  it('on another machine: the session read still reading is asked again at REMOTE_FOLLOW_POLL_MS, and no more once complete', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
+    const { parent } = live();
+    const fake = fakeClient();
+    const source = ipcSourceOver(fake.client, REMOTE);
+    const off = source.subscribe(() => {});
+    onTestFinished(off);
+    const snapshot = source.snapshot();
+    const reads = () => fake.calls.filter((call) => call.name === 'session.events').length;
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(REMOTE_FOLLOW_POLL_MS - 1);
+    expect(reads(), 'not before the poll').toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads()).toBe(2);
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(REMOTE_FOLLOW_POLL_MS);
+    expect(reads()).toBe(3);
+    answer(fake, 'session.events', { events: parent, lastSeq: 3, complete: true });
+    await expect(snapshot).resolves.toEqual(parent);
+    await vi.advanceTimersByTimeAsync(10 * REMOTE_FOLLOW_POLL_MS);
+    expect(reads(), 'a complete answer ends the poll').toBe(3);
+  });
+
+  it('on this machine: the session read still reading waits for its signs, with no poll', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { parent } = live();
+    const fake = fakeClient();
+    const source = ipcSourceOver(fake.client, APP);
+    const off = source.subscribe(() => {});
+    onTestFinished(off);
+    const snapshot = source.snapshot();
+    const reads = () => fake.calls.filter((call) => call.name === 'session.events').length;
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(10 * REMOTE_FOLLOW_POLL_MS);
+    expect(reads()).toBe(1);
+    fake.emit('fs.followState', { ...followState('following'), agentId: null });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toBe(2);
+    answer(fake, 'session.events', { events: parent, lastSeq: 3, complete: true });
+    await expect(snapshot).resolves.toEqual(parent);
+  });
+
+  // the panel's scalpel-3#2: a read still not ready when the wait for its backfill is over is no history: the snapshot
+  // fails, retryably, rather than start the window with no cursor over an empty page
+  it('on this machine: the session read still not ready at the backfill wait fails, and starts no pager', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const fake = fakeClient();
+    const source = ipcSourceOver(fake.client, APP);
+    const off = source.subscribe(() => {});
+    onTestFinished(off);
+    const snapshot = source.snapshot();
+    const failed = expect(snapshot).rejects.toThrow(/not read/);
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(BACKFILL_WAIT_MS + 1_000);
+    await failed;
+  });
+
+  it('a child whose parent\'s read is still not ready at the backfill wait fails its hydration, not reads the child working', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const fake = fakeClient();
+    const hydrated = useTranscriptStore.getState().attach(CHILD_KEY, childSource(fake), { agentId: AGENT });
+    onTestFinished(() => useTranscriptStore.getState().detach(CHILD_KEY));
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(BACKFILL_WAIT_MS + 1_000);
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(0);
+    await hydrated.catch(() => undefined);
+    expect(useTranscriptStore.getState().entries[CHILD_KEY]?.phase).toBe('failed');
+    expect(fake.calls.filter((call) => call.name === 'fs.agentEvents')).toHaveLength(0); // the child's transcript not read over it
+  });
+
   // The remote drill-in: a child of another machine's session is read from the session's stream whenever its launch's
   // slice holds the child's start, its end included (main reads that slice in pages the channel carries, while a disk
   // window crosses as one answer), and from its disk transcript only otherwise; a start heard while it is disk-backed (a
@@ -1684,6 +1803,32 @@ describe('child source provenance', () => {
     expect(fake.calls).toHaveLength(2); // following again at once would only be released again
     fake.emit('session.changed', { record: { appId: APP, holder: { kind: 'terminal', pid: 7 } }, cause: 'live', revision: 1 } as never);
     await flush();
+    answer(fake, 'session.events', history);
+    await flush();
+    answer(fake, 'fs.agentEvents', { events: disk, complete: true });
+    await vi.waitFor(() => expect([...useTranscriptStore.getState().entries[CHILD_KEY].state.seen]).toEqual(disk.map((e) => e.id)));
+    expect(useTranscriptStore.getState().entries[CHILD_KEY].phase).toBe('live');
+    useTranscriptStore.getState().detach(CHILD_KEY);
+  });
+
+  // the panel's gap-sweep#2: a child's follow the host read again after its index failed (on an append of the child's
+  // alone) is followed again by the host, and nothing on the parent's record may change to say so: the child is read again
+  // at once, as a rebuild, its rows kept meanwhile
+  it('a follow read again is read again at once: the child refreshed with no change of its session\'s record', async () => {
+    const { parent, child } = live();
+    const disk = onDisk(child);
+    const fake = fakeClient();
+    const history = { events: parent.map((e) => ({ ...e, seq: null })), lastSeq: 0, complete: true };
+    const hydrated = useTranscriptStore.getState().attach(CHILD_KEY, childSource(fake), { agentId: AGENT });
+    answer(fake, 'session.events', history);
+    await flush();
+    answer(fake, 'fs.agentEvents', { events: disk.slice(0, 2), complete: true });
+    await hydrated;
+    const rows = useTranscriptStore.getState().entries[CHILD_KEY].rows.length;
+    fake.emit('fs.followState', { ...followState('stopped'), message: FOLLOW_RECOVERED });
+    await flush();
+    expect(fake.calls.length).toBeGreaterThan(2); // read again now, with no `session.changed`
+    expect(useTranscriptStore.getState().entries[CHILD_KEY].rows.length).toBe(rows); // a rebuild, staged: no reset
     answer(fake, 'session.events', history);
     await flush();
     answer(fake, 'fs.agentEvents', { events: disk, complete: true });

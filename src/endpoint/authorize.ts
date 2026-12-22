@@ -57,9 +57,12 @@
 // nothing for, of an app session it has never seen a record for (`handedOff`, kept on disk), the record read is the
 // bridge, `{owners: [the spawner], access: 'private'}`, so the spawner holds the session and nobody else does (the
 // machine's owners included, as on a session with no record). Once a record was seen, it decides, and a missing one is
-// `grade` for everyone. The spawner comes from the spine record placement read (a query's, from its placement in
-// queries.ts), kept in the decision's reads: every reader of the record in one decision sees the same answer, and the
-// bridge's standing is part of what `recordsMoved` compares, so a record arriving mid-decision takes the decision again.
+// `grade` for everyone; a first record the endpoint holds early, while the engine host says whether it is a hidden
+// prestart's, is not yet seen in this process until it is processed or dropped (members.ts; the prestart plan's
+// Decision Log 21), so the bridge stands through the hold. The spawner comes from the spine record placement read (a
+// query's, from its placement in queries.ts), kept in the decision's reads: every reader of the record in one decision
+// sees the same answer, and the bridge's standing is part of what `recordsMoved` compares, so a record arriving
+// mid-decision (or a hold settling) takes the decision again.
 //
 // P5 O7 M6: the `each-session` rule's second half (`ranks`). A row it governs is admitted at step 4 at `list`, for the
 // machine; what it answers is then cut per session, at the registry's grade, by a check that reads the session's record

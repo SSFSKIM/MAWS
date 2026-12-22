@@ -6,8 +6,8 @@
 // sessions of its own that have not ended has a second control, its disclosure, as an Agents row has: `(+N)` while
 // closed, then an arrow. The row and its disclosure are two controls, neither inside the other.
 //
-// `onOpen` is the drill-in's hook (M3): given, a button laid over the whole row opens the peer, as an Agents row's
-// does; absent, the row opens nothing and is not a control.
+// `onOpen` is the drill-in's hook (M3): a button laid over the whole row opens the peer in the panel, as an Agents
+// row's does; absent, the row opens nothing and is not a control.
 import { useId } from 'react';
 import type { MachineRef } from '@shared/machine/ref';
 import type { Peer } from '@shared/peers/model';

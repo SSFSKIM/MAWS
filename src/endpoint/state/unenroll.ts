@@ -13,6 +13,7 @@
 // (`moveRecordsAside`, `EndpointState.claimRecords`). The key-without-ledger rule never touches them.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
+import { assertPrivateDirectory } from '@shared/host/private-path';
 import { removeFile, syncDirectory, writeAtomic } from './files';
 
 /** The name of a directory things are moved aside to, by the time of the move. */
@@ -22,10 +23,31 @@ export const STALE_DIRECTORY = (now: number) => `stale-${new Date(now).toISOStri
 const PRIVATE = ['provisioning.json', 'machine-key.json', 'delegation.json'] as const;
 /** The records RL10 keeps by project and position, and the marker naming the authority they were made under. */
 const RECORDS = ['signatures', 'inbound', 'records-authority.json'] as const;
-/** The hosted store's files (H2), and Fleet View's reader's (FV2), each made under one enrollment: moved aside at an unenrolment and under another authority. */
-const STORE = ['store-synced.json', 'store-answered.json', 'fleet-kept.json'] as const;
+/** The hosted store's files (H2), Fleet View's reader's (FV2), the board kind's notice key (H3) and the question kind's secret (H4), each made under one enrollment: moved aside at an unenrolment and under another authority. */
+const STORE = ['store-synced.json', 'store-answered.json', 'fleet-kept.json', 'store-task-key.json', 'question-secret.json'] as const;
 /** The enrollment's other files and directories, moved aside. */
 const MOVED = ['grants.json', 'enrollment.json', 'org.json', 'legacy.json', 'listings.json', 'notified.json', 'sheet-counted.json', 'retirement.json', 'projects-held.json', ...STORE] as const;
+
+/**
+ * The message kind's journal (the hosted store's H5, M2; src/endpoint/message/journal.ts), a subdirectory an enrollment
+ * under it. Destroyed, never moved aside: it is the one store file that holds text, nothing prunes a file set aside, and
+ * sminos's resend fills a new one.
+ */
+export const MESSAGES = 'messages';
+
+/**
+ * Removes `dir/messages/` and everything under it where it is a private directory of its own; true where it removed
+ * one. Where it is absent it makes nothing; where it is a link, another uid's or more open than 0700 it is left as it is
+ * and the reason thrown as a PrivatePathError, so nothing is followed. A link under it is removed, never followed.
+ */
+export function removeMessagesDirectory(dir: string, uid?: number): boolean {
+  const path = join(dir, MESSAGES);
+  if (fs.lstatSync(path, { throwIfNoEntry: false }) === undefined) return false;
+  assertPrivateDirectory(path, { uid });
+  fs.rmSync(path, { recursive: true, force: true });
+  syncDirectory(dir);
+  return true;
+}
 
 /** The `stale-*` directories directly under `dir` (a symlink of that name is none). */
 export function staleDirectories(dir: string): string[] {

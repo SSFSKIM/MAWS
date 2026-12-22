@@ -28,7 +28,9 @@
 // - Idle. An `ended('unavailable')` is a placed session that isn't live (released as idle, or the host parked): the stream
 //   is `idle`, its status forgotten. Each try of a subscription places the session on the machine's engine host (waking a
 //   parked one) and reports the session as watched, which restarts the machine's park clock (O5's landing audit), so it
-//   is not tried again blindly. While the session's checkout feed carries its record (`followed`, P5 O7 M4), it is
+//   is not tried again blindly. A run's subscription refused `grade` with the record had, before any was granted (the
+//   machine's endpoint holding a session it has just seen sminos's first record of closed for a moment), is subscribed
+//   again on the record read's steps, the lane awaiting, then ends as any. While the session's checkout feed carries its record (`followed`, P5 O7 M4), it is
 //   subscribed again from its cursor only when the record says it runs (its holder `self`) or names another engine
 //   session (`recordChanged`), or when the feed opens again (`kick`: what changed meanwhile went untold). Without such a
 //   feed (a peer without `rl2.feeds`) it is tried on a backoff from 1 s doubling to `idleProbeMaxMs`, well past the
@@ -181,6 +183,12 @@ export class RemoteSession {
   #timer: ReturnType<typeof setTimeout> | null = null;
   /** A record said the session runs while the try out was not yet answered: one more try once it ends. */
   #started = false;
+  /** A subscription of this run has had its `subbed`: a `grade` after it ends the stream as any reason does (`#ended`). */
+  #subbedThisRun = false;
+  /** This run's subscriptions refused `grade` with the record had, before any was granted, each subscribed again (`#ended`). */
+  #refusedWhileOpening = 0;
+  /** One of them is to be subscribed again: the lane awaits its answer, so its machine's round doesn't settle meanwhile. */
+  #resubscribing = false;
   /** The subscription out has had its `subbed`. */
   #answered = false;
   /** The UX wave, U9 (M5): the subscription out is unanswered: since it was made, or since main's word of a loss. */
@@ -227,6 +235,8 @@ export class RemoteSession {
     if (this.state.ended === 'removed' && this.link.refusal() !== null) return;
     this.#halt();
     this.#running = true;
+    this.#subbedThisRun = false;
+    this.#refusedWhileOpening = 0;
     this.state.stream = 'opening';
     this.state.ended = null;
     if (this.#offs.length === 0) this.#offs = [this.link.onState(() => this.publish()), this.link.onCaps(() => this.publish())];
@@ -256,7 +266,7 @@ export class RemoteSession {
    */
   standing(): LaneStanding | null {
     if (!this.#running) return null;
-    if (this.#sub !== null && this.#awaiting) return 'awaiting';
+    if ((this.#sub !== null && this.#awaiting) || this.#resubscribing) return 'awaiting';
     if (this.state.record === null && this.state.stream !== 'ended') return 'placing';
     return 'quiet';
   }
@@ -442,6 +452,7 @@ export class RemoteSession {
   // ---- The stream ------------------------------------------------------------------------------------------------------
 
   #subscribe(): void {
+    this.#resubscribing = false;
     const token = {};
     this.#token = token;
     this.#answered = false;
@@ -459,6 +470,7 @@ export class RemoteSession {
         this.#answered = true;
         this.#awaiting = false;
         this.#backoffMs = this.#deps.timing.idleRetryMs[0];
+        this.#subbedThisRun = true;
         this.state.launch = at.epoch;
         this.#tellPendingGap();
         // A `missing` stream goes on from what the machine still has of the launch: the hole ends at the first event it
@@ -539,6 +551,23 @@ export class RemoteSession {
     // P5 O7 M8: the machine ended it past its notices' bound; the session runs on, so it is opened again from where
     // it stood, and that opening asks for the completions it missed
     if (reason === 'behind') return this.#behind();
+    // The run's first subscription refused `grade` though the machine gave the record a moment before (the same `view`):
+    // its endpoint holds a session closed to every reader while it can't yet decide on sminos's first record of it
+    // (src/endpoint/rl10/members.ts, `#firstSight`), which a session just started there meets. Subscribed again on the
+    // record read's steps, the lane awaiting meanwhile (nothing is said of it, so its machine's round waits); once they
+    // are spent, or after a subscription of the run was granted, it ends as any reason does.
+    const { recordRetryMs } = this.#deps.timing;
+    if (reason === 'grade' && this.state.record !== null && !this.#subbedThisRun && this.#refusedWhileOpening < recordRetryMs.length) {
+      const delay = recordRetryMs[this.#refusedWhileOpening];
+      this.#refusedWhileOpening += 1;
+      this.#resubscribing = true;
+      this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: its subscription refused grade with its record had; subscribed again in ${delay} ms`);
+      this.#timer = setTimeout(() => {
+        this.#timer = null;
+        if (this.#running && this.#sub === null) this.#subscribe();
+      }, delay);
+      return;
+    }
     this.state.status = null;
     if (reason !== 'unavailable') {
       this.state.stream = 'ended';
@@ -806,6 +835,7 @@ export class RemoteSession {
   /** Every timer, subscription and wait of the run before. */
   #halt(): void {
     this.#token = {};
+    this.#resubscribing = false;
     this.#started = false;
     this.#pendingGap = null; // the next subscription's opening from the cursor says it again
     if (this.#sub !== null) this.#cursor = this.#sub.cursor() ?? this.#cursor;

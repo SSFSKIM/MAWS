@@ -103,4 +103,9 @@ export const ENDPOINT_CAPABILITIES = [
   // channel whose device listed it too (`Endpoint.sheetCardsListed`). Never listed while `rl2.sheet` is withheld. A page
   // asks a machine nothing of the sheet unless its `h2` listed it.
   'rl2.sheet-cards',
+  // Board 951 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-18; perf-under-load M14's confirming
+  // review): this endpoint reads `session.acquire`'s `speculative` option, the keystroke's acquisition in a released
+  // session; a device sends a machine that option only when its `h2` listed it (SPECULATIVE_ACQUIRE_CAPABILITY), since an
+  // older one refuses the field as malformed.
+  'rl2.speculative-acquire',
 ] as const;

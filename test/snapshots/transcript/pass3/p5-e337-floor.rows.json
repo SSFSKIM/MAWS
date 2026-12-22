@@ -1,0 +1,46 @@
+[
+  {
+    "at": "2026-12-07T02:44:20.991Z",
+    "id": "time:turn:35edc2aa-2d76-469b-af3e-c488d25b2729",
+    "kind": "time",
+    "label": "Dec 7, 2026 2:44 AM",
+    "turnId": "turn:35edc2aa-2d76-469b-af3e-c488d25b2729"
+  },
+  {
+    "at": "2026-12-07T02:44:20.991Z",
+    "attachments": [],
+    "dropped": false,
+    "editable": true,
+    "id": "user:35edc2aa-2d76-469b-af3e-c488d25b2729",
+    "kind": "user",
+    "lines": 1,
+    "messageUuid": "35edc2aa-2d76-469b-af3e-c488d25b2729",
+    "placeholders": [],
+    "steer": false,
+    "text": "Reply with exactly E337 OK",
+    "turnId": "turn:35edc2aa-2d76-469b-af3e-c488d25b2729"
+  },
+  {
+    "at": "2026-12-07T02:44:21.345Z",
+    "blockIndex": 0,
+    "id": "text:msg_stub_3:0",
+    "kind": "assistant_text",
+    "live": false,
+    "markdown": "E337 OK",
+    "messageUuid": "9c7229c8-a766-4b33-ba66-74c7b0d07903",
+    "model": "claude-haiku-5-5",
+    "phase": "answer",
+    "turnId": "turn:35edc2aa-2d76-469b-af3e-c488d25b2729"
+  },
+  {
+    "at": "2026-12-07T02:44:21.971Z",
+    "attempt": null,
+    "id": "error:replay:journal:32:0",
+    "kind": "error",
+    "lostAttentionCount": 0,
+    "scope": "exit",
+    "severity": "notice",
+    "text": "Session process exited (unknown)",
+    "turnId": null
+  }
+]

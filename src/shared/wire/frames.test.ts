@@ -245,8 +245,8 @@ describe('wire frames reject malformed input', () => {
       'model_consent_fallback' /* P5 E312 */, 'model_fallback' /* P5 E312 */, 'model_refusal_fallback',
       'model_refusal_no_fallback', 'notification', 'peer_message_hold', 'per_turn_effort_changed' /* P5 E312 */,
       'permission_check_status' /* P5 E312 */, 'permission_denied', 'session_state_changed', 'session_title_changed' /* P5 E312 */,
-      'status', 'task_notification', 'task_progress', 'task_started', 'task_updated', 'thinking_tokens',
-      'ui_focus' /* R2 */, 'ui_invalidate', 'ui_log', 'ui_panes' /* R2 */, 'ui_scroll' /* R2 */, 'ui_status', 'ui_toast', // R1
+      'session_writes_lost' /* P5 E337 */, 'status', 'task_notification', 'task_progress', 'task_started', 'task_updated', 'thinking_tokens',
+      'ui_focus' /* R2 */, 'ui_invalidate', 'ui_log', 'ui_panes' /* R2 */, 'ui_placed' /* P5 E337 */, 'ui_scroll' /* R2 */, 'ui_status', 'ui_toast', // R1
       'vcs_state_changed' /* P5 E312 */,
     ]);
   });
@@ -284,5 +284,29 @@ describe('wire frames type the normal-use frames of 2.1.312', () => {
   it('keeps the open sets open: a vcs kind and a forge the engine adds later still parse', () => {
     expect(() => parseStdoutFrame({ ...envelope, subtype: 'vcs_state_changed', kind: 'cherry_pick', cwd: '/repo' })).not.toThrow();
     expect(() => parseStdoutFrame({ ...envelope, subtype: 'code_change_published', ...frames.code_change_published, provider: 'gerrit', action: 'started' })).not.toThrow();
+  });
+});
+
+// P5 E337 (findings-p5-e337-engine.txt): the same for 2.1.337, with the same rule; a frame mapped to none keeps the keys
+// its registry entry requires.
+describe('wire frames type the normal-use frames of 2.1.337', () => {
+  const envelope = { type: 'system', uuid: 'u-1', session_id: 's-1', written_at: '2026-12-06T00:00:00.000Z' };
+  const frames: Record<string, Record<string, unknown>> = {
+    session_writes_lost: { error_code: 'ENOSPC', lost: ['transcript', 'global_config'], transcript_session_ids: ['s-1'] },
+    ui_placed: { rows: [{ plugin: 'notes', id: 'r1', request_id: 'p-1', after_uuid: 'm-1' }, { plugin: 'notes', id: 'r0', request_id: 'p-0' }] },
+  };
+
+  it.for(Object.entries(frames))('parses %s whole, unknown keys kept', ([subtype, fields]) => {
+    const frame = { ...envelope, subtype, ...fields, later_key: 1 };
+    expect(parseStdoutFrame(frame)).toEqual(frame);
+  });
+
+  it.for([['session_writes_lost', 'error_code'], ['session_writes_lost', 'lost'], ['ui_placed', 'rows']])('rejects %s without %s', ([subtype, key]) => {
+    const rest = Object.fromEntries(Object.entries(frames[subtype!]!).filter(([name]) => name !== key));
+    expect(() => parseStdoutFrame({ ...envelope, subtype, ...rest })).toThrow(z.ZodError);
+  });
+
+  it('keeps the open sets open: a code and a kind of write the engine adds later still parse', () => {
+    expect(() => parseStdoutFrame({ ...envelope, subtype: 'session_writes_lost', error_code: 'EIO', lost: ['settings'] })).not.toThrow();
   });
 });

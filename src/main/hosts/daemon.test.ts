@@ -39,8 +39,8 @@ import {
 
 let home: string;
 let managers: FakeManagers;
-const PACKAGED = { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js' };
-const CHECKOUT = { runtime: '/Users/u/src/MAWS/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', entry: '/Users/u/src/MAWS/out/main/mawsd.js' };
+const PACKAGED = { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js', electron: true };
+const CHECKOUT = { runtime: '/Users/u/src/MAWS/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', entry: '/Users/u/src/MAWS/out/main/mawsd.js', electron: true };
 const LABEL = 'dev.maws.mawsd';
 const plistPath = () => join(home, 'Library', 'LaunchAgents', `${LABEL}.plist`);
 const defaultProfile = () => join(home, 'Library', 'Application Support', 'MAWS');
@@ -121,12 +121,26 @@ describe('the launch table', () => {
 
   it('packaged, main profile, a unit running another bundle: repaired to run this one, loaded again, started', async () => {
     await installUnit();
-    const moved = { runtime: '/Applications/MAWS 2.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS 2.app/Contents/Resources/app.asar/out/main/mawsd.js' };
+    const moved = { runtime: '/Applications/MAWS 2.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS 2.app/Contents/Resources/app.asar/out/main/mawsd.js', electron: true };
     expect(unitRunsThisApp({ profileDir: defaultProfile(), program: moved }, deps())).toBe(false);
     expect(await settle(resolveLaunch({ env: {}, packaged: true, profileDir: defaultProfile(), program: moved }, deps()))).toEqual(unit);
     expect(managers.changes()).toEqual([`launchctl bootout gui/501/${LABEL}`, `launchctl bootstrap gui/501 ${plistPath()}`, `launchctl kickstart gui/501/${LABEL}`]);
     expect(readFileSync(plistPath(), 'utf8')).toContain('/Applications/MAWS 2.app/Contents/Resources/app.asar/out/main/mawsd.js');
     expect(unitRunsThisApp({ profileDir: defaultProfile(), program: moved }, deps())).toBe(true);
+  });
+
+  // MAWS #1048: a LaunchAgent an older build wrote, the same but for --no-memory-pool, takes it at the next packaged
+  // launch's install: launchd reads a plist only at a bootstrap, so the loaded job is booted out and bootstrapped again
+  it('packaged, main profile, a unit an older build wrote without --no-memory-pool: rewritten with it, loaded again, started', async () => {
+    await installUnit();
+    const ours = readFileSync(plistPath(), 'utf8');
+    expect(ours).toContain('<string>--disable-sigusr1</string>\n\t\t<string>--no-memory-pool</string>\n');
+    writeFileSync(plistPath(), ours.replace('\t\t<string>--no-memory-pool</string>\n', '')); // as the build before wrote it
+    expect(unitRunsThisApp({ profileDir: defaultProfile(), program: PACKAGED }, deps())).toBe(false);
+    expect(await launchMain(true)).toEqual(unit);
+    expect(managers.changes()).toEqual([`launchctl bootout gui/501/${LABEL}`, `launchctl bootstrap gui/501 ${plistPath()}`, `launchctl kickstart gui/501/${LABEL}`]);
+    expect(readFileSync(plistPath(), 'utf8')).toBe(ours);
+    expect(unitRunsThisApp({ profileDir: defaultProfile(), program: PACKAGED }, deps())).toBe(true);
   });
 
   it('unpackaged, main profile, a unit installed and loaded: started and welcomed: unit, the unit never written', async () => {
@@ -499,26 +513,32 @@ describe('main’s hosts', () => {
   const env = { PATH: '/usr/bin', MAWS_HOST_MODE: 'daemon', MAWS_E2E: '1', MAWS_E2E_BUILD_ID: 'stale', MAWS_E2E_WIRE_MAJOR: '4', NODE_OPTIONS: '--inspect' };
 
   it('start a private mawsd as the supervisor is started, the e2e seams in its environment', () => {
-    const start = daemonStart('private', { paths, modules, execPath: '/app/Electron', env, packaged: false, unitStart: () => {} });
+    const start = daemonStart('private', { paths, modules, execPath: '/app/Electron', electron: true, env, packaged: false, unitStart: () => {} });
     expect(start).toEqual({
       kind: 'spawn',
       command: '/app/Electron',
-      args: ['--disable-sigusr1', '/app/out/main/mawsd.js', 'run', '--private', '--dir', '/tmp/p/ud/mawsd'],
+      args: ['--disable-sigusr1', '--no-memory-pool', '/app/out/main/mawsd.js', 'run', '--private', '--dir', '/tmp/p/ud/mawsd'],
       env: { PATH: '/usr/bin', MAWS_E2E: '1', MAWS_E2E_BUILD_ID: 'stale', MAWS_E2E_WIRE_MAJOR: '4', ELECTRON_RUN_AS_NODE: '1', MAWS_USER_DATA: '/tmp/p/ud' },
       argv0: 'mawsd',
     });
   });
 
+  // MAWS #1048: the option is the Electron binary's alone; a plain Node runtime would refuse to start on it
+  it('start a private mawsd on a plain Node runtime without --no-memory-pool', () => {
+    const start = daemonStart('private', { paths, modules, execPath: '/opt/node/bin/node', electron: false, env, packaged: false, unitStart: () => {} });
+    expect(start).toMatchObject({ kind: 'spawn', command: '/opt/node/bin/node', args: ['--disable-sigusr1', '/app/out/main/mawsd.js', 'run', '--private', '--dir', '/tmp/p/ud/mawsd'] });
+  });
+
   it('ask the unit to start the default profile’s', async () => {
     const unitStart = vi.fn();
-    const start = daemonStart('unit', { paths, modules, execPath: '/app/Electron', env, packaged: true, unitStart });
+    const start = daemonStart('unit', { paths, modules, execPath: '/app/Electron', electron: true, env, packaged: true, unitStart });
     expect(start.kind).toBe('unit');
     await (start as { start(): Promise<void> }).start();
     expect(unitStart).toHaveBeenCalledOnce();
   });
 
   it('are three detached transports, one per relay socket, serving any build, relayed, waiting the start budget for a welcome', () => {
-    const start = daemonStart('private', { paths, modules, execPath: '/app/Electron', env, packaged: false, unitStart: () => {} });
+    const start = daemonStart('private', { paths, modules, execPath: '/app/Electron', electron: true, env, packaged: false, unitStart: () => {} });
     const specs = daemonHostSpecs(paths, start, modules, env);
     expect(Object.keys(specs)).toEqual(['engine-host', 'pty-host', 'machine']);
     const socket = { 'engine-host': 'engine-host.sock', 'pty-host': 'pty-host.sock', machine: 'machine.sock' } as const;
@@ -539,7 +559,7 @@ describe('main’s hosts', () => {
   });
 
   it('give the machine host the spine’s command budgets, and the engine and pty hosts none (the panel’s sweep#3)', () => {
-    const start = daemonStart('private', { paths, modules, execPath: '/app/Electron', env, packaged: false, unitStart: () => {} });
+    const start = daemonStart('private', { paths, modules, execPath: '/app/Electron', electron: true, env, packaged: false, unitStart: () => {} });
     const budgets = { 'session.takeOver': 40_000 };
     const specs = daemonHostSpecs(paths, start, modules, env, budgets);
     expect(specs.machine!.requestBudgetsMs).toEqual(budgets);
@@ -550,7 +570,7 @@ describe('main’s hosts', () => {
   // P5 O16 M3c fix wave 2 (D63; concern 1): the engine host's transport alone holds its start budget while `mawsd`
   // reports its engine host draining (engine-handover.ts), so the relay's held hello stops nothing and fails nothing
   it('give the engine host’s transport alone the handover wait', () => {
-    const start = daemonStart('private', { paths, modules, execPath: '/app/Electron', env, packaged: false, unitStart: () => {} });
+    const start = daemonStart('private', { paths, modules, execPath: '/app/Electron', electron: true, env, packaged: false, unitStart: () => {} });
     const handingOverAt = () => Date.now();
     const specs = daemonHostSpecs(paths, start, modules, env, undefined, handingOverAt);
     expect(specs['engine-host']!.detached!.handingOverAt).toBe(handingOverAt);

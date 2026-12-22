@@ -108,7 +108,7 @@ describe('admit', () => {
 });
 
 describe('the door', () => {
-  const ctx = { recorded: new Date().toISOString(), files: new Map() };
+  const ctx = { recorded: new Date().toISOString(), files: new Map(), holds: () => true };
   /** The press admitted, as the road admits it first, then handed to the door. */
   const run = async (w: ReturnType<typeof world>, p: Press, answer?: FleetActRun) => {
     if (answer !== undefined) w.source.run = answer;
@@ -127,6 +127,14 @@ describe('the door', () => {
     expect(w.source.written[0]).toMatch(/^\{"v":1,/);
     expect(answer).toEqual({ is: 'receipt', receipt: w.source.ledger.get(KEY)!.verdict });
     expect(w.source.applied).toEqual([KEY]);
+  });
+
+  it('runs nothing where the engine’s judgment of the press no longer holds at the launch (MAWS #1074)', async () => {
+    const w = world();
+    const p = press([line('add')]);
+    expect((await w.channel.admit(p)).ok).toBe(true);
+    expect(await w.channel.door(p, { ...ctx, holds: () => false })).toEqual({ is: 'wait', why: 'not-started' });
+    expect([w.source.written, w.source.applied]).toEqual([[], []]);
   });
 
   it('runs nothing at a door other than the one its admission proved: sminos rolled back to set 2 between the two', async () => {

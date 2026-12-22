@@ -1,8 +1,8 @@
 // Question sheet records for tests (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §E): a fixture of
 // the pinned set seeded under a scratch sminos home, and a fixture's outcome staged for the stand-in door
 // (test/support/fake-sminos-cli.mjs) to replay. The fixtures are read in place and never edited.
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, truncateSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, renameSync, truncateSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 export const SHEET_FIXTURES = join(__dirname, '../fixtures/sheet/set/fixtures');
 export const FAKE_SMINOS = join(__dirname, 'fake-sminos-cli.mjs');
@@ -12,23 +12,25 @@ const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'
 export const fixtureSession = (name: string): string => (readJson(join(SHEET_FIXTURES, name, 'case.json')) as { session: string }).session;
 
 /**
- * The model this build's reader computes from one side of a fixture (the question sheet's C10, §W11, J10): the case's
- * `earlier.<side>.json` where the set publishes one, else its `show.<side>.json`. A case new in version 4 holds a
- * press's line or what a press left, and its `show.*` is what a reader of that version prints; its `earlier.*` is what
- * a reader of version 3, which this build's is, computes from the same record. Null where the side has no record.
+ * The model this build's reader computes from one side of a fixture: the case's `show.<side>.json`, what a reader of the
+ * set's version 6 prints (the hosted store's H4 made MAWS's reader one of version 4, the question sheet's C9 one of
+ * version 6: a video's `changed`). A case new in version 4, 5 or 6 also publishes `earlier.<side>.json`, what a reader of
+ * the version before computes from the same record, which no reader of this build is (src/shared/sheet/video.test.ts
+ * holds version 6's to what this one computes less a video's `changed`). Null where the side has no record.
  */
 export function readerModel(name: string, side: 'before' | 'after'): unknown {
-  const earlier = join(SHEET_FIXTURES, name, `earlier.${side}.json`);
-  return readJson(existsSync(earlier) ? earlier : join(SHEET_FIXTURES, name, `show.${side}.json`));
+  return readJson(join(SHEET_FIXTURES, name, `show.${side}.json`));
 }
 
 /**
  * A seeded record: a fixture's `before` record under `<home>/sheet/`, its inbox cut to the offset its `state.json`
  * records. A fixture's `before` holds the inbox lines its step is about to apply; copied whole, those answers would
  * already stand queued. `as` seeds it as another session's record (its directory and its `state.json`'s `session`), so
- * one fixture can stand for two sessions of a launch. Answers the record's session.
+ * one fixture can stand for two sessions of a launch. Answers the record's session. `files` (the question sheet's C9,
+ * Track V): bytes written into the record by their path in it (`refs/<sha256>`, `videos/<sha256>`) before any reader sees
+ * the record, so a file its state names is there when the state is.
  */
-export function seedRecord(home: string, name: string, side: 'before' | 'after' = 'before', as?: string, edit?: (state: StoredState) => StoredState): string {
+export function seedRecord(home: string, name: string, side: 'before' | 'after' = 'before', as?: string, edit?: (state: StoredState) => StoredState, files: Record<string, Buffer> = {}): string {
   const fixture = fixtureSession(name);
   const session = as ?? fixture;
   const from = join(SHEET_FIXTURES, name, side, 'sheet', fixture);
@@ -36,8 +38,12 @@ export function seedRecord(home: string, name: string, side: 'before' | 'after' 
   mkdirSync(join(home, 'sheet'), { recursive: true });
   // `edit` (the question sheet's C5, M5): the record is made whole beside its place, its `state.json` the edit's, and
   // moved there in one rename, so no reader sees the fixture's own state first
-  const made = edit === undefined ? record : join(home, 'sheet', `${session}.seed`);
+  const made = edit === undefined && Object.keys(files).length === 0 ? record : join(home, 'sheet', `${session}.seed`);
   cpSync(from, made, { recursive: true });
+  for (const [path, bytes] of Object.entries(files)) {
+    mkdirSync(dirname(join(made, path)), { recursive: true });
+    writeFileSync(join(made, path), bytes);
+  }
   const state = readJson(join(made, 'state.json')) as StoredState & { inbox: { offset: number } };
   if (as !== undefined || edit !== undefined) writeFileSync(join(made, 'state.json'), JSON.stringify((edit ?? ((same: StoredState) => same))({ ...state, session })));
   const { inbox } = state;

@@ -33,11 +33,17 @@
 // once its invalidations are out: each connection counts only what was watched on it.
 //
 // The O6 link's watches of another machine's session are not given back here (O7's, with the link's reconnect).
+//
+// perf-under-load M19 (board 951; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §7a, DL-53): a watch
+// says whether its holder is shown. The units are kept per (directory, kind), so an unwatch ends the newest unit of its
+// own kind and a shown hold is never given back for a listed one. A mawsd older than GIT_WATCH_SHOWN_MINOR is sent no
+// `shown` (it reads every watch as shown, as before), judged at each send by the daemon's welcome.
 import { REQUEST_TIMEOUT_MS, type HostSupervisor } from '@shared/host/host-supervisor';
 import { endableClientRef, type ClientRef, type EndableClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandResult } from '@shared/ipc/schema';
 import type { FilesChanged } from '@shared/ipc/schema/files';
+import { GIT_WATCH_SHOWN_MINOR } from '@shared/ipc/schema/git'; // perf-under-load M19
 
 export interface WatchReplay {
   owns(name: string): boolean; // git.watch and git.unwatch: main's host dispatch routes a page's call through `dispatch`
@@ -48,7 +54,7 @@ export interface WatchReplay {
 }
 
 export interface WatchReplayOptions {
-  hosts: Pick<HostSupervisor, 'dispatch' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot'>;
+  hosts: Pick<HostSupervisor, 'dispatch' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'peer'>;
   emit(name: 'files.changed', payload: FilesChanged): void;
   budgetsMs?: Readonly<Partial<Record<CommandName, number>>>; // the machine host's (COMMAND_BUDGETS_MS): a page's watch is answered within git.watch's
 }
@@ -72,12 +78,14 @@ interface Entry {
 }
 
 interface Page {
-  readonly git: Map<string, Entry>; // by directory
+  readonly git: Map<string, Entry>; // by directory and kind (entryKey)
   readonly files: Map<string, { appSessionId: FilesChanged['appSessionId']; path: string; count: number }>; // by session and directory
   off(): void;
 }
 
 const OWNED: ReadonlySet<string> = new Set(['git.watch', 'git.unwatch']);
+// M19: a watch's entry, by its directory and whether its holder is shown (absent: shown)
+const entryKey = (input: { directory: string; shown?: boolean }) => `${input.shown === false ? 'listed' : 'shown'}\n${input.directory}`;
 const ok: Answer = { ok: true, value: undefined as never };
 
 export function createWatchReplay({ hosts, emit, budgetsMs }: WatchReplayOptions): WatchReplay {
@@ -110,8 +118,11 @@ export function createWatchReplay({ hosts, emit, budgetsMs }: WatchReplayOptions
     const on = connection;
     unit.state = 'sent';
     entry.sending = unit;
+    // M19: `shown` only to a mawsd that reads it
+    const knows = (hosts.peer('machine')?.minor ?? -1) >= GIT_WATCH_SHOWN_MINOR;
+    const { shown, ...older } = entry.input;
     void hosts
-      .dispatch('machine', 'git.watch', entry.input, unit.ref)
+      .dispatch('machine', 'git.watch', knows || shown === undefined ? entry.input : older, unit.ref)
       .catch((error: unknown): Answer => ({ ok: false, error: ipcError('internal', error instanceof Error ? error.message : String(error)) }))
       .then((result) => answered(entry, unit, on, result));
   }
@@ -166,10 +177,11 @@ export function createWatchReplay({ hosts, emit, budgetsMs }: WatchReplayOptions
     const page = pageOf(client);
     if (page === null || stopped) return Promise.resolve({ ok: false, error: ipcError('internal', 'the page ended before it was watched') });
     if (crashed) return Promise.resolve(unavailable());
-    let entry = page.git.get(input.directory);
+    const key = entryKey(input);
+    let entry = page.git.get(key);
     if (!entry) {
-      const created: Entry = { input, units: [], sending: null, forget: () => void (page.git.get(input.directory) === created && page.git.delete(input.directory)) };
-      page.git.set(input.directory, (entry = created));
+      const created: Entry = { input, units: [], sending: null, forget: () => void (page.git.get(key) === created && page.git.delete(key)) };
+      page.git.set(key, (entry = created));
     }
     const unit: Unit = { ref: endableClientRef(`${client.id}~git.watch.${++ordinal}`), state: 'queued', removed: false, request: null, deadline: null };
     const result = new Promise<Answer>((resolve) => (unit.request = resolve));
@@ -181,7 +193,7 @@ export function createWatchReplay({ hosts, emit, budgetsMs }: WatchReplayOptions
   }
 
   function unwatch(input: CommandInput<'git.unwatch'>, client: ClientRef): Answer {
-    const entry = pages.get(client.id)?.git.get(input.directory);
+    const entry = pages.get(client.id)?.git.get(entryKey(input));
     const unit = entry?.units.at(-1);
     if (!entry || !unit) return ok;
     const inFlight = entry.sending === unit;

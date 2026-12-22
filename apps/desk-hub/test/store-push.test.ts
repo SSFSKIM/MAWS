@@ -197,6 +197,42 @@ describe('a notice', () => {
     expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'question', 'q-1', 'notice-q-0001', 'sess-q'), noticeTo(otherStore, m, 'question', 'q-1', 'notice-q-0001', 'sess-q')]));
   });
 
+  it('of a sheet is its question’s own id, known by the record it came on: each sheet’s `q1` is pushed once, a resend is not, a newer question is (H4, M1)', async () => {
+    const m = await machine();
+    await m.sync('question', []);
+    // A sheet's record is its storage session; the session its envelope names is the keeper's.
+    const sheet = (storage: string, notice: string, body: Record<string, unknown> = { asked: notice }) =>
+      wholeRecord('question', storage, body, { whose: sessionOf(`${storage}-keeper`, [owner.id]), notice: { id: notice, line: `${storage} line` } });
+    const toOwner = (storage: string, notice: string) => [noticeTo(ownerAll, m, 'question', storage, notice, `${storage}-keeper`)];
+    expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q1')]), 1)).toEqual(toOwner('sheet-a', 'q1'));
+    // Another sheet's first question has the same id: news on its own record.
+    expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q1'), sheet('sheet-b', 'q1')]), 1)).toEqual(toOwner('sheet-b', 'q1'));
+    // The question rewritten, or the sheet sent again under another digest with the same id: nothing.
+    expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q1', { asked: 'q1', revision: 2 }), sheet('sheet-b', 'q1')]), 0)).toEqual([]);
+    expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q2'), sheet('sheet-b', 'q1')]), 1)).toEqual(toOwner('sheet-a', 'q2'));
+    expect((await hub.storeView(m.ref)).notices.filter((n) => n.kind === 'question')).toEqual([
+      { kind: 'question', notice: 'q1', record: 'sheet-a' },
+      { kind: 'question', notice: 'q1', record: 'sheet-b' },
+      { kind: 'question', notice: 'q2', record: 'sheet-a' },
+    ]);
+    // A sheet that leaves takes its ids with it, and returning under the same question id is pushed once more.
+    expect(await pushesOf(() => m.sync('question', [sheet('sheet-b', 'q1')]), 0)).toEqual([]);
+    expect((await hub.storeView(m.ref)).notices.filter((n) => n.kind === 'question')).toEqual([{ kind: 'question', notice: 'q1', record: 'sheet-b' }]);
+    expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q2'), sheet('sheet-b', 'q1')]), 1)).toEqual(toOwner('sheet-a', 'q2'));
+  });
+
+  it('of a private count keeps its ids under no record: two sheets’ ids are pushed once and held as before (H4, M1)', async () => {
+    const m = await machine();
+    await m.sync('question', []);
+    const [a, b] = ['0f'.repeat(16), '1e'.repeat(16)];
+    const status = (notices: string[]) => ({ ...ON, private: [{ owners: [owner.id], count: notices.length, notices }] });
+    const head = { v: 1, store: 'private', machine: m.ref, name: m.rl1.name, kind: 'question' };
+    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: status([a, b]) })), 1)).toEqual([{ to: ownerAll.endpoint, payload: { ...head, count: 2 } }]);
+    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: status([a, b]) })), 0)).toEqual([]);
+    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: status([b]) })), 0)).toEqual([]);
+    expect((await hub.storeView(m.ref)).notices).toEqual([{ kind: 'question', notice: b, record: null }]);
+  });
+
   it('of a private count pushes each member its owner set names their count, and nothing of a record; a task’s only to an owner of the machine', async () => {
     const m = await machine();
     const status = (...private_: Array<{ owners: string[]; count: number; notices: string[] }>) => ({ ...ON, private: private_.map((p) => ({ ...p, owners: [...p.owners].sort() })) });

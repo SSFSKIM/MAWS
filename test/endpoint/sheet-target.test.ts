@@ -8,7 +8,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { SHEET_BINDING_UNREAD } from '@shared/sheet/model';
 import { Authorizer, type AuthorizeContext, type SessionRanks } from '../../src/endpoint/authorize';
-import { classFloor, judgedOnce, lostAs, NO_SESSION, prepareSheetStanding, type SheetStanding } from '../../src/endpoint/sheet-standing';
+import { judgedOnce } from '../../src/endpoint/judged-once';
+import { classFloor, lostAs, NO_SESSION, prepareSheetStanding, type SheetStanding } from '../../src/endpoint/sheet-standing';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import { askSheetSession, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed, type SheetRecordOf } from '../../src/endpoint/targets';
 import { genesis, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
@@ -286,19 +287,24 @@ describe('the standing check', () => {
     const settle = async (made: string | Promise<() => string>) => (typeof made === 'string' ? made : (await made)());
 
     verdicts.push('holds');
-    expect(await settle(judgedOnce(stepOf(), prepare, judge, () => 'unavailable')())).toBe('sent');
+    expect(await settle(judgedOnce(stepOf(), prepare, judge, () => 'unavailable', SheetUnavailable)())).toBe('sent');
     expect(prepared).toBe(0);
     verdicts.push('moved', 'holds');
-    expect(await settle(judgedOnce(stepOf(), prepare, judge, () => 'unavailable')())).toBe('sent');
+    expect(await settle(judgedOnce(stepOf(), prepare, judge, () => 'unavailable', SheetUnavailable)())).toBe('sent');
     expect(prepared).toBe(1);
     verdicts.push('moved', 'moved');
-    expect(await settle(judgedOnce(stepOf(), prepare, judge, () => 'unavailable')())).toBe('unavailable');
+    expect(await settle(judgedOnce(stepOf(), prepare, judge, () => 'unavailable', SheetUnavailable)())).toBe('unavailable');
     expect(prepared).toBe(2);
     const failing = async (): Promise<SheetStanding> => {
       throw new SheetUnavailable('gone');
     };
     verdicts.push('moved');
-    expect(await settle(judgedOnce(stepOf(), failing, judge, () => 'unavailable')())).toBe('unavailable');
+    expect(await settle(judgedOnce(stepOf(), failing, judge, () => 'unavailable', SheetUnavailable)())).toBe('unavailable');
+    const broken = async (): Promise<SheetStanding> => {
+      throw new Error('not a standing that is unavailable');
+    };
+    verdicts.push('moved');
+    await expect(settle(judgedOnce(stepOf(), broken, judge, () => 'unavailable', SheetUnavailable)())).rejects.toThrow('not a standing that is unavailable');
   });
 
   it('is moved by a new head over the real ranks', async () => {

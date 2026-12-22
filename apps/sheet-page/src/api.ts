@@ -6,12 +6,22 @@
 // a session's model and the door's state, a Send's inbox lines, a body as text or an image's bytes, and a pasted
 // image's bytes; each answer is held to its shape before the page uses it. The Task Board's (docs/doperpowers/plans/
 // 2026-11-28-task-board-b2-local-page.md §9, §12): the snapshot, the closed tasks, one task, and an act, whose body is
-// each line as `lineText` writes it, one a line, so the same line sent again is the same bytes (P10, P11).
+// each line as `lineText` writes it, one a line, so the same line sent again is the same bytes (P10, P11). And a task's
+// file (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33, §35, Y18): its bytes with
+// the kind the service read from them, which the page draws from memory. And a sealed frame's ticket (§33, §36, Y25): the
+// address the frame host serves a document at, which the page frames; never the board's own route, so the board on or off.
+// The question sheet's C9 takes the frame's call for its HTML previews: it is the sheet's as well as the board's (`FrameApi`).
+// And a file staged (§33, §37, J1 b): its bytes as they were chosen, the body of `POST /api/tasks/files`, answered with
+// the id, kind and size the service staged it under, or why not: `busy` while another staging of this browser's is read.
+// And a linked copy (the Task Board's B9, docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51; the
+// holder's J9): its bytes as plain data, `application/octet-stream`, whose kind the page judges from the bytes itself.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import type * as z from 'zod';
 import { lineText } from '@shared/task-board/lines';
-import { BoardActResultSchema, BoardReadSchema, isTaskId, TaskReadSchema, type BoardActLine, type BoardActResult, type BoardRead, type TaskRead } from '@shared/task-board/model';
+import { ATTACHED_KINDS, VIDEO_MAX, type AttachedKind } from '@shared/attached-files/kinds';
+import type { StageAnswer } from '@shared/attached-files/stage';
+import { BoardActResultSchema, BoardReadSchema, BoardStageSchema, isFileId, isTaskId, TaskReadSchema, type BoardActLine, type BoardActResult, type BoardRead, type TaskRead } from '@shared/task-board/model';
 import { isPairing, type StoredPairing } from './credential';
 import { BOARD, SEND } from './copy';
 
@@ -28,28 +38,63 @@ export type UploadAnswer = { ok: true; path: string } | { ok: false; why: string
 // connection, a spine that could not be had (503), or anything else
 export type BoardAnswer = { ok: true; read: BoardRead } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' };
 export type TaskAnswer = { ok: true; read: TaskRead } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' };
+// A task's file: its bytes and the kind the service read from them, or `gone` (no such file, 404), or `failed` (no proven
+// connection, a failure, an answer of another kind or none, or a read ended by its signal)
+export type FileAnswer = { ok: true; kind: AttachedKind; bytes: Blob } | { ok: false; why: 'gone' | 'failed' };
+// The question sheet's C9, Track V (its MAWS plan's E5, §I3): a question's file by its hash, a picture as a reference's
+// body (`ref=`) or a video by its own name (`video=`); its bytes whole as the body route sent them, or `gone` (no such
+// file, 404, or a hash that is none), or `failed` (no proven connection, a failure, a body that did not run to the length
+// it declared or declared none, or a read ended by its signal). The kind is the caller's to read from the bytes.
+export type SheetFileOf = { ref: string } | { video: string };
+export type BytesAnswer = { ok: true; bytes: Blob } | { ok: false; why: 'gone' | 'failed' };
+// A linked copy's bytes (B9), whose kind the caller judges from them, or `gone` (no such copy, or one no listed task
+// names, 404), or `failed` (no proven connection, a failure, an answer of another type or none, or a read ended by its
+// signal)
+export type LinkedAnswer = { ok: true; bytes: Uint8Array } | { ok: false; why: 'gone' | 'failed' };
+// A sealed frame's address on the frame host, or `failed`
+export type FrameAnswer = { ok: true; url: string } | { ok: false; why: 'failed' };
 
-export interface Api {
+// A sealed frame's ticket, which both the board's host and the sheet's ask for (C9, §I4): one call, one implementation
+export interface FrameApi {
+  frame(document: string): Promise<FrameAnswer>; // a ticket for a sealed frame's document; not made, refused or not answered: `failed`
+}
+
+export interface Api extends FrameApi {
   pair(code: string): Promise<PairAnswer>;
   unpair(expected?: StoredPairing): Promise<Done>; // `expected`: made only while the live proof is that pairing's
   read(session: string): Promise<ReadAnswer>;
   put(session: string, lines: SheetLine[]): Promise<SheetPutResult>; // not made, a failure, a 5xx or no answer in time: `failed`
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>; // rejects where it could not be asked or read
   upload(session: string, image: { mediaType: SheetImageType; bytes: Uint8Array }): Promise<UploadAnswer>;
+  bodyBytes(session: string, of: SheetFileOf, signal: AbortSignal): Promise<BytesAnswer>; // C9, Track V: a question's file, whole
 }
 
 // The Task Board's requests, made by the same createApi
-export interface BoardApi {
+export interface BoardApi extends FrameApi {
   board(): Promise<BoardAnswer>; // the open tasks
   closed(): Promise<BoardAnswer>; // the tasks closed within their 30 days
   task(id: string): Promise<TaskAnswer>; // one task; an id that is no task's id is no such task, and nothing is asked
   act(lines: readonly BoardActLine[]): Promise<BoardActResult>; // not made, a failure, a 5xx or no answer in time: `failed`
+  file(id: string, signal: AbortSignal): Promise<FileAnswer>; // a task's file's bytes; an id that is no file's id is `gone`, and nothing is asked
+  linked(id: string, signal: AbortSignal): Promise<LinkedAnswer>; // B9: a linked copy's bytes; an id that is no copy's id is `gone`, and nothing is asked
+  stage(file: Blob): Promise<StageAnswer>; // a file's bytes staged; past VIDEO_MAX `too-large` and nothing is sent
 }
 
 export const PUT_WAIT_MS = 30_000; // a Send with no answer by then failed, and is offered again under the same keys
 export const UNPAIR_WAIT_MS = 10_000; // an Unpair with no answer by then is not confirmed (the pairing is forgotten already)
 export const ACT_WAIT_MS = 30_000; // an act with no answer by then failed, and is offered again under the same key (P11)
+const FRAME_HOST = 'sealed-frame.localhost'; // the page server's frame host (src/mawsd/sheet-page/headers.ts)
+function isTicketAddress(url: string, port: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' && parsed.host === (port === '' ? FRAME_HOST : `${FRAME_HOST}:${port}`) && parsed.username === '' && parsed.password === '';
+  } catch {
+    return false;
+  }
+}
+
 const sheetPath = (session: string) => `/api/sheets/${encodeURIComponent(session)}`;
+const HASH = /^[0-9a-f]{64}$/;
 const bodyQuery = (of: SheetBodyRequest) => ('ref' in of ? `ref=${of.ref}` : 'text' in of ? `text=${of.text}` : `upload=${encodeURIComponent(of.upload.slice('uploads/'.length))}`);
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
 
@@ -63,6 +108,7 @@ export interface ApiDeps {
   proven(): StoredPairing | null; // the pairing the live connection proved, read at each request
   leaving?(): boolean; // the page is going (a reload, a close): a Send cut off by it settles nothing
   fetch?: typeof fetch;
+  port?: string; // the page's own port, which a frame ticket's origin shares (`location.port` where not named)
 }
 
 const REFUSED_CODE = new Set(['expired', 'none']);
@@ -195,9 +241,86 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
       return { ok: false, why: typeof body.why === 'string' ? body.why : SEND.imageNotSaved };
     },
 
+    async bodyBytes(session, of, signal) {
+      const hash = 'video' in of ? of.video : of.ref;
+      if (!HASH.test(hash)) return { ok: false, why: 'gone' };
+      try {
+        const response = await authorized(`${sheetPath(session)}/body?${'video' in of ? 'video' : 'ref'}=${hash}`, { method: 'GET', signal });
+        if (response === 'unproven') return { ok: false, why: 'failed' };
+        if (response.status === 404) return { ok: false, why: 'gone' };
+        const length = Number(response.headers.get('Content-Length') ?? Number.NaN);
+        if (response.status !== 200 || !Number.isSafeInteger(length)) return { ok: false, why: 'failed' };
+        const bytes = await response.blob();
+        // a body cut short of the length it declared is no file: the route ends an answer that failed so
+        return bytes.size === length ? { ok: true, bytes } : { ok: false, why: 'failed' };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
+    },
+
     board: () => boardGet('/api/tasks', BoardReadSchema),
     closed: () => boardGet('/api/tasks/closed', BoardReadSchema),
     task: (id) => (isTaskId(id) ? boardGet(`/api/tasks/${id}`, TaskReadSchema) : Promise.resolve({ ok: true, read: { ok: true, task: null } })),
+
+    async file(id, signal) {
+      if (!isFileId(id)) return { ok: false, why: 'gone' };
+      try {
+        const response = await authorized(`/api/tasks/files/${id}`, { method: 'GET', signal });
+        if (response === 'unproven') return { ok: false, why: 'failed' };
+        if (response.status === 404) return { ok: false, why: 'gone' };
+        const kind = response.headers.get('Content-Type');
+        if (response.status !== 200 || !ATTACHED_KINDS.includes(kind as AttachedKind)) return { ok: false, why: 'failed' };
+        return { ok: true, kind: kind as AttachedKind, bytes: await response.blob() };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
+    },
+
+    async linked(id, signal) {
+      if (!isFileId(id)) return { ok: false, why: 'gone' };
+      try {
+        const response = await authorized(`/api/tasks/links/${id}`, { method: 'GET', signal });
+        if (response === 'unproven') return { ok: false, why: 'failed' };
+        if (response.status === 404) return { ok: false, why: 'gone' };
+        if (response.status !== 200 || response.headers.get('Content-Type') !== 'application/octet-stream') return { ok: false, why: 'failed' };
+        return { ok: true, bytes: new Uint8Array(await response.arrayBuffer()) };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
+    },
+
+    async frame(document) {
+      try {
+        const response = await authorized('/api/frames', { method: 'POST', headers: { 'Content-Type': 'text/html; charset=utf-8' }, body: document });
+        if (response === 'unproven' || response.status !== 200) return { ok: false, why: 'failed' };
+        const { url } = await read(response);
+        // an address under the frame host's origin at the page's own port and nothing else: no other scheme (a `blob:`
+        // of that origin included), host, port or user
+        return typeof url === 'string' && isTicketAddress(url, deps.port ?? location.port) ? { ok: true, url } : { ok: false, why: 'failed' };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
+    },
+
+    async stage(file) {
+      if (file.size > VIDEO_MAX) return { ok: false, why: 'too-large', message: BOARD.stageTooLarge };
+      try {
+        const response = await authorized('/api/tasks/files', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+        if (response === 'unproven') return { ok: false, why: 'failed', message: BOARD.notConnected };
+        if (response.status === 429) return { ok: false, why: 'busy', message: BOARD.stageBusy };
+        if (response.status === 413) return { ok: false, why: 'too-large', message: BOARD.stageTooLarge };
+        if (response.status !== 200) return { ok: false, why: 'failed', message: BOARD.noAnswer };
+        const answer = BoardStageSchema.safeParse(await read(response));
+        if (!answer.success) return { ok: false, why: 'failed', message: BOARD.noAnswer };
+        const staged = answer.data;
+        if (staged.ok) return 'file' in staged ? { ok: true, file: staged.file } : { ok: false, why: 'failed', message: BOARD.noAnswer };
+        // the service's own refusal: what a card can say of it, and the rest as a failure to try again
+        const why = staged.why === 'busy' || staged.why === 'kind' || staged.why === 'too-large' || staged.why === 'full' ? staged.why : 'failed';
+        return { ok: false, why, message: staged.message };
+      } catch {
+        return { ok: false, why: 'failed', message: BOARD.noAnswer };
+      }
+    },
 
     async act(lines) {
       // one deadline for the whole of it, the answer's body included

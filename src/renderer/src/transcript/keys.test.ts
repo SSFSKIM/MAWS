@@ -91,6 +91,26 @@ describe('the session pane a transcript key acts on', () => {
     });
   }
 
+  // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7): a transcript the side column mounts (a peer's,
+  // in the Peers tool's drill-in) answers a key while the focus is inside it; any other focus there still answers none
+  it('is the side column’s transcript while the focus is inside it, and its find opens there', () => {
+    const panel = scene.el('#region-panel');
+    panel.insertAdjacentHTML('beforeend', '<div class="peer-transcript"><div tabindex="-1" data-peer-row="">a peer’s row</div></div>');
+    const peer: PaneControls = { root: scene.el('.peer-transcript'), prompt: vi.fn(), find: { open: vi.fn(), step: vi.fn() } };
+    const off = registerPaneControls(peer);
+    try {
+      scene.el('[data-peer-row]').focus();
+      expect(sessionPaneForKeys()).toBe(peer);
+      runAction('transcript.find');
+      expect(peer.find!.open).toHaveBeenCalledOnce();
+      expect(scene.find.open).not.toHaveBeenCalled();
+      scene.el('#region-panel input').focus();
+      expect(sessionPaneForKeys()).toBeNull();
+    } finally {
+      off();
+    }
+  });
+
   // the architect's ruling on a click: main sends a row picked from the menu, and only one, wherever the page's focus sat
   // (a browser page held the keyboard, and the page's own focus is stale in the side column)
   it('is the focused pane’s for a row picked from the menu, the focus in the side column notwithstanding', () => {

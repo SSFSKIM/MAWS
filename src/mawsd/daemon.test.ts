@@ -10,6 +10,7 @@ import { ENGINE_ROUTE_MACHINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL } f
 import * as z from 'zod';
 import { RELAY_URL } from '../engine-host/relay-url'; // P5 O7 M9
 import { WIRE_MINOR } from '@shared/ipc/wire';
+import { INTEREST_ATTENDED_MINOR, INTEREST_SHOWN_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M12, M14
 import type { AppSessionId } from '@shared/graph/ids';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import { buildIdOf, procStartOf } from '../engine-host/supervisor-files';
@@ -21,7 +22,7 @@ import type { DaemonServices, EndpointModule } from './endpoint-seam';
 import type { MachineIdentity } from '@shared/ipc/schema/machine';
 import { machineKey } from '@shared/machine/org-key';
 import { machineProjectId } from '@shared/machine/project-ids';
-import { lockStartedAt, SPINE_REEXECUTE_DEFAULT } from './daemon';
+import { engineHostIdleReleaseOff, lockStartedAt, SPINE_REEXECUTE_DEFAULT } from './daemon';
 import { MawsdScene, RawApp, sleep, until, type StandIn } from '../../test/support/mawsd-scene';
 import { GROWTH_BYTES } from '@shared/host/idle-collect';
 import { fetchOverSocket } from '../services/artifacts/scheme/http'; // P5 O5 M2
@@ -86,6 +87,36 @@ describe('the idle collection (P5 Decision Log 124)', () => {
     expect(scene.collect).toHaveBeenCalledTimes(2);
     op();
     await until(() => scene.collect.mock.calls.length === 3, 5_000, 'the quiet period after the operation');
+    channel();
+  });
+
+  it('says which holds held a quiet period off, and which sources of activity kept every period from running out (log-only)', async () => {
+    let services: DaemonServices | null = null;
+    const endpoint: EndpointModule = { start: async (started) => void (services = started), stop: async () => {}, status: () => null, enrollment: () => null, cli: async () => ({ code: 0, out: '' }) };
+    let grown = 0;
+    await scene.start({ endpoint, idleQuiet: { quietMs: 150, heap: () => ({ used: (grown += 2) * GROWTH_BYTES, physical: grown * GROWTH_BYTES }), diagnose: { afterMs: 400, everyMs: 0 } } });
+    await until(() => scene.collect.mock.calls.length === 1, 5_000, 'the start’s collection');
+    const app = await scene.app('machine');
+    const channel = services!.hold('channel', true);
+    const op = services!.hold('op');
+    const held = "idle: a quiet period's collection held off: not settled (clients 1; holds: channel (standing), op)";
+    await until(() => scene.logs.includes(held), 5_000, 'the held-off line naming the holds');
+    op();
+    let busy = true;
+    const requests = (async () => {
+      while (busy) {
+        await app.request('daemon.status');
+        await app.request('not.a.command\nidle: collected' as never); // a client's own name is never a label
+        await sleep(30);
+      }
+    })();
+    await until(() => scene.logs.some((line) => line.startsWith('idle: no collection in ')), 5_000, 'the line on activity that never let a period run out');
+    busy = false;
+    await requests;
+    const said = scene.logs.find((line) => line.startsWith('idle: no collection in '))!;
+    expect(said).toMatch(/^idle: no collection in \d+ min; activity since: (.*, )?machine\.sock daemon\.status \d+/);
+    expect(said).toContain('machine.sock unknown');
+    expect(said).not.toContain('not.a.command');
     channel();
   });
 
@@ -242,6 +273,30 @@ describe('the upstreams and machine.sock', () => {
     expect(options).toMatchObject({ argv0: 'maws-pty-host', env: expect.objectContaining({ MAWS_USER_DATA: scene.root }) });
   });
 
+  // MAWS #1048: decided from mawsd's runtime, which both hosts run: Electron's binary as Node takes --no-memory-pool
+  // before the script; a plain Node (Linux's pinned runtime, and this suite's) would refuse to start on it
+  const hostArgs = async (electron: boolean) => {
+    await scene.start({ electron });
+    expect((await scene.app('engine-host')).welcomed()).toBe(true);
+    expect((await scene.app('pty-host')).welcomed()).toBe(true);
+    const of = (modulePath: string) => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(modulePath))![1];
+    return { engine: of(scene.profile.modulePath), pty: of(scene.ptyProfile.modulePath) };
+  };
+
+  it('spawns both hosts with --no-memory-pool beside --disable-sigusr1 on Electron’s runtime', async () => {
+    expect(await hostArgs(true)).toEqual({
+      engine: ['--disable-sigusr1', '--no-memory-pool', scene.profile.modulePath, '--detached', scene.profile.dir],
+      pty: ['--disable-sigusr1', '--no-memory-pool', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost],
+    });
+  });
+
+  it('spawns both hosts without --no-memory-pool on a plain Node', async () => {
+    expect(await hostArgs(false)).toEqual({
+      engine: ['--disable-sigusr1', scene.profile.modulePath, '--detached', scene.profile.dir],
+      pty: ['--disable-sigusr1', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost],
+    });
+  });
+
   // P5 O17 M7 fix 4: the engine host reads from its own launch that mawsd spawned it (engine-host/spawner.ts)
   it('spawns the engine host naming itself in MAWS_ENGINE_HOST_SPAWNER; the pty host\'s spawn carries no such variable', async () => {
     await scene.start();
@@ -250,6 +305,31 @@ describe('the upstreams and machine.sock', () => {
     const spawnOf = (modulePath: string) => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(modulePath))!;
     expect(spawnOf(scene.profile.modulePath)[2]).toMatchObject({ argv0: 'maws-supervisor', env: expect.objectContaining({ MAWS_ENGINE_HOST_SPAWNER: 'mawsd', MAWS_USER_DATA: scene.root }) });
     expect(spawnOf(scene.ptyProfile.modulePath)[2].env).not.toHaveProperty('MAWS_ENGINE_HOST_SPAWNER');
+  });
+
+  // MAWS #974: a private daemon exits once its hosts park, and nothing then watches sminos's held listing, so its engine
+  // host runs no idle release; under the e2e harness, whose daemons are all private, it stands in for the unit's
+  it('tells the engine host of a private daemon to run no idle release; not under the e2e harness', async () => {
+    await scene.start();
+    await scene.app('engine-host');
+    const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
+    expect(spawnOf()[2].env).toMatchObject({ MAWS_ENGINE_HOST_IDLE_RELEASE: 'off' });
+  });
+
+  it('a private daemon under the e2e harness leaves the engine host’s idle release on', async () => {
+    await scene.start({ env: { MAWS_USER_DATA: scene.root, MAWS_E2E: '1' } });
+    await scene.app('engine-host');
+    const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
+    expect(spawnOf()[2].env).not.toHaveProperty('MAWS_ENGINE_HOST_IDLE_RELEASE');
+  });
+
+  // the e2e exception is a fact of the checkout's build: an installed app's daemon that inherited MAWS_E2E (a shell that
+  // ran the harness, a stray export) serves a real private profile, and its engine host runs no idle release
+  it('a packaged private daemon that inherited MAWS_E2E still runs its engine host with no idle release', () => {
+    expect(engineHostIdleReleaseOff({ kind: 'private', env: { MAWS_E2E: '1' }, packaged: true })).toBe(true);
+    expect(engineHostIdleReleaseOff({ kind: 'private', env: { MAWS_E2E: '1' }, packaged: false })).toBe(false);
+    expect(engineHostIdleReleaseOff({ kind: 'private', env: {}, packaged: false })).toBe(true);
+    expect(engineHostIdleReleaseOff({ kind: 'unit', env: {}, packaged: true })).toBe(false);
   });
 
   it('serves daemon.status to several clients at once, with its local-only fields; the read wakes the engine host and never the pty host', async () => {
@@ -489,16 +569,136 @@ describe('the interceptions', () => {
     const first = await scene.app();
     await first.request('host.interest', { sessions: ['a', 'b'] });
     const engine = scene.lastEngine();
-    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'] });
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'] }), 3_000, 'the welcome’s send'); // asked before the recycle's welcome, it goes up with it
     daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
     await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'] }));
     first.leave();
     await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['z'] }), 5_000, 'the departure’s union');
     const second = await scene.app();
     await second.request('host.interest', { sessions: ['c'] });
-    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['c', 'z'] });
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['c', 'z'] }), 3_000, 'the welcome’s send'); // asked before the recycle's welcome, it goes up with it
     // each recycled link starts with the union (an attach recycles)
     expect(engine.supervisor.connections.length).toBeGreaterThanOrEqual(4);
+  });
+
+  // perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): the app's
+  // shown set goes upstream with the union; a remote viewer's sessions are shown (no reader reports whether its page is
+  // visible); an app that names none, or an engine host of an earlier minor, gets the set alone, today's reading
+  it('host.interest: the app’s shown set goes upstream with a remote viewer’s, which is shown', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the welcome’s send');
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'z'] }));
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['b'] }); // a tab switch
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b', 'z'], shown: ['b', 'z'] });
+    await app.request('host.interest', { sessions: ['a'] }); // an older app: all it holds is shown
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
+  });
+
+  // perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, Interfaces §G): the
+  // app's attended set goes upstream beside its shown set; a remote viewer's sessions are shown and attended (no reader
+  // reports its page's visibility); an app that names no attended set, or an engine host of an earlier minor, gets no
+  // attended list, today's rule
+  it('host.interest: the app’s shown and attended sets go upstream with a remote viewer’s, which hold as attended', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] }), 3_000, 'the welcome’s send'); // asked before the recycle's welcome, it goes up with it
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'b', 'z'], attended: ['a', 'z'] }));
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['b'], attended: [] }); // the window lost focus
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b', 'z'], shown: ['b', 'z'], attended: ['z'] });
+    await app.request('host.interest', { sessions: ['a'] }); // an older app: its whole set holds
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
+  });
+
+  // the M14 review's fourth item: the two fallbacks are independent (Interfaces §G): an app that names what it shows and
+  // not what it attends keeps its shown set through the relay, and its whole set still holds (no attended list)
+  it('host.interest: an app’s shown set without an attended one goes upstream as shown, with no attended list', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the welcome’s send');
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'z'] }));
+  });
+
+  // M14's review: interest asked while the engine host's link has no welcome is kept, answered at once and sent whole at
+  // the next welcome; nothing waits on the welcome, which a failed recycle never brings
+  it('host.interest: asked while the link has no welcome, it is answered at once, and goes upstream whole at the welcome', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    expect(daemon.hosts.peer('engine-host'), 'the attach’s recycle under way').toBeNull();
+    expect(await app.request('host.interest', { sessions: ['a'], shown: ['a'] }, 1_000)).toMatchObject({ ok: true });
+    await until(() => JSON.stringify(scene.lastEngine().named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a'], shown: ['a'] }), 3_000, 'the welcome’s send');
+  });
+
+  it('host.interest: a recycle that never welcomes leaves no request waiting on it', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    expect(daemon.hosts.peer('engine-host'), 'the attach’s recycle under way').toBeNull();
+    scene.engineSpawn = { answer: 'silent' };
+    await scene.lastEngine().supervisor.die({ keepLock: true }); // the recycle fails; the relaunch never welcomes
+    expect(await app.request('host.interest', { sessions: ['a'], shown: ['a'] }, 1_000)).toMatchObject({ ok: true });
+    expect(app.closed).toBe(false);
+    expect(daemon.hosts.peer('engine-host')).toBeNull();
+  });
+
+  // M12's review: a report whose `shown` is malformed is answered as bad input by mawsd itself. It is not forwarded as
+  // it came (an older engine host would read its `sessions` alone and replace the union, dropping the readers' holds),
+  // and the last accepted report stands.
+  it('host.interest: a malformed shown is refused by mawsd, never forwarded, and the last report stands', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a'], shown: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a'], shown: ['a'] }), 3_000, 'the welcome’s send');
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'z'], shown: ['a', 'z'] }));
+    const sent = engine.named('host.interest').length;
+    for (const shown of [[1], 'a', [null]]) {
+      expect(await app.request('host.interest', { sessions: ['b'], shown })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    }
+    expect(await app.request('host.interest', { sessions: 'b' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(engine.named('host.interest')).toHaveLength(sent); // nothing went upstream
+    daemon.services.interest.report('viewer-1', ['y' as AppSessionId]); // the app's last accepted report still stands
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'y'], shown: ['a', 'y'] }));
+  });
+
+  // M12's confirming review: mawsd reads the report as the cross-build contract does: a key it does not know (a newer
+  // app of the same major) is dropped and the rest taken; a known key with a bad value is still refused
+  it('host.interest: an unknown optional key from a newer app is dropped, and the report taken', async () => {
+    await scene.start();
+    const app = await scene.app();
+    expect(await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'], later: ['b'] })).toMatchObject({ ok: true });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the report, without the unknown key');
+    expect(await app.request('host.interest', { sessions: ['c'], shown: [1], later: true })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'], shown: ['a'] });
+  });
+
+  it('host.interest: an engine host of an earlier minor is sent the set alone', async () => {
+    scene.engineSpawn = { minor: INTEREST_SHOWN_MINOR - 1 };
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await until(() => daemon.hosts.peer('engine-host') !== null);
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
+    expect(scene.lastEngine().named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'] });
+  });
+
+  // M14: an engine host of `shown`'s minor and not `attended`'s is sent the shown list alone, so it holds the whole set
+  it('host.interest: an engine host of shown’s minor and not attended’s is sent no attended list', async () => {
+    scene.engineSpawn = { minor: INTEREST_ATTENDED_MINOR - 1 };
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await until(() => daemon.hosts.peer('engine-host') !== null);
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'], attended: ['a'] });
+    expect(scene.lastEngine().named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'], shown: ['a'] });
   });
 
   it('host.stopAll parks the engine host (nothing respawns), and the next attach wakes a fresh one', async () => {

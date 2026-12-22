@@ -192,8 +192,12 @@ async function recordTarget(input: unknown, action: Action | undefined, placing:
   return { kind: 'session', target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }) };
 }
 
-/** The index's binding of an engine session id: the app session whose record names it now and that record's spawner; null: no record names it. */
-export type SheetIndexed = { appSessionId: string; launchedBy?: Spawner } | null;
+/**
+ * The index's binding of an engine session id: the app session whose record names it now and that record's spawner; null:
+ * no record names it. MAWS #974: `engineSessionId`, the engine session that record names now (the index resolves an id a
+ * /clear superseded to the record that went on), where the source says (the bindings' read does; `sheet.session` not).
+ */
+export type SheetIndexed = { appSessionId: string; launchedBy?: Spawner; engineSessionId?: string } | null;
 /** C8 (§T7): the record a session has a role on: its storage session, its keeper and the keeper's generation (0: it names none). */
 // M4's fix round: `fellBack`, the record fell back; `unreadable`, the session's own record cannot be read and names no
 // keeper, so nothing of it is judged to stand (one whose state still names its keeper is that keeper's: A-F1)

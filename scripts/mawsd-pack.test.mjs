@@ -80,7 +80,7 @@ test('a production dependency that is not installed refuses the closure', () => 
   assert.throws(() => closure(root, ['node-pty']), /node-pty needs node-addon-api, which is not installed/);
 });
 
-test('the pack holds out/main, the closure and a package.json naming its release; on macOS no runtime', async () => {
+test('the pack holds out/main, the externals’ closure (node-pty’s: zod and the MCP SDK are bundled) and a package.json naming its release; on macOS no runtime', async () => {
   const at = await pack({ root, out: join(dir, 'dist'), platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, ...quiet });
   assert.match(at, /\/dist\/1\.2\.3-a1b2c3d4-[0-9a-f]{8}$/);
   assert.equal(readFileSync(join(at, 'out/main/mawsd.js'), 'utf8'), 'require("zod");\n');
@@ -90,10 +90,10 @@ test('the pack holds out/main, the closure and a package.json naming its release
   assert.equal(readFileSync(join(at, 'out/main', '..', 'sheet-page', 'index.html'), 'utf8'), '<!doctype html><title>Sheet</title>\n');
   assert.equal(readFileSync(join(at, 'out/sheet-page/assets/index-a1.js'), 'utf8'), '// the page\n');
   assert.ok(existsSync(join(at, 'node_modules/node-pty/build/Release/pty.node')));
-  assert.equal(JSON.parse(readFileSync(join(at, 'node_modules/ajv/node_modules/fast-deep-equal/package.json'), 'utf8')).version, '3.0.0');
+  assert.ok(existsSync(join(at, 'node_modules/node-addon-api/package.json')));
   assert.equal(readFileSync(join(at, 'bin/maws-session-host'), 'utf8'), hostScript('darwin host')); // P5 O16 M1
   assert.equal(statSync(join(at, 'bin/maws-session-host')).mode & 0o777, 0o755);
-  for (const absent of ['node_modules/react', 'node_modules/vitest', 'node_modules/.bin', 'node_modules/fast-deep-equal', 'runtime']) assert.ok(!existsSync(join(at, absent)), absent);
+  for (const absent of ['node_modules/react', 'node_modules/vitest', 'node_modules/.bin', 'node_modules/zod', 'node_modules/@modelcontextprotocol', 'node_modules/ajv', 'runtime']) assert.ok(!existsSync(join(at, absent)), absent);
   assert.equal(readFileSync(join(at, 'packaging/mawsd/electron.json'), 'utf8'), readFileSync(join(root, 'packaging/mawsd/electron.json'), 'utf8')); // P5 O5 M6: the render runtime's pin
   assert.deepEqual(JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')), {
     name: 'maws-mawsd',

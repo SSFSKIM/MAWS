@@ -55,6 +55,7 @@ function fakeAccount() {
     const table = path.startsWith('/access/policies') ? policies : path.startsWith('/access/apps') ? apps : undefined;
     const id = path.split('/')[3];
     if (table && method === 'GET' && !id) return ok([...table.values()]);
+    if (table && method === 'GET' && id && table.has(id)) return ok(table.get(id));
     if (table && method === 'POST' && !id) {
       const record = { ...body, id: `id-${++next}`, ...(table === apps ? { aud: `aud-${next}` } : {}) };
       table.set(record.id, record);

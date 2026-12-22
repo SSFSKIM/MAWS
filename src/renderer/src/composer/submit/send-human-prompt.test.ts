@@ -8,7 +8,7 @@ import { attachQueue, resetQueueStore } from '../../stores/queue';
 import { useSessions } from '../../stores/sessions';
 import { useSetup } from '../../sessions/store';
 import { trustState } from '../../test-support/setup-intents';
-import { sendHumanPrompt, sendWithoutAcquiring } from './send-human-prompt';
+import { NOT_RUNNING, sendHumanPrompt, sendWithoutAcquiring } from './send-human-prompt';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
 
 const APP = 'app-human' as AppSessionId;
@@ -102,6 +102,30 @@ describe('the human send seam', () => {
       expect(fake.invoked('session.send')).toEqual([{ appSessionId: APP, content: 'carry on' }]);
       expect(fake.invoked('session.steer'), 'never a steer: the renderer’s status may trail the acquisition').toEqual([]);
       expect(fake.invoked('session.status')).toEqual([]);
+    });
+
+    // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §8): a send that may not acquire refuses where it
+    // would, saying the session is not running, and starts nothing; one in a launch already running says it is starting
+    it.each([null, 'exited', 'exiting'] as const)('with acquire never, refuses (status %s) as not running and starts nothing', async (process) => {
+      known();
+      if (process !== null) ready({ process });
+      const fake = acquiring(readyOutcome(true));
+      expect(await sendHumanPrompt(APP, 'carry on', { origin: 'peer', acquire: 'never' }, fake.client)).toEqual({ disposition: 'refused', started: false, reason: NOT_RUNNING });
+      expect(fake.invoked('session.acquire')).toEqual([]);
+      expect(fake.invoked('session.send')).toEqual([]);
+    });
+
+    it('with acquire never, refuses a session whose process ended while its queue was read, and starts nothing', async () => {
+      known();
+      ready();
+      const fake = fakeClient({ 'session.acquire': readyOutcome(true), 'session.send': sendResult });
+      const sent = sendHumanPrompt(APP, 'carry on', { origin: 'peer', acquire: 'never' }, fake.client);
+      ready({ process: 'exited' });
+      await vi.waitFor(() => expect(fake.pending('session.queue.list')).toBe(1));
+      await fake.reply('session.queue.list', { entries: [], paused: false });
+      expect(await sent).toEqual({ disposition: 'refused', started: false, reason: NOT_RUNNING });
+      expect(fake.invoked('session.acquire')).toEqual([]);
+      expect(fake.invoked('session.send')).toEqual([]);
     });
 
     it('passes the host’s queued answer through, with its queue id, when an earlier joined prompt is still in the host’s queue', async () => {
@@ -309,5 +333,23 @@ describe('a prompt kept for after the running turn (when: after)', () => {
     // without the option the same busy session is steered, as today
     expect(await sendWithoutAcquiring(APP, 'fold in', { origin: 'composer' }, fake.client)).toMatchObject({ disposition: 'steered' });
     expect(fake.invoked('session.steer')).toEqual([{ appSessionId: APP, content: 'fold in', priority: 'next' }]);
+  });
+
+  // Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §8): main decides the resume of a session on another
+  // machine, at the act's turn, so a send that may not acquire carries the rule there, and main's refusal is the seam's
+  // not running, the words the boundary takes the stopped route on
+  it('carries acquire never to main as the send’s resume rule, and answers main’s refusal as not running', async () => {
+    ready({ turn: humanTurn }); // what the page last saw: a turn running
+    const fake = fakeClient({ 'session.queue.list': { entries: [], paused: false } });
+    const steering = sendWithoutAcquiring(APP, 'fold in', { origin: 'peer', acquire: 'never' }, fake.client);
+    await vi.waitFor(() => expect(fake.pending('session.steer')).toBe(1));
+    expect(fake.invoked('session.steer')).toEqual([{ appSessionId: APP, content: 'fold in', priority: 'next', resume: 'never' }]);
+    await fake.fail('session.steer', 'The session is not running', 'internal', { refusal: 'not-running' });
+    expect(await steering).toEqual({ disposition: 'refused', started: false, reason: NOT_RUNNING });
+    const sending = sendWithoutAcquiring(APP, 'later', { origin: 'peer', acquire: 'never', when: 'after' }, fake.client);
+    await vi.waitFor(() => expect(fake.pending('session.send')).toBe(1));
+    expect(fake.invoked('session.send')).toEqual([{ appSessionId: APP, content: 'later', resume: 'never' }]);
+    await fake.fail('session.send', 'The session is not running', 'internal', { refusal: 'not-running' });
+    expect(await sending).toEqual({ disposition: 'refused', started: false, reason: NOT_RUNNING });
   });
 });

@@ -45,6 +45,7 @@ export async function storeRouteAnswers(m: StoreMachine, member: StoreMember): P
     ['GET', STORE_MEMBER_PATHS.session, undefined],
     ['DELETE', STORE_MEMBER_PATHS.session, undefined],
     ['GET', STORE_MEMBER_PATHS.machines, undefined],
+    ['GET', STORE_MEMBER_PATHS.waiting, undefined],
     ['GET', storeIndexPath(m.ref), undefined],
     ['POST', storeRecordsPath(m.ref), { v: 1, kind: 'task', ids: ['t-1'] }],
     ['GET', storeStreamPath(m.ref, { kind: 'message', project: 'p', writer: 'w', after: 0 }), undefined],

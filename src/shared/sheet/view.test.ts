@@ -5,7 +5,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SheetModelSchema, SheetOutcomeSchema, SheetQuestionSchema, type SheetModel, type SheetOutcome, type SheetQuestion } from './model';
+import { SheetCardsBodySchema, cardsItems } from './cards';
+import { SheetModelSchema, SheetOutcomeSchema, SheetQuestionSchema, SheetStateSchema, isHtmlPreview, type SheetModel, type SheetOutcome, type SheetQuestion } from './model';
+import { modelOf } from './read';
 import {
   RemoteSheetBodySchema,
   SHEET_VIEW_PAGE_BYTES,
@@ -263,5 +265,49 @@ describe('sendOf, skipping a stub’s question', () => {
     expect(sendOf(open, drafts, 'maws', key, new Set(['q3']))).toMatchObject({ lines: [{ kind: 'answer', id: 'q5', text: 'second' }], ids: ['q5'], left: 0 });
     expect(sendOf(open, drafts, 'maws', key).ids).toEqual(['q3', 'q5']);
     expect(sendOf(open, drafts, 'maws', key, new Set(['q3', 'q5']))).toEqual({ lines: [], ids: [], left: 0 });
+  });
+});
+
+// The question sheet's C9, M3 (its MAWS plan's §I6 rows 18 and 19; L11): an option's HTML marker crosses each wire a
+// question takes as a build before Track H sends it. Track H changes no reader, so that build's `modelOf` is this one's: it
+// copies the stored option whole. Its model (`sheet.read`, row 18), its view's page (another Mac, row 19) and the phone's
+// cards each parse to what was sent, the marker among it, and the question made back from the view is one whose preview
+// this build frames.
+describe('an option’s HTML marker on each wire', () => {
+  const MOCKUP = '<!doctype html>\n<html><head><title>A mockup</title></head><body><p id="m">Direction A</p><script>document.title = "ran";</script></body></html>\n';
+  const record = join(FIXTURES, 'two-surfaces', 'before', 'sheet', '5eed0000-0000-4000-8000-000000000004');
+  const stored = JSON.parse(readFileSync(join(record, 'state.json'), 'utf8')) as { questions: Record<string, unknown>[] };
+  const marked = {
+    ...stored.questions[0],
+    options: [
+      { label: 'Sidebar', recommended: true, preview: MOCKUP, previewFormat: 'html' },
+      { label: 'Tabs', preview: 'Tabs, as **Markdown**.' },
+    ],
+  };
+  const sent = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T; // as the wire carries it
+  const model = sent(modelOf(SheetStateSchema.parse({ ...stored, questions: [marked] }), new Uint8Array(), () => false));
+
+  it('is in the model as stored, and the model’s schema keeps it as sent (row 18)', () => {
+    expect(model.open[0]!.options[0]).toEqual({ label: 'Sidebar', recommended: true, preview: MOCKUP, previewFormat: 'html' });
+    expect(SheetModelSchema.parse(model)).toEqual(model);
+    expect(SheetModelSchema.parse(model).open[0]!.options.map(isHtmlPreview)).toEqual([true, false]);
+  });
+
+  it('is in the view’s page as sent, and in the model made back from it (row 19)', () => {
+    const [items] = cutPages(viewItems(model));
+    const page = sent(pageOf({ cut: 'c'.repeat(32), pages: 1 }, 0, items!));
+    expect(SheetViewPageSchema.parse(page)).toEqual(page);
+    const whole = takePage(null, SheetViewPageSchema.parse(page)).whole!;
+    const back = modelOfView(whole)!.model.open[0]!;
+    expect(back.options[0]).toEqual(model.open[0]!.options[0]);
+    expect(back.options.map(isHtmlPreview)).toEqual([true, false]);
+  });
+
+  it('is in the phone’s cards as sent', () => {
+    const [items] = cutPages(cardsItems(model));
+    const body = sent({ sheet: { state: 'page' as const, page: pageOf({ cut: 'd'.repeat(32), pages: 1 }, 0, items!), unreadable: false, fresh: true } });
+    expect(SheetCardsBodySchema.parse(body)).toEqual(body);
+    const open = body.sheet.page.items.find((item) => item.part === 'open');
+    expect(open?.part === 'open' && open.question.options[0]).toEqual(model.open[0]!.options[0]);
   });
 });

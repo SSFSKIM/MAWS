@@ -9,6 +9,7 @@ import { SIGNER_NOW, SIGNER_OTHER, SIGNER_OWNER, StoreSigner } from '../../apps/
 import { Authorizer, type AuthorizeContext } from '../../src/endpoint/authorize';
 import type { PressCheckContext } from '../../src/endpoint/press-check';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
+import type { StoreKind } from '../../src/endpoint/store/kind';
 import type { SheetRecordOf } from '../../src/endpoint/targets';
 import { StoreHub } from './store-hub';
 import { TestKind, type TestKindOptions } from './store-kind';
@@ -51,14 +52,24 @@ let keys = 0;
 /** A key a press or a line may carry: a word with a number. */
 export const nextKey = (word: string) => `${word}-${String(++keys).padStart(4, '0')}`;
 
-/** A machine enrolled with the hub's double, its kind and its press check; `start` is one daemon over that state. */
-export async function pressWorld(cleanups: Array<() => void | Promise<void>>, options: { kind?: TestKindOptions } = {}) {
+/**
+ * A machine enrolled with the hub's double, its kind and its press check; `start` is one daemon over that state. The kind
+ * is the test's (`TestKind`, made with `options.kind`) unless `options.make` makes another, given the world's root. The
+ * test's kind's signature is the last, so `Parameters<typeof pressWorld>` reads it.
+ */
+export function pressWorld<K extends StoreKind>(cleanups: Array<() => void | Promise<void>>, options: { make: (root: string) => K }): ReturnType<typeof world<K>>;
+export function pressWorld(cleanups: Array<() => void | Promise<void>>, options?: { kind?: TestKindOptions }): ReturnType<typeof world<TestKind>>;
+export function pressWorld(cleanups: Array<() => void | Promise<void>>, options: { kind?: TestKindOptions; make?: (root: string) => StoreKind } = {}) {
+  return world(cleanups, options.make ?? ((root) => new TestKind(join(root, 'kind'), options.kind)));
+}
+
+async function world<K extends StoreKind>(cleanups: Array<() => void | Promise<void>>, make: (root: string) => K) {
   const s = await storeSigner();
   const root = scratch(cleanups as Array<() => void>, 'maws-store-press-');
   const stateDir = join(root, 'endpoint');
   await enrolledState(stateDir, ENROLLED);
   const hub = new StoreHub();
-  const kind = new TestKind(join(root, 'kind'), options.kind);
+  const kind = make(root);
   const began = Date.now();
   const m: Machine = {
     head: { state: s.state, sigs: [] },

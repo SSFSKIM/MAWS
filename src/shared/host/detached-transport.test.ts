@@ -214,7 +214,8 @@ describe('the detached transport: connecting', () => {
     expect(spawn).toHaveBeenCalledOnce();
     const [command, args, options] = spawn.mock.calls[0];
     expect(command).toBe(process.execPath);
-    expect(args).toEqual(['--disable-sigusr1', profile.modulePath, '--detached', profile.dir]); // no inspector on SIGUSR1, from exec on
+    // no inspector on SIGUSR1, from exec on; no --no-memory-pool, this suite's runtime being a plain Node (MAWS #1048)
+    expect(args).toEqual(['--disable-sigusr1', profile.modulePath, '--detached', profile.dir]);
     expect(options).toMatchObject({ detached: true, cwd: process.cwd(), argv0: 'maws-supervisor' });
     const stdio = options.stdio as unknown[];
     expect(stdio[0]).toBe('ignore');
@@ -227,6 +228,19 @@ describe('the detached transport: connecting', () => {
     expect(statSync(join(profile.dir, 'host.log')).mode & 0o777).toBe(0o600);
     expect(state()).toMatchObject({ state: 'ready', pid: candidates[0].pid });
   });
+
+  // MAWS #1048: the spawn runs this process's own binary, so this process's runtime decides: Electron's (main, or
+  // mawsd on a Mac) takes --no-memory-pool beside --disable-sigusr1; a plain Node (mawsd on Linux) would refuse to
+  // start on it
+  for (const electron of [true, false]) {
+    it(`starts the supervisor ${electron ? 'with --no-memory-pool beside --disable-sigusr1 when this runtime is Electron’s' : 'without --no-memory-pool on a plain Node'}`, async () => {
+      supervisor.stop();
+      supervisor = makeSupervisor(false, {}, { electron });
+      await supervisor.start();
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(spawn.mock.calls[0][1]).toEqual(['--disable-sigusr1', ...(electron ? ['--no-memory-pool'] : []), profile.modulePath, '--detached', profile.dir]);
+    });
+  }
 
   it('builds the environment at the spawn, after main set it, and drops the dev relay when packaged', async () => {
     supervisor.stop();

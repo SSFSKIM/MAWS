@@ -37,6 +37,10 @@ export const MachineStateSchema = z.strictObject({
   // the build text this RL2 machine's endpoint named in its handshake (`<version>+<commit>`), while its link is up, which
   // §10's Update mawsd compares with this app's. Main-to-renderer only.
   build: z.string().optional(),
+  // This machine's home (main's, which its daemon shares), which `~` in a link the window opens names; absent for every
+  // other machine, whose home no link or handshake says yet, so a `~` link of its session is left as written.
+  // Main-to-renderer only.
+  home: z.string().optional(),
 });
 export type MachineState = z.infer<typeof MachineStateSchema>;
 export const MachinesSchema = z.strictObject({ machines: z.array(MachineStateSchema) }); // the whole list, the local machine first

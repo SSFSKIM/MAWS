@@ -14,8 +14,12 @@
 //
 // Every read the watch takes, its own and one a window made (`feed`), sets the snapshot and the state, calls the read
 // listeners, and tells the windows only a state that differs from the last told, its `seq` included: every write to the
-// store is one event, whether or not a count moved, and a read that finds nothing written is none. Off (the board's
-// switch, B2's `boardOn`, answered false), it answers `{ on: false }`, arms no timer and runs nothing.
+// store is one event, whether or not a count moved, and a read that finds nothing written is none. The switch's answer
+// is told too, as on with nothing read, before the first read: a window that asked before it (a daemon just started)
+// must not read the board as off for as long as that read takes. And `taskBoard.state` is answered only once the switch
+// has: a window that asked before it is not told an off nobody knows yet, which would draw the board off for a moment and
+// drop the tab its person had picked (a daemon restarted, or a spine loaded again). Off (the board's switch, B2's
+// `boardOn`, answered false), it answers `{ on: false }`, arms no timer and runs nothing.
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import { boardCounts } from '@shared/task-board/counts';
 import type { BoardRead, BoardSnapshot } from '@shared/task-board/model';
@@ -34,7 +38,8 @@ export interface BoardWatchDeps {
 }
 
 export interface BoardWatch {
-  state(): BoardState; // what taskBoard.state answers; { on: false } while off or before `on` resolved
+  state(): BoardState; // the state as it stands: { on: false } while off or before `on` resolved
+  answer(): Promise<BoardState>; // what taskBoard.state answers: the state once the switch has answered, never an off it does not know
   snapshot(): BoardSnapshot | null; // the last one read; null before the first and while unreadable
   onRead(listener: (snapshot: BoardSnapshot | null) => void): () => void; // after every read the watch took; the feed (§19)
   onStamp(listener: () => void): () => void; // the stamp moved; the waker (§20)
@@ -82,6 +87,11 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
       state = { on: true, seq: state.on ? state.seq : null, counts: null, why: answer.why, wakesMaws }; // the `seq` of the last snapshot read stands
     }
     for (const listener of [...readListeners]) listener(snapshot);
+    tell();
+  }
+
+  // The windows are told the state only where it differs from the last they were told
+  function tell(): void {
     const now = JSON.stringify(state);
     if (now === told) return;
     told = now;
@@ -135,17 +145,22 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
     }
   }
 
-  void Promise.all([deps.on.catch(() => false), deps.home.then((path) => path, () => null)]).then(([isOn, path]) => {
+  // the switch's answer, and the home beside it: both always settle (a failed switch is off, a refused home null). An off
+  // is answered at once; an on once the home is had too, when the watch starts
+  const switched = deps.on.catch(() => false);
+  const started = Promise.all([switched, deps.home.then((path) => path, () => null)]).then(([isOn, path]) => {
     if (!isOn || stopped) return;
     on = true;
     home = path;
     state = { on: true, seq: null, counts: null, why: null, wakesMaws: deps.wakes() };
+    tell(); // a window that read `{ on: false }` before the switch answered would stay off until the first read lands
     timers.push(clock.every(BOARD_WATCH.stampMs, () => void check()), clock.every(BOARD_WATCH.idleMs, interval));
     void check(); // the first stamp, and so the first read, at the start
   });
 
   return {
     state: () => state,
+    answer: () => switched.then((isOn) => (isOn ? started : undefined)).then(() => state),
     snapshot: () => snapshot,
     onRead(listener) {
       readListeners.add(listener);

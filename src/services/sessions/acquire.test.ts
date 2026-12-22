@@ -165,6 +165,59 @@ describe('session.acquire: the lifecycle table', () => {
     expect(availability(record.appId)).toBe('foreign_held');
   });
 
+  // MAWS #974 (the held reader's resume racing a terminal's `claude --resume` for the same held message): the holder is
+  // read again at the launch itself, so two processes never run one conversation
+  it('a terminal that takes the session between the guards and the launch is answered held, and nothing launches', async () => {
+    const record = recordAt();
+    h.host.onCall = (name) => {
+      if (name !== 'fs.unfollow') return;
+      h.host.hold(record.engineSessionId!, { kind: 'terminal', pid: 43 }, h.work);
+      h.index.sessions.setHolder(record.engineSessionId!, { kind: 'terminal', pid: 43 });
+    };
+    expect(await h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true })).toMatchObject({ status: 'held', holder: { kind: 'terminal', pid: 43 } });
+    expect(launchesOf(record.appId)).toEqual([]);
+  });
+
+  it('the holder is read again before the no-output retry too: a terminal that took the session meanwhile is answered held, nothing relaunched', async () => {
+    const record = recordAt();
+    h.host.script = () => {
+      h.host.hold(record.engineSessionId!, { kind: 'terminal', pid: 44 }, h.work);
+      h.index.sessions.setHolder(record.engineSessionId!, { kind: 'terminal', pid: 44 });
+      return { exit: { error: 'The engine gave no output.', code: 'no_output' } };
+    };
+    expect(await h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true })).toMatchObject({ status: 'held', holder: { kind: 'terminal', pid: 44 } });
+    expect(launchesOf(record.appId)).toHaveLength(1);
+  });
+
+  // MAWS #974: the held reader names the engine session sminos holds for; a record that runs another one now (a /clear,
+  // a continuation) is not started for it
+  it('an acquisition bound to an engine session refuses a record that names another one, and launches nothing', async () => {
+    const record = recordAt();
+    expect(await h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true }, { engineSessionId: sessionIdFor(0xdead) })).toMatchObject({ status: 'refused', reason: 'no_engine_session' });
+    expect(launchesOf(record.appId)).toEqual([]);
+    expect(await h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true }, { engineSessionId: record.engineSessionId! })).toMatchObject(ready(true));
+  });
+
+  // MAWS #974: the held reader counts the processes an acquisition of its own launched, the no-output retry's included
+  it('a bound acquisition is told of each process its resume launches: the no-output retry is a second, a join none', async () => {
+    const record = recordAt();
+    const bound = (seen: string[]) => ({ engineSessionId: record.engineSessionId!, onLaunched: () => void seen.push('launched') });
+    let launch = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    h.host.script = () => ((launch += 1) === 1 ? { exit: { error: 'The engine gave no output.', code: 'no_output' } } : { onReady: () => gate });
+    const own: string[] = [];
+    const joiner: string[] = [];
+    const first = h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true }, bound(own));
+    await h.until(() => launchesOf(record.appId).length === 2);
+    const second = h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true }, bound(joiner));
+    release();
+    expect(await first).toMatchObject(ready(true, false));
+    expect(await second).toMatchObject(ready(true, true));
+    expect(own).toEqual(['launched', 'launched']);
+    expect(joiner).toEqual([]);
+  });
+
   it('an archived session is answered archived; nothing is unarchived and nothing launches', async () => {
     const record = recordAt();
     h.index.sessions.update(record.appId, { archived: true });
@@ -181,6 +234,55 @@ describe('session.acquire: the lifecycle table', () => {
     expect(await h.service.acquire(record.appId, 'send')).toEqual({ status: 'missing_directory', appSessionId: record.appId, directory: gone });
     expect(availability(record.appId)).toBe('missing_directory');
     expect(launchesOf(record.appId)).toEqual([]);
+  });
+
+  // Board 951 (perf-under-load Design §3, DL-18; the Landing 1 panel's sweep#2 and scalpel-4#1): the keystroke's
+  // acquisition in a released session is speculative, invisible until Send: it records no answer in the acquisition
+  // memory (a refusal would reach the digest and every surface reading it), clears none an earlier attempt recorded, and
+  // an explicit Send never joins it (its typing-only guard would answer Send)
+  const SPECULATIVE = { requireEmptyMessage: true, speculative: true } as const;
+  it('a speculative acquisition records no refusal and clears none; one that reaches ready clears the last', async () => {
+    const gone = h.dir('gone');
+    const record = recordAt(gone);
+    rmSync(gone, { recursive: true });
+    expect(await h.service.acquire(record.appId, 'send', SPECULATIVE)).toEqual({ status: 'missing_directory', appSessionId: record.appId, directory: gone });
+    expect(h.memory.get(record.appId)).toEqual({ inFlight: false, last: null });
+    expect(availability(record.appId)).toBe('resumable');
+    expect(await h.service.acquire(record.appId, 'send')).toMatchObject({ status: 'missing_directory' }); // Send's own
+    expect(await h.service.acquire(record.appId, 'send', SPECULATIVE)).toMatchObject({ status: 'missing_directory' });
+    expect(availability(record.appId), 'Send’s refusal stands').toBe('missing_directory');
+    const live = recordAt();
+    h.host.script = () => ({ exit: { error: 'the model is not available' } });
+    expect(await h.service.acquire(live.appId, 'send')).toMatchObject({ status: 'failed' });
+    h.host.script = () => ({});
+    expect(await h.service.acquire(live.appId, 'send', SPECULATIVE)).toMatchObject(ready(true));
+    expect(h.memory.get(live.appId)).toEqual({ inFlight: false, last: null });
+  });
+
+  it('a Send never joins a speculative acquisition in flight: it waits for it, then runs its own and sends the retained prompt', async () => {
+    const untrusted = h.dir('untrusted');
+    const record = recordAt(untrusted);
+    expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' }); // the prompt is retained
+    h.trustDirectory(untrusted); // trusted elsewhere meanwhile
+    const typing = h.service.acquire(record.appId, 'send', SPECULATIVE);
+    const send = h.service.acquire(record.appId, 'send');
+    expect(await typing).toMatchObject({ status: 'refused', reason: 'busy' }); // the keystroke never sends a retained prompt
+    expect(await send).toMatchObject({ status: 'ready', launched: true, joined: false });
+    expect(await h.settled(record.appId)).toMatchObject({ phase: 'ready' });
+    expect(h.host.calledWith('session.send')).toHaveLength(1);
+  });
+
+  it('an explicit Resume (a record’s start) never joins a speculative acquisition in flight either', async () => {
+    const untrusted = h.dir('untrusted');
+    const record = recordAt(untrusted);
+    expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
+    h.trustDirectory(untrusted);
+    const typing = h.service.acquire(record.appId, 'send', SPECULATIVE);
+    const resume = h.service.startSession(record.appId, { message: null, options: {} });
+    expect(await typing).toMatchObject({ status: 'refused', reason: 'busy' });
+    expect(await resume).toEqual({ status: 'starting', appSessionId: record.appId });
+    expect(await h.settled(record.appId)).toMatchObject({ phase: 'ready' });
+    expect(h.host.calledWith('session.send')).toHaveLength(1);
   });
 
   it('an untrusted directory answers needs_trust and retains nothing; the continuation with trust accepted bootstraps, then launches', async () => {

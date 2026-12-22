@@ -11,9 +11,9 @@ import { canonicalize } from './canonical.ts';
 import { isIsoMillis, isMachineName, isMachineRef } from './names.ts';
 import { sha256Hex } from './sha256.ts';
 import { isBase64urlOf } from './base64url.ts';
-import { isStoreBody, isStoreEnvelope, isStoreId, isStoreKey, isStoreKind, isStoreName, recordDigest, STORE_RECORDS_MAX, type StoreBody, type StoreEnvelope } from './store.ts';
+import { isStoreBody, isStoreEnvelope, isStoreId, isStoreKey, isStoreKind, isStoreName, isStoreNoticeId, recordDigest, STORE_RECORDS_MAX, type StoreBody, type StoreEnvelope } from './store.ts';
 import { isPressFate, PRESS_REFUSALS, type PressFate, type PressRefusal } from './store-answer.ts';
-import { isPress, PRESS_STATES, type Press, type PressState } from './store-press.ts';
+import { isPress, isPressLines, PRESS_STATES, type Press, type PressLine, type PressState } from './store-press.ts';
 import { exactly, isHex64, isListOf, isStoreCount, isStoreText, type Hex64 } from './store-shape.ts';
 
 export type StoreMachines = { v: 1; machines: Array<{ ref: string; name: string; store: boolean }> };
@@ -31,7 +31,10 @@ export function shownStreamDigest(shown: ReadonlyArray<{ seq: number; digest: He
 }
 type IndexKind = { kind: string; listed: string; status: { on: boolean; readOnly: boolean; set: number | null }; private: number };
 export type StoreIndexKind = (IndexKind & { form: 'whole'; records: Array<{ id: string; digest: Hex64 }> }) | (IndexKind & { form: 'streams'; streams: StoreIndexStream[] });
-export type StorePressView = { fate: PressFate; kind: string; record: string | null; recorded: string };
+/** `lines`: the press's lines, given only to the member who pressed it, only on a read that asks for them
+ * (`storePressLinesPath`), and only while the press waits or is handed: once it is answered the hub has erased them.
+ * Every other answer is the shape of before, which a reader of before takes. */
+export type StorePressView = { fate: PressFate; kind: string; record: string | null; recorded: string; lines?: PressLine[] };
 /** `parts`: the answer's parts held; it rises when the fate is worth reading again. */
 export type StorePressSummary = { key: string; kind: string; record: string | null; recorded: string; state: PressState; parts: number };
 export type StoreIndex = { v: 1; machine: string; heard: string | null; silent: boolean; kinds: StoreIndexKind[]; presses: StorePressSummary[] };
@@ -47,9 +50,18 @@ export type StoreMark = { v: 1; seq: number };
 /** `kinds`: 1 to 16 store kinds, none twice. */
 export type StorePushCall = { v: 1; endpoint: string; keys: { p256dh: string; auth: string }; kinds: string[] };
 export type StoreFeedFrame = { t: 'store'; machine: string; kinds: string[] } | { t: 'press'; machine: string; key: string };
+/**
+ * A push's payload. `alias` (H5): the notice's own, who it is from where the Mac's name does not say. `waiting` (H5):
+ * what waits on the member this push goes to, across their machines (open questions and blocking tasks); absent where
+ * it cannot be told, never sent low. A push of before carries neither, and a worker of before reads it by its exact
+ * keys, so the hub adds each only where it has one.
+ */
 export type StorePush =
-  | { v: 1; store: 'notice'; machine: string; name: string; kind: string; record: string; notice: string; line: string; session: string | null }
-  | { v: 1; store: 'private'; machine: string; name: string; kind: string; count: number };
+  | { v: 1; store: 'notice'; machine: string; name: string; kind: string; record: string; notice: string; line: string; session: string | null; alias?: string; waiting?: number }
+  | { v: 1; store: 'private'; machine: string; name: string; kind: string; count: number; waiting?: number };
+/** A member's read of their own count (`STORE_MEMBER_PATHS.waiting`): the `waiting` a push to them would carry now, or
+ * null where a push would carry none. */
+export type StoreWaiting = { v: 1; waiting: number | null };
 
 /** Each refusal of a member's store route, with the status it is answered under. */
 export const STORE_MEMBER_REFUSALS = {
@@ -83,6 +95,8 @@ export const STORE_MEMBER_PATHS = {
   machines: '/api/store/machines',
   push: '/api/store/push',
   socket: '/api/store/socket',
+  /** GET: the caller's own count, `StoreWaiting` (H5). */
+  waiting: '/api/store/waiting',
 } as const;
 
 /** `<m>`, a machine's routes' root. Throws for what is no machine ref. */
@@ -114,6 +128,9 @@ export function storePressPath(ref: string, key: string): string {
   return `${storePressesPath(ref)}/${key}`;
 }
 export const storeCancelPath = (ref: string, key: string) => `${storePressPath(ref, key)}/cancel`;
+/** A press's read that asks for its lines while it is open: a reader that takes `StorePressView.lines` says so here,
+ * since a reader of before refuses a view with them. */
+export const storePressLinesPath = (ref: string, key: string) => `${storePressPath(ref, key)}?lines=1`;
 
 // ---- The guards --------------------------------------------------------------------------------------------------
 
@@ -172,7 +189,8 @@ export function isStorePressSummary(value: unknown): value is StorePressSummary 
 }
 
 export function isStorePressView(value: unknown): value is StorePressView {
-  return exactly(value, ['fate', 'kind', 'record', 'recorded']) && isPressFate(value.fate) && isStoreKind(value.kind) && isRecordOrNull(value.record) && isIsoMillis(value.recorded);
+  if (!exactly(value, ['fate', 'kind', 'record', 'recorded'], ['lines']) || !isPressFate(value.fate) || !isStoreKind(value.kind) || !isRecordOrNull(value.record) || !isIsoMillis(value.recorded)) return false;
+  return value.lines === undefined || (value.fate.state !== 'answered' && isPressLines(value.lines));
 }
 
 export function isStoreIndex(value: unknown): value is StoreIndex {
@@ -249,17 +267,23 @@ export function isStoreFeedFrame(value: unknown): value is StoreFeedFrame {
 }
 
 export function isStorePush(value: unknown): value is StorePush {
-  const head = (v: Record<string, unknown>) => v.v === 1 && isMachineRef(v.machine) && typeof v.name === 'string' && isMachineName(v.name) && isStoreKind(v.kind);
-  if (exactly(value, ['v', 'store', 'machine', 'name', 'kind', 'count'])) return value.store === 'private' && head(value) && isStoreCount(value.count, 1);
+  const head = (v: Record<string, unknown>) =>
+    v.v === 1 && isMachineRef(v.machine) && typeof v.name === 'string' && isMachineName(v.name) && isStoreKind(v.kind) && (v.waiting === undefined || isStoreCount(v.waiting, 0));
+  if (exactly(value, ['v', 'store', 'machine', 'name', 'kind', 'count'], ['waiting'])) return value.store === 'private' && head(value) && isStoreCount(value.count, 1);
   return (
-    exactly(value, ['v', 'store', 'machine', 'name', 'kind', 'record', 'notice', 'line', 'session']) &&
+    exactly(value, ['v', 'store', 'machine', 'name', 'kind', 'record', 'notice', 'line', 'session'], ['alias', 'waiting']) &&
     value.store === 'notice' &&
     head(value) &&
     isStoreId(value.record) &&
-    isStoreKey(value.notice) &&
+    isStoreNoticeId(value.notice) &&
     isStoreText(value.line, 240) &&
-    isSessionName(value.session)
+    isSessionName(value.session) &&
+    (value.alias === undefined || isStoreText(value.alias, 64))
   );
+}
+
+export function isStoreWaiting(value: unknown): value is StoreWaiting {
+  return exactly(value, ['v', 'waiting']) && value.v === 1 && (value.waiting === null || isStoreCount(value.waiting, 0));
 }
 
 export function isStoreMemberRefused(value: unknown): value is StoreMemberRefused {

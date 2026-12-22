@@ -1003,6 +1003,12 @@ Found while writing this document, against master `48619c824`, and reported to t
      - The sweep of the file found no other step that reads this build's column width with a terminal in view. Every other read has Review, Files or the artifact in view, or is the peer's own (build F's) reading.
    Date/Author: 2026-11-13, the architect's Addendum 8; built and written by the fix wave's executor.
 
+26. **2026-12-06 (UTC; the owner's ruling in the Peers M5 sitting, recorded by the landing session): a listed session with no record gets a thin Session card, not a blank column.**
+   - Decision 3 drew another machine's listed terminal session (no record) with the column and none of the record cards, so an idle one read as a blank column; the owner met it on the mini's `claude --bg` session and took it for a fault.
+   - It now draws one card, "Session", from the listing row: the machine (with "· offline"), the project, the state in the sidebar's words, and that it runs outside MAWS on that machine (`panel/summary/ListedSessionCard.tsx`; landed as 60ac7a56a). Sessions with a record are unchanged.
+   - Rejected: dropping the column when nothing in it draws (the owner expects a session card there), and a one-line notice (says less than the row already holds). The wider follow-up, remote sessions at local quality, is the epic #1080.
+   Date/Author: 2026-12-06, the owner; recorded by master-landing-architect.
+
 ## Outcomes & Retrospective
 
 (2026-11-13, the controller, after the branch review's fix wave and before the chain merge with `ux-wave/U11a`. Class 1a, the whole Mac set and the round trip with build F on the merged head are not yet run, and are not in this account.)

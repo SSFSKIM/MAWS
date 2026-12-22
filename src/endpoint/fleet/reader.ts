@@ -32,7 +32,7 @@ import type { StoreOf } from '../state/store';
 import type { KindRead } from '../store/kind';
 import type { FleetPace } from './kept';
 import type { ChannelDoor } from './press';
-import { AGES, digest, EVERY_THREAD, MACHINE, recut, resolveOwners, rowDigest, select, steady, type Ages, type HeldSession, type Selection } from './select';
+import { AGES, digest, EVERY_THREAD, FLEET_PROJECTION, MACHINE, recut, resolveOwners, rowDigest, select, steady, type Ages, type HeldSession, type Selection } from './select';
 
 /** What the reader reads of the endpoint's records (`rl10.members`). */
 export type FleetRecords = {
@@ -53,6 +53,8 @@ export type FleetReaderDeps = {
   now(): number;
   log(line: string): void;
   timing?: Partial<FleetTiming>;
+  /** What both stamps carry as the revision of what a record holds; `FLEET_PROJECTION` unless a suite says another. */
+  projection?: number;
 };
 
 type Kind = 'session' | 'channel';
@@ -68,6 +70,8 @@ const ENDED: ReadonlySet<string> = new Set(['retired', 'gone']);
 export class FleetReader implements ThreadSource {
   readonly #deps: FleetReaderDeps;
   readonly #timing: FleetTiming;
+  /** The revision of what a record holds, in both stamps (`FLEET_PROJECTION`). */
+  readonly #projection: number;
   #link: 'none' | 'restating' | 'linked' = 'none';
   readonly #linkWaiters = new Set<() => void>();
   #n = 0;
@@ -98,6 +102,7 @@ export class FleetReader implements ThreadSource {
 
   constructor(deps: FleetReaderDeps) {
     this.#deps = deps;
+    this.#projection = deps.projection ?? FLEET_PROJECTION;
     this.#timing = { ...FLEET_TIMING, ...deps.timing };
   }
 
@@ -135,7 +140,11 @@ export class FleetReader implements ThreadSource {
     );
   }
 
-  /** The enrollment changed: everything held in memory dropped, the timers among it; an awaiting read answers null. */
+  /**
+   * The enrollment changed: everything held in memory dropped, the timers among it; an awaiting read answers null. What
+   * the records are seen as is taken again now, as at `start`, so N follows them from the change on: a stamp taken after
+   * it and a read made after the next telling must not be of one N where that telling moved what is private (MAWS #1070).
+   */
   enrollmentChanged(): void {
     this.#epoch += 1;
     this.#n += 1;
@@ -145,6 +154,7 @@ export class FleetReader implements ThreadSource {
     this.#of = null;
     this.#pace = null;
     this.#seen = null;
+    this.#observe();
     this.#clearTimers();
     this.#wake();
   }
@@ -152,7 +162,7 @@ export class FleetReader implements ThreadSource {
   /** sminos's channel door, which the `channel` kind presses through (M3, press.ts): its set, one line to it, `acted`, the log. */
   readonly channelDoor: ChannelDoor = {
     doorSet: () => this.#deps.source.doorSet(),
-    act: (line, token) => this.#deps.source.act(line, token),
+    act: (line, token, stands) => this.#deps.source.act(line, token, stands),
     acted: (channel) => this.acted(channel),
     log: (line) => this.#deps.log(line),
   };
@@ -175,7 +185,7 @@ export class FleetReader implements ThreadSource {
   // ---- the stamps ---------------------------------------------------------------------------------------------------
 
   /**
-   * `session`'s stamp: U, the churn mark as last let through, and its counter; null while not linked. A call that
+   * `session`'s stamp: the projection's revision, U, the churn mark as last let through, and its counter; null while not linked. A call that
    * another began after while it awaited the owner lookup (a replacement link's pass starts without waiting for the old
    * one's) answers null and leaves the binding of the newer call's read alone: its pass is gone.
    */
@@ -205,16 +215,16 @@ export class FleetReader implements ThreadSource {
     }
     this.#armChurn(c);
     this.#stamped.session = { n: this.#n, epoch: this.#epoch };
-    return digest([SESSION_KIND, u, pace.churn.value, pace.owed.session]);
+    return digest([SESSION_KIND, this.#projection, u, pace.churn.value, pace.owed.session]);
   }
 
-  /** `channel`'s stamp: O and its counter; null while not linked. */
+  /** `channel`'s stamp: the projection's revision, O and its counter; null while not linked. */
   async channelStamp(): Promise<string | null> {
     this.#stamped.channel = { n: this.#n, epoch: this.#epoch };
     if (this.#link !== 'linked') return null;
     const { o, c } = this.#digests(this.#machine ?? []);
     const pace = this.#paceNow(c);
-    return digest([CHANNEL_KIND, o, pace.owed.channel]);
+    return digest([CHANNEL_KIND, this.#projection, o, pace.owed.channel]);
   }
 
   // ---- the reads ----------------------------------------------------------------------------------------------------
@@ -547,7 +557,7 @@ export class FleetReader implements ThreadSource {
   #paceNow(c?: string): FleetPace {
     this.#load();
     if (this.#pace === null) {
-      this.#pace = { v: 1, churn: { value: c ?? this.#digests(this.#machine ?? []).c, at: this.#deps.now(), trail: null }, owed: { session: 0, channel: 0 }, basis: '', sessions: {}, channels: {}, follow: { session: null, channel: null, arrivals: {}, shows: 0 } };
+      this.#pace = { v: 1, churn: { value: c ?? this.#digests(this.#machine ?? []).c, at: this.#deps.now(), trail: null }, owed: { session: 0, channel: 0 }, basis: '', projection: this.#projection, sessions: {}, channels: {}, follow: { session: null, channel: null, arrivals: {}, shows: 0 } };
       this.#save();
     }
     return this.#pace;
@@ -566,6 +576,13 @@ export class FleetReader implements ThreadSource {
     this.#loaded = true;
     this.#of = read?.of ?? null;
     this.#pace = read?.pace ?? null;
+    if (this.#pace !== null && this.#pace.projection !== this.#projection) {
+      // copies kept under another revision of what a record holds hold what that revision kept: each is shown again
+      // (the stamps, which carry the revision, have moved, so both kinds read)
+      for (const copy of Object.values(this.#pace.channels)) copy.shownAt = 0;
+      this.#pace.projection = this.#projection;
+      this.#save();
+    }
     this.#armFollows(); // what was owed when the daemon stopped (the enrollment may be known only after start)
   }
 

@@ -29,7 +29,8 @@ import { ipcError } from '@shared/ipc/errors';
 import type { ServiceHandler } from '@shared/spine/bus';
 import { BOUND_REFUSED, checkBound, type SheetBound } from '@shared/sheet/bind';
 import { cardsItems, cardsReferences } from '@shared/sheet/cards';
-import { SHEET_BINDING_UNREAD, keeperOf, type SheetBody, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
+import { SHEET_BINDING_UNREAD, isVideoHash, keeperOf, type SheetBody, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
+import { isWireSent } from '@shared/sheet/read';
 import { NEUTRAL_DOOR, SHEET_LOOKUP_ENTRY_BYTES, cutPages, viewItems, withdrawnOf, type SheetLookup, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
 import type { SheetProvenance, SheetService, VerifiedRead } from './service';
 
@@ -117,7 +118,9 @@ export async function cardsPage(service: Pick<SheetService, 'read' | 'readVerifi
  */
 export async function cardsBody(service: Pick<SheetService, 'verifiedBody' | 'resolve'>, session: string, ref: string): Promise<({ allowed: false } | { allowed: true; body: SheetBody }) & SheetKeptAnswer> {
   // M4's fix round: the hash admitted, the bytes read and the provenance named, all of one verified read of the record
-  const read = await service.verifiedBody(session, { ref }, (model) => cardsReferences(model).has(ref));
+  // a video's hash is admitted for no body, though a reference carries it too (E4): not allowed, which the endpoint
+  // answers `class`, and never the service's `gone`
+  const read = await service.verifiedBody(session, { ref }, (model) => cardsReferences(model).has(ref) && !isVideoHash(model, ref));
   if (!read.fresh) throw new Error('The sheet is being written: its references cannot be checked now.');
   const kept = keptOf(service, session, read.model);
   if (read.model === null || read.body === null) return { allowed: false, ...kept };
@@ -137,7 +140,9 @@ async function pageOf(service: Pick<SheetService, 'read' | 'door'>, session: str
 /**
  * What became of the named keys (of the model's `sent`, a queued one too) and how the named questions closed (of its
  * `closed`). An entry that encodes to more than `SHEET_LOOKUP_ENTRY_BYTES` is not sent: its name is in `tooLarge`, a final
- * answer for it (N24). A name the record does not know is in none of the three; no sheet answers nothing.
+ * answer for it (N24). A name the record does not know is in none of the three; no sheet answers nothing. A dismissal's
+ * `stale` is answered as a key the record does not know (H4; §W10's row 9): a client of before parses `sent` with a
+ * schema that refuses it, and no client of the sealed link sends a press, whose key alone reads so.
  */
 export async function lookup(service: Pick<SheetService, 'read' | 'resolve'>, session: string, keys: readonly string[], ids: readonly string[]): Promise<SheetLookup & SheetKeptAnswer> {
   const model = await service.read(session);
@@ -146,7 +151,7 @@ export async function lookup(service: Pick<SheetService, 'read' | 'resolve'>, se
   answer.seq = model.seq;
   const named = new Set(keys);
   for (const entry of model.sent) {
-    if (!named.has(entry.key)) continue;
+    if (!named.has(entry.key) || !isWireSent(entry)) continue;
     named.delete(entry.key); // a key once
     if (sizeOf(entry) > SHEET_LOOKUP_ENTRY_BYTES) answer.tooLarge.keys.push(entry.key);
     else answer.sent.push(entry);
@@ -160,10 +165,13 @@ export async function lookup(service: Pick<SheetService, 'read' | 'resolve'>, se
   return answer;
 }
 
-/** The index's bindings, read synchronously: `ready` false while the index is unavailable; `of` asked only while ready. */
+/**
+ * The index's bindings, read synchronously: `ready` false while the index is unavailable; `of` asked only while ready.
+ * MAWS #974: `engineSessionId`, the engine session the record names now (the endpoint's members join by it).
+ */
 export interface SheetBindings {
   ready(): boolean;
-  of(session: string): { appSessionId: string; launchedBy: string | null } | null;
+  of(session: string): { appSessionId: string; launchedBy: string | null; engineSessionId?: string | null } | null;
 }
 
 type RemoteCommand = 'sheet.view' | 'sheet.lookup' | 'sheet.session' | 'sheet.cards' | 'sheet.cardsBody';

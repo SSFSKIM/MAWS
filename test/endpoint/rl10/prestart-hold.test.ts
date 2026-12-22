@@ -40,14 +40,16 @@ type Turn = () => Promise<void>;
 
 /**
  * Members over a machine whose engine host lists `live` (engine session → app session) in `engine.sessions` and `hidden`
- * in `engine.prestarts`, with its handed-off mark kept here (every write recorded), every report and withdrawal, every
- * prestart move the endpoint is told of, and the reads it made. `turns`: held turns, run by the suite (`runTurns`).
+ * in `engine.prestarts`, with its handed-off mark kept here (every write recorded; `onDisk`, as a start finds it), every
+ * report and withdrawal, every prestart move the endpoint is told of, and the reads it made. `turns`: held turns, run by
+ * the suite (`runTurns`).
  */
-function machine({ heldTurns = false }: { heldTurns?: boolean } = {}) {
+function machine({ heldTurns = false, onDisk = { appSessionIds: [], engineSessionIds: [] } }: { heldTurns?: boolean; onDisk?: Marks } = {}) {
   const live = new Map<string, string>();
   let hidden: Array<{ appSessionId: string; engineSessionId: string }> = [];
-  let marks: Marks = { appSessionIds: [], engineSessionIds: [] };
+  let marks: Marks = onDisk;
   const writes: Marks[] = [];
+  let writesFail = false; // a full disk: the mark's writes throw
   const listed = new Map<string, SessionReport>();
   const reports: SessionReport[] = [];
   const withdrawn: string[] = [];
@@ -96,6 +98,7 @@ function machine({ heldTurns = false }: { heldTurns?: boolean } = {}) {
     marks: {
       read: () => marks,
       write: (next) => {
+        if (writesFail) throw new Error('ENOSPC');
         marks = { appSessionIds: [...next.appSessionIds], engineSessionIds: [...next.engineSessionIds] };
         writes.push(marks);
       },
@@ -113,6 +116,7 @@ function machine({ heldTurns = false }: { heldTurns?: boolean } = {}) {
     holdPrestarts: (until: Promise<void>) => void (prestartsHeld = until),
     holdGone: (until: Promise<void> | null) => void (goneHeld = until),
     setAdopting: (now: boolean) => void (adopting = now),
+    failWrites: (now: boolean) => void (writesFail = now),
     away,
     answering,
     marks: () => marks,
@@ -553,8 +557,10 @@ describe('the prestart panel (ticket 851, the xhigh round)', () => {
     expect(m.reads).not.toContain('engine.prestarts');
   });
 
-  it('scalpel-4#6: one the host cannot place is held, closed by its sight, until its word, a whole-set read that answers, or the bound', async () => {
-    const closed = (m: ReturnType<typeof machine>) => m.members.handedOff({ lane: 'B', session: DRAFT_ENGINE, appSessionId: '' });
+  // Decision Log 21: its sight's mark is on disk at once, yet read as not yet made while it is held (its spawner's
+  // bridge stands through the hold), and counts from its processing on
+  it('scalpel-4#6: one the host cannot place is held, its sight on disk but not yet read as handed off, until its word, a whole-set read that answers, or the bound', async () => {
+    const handedOff = (m: ReturnType<typeof machine>) => m.members.handedOff({ lane: 'B', session: DRAFT_ENGINE, appSessionId: '' });
     const unprocessed = (m: ReturnType<typeof machine>) => ({ held: m.members.sessions().includes(DRAFT_ENGINE), record: m.members.recordOf(DRAFT_ENGINE), listed: m.listed.has(APP) });
     const UNPROCESSED = { held: false, record: null, listed: false };
     // its word: hidden after all, its sight's mark is taken back and it stays held; ended, nothing is left
@@ -563,7 +569,7 @@ describe('the prestart panel (ticket 851, the xhigh round)', () => {
     await m.members.member(memberFrame(DRAFT_ENGINE));
     expect(unprocessed(m)).toEqual(UNPROCESSED);
     expect(m.marks().engineSessionIds).toEqual([DRAFT_ENGINE]); // P5 O12 M11: the sight on disk while it waits
-    expect(closed(m)).toBe(true);
+    expect(handedOff(m)).toBe(false);
     expect(m.moved).toEqual([]);
     await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
     expect(traces(m, DRAFT_ENGINE)).toEqual(NONE);
@@ -589,9 +595,10 @@ describe('the prestart panel (ticket 851, the xhigh round)', () => {
     await o.members.member(memberFrame(DRAFT_ENGINE));
     await vi.advanceTimersByTimeAsync(EARLY_HOLD_MS - 1);
     expect(unprocessed(o)).toEqual(UNPROCESSED);
-    expect(closed(o)).toBe(true);
+    expect(handedOff(o)).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(o.members.sessions()).toEqual([DRAFT_ENGINE]);
+    expect(handedOff(o)).toBe(true);
     expect(o.marks().engineSessionIds).toEqual([DRAFT_ENGINE]);
     expect(o.moved).toEqual([[DRAFT_ENGINE, 'arrived']]);
     // and sminos's departure while it is held leaves nothing for the bound to process
@@ -653,5 +660,150 @@ describe('the prestart panel (ticket 851, the xhigh round)', () => {
     expect(m.members.appSessionId(DRAFT_ENGINE)).toBe(APP);
     expect(m.listed.has(APP)).toBe(true);
     expect(m.marks()).toEqual({ appSessionIds: [APP], engineSessionIds: [] });
+  });
+});
+
+describe('the spawner’s bridge through an early hold (Decision Log 21)', () => {
+  /** A decision's target on the session: its app session as the spine places it, its engine session the member's. */
+  const target = { lane: 'B' as const, session: DRAFT_ENGINE, appSessionId: APP };
+  const record = { appId: APP, engineSessionId: DRAFT_ENGINE, archived: false, title: { text: 'spawned', source: 'none' } };
+  /** `m`'s mark placed at its start (a decision reads every lane B session as handed off until it is). */
+  const placed = async (m: ReturnType<typeof machine>) => {
+    m.members.startMarks();
+    await vi.waitFor(() => expect(m.members.peekHandedOff({ lane: 'B', session: OTHER, appSessionId: APP2 })).toBe(false));
+  };
+  /** `m` taking `session`'s first frame, held early on the engine host's hidden set, whose read answers at `answer()`. */
+  const heldEarly = async (m: ReturnType<typeof machine>, session = DRAFT_ENGINE) => {
+    let answer!: () => void;
+    m.holdPrestarts(new Promise<void>((resolve) => (answer = resolve)));
+    const taken = m.members.member(memberFrame(session));
+    await vi.waitFor(() => expect(m.reads).toContain('engine.prestarts'));
+    return { taken, answer };
+  };
+
+  it('reads the engine session as not handed off while held, the mark on disk, then as handed off once it is an ordinary member', async () => {
+    const m = machine();
+    await placed(m);
+    const changed: unknown[] = [];
+    m.members.onChange((target) => void changed.push(target));
+    const { taken, answer } = await heldEarly(m);
+    expect(m.marks().engineSessionIds).toEqual([DRAFT_ENGINE]);
+    expect(m.members.peekHandedOff(target)).toBe(false);
+    expect(m.members.handedOff(target)).toBe(false);
+    expect(m.marks().appSessionIds).toEqual([]); // a read in the hold passed nothing
+    expect(changed).toEqual([]); // nothing any reading rests on moved at the sight
+    answer();
+    await taken;
+    expect(m.members.sessions()).toEqual([DRAFT_ENGINE]);
+    expect(m.members.peekHandedOff(target)).toBe(true);
+    expect(changed).toContainEqual({ lane: 'B', session: DRAFT_ENGINE, appSessionId: '' });
+  });
+
+  it('keeps reading it so when the spine’s word passes the sight’s mark to its app session in the hold', async () => {
+    const m = machine();
+    await placed(m);
+    const { taken, answer } = await heldEarly(m);
+    await m.members.recordChanged(record);
+    expect(m.marks()).toEqual({ appSessionIds: [APP], engineSessionIds: [] });
+    expect(m.members.peekHandedOff(target)).toBe(false);
+    expect(m.members.handedOff(target)).toBe(false);
+    answer();
+    await taken;
+    expect(m.members.peekHandedOff(target)).toBe(true);
+  });
+
+  it('keeps the bridge at a hidden outcome: the sight’s mark taken back, from the app session the spine’s word passed it to too', async () => {
+    const m = machine();
+    await placed(m);
+    m.setHidden([{ appSessionId: APP, engineSessionId: DRAFT_ENGINE }]);
+    const { taken, answer } = await heldEarly(m);
+    await m.members.recordChanged(record);
+    expect(m.marks()).toEqual({ appSessionIds: [APP], engineSessionIds: [] });
+    answer();
+    await taken;
+    expect(m.members.prestartPin(DRAFT_ENGINE)).toBe(true);
+    expect(m.marks()).toEqual({ appSessionIds: [], engineSessionIds: [] });
+    expect(m.members.peekHandedOff(target)).toBe(false);
+  });
+
+  it('ends at sminos’s departure in the hold: the sight’s mark counts from then on, and its readers are told', async () => {
+    for (const leaves of ['gone', 'left out of a restatement'] as const) {
+      const m = machine();
+      await placed(m);
+      m.away.add('engine.prestarts'); // the host cannot say: held until the bound
+      const changed: unknown[] = [];
+      m.members.onChange((target) => void changed.push(target));
+      await m.members.member(memberFrame(DRAFT_ENGINE));
+      expect(m.members.peekHandedOff(target), leaves).toBe(false);
+      if (leaves === 'gone') await m.members.member({ t: 'member', session: DRAFT_ENGINE, gone: true });
+      else {
+        m.members.welcome();
+        await m.members.restated();
+      }
+      expect(m.members.peekHandedOff(target), leaves).toBe(true);
+      expect(changed, leaves).toEqual([{ lane: 'B', session: DRAFT_ENGINE, appSessionId: '' }]);
+    }
+  });
+
+  it('ends at a frame of the other lane in the hold (the thread reopened as lane A): the sight’s mark counts, its lane B readers told', async () => {
+    const m = machine();
+    await placed(m);
+    m.away.add('engine.prestarts');
+    const changed: unknown[] = [];
+    m.members.onChange((target) => void changed.push(target));
+    await m.members.member(memberFrame(DRAFT_ENGINE));
+    await m.members.member(memberFrame(DRAFT_ENGINE, { lane: 'A' }));
+    expect(m.members.get(DRAFT_ENGINE)?.lane).toBe('A');
+    expect(m.members.peekHandedOff(target)).toBe(true);
+    expect(changed).toContainEqual({ lane: 'B', session: DRAFT_ENGINE, appSessionId: '' });
+  });
+
+  // the branch's medium review (a durable sight): a sight is read as not yet made only once its mark is on disk, so
+  // nothing is bridged on a sight a restart would forget
+  it('counts the sight’s mark as handed off while its write has not held, its readers told, and bridges once a write holds', async () => {
+    const m = machine();
+    await placed(m);
+    const changed: unknown[] = [];
+    m.members.onChange((target) => void changed.push(target));
+    m.failWrites(true);
+    const { taken, answer } = await heldEarly(m);
+    expect(m.marks()).toEqual({ appSessionIds: [], engineSessionIds: [] });
+    expect(m.members.peekHandedOff(target)).toBe(true); // the spawner is refused (`grade`), as M11 has it
+    expect(m.members.handedOff({ ...target, appSessionId: '' })).toBe(true);
+    expect(changed).toEqual([{ lane: 'B', session: DRAFT_ENGINE, appSessionId: '' }]);
+    m.failWrites(false);
+    await m.members.recordChanged(record); // the spine's word: the pending mark written, passed to its app session
+    expect(m.marks()).toEqual({ appSessionIds: [APP], engineSessionIds: [] });
+    expect(m.members.peekHandedOff(target)).toBe(false);
+    answer();
+    await taken;
+    expect(m.members.peekHandedOff(target)).toBe(true);
+  });
+
+  it('is this process’s alone: a sight finding its engine session marked on disk already (a restart in the hold) leaves it handed off', async () => {
+    const m = machine({ onDisk: { appSessionIds: [], engineSessionIds: [DRAFT_ENGINE] } });
+    await placed(m);
+    const { taken, answer } = await heldEarly(m);
+    expect(m.members.peekHandedOff(target)).toBe(true);
+    expect(m.members.handedOff({ ...target, appSessionId: '' })).toBe(true);
+    answer();
+    await taken;
+    expect(m.members.peekHandedOff(target)).toBe(true);
+  });
+
+  it('counts an app session’s mark that another record’s placement made in the hold', async () => {
+    const m = machine();
+    await placed(m);
+    const { taken, answer } = await heldEarly(m);
+    await m.members.recordChanged(record);
+    expect(m.members.peekHandedOff(target)).toBe(false);
+    // another engine session's first record, which a live row names under the same app session (a `/clear` the other
+    // way), is processed and joined there: that app session's mark is its record's as well
+    m.live.set(OTHER, APP);
+    await m.members.member(memberFrame(OTHER));
+    expect(m.members.appSessionId(OTHER)).toBe(APP);
+    expect(m.members.peekHandedOff(target)).toBe(true);
+    answer();
+    await taken;
   });
 });
