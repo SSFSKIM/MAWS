@@ -30,7 +30,7 @@ Terms: the **hub** is the owner's hosted service. A **copy** is what the hub hol
   - [x] (2026-12-22) T1: the link lists the kinds a daemon sends (RL2 minor 21), and the receipts are in the task kind's stamp. On branch `hosted-store-h8-t1`, not merged.
   - [x] (2026-12-22) T2: the store's client is `src/shared/store-client/`, and a failed read is made again. On branch `hosted-store-h8-l1`, not merged.
   - [x] (2026-12-22) T3: the app's one client is `src/main/store/`, with its file, its commands and its events (`org.store.*`). Acceptance 1 to 4 run against the hub's local runtime in `test/endpoint/store-app.local.test.ts`, 5 with a stand-in link in `src/main/store/store.test.ts`. On the same branch, not merged. T4 draws from `WindowCopy` (`src/shared/store-client/window.ts`).
-  - [x] (2026-12-22) T4: the Tasks page and its row over the other Macs' tasks, `src/renderer/src/task-board-app/other-macs.ts` and the hosts beside it. On branch `hosted-store-h8-t4` (over `ux-renewal`), not merged. Acceptance 6 and 7 run against the hub's local runtime in `test/endpoint/store-app.local.test.ts`, 6 to 8 at the window in `other-macs.test.tsx`.
+  - [x] (2026-12-22) T4: the Tasks page and its row over the other Macs' tasks, `src/renderer/src/task-board-app/other-macs.ts` and the hosts beside it. On branch `hosted-store-h8-t4` (over `ux-renewal`), not merged. Acceptance 6 runs against the hub's local runtime in `test/endpoint/store-app.local.test.ts`, but for a press whose arrival is not known; that one, 7 and 8 are held at the window, by what main tells it, in `other-macs.test.tsx`.
 - [ ] The owner has seen L2's pictures.
 - [ ] **L2, questions while a Mac is offline:** Q1 to Q5.
 - [ ] **N, macOS notifications:** last, and it may be dropped.
