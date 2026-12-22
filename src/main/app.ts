@@ -55,6 +55,9 @@ import { createOrgSession } from './org/org-session'; // P5 O8 M1
 import { openProvisioningSecret, PROVISIONING_SECRET_FILE } from './org/provisioning-secret-store'; // P5 O8 M4c
 import { resolveGcloud, secretStore } from './org/secret-store'; // P5 O8 M4c
 import { excludeFromBackup } from '@shared/fs/backup-exclusion';
+import { storeLinks } from './store/links'; // the hosted store's H8
+import { registerStoreHandlers } from './store/register'; // the hosted store's H8
+import { createStore } from './store/store'; // the hosted store's H8
 import { createRegistryFeed } from './org/registry-feed'; // P5 O8 M1
 import { registerOrgHandlers, registerPolicyHandlers, registerProjectsHandlers, registerRowsHandler } from './org/register'; // P5 O8 M1; M2: org.rows; M6b: org.policy.*; the project registry: org.projects, org.removals.*
 import { createProjectRegistry } from './org/project-registry'; // the project registry (M10)
@@ -798,6 +801,25 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   othersRow = (machine, session) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === session && !row.mine); // board #525
   void remoteRows.loaded.then(() => remoteLaneB.refresh());
   registerRowsHandler({ register: registerMainHandler, rows: remoteRows });
+  // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md): the app's one client of the hub's
+  // store, for every window: what the person's other Macs sent, read and pressed under this device's key (src/main/store/)
+  const otherMacs = storeLinks(machines, roster);
+  const store = createStore({
+    session,
+    standing: () => {
+      const status = orgSession?.status();
+      if (status === undefined) return session.current() === null ? 'out' : 'in'; // the development session, once loaded
+      return status.state === 'none' ? 'out' : status.state !== 'registered' ? 'unknown' : status.session === 'signed-in' ? 'in' : 'out';
+    },
+    loaded: (devOrg ?? orgSession!).loaded,
+    local,
+    files: orgDir,
+    wake,
+    links: otherMacs,
+    emit: (change) => void emit('org.store.changed', change),
+    log: (line) => console.log(line),
+  });
+  registerStoreHandlers({ register: registerMainHandler, store });
   // The Peers spec's M1 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §3, §5): the reader's projection of
   // this Mac's listing, which mawsd's spine keeps (`peers.*`, main's alone across the boundary), over the mirror's records,
   // the reader's held listings, the remote lane B records and the org state's names; `peers.changed` to every window
@@ -1350,6 +1372,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O8 M1: the feed and the session stop (every org file is written whole and renamed); M2: the rows' last change is
   // written to their cache first, so a relaunch keeps every mark; M4a: the exit waits for the session's close, which
   // resolves once nothing more is written under org/ (bounded by the steps' grace)
+  shutdown.add('store', () => {
+    otherMacs.close();
+    return store.close();
+  });
   shutdown.add('org', () => {
     orgFeed.close();
     return Promise.all([orgSession?.close(), remoteRows.close()]).then(() => undefined);

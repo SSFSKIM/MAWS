@@ -2,15 +2,20 @@
 // the hosted store's H7, Z7: docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md): its name, what its copy
 // says of itself for one kind, and its presses, each read from the store layer and holding no rule of its own. What a
 // part may offer, how old its copy reads and how a press is drawn are the components'.
-import type { PressLine } from 'org-protocol';
+import type { PressLine, StoreIndexKind } from 'org-protocol';
 import type { PartCopy, StoreMachine, StorePress } from '@shared/store-host/host';
 import type { CopiedPress, MachineCopy } from './copy';
+
+/** What a part reads of a machine: a copy's `MachineCopy`, or what the app's main says of one to its windows (./window.ts).
+ * The records a kind's index names are the copy's to reconcile by, and no part's. */
+export type MachineStanding = Pick<MachineCopy, 'ref' | 'name' | 'store' | 'heard' | 'silent'> & { kinds: readonly KindStanding[] };
+export type KindStanding = Omit<StoreIndexKind, 'form' | 'records' | 'streams'>;
 
 /** One machine's part of a kind: the machine, and its copy as Z7's `PartCopy`. */
 export type StorePart = { machine: StoreMachine; copy: PartCopy };
 
 /** A part's copy of `kind` from the machine's index; a kind the index does not list is off, with no list. */
-export function partCopyOf(machine: MachineCopy, kind: string): PartCopy {
+export function partCopyOf(machine: Pick<MachineStanding, 'heard' | 'silent' | 'kinds'>, kind: string): PartCopy {
   const entry = machine.kinds.find((k) => k.kind === kind);
   return {
     listed: entry?.listed ?? null,
@@ -24,7 +29,7 @@ export function partCopyOf(machine: MachineCopy, kind: string): PartCopy {
 }
 
 /** The parts of `kind`: every machine that serves the store, in the copy's order. */
-export function partsOf(machines: readonly MachineCopy[], kind: string): StorePart[] {
+export function partsOf(machines: readonly MachineStanding[], kind: string): StorePart[] {
   return machines.filter((m) => m.store).map((m) => ({ machine: { ref: m.ref, name: m.name }, copy: partCopyOf(m, kind) }));
 }
 

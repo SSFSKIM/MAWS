@@ -184,12 +184,15 @@ export class StoreClient {
   }
 
   /** The bytes a record names, read whole from the store's bytes route for that record: for the page to decode itself
-   * (a sheet's reference), never to draw as a document. A picture or a video is drawn from the route's address. */
-  async fileBytes(ref: string, sha256: Hex64, at: { kind: string; record: string }): Promise<Uint8Array> {
+   * (a sheet's reference), never to draw as a document. A picture or a video is drawn from the route's address. `page`:
+   * these bytes of the file alone (the app's main process reads a file for its windows in pages). */
+  async fileBytes(ref: string, sha256: Hex64, at: { kind: string; record: string }, page?: { offset: number; length: number }): Promise<Uint8Array> {
     const path = storeFilePath(ref, sha256, at);
-    const response = await this.#answer(path, {}, {});
+    const response = await this.#answer(path, page === undefined ? {} : { headers: { range: `bytes=${page.offset}-${page.offset + page.length - 1}` } }, {});
     if (!response.ok) throw await this.#refused(path, response, {});
-    return new Uint8Array(await response.arrayBuffer());
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (page !== undefined && (response.status !== 206 || bytes.length !== page.length)) throw new StoreUnreachable(`${path}: not the page asked for`);
+    return bytes;
   }
 
   cancel(ref: string, key: string): Promise<StorePressView> {

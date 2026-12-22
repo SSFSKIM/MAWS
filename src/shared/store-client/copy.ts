@@ -78,6 +78,8 @@ export const FEED_ENDED = 4403;
 type Held = {
   machine: { ref: string; name: string; store: boolean };
   index: StoreIndex | null;
+  /** The kinds read to their end at least once since their machine was held (`read`). */
+  read: Set<string>;
   /** By kind, by record id. */
   whole: Map<string, Map<string, StoreRead>>;
   /** By kind, by stream (`project\nwriter`), by number. */
@@ -98,6 +100,14 @@ export type CopyOptions = {
   /** Told at each feed frame and at each whole re-read, as it begins: when the page reads the member's count again (FV4's
    * G4), since a change of a kind's waits alone sends no frame. */
   heard?: () => void;
+  /** The machines this surface reads: one this answers false for is never asked for, whatever names it (the app leaves its
+   * own Mac out). Every machine where not given. */
+  reads?: (machine: string) => boolean;
+  /** The kinds this surface reads, its records and presses alone fetched. Every kind where not given. */
+  kinds?: readonly string[];
+  /** Whether a failed read says the session is lost, so whoever holds the copy ends it and nothing is read again. By
+   * default a `401`, and Access's own sign-in. */
+  lost?: (error: unknown) => boolean;
   reReadMs?: number;
   feedRetryMs?: number;
   log?: (line: string, error?: unknown) => void;
@@ -126,6 +136,8 @@ export class LiveCopy implements StoreCopy {
   /** Marks the member moved from this page, by machine, kind and stream: an index read before the hub held one does not
    * lower it. */
   #marks = new Map<string, number>();
+  /** Raised at every opening of the feed, so an older one that opens after a newer began is closed. */
+  #opening = 0;
   /** Raised at every stop: a read that began before it writes nothing after it. */
   #generation = 0;
   #running = false;
@@ -171,6 +183,9 @@ export class LiveCopy implements StoreCopy {
     }
     return records;
   };
+
+  /** Whether every record a machine's index named of `kind` has been read, once; a later change being read leaves it so. */
+  read = (machine: string, kind: string): boolean => this.#held.get(machine)?.read.has(kind) ?? false;
 
   fate = (machine: string, key: string): PressFate | null => {
     const held = this.#held.get(machine);
@@ -253,6 +268,18 @@ export class LiveCopy implements StoreCopy {
     this.#publish();
   }
 
+  /** This Mac slept, and what was open is from before: the feed is opened again at once, and everything read when it is. */
+  woke(): void {
+    if (!this.#running) return;
+    const feed = this.#socket;
+    this.#socket = null;
+    feed?.close();
+    if (this.#retry !== null) clearTimeout(this.#retry);
+    this.#retry = null;
+    this.#retryMs = this.options.feedRetryMs ?? FEED_RETRY_MS;
+    void this.#connect();
+  }
+
   /** A stream's read mark the member moved (FV4's G6), held at once so the page reads it read before the index is read
    * again; the hub keeps the highest, and so does this. */
   noteMark(ref: string, kind: string, stream: { project: string; writer: string }, seq: number): void {
@@ -278,19 +305,20 @@ export class LiveCopy implements StoreCopy {
     }
     if (generation !== this.#generation) return;
     this.#settled(ROSTER, began);
-    const named = new Set(answer.machines.map((m) => m.ref));
+    const machines = answer.machines.filter((m) => this.#reads(m.ref));
+    const named = new Set(machines.map((m) => m.ref));
     for (const ref of [...this.#held.keys()]) if (!named.has(ref)) this.#held.delete(ref);
     for (const ref of [...this.#failures.keys()]) if (ref !== ROSTER && !named.has(ref)) this.#settled(ref);
-    for (const machine of answer.machines) {
+    for (const machine of machines) {
       const held = this.#held.get(machine.ref);
       if (held) held.machine = machine;
-      else this.#held.set(machine.ref, { machine, index: null, whole: new Map(), streams: new Map(), fates: new Map() });
+      else this.#held.set(machine.ref, { machine, index: null, read: new Set(), whole: new Map(), streams: new Map(), fates: new Map() });
     }
-    this.#order = answer.machines.map((m) => m.ref);
+    this.#order = machines.map((m) => m.ref);
     this.#rostered = true;
     this.#publish();
     // A machine the hub has never answered a store call holds no copy to read.
-    await Promise.all(answer.machines.filter((m) => m.store).map((m) => this.readMachine(m.ref)));
+    await Promise.all(machines.filter((m) => m.store).map((m) => this.readMachine(m.ref)));
   }
 
   /** Reads one machine's index and reconciles its records and its presses against it; made again later if it failed. */
@@ -339,7 +367,7 @@ export class LiveCopy implements StoreCopy {
     let held = this.#held.get(ref);
     if (held === undefined) {
       // Pressed before the copy read its machines: held until they are read, which keeps or drops it.
-      held = { machine: { ref, name: ref, store: true }, index: null, whole: new Map(), streams: new Map(), fates: new Map() };
+      held = { machine: { ref, name: ref, store: true }, index: null, read: new Set(), whole: new Map(), streams: new Map(), fates: new Map() };
       this.#held.set(ref, held);
     }
     this.#note(held, view);
@@ -389,12 +417,12 @@ export class LiveCopy implements StoreCopy {
     const since = this.#tick;
     let index: StoreIndex;
     try {
-      index = await this.client.index(ref);
+      index = this.#ofKinds(await this.client.index(ref));
     } catch (error) {
       // A machine that left the org is no longer the member's to read: nothing of it is kept.
       if (error instanceof StoreRefused && error.error === 'not-found' && live()) {
         const held = this.#held.get(ref)!;
-        Object.assign(held, { index: null, whole: new Map(), streams: new Map(), fates: new Map() });
+        Object.assign(held, { index: null, read: new Set(), whole: new Map(), streams: new Map(), fates: new Map() });
         this.#publish();
         return false;
       }
@@ -404,6 +432,7 @@ export class LiveCopy implements StoreCopy {
     const held = this.#held.get(ref)!;
     held.index = index;
     const kinds = new Set(index.kinds.map((k) => k.kind));
+    for (const kind of [...held.read]) if (!kinds.has(kind)) held.read.delete(kind);
     for (const kind of [...held.whole.keys()]) if (!kinds.has(kind) || index.kinds.find((k) => k.kind === kind)!.form !== 'whole') held.whole.delete(kind);
     for (const kind of [...held.streams.keys()]) if (!kinds.has(kind) || index.kinds.find((k) => k.kind === kind)!.form !== 'streams') held.streams.delete(kind);
     this.#publish();
@@ -412,6 +441,7 @@ export class LiveCopy implements StoreCopy {
         if (kind.form === 'whole') await this.#readWhole(ref, kind, live);
         else await this.#readStreams(ref, kind, live);
         if (!live()) return false;
+        held.read.add(kind.kind);
         this.#publish();
       }
       const failed = await this.#readFates(ref, index.presses, since, live);
@@ -543,14 +573,15 @@ export class LiveCopy implements StoreCopy {
 
   async #connect(): Promise<void> {
     const generation = this.#generation;
+    const opening = ++this.#opening;
     let feed: FeedSocket;
     try {
       feed = await this.client.feed();
     } catch (error) {
-      if (generation === this.#generation) this.#reconnect('opening the feed', error);
+      if (generation === this.#generation && opening === this.#opening) this.#reconnect('opening the feed', error);
       return;
     }
-    if (generation !== this.#generation || !this.#running) return feed.close();
+    if (generation !== this.#generation || opening !== this.#opening || !this.#running) return feed.close();
     this.#socket = feed;
     this.#retryMs = this.options.feedRetryMs ?? FEED_RETRY_MS;
     this.#feedState(false);
@@ -584,7 +615,8 @@ export class LiveCopy implements StoreCopy {
     } catch {
       return; // `pong`
     }
-    if (!isStoreFeedFrame(frame)) return;
+    if (!isStoreFeedFrame(frame) || !this.#reads(frame.machine)) return;
+    if (frame.t === 'store' && this.options.kinds !== undefined && !frame.kinds.some((kind) => this.options.kinds!.includes(kind))) return;
     // A refresh tells it as it begins
     if (this.#held.has(frame.machine)) this.options.heard?.();
     if (!this.#held.has(frame.machine)) void this.refresh();
@@ -597,9 +629,20 @@ export class LiveCopy implements StoreCopy {
   /** Logs a failed read; answers whether it is to be made again. */
   #failed(what: string, error: unknown): boolean {
     // A lost session, and Access's own sign-in, were told to the client's listeners already, who end the copy.
-    if ((error instanceof StoreRefused && error.status === 401) || error instanceof AccessEnded) return false;
+    if ((this.options.lost ?? isLost)(error)) return false;
     (this.options.log ?? defaultLog)(what, error);
     return true;
+  }
+
+  #reads(machine: string): boolean {
+    return this.options.reads?.(machine) ?? true;
+  }
+
+  /** An index less the kinds this surface does not read, and the presses on them. */
+  #ofKinds(index: StoreIndex): StoreIndex {
+    const { kinds } = this.options;
+    if (kinds === undefined) return index;
+    return { ...index, kinds: index.kinds.filter((k) => kinds.includes(k.kind)), presses: index.presses.filter((p) => kinds.includes(p.kind)) };
   }
 
   #feedState(down: boolean): void {
@@ -633,6 +676,8 @@ export class LiveCopy implements StoreCopy {
     for (const listener of [...this.#listeners]) listener();
   }
 }
+
+const isLost = (error: unknown): boolean => (error instanceof StoreRefused && error.status === 401) || error instanceof AccessEnded;
 
 /** `records` without those outside `stream`'s range as the index gives it (a record read after the index was, above its
  * `to`, comes back at the next read). */

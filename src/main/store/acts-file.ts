@@ -1,0 +1,137 @@
+// The two things the app keeps on disk of the hosted store (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md,
+// section 1), in one file of `<userData>/org/`, under that directory's rules (src/main/org/files.ts):
+//
+// - the acts of this device not settled yet, each written before it is sent, so a refusal that comes days later, or an
+//   act the app never sent before it was killed, can still be told with the owner's words (section 4);
+// - each Mac's last word, over the link, on which kinds it sends (section 5).
+//
+// They are the owner's own acts and one list of names a Mac: no record of another Mac is ever written here. The file is
+// one member's on one device. It is erased at a sign-out, at the device's removal, and at a start that finds another
+// member or device; after `erase` nothing is written again.
+import { isPressLines, isStoreKey, type PressLine } from '../../../apps/org-protocol/src/index.ts';
+import type { OrgFiles } from '../org/files';
+
+export const STORE_ACTS_FILE = 'store-acts.json';
+
+/** One act: its press's key, the Mac and its name, the record and its title, the lines (the act and the note), when. */
+export type KeptAct = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string };
+export type ActsOwner = { org: string; member: string; device: string };
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
+const isKept = (value: unknown): value is KeptAct =>
+  isObject(value) &&
+  isStoreKey(value.press) &&
+  isText(value.machine) &&
+  isText(value.name) &&
+  isText(value.kind) &&
+  isText(value.record) &&
+  typeof value.title === 'string' &&
+  isPressLines(value.lines) &&
+  isText(value.at) &&
+  !Number.isNaN(Date.parse(value.at));
+
+type Files = Pick<OrgFiles, 'ensure' | 'read' | 'write' | 'remove'>;
+
+export class ActsFile {
+  readonly #acts = new Map<string, KeptAct>();
+  readonly #kinds = new Map<string, readonly string[]>();
+  #erased = false;
+  /** The run it was opened for ended: another may hold the file now. */
+  #closed = false;
+  /** The writes, one at a time, each of what is held when it runs. */
+  #writing: Promise<void> = Promise.resolve();
+
+  private constructor(
+    private readonly files: Files,
+    private readonly owner: ActsOwner,
+    private readonly log: (line: string) => void,
+  ) {}
+
+  /** The file of `owner`: what is kept, or nothing where it is another's, which is erased first. */
+  static async open(files: Files, owner: ActsOwner, log: (line: string) => void): Promise<ActsFile> {
+    const file = new ActsFile(files, owner, log);
+    const kept = await files.read(STORE_ACTS_FILE);
+    if (kept === null) return file;
+    if (!isObject(kept) || kept.v !== 1 || kept.org !== owner.org || kept.member !== owner.member || kept.device !== owner.device) {
+      log('the kept acts are another member’s or device’s, or do not read: erased');
+      await files.remove(STORE_ACTS_FILE);
+      return file;
+    }
+    for (const act of Array.isArray(kept.acts) ? kept.acts : []) {
+      if (isKept(act)) file.#acts.set(act.press, act);
+      else log('a kept act does not read: left out');
+    }
+    for (const [machine, kinds] of Object.entries(isObject(kept.kinds) ? kept.kinds : {})) {
+      if (Array.isArray(kinds) && kinds.every(isText)) file.#kinds.set(machine, kinds);
+    }
+    return file;
+  }
+
+  acts(): KeptAct[] {
+    return [...this.#acts.values()];
+  }
+
+  /** Keeps an act; resolved once it is on the disk, and rejected, with nothing kept, where it cannot be. */
+  async add(act: KeptAct): Promise<void> {
+    if (this.#erased || this.#closed) throw new Error('the session ended');
+    this.#acts.set(act.press, act);
+    try {
+      await this.#write();
+    } catch (error) {
+      this.#acts.delete(act.press);
+      throw error;
+    }
+    if (this.#erased) throw new Error('the session ended');
+  }
+
+  /** Forgets an act that is settled. One that could not be erased from the disk is judged again at the next start. */
+  drop(press: string): void {
+    if (this.#acts.delete(press)) this.#later();
+  }
+
+  /** The kinds `machine` said last that it sends; null where it was never heard over the link. */
+  kinds(machine: string): readonly string[] | null {
+    return this.#kinds.get(machine) ?? null;
+  }
+
+  heard(machine: string, kinds: readonly string[]): void {
+    const before = this.#kinds.get(machine);
+    if (before !== undefined && before.length === kinds.length && before.every((kind, i) => kind === kinds[i])) return;
+    this.#kinds.set(machine, [...kinds]);
+    this.#later();
+  }
+
+  /** Erases the file, after any write under way, and writes nothing more. */
+  erase(): Promise<void> {
+    this.#erased = true;
+    this.#acts.clear();
+    this.#kinds.clear();
+    this.#writing = this.#writing.catch(() => {}).then(() => this.files.remove(STORE_ACTS_FILE));
+    return this.#writing.catch((error: unknown) => this.log(`the kept acts could not be erased: ${(error as Error).message}`));
+  }
+
+  /** Asks for no more writes; resolved once those asked for have ended. What is on the disk stays, for the next run. */
+  close(): Promise<void> {
+    this.#closed = true;
+    return this.#writing.catch(() => {});
+  }
+
+  #later(): void {
+    if (this.#erased || this.#closed) return;
+    void this.#write().catch((error: unknown) => this.log(`the kept acts could not be written: ${(error as Error).message}`));
+  }
+
+  #write(): Promise<void> {
+    const written = this.#writing
+      .catch(() => {})
+      .then(async () => {
+        if (this.#erased) return;
+        const made = await this.files.ensure();
+        if (!made.ok) throw new Error(made.detail);
+        await this.files.write(STORE_ACTS_FILE, { v: 1, ...this.owner, acts: this.acts(), kinds: Object.fromEntries(this.#kinds) });
+      });
+    this.#writing = written;
+    return written;
+  }
+}

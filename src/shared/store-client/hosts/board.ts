@@ -18,7 +18,7 @@ import { TASK_PRESS_ACTS } from '@shared/task-store/acts';
 import type { StoreBoardHost } from '../../../renderer/src/task-board/host';
 import type { StoreCopy } from '../copy';
 import { refusalWords, type Pressing } from '../press';
-import { partCopyOf, unitPresses } from '../parts';
+import { partCopyOf, unitPresses, type MachineStanding } from '../parts';
 
 const TASK = STORE_KINDS.task;
 
@@ -36,7 +36,7 @@ export function copiedBoard(records: readonly StoreRead[], status: Pick<PartCopy
 
 export type BoardHostDeps = {
   machine: string; // the machine's ref
-  copy: Pick<StoreCopy, 'machines' | 'records' | 'presses'>;
+  copy: Pick<StoreCopy, 'records' | 'presses'> & { machines(): readonly MachineStanding[] };
   acts: Pick<Pressing, 'press' | 'again' | 'cancelPress' | 'upload'>;
   frames: SealedFrameHost;
   openLink: (url: string) => void;
