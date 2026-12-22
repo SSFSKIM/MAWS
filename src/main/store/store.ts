@@ -22,7 +22,7 @@
 // Electron-free, and no text of a record or an act is logged.
 import { isPressLines, isStoreStub, STORE_CLOCK_MS, STORE_KINDS, type PressFate, type PressLine, type StoreIndexKind, type StoreRead } from '../../../apps/org-protocol/src/index.ts';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
-import type { Pressed, StorePress } from '@shared/store-host/host';
+import type { StorePress } from '@shared/store-host/host';
 import { StoreClient, StoreRefused } from '@shared/store-client/client';
 import { LiveCopy, READ_RETRY_MAX_MS, READ_RETRY_MS } from '@shared/store-client/copy';
 import type { KindStanding } from '@shared/store-client/parts';
