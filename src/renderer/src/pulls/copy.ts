@@ -143,7 +143,7 @@ export const VIEW = {
   notDrawn: 'GitHub gives no lines for this file.',
   tooLong: 'This file’s changes are too long to show here.',
   wasPath: (path: string) => `was ${path}`,
-  picture: (name: string) => `Picture: ${name}`,
+  picture: (name: string) => (name === 'Picture' ? name : `Picture: ${name}`),
   pictureReading: 'Picture',
   say: 'Write about this pull request…',
   sayLabel: 'Write about this pull request',

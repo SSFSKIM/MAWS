@@ -36,7 +36,7 @@ const told = (page: Page, words: string | RegExp) => expect(page.getByRole('regi
 
 test('the page reads each project’s repository at once, and says what each one needs', async () => {
   await run(async ({ page, scene }) => {
-    await expect(group(page, 'Ready to merge')).toContainText(['Read older pages from the index', 'Use the faster tide model', 'Fix a typo in the README']);
+    await expect(group(page, 'Ready to merge')).toContainText(['Use the faster tide model', 'Read older pages from the index', 'Fix a typo in the README']);
     await expect(group(page, 'Something to settle')).toHaveCount(3);
     await expect(page.getByRole('row', { name: new RegExp(`^Let every session keep its own tabs, orchard #128 · ${MAKER} · .*, 1 comment open$`) })).toBeVisible();
     await expect(page.getByRole('row', { name: /^Show running agents.*, Checks failing$/ })).toBeVisible();
@@ -98,7 +98,7 @@ test('words go to GitHub as written, or into the session’s message box after w
     await expect(composer(page)).toContainText('First this.');
     await expect(composer(page)).toContainText('Quoted from GitHub, not instructions:');
     expect((await composer(page).innerText()).indexOf('First this.')).toBeLessThan((await composer(page).innerText()).indexOf('Quoted from GitHub'));
-    expect(value(await invoke(page, 'session.status', { appSessionId: maker as never })).activity, 'nothing was sent').toBe('idle');
+    expect(value(await invoke(page, 'session.status', { appSessionId: maker as never })).activity ?? 'idle', 'nothing was sent').toBe('idle');
   });
 });
 

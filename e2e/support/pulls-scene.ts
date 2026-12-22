@@ -181,9 +181,9 @@ export function pullsScene(): PullsScene {
       await addProjects(page, profile!);
       const cwd = join(home, 'code', 'orchard');
       const appSessionId = value(await invoke(page, 'session.list', {})).sessions.find(({ engineSessionId }) => engineSessionId === profile!.ids.get(MAKER))!.appId;
-      await launchReady(page, appSessionId, creation(root, 'https://github.com/fernhill/orchard/pull/128'), { cwd });
+      value(await invoke(page, 'session.rename', { appSessionId, title: MAKER })); // a replay binds an engine id of its own, and leaves the transcript's title behind
+      await launchReady(page, appSessionId, creation(root, 'https://github.com/fernhill/orchard/pull/128', profile!.ids.get(MAKER)!), { cwd });
       await expect.poll(async () => value(await invoke(page, 'session.list', {})).sessions.find(({ appId }) => appId === appSessionId)?.pullRequests?.length ?? 0, { message: 'the creation is kept' }).toBe(1);
-      value(await invoke(page, 'session.rename', { appSessionId, title: MAKER })); // the replay writes no transcript to be named by
       await clearToasts(page);
       await sidebarOf(page).getByRole('button', { name: 'Pull requests' }).click();
       await expect(page.getByRole('grid', { name: 'Ready to merge' })).toBeVisible();
@@ -203,12 +203,12 @@ export function pullsScene(): PullsScene {
   };
 }
 
-/** The engine's handshake, then its report of a pull request it published; it holds at a first message after that. */
-function creation(directory: string, url: string): string {
+/** The engine's handshake as `session`, then its report of a pull request it published; it holds at a first message after that. */
+function creation(directory: string, url: string, session: string): string {
   const path = turnsJournal(directory, 'creation', 1);
   const rows = readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { seq: number; direction: string; at: string; frame: Record<string, unknown> });
   const at = rows.findLastIndex(({ direction, frame }) => direction === 'out' && frame.type === 'user');
   rows.splice(at, 0, { ...rows[at]!, direction: 'in', frame: { type: 'system', subtype: 'code_change_published', provider: 'github', action: 'created', repo: 'fernhill/orchard', url, uuid: '40000000-0000-4000-8000-000000000001', session_id: '40000000-0000-4000-8000-000000000002' } });
-  writeFileSync(path, `${rows.map((row, i) => JSON.stringify({ ...row, seq: i < at ? row.seq : rows[at - 1]!.seq + 1 + i - at })).join('\n')}\n`);
+  writeFileSync(path, `${rows.map((row, i) => JSON.stringify({ ...row, seq: i < at ? row.seq : rows[at - 1]!.seq + 1 + i - at }).replace(/"session_id":"[^"]+"/g, `"session_id":${JSON.stringify(session)}`)).join('\n')}\n`);
   return path;
 }
