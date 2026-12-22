@@ -39,8 +39,8 @@ export interface SyncPorts {
   soon(run: () => void): void;
 }
 
-/** How long one answer is waited for. A hook that never answers holds back later edits of the box for this long, and no key. */
-export const ANSWER_CEILING_MS = 5_000;
+/** Past the host's own deadline for the ask (8 s), by which it settles: for a bridge that never does. Until then the engine may still be at it, and no second goes. It holds back later edits of the box, and no key. */
+export const ANSWER_CEILING_MS = 12_000;
 export const BOX_MAX = 1_000_000; // the wire's
 
 const same = (a: Box | null, b: Box | null): boolean => a !== null && b !== null && a.text === b.text && a.cursor === b.cursor;

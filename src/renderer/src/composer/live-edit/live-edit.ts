@@ -44,7 +44,7 @@ interface Sent {
   cursor: number;
   since: Mapping; // what the person did to it after it was sent
   acted: boolean; // they did something, were it only to move the caret
-  replaced: boolean; // the app put another document in its place
+  replaced: boolean; // the app put another document in its place, or the person undid or redid what it was told of
 }
 
 /** The answer as a transaction over the box as it now stands; null when it cannot go in without changing what came after it. */
@@ -55,6 +55,8 @@ export function rewriting(state: EditorState, sent: Pick<Sent, 'doc' | 'flat' | 
   const { tr } = state;
   for (const { start, end, insert } of splices.reverse()) {
     const [from, to] = [posAt(flat, start), posAt(flat, end)];
+    // words that go in between two others go nowhere once either is gone: it may be what they were for
+    if (from === to && (sent.since.mapResult(from, 1).deletedBefore || sent.since.mapResult(from, 1).deletedAfter)) return null;
     // what was typed at either edge stays outside
     const at = sent.since.map(from, to > from ? 1 : -1);
     const until = to > from ? sent.since.map(to, -1) : at;
@@ -161,7 +163,7 @@ export class LiveEdits {
     const app = this.deps.isApp();
     if (this.sent) {
       this.sent.acted = true;
-      if (app) this.sent.replaced = true;
+      if (app || (tr.docChanged && isHistoryTransaction(tr))) this.sent.replaced = true;
       else this.sent.since.appendMapping(tr.mapping);
     }
     const key = !app && tr.getMeta('paste') === undefined && this.key && performance.now() - this.key.at < KEY_MS ? this.key.key : undefined;
@@ -188,6 +190,8 @@ export class LiveEdits {
     if (tr.docChanged) closeHistory(tr).scrollIntoView();
     const listed = suggesting(editor);
     this.deps.put(tr.setMeta(ANSWER, true));
+    // and what the person types next is a step of its own too, not one with the mod's
+    if (tr.docChanged) editor.view.dispatch(closeHistory(editor.state.tr).setMeta(ANSWER, true));
     if (tr.docChanged && !listed) closeSuggestions(editor); // words a mod wrote open no list
     return 'shown';
   }

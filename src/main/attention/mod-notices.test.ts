@@ -131,7 +131,7 @@ describe('a mod’s notification', () => {
     expect(texts()).toEqual([]);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(texts()).toEqual(['booked']);
-    await say(note({ text: 'here', dueAt: inMs(1_000), untilBack: true }));
+    await say(note({ text: 'here', sentAt: inMs(0), dueAt: inMs(1_000), untilBack: true }));
     Object.assign(state, { focused: true, viewing: true });
     await vi.advanceTimersByTimeAsync(2_000);
     expect(texts()).toEqual(['booked']);
@@ -149,5 +149,33 @@ describe('a mod’s notification', () => {
     expect([...claimed].sort()).toEqual(['new', 'old', 'stale']);
     await vi.advanceTimersByTimeAsync(6_000);
     expect(texts()).toEqual(['just now', 'soon']);
+  });
+
+  it('kept with a key of its own is told though its mod has a newer one', async () => {
+    const { view, texts } = rig({ held: [note({ text: 'eggs', key: 'eggs' }), note({ text: 'tea', key: 'tea' })] });
+    view.setStatus(status());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(texts()).toEqual(['eggs', 'tea']);
+  });
+
+  it('dropped since the person was back is off the host’s hands, though they came back before it was read', async () => {
+    const { view, notices, say, claimed, texts } = rig({ held: [note({ id: 'kept', dueAt: inMs(5_000), untilBack: true })] });
+    await say(note({ id: 'booked', dueAt: inMs(5_000), untilBack: true }));
+    notices.seen(A);
+    view.setStatus(status());
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(claimed.sort()).toEqual(['booked', 'kept']);
+    expect(texts()).toEqual([]);
+  });
+
+  it('whose claim nobody answered is claimed again, not raised, while its engine is there', async () => {
+    let answer: boolean | null = null;
+    const { view, say, claimed, texts } = rig({ claims: () => answer });
+    view.setStatus(status());
+    await say(note({ id: 'one', text: 'one' }));
+    expect(texts()).toEqual([]);
+    answer = true;
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect([claimed, texts()]).toEqual([['one', 'one'], ['one']]);
   });
 });

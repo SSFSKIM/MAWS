@@ -13,7 +13,6 @@ import type { AttentionNavigate } from '@shared/ipc/schema/attention';
 import { isNoClient, type ClientPort, type NotificationHandle, type NotifyEvent } from '@shared/client/port';
 import type { SpineView } from '@shared/spine/view';
 import type { HostSupervisor } from '../hosts/supervisor';
-import type { emit as emitEvent } from '../ipc/events';
 
 export type ModNoticeHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent'>;
 export interface ModNoticeDeps {
@@ -24,7 +23,8 @@ export interface ModNoticeDeps {
   isViewing(appSessionId: AppSessionId): boolean;
   navigate(navigation: AttentionNavigate): void;
   settings(): Settings;
-  emit: typeof emitEvent;
+  /** To one window: a toast is raised once, however many are open. */
+  emit(name: 'attention.notified', payload: EventPayload<'attention.notified'>): unknown;
 }
 export interface ModNotices {
   /** The person looks at the session now. */
@@ -35,6 +35,7 @@ export interface ModNotices {
 export const BOOKED_MAX = 64; // of one session; past it a new one is not booked, and stays the host's until it goes
 const SHOWN_MAX = 16; // keyless banners of one mod in one session, the oldest taken back first
 const STALE_MS = 24 * 60 * 60 * 1_000; // a held one older than this tells nothing any more
+const RETRY_MS = 5_000; // before a claim nobody answered is asked again
 const WAKE_MS = 30_000; // a timer stands still while the Mac sleeps, so the clock is read again at least this often
 
 interface Booked {
@@ -48,6 +49,7 @@ export function startModNotices(deps: ModNoticeDeps): ModNotices {
   const { hosts, view, port } = deps;
   const met = new Set<string>();
   const attached = new Set<AppSessionId>();
+  const lastSeen = new Map<AppSessionId, number>();
   let booked: Booked[] = [];
   let shown: { appSessionId: AppSessionId; source: string; key: string | null; handle: NotificationHandle }[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -117,18 +119,27 @@ export function startModNotices(deps: ModNoticeDeps): ModNotices {
     if (keyless.length > SHOWN_MAX) takeBack((entry) => entry === keyless[0]);
   };
 
-  const claim = async (appSessionId: AppSessionId, id: string): Promise<boolean> => {
+  // null: nobody answered
+  const claim = async (appSessionId: AppSessionId, id: string): Promise<boolean | null> => {
     const claimed = await hosts.dispatch('engine-host', 'session.ui.claimNotification', { appSessionId, id });
-    return !claimed.ok || (claimed.value as { claimed: boolean }).claimed; // a host that cannot answer has none to give another
+    return claimed.ok ? (claimed.value as { claimed: boolean }).claimed : null;
   };
   async function raise(appSessionId: AppSessionId, notification: SurfaceNotification, orphan = false): Promise<void> {
-    if (orphan || (await claim(appSessionId, notification.id))) post(appSessionId, notification);
+    const mine = orphan || (await claim(appSessionId, notification.id));
+    if (mine === null && attached.has(appSessionId)) {
+      // its host still holds it, and would give it again: asked once more, or raised as an orphan once the engine has gone
+      booked.push({ appSessionId, notification, due: Date.now() + RETRY_MS, orphan: false });
+      return arm();
+    }
+    if (mine !== false) post(appSessionId, notification);
   }
 
   const drop = (gone: (entry: Booked) => boolean) => {
-    const before = booked.length;
-    booked = booked.filter((entry) => !gone(entry));
-    if (booked.length !== before) arm();
+    const dropped = booked.filter(gone);
+    if (dropped.length === 0) return dropped;
+    booked = booked.filter((entry) => !dropped.includes(entry));
+    arm();
+    return dropped;
   };
   const take = (appSessionId: AppSessionId, notification: SurfaceNotification) => {
     if (met.has(notification.id)) return;
@@ -136,6 +147,8 @@ export function startModNotices(deps: ModNoticeDeps): ModNotices {
     if (met.size > 1_000) met.delete(met.values().next().value!);
     const { source, key, dueAt } = notification;
     if (key !== null) drop((entry) => under(appSessionId, source, key)(of(entry)));
+    // the person was back since it was sent: off the host's hands too, or the next start would meet it again
+    if (notification.untilBack && (lastSeen.get(appSessionId) ?? 0) >= Date.parse(notification.sentAt)) return void claim(appSessionId, notification.id);
     const due = dueAt === null ? 0 : Date.parse(dueAt);
     if (!(due > Date.now())) return void raise(appSessionId, notification);
     if (booked.filter((entry) => entry.appSessionId === appSessionId).length >= BOOKED_MAX) return;
@@ -143,7 +156,8 @@ export function startModNotices(deps: ModNoticeDeps): ModNotices {
     arm();
   };
 
-  // What an engine host kept from before this app listened: of those already due, each mod's newest alone
+  // What an engine host kept from before this app listened: of those already due, each one with a key, and of a mod's
+  // without one the newest alone
   const readHeld = async (appSessionId: AppSessionId) => {
     const held = await hosts.dispatch('engine-host', 'session.ui.held', { appSessionId });
     if (!held.ok) return;
@@ -153,7 +167,7 @@ export function startModNotices(deps: ModNoticeDeps): ModNotices {
     for (const notification of notifications) {
       if (met.has(notification.id)) continue;
       const due = Date.parse(notification.dueAt ?? notification.sentAt);
-      if (due > now) {
+      if (due > now || (notification.key !== null && now - due < STALE_MS)) {
         take(appSessionId, notification);
         continue;
       }
@@ -189,7 +203,10 @@ export function startModNotices(deps: ModNoticeDeps): ModNotices {
   for (const status of view.engineStatuses()) onEngine(status.appSessionId as AppSessionId, status.process === 'ready' && status.uiSurface !== undefined);
 
   return {
-    seen: (appSessionId) => drop((entry) => entry.appSessionId === appSessionId && entry.notification.untilBack),
+    seen(appSessionId) {
+      lastSeen.set(appSessionId, Date.now());
+      for (const { notification, orphan } of drop((entry) => entry.appSessionId === appSessionId && entry.notification.untilBack)) if (!orphan) void claim(appSessionId, notification.id);
+    },
     stop() {
       for (const off of offs) off();
       booked = [];

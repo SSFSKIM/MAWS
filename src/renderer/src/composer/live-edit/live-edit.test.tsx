@@ -1,7 +1,7 @@
 // The message box and a mod that hooks `prompt.edit`, over the editor itself: an engine that answers as 2.1.337 does
 // (cli.pretty.js:395811), with a delay.
 import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { undo } from '@tiptap/pm/history';
+import { redo, undo } from '@tiptap/pm/history';
 import type { Editor as TiptapEditor } from '@tiptap/react';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -140,6 +140,41 @@ describe('a mod’s rewrite of the box', () => {
     act(() => editor.view.dispatch(editor.state.tr.delete(2, 3))); // the very letters it would change
     await wait(200);
     expect(box().text).toBe('th');
+  });
+
+  it('puts in nothing for words undone or erased while it was asked, and is undone apart from what is typed after it', async () => {
+    const { editor, type, box } = await mount((_b, { text, cursor }) => (text.endsWith('(') ? { text: `${text})`, cursor } : text === 'teh' ? { text: 'the', cursor } : {}), { delay: 60 });
+    type('a');
+    await wait(200);
+    type('b(');
+    await wait(30);
+    act(() => editor.view.dispatch(editor.state.tr.delete(3, 4)));
+    await wait(200);
+    expect(box().text).toBe('ab');
+    act(() => editor.view.dispatch(editor.state.tr.insertText('teh', 1, 3)));
+    await waitFor(() => expect(box().text).toBe('the'));
+    type(' ');
+    expect(box().text).toBe('the ');
+    act(() => void undo(editor.state, editor.view.dispatch));
+    expect(box().text).toBe('the');
+    act(() => void undo(editor.state, editor.view.dispatch));
+    expect(box().text).toBe('teh');
+    await wait(200);
+    act(() => void redo(editor.state, editor.view.dispatch));
+    expect(box().text).toBe('the');
+  });
+
+  it('is dropped by an undo made while it was asked, and the redo stands', async () => {
+    const { editor, type, box } = await mount((_b, { text, cursor }) => (text === 'a(' ? { text: 'a()', cursor } : {}), { delay: 60 });
+    type('a');
+    await wait(700); // past the history's own grouping
+    type('(');
+    await wait(30);
+    act(() => void undo(editor.state, editor.view.dispatch));
+    await wait(200);
+    expect(box().text).toBe('a');
+    act(() => void redo(editor.state, editor.view.dispatch));
+    expect(box().text).toBe('a(');
   });
 
   it('waits out a composition, and holds nothing back from it', async () => {

@@ -9,7 +9,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientId } from '@shared/ipc/client';
 import type { Settings } from '@shared/ipc/schema';
 import { clientOf } from '../ipc/clients';
-import { emit, emitFrom } from '../ipc/events';
+import { emit, emitFrom, emitTo } from '../ipc/events';
 import { registerMainHandler } from '../ipc/router';
 import { appWindows, isAppWindow } from '../windows'; // E2
 import { createNavigationRelay } from './navigation';
@@ -60,7 +60,12 @@ export function startAttention(
   const isFocused = () => appWindows().some((win) => win.isFocused()); // E2: app windows only
   // Listen immediately, including during store retries; only restored arrivals are silent.
   const stop = startNotifier(view, { port: deps.port, actions: deps.actions, isFocused, isViewing, navigate: relay.deliver, failure: relay.failure, settings: deps.settings, emit, emitFrom, remote: deps.remote, remoteTitle: deps.remoteTitle, remoteQuestions: deps.remoteQuestions });
-  const notices = deps.mods && startModNotices({ ...deps.mods, port: deps.port, isFocused, isViewing, navigate: relay.deliver, settings: deps.settings, emit });
+  const tellOne: ModNoticeDeps['emit'] = (name, payload) => {
+    const windows = appWindows();
+    const window = windows.find((win) => win.isFocused()) ?? windows[0];
+    return window === undefined ? emit(name, payload) : emitTo(window.webContents, name, payload);
+  };
+  const notices = deps.mods && startModNotices({ ...deps.mods, port: deps.port, isFocused, isViewing, navigate: relay.deliver, settings: deps.settings, emit: tellOne });
   const seen = () => {
     if (notices) for (const { appSessionId } of viewing.values()) if (appSessionId !== null && isViewing(appSessionId)) notices.seen(appSessionId);
   };
