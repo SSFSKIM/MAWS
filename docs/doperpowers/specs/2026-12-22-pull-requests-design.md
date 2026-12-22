@@ -75,6 +75,14 @@ Work in `.claude/worktrees/ux-github`, on `ux-github`, which starts from `ux-att
 
 ## Outcomes & Retrospective
 
+**G3 (2026-12-23).** A registered tool was the whole of the tab, as the session tabs' account said. What it taught:
+
+- **What a view shows belongs to the place it is in.** The part looked at was kept by pull request, which was right while one page showed it. With tabs, a link pressed for another session would have turned the one on screen.
+- **A mark on a row is a surface of its own.** It is on screen when no page or tab is, so rule 6 had to name what it may read.
+- **A tab behind another has no body**, so what a reader was at has to be kept for them, the commit above all: coming back must not swap in commits nobody looked at.
+
+What works against each item, and what was not checked, is in [the report](2026-12-22-pull-requests-report.md#g3-in-a-session).
+
 **G1 and G2 (2026-12-22).** The page and one pull request's view answer the first question as the drawing has it, and every act but a merge's two known gaps holds what this document binds. What the build taught:
 
 - **GitHub holds a merge to its commit and to nothing else.** Rules, approvals and the base branch are read moments before, and an administrator's merge would pass one that changed in between. The API offers no condition for it; recorded as debt.

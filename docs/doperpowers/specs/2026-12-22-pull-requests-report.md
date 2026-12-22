@@ -1,6 +1,6 @@
-# Pull requests in the app: G1 and G2, as built
+# Pull requests in the app: as built
 
-The account of phases G1 (reading) and G2 (acting) of [the design](2026-12-22-pull-requests-design.md), on branch `ux-github`, from its baseline `1c347838fa`. G3 (the tab in a session, links in messages, the row's mark) is not started: it needs `ux-session-tabs`. Every run named here used an invented GitHub; nothing was read from or written to a real repository with the login of this Mac.
+The account of [the design](2026-12-22-pull-requests-design.md) on branch `ux-github`, from its baseline `1c347838fa`: phases G1 (reading) and G2 (acting) first, then [G3](#g3-in-a-session) (the tab in a session, links in messages, the row's mark), which starts from `8c3b4dfe91`. Every run named here used an invented GitHub; nothing was read from or written to a real repository with the login of this Mac.
 
 ## What there is
 
@@ -26,7 +26,7 @@ The account of phases G1 (reading) and G2 (acting) of [the design](2026-12-22-pu
 | 10. Told once with nothing on screen; the cap; a stopped, completed or terminal-held session left alone | `tell.test.ts` |
 | 11. A fork's work opens no worktree before its question is answered | `worktree.test.ts`, `PullsPage.test.tsx`; journey 4 |
 
-The journeys are the four cases of `e2e/pulls.spec.ts`, in the app with a throwaway profile. The pictures are 11 scenes at 1440 and at 700 (the view then about 460 wide), light and dark.
+The journeys are the first four cases of `e2e/pulls.spec.ts`, in the app with a throwaway profile. The pictures are 11 scenes at 1440 and at 700 (the view then about 460 wide), light and dark.
 
 ## Decisions that can be taken back
 
@@ -65,7 +65,7 @@ A second, single review of the fixes found six more, all small: two false messag
 
 ## Checks
 
-- [Hosted run 51030439326](https://github.com/SSFSKIM/MAWS/actions/runs/51030439326) on `e8c7100447`: types, lint, the unit suite, probes and docs pass. Its `e2e:cross-build` was still waiting for a Mac when this was written. Two of its cases failed on earlier commits (run 50998677973), because the spec looked for the Projects tab in the older build's window; `ux-attention` has since changed those specs, and that is not confirmed here.
+- [Hosted run 51030439326](https://github.com/SSFSKIM/MAWS/actions/runs/51030439326) on `e8c7100447`: types, lint, the unit suite, probes and docs pass. `e2e:cross-build`, two cases of which failed on earlier commits, passes in [run 51146723515](https://github.com/SSFSKIM/MAWS/actions/runs/51146723515).
 - On this Mac, the four journeys of `e2e/pulls.spec.ts` and the 11 pictured scenes pass on a build of the same sources.
 
 ## Not verified
@@ -73,7 +73,37 @@ A second, single review of the fixes found six more, all small: two false messag
 - Nothing ran against the real GitHub, by rule. The queries were checked against GitHub's published schema, and the answers' shapes come from it and from T3 Code; a first look at a real repository is still owed.
 - No real `gh` merged, queued or armed anything, and no pull request in a real merge queue was seen.
 - "Tell the session" was run against a stand-in session in its tests, not a live one in the app.
-- The narrow pictures show the view about 460 px wide. The 390 px of item 13 belongs to G3's tab.
+
+## G3: in a session
+
+**What there is.** A pull request is a tab of a session's space, a registered tool (`src/renderer/src/pulls/PullTool.tsx`, opened through `open.ts`), so both places, the moves, the stored form and what an older build reads came with it. It is called `#128` and its title, and its icon has the state's colour.
+
+| What must hold | Shown by |
+| --- | --- |
+| 12. A plain click opens the tab beside the chat; a second click brings that one forward, in whichever place it stands; ⌘-click leaves the app | `session.test.tsx` "a pull request's address in a conversation"; journey 5 |
+| A link in a guest's chat acts for the guest's session, and changes nothing the shown session has on screen | `session.test.tsx` "lands in the space…", "changes nothing…" |
+| The row's mark while one its session created is open: a 13 px icon with a name, its words in the session's card too, which the keyboard opens | `session.test.tsx` "the mark on a session's row"; `pulls.test.ts` "what the marks…"; journey 5 (it goes when the pull request is merged from its tab) |
+| The side card's pull request opens the tab; ⌘-click goes to GitHub | `PushState.test.tsx` |
+| 13. Both themes, wide and narrow, nothing clipped | five pictured scenes at 1440 and 700, the view 508, 390, 340 and 280 px wide, checked for anything cut |
+| 6. Nothing is read by a tab that is not on screen | `session.test.tsx` "reads nothing while its place is not on screen" |
+
+Journey 5 is the last case of `e2e/pulls.spec.ts`.
+
+**Decisions that can be taken back.**
+
+1. The marks have a small read of their own: the state of the pull requests sessions created, in one request every five minutes while the session list is on screen, sooner after an act or a session's report, never for one that was merged. Rule 6 and item 6 of the design now say so.
+2. Only the session that created a pull request gets its mark. That fact is kept since this branch, so older sessions have none.
+3. The right sidebar opens 520 px wide for a pull request, as the drawing does, where other small tools get 360. A width the person set is kept.
+4. A link to one part (`/files`, `/checks`, a comment) opens the tab on that part, not on the comment itself.
+5. A pull request link in a terminal goes to the browser as before, since a terminal opens links on ⌘-click only.
+6. A tab stays at the commit its reader was at while it is behind another tab, so coming back shows the bar about new commits rather than the new commits.
+7. "Send to session" from a tab whose pull request no session created offers the session on its branch first, then the tab's own.
+
+**Review.** One review (high) of `8c3b4dfe91..94b78f6eac` gave four findings: merged pull requests could take an open one's place among the marks; a link pressed in one session could turn the part another session's tab showed; the tab did not know the session on its branch as the page does; the mark's words could not be reached without a pointer. All four are fixed.
+
+G3_CHECKS
+
+**Not verified.** Nothing of G3 ran against the real GitHub either. The keyboard and the names are asserted, not listened to with VoiceOver. A link in a session of another machine is held by its routing alone; two machines were not run.
 
 ## Residue
 
