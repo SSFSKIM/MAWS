@@ -755,6 +755,34 @@ describe('M4: what else a press meets', () => {
     expect(w.source.calls).not.toContain('start');
   });
 
+  it('leaves the receipt with no evidence, and does not probe, where the session became another member’s while the door ran', async () => {
+    const w = await world();
+    const { key } = await w.press([await w.answer(1)]);
+    w.source.afterPut = async (run) => {
+      w.records.put(keeper(R, { owners: [SIGNER_OTHER] })); // carried still, and the presser's no more
+      return run;
+    };
+    w.start();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toEqual({ sheet: 'appended', lines: 1 });
+    expect(w.source.calls).not.toContain('start');
+  });
+
+  it('leaves the receipt with no evidence where the session became another member’s while it was probed', async () => {
+    const w = await world();
+    const { key } = await w.press([await w.answer(1)]);
+    const probe = w.source.start.bind(w.source);
+    w.source.start = async (storage) => {
+      const start = await probe(storage);
+      w.records.put(keeper(R, { owners: [SIGNER_OTHER] }));
+      return start;
+    };
+    w.start();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toEqual({ sheet: 'appended', lines: 1 });
+    expect(w.source.calls).toContain('start');
+  });
+
   it('leaves the receipt with no evidence where the record moved between the append and the probe', async () => {
     const w = await world();
     const { key } = await w.press([await w.answer(1)]);

@@ -226,11 +226,13 @@ export class QuestionPresses {
           return wait('no-result');
         }
         const receipt: QuestionReceipt = { sheet: 'appended', lines: keys.length };
-        // QS13: what the session's step knew, as evidence, only where the keeper judged is still carried and the
-        // command says it looked at that keeper (a move between the append and the probe is another session)
-        if (this.carried(kept.keeper)) {
+        // QS13: what the session's step knew, as evidence, only where the keeper judged is still carried and still the
+        // pressing member's, before the probe and after it, and the command says it looked at that keeper (a move between
+        // the append and the probe is another session): whether a session runs is its owners' alone to be told
+        const theirs = () => this.carried(kept.keeper) && this.#owns(press.member, kept.keeper);
+        if (theirs()) {
           const start = await source.start(storage).catch(() => null);
-          if (start !== null && start.keeper === kept.keeper && this.carried(kept.keeper)) Object.assign(receipt, { running: start.running, startSet: start.startSet });
+          if (start !== null && start.keeper === kept.keeper && theirs()) Object.assign(receipt, { running: start.running, startSet: start.startSet });
         }
         return { is: 'receipt', receipt, verdicts: keys };
       }
