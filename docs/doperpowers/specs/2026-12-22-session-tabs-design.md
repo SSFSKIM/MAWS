@@ -12,7 +12,7 @@ The approved drawing is [the clickable mockup](../../../mockups/session-tabs.htm
 
 - [x] (2026-12-22) Mockup approved by the owner.
 - [x] (2026-12-22) Architectural review of this document: the two places are sound, the shown strip is not a safe authority for lifetime. Eight findings, all folded in.
-- [ ] M1 — the move, proved apart from the shell.
+- [x] (2026-12-22) M1 — the move, proved apart from the shell: a running terminal, a page with typed text and an editor moved three times with one mount and nothing lost but the scroll position, which the move now carries.
 - [ ] M2 — a space per session, with the move in it.
 - [ ] M3 — another session as a tab; moving between sessions.
 - [ ] Review, checks on GitHub, pictures.
@@ -51,7 +51,7 @@ The approved drawing is [the clickable mockup](../../../mockups/session-tabs.htm
 - ⌘W closes the front tab of the focused place. On an own chat it goes back to the session shown before; an unstarted chat with nothing in it, and nothing beside it, is discarded as today. This, and going to a space in place of today's replacing the front tab, supersede I2 and X14's replacement rule: record it. ⇧⌘T reopens the last tab closed in this space, where it was.
 - A new chat is a space from the start, with its unstarted chat in it, and keeps that space when it begins. An unstarted chat with a draft, or with any other tab, is always reachable: it has a row in the sidebar's Working section, titled by its draft, until it is sent or discarded. Nothing discards it automatically; only a chat with nothing in it and nothing beside it goes by itself.
 - Archiving or completing a session keeps its space for its return. Deleting the conversation or removing the session drops it, and its guest tabs in other spaces with it, choosing the next front tab as a close does.
-- An archived session's space is kept as it was, but does not keep running what nobody can see (added 2026-12-22, after the approval). Once Undo is no longer offered, a terminal with nothing running in it ends and a web page is let go, both with their tabs, places and order kept; on return the terminal starts again in its folder and the page loads its address, as after a restart. A terminal with a command running is left running. A completed or snoozed session keeps what runs.
+- An archived session's space is kept as it was, but does not keep running what nobody can see (added 2026-12-22, after the approval). Once Undo is no longer offered, a terminal with nothing running in it ends and a web page is let go (but not one that was typed into or is playing sound), both with their tabs, places and order kept; on return the terminal starts again in its folder and the page loads its address, as after a restart. A terminal with a command running is left running. A completed or snoozed session keeps what runs.
 - Windows narrower than two areas allow keep today's sheet for the right sidebar.
 - Files, artifacts and channels opened with no session shown belong to the home space.
 
