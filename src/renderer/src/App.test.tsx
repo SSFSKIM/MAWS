@@ -165,6 +165,11 @@ function fakeMain(initial: SettingsState['settings']['theme'], { onAnnounce }: {
         return null;
       case 'ssh.links':
         return { links: [] };
+      // the attention sidebar: the triage store's first reads at connect (nothing put away, no folder gone)
+      case 'triage.list':
+        return { entries: [] };
+      case 'triage.folders':
+        return { gone: [] };
       case 'pty.spawn':
         return { ptyId: 'p1', pid: 3333 };
       case 'pty.write':

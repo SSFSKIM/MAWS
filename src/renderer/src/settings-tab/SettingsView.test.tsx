@@ -113,7 +113,7 @@ describe('settings tab writes one field per row', () => {
     await vi.waitFor(() => expect(labelsIn(region('Voice'))).toEqual(['Shortcut', 'Language', 'Microphone', 'Speech recognition']));
     expect(labelsIn(region('Browser'))).toEqual(['Profile', 'Bookmarks bar', 'Search engine', 'New-window links', 'Chrome profile']);
     expect(labelsIn(region('Artifacts'))).toEqual(['Export author name', 'Default design system', 'By Space']);
-    expect(labelsIn(region('Sessions'))).toEqual(['Plugins in sessions', 'Hooks in sessions', 'MCP servers', 'Subagent model', 'When auto mode is unavailable', 'Archive after']);
+    expect(labelsIn(region('Sessions'))).toEqual(['Plugins in sessions', 'Hooks in sessions', 'MCP servers', 'Subagent model', 'When auto mode is unavailable', 'Archive after', '/complete and /snooze in terminals']);
     expect(labelsIn(region('Gateway'))).toEqual(['Default route', 'If the relay is down', 'Switch to Direct in Session info', 'Direct login', 'Relay']);
     expect(labelsIn(region('Engine'))).toEqual(['Binary']);
     // the word cut (G133, G136, G139): the daemon connected, its row is not drawn; Stop all's label is its name alone
