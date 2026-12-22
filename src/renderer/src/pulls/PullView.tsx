@@ -185,7 +185,7 @@ function Parts() {
   const parts: Part[] = ['over', 'talk', 'checks', 'files'];
   return (
     <Tabs.Root value={part} onValueChange={(next) => showPart(view, next as Part)}>
-      <Tabs.List aria-label={VIEW.tabsLabel} className="-mx-2 mb-3.5 flex gap-0.5 overflow-x-auto border-b border-border px-2 pb-2">
+      <Tabs.List aria-label={VIEW.tabsLabel} className="-mx-2 mb-3.5 flex flex-wrap gap-0.5 border-b border-border px-2 pb-2">
         {parts.map((each) => (
           <Tabs.Trigger key={each} value={each} className={TAB}>
             {VIEW.tabs[each]}{counts[each] > 0 && <span className="ml-1 font-normal text-fg-faint tabular-nums">{counts[each]}</span>}

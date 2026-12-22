@@ -81,7 +81,7 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
     const handle = page.getByRole('separator', { name: 'Resize right panel' });
     await handle.focus();
     for (let i = 0; i < 90 && (await viewOf(page).evaluate((element) => element.clientWidth)) > 391; i += 1) await page.keyboard.press('ArrowRight');
-    await sideTab(page, /^#128 /).click();
+    await sideTab(page, /#128 /).click();
     await viewOf(page).getByRole('tab', { name: /^Conversation/ }).click();
     await away(page);
   },
@@ -130,8 +130,8 @@ test('pull requests, pictured', async () => {
             if (name === 'list-pointed') await draw(maws.page);
             await settled(maws.page);
             const view = viewOf(maws.page);
-            if (await view.count()) {
-              const over = await view.evaluate((element) => Array.from(element.querySelectorAll<HTMLElement>('*')).filter((each) => getComputedStyle(each).overflowY === 'auto' && each.scrollWidth > each.clientWidth + 1).map((each) => each.className.slice(0, 120)));
+            for (const one of await view.all()) {
+              const over = await one.evaluate((element) => Array.from(element.querySelectorAll<HTMLElement>('*')).filter((each) => getComputedStyle(each).overflowY === 'auto' && each.scrollWidth > each.clientWidth + 1).map((each) => each.className.slice(0, 120)));
               expect.soft(over, `${name} ${size}: nothing is cut at the view's edge`).toEqual([]);
             }
             await maws.page.screenshot({ path: join(OUT, `${name}-${size}-${theme}.png`), scale: 'css', animations: 'disabled' });
