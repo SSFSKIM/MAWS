@@ -199,9 +199,9 @@ export class PullActs {
       return !queue && record(answer.pullRequest)?.state === 'MERGED' ? { result: 'done', effect: 'merged' } : { result: 'unknown' };
     });
     if ('trouble' in said || said.result !== 'unknown') return said;
-    // it may have gone through: asked once more, and never sent again. Only what happened to the shown commit is this act's
+    // it may have gone through: asked once more, and never sent again. Only what happened to the shown commit on the shown branch is this act's
     const after = await this.standing(shown);
-    if (!('trouble' in after) && after.pull.headRefOid === shown.head) {
+    if (!('trouble' in after) && after.pull.headRefOid === shown.head && after.pull.baseRefName === shown.base) {
       if (after.pull.state === 'MERGED') return { result: 'done', effect: 'merged' };
       if (queue && after.pull.isInMergeQueue === true) return { result: 'done', effect: 'queued' };
     }

@@ -30,8 +30,8 @@ const SESSION = 'a1111111-1111-4111-8111-111111111111';
 const INPUTS: Record<keyof typeof commands, unknown> = {
   'pulls.list': { finished: false, also: ['harbor/atlas'], again: true },
   'pulls.read': { ...REF, again: true },
-  'pulls.files': { ...REF, head: HEAD, base: 'main' },
-  'pulls.patch': { ...REF, head: HEAD, base: 'main', path: 'a.ts' },
+  'pulls.files': { ...REF, head: HEAD, base: 'main', baseOid: null },
+  'pulls.patch': { ...REF, head: HEAD, base: 'main', baseOid: null, path: 'a.ts' },
   'pulls.log': { ...REF, job: 9 },
   'pulls.picture': { url: 'https://github.com/user-attachments/assets/00000000-0000-4000-8000-000000000000' },
   'pulls.choices': { pull: REF, of: 'labels', like: '' },

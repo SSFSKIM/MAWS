@@ -29,9 +29,11 @@ export function Checks() {
               {check.required && <span className="ml-2 text-ui-sm text-fg-faint">{VIEW.required}</span>}
               {check.state === 'failed' && check.summary !== null && <small className="block text-ui-sm text-fg-muted [overflow-wrap:anywhere]">{check.summary}</small>}
             </span>
-            {check.state === 'failed' && <button type="button" onClick={() => send({ about: 'check', name: check.name, summary: check.summary })} className={SECONDARY}>{VIEW.sendToSession}</button>}
-            {check.job !== null && <button type="button" aria-expanded={log === check.job} aria-label={VIEW.logOf(check.name)} onClick={() => setLog(log === check.job ? null : check.job)} className={SECONDARY}>{log === check.job ? VIEW.hideLog : VIEW.log}</button>}
-            {check.url !== null && <NamedGlyph label={`${VIEW.details}: ${check.name}`} tip={VIEW.details} onClick={() => void openOut(check.url!)}><OutIcon className="size-4" /></NamedGlyph>}
+            <span className="ml-auto flex items-center gap-2.5">
+              {check.state === 'failed' && <button type="button" onClick={() => send({ about: 'check', name: check.name, summary: check.summary })} className={SECONDARY}>{VIEW.sendToSession}</button>}
+              {check.job !== null && <button type="button" aria-expanded={log === check.job} aria-label={VIEW.logOf(check.name)} onClick={() => setLog(log === check.job ? null : check.job)} className={SECONDARY}>{log === check.job ? VIEW.hideLog : VIEW.log}</button>}
+              {check.url !== null && <NamedGlyph label={`${VIEW.details}: ${check.name}`} tip={VIEW.details} onClick={() => void openOut(check.url!)}><OutIcon className="size-4" /></NamedGlyph>}
+            </span>
           </div>
           {log !== null && log === check.job && <Log job={check.job} name={check.name} />}
         </li>

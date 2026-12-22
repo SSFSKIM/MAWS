@@ -1,6 +1,7 @@
 // The files a pull request changes: a plain list with sizes, and one opened in place through Review's own file view when
 // the person asks for it. Nothing opens a whole diff by itself.
 import { lazy, Suspense, useMemo, useState } from 'react';
+import { keepPreviousData } from '@tanstack/react-query';
 import type { PullFile, PullView } from '@shared/ipc/schema/pulls';
 import { useCommand } from '../ipc/query';
 import { diffViewHunks, tooLarge } from '../tools/code/review/review-model';
@@ -13,8 +14,8 @@ import { Added, LINK, NOTE, Removed, ROW, Unread } from './parts';
 const FileBody = lazy(() => import('../tools/code/review/FileBody'));
 
 export function Files({ view }: { view: PullView }) {
-  const { repository, number, head, base } = view;
-  const { data, isPending, isFetching, error, refetch } = useCommand('pulls.files', { repository, number, head: head.oid, base }, { staleTime: Infinity, gcTime: 5 * 60_000 });
+  const { repository, number, head, base, baseOid } = view;
+  const { data, isPending, isFetching, error, refetch } = useCommand('pulls.files', { repository, number, head: head.oid, base, baseOid }, { staleTime: Infinity, gcTime: 5 * 60_000, placeholderData: keepPreviousData });
   const [open, setOpen] = useState<string | null>(null);
   if (isPending) return <QuietSpinner label={PULLS.reading} />;
   const read = data?.value ?? null;
@@ -47,8 +48,8 @@ export function Files({ view }: { view: PullView }) {
   );
 }
 
-function OneFile({ view: { repository, number, head, base }, file }: { view: PullView; file: PullFile }) {
-  const { data, isPending, isFetching, error, refetch } = useCommand('pulls.patch', { repository, number, head: head.oid, base, path: file.path }, { enabled: file.drawn, staleTime: Infinity, gcTime: 60_000 });
+function OneFile({ view: { repository, number, head, base, baseOid }, file }: { view: PullView; file: PullFile }) {
+  const { data, isPending, isFetching, error, refetch } = useCommand('pulls.patch', { repository, number, head: head.oid, base, baseOid, path: file.path }, { enabled: file.drawn, staleTime: Infinity, gcTime: 60_000, placeholderData: keepPreviousData });
   const patch = data?.patch ?? null;
   const drawn = useMemo(() => (patch === null ? null : { long: tooLarge({ hunks: [patch] }), data: [{ oldFile: { fileName: file.was ?? file.path }, newFile: { fileName: file.path }, hunks: diffViewHunks({ path: file.path, oldPath: file.was, hunks: [patch] }) }] }), [patch, file]);
   const note = !file.drawn ? VIEW.notDrawn : isPending || error !== null ? null : drawn === null ? VIEW.notDrawn : drawn.long ? VIEW.tooLong : null;

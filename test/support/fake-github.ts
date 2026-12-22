@@ -73,7 +73,7 @@ function pullNode(state: FakeState, name: string, repo: FakeRepository, one: Fak
   return {
     id: `PR_${name.replace('/', '_')}_${one.number}`, number: one.number, title: one.title, body: one.body, state: one.state, isDraft: one.draft, author: { login: one.author },
     createdAt: one.createdAt, updatedAt: one.updatedAt, mergedAt: one.mergedAt, mergedBy: one.mergedBy === null ? null : { login: one.mergedBy },
-    headRefOid: one.head, headRefName: one.ref, headRepository: { nameWithOwner: one.from ?? name }, isCrossRepository: one.fork, baseRefName: one.base,
+    headRefOid: one.head, headRefName: one.ref, headRepository: { nameWithOwner: one.from ?? name }, isCrossRepository: one.fork, baseRefName: one.base, baseRefOid: oid(repo.pulls.filter(({ state: each }) => each === 'MERGED').length),
     mergeable: one.mergeable, mergeStateStatus: one.draft ? 'DRAFT' : one.standing, reviewDecision: one.review,
     autoMergeRequest: one.armed === null ? null : { mergeMethod: one.armed, enabledAt: state.at }, isMergeQueueEnabled: repo.queue, isInMergeQueue: one.queued, mergeQueueEntry: one.queued ? { position: 1, enqueuedAt: state.at } : null,
     statusCheckRollup: one.checks.length === 0 ? null : { state: rollup(one.checks), contexts: connection(one.checks.map(checkNode)) },

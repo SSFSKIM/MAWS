@@ -116,6 +116,7 @@ export const PullViewSchema = z.strictObject({
   head: HeadSchema,
   commits: z.array(OidSchema), // the newest hundred, oldest first
   base: z.string(),
+  baseOid: OidSchema.nullable(), // where that branch stood
   verdict: PullVerdictSchema,
   conflicts: z.enum(['none', 'some', 'computing']),
   checks: z.array(PullCheckSchema),
@@ -165,6 +166,7 @@ export const PullOutcomeSchema = z.strictObject({
 export type PullOutcome = z.infer<typeof PullOutcomeSchema>;
 
 const ShownSchema = PullRefSchema.extend({ head: OidSchema, base: BranchSchema }).strict();
+const ComparedSchema = ShownSchema.extend({ baseOid: OidSchema.nullable() }).strict(); // the two ends of what is compared
 // `queue`: the question said it goes into the merge queue; where the branch has one no more, or has one now, nothing is done
 const MergedSchema = ShownSchema.extend({ method: MergeMethodSchema, queue: z.boolean() }).strict();
 // A question about one or several, frozen as asked: what the person is told is what is run, once.
@@ -210,8 +212,8 @@ export const commands = {
   'pulls.list': main(z.strictObject({ finished: z.boolean(), also: z.array(RepositoryNameSchema).max(100), again: z.boolean() }), readOf(PullListSchema)),
   'pulls.read': main(PullRefSchema.extend({ again: z.boolean() }).strict(), readOf(PullViewSchema)),
   // The files as of `head` against `base`; `moved`: the pull request has another of either now, and its files are not these
-  'pulls.files': main(ShownSchema, readOf(z.strictObject({ files: z.array(PullFileSchema), more: z.number().int().nonnegative(), moved: z.boolean() }))),
-  'pulls.patch': main(ShownSchema.extend({ path: z.string().min(1).max(4096) }).strict(), z.strictObject({ patch: z.string().nullable() })),
+  'pulls.files': main(ComparedSchema, readOf(z.strictObject({ files: z.array(PullFileSchema), more: z.number().int().nonnegative(), moved: z.boolean() }))),
+  'pulls.patch': main(ComparedSchema.extend({ path: z.string().min(1).max(4096) }).strict(), z.strictObject({ patch: z.string().nullable() })),
   // The end of one Actions job's log, its colours and times taken out
   'pulls.log': main(PullRefSchema.extend({ job: z.number().int().positive() }).strict(), readOf(z.strictObject({ text: z.string(), cut: z.boolean() }))),
   // A picture in a remark, by the network door's own rule for them; null for any it does not name, which is drawn as a link

@@ -36,8 +36,8 @@ const PendingSchema = z.strictObject({ checks: z.enum(['passed', 'failed']).null
 type Pending = z.infer<typeof PendingSchema>;
 const NONE: Pending = { checks: null, conflict: false, comments: 0, account: 0 };
 // What was last seen of it. `head` and `checks` tell a finish from one seen before; `commentsAt`, the newest remark counted
-// and `last`, the ids of that second's
-const SeenSchema = z.strictObject({ head: z.string(), checks: z.enum(['failed', 'running', 'passed']).nullable(), conflict: z.boolean(), commentsAt: z.string(), last: z.array(z.string()) });
+// and `last`, the ids of that second's. `unread` and the other nulls: not read yet, so what is read first is no change
+const SeenSchema = z.strictObject({ head: z.string(), checks: z.enum(['failed', 'running', 'passed', 'unread']).nullable(), conflict: z.boolean().nullable(), commentsAt: z.string().nullable(), last: z.array(z.string()) });
 type Seen = z.infer<typeof SeenSchema>;
 // When words from the account are taken as the told session's: a turn of it, `to` null while it runs
 const SpanSchema = z.strictObject({ from: z.number(), to: z.number().nullable() });
@@ -296,33 +296,36 @@ function note(tell: Kept, pull: Record<string, unknown>, viewer: string | null, 
     return;
   }
   const { seen } = tell;
-  const said = unread('comments', 'reviews', 'reviewThreads') ? [] : [...nodesOf(pull.comments), ...nodesOf(pull.reviews), ...nodesOf(pull.reviewThreads).flatMap((thread) => nodesOf(thread.comments))];
+  const [silent, blind] = [unread('comments', 'reviews', 'reviewThreads'), unread('statusCheckRollup')];
+  const said = silent ? [] : [...nodesOf(pull.comments), ...nodesOf(pull.reviews), ...nodesOf(pull.reviewThreads).flatMap((thread) => nodesOf(thread.comments))];
   const at = (node: Record<string, unknown>) => String(node.submittedAt ?? node.publishedAt ?? node.createdAt ?? ''); // a review's remarks were written before they were published
   const id = (node: Record<string, unknown>) => String(node.id ?? '');
-  const newest = said.reduce((last, node) => (at(node) > last ? at(node) : last), seen?.commentsAt ?? '');
+  const newest = silent ? (seen?.commentsAt ?? null) : said.reduce((last, node) => (at(node) > last ? at(node) : last), seen?.commentsAt ?? '');
   const head = String(pull.headRefOid ?? '');
   const now: Seen = {
-    head,
-    checks: unread('statusCheckRollup') ? (seen?.checks ?? null) : rollupOf(pull),
+    // a result stands with the commit it was read of
+    head: blind ? (seen?.head ?? head) : head,
+    checks: blind ? (seen === null ? 'unread' : seen.checks) : rollupOf(pull),
     // while GitHub works it out nothing is known to have changed
-    conflict: pull.mergeable === 'CONFLICTING' ? true : pull.mergeable === 'MERGEABLE' ? false : (seen?.conflict ?? false),
+    conflict: pull.mergeable === 'CONFLICTING' ? true : pull.mergeable === 'MERGEABLE' ? false : (seen?.conflict ?? null),
     commentsAt: newest,
     last: [...new Set([...(newest === seen?.commentsAt ? seen.last : []), ...said.filter((node) => at(node) === newest).map(id)])].slice(-MOST),
   };
   tell.seen = now;
   if (seen === null) return;
-  const finished = (now.checks === 'passed' || now.checks === 'failed') && (now.head !== seen.head || now.checks !== seen.checks);
+  const finished = seen.checks !== 'unread' && (now.checks === 'passed' || now.checks === 'failed') && (now.head !== seen.head || now.checks !== seen.checks);
   const fromAccount = (node: Record<string, unknown>) => viewer !== null && record(node.author)?.login === viewer;
   const inTurn = (time: number) => tell.turns.some(({ from, to }) => time >= from - SLACK_MS && (to === null || time <= to + SLACK_MS));
-  const news = said.filter((node) =>
-    (at(node) > seen.commentsAt || (at(node) === seen.commentsAt && !seen.last.includes(id(node))))
+  const { commentsAt } = seen;
+  const news = commentsAt === null ? [] : said.filter((node) =>
+    (at(node) > commentsAt || (at(node) === commentsAt && !seen.last.includes(id(node))))
     && !tell.own.includes(id(node))
     && !(fromAccount(node) && inTurn(Date.parse(at(node))))
     && (node.state !== 'COMMENTED' || String(node.body ?? '').trim() !== '')); // an empty review is only the frame of its remarks
   tell.pending = {
-    // a new run under way takes back a finish that was not told yet
-    checks: finished ? (now.checks as 'passed' | 'failed') : now.checks === 'running' ? null : tell.pending.checks,
-    conflict: now.conflict && (tell.pending.conflict || !seen.conflict),
+    // a new run under way, or a newer commit, takes back a finish that was not told yet
+    checks: finished ? (now.checks as 'passed' | 'failed') : now.checks === 'running' || head !== seen.head ? null : tell.pending.checks,
+    conflict: now.conflict === true && (tell.pending.conflict || seen.conflict === false),
     comments: tell.pending.comments + news.length,
     account: tell.pending.account + news.filter(fromAccount).length,
   };

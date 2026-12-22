@@ -109,6 +109,7 @@ describe('the list', () => {
     clock += 60_000;
     const again = await run.reads.list(false, [], false);
     expect([again.value!.rows.length, again.trouble?.kind, again.value!.refused.map(({ repository: name }) => name)]).toEqual([21, 'offline', ['harbor/r20']]);
+    expect([again.readAt, again.value!.rows.find((row) => row.repository === 'harbor/r20')!.verdict.state], 'with its own age, and not ready').toEqual([first.readAt, 'partial']);
     expect((await run.reads.list(false, [], false)).trouble?.kind, 'served again').toBe('offline');
     run.reads.forget([at(1, 'harbor/r0')]);
     run.state.mode = 'offline';
@@ -179,21 +180,24 @@ describe('files and logs', () => {
   it('gives the files of the shown commit, and none once it has moved', async () => {
     const state = one({ files: [{ path: 'src/a.ts', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' }, { path: 'logo.png', additions: 0, deletions: 0 }] });
     const run = over(state);
-    const [head, base] = [oid('c7'), 'main'];
-    expect((await run.reads.files({ ...at(7), head, base })).value).toMatchObject({ moved: false, files: [{ path: 'src/a.ts', drawn: true }, { path: 'logo.png', drawn: false }] });
-    expect(await run.reads.patch({ ...at(7), head, base, path: 'src/a.ts' })).toBe('@@ -1 +1 @@\n-a\n+b');
+    const [head, base, baseOid] = [oid('c7'), 'main', oid(0)];
+    expect((await run.reads.files({ ...at(7), head, base, baseOid })).value).toMatchObject({ moved: false, files: [{ path: 'src/a.ts', drawn: true }, { path: 'logo.png', drawn: false }] });
+    expect(await run.reads.patch({ ...at(7), head, base, baseOid, path: 'src/a.ts' })).toBe('@@ -1 +1 @@\n-a\n+b');
     state.repositories[ATLAS]!.pulls[0]!.head = oid('d7');
     const later = over(state);
-    expect((await later.reads.files({ ...at(7), head, base })).value).toMatchObject({ moved: true, files: [] });
+    expect((await later.reads.files({ ...at(7), head, base, baseOid })).value).toMatchObject({ moved: true, files: [] });
     // the same head against another base is another comparison
     state.repositories[ATLAS]!.pulls[0]!.head = head;
     state.repositories[ATLAS]!.pulls[0]!.base = 'next';
-    expect((await run.reads.files({ ...at(7), head, base: 'next' })).value).toMatchObject({ moved: false });
-    expect((await over(state).reads.files({ ...at(7), head, base })).value).toMatchObject({ moved: true });
+    expect((await run.reads.files({ ...at(7), head, base: 'next', baseOid })).value).toMatchObject({ moved: false });
+    expect((await over(state).reads.files({ ...at(7), head, base, baseOid })).value).toMatchObject({ moved: true });
+    const asked = run.calls.length;
+    await run.reads.files({ ...at(7), head, base: 'next', baseOid: oid(1) });
+    expect(run.calls.length, 'and so is one whose base moved on').toBeGreaterThan(asked);
   });
 
   it('reads a list of files and the lines of one once when both are asked at once, in either order', async () => {
-    const [ref, path] = [{ ...at(7), head: oid('c7'), base: 'main' }, 'a.ts'];
+    const [ref, path] = [{ ...at(7), head: oid('c7'), base: 'main', baseOid: oid(0) }, 'a.ts'];
     for (const order of ['files first', 'patch first']) {
       const run = over(one({ files: [{ path, additions: 1, deletions: 0, patch: '@@ +1 @@\n+b' }] }));
       const asks = { files: () => run.reads.files(ref), patch: () => run.reads.patch({ ...ref, path }) };
@@ -205,7 +209,7 @@ describe('files and logs', () => {
   it('counts what is left of REST requests apart from the others', async () => {
     const run = over(one({ files: [{ path: 'a.ts', additions: 1, deletions: 0 }] }));
     run.state.rest = 300;
-    await run.reads.files({ ...at(7), head: oid('c7'), base: 'main' });
+    await run.reads.files({ ...at(7), head: oid('c7'), base: 'main', baseOid: oid(0) });
     expect((await run.reads.log({ ...at(7), job: 9 })).trouble).toMatchObject({ kind: 'allowance', until: '2026-12-22T23:00:00.000Z' });
     expect((await run.reads.view(at(7), false)).trouble).toBeNull();
   });
@@ -371,6 +375,16 @@ describe('a question', () => {
     const lost = await asked({ ...one({}), lose: 'request' }, { act: 'merge', pulls: [shown(7)] });
     expect(lost.outcomes).toMatchObject([{ result: 'unknown' }]);
     expect(lost.operations()).toEqual(['One', 'mergePullRequest', 'One']);
+  });
+
+  it('does not take a merge into another branch for the one whose answer was lost', async () => {
+    const state = one({});
+    const all = over(state, ({ operation }) => {
+      if (operation !== 'mergePullRequest') return null;
+      Object.assign(first(state), { state: 'MERGED', base: 'next' });
+      return { code: 1, stdout: '', stderr: 'gh: Bad gateway (HTTP 502)\n' };
+    });
+    expect(await all.acts.answer(all.acts.ask({ act: 'merge', pulls: [shown(7)] }).token)).toMatchObject([{ result: 'unknown' }]);
   });
 
   it('ends each of several alone: same numbers, one changed meanwhile, one whose answer is lost', async () => {

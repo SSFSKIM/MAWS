@@ -22,9 +22,9 @@ const VIEWS_KEPT = 60;
 const FILES_KEPT = 8;
 
 export interface Read<T> { value: T | null; readAt: string | null; trouble: PullTrouble | null }
-interface Kept<T> { value: T; at: number; trouble: PullTrouble | null; old: boolean } // `old`: an act or a push came since
+interface Kept<T> { value: T; at: number; trouble: PullTrouble | null; readAt: number; old: boolean } // `readAt`: when its oldest part was read; `old`: an act or a push came since
 type Node = Record<string, unknown>;
-type Compared = PullRef & { head: string; base: string };
+type Compared = PullRef & { head: string; base: string; baseOid: string | null };
 interface FileSet { files: PullFile[]; patches: ReadonlyMap<string, string>; more: number }
 
 export interface ProjectRepositories { projects: PullList['projects']; asked: readonly string[] }
@@ -60,17 +60,18 @@ export class PullReads {
       const names = uniqueRepositories([...asked, ...also]);
       const kept = this.lists.get(key);
       const current = kept !== undefined && names.length === kept.value.repositories.length && names.every((name) => kept.value.repositories.some((other) => same(name, other)));
-      if (!again && current && !kept.old && this.now() - kept.at < HELD_MS) return { value: { ...kept.value, projects }, readAt: iso(kept.at), trouble: kept.trouble };
+      if (!again && current && !kept.old && this.now() - kept.at < HELD_MS) return { value: { ...kept.value, projects }, readAt: iso(kept.readAt), trouble: kept.trouble };
       if (names.length === 0) return { value: { rows: [], repositories: [], refused: [], more: [], projects }, readAt: iso(this.now()), trouble: null };
       const [began, era] = [this.now(), this.era];
       const { rows: read, unread, refused, more, trouble, answered } = await this.readList(names, finished);
-      if (!answered) return { value: kept === undefined ? null : { ...kept.value, projects }, readAt: kept === undefined ? null : iso(kept.at), trouble };
-      // of a repository GitHub was not asked about to its end, the rest stands as it was read last
+      if (!answered) return { value: kept === undefined ? null : { ...kept.value, projects }, readAt: kept === undefined ? null : iso(kept.readAt), trouble };
+      // of a repository that was not read to its end the rest stands as it was read last: with that age, and not called ready
       const has = new Set(read.map(pullKey));
-      const last = (kept?.value.rows ?? []).filter((row) => unread.has(row.repository.toLowerCase()) && !has.has(pullKey(row)));
+      const last = (kept?.value.rows ?? []).filter((row) => unread.has(row.repository.toLowerCase()) && !has.has(pullKey(row))).map((row): PullRow => (row.state === 'open' ? { ...row, verdict: { ...row.verdict, state: 'partial' } } : row));
+      const readAt = last.length > 0 ? kept!.readAt : began;
       const value: PullList = { rows: [...read, ...last].sort(newestFirst), repositories: names, refused, more, projects };
-      if (era === this.era) this.lists.set(key, { value, at: began, trouble, old: false });
-      return { value, readAt: iso(began), trouble };
+      if (era === this.era) this.lists.set(key, { value, at: began, trouble, readAt, old: false });
+      return { value, readAt: iso(readAt), trouble };
     });
   }
 
@@ -164,7 +165,7 @@ export class PullReads {
       if ('trouble' in end) return { value: kept?.value ?? null, readAt: kept === undefined ? null : iso(kept.at), trouble: end.trouble };
       if (era !== this.acted.get(key)) return { value: end.view, readAt: iso(began), trouble: null }; // overtaken: shown, and not held
       this.views.delete(key);
-      this.views.set(key, { value: end.view, at: began, trouble: null, old: false });
+      this.views.set(key, { value: end.view, at: began, trouble: null, readAt: began, old: false });
       for (const oldest of this.views.keys()) { if (this.views.size <= VIEWS_KEPT) break; this.views.delete(oldest); }
       return { value: end.view, readAt: iso(began), trouble: null };
     });
@@ -220,7 +221,7 @@ export class PullReads {
   }
 
   private async fileSet(ref: Compared): Promise<FileSet & { moved: boolean } | { trouble: PullTrouble }> {
-    const key = `${pullKey(ref)}@${ref.head}:${ref.base}`;
+    const key = `${pullKey(ref)}@${ref.head}:${ref.base}@${ref.baseOid}`; // a base that moved on alone gives another comparison
     const kept = this.fileSets.get(key);
     return kept !== undefined ? { ...kept, moved: false } : this.join(`files:${key}`, () => this.readFiles(key, ref));
   }

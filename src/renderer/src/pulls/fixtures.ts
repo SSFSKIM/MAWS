@@ -17,7 +17,7 @@ export const row = (number: number, over: Partial<PullRow> = {}): PullRow => ({
 export const list = (rows: PullRow[], over: Partial<PullList> = {}): PullList => ({ rows, repositories: ['harbor/atlas'], refused: [], more: [], projects: [], ...over });
 export const view = (over: Partial<PullView> = {}): PullView => ({
   repository: 'harbor/atlas', number: 7, title: 'Draw the map tiles', body: '', state: 'open', author: 'mika', mine: true, createdAt: '2026-12-20T09:00:00Z', updatedAt: '2026-12-22T09:00:00Z', merged: null,
-  head: head('c7'), commits: [oid('c7')], base: 'main', verdict: verdict(), conflicts: 'none', checks: [check('Unit', 'passed')], talk: [], unsettled: 0, files: 1, additions: 3, deletions: 1, labels: [], reviewers: [],
+  head: head('c7'), commits: [oid('c7')], base: 'main', baseOid: oid('b0'), verdict: verdict(), conflicts: 'none', checks: [check('Unit', 'passed')], talk: [], unsettled: 0, files: 1, additions: 3, deletions: 1, labels: [], reviewers: [],
   methods: ['squash', 'merge'], settleFirst: false, canArm: true, queue: false, waiting: null, can: { merge: true, edit: true }, missing: [], ...over,
 });
 export const read = <T>(value: T) => ({ value, readAt: '2026-12-22T09:59:00Z', trouble: null });

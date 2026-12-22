@@ -325,7 +325,7 @@ describe('the page', () => {
     await user.click(button('Merge the ready ones'));
     const dialog = await screen.findByRole('dialog', { name: 'Merge 3 pull requests?' });
     expect(dialog.textContent).toContain('1 of those selected is not ready and stays as it is.');
-    expect(within(dialog).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Ready oneatlas #1 · Squash and merge into main · c100000', 'Queueing oneatlas #4 · Add to the merge queue · c400000', 'Ready twoatlas #7 · Squash and merge into main · c700000']);
+    expect(within(dialog).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Ready oneatlas #1 · Squash and merge into main · c100000', 'Queueing oneatlas #4 · Add to the merge queue for main · c400000', 'Ready twoatlas #7 · Squash and merge into main · c700000']);
     given['pulls.answer'] = { outcomes: [{ repository: 'harbor/atlas', number: 1, result: 'done', reason: null, detail: null, commit: null, effect: 'merged' }, { repository: 'harbor/atlas', number: 4, result: 'done', reason: null, detail: null, commit: null, effect: 'queued' }, { ...REF, result: 'skipped', reason: 'head_moved', detail: null, commit: null, effect: null }] };
     await user.click(button('Merge', dialog));
     const ends = await screen.findByRole('dialog', { name: 'What happened' });

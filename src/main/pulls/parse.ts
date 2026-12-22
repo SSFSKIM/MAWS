@@ -251,6 +251,7 @@ export function viewOf({ repository, pull, contexts, threads, missing }: ViewPar
     head: row.head,
     commits: nodesOf(pull.commits).flatMap((node) => { const oid = record(node.commit)?.oid; return isOid(oid) ? [oid] : []; }),
     base: row.base,
+    baseOid: isOid(pull.baseRefOid) ? pull.baseRefOid : null,
     verdict: verdictOf(repository, pull, checks, partial),
     conflicts: pull.mergeable === 'CONFLICTING' || pull.mergeStateStatus === 'DIRTY' ? 'some' : pull.mergeable === 'MERGEABLE' ? 'none' : 'computing',
     checks,

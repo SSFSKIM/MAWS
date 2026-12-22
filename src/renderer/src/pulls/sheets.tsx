@@ -61,7 +61,7 @@ export function AskSheet({ question: asked, view, onClose }: { question: One; vi
       <SheetForm focusSubmit canSubmit={token !== null && !sending} onSubmit={() => void run()} submitLabel={arm ? SHEET.armConfirm : how} submitWait={sending ? RESULT.done : null} submitClass={PRIMARY}>
         <p className={WHAT}>
           <span className="text-fg">{nameOf(view)}, {view.title}</span>{'. '}
-          {arm ? <>{SHEET.armWhat(VIEW.method[method])} <Oid oid={head} />.</> : <>{queue ? SHEET.queueWhat : SHEET.mergeWhat} <Oid oid={head} />{queue ? SHEET.queueWhich : SHEET.mergeWhich}</>}
+          {arm ? <>{queue ? SHEET.armQueueWhat : SHEET.armWhat(VIEW.method[method])} <Oid oid={head} />.</> : <>{queue ? SHEET.queueWhat : SHEET.mergeWhat} <Oid oid={head} />{queue ? SHEET.queueWhich : SHEET.mergeWhich}</>}
           {view.unsettled > 0 && ` ${SHEET.unsettled(view.unsettled)}`}
           {!arm && view.verdict.optional.length > 0 && ` ${SHEET.failing(view.verdict.optional)}`}
         </p>
@@ -128,7 +128,7 @@ export function SeveralSheet({ kind, rows, left, onClose, onDone }: { kind: 'mer
         {list((row) => (
           <>
             <span className="block truncate text-fg">{row.title}</span>
-            <span className="block text-ui-sm text-fg-muted">{nameOf(row)} · {kind === 'merge' ? `${row.queue ? VIEW.queue : VIEW.method[row.method!]}${row.queue ? '' : ` ${SHEET.into(row.base)}`} · ` : ''}<Oid oid={row.head.oid} /></span>
+            <span className="block text-ui-sm text-fg-muted">{nameOf(row)} · {kind === 'merge' ? `${row.queue ? SHEET.queueFor(row.base) : `${VIEW.method[row.method!]} ${SHEET.into(row.base)}`} · ` : ''}<Oid oid={row.head.oid} /></span>
           </>
         ))}
         {failed !== null && <p role="alert" className="m-0 text-danger">{failed}</p>}

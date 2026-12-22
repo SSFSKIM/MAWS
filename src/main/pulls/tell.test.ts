@@ -316,6 +316,30 @@ describe('telling a session about changes', () => {
     expect(run.sent).toHaveLength(1);
   });
 
+  it('takes what it reads first for no change, also where the first answer came in part', async () => {
+    let part = true;
+    const state = github({ [ATLAS]: repository([pull({ number: 7, mergeable: 'UNKNOWN', checks: [{ name: 'Unit', state: 'SUCCESS', required: true }], comments: [comment('IC_1', '2026-12-22T08:00:00Z', 'ren')] })]) });
+    const run = setUp(state, ({ argv, input, operation }) => {
+      if (!part || operation !== 'Tell') return null;
+      const said = JSON.parse(answer(state, argv, input).stdout) as object;
+      return { code: 1, stderr: '', stdout: JSON.stringify({ ...said, errors: ['reviewThreads', 'statusCheckRollup'].map((field) => ({ type: 'FORBIDDEN', path: ['r0', 'pullRequest', field], message: 'no' })) }) };
+    });
+    const tells = await on(run);
+    part = false;
+    run.one.mergeable = 'CONFLICTING';
+    await run.pass(tells);
+    expect(run.sent).toEqual([]);
+    // a push whose checks could not be read has not passed by the pass of the commit before it
+    part = true;
+    run.push('d7');
+    await run.pass(tells);
+    expect(run.sent).toEqual([]);
+    part = false;
+    run.finish('SUCCESS');
+    await run.pass(tells);
+    expect(run.sent).toEqual([expect.stringContaining('its checks finished and all passed.')]);
+  });
+
   it('remembers over a restart that someone looked', async () => {
     const run = setUp(running());
     const tells = await on(run);

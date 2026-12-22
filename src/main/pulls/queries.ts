@@ -18,7 +18,7 @@ fragment Merging on Repository { nameWithOwner isArchived viewerPermission viewe
 const HEAD = `
 fragment Head on PullRequest {
   number title state isDraft updatedAt author { login }
-  headRefOid headRefName headRepository { nameWithOwner } isCrossRepository baseRefName
+  headRefOid headRefName headRepository { nameWithOwner } isCrossRepository baseRefName baseRefOid
   mergeable mergeStateStatus reviewDecision
   autoMergeRequest { mergeMethod enabledAt } isMergeQueueEnabled isInMergeQueue mergeQueueEntry { position enqueuedAt }
   statusCheckRollup { state }
