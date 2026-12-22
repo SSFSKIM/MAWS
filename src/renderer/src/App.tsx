@@ -322,7 +322,7 @@ export function App() {
   }, []);
   useEffect(() => connectAsks(), []);
   // The question sheet's C3 M4: the side sheet beside it, registered once and never unregistered (C8a's rule above), and
-  // the one way a person's act shows it (a row's Open, a line of the "Waiting for you" card, a notice, Needs you)
+  // the one way a person's act shows it (a row's Open, a line of the "Waiting for you" card, a notice, a sidebar row that waits)
   useEffect(() => {
     registerPanelTool(sheetTool);
   }, []);

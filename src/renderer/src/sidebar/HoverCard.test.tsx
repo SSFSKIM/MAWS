@@ -7,7 +7,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, ProjectId, RequestId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { PreloadBridge } from '@shared/ipc/schema';
-import { item, record, remoteRow, status, humanTurn } from '../../../../test/support/builders';
+import { digest, item, record, remoteRow, status, humanTurn } from '../../../../test/support/builders';
 import { addressOf } from '@shared/machine/address';
 import { machineKey } from '@shared/machine/org-key';
 import { ev } from '../../../../test/support/events';
@@ -18,6 +18,8 @@ import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { noteCompacting, useCompacting } from '../stores/compacting'; // UX wave U3b (M4)
 import { fillStores, openInSidebar, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
+import type { PersonFacts } from '@shared/triage/facts';
+import { useTriage } from '../triage/store';
 import { projectList } from './derive';
 import { useSidebarView } from './view';
 import { RequestPreview } from './RequestPreview';
@@ -74,7 +76,7 @@ afterEach(() => {
 });
 
 describe.each(['Projects', 'Attention'] as const)('a row’s hover card in the %s view approves read-only only', (view) => {
-  beforeEach(() => act(() => useSidebarView.getState().show(view === 'Projects' ? 'projects' : 'attention')));
+  beforeEach(() => act(() => useSidebarView.setState((s) => ({ state: { ...s.state, view: view === 'Projects' ? 'projects' : 'attention' } }))));
   it('previews the Bash request with its command and cwd, offers Open session and no Approve', async () => {
     withMain();
     const user = userEvent.setup();
@@ -447,7 +449,7 @@ describe('a session row’s hover card', () => {
     act(() => useAttention.getState().applyChanged({ appSessionId: b1, items: [item(b1, 'permission', '2026-09-01T00:00:00.000Z', { id: addressOf(OTHER_MACHINE, 'att-b1') as never })] }, OTHER_MACHINE));
     render(<Sidebar />);
     offs.push(registerRemoteOpener('B', vi.fn()));
-    act(() => useSidebarView.getState().show('attention'));
+    act(() => useSidebarView.setState((s) => ({ state: { ...s.state, view: 'attention' } })));
     const button = screen.getByRole('treeitem', { name: /^Studio build/ });
     for (const key of ['Enter', ' ']) {
       act(() => button.blur());
@@ -563,7 +565,7 @@ describe('a project’s hover card', () => {
     expect(within(card).getByRole('heading', { name: 'MAWS' })).toBeTruthy();
     expect(within(card).getByTestId('project-path').textContent).toBe(maws.directory.replace(/^\/Users\/[^/]+/, '~'));
     expect(within(card).getByTestId('project-path').getAttribute('title')).toBe(maws.directory);
-    expect(within(card).getByTestId('project-counts').textContent).toBe('4 sessions · 3 waiting · 1 working'); // the 3 s request included
+    expect(within(card).getByTestId('project-counts').textContent).toBe('4 sessions · 3 waiting'); // the 3 s request included, whose session runs and counts as waiting
     const s = useSessions.getState();
     const last = projectList({ records: s.records, digests: s.digests, projects: s.projects, local: TEST_MACHINE, machineName: () => 'This Mac' }).find((e) => e.key === at('proj-maws'))!.lastActivity!;
     const elapsed = Date.now() - last;
@@ -594,6 +596,7 @@ describe('a project’s hover card', () => {
   });
 
   it('opens on the project row’s keyboard focus, says nothing of worktrees outside a repository, and a machine’s own row has none', async () => {
+    fillStores({ ...nine, sessions: nine.sessions.map((r) => (r.projectId === null ? { ...r, directory: '/Users/me/MAWS/2026-09-28-ab2c' } : r)) });
     fake = fakeClient();
     window.maws = fake.client as unknown as PreloadBridge;
     render(<Sidebar />);
@@ -606,9 +609,44 @@ describe('a project’s hover card', () => {
     expect(within(card).queryByRole('list', { name: 'Worktrees' })).toBeNull();
     act(() => screen.getByRole('treeitem', { name: 'codex_somersault' }).blur());
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'codex_somersault' })).toBeNull());
-    act(() => screen.getByRole('treeitem', { name: 'This Mac' }).focus());
+    act(() => screen.getByRole('treeitem', { name: 'No project' }).focus());
     await new Promise((resolve) => setTimeout(resolve, 350));
-    expect(screen.queryByRole('dialog', { name: 'This Mac' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'No project' })).toBeNull();
+  });
+});
+
+// The card says what a session under Needs attention wants, where neither its request nor its last words do
+describe('what a session wants, on its card', () => {
+  const HOUR = 3_600_000;
+  const iso = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const person = (over: Partial<PersonFacts> = {}): PersonFacts => ({ v: 1, promptAt: iso(2 * HOUR), presentAt: null, addressed: null, error: null, unsure: null, script: false, ...over });
+  const wants = async (over: Partial<SessionRecord>) => {
+    fillStores({ projects: [], sessions: [record('one', { title: { text: 'One', source: 'user' }, updatedAt: iso(HOUR), ...over })], digests: [], engine: [], attention: [], timeline: [] });
+    act(() => useSidebarView.setState((s) => ({ state: { ...s.state, view: 'attention' } })));
+    render(<Sidebar />);
+    await hover(userEvent.setup(), needsRow('One'));
+    return within(await screen.findByRole('dialog', { name: 'One' })).queryByTestId('hover-wants')?.textContent ?? null;
+  };
+
+  it('says that it waits where it runs, with what for', async () => {
+    withMain();
+    expect(await wants({ held: { state: 'waiting', since: iso(HOUR), what: 'permission prompt' }, holder: { kind: 'terminal', pid: 1 } })).toBe('Waiting for you where it runs: permission prompt');
+  });
+  it('says that its last turn stopped on an error', async () => {
+    withMain();
+    expect(await wants({ person: person({ error: { uuid: 'e' as never, at: iso(HOUR) } }) })).toBe('Its last turn stopped on an error');
+  });
+  it('says that it wrote, only while its words are not known', async () => {
+    withMain();
+    expect(await wants({ person: person({ addressed: { uuid: 'a' as never, at: iso(HOUR) } }) })).toBe('It wrote to you');
+    act(() => useSessions.getState().applyDigest(digest(at('one'), { lastAssistantLine: 'Ready to try.' }), TEST_MACHINE));
+    expect(screen.queryByTestId('hover-wants')).toBeNull();
+    expect(screen.getByTestId('hover-answer').textContent).toBe('Ready to try.');
+  });
+  it('says that a snooze has run out', async () => {
+    withMain();
+    act(() => useTriage.setState({ entries: new Map([[at('one' as AppSessionId), { state: 'snoozed', until: iso(HOUR), at: iso(HOUR + 60_000), covers: { waits: [], addressedAt: null, errorAt: null }, revision: 1, undoable: true }]]) }));
+    expect(await wants({ person: person() })).toBe('Your snooze has run out');
   });
 });
 

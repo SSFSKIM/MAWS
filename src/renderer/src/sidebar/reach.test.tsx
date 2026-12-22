@@ -11,7 +11,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { accessibleDescription } from '../test-support/accessible-text';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -70,6 +70,7 @@ const menuOf = async (name: string, project: string = ORG) => {
 };
 
 beforeEach(() => {
+  vi.setSystemTime(Date.parse('2026-11-07T12:00:00Z')); // the listings' own day
   resetShellStores();
   useAttention.setState({ loaded: true });
   useHubAccess.setState({ access: 'connected', member: ME });
@@ -81,6 +82,7 @@ beforeEach(() => {
   window.maws = fakeClient({ 'org.view': null }).client as unknown as PreloadBridge;
 });
 afterEach(() => {
+  vi.useRealTimers();
   act(() => closeDialog());
   cleanup();
   usePolicies.setState({ reads: new Map() });

@@ -60,7 +60,8 @@ export function ProjectRow({ entry, rollup, open, lists, folds, dropping = false
   const people = usePeople((s) => (s.on.has(key) || entry.others > 0 ? s.on.has(key) : null)); // null: no toggle offered
   const now = usePhaseClock(); // the UX wave, U9 (O-39): greyed only in the offline and removed phases
   const offline = useMachines((s) => {
-    const machines = entry.machine !== null ? [entry.machine] : entry.org.checkouts.map((c) => c.machine);
+    const folders = entry.org.checkouts.map((c) => c.machine);
+    const machines = entry.machine !== null ? [entry.machine] : folders.length === 0 && project !== null ? [machineOf(project.id)] : folders; // one nobody added has no checkout
     return machines.length > 0 && machines.every((m) => selectShownOffline(s, m, now));
   });
   const view = useLocationView();

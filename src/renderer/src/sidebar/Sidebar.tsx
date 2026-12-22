@@ -301,14 +301,17 @@ function SidebarBody() {
   }, [arranged, openKey, openLocal, people, records, leading, sort, folds, limits, keepProject]);
 
   const matches = useMemo(() => ({ record: sessionMatcher(query, projects), listed: listedMatcher(query) }), [query, projects]);
-  const shown: ShownProject[] = useMemo(
+  // Read only by a search, so a session's place moving draws no project again
+  const found = useMemo(
     () =>
-      listed.map((entry) => {
-        if (!searching) return { entry, open: entry.key === openKey };
-        const found = [...entry.sessions.filter(matches.record).map((record) => record.appId), ...entry.listed.filter(matches.listed).map((session) => session.appId)];
-        return { entry, open: true, found: foundRows(found, arranged, records) };
-      }),
-    [listed, searching, openKey, matches, arranged, records],
+      searching
+        ? new Map(listed.map((entry) => [entry.key, foundRows([...entry.sessions.filter(matches.record).map((record) => record.appId), ...entry.listed.filter(matches.listed).map((session) => session.appId)], arranged, records)]))
+        : null,
+    [searching, listed, matches, arranged, records],
+  );
+  const shown: ShownProject[] = useMemo(
+    () => listed.map((entry) => (found === null ? { entry, open: entry.key === openKey } : { entry, open: true, found: found.get(entry.key)! })),
+    [listed, found, openKey],
   );
   const moreAt = folded ? shown.filter(({ entry }) => entry.machine === null).length : -1; // before the machines' rows
   const inProjects = searching || left.view === 'projects';
@@ -338,7 +341,7 @@ function SidebarBody() {
   const heard = useRef<Omit<TreeContextValue, 'marks'>>(null!);
   useLayoutEffect(() => {
     heard.current = {
-      onFocusItem: setFocused,
+      onFocusItem: (id) => setFocused(id),
       onPick: (id) => setPicked({ id, over: selectedTab }),
       stay,
       onLeave: (id) => staying === id && release(),
