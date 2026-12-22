@@ -192,6 +192,7 @@ describe('a document tab’s state', () => {
     expect(state.snapshot().saving).toBe(false);
 
     push({ unsaved: 1 });
+    expect([state.unsaved(), state.snapshot().saving], 'said at once to who asks, before the header').toEqual([true, false]);
     await until(() => state.snapshot().saving, 'saving after the delay');
     push({ unsaved: 0, revision: 3 });
     expect(state.snapshot().saving).toBe(false);

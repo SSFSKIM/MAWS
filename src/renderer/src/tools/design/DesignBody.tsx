@@ -114,7 +114,7 @@ function DesignBody({ artifactId, machine, state, scope, visible, onShown, compa
     },
     [session],
   );
-  const reveal = useOpenRequest(artifactId, machine, scope.surface); // P4-B4: an open's place (a link's board or version)
+  const reveal = useOpenRequest(artifactId, machine, scope); // P4-B4: an open's place (a link's board or version)
 
   if (snapshot.failed !== null) return <Notice>{`This design could not be opened: ${snapshot.failed}`}</Notice>;
   if (!snapshot.handle || !session) return <Notice><QuietSpinner label={DESIGN_COPY.openingName} /></Notice>; // the word cut (T615, G557)

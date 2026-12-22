@@ -22,6 +22,7 @@ import { useSettings } from '../../stores/settings';
 import { QuietSpinner } from '../../ui/spinner';
 import type { MachineRef } from '@shared/machine/ref';
 import { artifactHost } from '..';
+import { takeEdits } from '../take-edits';
 import { registerArtifactEditor, type ArtifactEditor, type ArtifactEditorProps } from '../registry';
 import { oneLine } from '../../composer/editor/mention-text'; // board ticket 739
 import { DESIGN_SYSTEM_COPY as C } from './copy';
@@ -64,6 +65,7 @@ export class OpenedSystem {
   }
 
   readonly get = (): Opening => this.current;
+  readonly handle = (): DocumentHandle | null => (this.current.status === 'open' ? this.current.handle : null);
   readonly deleting = (): boolean => this.deleteAsked;
   /** Whether the showing was disposed (its replica closed): its close guard asks nothing then. */
   readonly ended = (): boolean => this.disposed;
@@ -112,6 +114,8 @@ export function createDesignSystemEditor(deps: DesignSystemEditorDeps): Artifact
     Panel: DesignSystemPanel,
     createState: ({ artifactId, machine }) => new OpenedSystem(artifactId, deps.host(machine)),
     dispose: (state) => state.dispose(),
+    unsaved: (state) => (state.handle()?.state().unsaved ?? 0) > 0,
+    take: (state, from) => takeEdits(state.handle(), from.handle()),
   };
 }
 

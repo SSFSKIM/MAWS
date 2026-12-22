@@ -16,6 +16,7 @@ import { lastInViewOf, panelHost } from '../../../panel/host';
 import { groupForOpen, sideGroups } from '../../../panel/surface-model';
 import { registerUnsaved, useLayout, type LayoutState } from '../../../stores/layout';
 import { paramsHoldFile, repairFileTabs, toRef } from '../../../stores/layout-model';
+import { letGo } from '../../../shell/removal';
 import { heldTabs, placeOfTab, sessionOfSpace, stripOfSpace, toolRefs, type SpaceKey } from '../../../stores/spaces';
 
 export const FILES_TOOL_ID = 'files';
@@ -126,14 +127,33 @@ export function showFiles(appSessionId: AppSessionId): string {
 export interface SideFilesViewer {
   prune(): void;
   unsaved(key: string): boolean; // edits not yet saved, or a save under way
+  leaveSession(key: string, from: AppSessionId, to: AppSessionId | null): void; // the session a file is read and saved under is removed
   edited(listener: (key: string) => void): () => void; // a file's entry turning dirty
 }
 
+// Set while a change is under way that the rules and the prune wait for: the subscriber's own writes, which notify again, and
+// an exchange (`inOneChange`).
+let holding = false;
+const connected = new Set<(state: LayoutState) => void>();
+
+/** Several writes that come to one change of which tab holds a file: the rules and the viewer's prune see only what they come to, so a file no tab holds between two of them loses nothing. */
+export function inOneChange<T>(write: () => T): T {
+  if (holding) return write();
+  holding = true;
+  let done: T;
+  try {
+    done = write();
+  } finally {
+    holding = false;
+  }
+  for (const settle of connected) settle(useLayout.getState());
+  return done;
+}
+/** Whether such a change is under way: nothing is dropped for being held by no tab until it is over. */
+export const changingHolders = (): boolean => holding;
+
 export function connectSideFiles(viewer: SideFilesViewer): () => void {
-  let holding = false; // the subscriber's own writes notify again: the outer run has the whole change in hand
-  const off = useLayout.subscribe((state, prev) => {
-    if (holding || !state.hydrated) return;
-    if (HOLDERS.every((key) => state[key] === prev[key])) return;
+  const settle = (state: LayoutState) => {
     holding = true;
     try {
       holdToRules(state);
@@ -141,18 +161,29 @@ export function connectSideFiles(viewer: SideFilesViewer): () => void {
       holding = false;
     }
     viewer.prune();
+  };
+  connected.add(settle);
+  const off = useLayout.subscribe((state, prev) => {
+    if (holding || !state.hydrated) return;
+    if (HOLDERS.every((key) => state[key] === prev[key])) return;
+    settle(state);
   });
   const offEdited = viewer.edited(keepFile);
-  // A session's removal cannot be refused: its file with unsaved edits, or a save under way, that no other space shows becomes
-  // a file tab of the home space (R5).
+  // A session's removal cannot be refused here: its file with unsaved edits, or a save under way, stays where another space
+  // shows it, saved under that space's session from now on, and else becomes a file tab of the home space, of no session
+  // (R5). What the person let go as they removed the session goes.
   const offUnsaved = registerUnsaved((tab, session) => {
     const state = useLayout.getState();
     const held = heldFiles(state).find((file) => file.space === session && file.tabId === tab.id);
-    if (held === undefined || !viewer.unsaved(held.key) || shownElsewhere(held.key, held, state)) return null;
-    if (tab.kind === 'file') return tab;
-    return toRef({ kind: 'file', path: held.files!.file, line: held.files!.line, appSessionId: session, machine: machineOf(session) });
+    if (held === undefined || !viewer.unsaved(held.key) || letGo(session, tab.id)) return null;
+    const others = heldFiles(state).filter((file) => file.key === held.key && file.space !== session);
+    viewer.leaveSession(held.key, session, others.map((file) => sessionOfSpace(file.space)).find((id) => id !== null) ?? null);
+    if (others.length > 0) return null;
+    const line = tab.kind === 'file' ? tab.line : held.files!.line;
+    return toRef({ kind: 'file', path: tab.kind === 'file' ? tab.path : held.files!.file, line, appSessionId: null, machine: machineOf(session) });
   });
   return () => {
+    connected.delete(settle);
     off();
     offEdited();
     offUnsaved();

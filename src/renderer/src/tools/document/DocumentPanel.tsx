@@ -170,7 +170,7 @@ export function DocumentBody({ artifactId, machine, state, scope, visible, onSho
   const commentsView = useSettings((s) => s.state?.settings.artifacts.commentsView ?? 'expand');
   const onCommentsViewChange = useCallback((view: CommentsView) => void setCommentsView(view), []);
   const onPreviewChange = useCallback((previewing: boolean, shown: DocumentShown) => state.setPreviewing(previewing, shown), [state]); // P3-F (F7): shown
-  const reveal = useOpenRequest(artifactId, machine, scope.surface); // P4-B4
+  const reveal = useOpenRequest(artifactId, machine, scope); // P4-B4
   // P4-B4 (the B3 merge's review): a place asked after a move's hand-off (a link, show_pane's at) is newer than the view
   // the move carried: the carried restore (its scheduled frame, its scroll held while the page settles) gives way to it
   const placed = reveal?.location !== undefined;

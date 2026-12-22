@@ -16,5 +16,7 @@ export function registerDashboardEditor(deps: (machine: MachineRef) => DocumentT
     Main: DashboardMain,
     createState: (target) => new DashboardTabState(target, deps(target.machine), dashboardLiveDeps), // E3 M3
     dispose: (state) => state.dispose(),
+    unsaved: (state) => state.document.unsaved(),
+    take: (state, from) => state.document.take(from.document),
   });
 }

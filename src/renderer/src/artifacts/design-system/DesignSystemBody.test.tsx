@@ -14,10 +14,8 @@ import { askEditorHostClose, editorHostOf, EditorHostScopeContext, resetEditorHo
 import { EditorHeader } from '../../panel/PanelHeader';
 import { closeDialog, useDialogs } from '../../sessions/dialogs';
 import { useNotices } from '../../stores/notices';
-import { TEST_MACHINE } from '../../../../../test/support/machine';
-import { artifactUnsaved } from '../../shell/unsaved';
 import { DesignSystemBody, savedStateOf } from './DesignSystemBody';
-import { OpenedSystem } from './editor';
+import { createDesignSystemEditor, OpenedSystem } from './editor';
 import { HOME } from '@shared/layout/spaces';
 
 const SCOPE: EditorHostScope = { surface: 'main', space: HOME, tabId: 'artifact:ds1' };
@@ -79,20 +77,13 @@ describe('the Design System body (X32, Mark-up)', () => {
     expect(registration.exports!.map((e) => e.label)).toEqual(['Export for Claude']);
     // the word cut (G558): the header's actions are icons, each named and tipped by its label
     expect(registration.actions!.every((a) => a.icon !== undefined)).toBe(true);
-    // P23: the ring waits the quiet half second; the edits do not: a tab whose edits wait counts as unsaved wherever it
-    // would go unasked (its session's removal, which skips the closeGuard), the ring drawn or not
-    const unsaved = () => artifactUnsaved(SCOPE, 'ds1', TEST_MACHINE);
-    expect(unsaved(), 'nothing waits').toBe(false);
+    // P23: the ring waits the quiet half second
     act(() => set({ unsaved: 2 }));
     expect(editorHostOf(SCOPE)!.saved, 'held back: the header draws saving at once').toBe('saved');
-    expect(editorHostOf(SCOPE)!.pendingEdits).toBe(true);
-    expect(unsaved(), 'before the ring is drawn').toBe(true);
     await act(() => new Promise((resolve) => setTimeout(resolve, 550)));
     expect(editorHostOf(SCOPE)!.saved).toBe('saving');
     act(() => set({ unsaved: 0 }));
     expect(editorHostOf(SCOPE)!.saved).toBe('saved');
-    expect(editorHostOf(SCOPE)!.pendingEdits).toBe(false);
-    expect(unsaved()).toBe(false);
     act(() => setLaw(doc, '# Harbor Press\n'));
     expect(editorHostOf(SCOPE)!.title).toBe('Harbor Press');
   });
@@ -190,6 +181,9 @@ describe('the close guard (F-I1)', () => {
     expect(await acked).toBe(true);
     expect(useDialogs.getState().open).toBeNull();
     act(() => set({ unsaved: 1 }));
+    const { unsaved } = createDesignSystemEditor({ host: () => host as unknown as ArtifactHost });
+    expect(unsaved!(opened), 'asked of the replica, not of the header').toBe(true);
+
     const lost = askEditorHostClose(SCOPE)!;
     act(() => set({ phase: 'off' }));
     await act(async () => {});
@@ -263,6 +257,9 @@ describe('the close guard (F-I1)', () => {
         <DesignSystemBody artifactId="ds1" handle={replica} host={host} ended={opened.ended} />
       </EditorHostScopeContext.Provider>,
     );
+
+    const { unsaved } = createDesignSystemEditor({ host: () => host as unknown as ArtifactHost });
+    expect(unsaved!(opened), 'asked of the replica, not of the header').toBe(true);
 
     const lost = askEditorHostClose(SCOPE)!;
     act(() => set({ phase: 'off' })); // the host goes; the showing stays

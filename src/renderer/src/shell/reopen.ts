@@ -5,7 +5,7 @@
 import { machineFor } from '../ipc/machine';
 import { useLayout } from '../stores/layout';
 import { sessionOfSpace, shownKey } from '../stores/spaces';
-import { fileKey, fileOfTab, heldFiles } from '../tools/code/files/tabs';
+import { fileKey, fileOfTab, heldFiles, inOneChange } from '../tools/code/files/tabs';
 import { focusTabElement } from '../main/pane-dom';
 import { openedByPerson } from './transfer';
 
@@ -16,15 +16,15 @@ export function reopenTab(): void {
   const space = shownKey(layout);
   const held = closed.tab.kind === 'tool' ? fileOfTab(closed.params) : null;
   const key = closed.tab.kind === 'file' ? closed.tab.id : held === null ? null : fileKey(machineFor(sessionOfSpace(space)), held.file);
-  // before it comes back: two views of a file in one space are repaired at once, which would take away the one that returns
-  if (key !== null) {
-    for (const { space: where, key: file, tabId, files } of heldFiles(layout)) {
+  // one change: the text typed in it is held by the tab that goes, then by the one that returns, and between them by neither
+  const back = inOneChange(() => {
+    for (const { space: where, key: file, tabId, files } of key === null ? [] : heldFiles(layout)) {
       if (where !== space || file !== key || tabId === closed.tab.id) continue;
       if (files === null) layout.closeTab(tabId, { remember: false });
       else layout.removeTools(new Set([tabId]));
     }
-  }
-  const back = layout.reopenClosed();
+    return layout.reopenClosed();
+  });
   if (back === null) return;
   if (key !== null) openedByPerson(back.tab, false); // U6e (decision 19)
   focusTabElement(back.tab.id);

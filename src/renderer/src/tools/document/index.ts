@@ -40,6 +40,8 @@ export function registerDocumentEditor(deps: (machine: MachineRef) => DocumentTa
     Main: DocumentMain,
     createState: (target) => new DocumentTabState(target, deps(target.machine)),
     dispose: (state) => state.dispose(),
+    unsaved: (state) => state.unsaved(),
+    take: (state, from) => state.take(from),
   });
   const offActions = registerCommentsViewActions(); // P4-B1: View › Comments (per user, so every document follows)
   return () => {

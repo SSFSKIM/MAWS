@@ -50,6 +50,7 @@ import { EXPORT_COPY, type DocumentExportFormat, type ExportStatus } from './hea
 import { choosePage, type PageItem } from './page'; // UX wave U10b
 import { commentDraftOf } from './comment-drafts'; // P4-B1; UX wave U5a: the pass's
 import { artifactViews } from '../../artifacts/registry'; // UX wave U5a
+import { takeEdits } from '../../artifacts/take-edits';
 import { createHistoryApi } from './history-api';
 import { documentMentions } from './mentions';
 
@@ -406,6 +407,12 @@ export class DocumentTabState {
     });
     return saved || askToClose();
   };
+
+  /** Whether the tab holds edits the host has not acknowledged, now (the header follows with a delay, and only while drawn). */
+  unsaved = (): boolean => (this.current.handle?.state().unsaved ?? 0) > 0;
+
+  /** Puts the edits another tab of this document holds into this one's replica; false when it cannot take them. */
+  take = (from: DocumentTabState): boolean => takeEdits(this.current.handle, from.current.handle);
 
   /**
    * P4-B3 M5: the undo history of one of the document's tab bodies, made at its first editor and kept until the tab is

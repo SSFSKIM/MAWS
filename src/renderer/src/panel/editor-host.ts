@@ -31,9 +31,6 @@ export interface EditorHostRegistration {
   toolbarHost?: { element: HTMLElement; menuLabel: string } | null;
   breadcrumb?: readonly string[];
   saved?: SavedState | null; // absent or null: no indicator
-  // Edits the host has not acknowledged yet, said at once by an editor whose `saved` holds "Saving…" back for the quiet
-  // half second (the word cut, P23): what a removed session's tabs are read by, since a removal asks no closeGuard (`shell/unsaved.ts`).
-  pendingEdits?: boolean;
   unresolved?: number; // 0 or absent: no count
   actions?: readonly EditorHostAction[]; // version history, Open in tab, comments, …
   exports?: readonly EditorHostExport[];
@@ -109,6 +106,16 @@ function register(scope: EditorHostScope, host: EditorHostRegistration): { handl
   return { handle, token };
 }
 
+/**
+ * A registration that goes with an editor's state to the tab that takes it (`artifacts/registry.ts`), so the tab's close
+ * asks the editor before its body has been drawn there. A body mounted in the scope already says its own.
+ */
+export function inheritEditorHost(scope: EditorHostScope, host: EditorHostRegistration): void {
+  const current = tokens.get(keyOf(scope));
+  if (current !== undefined && !unmounted.has(current)) return;
+  unmounted.add(register(scope, { ...host, toolbarHost: undefined }).token); // the toolbar is the body's that was left
+}
+
 // The scope's registration goes and its handle with it: the tab itself went (the panel host disposing its instance, a
 // main tab leaving `main`).
 export function clearEditorHost(scope: EditorHostScope): void {
@@ -156,7 +163,7 @@ export const EditorHostScopeContext = createContext<EditorHostScope | null>(null
 export const useEditorHostScope = (): EditorHostScope | null => useContext(EditorHostScopeContext);
 
 // Every optional field named, so a render that drops one clears it from the registration.
-const CLEARED: Partial<EditorHostRegistration> = { breadcrumb: undefined, saved: undefined, pendingEdits: undefined, unresolved: undefined, actions: undefined, exports: undefined, closeGuard: undefined };
+const CLEARED: Partial<EditorHostRegistration> = { breadcrumb: undefined, saved: undefined, unresolved: undefined, actions: undefined, exports: undefined, closeGuard: undefined };
 
 // Registers on mount, updates with each render's fields. The registration outlives the body: an unmount (a tab switch)
 // keeps it for the tab, and the tab's body mounting again replaces it. A mounted body that changes its scope moves its

@@ -353,7 +353,7 @@ describe('a document moved between the panel and a main tab comes back where the
       editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at, at + 9)));
     });
     const target = move(panel, main, source, 40);
-    act(() => void requestArtifactOpen(A, TEST_MACHINE, 'latest', 'main', { block: asked }));
+    act(() => void requestArtifactOpen(A, TEST_MACHINE, 'latest', main, { block: asked }));
     const moved = await ready();
     await settle();
     await act(() => new Promise((resolve) => setTimeout(resolve, 60)));

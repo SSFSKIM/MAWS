@@ -19,10 +19,11 @@
 import { useLayoutEffect, useRef, useSyncExternalStore, type ComponentType } from 'react';
 import { create } from 'zustand';
 import { artifactKey } from './machines';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactKind } from '@shared/artifacts/entity';
 import { tabId } from '@shared/ipc/schema/layout';
-import { editorHostKey, type EditorHostScope } from '../panel/editor-host';
+import { editorHostKey, editorHostOf, inheritEditorHost, type EditorHostRegistration, type EditorHostScope } from '../panel/editor-host';
 import { dropSubject } from '../side/card/store'; // UX wave U5a
 import { useLayout } from '../stores/layout';
 import { heldTabs, HOME, placeOfTab } from '../stores/spaces';
@@ -53,6 +54,12 @@ export interface ArtifactEditor<S = unknown> {
   Main?: ComponentType<ArtifactEditorProps<S>>; // an `artifact` main tab; `Panel` when absent
   createState?(target: ArtifactEditorTarget): S;
   dispose?(state: S): void;
+  // Whether the state holds anything its host does not have yet, as it is now and not as the header last said it (a header
+  // holds "Saving…" back, and says nothing while its body is not mounted). Absent: an editor with nothing to lose.
+  unsaved?(state: S): boolean;
+  // Puts into `state` the edits `from`, the same artifact's state in another tab, holds; false when it cannot take them all,
+  // and then neither has changed.
+  take?(state: S, from: S): boolean;
   // P4-B3 (its Decision Log 19): the state was handed to a tab on another surface by a move (`adoptStagedArtifactEditorState`);
   // a state that keeps the surface it was made for follows it here.
   moved?(state: S, target: ArtifactEditorTarget): void;
@@ -136,7 +143,7 @@ function disposeHold(hold: ArtifactEditorHold, key: string): void {
 }
 
 /** UX wave U5a: how many tabs show the artifact now (a close guard asks about its unsent comment only for the last). */
-export const artifactViews = (artifactId: string, machine: MachineRef): number => [...holds.values(), ...staged.values()].filter((each) => each.artifactId === artifactId && each.machine === machine).length;
+export const artifactViews = (artifactId: string, machine: MachineRef): number => [...holds.values(), ...stagedHolds()].filter((each) => each.artifactId === artifactId && each.machine === machine).length;
 
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, §F, decision 17): an artifact no tab shows
 // any more ends its unsent comments' passes, for both of its card hosts' kinds (a document withdraws their threads
@@ -145,7 +152,7 @@ function endCommentsOnceUnshown(artifactId: string, machine: MachineRef): void {
   queueMicrotask(() => {
     if (artifactViews(artifactId, machine) === 0) dropSubject('artifact', artifactKey(artifactId, machine));
     // A byte page’s anchor is still keyed by its scheme URL, which has no machine.
-    if (![...holds.values(), ...staged.values()].some((each) => each.artifactId === artifactId)) dropSubject('artifact-page', artifactId);
+    if (![...holds.values(), ...stagedHolds()].some((each) => each.artifactId === artifactId)) dropSubject('artifact-page', artifactId);
   });
 }
 
@@ -157,9 +164,9 @@ export function holdArtifactEditorState<S>(scope: EditorHostScope, artifactId: s
   const key = keyOf(scope);
   const held = holds.get(key);
   if (held && held.artifactId === artifactId && held.machine === machine && held.kind === kind && held.editor === editor) return held as ArtifactEditorHold<S>;
-  const waiting = staged.get(artifactKey(artifactId, machine));
+  const waiting = staged.get(artifactKey(artifactId, machine))?.hold;
   if (waiting && waiting.kind === kind && waiting.editor === editor) {
-    adoptStagedArtifactEditorState(artifactId, machine, scope);
+    bindStaged(artifactId, machine, scope); // rendering: the body about to mount registers its own header
     return waiting as ArtifactEditorHold<S>;
   }
   end(key);
@@ -175,8 +182,16 @@ export function holdArtifactEditorState<S>(scope: EditorHostScope, artifactId: s
 // release ends nothing), and the target adopts it before React renders it. A hold asked for the same artifact, kind and
 // editor in another scope takes a staged one as a fallback. Anything staged and not adopted by the end of the move's task
 // is disposed, so a move that stopped half-way leaks nothing.
-const staged = new Map<string, ArtifactEditorHold>();
-const stagedViews = new Map<string, unknown>(); // P4-B3 M5: the source's view, captured as it staged (by artifact id)
+//
+// What goes with the hold: the source's view, captured as it staged (P4-B3 M5), and its header registration, whose close
+// guard the target asks before its own body is first drawn.
+interface Staged {
+  hold: ArtifactEditorHold;
+  view: unknown;
+  header: EditorHostRegistration | null;
+}
+const staged = new Map<string, Staged>();
+const stagedHolds = (): ArtifactEditorHold[] => [...staged.values()].map(({ hold }) => hold);
 let sweeping = false;
 
 function sweepStaged(): void {
@@ -184,9 +199,8 @@ function sweepStaged(): void {
   sweeping = true;
   setTimeout(() => {
     sweeping = false;
-    const left = [...staged.values()];
+    const left = stagedHolds();
     staged.clear();
-    stagedViews.clear();
     for (const hold of left) disposeHold(hold, `staged:${hold.artifactId}`);
   }, 0);
 }
@@ -201,23 +215,26 @@ export function stageArtifactEditorState(scope: EditorHostScope): boolean {
   published();
   const artifact = artifactKey(hold.artifactId, hold.machine);
   const before = staged.get(artifact);
-  if (before) disposeHold(before, `staged:${hold.artifactId}`);
-  staged.set(artifact, hold);
-  const view = captureView(key, hold);
-  if (view === undefined) stagedViews.delete(artifact);
-  else stagedViews.set(artifact, view);
+  if (before) disposeHold(before.hold, `staged:${hold.artifactId}`);
+  staged.set(artifact, { hold, view: captureView(key, hold), header: editorHostOf(scope) });
   sweepStaged();
   return true;
 }
 
 // Binds the artifact's staged hold to `scope` (ending what the scope held before); false when none is staged.
 export function adoptStagedArtifactEditorState(artifactId: string, machine: MachineRef, scope: EditorHostScope): boolean {
+  const header = staged.get(artifactKey(artifactId, machine))?.header ?? null;
+  if (!bindStaged(artifactId, machine, scope)) return false;
+  if (header !== null) inheritEditorHost(scope, header);
+  return true;
+}
+
+function bindStaged(artifactId: string, machine: MachineRef, scope: EditorHostScope): boolean {
   const artifact = artifactKey(artifactId, machine);
-  const hold = staged.get(artifact);
-  if (!hold) return false;
+  const waiting = staged.get(artifact);
+  if (!waiting) return false;
   staged.delete(artifact);
-  const view = stagedViews.get(artifact);
-  stagedViews.delete(artifact);
+  const { hold, view } = waiting;
   const key = keyOf(scope);
   end(key);
   holds.set(key, hold);
@@ -229,6 +246,14 @@ export function adoptStagedArtifactEditorState(artifactId: string, machine: Mach
     console.error(`[artifacts] moving the ${hold.kind} editor's state to ${key} failed`, error);
   }
   return true;
+}
+
+/** Runs `handOver`, which makes `from`'s space `to`'s: the state each of its artifacts' tabs holds goes with the tab. */
+export function carryArtifactStates(from: AppSessionId, to: AppSessionId, handOver: () => void): void {
+  const tabs = heldTabs(useLayout.getState()).flatMap(({ space, tab }) => (space === from && tab.kind === 'artifact' ? [tab] : []));
+  const carried = tabs.filter((tab) => stageArtifactEditorState({ surface: 'main', space: from, tabId: tab.id }));
+  handOver();
+  for (const { artifactId, machine, id } of carried) adoptStagedArtifactEditorState(artifactId, machine, { surface: 'main', space: to, tabId: id });
 }
 
 // P4-B3 M5 (its Decision Log 25): the view carry. A hold carries the editor's state, not what its mounted body shows
@@ -284,6 +309,18 @@ export const heldArtifactEditorState = (scope: EditorHostScope): ArtifactEditorH
 export const useHeldArtifactEditorState = (scope: EditorHostScope): ArtifactEditorHold | null =>
   useSyncExternalStore(subscribeHolds, () => heldArtifactEditorState(scope));
 
+/** Whether the scope's editor holds anything its host does not have yet, drawn or not. */
+export function artifactUnsaved(scope: EditorHostScope): boolean {
+  const hold = heldArtifactEditorState(scope);
+  return hold?.editor.unsaved?.(hold.state) === true;
+}
+
+/** Puts the edits `from`'s editor holds into `into`'s, of the same artifact; false, with neither changed, when they cannot all go. */
+export function takeArtifactEdits(into: EditorHostScope, from: EditorHostScope): boolean {
+  const [to, source] = [heldArtifactEditorState(into), heldArtifactEditorState(from)];
+  return to !== null && source !== null && to.editor === source.editor && to.editor.take?.(to.state, source.state) === true;
+}
+
 // The surface stopped showing an artifact in this scope (the panel went Back or its tab went, a main tab shows a notice).
 export function releaseArtifactEditorState(scope: EditorHostScope): void {
   end(keyOf(scope));
@@ -295,7 +332,7 @@ const MAIN_PREFIX = 'main:';
 useLayout.subscribe((state, before) => {
   if (state.main === before.main && state.spaces === before.spaces && state.panelBySession === before.panelBySession && state.panelHome === before.panelHome) return;
   // a removed session's unsaved artifact, whose tab the home space took: its state goes with it (`shell/unsaved.ts`)
-  for (const { artifactId, machine } of [...staged.values()]) {
+  for (const { artifactId, machine } of stagedHolds()) {
     const id = tabId({ kind: 'artifact', artifactId, machine });
     const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: id };
     if (!holds.has(keyOf(scope)) && placeOfTab(before, HOME, id) === null && placeOfTab(state, HOME, id) !== null) adoptStagedArtifactEditorState(artifactId, machine, scope);
@@ -320,7 +357,6 @@ useLayout.subscribe((state, before) => {
 export function resetArtifactEditors(): void {
   holds.clear();
   staged.clear();
-  stagedViews.clear();
   captures.clear();
   carried.clear();
   published();

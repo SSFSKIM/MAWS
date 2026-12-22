@@ -208,7 +208,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
   // UX wave U6f (§E): a session that takes the remote route, and its machine's standing as it moves (W1, R9)
   const remote = useTakesRemoteRoute(tab.appSessionId ?? ('' as AppSessionId));
   const standing = useRemoteStanding(tab.appSessionId ?? ('' as AppSessionId));
-  if (tab.appSessionId === null) return <NoSession path={tab.path} />;
+  if (tab.appSessionId === null) return <HomeFile tab={tab} start={start} end={end} host={host} inView={inView} />;
   const { appSessionId } = tab;
   const lead = (entry: ViewerEntry | null) => {
     const reason = entry === null ? null : readOnlyReason(entry, standing);
@@ -246,6 +246,48 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
         </>
       )}
       below={(entry) => <SaveFailure entry={entry} />}
+      end={end}
+      host={host}
+      inView={inView && (host === 'side' || onScreen)}
+    />
+  );
+}
+
+// A file's tab in the home space, whose own session is none: the document this window holds of the file, if any. Another
+// session's tab of it may have opened it, which reads and saves it; one whose session was removed with edits in it is kept
+// here to be saved as a new file or copied.
+function HomeFile({ tab, start, end, host, inView = true }: { tab: FileTab; start?: ReactNode; end?: ReactNode; host?: 'side' | 'main'; inView?: boolean }) {
+  const held = useViewer((s) => s.entries.get(tab.id));
+  const onScreen = useTabOnScreen(tab.id);
+  if (held === undefined) return <NoSession path={tab.path} />;
+  if (held.appSessionId !== null) return <FileViewer tab={{ ...tab, appSessionId: held.appSessionId }} start={start} end={end} host={host} inView={inView} />;
+  return (
+    <FileBody
+      tabId={tab.id}
+      takesKeyboard={tab.id}
+      appSessionId={null}
+      path={tab.path}
+      line={tab.line}
+      lead={(entry) => (
+        <>
+          {start}
+          <PathLead path={tab.path} savesTo={null} outside={outsideOf(entry)} />
+        </>
+      )}
+      controls={(entry) => (
+        <>
+          <CopyFileContents entry={entry} words={EDITOR_COPY.copyText} />
+          <EditorControls entry={entry} />
+        </>
+      )}
+      below={(entry) => (
+        <>
+          <span role="status" data-session-gone="" className="min-w-0 basis-full text-ui-sm text-fg-muted">
+            {EDITOR_COPY.sessionGone}
+          </span>
+          <SaveFailure entry={entry} />
+        </>
+      )}
       end={end}
       host={host}
       inView={inView && (host === 'side' || onScreen)}

@@ -154,7 +154,7 @@ function DeckBody({ artifactId, machine, state, scope, visible, onShown, compact
   const history = useMemo(() => (state.history && handle ? { api: state.history, handle } : undefined), [state.history, handle]);
   const onPreviewDrawn = useCallback((ms: number) => session && recordPreview(session, ms), [session]);
   const onThumbnailsDrawn = useCallback((thumbnails: number) => session?.markDrawn(thumbnails), [session]);
-  const reveal = useOpenRequest(artifactId, machine, scope.surface); // P4-B4: an open's place (a link's slide or version)
+  const reveal = useOpenRequest(artifactId, machine, scope); // P4-B4: an open's place (a link's slide or version)
 
   if (snapshot.failed !== null) return <Notice>{`This presentation could not be opened: ${snapshot.failed}`}</Notice>;
   if (!snapshot.handle || !session) return <Notice><QuietSpinner label={DECK_COPY.openingName} /></Notice>; // the word cut (T615)

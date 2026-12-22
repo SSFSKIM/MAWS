@@ -441,8 +441,8 @@ describe('the artifact an Artifacts tool shows, into a tab of its own', () => {
     show(existing ? [DOC_TAB, sessionTab(A)] : [sessionTab(A)]);
     const src = addArtifacts(A, DOC);
     mounted(panelScope(src));
-    requestArtifactOpen(DOC, TEST_MACHINE, 'latest', 'main', { version: 2 });
-    const asked = renderHook(() => useOpenRequest(DOC, TEST_MACHINE, 'main'));
+    requestArtifactOpen(DOC, TEST_MACHINE, 'latest', mainScope(), { version: 2 });
+    const asked = renderHook(() => useOpenRequest(DOC, TEST_MACHINE, mainScope()));
     expect(asked.result.current).not.toBeNull();
     expect(open(src)).toBe(true);
     expect(asked.result.current).toBeNull();
@@ -451,7 +451,7 @@ describe('the artifact an Artifacts tool shows, into a tab of its own', () => {
 
   it('an ordinary open in the tool still asks for its version', () => {
     const id = addArtifacts(A);
-    const asked = renderHook(() => useOpenRequest(DOC, TEST_MACHINE, 'panel'));
+    const asked = renderHook(() => useOpenRequest(DOC, TEST_MACHINE, panelScope(id)));
     act(() => void handleOf(id)!.open({ target: DOC, at: { version: 1 } }));
     expect(asked.result.current?.at).toEqual({ version: 1 });
     asked.unmount();

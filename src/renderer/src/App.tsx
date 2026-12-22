@@ -32,13 +32,13 @@ import { connectTerminalAttach } from './tools/terminal/attach'; // UX wave U6b-
 import { connectZoom } from './stores/zoom'; // UX wave U6b-5b: the window's zoom
 import { connectVisibility } from './session/visibility';
 import { connectWindowFocus } from './app/window-active'; // ticket 979
-import { persistLayout, registerUnsaved } from './stores/layout';
+import { persistLayout } from './stores/layout';
 import { useSettings } from './stores/settings';
 import { usePeople } from './stores/people'; // P5 O8 M5
 import { connectTriageUndo } from './triage/acts';
 import { connectArchivedRest } from './sessions/archived-rest';
 import { connectElsewhere } from './shell/elsewhere';
-import { unsavedArtifactTab } from './shell/unsaved';
+import { registerArtifactRemoval } from './shell/unsaved';
 import { SnoozeMenuHost } from './triage/SnoozeMenu';
 import { connectTriage } from './triage/store';
 import { connectTakeHidden } from './sidebar/take-hidden';
@@ -245,7 +245,7 @@ export function App() {
   useEffect(() => connectTriageUndo(), []);
   useEffect(() => connectArchivedRest(), []); // session tabs, 2026-12-22
   useEffect(() => connectElsewhere(), []);
-  useEffect(() => registerUnsaved(unsavedArtifactTab), []);
+  useEffect(() => registerArtifactRemoval(), []);
   useEffect(() => connectTakeHidden(ipc), []); // what an earlier build hid from its sidebar, once, as snoozed
   useEffect(() => void useSidebarView.getState().load(), []); // how the person left the sidebar
   // Tool registration is the panel host's line (ruling O2). Never unregistered: a registration's disposer closes the

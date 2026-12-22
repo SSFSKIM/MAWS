@@ -11,14 +11,17 @@
 // UX wave U6b-1 (docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, M2; R4, sequence 2): the question
 // is asked by the file's key (`closeGuardOf`), for a file beside the chat in the same words as for a main file tab, and
 // the two actions act on the file whose viewer holds the keyboard before the main tab on screen (`focusedFile`).
+import type { AppSessionId } from '@shared/graph/ids';
 import type { TabRef } from '@shared/ipc/schema/layout';
+import type { MachineRef } from '@shared/machine/ref';
 import { registerAction, registerCloseGuard } from '../../../keymap/actions-runtime';
 import { pageOpen, tabOnScreen, useLayout } from '../../../stores/layout';
 import { commentOnCursorLine } from '../anchor/anchor'; // E11
 import { connectOpenFile } from '../files/open-chosen'; // UX wave U6e: File › Open File… (⌘O)
 import { connectGoToFile } from '../files/finder'; // UX wave U6b-3b: Go › Go to file (⌘P)
-import { shownElsewhere, type SideFilesViewer } from '../files/tabs';
-import { shownKey, sideInView } from '../../../stores/spaces';
+import { fileKey, heldFiles, shownElsewhere, type SideFilesViewer } from '../files/tabs';
+import { registerRemovalAsk, type RemovalAnswer } from '../../../shell/removal';
+import { sessionOfSpace, shownKey, sideInView } from '../../../stores/spaces';
 import { useViewer } from '../viewer/viewer-store';
 import { askClose } from './EditorDialogs';
 
@@ -108,6 +111,7 @@ export const sideFilesViewer: SideFilesViewer = {
     const entry = useViewer.getState().entries.get(key);
     return entry !== undefined && (entry.dirty || entry.saving);
   },
+  leaveSession: (key, from, to) => useViewer.getState().leaveSession(key, from, to),
   edited: (listener) =>
     useViewer.subscribe((state, previous) => {
       if (state.entries === previous.entries) return;
@@ -115,9 +119,47 @@ export const sideFilesViewer: SideFilesViewer = {
     }),
 };
 
+// A file's edits before its session is removed, asked about as its tab's close asks, unless another space shows the file
+// and keeps them. A merge view's veto brings the file into view in its session's space.
+function askFile(tab: TabRef, session: AppSessionId): Promise<RemovalAnswer> | null {
+  const find = () => heldFiles(useLayout.getState()).find((file) => file.space === session && file.tabId === tab.id);
+  const held = find();
+  if (held === undefined) return null;
+  if (shownElsewhere(held.key, held)) return Promise.resolve('go');
+  const reveal = () => {
+    useLayout.getState().goTo(session);
+    useLayout.getState().revealTab(session, tab.id);
+  };
+  return closeGuardOf(held.key, { reveal, holds: () => find()?.key === held.key }).then((gone) =>
+    !gone ? 'stay' : useViewer.getState().entries.get(held.key)?.dirty ? 'drop' : 'go',
+  );
+}
+
+/**
+ * The files with unsaved edits under a folder that is about to go, each asked about as its tab's close asks. `saved`: one was
+ * written, so the folder is not what it was when the person chose to remove it.
+ */
+export async function askFilesUnder(machine: MachineRef, folders: readonly string[]): Promise<'stay' | 'go' | 'saved'> {
+  let saved = false;
+  for (const { tabId: key, path, dirty } of [...useViewer.getState().entries.values()]) {
+    if (!dirty || key !== fileKey(machine, path) || !folders.some((folder) => path.startsWith(folder.endsWith('/') ? folder : `${folder}/`))) continue;
+    const at = () => heldFiles(useLayout.getState()).find((file) => file.key === key);
+    const reveal = () => {
+      const held = at();
+      if (held === undefined) return;
+      useLayout.getState().goTo(sessionOfSpace(held.space));
+      useLayout.getState().revealTab(sessionOfSpace(held.space), held.tabId);
+    };
+    if (!(await closeGuardOf(key, { reveal, holds: () => at() !== undefined }))) return 'stay';
+    saved ||= !useViewer.getState().entries.get(key)?.dirty;
+  }
+  return saved ? 'saved' : 'go';
+}
+
 export function registerEditor(): () => void {
   const offs = [
     registerCloseGuard('file', guardFileClose),
+    registerRemovalAsk(askFile),
     registerAction('file.save', saveFocusedFile),
     registerAction('file.commentLine', commentOnFocusedLine),
     connectOpenFile(),

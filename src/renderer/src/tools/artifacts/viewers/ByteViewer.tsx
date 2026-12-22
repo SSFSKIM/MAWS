@@ -195,7 +195,7 @@ function ByteViewer({ kind, artifactId, machine, state, scope, visible, onShown 
   // P4-B4: a place's version (a retained version's id, a link's `#v<id>`) names the version shown; a place without one, `at`
   const chooseAt = (at: ArtifactOpenAt, location?: ArtifactLocation) => ordered !== null && state.view.setState({ selected: selectionOfOpen(ordered, at, location) });
   // M6b: the places noted for the transcript row's chip; a version asked for from outside, taken once the versions are read
-  const request = useOpenRequest(artifactId, machine, scope.surface);
+  const request = useOpenRequest(artifactId, machine, scope);
   useEffect(() => {
     if (ordered === null) return;
     noteArtifactVersions(artifactId, ordered);

@@ -14,7 +14,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { artifactCopiesKnown, artifactMachineOf, sessionArtifactMachine } from '../artifacts/machines';
 import { ipc } from '../ipc/client';
 import { useLayout } from '../stores/layout';
-import { heldTabs, placeOfTab } from '../stores/spaces';
+import { heldTabs, placeOfTab, shownKey, spaceKeyOf } from '../stores/spaces';
 import { requestArtifactOpen } from '../tools/artifacts/viewers/requests'; // P4-B4
 import { refreshSpaceInstructions } from './store'; // UX wave U10b (M9)
 import { ARTIFACT } from '../transcript/model/copy'; // UX wave U10b: the row's words, shared with the editor's notice
@@ -86,10 +86,12 @@ export async function setSpaceInstructions(spaceId: string, text: string, client
 // taken as a confirmed copy.
 export function openArtifactTab(artifactId: string, location?: ArtifactLocation, machine?: MachineRef, session?: AppSessionId): void {
   const on = machine ?? artifactMachineOf(artifactId) ?? (artifactCopiesKnown(artifactId) ? null : heldMachineOf(artifactId)) ?? ipc.localMachine;
-  if (location !== undefined) requestArtifactOpen(artifactId, on, 'latest', 'main', location);
   const layout = useLayout.getState();
+  const target = { kind: 'artifact', artifactId, machine: on } as const;
+  const space = session === undefined ? shownKey(layout) : spaceKeyOf(session);
+  if (location !== undefined) requestArtifactOpen(artifactId, on, 'latest', { surface: 'main', space, tabId: tabId(target) }, location);
   if (session === undefined || session === layout.shown) layout.revealMain();
-  layout.openTab({ kind: 'artifact', artifactId, machine: on }, session === undefined ? {} : { space: session });
+  layout.openTab(target, session === undefined ? {} : { space: session });
 }
 
 // The one machine a space holds a tab of the artifact on; null for none or several.

@@ -40,6 +40,8 @@ export function registerPresentationEditor(deps: (machine: MachineRef) => DeckTa
     Main: DeckMain,
     createState: (target) => new DeckTabState(target, deps(target.machine)),
     dispose: (state) => state.dispose(),
+    unsaved: (state) => state.unsaved(),
+    take: (state, from) => state.take(from),
     moved: (state, target) => state.moveTo(target.surface), // P4-B3: the e2e seam reports the surface it is on
   });
 }

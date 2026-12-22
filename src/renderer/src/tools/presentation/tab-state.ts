@@ -25,6 +25,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { ArtifactEditorTarget } from '../../artifacts/registry';
 import { commentDraftOf } from '../document/comment-drafts'; // P4-B2; UX wave U5a: the pass's
 import { artifactViews } from '../../artifacts/registry'; // UX wave U5a
+import { takeEdits } from '../../artifacts/take-edits';
 import { forgetCardActivation } from '../document/comments'; // P4-B2
 import { createHistoryApi } from '../document/history-api'; // M8: B's, reused
 
@@ -246,6 +247,18 @@ export class DeckTabState {
     });
     return ((saved || settled()) && !unwritten()) || this.deps.confirmDiscard(this.title);
   };
+
+  // What this tab alone keeps, no replica of it: an edit whose write has not happened yet, and notes refused for their length.
+  private keepsOwn(): boolean {
+    const session = this.current.session;
+    return session !== null && (session.snapshot().pending > 0 || session.hasUnwrittenNotes());
+  }
+
+  /** Whether the tab holds anything the host does not have, now (the header follows with a delay, and only while drawn). */
+  unsaved = (): boolean => (this.current.handle?.state().unsaved ?? 0) > 0 || this.keepsOwn();
+
+  /** Puts the edits another tab of this artifact holds into this one's replica; false when they cannot all go. */
+  take = (from: DeckTabState): boolean => !from.keepsOwn() && takeEdits(this.current.handle, from.current.handle);
 
   /**
    * M7: holds the replica open until the returned release (B's `hold`): the comment card's overlay takes it while it is

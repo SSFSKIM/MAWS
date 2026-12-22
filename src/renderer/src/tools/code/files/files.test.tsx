@@ -26,6 +26,7 @@ import { A, B, mainShowing, panelOf, probeTool, resetPanelStores, TestHost } fro
 import { focusedFile, registerEditor, sideFilesViewer } from '../editor/register';
 import { openFile, resetKeptOpens } from '../open-file';
 import { existingViewState, useViewer, VIEWER_ENTRIES_MAX } from '../viewer/viewer-store';
+import { FileViewer } from '../viewer/FileViewer';
 import { filesTool, FILES_ROW_HEIGHT } from './FilesTool';
 import { useFiles, WATCH_GRACE_MS } from './store';
 import { FILE_WIDTH_MIN, resetTreeState, treeOf, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, useTreeState } from './tree-state';
@@ -35,7 +36,7 @@ import { connectSideFiles } from './tabs';
 import { dirname, expandTo, hidden, joinPath, roleOf, rootsFor, rowsOf, sameFile, type Listing } from './tree';
 import { activeTab, allTabs, currentSet } from '../../../stores/layout-model';
 import { useSetup } from '../../../sessions/store'; // E11
-import { FILES_COPY } from '../copy'; // E11
+import { EDITOR_COPY, FILES_COPY } from '../copy'; // E11
 import { showing } from '../../../test-support/spaces';
 import { EMPTY_STRIP } from '@shared/ipc/schema/layout';
 import { HOME, stripOfSpace } from '../../../stores/spaces';
@@ -1564,9 +1565,9 @@ describe('a file beside the chat as an editor', () => {
     expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${A}`);
     act(() => useLayout.getState().dropSession(A));
     expect(panelOf(A)).toBeUndefined();
-    expect(homeTab(APP)).toMatchObject({ kind: 'file', path: APP, appSessionId: A });
+    expect(homeTab(APP)).toMatchObject({ kind: 'file', path: APP, appSessionId: null });
     expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${B}`);
-    expect(entryOf(APP)?.dirty).toBe(true);
+    expect(entryOf(APP)).toMatchObject({ dirty: true, appSessionId: null });
     expect(documentOf(APP)).toBe('// mine\nconst a = 1;\n');
     expect(homeTab(LIB)).toBeUndefined(); // a clean file goes with its session, as any side tab does
     await act(() => new Promise((resolve) => setTimeout(resolve, 0))); // the unmounts' prunes
@@ -1609,6 +1610,85 @@ describe('a file beside the chat as an editor', () => {
     expect(entryOf(APP)).toMatchObject({ dirty: false, saving: false });
   });
 
+  // The files service answers no call in a removed session's name, so what was typed is kept as a new file, or copied.
+  describe('a file kept in the home space after its session was deleted', () => {
+    const GONE = `unknown app session: ${bareOf(A)}`;
+    let asked: string[];
+    const kept = async () => {
+      const view = render(<TestHost />);
+      await openBeside(APP, { keep: true });
+      type('// mine\n');
+      await waitFor(() => expect(entryOf(APP)?.dirty).toBe(true));
+      act(() => useLayout.getState().dropSession(A));
+      asked = [];
+      disk.answers.by = (name, input) => {
+        if (name.startsWith('files.') && input.appSessionId === bareOf(A)) {
+          asked.push(name);
+          return fail(GONE);
+        }
+        return name === 'layout.saveTextFile' ? answer({ saved: true, path: '/Users/person/Downloads/app.ts' }) : null;
+      };
+      view.unmount();
+      const tab = homeTab(APP);
+      if (tab?.kind !== 'file') throw new Error('no tab in the home space');
+      render(<FileViewer tab={tab} host="side" />);
+      await waitFor(() => expect(shownEditor()?.state.doc.toString()).toBe('// mine\nconst a = 1;\n'));
+    };
+    const shownEditor = () => {
+      const element = document.querySelector<HTMLElement>('.cm-editor');
+      return element ? EditorView.findFromDOM(element) : null;
+    };
+    const add = (text: string) => act(() => shownEditor()!.dispatch({ changes: { from: 0, insert: text }, userEvent: 'input.type' }));
+
+    it('shows the edited text, says why it cannot be saved in place, and saves it as a new file where the person says', async () => {
+      await kept();
+      expect(screen.getByText(EDITOR_COPY.sessionGone)).toBeTruthy();
+      expect(shownEditor()!.state.facet(EditorView.editable)).toBe(true);
+      add('// more\n');
+      fireEvent.click(screen.getByRole('button', { name: EDITOR_COPY.saveAs }));
+      await waitFor(() => expect(entryOf(APP)?.dirty).toBe(false));
+      expect(disk.callsOf('layout.saveTextFile')).toEqual([{ defaultName: 'app.ts', text: '// more\n// mine\nconst a = 1;\n' }]);
+      expect(disk.files[APP], 'its own path is not written').toBe('const a = 1;\n');
+      expect(asked.filter((name) => name !== 'files.unwatch'), 'nothing is asked in the deleted session’s name').toEqual([]);
+      add('// again\n');
+      await waitFor(() => expect(entryOf(APP)?.dirty).toBe(true));
+    });
+
+    it('a save dialog the person cancels leaves it unsaved; its text can be copied', async () => {
+      await kept();
+      const by = disk.answers.by;
+      disk.answers.by = (name, input) => (name === 'layout.saveTextFile' ? answer({ saved: false }) : by(name, input));
+      expect(await act(() => useViewer.getState().save(KEY(APP)))).toBe('noop');
+      expect(entryOf(APP)).toMatchObject({ dirty: true, saving: false, saveError: null });
+      const writeText = vi.fn(async () => {});
+      vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+      try {
+        fireEvent.click(screen.getByRole('button', { name: EDITOR_COPY.copyText }));
+        await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('// mine\nconst a = 1;\n'));
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('opened by another session, it is that session’s to save in place, with the edits', async () => {
+      await kept();
+      cleanup();
+      act(() => useLayout.getState().goTo(B));
+      render(<TestHost />);
+      act(() => void openFile(B, APP, null, { keep: true }));
+      await waitFor(() => expect(entryOf(APP)).toMatchObject({ appSessionId: B, dirty: true, pending: 0 }));
+      expect(documentOf(APP)).toBe('// mine\nconst a = 1;\n');
+      expect(await act(() => useViewer.getState().save(KEY(APP)))).toBe('ok');
+      expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n');
+    });
+
+    it('Save all leaves it to its tab, with why', async () => {
+      await kept();
+      expect(await act(() => useViewer.getState().saveAll())).toEqual([{ path: APP, message: EDITOR_COPY.sessionGone }]);
+      expect(disk.callsOf('layout.saveTextFile')).toEqual([]);
+    });
+  });
+
   // M3's review: while the tree stands in the file's place the viewer stays mounted, so at the viewer's cap a clean file
   // keeps its entry and its undo history; and the hidden file is not where the keyboard is
   it('at the viewer’s cap a clean file whose tree stood in its place keeps its undo history', async () => {
@@ -1649,7 +1729,7 @@ describe('a file beside the chat as an editor', () => {
     act(() => useLayout.getState().dropSession(A));
     expect(sideTabs(B).map((tab) => paramsOf(tab.id))).toEqual([{ file: APP, line: null }]);
     expect(homeTab(APP)).toBeUndefined();
-    expect(entryOf(APP)?.dirty).toBe(true);
+    await waitFor(() => expect(entryOf(APP)).toMatchObject({ dirty: true, appSessionId: B }));
   });
 });
 

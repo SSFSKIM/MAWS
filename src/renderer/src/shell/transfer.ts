@@ -144,7 +144,7 @@ export function openRecordInTab(toolTabId: string): boolean {
   const target = { kind: 'artifact', artifactId, machine } as const;
   const id = tabIdOf(target);
   const key = shownKey(layout());
-  withdrawVersionRequest(artifactId, machine, 'main'); // an open left for that tab before its editor took it
+  withdrawVersionRequest(artifactId, machine, { surface: 'main', space: key, tabId: id }); // an open left for that tab before its editor took it
   if (placeOfTab(layout(), key, id) !== null) {
     if (placeOfTab(layout(), key, id) === 'main') layout().revealMain();
     layout().openTab(target);

@@ -186,7 +186,7 @@ export class ArtifactsHandle {
     const { target } = params;
     // P4-B4: every open asks for its version and a link's place
     const machine = params.machine ?? sessionArtifactMachine(this.state.appSessionId, target, ipc.localMachine);
-    const serial = requestArtifactOpen(target, machine, params.at ?? 'latest', this.editorScope.surface, params.location);
+    const serial = requestArtifactOpen(target, machine, params.at ?? 'latest', this.editorScope, params.location);
     const { view } = this.state;
     if (view.kind === 'record' && view.artifactId === target && view.machine === machine) return this.withdraw();
     this.leaveThen({ kind: 'record', artifactId: target, machine }, () => cancelOpenRequest(serial));

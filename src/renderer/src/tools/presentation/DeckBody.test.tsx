@@ -108,12 +108,12 @@ describe('the deck body', () => {
     const { state } = await mount(deckOf(['a', 'b', 'c']));
     const session = state.snapshot().session!;
     expect(session.snapshot().currentSlide).toBe('a');
-    const serial = requestArtifactOpen(DECK, TEST_MACHINE, 'latest', 'main', { slide: 'c' }); // another surface's: this body leaves it
+    const serial = requestArtifactOpen(DECK, TEST_MACHINE, 'latest', { surface: 'panel', tabId: 'panel-tab-2' }, { slide: 'c' }); // another tab's: this body leaves it
     await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
     expect(session.snapshot().currentSlide).toBe('a');
     expect(takeOpenRequest(serial)).toBe(true);
     let asked = 0;
-    act(() => void (asked = requestArtifactOpen(DECK, TEST_MACHINE, 'latest', 'panel', { slide: 'c' })));
+    act(() => void (asked = requestArtifactOpen(DECK, TEST_MACHINE, 'latest', scope, { slide: 'c' })));
     await waitFor(() => expect(session.snapshot().currentSlide).toBe('c'));
     expect(takeOpenRequest(asked)).toBe(false);
   });
