@@ -87,7 +87,7 @@ describe('settings tab writes one field per row', () => {
     expect(groups.map((group) => [group.dataset.settingsGroup, [...group.querySelectorAll('button')].map((x) => x.textContent)])).toEqual([['app', ORDER.slice(0, 6)], ['sessions', ORDER.slice(6, 11)]]);
     expect(groups.map((group) => group.classList.contains('pt-3'))).toEqual([false, true]);
     for (const word of ['Settings', 'App', 'Sessions & engine']) expect(within(index()).queryByText(word)).toBeNull();
-    expect(index().textContent).toContain("Stored in MAWS's own Application Support folder. Nothing here writes into ~/.claude.");
+    expect(index().textContent).toContain("Stored in MAWS's own Application Support folder. Nothing here writes into ~/.claude but /complete and /snooze in terminals, once you turn them on.");
     const sections = [...document.querySelectorAll('[data-settings-body] section[aria-labelledby^="settings-"]')].map((s) => s.getAttribute('aria-labelledby'));
     expect(sections).toEqual(SECTION_TABLE.map(({ section }) => `settings-${section}`));
     expect(SECTION_TABLE.map(({ section }) => SECTIONS[section])).toEqual(ORDER);
