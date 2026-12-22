@@ -389,6 +389,7 @@ function SidebarBody() {
 
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const pendingFocus = useRef<string | null>(null); // an item to focus once a render shows it
+  const opened = useRef<string | null>(null); // a list just opened: its heading stays in view wherever the list stands, so its rows are brought there too
   const shownBefore = useRef<ReadonlySet<string> | null>(null); // or the first item that was not on screen: what a "Show more" adds
   const itemElement = useCallback((id: string) => scroller.current?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(id)}"]`) ?? null, []);
   const focusItem = useCallback(
@@ -435,6 +436,13 @@ function SidebarBody() {
     element.focus();
   });
 
+  useLayoutEffect(() => {
+    if (opened.current === null) return;
+    const list = scroller.current?.querySelector(`[data-list="${opened.current}"] > [role="group"]`);
+    opened.current = null;
+    list?.scrollIntoView?.({ block: 'nearest' });
+  });
+
   // A project revealed from outside (`reveal.ts`, the ⌘K palette) is open in the Projects view by now; here the search
   // clears and the folded projects show, so its row is on screen, and takes the focus after the render that shows it
   // (and that lifts a collapsed sidebar's `inert`).
@@ -465,6 +473,7 @@ function SidebarBody() {
     if (at?.kind !== 'head') return;
     const list = id.slice(id.indexOf(':') + 1);
     forgetLimits(list);
+    if (id.startsWith('list:') && !at.expanded) opened.current = list;
     if (id.startsWith('list:')) view().fold(list as AttentionFold, !at.expanded);
     else view().foldInProject(list as ProjectFold, !at.expanded);
   };

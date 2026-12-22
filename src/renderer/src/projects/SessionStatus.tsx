@@ -5,6 +5,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { isBoardItem } from '@shared/attention/board-item';
 import { machineOf } from '@shared/machine/address';
+import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { workingBranch } from '@shared/sessions/working-folder';
 import { phaseWords, useMachineMark } from '../app/machine-mark';
@@ -170,7 +171,7 @@ function Words({ listing }: { listing: Listing }) {
     );
   }
   const waits = placed.why === 'blocked' || placed.why === 'error';
-  const words = last === null ? (waits ? null : line) : (previewLine(last, LAST_MAX) ?? last);
+  const words = last === null ? (waits ? null : line) : plainLine(previewLine(last, LAST_MAX) ?? last);
   return (
     <>
       {more}

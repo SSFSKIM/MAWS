@@ -2,6 +2,7 @@
 // the last thing it said. Each reads its own session, so one that streams draws its own line and no more.
 import type { AppSessionId } from '@shared/graph/ids';
 import { isActionable } from '@shared/attention/kinds';
+import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { dateFormats } from '@shared/app/date-format';
 import { readable, useWhileShown } from '../app/shown';
@@ -43,7 +44,7 @@ export function useLine({ id, placed, running }: Listing): string | null {
   });
   const waits = placed.place === 'attention' && (placed.why === 'blocked' || placed.why === 'error');
   const line = (waits ? asked : null) ?? said;
-  if (line !== null) return previewLine(line, LINE_MAX) ?? line;
+  if (line !== null) return plainLine(previewLine(line, LINE_MAX) ?? line);
   return waits ? (placed.why === 'error' ? 'Stopped on an error' : 'Waits for your answer') : null;
 }
 
