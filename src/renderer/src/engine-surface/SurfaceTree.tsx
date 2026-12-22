@@ -1,35 +1,49 @@
 // One renderer for the plain-data tree a plugin drew (R2; charter D-9 as amended 2026-10-01, the waves plan's R2
-// rulings): every element of the desktop surface's table in MAWS's tokens and UI font (code in the code font). Box is a
-// flex box and Text a span (style.ts); a Button, Input or Select sends the person's press, typing or pick to the engine
+// rulings; U1 of the mod client repair): every element of the desktop surface's table in MAWS's tokens and UI font (code
+// in the code font). Box is a flex box and Text a span (style.ts), each knowing what it stands on (`Paper`); an Input is
+// kept in step with its mod by field.ts; the tree is held inside its place (surface.css); what of it MAWS does not draw
+// (interface.ts) is said once per session in the log. A Button, Input or Select sends the person's press, typing or pick to the engine
 // naming the element by the `plugin` and `handle` its drawing carried (actions.ts); a Link opens through the app's link
 // handling (`layout.openExternal`); Code and Markdown draw through the transcript's own markdown renderer (Code as a
-// fenced block, so the transcript's highlighter draws it); an Svg is a `data:` image, or a frame with `sandbox=""` when
+// fenced block; numbered, as a diff or cut at the edge, SurfaceCode.tsx draws it); an Svg is a `data:` image, or a frame with `sandbox=""` when
 // it asks to be interactive; `engine` draws MAWS's own drawing of the site (`engine`, given by the site). A Client
 // element requires client JavaScript, deferred in R3: it draws MAWS native instead.
 // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, R4): a path chip in Code and Markdown
 // opens the file through the registered opener for this surface's session (`SiteFiles`), in a composer site and a pane as
 // inside a transcript row; the chip's own click carries the line, ⌘ and the keyboard, so the capture handler is not given it.
-import { createContext, useContext, useId, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { NamedGlyph } from '../ui/glyph';
+import { SPINNER } from '../ui/spinner';
 import { Tip } from '../ui/tip';
 import { parseArtifactLink } from '@shared/artifacts/link'; // P4-B4
 import { SURFACE_VALUE_MAX } from '@shared/engine/surface';
 import { endsSelection, Markdown, openArtifactMention, registeredActions, useRegisteredActions } from '../transcript';
 import { NO_ACTIONS, TranscriptActionsProvider } from '../transcript/view/context';
-import { input as sendInput, press as sendPress, select as sendSelect, type Site } from './actions';
-import { boxStyle, textStyle } from './style';
-import { firstEngineNode, type SurfaceNode } from './tree';
+import { press as sendPress, select as sendSelect, type Site } from './actions';
+import { useLook, type Look } from './color';
+import { behindFields, useSyncedField, type Control } from './field';
+import { groupOf, useHoverGroup } from './hover';
+import { askedAt } from './order';
+import { boxStyle, hovered, PAGE, paperIn, paperUnder, textStyle, type Paper } from './style';
+import { codeLines, SurfaceCode } from './SurfaceCode';
+import { aroundCard, firstEngineNode, isCard, isPlain, undrawnIn, type SurfaceNode } from './tree';
+import './surface.css';
 
 export const SURFACE_COPY = {
   dismiss: (label: string) => label || 'Dismiss',
+  submit: '↵ submit', // what Enter does, while the field has the keyboard and its mod names no word for it
+  busy: 'Working',
 };
 
 interface SurfaceContextValue {
   site: Site;
   nativeNode: Extract<SurfaceNode, { type: 'engine' | 'Client' }> | null;
   engine: ReactNode; // MAWS's own drawing of the site, for an `engine` node
+  look: Look;
+  asked: number | undefined; // when this drawing was asked for (order.ts)
 }
 const RowHover = createContext(false);
+const PaperContext = createContext<Paper>(PAGE);
 const SurfaceContext = createContext<SurfaceContextValue | null>(null);
 const useSurface = (): SurfaceContextValue => {
   const value = useContext(SurfaceContext);
@@ -42,27 +56,49 @@ const openExternal = (site: Site, url: string) =>
     if (!result.ok) console.warn(`[engine-surface] could not open ${url}: ${result.error.message}`);
   });
 
-const BUTTON = 'inline-flex h-6 shrink-0 items-center rounded-sm border border-border-strong px-2 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
-const PRIMARY = 'inline-flex h-6 shrink-0 items-center rounded-sm bg-accent px-2 text-ui-sm text-bg outline-accent hover:opacity-90 focus-visible:outline-2';
-const PLAIN = 'inline-flex shrink-0 items-center rounded-sm px-0.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
-const FIELD = 'h-6 min-w-0 rounded-sm border border-border-strong bg-bg px-1.5 text-ui-sm text-fg outline-accent focus-visible:outline-2';
+const CONTROL = 'shrink-0 items-center rounded-sm text-ui-sm outline-accent focus-visible:outline-2';
+const RAISED = 'border border-border-strong bg-bg-raised hover:bg-[color-mix(in_srgb,var(--fg)_6%,var(--bg-raised))]';
+const BUTTON = `inline-flex h-6 max-w-full px-2 text-fg ${CONTROL} ${RAISED}`;
+const PRIMARY = `inline-flex h-6 max-w-full bg-accent px-2 text-bg hover:opacity-90 ${CONTROL}`;
+const PLAIN = `inline-flex max-w-full px-0.5 hover:bg-[color-mix(in_srgb,currentColor_9%,transparent)] ${CONTROL}`;
+const CARD = 'relative flex min-w-0 max-w-full flex-col rounded-md text-left text-ui outline-accent focus-visible:outline-2';
+const FIELD = 'min-w-0 max-w-full rounded-sm border border-border-strong bg-bg px-1.5 text-ui-sm text-fg outline-accent focus-visible:outline-2';
+
+// What a session's drawings asked that MAWS does not draw, each said once (U1): a mod's author can find why it is missing.
+const said = new Map<string, Set<string>>();
+function sayUndrawn(site: Site, tree: SurfaceNode): void {
+  const known = said.get(site.appSessionId) ?? new Set<string>();
+  const fresh = undrawnIn(tree).filter((name) => !known.has(name));
+  if (fresh.length === 0) return;
+  said.set(site.appSessionId, new Set([...known, ...fresh]));
+  console.debug(`[engine-surface] ${site.component} ${site.instanceId} holds what MAWS does not draw: ${fresh.join(', ')}`);
+}
 
 export function SurfaceTree({ tree, site, engine = null }: { tree: SurfaceNode; site: Site; engine?: ReactNode }) {
+  const look = useLook();
+  const { appSessionId, component, instanceId, client } = site;
+  useEffect(() => sayUndrawn({ appSessionId, component, instanceId, client }, tree), [tree, appSessionId, component, instanceId, client]);
+  const aroundOne = component === 'AskUserQuestion';
+  const drawn = aroundOne ? aroundCard(tree) : tree;
+  const node = <Node key={identityOf(drawn) ?? 'root'} node={drawn} />;
   return (
-    <SurfaceContext.Provider value={{ site, engine, nativeNode: firstEngineNode(tree) ?? firstClientNode(tree) }}>
-      <Node key={identityOf(tree) ?? 'root'} node={tree} />
+    <SurfaceContext.Provider value={{ site, engine, look, asked: askedAt(tree), nativeNode: firstEngineNode(drawn) ?? firstClientNode(drawn) }}>
+      {/* a scrolling place is bounded by its scroller; around the question card each Box of the mod's own is (aroundCard) */}
+      {isPlain(drawn) ? node : <div data-surface-place={aroundOne || component === 'Pane' || component === 'AbovePrompt' ? 'open' : 'cut'}>{node}</div>}
     </SurfaceContext.Provider>
   );
 }
 
 function Children({ nodes, inline }: { nodes: SurfaceNode[]; inline: boolean }) {
+  const { look } = useSurface();
+  const paper = useContext(PaperContext);
   const keys = childKeys(nodes);
   return (
     <>
       {nodes.map((child, index) =>
         // a Box wraps each string in a Text, as core does
         typeof child === 'string' && !inline ? (
-          <span key={keys[index]} style={textStyle({})}>
+          <span key={keys[index]} style={textStyle({}, paper, look)}>
             {child}
           </span>
         ) : (
@@ -101,7 +137,7 @@ function Node({ node, inline = false }: { node: SurfaceNode; inline?: boolean })
     case 'Text':
     case 'span':
     case 'b':
-      return <TextNode node={node} />;
+      return <TextNode node={node} inline={inline} />;
     case 'Button':
       return <ButtonNode node={node} />;
     case 'Input':
@@ -116,29 +152,72 @@ function Node({ node, inline = false }: { node: SurfaceNode; inline?: boolean })
       return <MarkdownNode node={node} />;
     case 'Svg':
       return <SvgNode node={node} />;
+    case 'Image':
+      return <ImageNode node={node} />;
     case 'Client':
     case 'engine':
       return <NativeNode node={node} />;
   }
 }
 
-// Engine 2.1.309 cli.pretty.js:134182-134201,135295-135301: the nearest keyed Box owns its hover context.
-function BoxNode({ node }: { node: Extract<SurfaceNode, { type: 'Box' | 'Text' | 'div' | 'span' | 'b' }> }) {
+type Styled = Extract<SurfaceNode, { type: 'Box' | 'Text' | 'div' | 'span' | 'b' }>;
+const isPlaced = (node: SurfaceNode): boolean => typeof node !== 'string' && (node.type === 'fragment' ? node.children.some(isPlaced) : node.type === 'Box' && node.props.position === 'absolute');
+
+// Engine 2.1.309 cli.pretty.js:134182-134201,135295-135301: the nearest keyed Box owns its hover context; an element
+// whose hover names a `scope` follows that group instead (hover.ts).
+function BoxNode({ node }: { node: Styled }) {
+  const { site, look } = useSurface();
+  const paper = useContext(PaperContext);
   const inherited = useContext(RowHover);
-  const [hovered, setHovered] = useState(false);
+  const [over, setOver] = useState(false);
+  const group = useHoverGroup(groupOf(site.appSessionId, node.group?.plugin, node.hover?.scope));
   const keyed = node.type === 'Box' && (typeof node.props.key === 'string' || typeof node.props.key === 'number');
-  const hot = keyed ? hovered : inherited;
-  return <RowHover.Provider value={hot}>
-    <div data-surface="box" style={boxStyle(hot && node.hover ? { ...node.props, ...node.hover } : node.props)} onMouseEnter={keyed ? () => setHovered(true) : undefined} onMouseLeave={keyed ? () => setHovered(false) : undefined}>
-      <Children nodes={node.children} inline={false} />
-    </div>
-  </RowHover.Provider>;
+  const hot = keyed ? over : inherited;
+  const props = (group?.lit ?? hot) ? hovered(node.props, node.hover) : node.props;
+  const enter = () => {
+    if (keyed) setOver(true);
+    group?.onMouseEnter();
+  };
+  const leave = () => {
+    if (keyed) setOver(false);
+    group?.onMouseLeave();
+  };
+  const listens = keyed || group !== null;
+  const spaced = props.gap !== undefined || props.columnGap !== undefined || props.rowGap !== undefined;
+  return (
+    <RowHover.Provider value={hot}>
+      <div
+        data-surface="box"
+        data-flow={typeof props.flexDirection === 'string' && props.flexDirection.startsWith('column') ? 'column' : 'row'}
+        data-aligned={props.alignItems === undefined ? undefined : ''}
+        data-gap={spaced ? '' : undefined}
+        style={boxStyle(props, paper, look, node.children.some(isPlaced))}
+        onMouseEnter={listens ? enter : undefined}
+        onMouseLeave={listens ? leave : undefined}
+      >
+        <PaperContext.Provider value={paperIn(props, paper, look)}>
+          <Children nodes={node.children} inline={false} />
+        </PaperContext.Provider>
+      </div>
+    </RowHover.Provider>
+  );
 }
 
-function TextNode({ node }: { node: Extract<SurfaceNode, { type: 'Box' | 'Text' | 'div' | 'span' | 'b' }> }) {
-  const hot = useContext(RowHover);
-  const props = { ...node.props, ...(node.type === 'b' ? { bold: true } : {}), ...(hot ? node.hover : {}) };
-  return <span data-surface="text" style={textStyle(props)}><Children nodes={node.children} inline /></span>;
+function TextNode({ node, inline }: { node: Styled; inline: boolean }) {
+  const { site, look } = useSurface();
+  const paper = useContext(PaperContext);
+  const inherited = useContext(RowHover);
+  const group = useHoverGroup(groupOf(site.appSessionId, node.group?.plugin, node.hover?.scope));
+  const own = node.type === 'b' ? { ...node.props, bold: true } : node.props;
+  const props = (group?.lit ?? inherited) ? hovered(own, node.hover) : own;
+  const dir = props.dir === 'ltr' || props.dir === 'rtl' ? props.dir : undefined;
+  return (
+    <span data-surface="text" dir={dir} style={textStyle(props, paper, look, inline)} onMouseEnter={group?.onMouseEnter} onMouseLeave={group?.onMouseLeave}>
+      <PaperContext.Provider value={paperUnder(props, paper, look)}>
+        <Children nodes={node.children} inline />
+      </PaperContext.Provider>
+    </span>
+  );
 }
 
 // There is exactly one native placement: the first engine node, or, with no engine node, the first Client.
@@ -146,7 +225,7 @@ function TextNode({ node }: { node: Extract<SurfaceNode, { type: 'Box' | 'Text' 
 function firstClientNode(tree: SurfaceNode): Extract<SurfaceNode, { type: 'Client' }> | null {
   if (typeof tree === 'string') return null;
   if (tree.type === 'Client') return tree;
-  if ('children' in tree && tree.type !== 'Button') {
+  if ('children' in tree && tree.type !== 'Button' && tree.type !== 'Link') {
     for (const child of tree.children) {
       const client = firstClientNode(child);
       if (client !== null) return client;
@@ -155,39 +234,87 @@ function firstClientNode(tree: SurfaceNode): Extract<SurfaceNode, { type: 'Clien
   return null;
 }
 
+// MAWS's own drawing keeps its own type and ink inside a mod's Boxes, and its own ground where theirs would not show it.
 function NativeNode({ node }: { node: Extract<SurfaceNode, { type: 'engine' | 'Client' }> }) {
-  const { engine, nativeNode } = useSurface();
-  return <>{node === nativeNode ? engine : null}</>;
+  const { engine, nativeNode, look } = useSurface();
+  const paper = useContext(PaperContext);
+  if (node !== nativeNode) return null;
+  const style: CSSProperties = { display: 'contents' };
+  if (paper.mono) Object.assign(style, { fontFamily: 'var(--font-ui)', fontSize: 'var(--text-ui)', lineHeight: 1.43, fontVariantLigatures: 'normal' });
+  if (paper.ground !== null) style.color = 'var(--fg)';
+  if (paper.ground !== null && look.on(undefined, paper.ground) !== undefined) Object.assign(style, { display: 'flow-root', minWidth: 0, flexGrow: 1, backgroundColor: 'var(--bg)' });
+  return <div style={style}>{engine}</div>;
+}
+
+// A press that is not answered at once marks its Button until it is.
+const BUSY_AFTER_MS = 100;
+function usePress(run: () => Promise<boolean>): [busy: boolean, press: () => void] {
+  const [busy, setBusy] = useState(false);
+  const last = useRef(0);
+  const press = () => {
+    const mine = (last.current += 1);
+    const sent = run();
+    const timer = setTimeout(() => last.current === mine && setBusy(true), BUSY_AFTER_MS);
+    const settle = () => {
+      clearTimeout(timer);
+      if (last.current === mine) setBusy(false);
+    };
+    sent.then(settle, settle);
+  };
+  return [busy, press];
 }
 
 function ButtonNode({ node }: { node: Extract<SurfaceNode, { type: 'Button' }> }) {
-  const { site } = useSurface();
-  const hot = useContext(RowHover);
-  const { key, label, variant, role, plain, dimColor, hotkey } = node.props;
-  const onClick = () => sendPress(site, node.press, key);
+  const { site, look } = useSurface();
+  const paper = useContext(PaperContext);
+  const inherited = useContext(RowHover);
+  const group = useHoverGroup(groupOf(site.appSessionId, node.press.plugin, node.hover?.scope));
+  const { key, label, variant, role, plain, dimColor, hotkey, autoFocus } = node.props;
+  const latest = useRef(node); // a press may wait behind what was typed, over a drawing or two
+  useLayoutEffect(() => void (latest.current = node));
+  const [busy, onClick] = usePress(() => behindFields(site, () => sendPress(site, latest.current.press, key)));
+  const held = { 'data-surface': 'button', 'data-plugin': node.press.plugin, 'data-key': key, 'data-autofocus': autoFocus || undefined, 'aria-busy': busy || undefined, onClick, onMouseEnter: group?.onMouseEnter, onMouseLeave: group?.onMouseLeave };
+  const quiet = look.on({ css: 'var(--fg-muted)', rgb: look.token('fg-muted') }, paper.ground);
   if (role === 'dismiss') {
     return (
       // board ticket 815: the named glyph, its word a tooltip keyboard focus opens
-      <NamedGlyph data-surface="button" data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} data-role="dismiss" label={SURFACE_COPY.dismiss(label)} onClick={onClick} className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
+      <NamedGlyph {...held} data-role="dismiss" data-hotkey={hotkey} aria-keyshortcuts={hotkey} label={SURFACE_COPY.dismiss(label)} style={{ color: quiet }} className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-accent hover:bg-[color-mix(in_srgb,currentColor_9%,transparent)] focus-visible:outline-2">
         ×
       </NamedGlyph>
     );
   }
-  const className = plain ? PLAIN : variant === 'primary' ? PRIMARY : BUTTON;
+  const card = isCard(node.children ?? []);
+  const filled = plain ? null : look.token(variant === 'primary' ? 'accent' : 'bg-raised');
+  const inside: Paper = plain ? paper : { ...paper, ground: filled, ink: null };
   // Hover overrides the button's own inversion/dimming, not only its parent (engine 2.1.309:134883-134897).
-  const override = hot && node.hover ? textStyle({ dimColor: dimColor === true, ...node.hover }) : null;
-  const style = override ? { ...override, color: override.color ?? 'var(--fg)', backgroundColor: override.backgroundColor ?? 'transparent' } : undefined;
+  const override = (group?.lit ?? inherited) && node.hover ? textStyle({ dimColor: dimColor === true, ...node.hover }, paper, look, true) : null;
+  const style: CSSProperties | undefined = override
+    ? { ...override, color: override.color ?? 'var(--fg)', backgroundColor: override.backgroundColor ?? 'transparent' }
+    : plain && !card
+      ? { color: dimColor ? quiet : (look.on(paper.ink ?? undefined, paper.ground) ?? 'var(--fg)') }
+      : undefined;
+  const surface = plain ? PLAIN : variant === 'primary' ? PRIMARY : BUTTON;
+  const block = `${CARD} ${plain ? 'hover:bg-[color-mix(in_srgb,currentColor_6%,transparent)]' : variant === 'primary' ? 'bg-accent p-2 text-bg hover:opacity-90' : `p-2 text-fg ${RAISED}`}`;
+  const cap = hotkey ? <kbd aria-hidden="true" className={`shrink-0 rounded-[4px] border border-current px-1 font-ui text-[11px] leading-4 opacity-70 ${plain ? 'mr-1.5' : 'ml-1.5'}`}>{hotkey}</kbd> : null;
+  const spinner = busy ? <span role="img" aria-label={SURFACE_COPY.busy} className={`${SPINNER} ${card ? 'absolute top-2 right-2' : 'ml-1.5'}`} /> : null;
+  const words = (
+    <PaperContext.Provider value={inside}>
+      <Children nodes={node.children?.length ? node.children : [label]} inline />
+    </PaperContext.Provider>
+  );
   return (
-    <button type="button" data-surface="button" data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} data-hotkey={hotkey} aria-label={node.children?.length ? label : undefined} onClick={onClick} style={style} className={`${className}${dimColor ? ' text-fg-muted hover:text-fg' : ''}`}>
-      {plain && hotkey ? <span className="text-accent">{hotkey}:&nbsp;</span> : null}
-      {node.children?.length ? <Children nodes={node.children} inline /> : label}
+    <button type="button" {...held} data-card={card ? '' : undefined} data-hotkey={hotkey} aria-keyshortcuts={hotkey} aria-label={node.children?.length ? label : undefined} style={style} className={`${card ? block : surface}${dimColor && !plain ? ' text-fg-muted hover:text-fg' : ''}`}>
+      {plain && !card && cap}
+      {card ? words : <span className="min-w-0 truncate">{words}</span>}
+      {(!plain || card) && cap}
+      {spinner}
     </button>
   );
 }
 
-// What the person typed or picked, until a redraw draws another value, which replaces it as the engine's own field does
+// What the person picked, until a redraw draws another value, which replaces it as the engine's own field does
 // (adjusted while rendering, so the field keeps its element and the keyboard).
-function useField(drawn: string) {
+function usePick(drawn: string) {
   const initial = () => ({ drawn, current: drawn.length > SURFACE_VALUE_MAX ? '' : drawn, refused: drawn.length > SURFACE_VALUE_MAX });
   const [state, setState] = useState(initial);
   const errorId = useId();
@@ -208,38 +335,52 @@ function FieldError({ id }: { id: string }) {
   return <span id={id} role="alert" className="text-ui-sm text-fg-muted">Value refused: maximum 16,384 characters.</span>;
 }
 
+const useQuiet = (): string | undefined => {
+  const { look } = useSurface();
+  const { ground } = useContext(PaperContext);
+  return look.on({ css: 'var(--fg-muted)', rgb: look.token('fg-muted') }, ground);
+};
+
 function InputNode({ node }: { node: Extract<SurfaceNode, { type: 'Input' }> }) {
-  const { site } = useSurface();
-  const { key, label, placeholder, value, submitLabel } = node.props;
-  const field = useField(value ?? '');
-  const text = field.value;
+  const { site, asked } = useSurface();
+  const { key, label, placeholder, submitLabel, rows = 1 } = node.props;
+  const ref = useRef<Control>(null);
+  const field = useSyncedField(site, node, asked, ref);
+  const color = useQuiet();
   const [focused, setFocused] = useState(false);
+  const tall = rows > 1;
+  const control = {
+    ...field.bind,
+    value: field.text,
+    placeholder,
+    'aria-invalid': field.refused || undefined,
+    'aria-describedby': field.refused ? field.errorId : undefined,
+    'aria-label': label ?? key,
+    spellCheck: false,
+    onFocus: () => setFocused(true),
+    onBlur: () => setFocused(false),
+    // Enter submits, in several lines too, where Shift and Enter break the line; never the Enter that ends a composition
+    onKeyDown: (event: { key: string; shiftKey: boolean; nativeEvent: { isComposing: boolean }; preventDefault: () => void }) => {
+      if (event.key !== 'Enter' || event.nativeEvent.isComposing || (tall && event.shiftKey)) return;
+      event.preventDefault();
+      field.submit();
+    },
+  };
   return (
-    <label data-surface="input" data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} className="inline-flex min-w-0 items-center gap-1.5 text-ui-sm text-fg-muted">
-      {label && <span className="shrink-0">{label}</span>}
-      <input
-        type="text"
-        value={text}
-        placeholder={placeholder}
-        aria-invalid={field.refused || undefined}
-        aria-describedby={field.refused ? field.errorId : undefined}
-        aria-label={label ?? key}
-        spellCheck={false}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onChange={(event) => {
-          if (!field.setValue(event.target.value)) return;
-          sendInput(site, node.press, key, 'change', event.target.value);
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          if (!field.refused) sendInput(site, node.press, key, 'submit', text);
-        }}
-        className={FIELD}
-      />
+    <label data-surface="input" data-tall={tall ? '' : undefined} data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} style={{ color }} className={`inline-flex min-w-0 max-w-full gap-1.5 text-ui-sm ${tall ? 'items-start' : 'items-center'}`}>
+      {label && <span className={`min-w-0 truncate${tall ? ' pt-1' : ''}`}>{label}</span>}
+      {tall ? (
+        <textarea {...control} ref={ref as RefObject<HTMLTextAreaElement | null>} rows={rows} className={`${FIELD} flex-1 resize-y py-1`} />
+      ) : (
+        <input {...control} ref={ref as RefObject<HTMLInputElement | null>} type="text" className={`${FIELD} h-6`} />
+      )}
       {field.refused && <FieldError id={field.errorId} />}
-      {focused && <span className="shrink-0 text-fg-faint">↵ {submitLabel ?? 'submit'}</span>}
+      {submitLabel ? (
+        // Enter's act for the pointer, which leaves the keyboard in the field
+        <button type="button" tabIndex={-1} aria-label={submitLabel} onMouseDown={(event) => event.preventDefault()} onClick={field.submit} className={BUTTON}>{submitLabel}</button>
+      ) : (
+        focused && <span className="shrink-0">{SURFACE_COPY.submit}</span>
+      )}
     </label>
   );
 }
@@ -247,10 +388,13 @@ function InputNode({ node }: { node: Extract<SurfaceNode, { type: 'Input' }> }) 
 function SelectNode({ node }: { node: Extract<SurfaceNode, { type: 'Select' }> }) {
   const { site } = useSurface();
   const { key, label, options, value } = node.props;
-  const field = useField(value ?? options[0]!.value);
+  const latest = useRef(node);
+  useLayoutEffect(() => void (latest.current = node));
+  const field = usePick(value ?? options[0]!.value);
+  const color = useQuiet();
   return (
-    <label data-surface="select" data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} className="inline-flex min-w-0 items-center gap-1.5 text-ui-sm text-fg-muted">
-      {label && <span className="shrink-0">{label}</span>}
+    <label data-surface="select" data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} style={{ color }} className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-ui-sm">
+      {label && <span className="min-w-0 truncate">{label}</span>}
       <select
         value={field.value}
         aria-invalid={field.refused || undefined}
@@ -258,9 +402,10 @@ function SelectNode({ node }: { node: Extract<SurfaceNode, { type: 'Select' }> }
         aria-label={label ?? key}
         onChange={(event) => {
           if (!field.setValue(event.target.value)) return;
-          sendSelect(site, node.press, key, event.target.value);
+          const picked = event.target.value;
+          void behindFields(site, () => sendSelect(site, latest.current.press, key, picked));
         }}
-        className={FIELD}
+        className={`${FIELD} h-6`}
       >
         {field.value === '' && !options.some((option) => option.value === '') && <option value="" disabled>Choose a value</option>}
         {options.map((option) => (
@@ -275,7 +420,8 @@ function SelectNode({ node }: { node: Extract<SurfaceNode, { type: 'Select' }> }
 }
 
 function LinkNode({ node }: { node: Extract<SurfaceNode, { type: 'Link' }> }) {
-  const { site } = useSurface();
+  const { site, look } = useSurface();
+  const { ground } = useContext(PaperContext);
   const { href, label } = node.props;
   return (
     // board ticket 815: where the link goes is its tooltip, which keyboard focus opens, and its description
@@ -283,7 +429,8 @@ function LinkNode({ node }: { node: Extract<SurfaceNode, { type: 'Link' }> }) {
       <a
         data-surface="link"
         href={href}
-        className="rounded-sm text-accent underline-offset-2 outline-accent hover:underline focus-visible:outline-2"
+        style={{ color: look.on({ css: 'var(--accent)', rgb: look.token('accent') }, ground) }}
+        className="rounded-sm underline-offset-2 outline-accent hover:underline focus-visible:outline-2"
         onClick={(event) => {
           event.preventDefault();
           openExternal(site, href);
@@ -313,6 +460,8 @@ function SiteFiles({ children }: { children: ReactNode }) {
 
 function CodeNode({ node }: { node: Extract<SurfaceNode, { type: 'Code' }> }) {
   const { source, language, path, format } = node.props;
+  const lines = codeLines(node.props);
+  if (lines) return <SurfaceCode node={node.props} lines={lines} />;
   const lang = format === 'diff' ? 'diff' : (language ?? path?.split('.').pop() ?? '');
   return (
     <div data-surface="code" className="min-w-0">
@@ -326,6 +475,8 @@ function CodeNode({ node }: { node: Extract<SurfaceNode, { type: 'Code' }> }) {
 function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' }> }) {
   const { site } = useSurface();
   const { text, dimColor, pressableLinks, key } = node.props;
+  const latest = useRef(node);
+  useLayoutEffect(() => void (latest.current = node));
   // links: the plugin's own when it answers them (a press carrying the href), else the app's link handling; the
   // transcript's link component is not mounted under a transcript here, so the click is taken before it. P3-F wave S
   // (F14): an artifact mention is MAWS's own, opened for this surface's session as the transcript opens it; P4-B4: at
@@ -348,7 +499,10 @@ function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' 
     event.preventDefault();
     event.stopPropagation();
     const href = anchor.getAttribute('href')!;
-    if (node.press && key !== undefined && (pressableLinks === undefined || pressableLinks.includes(href))) sendPress(site, node.press, key, href);
+    if (node.press && key !== undefined && (pressableLinks === undefined || pressableLinks.includes(href))) {
+      const go = () => sendPress(site, latest.current.press ?? node.press!, key, href);
+      void behindFields(site, go);
+    }
     else if (/^https?:/.test(href)) openExternal(site, href);
   };
   return (
@@ -360,8 +514,20 @@ function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' 
   );
 }
 
+// The frame's page has no margin of its own, and (by its colour scheme) no ground of its own in the dark theme.
+const FRAME = '<!doctype html><style>body{margin:0}svg{display:block}</style>';
+
 function SvgNode({ node }: { node: Extract<SurfaceNode, { type: 'Svg' }> }) {
   const { source, alt, width, height, isInteractive } = node.props;
-  if (isInteractive) return <iframe data-surface="svg" sandbox="" srcDoc={source} title={alt} width={width} height={height} className="max-w-full border-0" />;
+  if (isInteractive) return <iframe data-surface="svg" sandbox="" srcDoc={`${FRAME}${source}`} title={alt} width={width} height={height} style={{ colorScheme: 'light' }} className="max-w-full border-0" />;
   return <img data-surface="svg" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(new TextDecoder().decode(new TextEncoder().encode(source)))}`} alt={alt} width={width} height={height} className="max-w-full" />;
+}
+
+// A picture in the cells its mod gave it; its words where it cannot be drawn.
+function ImageNode({ node }: { node: Extract<SurfaceNode, { type: 'Image' }> }) {
+  const color = useQuiet();
+  const { png, columns, rows, alt } = node.props;
+  const [broken, setBroken] = useState<string | null>(null);
+  if (png === '' || broken === png) return <span data-surface="image" style={{ color }}>{alt}</span>;
+  return <img data-surface="image" src={`data:image/png;base64,${png}`} alt={alt} onError={() => setBroken(png)} style={{ width: `${columns}ch`, height: `${rows}lh` }} className="max-w-full object-contain object-left-top" />;
 }

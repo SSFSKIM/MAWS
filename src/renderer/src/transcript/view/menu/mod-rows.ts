@@ -14,7 +14,10 @@ const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 function split(nodes: readonly SurfaceNode[], dim: boolean, out: { plain: string; dim: string }): void {
   for (const node of nodes) {
     if (typeof node === 'string') out[dim ? 'dim' : 'plain'] += node;
-    else if ('children' in node && node.children !== undefined) split(node.children, dim || (node.type === 'Text' && node.props.dimColor === true), out);
+    else if ('children' in node && node.children !== undefined) {
+      split(node.children, dim || (node.type === 'Text' && node.props.dimColor === true), out);
+      if (node.type === 'Box' || node.type === 'div') out[dim ? 'dim' : 'plain'] += ' '; // a card's lines
+    }
   }
 }
 

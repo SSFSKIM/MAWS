@@ -8,7 +8,7 @@ const elementOf = (target: HTMLElement | null): SurfaceElement | null => {
   const element = target?.closest(`[data-plugin][data-key]${focusControl}`);
   return element ? { plugin: element.getAttribute('data-plugin')!, key: element.getAttribute('data-key')! } : null;
 };
-const controlOf = (target: HTMLElement | null): HTMLElement | null => target?.matches('button, input, select') ? target : target?.querySelector<HTMLElement>('input, select, button') ?? null;
+const controlOf = (target: HTMLElement | null): HTMLElement | null => target?.matches('button, input, select, textarea') ? target : target?.querySelector<HTMLElement>('input, textarea, select, button') ?? null;
 
 // Native focus reaches us after it moved. Reconcile the engine's answer without turning the correction (or a push)
 // into another person gesture. A newer gesture, push, site identity or unmount invalidates every older reply. A resting

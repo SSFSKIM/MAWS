@@ -62,7 +62,7 @@ const linkWords = (text: string, href: string): string[] => [...text.matchAll(/\
 const seen = (node: unknown): unknown => {
   if (node === null || typeof node !== 'object') return node;
   const { props = {}, children = [] } = node as { props?: Record<string, unknown>; children?: unknown[] };
-  return [props.label, props.text, props.alt, props.source, ...children.map(seen)];
+  return [props.label, props.text, props.alt, props.source, props.png, ...children.map(seen)];
 };
 // What the person read on the element; null where the act is not possible on it. `ours`: its text is now what was typed.
 function wordsOf(node: PressNode, act: Waiting['act'], ours = false): string | null {
