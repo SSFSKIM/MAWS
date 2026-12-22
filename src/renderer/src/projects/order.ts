@@ -9,7 +9,7 @@ import { placements, type Placement, type PlacementKey } from '../triage/groups'
 import { placesStore, type GroupKey, type Listing, type Places } from '../triage/places';
 import { triageOf, useTriage } from '../triage/store';
 import { usePeople } from '../stores/people';
-import { listedIn } from './grid';
+import { drawnAlike, listedIn, minuteOf } from './grid';
 
 type Rows = ReadonlyMap<AppSessionId, Listing>;
 interface Settled { of: Rows; rank: ReadonlyMap<AppSessionId, number>; acts: ReadonlyMap<AppSessionId, Triage | null> }
@@ -38,12 +38,18 @@ export function useHeldPlacement(of: Rows, holding: boolean): Placement {
   return out;
 }
 
-// One project's sessions, the same map until one of them changes: another project's draw nothing here.
+// One project's sessions, the same map until one of them changes: another project's draw nothing here, and one that
+// streams, whose last activity moves with every line, draws the list again once a minute.
+const unchanged = (a: Listing, b: Listing | undefined): boolean => b !== undefined && drawnAlike(a, b) && a.inProject === b.inProject && minuteOf(a.activeAt) === minuteOf(b.activeAt);
 function rowsOf(key: GroupKey): (places: Places, people: ReadonlySet<string>) => Rows {
   let last: { of: Places['of']; people: ReadonlySet<string>; rows: Rows } | null = null;
   return ({ of }, people) => {
     if (last !== null && last.of === of && last.people === people) return last.rows;
-    const rows = new Map([...of].filter(([, listing]) => listing.group === key && listedIn(listing, people)));
+    const rows = new Map([...of].flatMap(([id, listing]) => {
+      if (listing.group !== key || !listedIn(listing, people)) return [];
+      const was = last?.rows.get(id);
+      return [[id, unchanged(listing, was) ? was! : listing] as const];
+    }));
     const same = last !== null && last.rows.size === rows.size && [...rows].every(([id, listing]) => last!.rows.get(id) === listing);
     last = { of, people, rows: same ? last!.rows : rows };
     return last.rows;

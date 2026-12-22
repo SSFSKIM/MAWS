@@ -1,0 +1,41 @@
+// The reply under a session's status. Where nothing here can send to the session, it says who holds it instead.
+import type { AppSessionId } from '@shared/graph/ids';
+import { heldWords, useSessionControls } from '../session/controls/controls-for';
+import { NamedGlyph } from '../ui/glyph';
+import { STATUS } from './copy';
+import { SendIcon } from './icons';
+import { sendReply, useReply, writeReply } from './reply';
+
+export function ReplyField({ id, title }: { id: AppSessionId; title: string }) {
+  const { value, sending, told } = useReply(id);
+  const controls = useSessionControls(id);
+  const send = controls?.capability('send') ?? null;
+  if (send === null || !send.available) return <p className="m-0 text-ui-sm text-fg-muted">{send === null ? STATUS.noReply(heldWords(id)) : send.reason}</p>;
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void sendReply(id);
+      }}
+    >
+      <div className="flex items-end gap-1 rounded-md border border-border-strong bg-bg-raised py-1 pr-1 pl-2.5 focus-within:border-focus">
+        <textarea
+          rows={1}
+          value={value}
+          readOnly={sending}
+          aria-label={STATUS.replyTo(title)}
+          placeholder={STATUS.reply}
+          onChange={(event) => writeReply(id, event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            void sendReply(id);
+          }}
+          className="field-sizing-content max-h-40 min-w-0 flex-1 resize-none self-center bg-transparent text-ui text-fg outline-none placeholder:text-fg-faint"
+        />
+        <NamedGlyph label={STATUS.send} shortcut="↩" type="submit" unavailable={value.trim() === '' ? STATUS.nothing : null}><SendIcon /></NamedGlyph>
+      </div>
+      {told !== null && <p role={told.failed ? 'alert' : 'status'} className={`m-0 pt-1 text-ui-sm ${told.failed ? 'text-danger' : 'text-fg-muted'}`}>{told.text}</p>}
+    </form>
+  );
+}

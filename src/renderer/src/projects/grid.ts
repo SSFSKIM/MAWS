@@ -13,6 +13,7 @@ export interface Card {
   counts: Counts;
   first: Listing[]; // what needs the person, then what works
   lastAt: number | null; // its latest activity; null, it holds no session
+  people: boolean; // it holds another person's session, so its menu has the People toggle
 }
 export interface Grid { active: Card[]; rest: Card[] }
 
@@ -31,10 +32,10 @@ export function byGroup(listings: Iterable<Listing>, people: ReadonlySet<string>
   return groups;
 }
 
-const cardOf = (key: GroupKey, rows: Listing[]): Card => {
+const cardOf = (key: GroupKey, rows: Listing[], people: boolean): Card => {
   const placed: Placement = placements(rows);
   const lastAt = rows.reduce((latest, row) => Math.max(latest, row.activeAt), 0);
-  return { key, counts: countsOf(placed), first: [...placed.attention, ...placed.working].slice(0, CARD_ROWS), lastAt: lastAt === 0 ? null : lastAt };
+  return { key, counts: countsOf(placed), first: [...placed.attention, ...placed.working].slice(0, CARD_ROWS), lastAt: lastAt === 0 ? null : lastAt, people };
 };
 
 /** Every project the page has a card for: the ones not scratch and not removed, and what files sessions of no project. */
@@ -43,13 +44,55 @@ export function gridOf(filing: Filing, of: ReadonlyMap<unknown, Listing>, people
   const keys = new Set<GroupKey>([...filing.all].filter((key) => filing.classOf(key) === 'listed'));
   // the chats with no project, and another machine's sessions whose folder is no project there: a card while there are any
   for (const key of groups.keys()) if (key === CHATS || machineOfRow(key) !== null) keys.add(key);
-  const cards = [...keys].map((key) => cardOf(key, groups.get(key) ?? []));
+  const others = new Set([...of.values()].flatMap((row) => (row.inProject && !row.mine ? [row.group] : [])));
+  const cards = [...keys].map((key) => cardOf(key, groups.get(key) ?? [], others.has(key)));
   const latest = (a: Card, b: Card) => (b.lastAt ?? 0) - (a.lastAt ?? 0) || (a.key < b.key ? -1 : 1);
   const isActive = ({ counts }: Card) => counts.attention > 0 || counts.working > 0;
   return {
     active: cards.filter(isActive).sort((a, b) => Number(b.counts.attention > 0) - Number(a.counts.attention > 0) || latest(a, b)),
     rest: cards.filter((card) => !isActive(card)).sort(latest),
   };
+}
+
+// ---- as it is drawn ----------------------------------------------------------------------------------------------------
+
+/** Whether a row or a card draws the two alike, whatever time went by. */
+export const drawnAlike = (a: Listing, b: Listing): boolean => a.id === b.id && a.running === b.running && (Object.keys(a.placed) as (keyof Listing['placed'])[]).every((of) => a.placed[of] === b.placed[of]);
+export const minuteOf = (at: number | null): number | null => (at === null ? null : Math.floor(at / 60_000));
+const sameCard = (a: Card, b: Card): boolean =>
+  a.people === b.people && (Object.keys(a.counts) as (keyof Counts)[]).every((of) => a.counts[of] === b.counts[of]) &&
+  a.first.length === b.first.length && a.first.every((row, i) => drawnAlike(row, b.first[i]!)) &&
+  (a.first.length > 0 || minuteOf(a.lastAt) === minuteOf(b.lastAt)); // said on a card with nothing open alone
+const bandOf = ({ counts }: Card): number => (counts.attention > 0 ? 0 : counts.working > 0 ? 1 : 2);
+const same = <T>(a: readonly T[], b: readonly T[]): boolean => a.length === b.length && a.every((value, i) => value === b[i]);
+
+/**
+ * `next` with whatever draws as it did kept from `was`: its cards, and their order until a card comes, goes or moves
+ * between needing the person, working and neither. So a session that streams draws nothing here and moves no card.
+ */
+export function steadyGrid(next: Grid, was: Grid | null): Grid {
+  if (was === null) return next;
+  const before = new Map([...was.active, ...was.rest].map((card) => [card.key, card]));
+  const now = new Map<GroupKey, Card>();
+  let moved = false;
+  for (const card of [...next.active, ...next.rest]) {
+    const old = before.get(card.key);
+    moved ||= old === undefined || bandOf(old) !== bandOf(card);
+    now.set(card.key, old !== undefined && sameCard(old, card) ? old : card);
+  }
+  moved ||= now.size !== before.size;
+  const from = moved ? next : was;
+  const active = from.active.map(({ key }) => now.get(key)!);
+  const rest = from.rest.map(({ key }) => now.get(key)!);
+  return same(active, was.active) && same(rest, was.rest) ? was : { active, rest };
+}
+
+/** `next` where `was` had each card, what is new after them: the grid while the pointer or the keyboard is on it. */
+export function heldGrid(next: Grid, was: Grid): Grid {
+  const now = new Map([...next.active, ...next.rest].map((card) => [card.key, card]));
+  const had = new Set([...was.active, ...was.rest].map(({ key }) => key));
+  const held = (cards: Card[], fresh: Card[]) => [...cards.flatMap(({ key }) => now.get(key) ?? []), ...fresh.filter(({ key }) => !had.has(key))];
+  return { active: held(was.active, next.active), rest: held(was.rest, next.rest) };
 }
 
 /** Whether the group is a project, which can be removed; the others stand for sessions of none. */
