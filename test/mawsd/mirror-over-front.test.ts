@@ -72,6 +72,7 @@ function mainOverFront(host: FakeEngineHost) {
     'session.projects.list': { projects: [], revision: 1, rows: [] },
     'session.digests': { digests: [] },
     'attention.list': [],
+    'triage.list': { entries: [] },
     'session.intent.list': { intents: [] },
     'session.visible': { sessions: [] },
     'session.launchMode': { mode: 'index' },
