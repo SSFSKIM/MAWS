@@ -62,3 +62,20 @@ The xhigh panel gave 38 findings. 29 are fixed. Of the other nine, all in `docs/
 Nothing about posting was left.
 
 A second, single review of the fixes found six more, all small: two false messages after a partial read, the age of rows kept from an earlier list, files after the base moved on, the branch of a merge whose answer was lost, and the words for a merge queue. All six are fixed.
+
+## Checks
+
+- [Hosted run 51030439326](https://github.com/SSFSKIM/MAWS/actions/runs/51030439326) on `e8c7100447`: types, lint, the unit suite, probes and docs pass. Its `e2e:cross-build` was still waiting for a Mac when this was written. Two of its cases failed on earlier commits (run 50998677973), because the spec looked for the Projects tab in the older build's window; `ux-attention` has since changed those specs, and that is not confirmed here.
+- On this Mac, the four journeys of `e2e/pulls.spec.ts` and the 11 pictured scenes pass on a build of the same sources.
+
+## Not verified
+
+- Nothing ran against the real GitHub, by rule. The queries were checked against GitHub's published schema, and the answers' shapes come from it and from T3 Code; a first look at a real repository is still owed.
+- No real `gh` merged, queued or armed anything, and no pull request in a real merge queue was seen.
+- "Tell the session" was run against a stand-in session in its tests, not a live one in the app.
+- The narrow pictures show the view about 460 px wide. The 390 px of item 13 belongs to G3's tab.
+
+## Residue
+
+- A session that is stopped as MAWS quits: keep the person's stop on its record, and have an acquisition nobody asked for honour it (`docs/tech-debt-tracker.md`).
+- `src/services/index/source.test.ts`, "4,000 discovered records": its bound is missed on this Mac under heavy load; it passes on GitHub.
