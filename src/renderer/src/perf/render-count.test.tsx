@@ -4,7 +4,7 @@
 // test/support/render-budget.ts. Commits are counted, not timed, so the gate asserts exactly what this head does and
 // fails on any increase. Run only under the React Compiler (the `renderer-compiled` project), as production runs it.
 //
-// The scene: one pane with session A's tab in front and B's behind it, the project's channel in a second pane, C with no
+// The scene, A's space: one pane with A's chat in front and B's, a guest, behind it, the project's channel in a second pane, C with no
 // tab and the newest of the project. The side column holds the Files tool for A, the owner's load; the session cards
 // draw only while the attended session has no tool beside it (`cardColumnShown`), so they are read in a second pass
 // with the tool closed, and every other surface in the first.
@@ -30,6 +30,7 @@ import { useTranscriptStore } from '../stores/transcript';
 import { ipcSource } from '../transcript/source/ipc';
 import { revealProject } from '../sidebar/reveal';
 import { useLayout } from '../stores/layout';
+import { showing } from '../test-support/spaces';
 import { TERMINAL_TOKEN_NAMES } from '../terminal/theme';
 import { chunksSettled } from '../transcript/lazy';
 import { code } from '../transcript/view/markdown/plugins';
@@ -359,7 +360,7 @@ beforeAll(async () => {
   const { App } = await import('../App');
   await act(async () => void render(<Profiler id="app" onRender={commitEnded}><App /></Profiler>));
   await pass(200);
-  act(() => useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [sessionTab(SESSIONS.a), sessionTab(SESSIONS.b)], activeTabId: sessionTab(SESSIONS.a).id }, { tabs: [channelTab], activeTabId: channelTab.id }] } }));
+  act(() => useLayout.setState(showing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [sessionTab(SESSIONS.a), sessionTab(SESSIONS.b)], activeTabId: sessionTab(SESSIONS.a).id }, { tabs: [channelTab], activeTabId: channelTab.id }] })));
   act(() => revealProject(at(PROJECT)));
   let files = '';
   act(() => void (files = panelHost.addTool('files', { appSessionId: at(SESSIONS.a) as AppSessionId })));

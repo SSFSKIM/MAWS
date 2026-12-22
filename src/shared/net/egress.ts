@@ -6,7 +6,8 @@
 // - GET only, to exactly the routes it lists (an https origin, a path, the query it may carry); anything else is
 //   refused before the network;
 // - no cookies or credentials (`credentials: 'omit'`, no header but the user agent a caller names), no referrer, no
-//   cache, and no redirect (a 3xx answer is refused, never followed, so a request never leaves the list);
+//   cache, and no redirect (a 3xx answer is refused, never followed, so a request never leaves the list), but where a rule
+//   says how many it follows, each only to a route of its own;
 // - per response, a timeout, a size cap read as the body streams, and the content types the route answers with.
 // A 2xx answer comes back with its bytes; any other status comes back alone, its body unread, for the caller to name.
 //
@@ -20,6 +21,10 @@
 //   any other icon host, Google's favicon service included, is never asked, and the card draws a monogram). Read for the
 //   person and cached for them; nothing is sent anywhere. Its e2e seam is the catalog's own
 //   (MAWS_CATALOG_FIXTURES, read by fetch.ts in place of this rule); under MAWS_E2E=1 it never reaches the network.
+// - `pull-pictures`: the pictures in a pull request's text (main/pulls/pictures.ts), written by strangers: GitHub's own
+//   picture routes alone, so nobody learns that a page was looked at. An attachment's address answers with a redirect to
+//   the store that holds it, so this rule follows a few, each only to a route it lists. Under MAWS_E2E=1 the network is
+//   never reached: MAWS_PULLS_PICTURES names a directory of answers.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ARTIFACT_MAX_BYTES } from '@shared/maws/tools';
@@ -41,6 +46,8 @@ export interface EgressRule {
   /** Why the host makes these requests, for whoever reads the declaration. */
   purpose: string;
   timeoutMs: number;
+  /** How many redirects are followed, each only to a route of this rule; none unless said. */
+  follows?: number;
   routes: readonly EgressRoute[];
 }
 
@@ -92,8 +99,30 @@ export const CATALOG_EGRESS: EgressRule = {
   ],
 };
 
+const PICTURE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const; // no SVG: a stranger's markup
+const PICTURE = { contentTypes: PICTURE_TYPES, maxBytes: 10 * MiB } as const; // GitHub's own bound on a picture
+const REPOSITORY_PATH = '[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}';
+const UUID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+export const PULL_PICTURES_EGRESS: EgressRule = {
+  name: 'pull-pictures',
+  purpose: 'the pictures in a pull request’s text, from GitHub’s own picture routes and with no login (pull requests in the app)',
+  timeoutMs: 20_000,
+  follows: 2,
+  routes: [
+    // an attachment, by its id; public ones redirect to the store below
+    { origin: 'https://github.com', path: new RegExp(`^/user-attachments/assets/${UUID}$`), query: null, ...PICTURE },
+    { origin: 'https://github.com', path: new RegExp(`^/${REPOSITORY_PATH}/assets/[0-9]{1,20}/${UUID}$`), query: null, ...PICTURE },
+    // GitHub's store for attachments: the signed address its own redirect names
+    { origin: 'https://github-production-user-asset-6210df.s3.amazonaws.com', path: /^\/[0-9]{1,20}\/[A-Za-z0-9._-]{1,200}$/, query: /^\?[A-Za-z0-9&=%._~+/-]{1,4096}$/, ...PICTURE },
+    { origin: 'https://user-images.githubusercontent.com', path: /^\/[0-9]{1,20}\/[A-Za-z0-9._%-]{1,300}$/, query: null, ...PICTURE },
+    // a picture kept in a public repository
+    { origin: 'https://github.com', path: new RegExp(`^/${REPOSITORY_PATH}/raw/[A-Za-z0-9._%/-]{1,1000}$`), query: null, ...PICTURE },
+    { origin: 'https://raw.githubusercontent.com', path: new RegExp(`^/${REPOSITORY_PATH}/[A-Za-z0-9._%/-]{1,1000}$`), query: null, ...PICTURE },
+  ],
+};
+
 /** Every rule MAWS declares. */
-export const EGRESS_RULES: readonly EgressRule[] = [GOOGLE_FONTS_EGRESS, CATALOG_EGRESS];
+export const EGRESS_RULES: readonly EgressRule[] = [GOOGLE_FONTS_EGRESS, CATALOG_EGRESS, PULL_PICTURES_EGRESS];
 
 /** Why a request was refused or failed; `notAdmitted` and `tooLarge` are the caller's to name, the rest transient. */
 export type EgressFailure = 'notAdmitted' | 'redirect' | 'timeout' | 'network' | 'tooLarge' | 'contentType' | 'aborted';
@@ -129,7 +158,7 @@ const networkFetch: BaseFetch = (url, init) => globalThis.fetch(url, init);
 
 /** The guarded GET of `rule` over `base` (the network by default). */
 export function egressGet(rule: EgressRule, base: BaseFetch = networkFetch): EgressGet {
-  return async (url, options = {}) => {
+  const get = async (url: string, options: NonNullable<Parameters<EgressGet>[1]>, follows: number): Promise<EgressAnswer> => {
     const route = admitted(rule, url);
     if (!route) throw new EgressError('notAdmitted', `${rule.name} does not admit ${url}`);
     const headers: Record<string, string> = { accept: route.contentTypes.join(', ') + ', */*;q=0.1' };
@@ -144,7 +173,10 @@ export function egressGet(rule: EgressRule, base: BaseFetch = networkFetch): Egr
     }
     if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
       await response.body?.cancel().catch(() => {});
-      throw new EgressError('redirect', `${url} answered a redirect, which ${rule.name} never follows`);
+      const next = response.headers.get('location');
+      const to = next !== null && URL.canParse(next, url) ? new URL(next, url).href : null;
+      if (follows > 0 && to !== null && admitted(rule, to) !== null) return get(to, options, follows - 1);
+      throw new EgressError('redirect', `${url} answered a redirect, which ${rule.name} ${rule.follows ? 'does not list' : 'never follows'}`);
     }
     if (response.status < 200 || response.status >= 300) {
       await response.body?.cancel().catch(() => {});
@@ -167,6 +199,7 @@ export function egressGet(rule: EgressRule, base: BaseFetch = networkFetch): Egr
       throw error instanceof EgressError ? error : failed(error, signal, timeout, url);
     }
   };
+  return (url, options = {}) => get(url, options, rule.follows ?? 0);
 }
 
 function failed(error: unknown, signal: AbortSignal, timeout: AbortSignal, url: string): EgressError {

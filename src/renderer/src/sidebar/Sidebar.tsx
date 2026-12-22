@@ -22,7 +22,9 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { Destination } from '@shared/ipc/schema/layout';
 import { GearIcon, IconButton, SortIcon, useChordHint } from '../app/IconButton';
 import { readable, useWhileShown } from '../app/shown';
-import { openCustomize, openProjects } from '../customize/open';
+import { openCustomize, openProjects, openPulls } from '../customize/open';
+import { DESTINATION } from '../destination/copy';
+import { PullIcon } from '../pulls/icons';
 import { calmWaiting, waitingTone } from '../attention/derive';
 import { ipc } from '../ipc/client';
 import { NEW_CHAT, newChat, runAction, useActionEnabled, useSessionCreatorRegistered } from '../keymap/actions-runtime';
@@ -33,7 +35,7 @@ import { ResumeChooserHost } from '../resume/host'; // P2-D
 import { openDialog } from '../sessions/dialogs';
 import { useSpawnedHere } from '../sessions/spawned-here';
 import { useAttention } from '../stores/attention';
-import { pageOpen, tabOnScreen, useLayout, type LayoutState } from '../stores/layout';
+import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { machineName, selectOrgIndex } from '../stores/org-projects';
 import { usePeople } from '../stores/people';
@@ -51,6 +53,7 @@ import { AddProject } from './AddProject';
 import { attentionLists, foundRows, keepDrawn, keepSame, LIST_FIRST, LIST_MORE, projectLists, PROJECT_FIRST, type AttentionLists, type ProjectLists, type RowAt } from './arrange';
 import { AttentionList, FOUR, type Tally } from './AttentionList';
 import { SEARCH_IN_CONVERSATIONS, SIDEBAR } from './copy';
+import { useDrafts } from './drafts';
 import { filterProjectList, listedMatcher, projectList, sessionMatcher, type ProjectEntry, type ProjectKey } from './derive';
 import { holdOrder, useHeldOrder, useHeldPlaces, useHeldSet } from './hold';
 import { HubNotice } from './HubNotice'; // P5 O7 M2
@@ -149,11 +152,8 @@ function SidebarBody() {
   const left = useSidebarView((s) => s.state);
 
   // ---- what is selected ----
-  // Under a page no row is: the tab behind it is not on screen
-  const selectedTab = useLayout((s) => {
-    const tab = tabOnScreen(s);
-    return tab?.kind === 'session' ? tab.appSessionId : null;
-  });
+  // The session whose space is shown, never one that is a tab in it. Under a page no row is: what is behind it is not on screen
+  const selectedTab = useLayout((s) => (pageOpen(s) ? null : s.shown));
   // A listed row clicked with no opener for its lane is the selection until the shown tab changes or another row is
   // clicked. Cleared, not just passed over, at the first render with another tab, so the tab it was picked over coming
   // back does not bring it back.
@@ -253,14 +253,16 @@ function SidebarBody() {
   }, [staying, release]);
 
   // ---- the Attention view ----
+  const drafts = useDrafts();
   const openLists = useMemo(() => new Set<PlacementKey>(left.open), [left.open]);
   const [keepLists] = useState(() => keepDrawn<AttentionLists>());
   const [keepTally] = useState(() => keepSame<Tally>());
-  const lists = useMemo(() => keepLists((drawn) => attentionLists(arranged.values(), { records, leading, open: openLists, limits, drawn: holding ? drawn : null })), [arranged, records, leading, openLists, limits, holding, keepLists]);
+  const lists = useMemo(() => keepLists((drawn) => attentionLists(arranged.values(), { records, leading, drafts, open: openLists, limits, drawn: holding ? drawn : null })), [arranged, records, leading, drafts, openLists, limits, holding, keepLists]);
   const tally = useMemo(() => {
     const now = placements([...places.values()].filter((listing) => listing.inAttention));
-    return keepTally({ ...countsOf(now), quiet: now.quiet.length, nextWake: nextWake(now) });
-  }, [places, keepTally]);
+    const counts = countsOf(now);
+    return keepTally({ ...counts, working: counts.working + drafts.length, quiet: now.quiet.length, nextWake: nextWake(now) });
+  }, [places, drafts, keepTally]);
 
   // ---- the projects ----
   const seen = useMemo(() => seenActivity(listedSessions, turnsSeen), [listedSessions, turnsSeen]);
@@ -325,8 +327,8 @@ function SidebarBody() {
     if (openKey === null) return keepProject(() => null);
     const group: string = openLocal ? CHATS : openKey;
     const rows = [...arranged.values()].filter((listing) => listing.inProject && listing.group === group && (listing.mine || people.has(openKey as ProjectKey)));
-    return keepProject((drawn) => projectLists(rows, { records, leading, sort, open: folds, limits, drawn: holding ? drawn : null }));
-  }, [arranged, openKey, openLocal, people, records, leading, sort, folds, limits, holding, keepProject]);
+    return keepProject((drawn) => projectLists(rows, { records, leading, drafts: drafts.filter((draft) => draft.group === group), sort, open: folds, limits, drawn: holding ? drawn : null }));
+  }, [arranged, openKey, openLocal, people, records, leading, drafts, sort, folds, limits, holding, keepProject]);
 
   const matches = useMemo(() => ({ record: sessionMatcher(query, projects), listed: listedMatcher(query) }), [query, projects]);
   // Read only by a search, so a session's place moving draws no project again
@@ -655,6 +657,7 @@ function SidebarDestinations({ children, searching = false }: { children: ReactN
         <NewChatRow />
         <TasksRow />
         <DestinationRow kind="projects" />
+        <DestinationRow kind="pulls" />
         <ArtifactsRow />
         <DestinationRow kind="customize" />
       </>
@@ -665,14 +668,19 @@ function SidebarDestinations({ children, searching = false }: { children: ReactN
 // UX wave U7b: a row is current while its page is open.
 const isCurrent = (state: LayoutState, page: Destination['kind']): boolean => state.destination?.kind === page;
 
-function DestinationRow({ kind }: { kind: 'projects' | 'customize' }) {
+const PAGES = {
+  projects: { open: openProjects, Icon: ProjectsIcon },
+  pulls: { open: openPulls, Icon: PullIcon },
+  customize: { open: openCustomize, Icon: CustomizeIcon },
+} as const;
+
+function DestinationRow({ kind }: { kind: keyof typeof PAGES }) {
   const current = useLayout((s) => isCurrent(s, kind));
-  const label = { projects: 'Projects', customize: 'Customize' }[kind];
-  const open = () => { if (kind === 'projects') openProjects(); else openCustomize(); };
-  return <button type="button" aria-current={current ? 'page' : undefined} onClick={open}
+  const { open, Icon } = PAGES[kind];
+  return <button type="button" aria-current={current ? 'page' : undefined} onClick={() => open()}
     className={`flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none focus-visible:outline-2 ${current ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}>
-    {kind === 'projects' ? <ProjectsIcon /> : <CustomizeIcon />}
-    <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+    <Icon />
+    <span className="min-w-0 flex-1 truncate text-left">{DESTINATION.names[kind]}</span>
   </button>;
 }
 

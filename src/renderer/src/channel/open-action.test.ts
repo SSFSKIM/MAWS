@@ -64,12 +64,12 @@ describe('channel.open: registered while the tab in front has a project with a c
     expect(isActionEnabled('channel.open')).toBe(false);
   });
 
-  it('follows the session tab in front: registered for a project with a channel, unregistered when the front moves to one without', () => {
+  it('follows the session shown: registered for a project with a channel, unregistered at one without', () => {
     layout().openTab({ kind: 'session', appSessionId: IN_NORTH });
     expect(isActionEnabled('channel.open')).toBe(true);
     layout().openTab({ kind: 'session', appSessionId: IN_SCRATCH });
     expect(isActionEnabled('channel.open')).toBe(false);
-    layout().activateTab(`session:${IN_NORTH}`);
+    layout().openTab({ kind: 'session', appSessionId: IN_NORTH });
     expect(isActionEnabled('channel.open')).toBe(true);
   });
 

@@ -64,7 +64,8 @@ export interface PanelChildMetrics {
 }
 
 export interface PanelHarnessApi {
-  switchSession(id: FakeSessionId | null): void; // null focuses the Overview tab
+  switchSession(id: FakeSessionId | null): void; // its space as it was left; null, the home space
+  showChat(id: FakeSessionId): void; // its space, its own chat in front
   addTool(toolId: string, opts?: { appSessionId?: FakeSessionId | null; params?: unknown; pin?: boolean; activate?: boolean }): string; // appSessionId defaults to the shown fake session
   selectTab(tabId: string | null): void; // null (and C9's 'review') shows the summary
   closeTab(tabId: string): Promise<boolean>;

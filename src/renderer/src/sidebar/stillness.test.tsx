@@ -193,7 +193,7 @@ it('“Show more” gives the keyboard to the first project it added, past one t
 
 it('opens another machine’s session through its lane, whether this window holds its record or not', () => {
   const id = addressOf(OTHER_MACHINE, 'b1') as AppSessionId;
-  const opened: (AppSessionId | { newTab: boolean } | undefined)[][] = [];
+  const opened: (AppSessionId | { here: boolean } | undefined)[][] = [];
   const off = registerRemoteOpener('B', (one, how) => opened.push([one.appId, how]));
   start([session('apple')]);
   studioUp();
@@ -203,7 +203,7 @@ it('opens another machine’s session through its lane, whether this window hold
   fireEvent.click(row('b1'));
   fireEvent.click(row('b1'), { metaKey: true });
   off();
-  expect(opened).toEqual([[id, undefined], [id, { newTab: true }]]);
+  expect(opened).toEqual([[id, undefined], [id, { here: true }]]);
   expect(useLayout.getState().main, 'the opener opens it').toBe(before);
   fireEvent.click(within(list('working')).getByRole('treeitem', { name: 'apple' }));
   expect(useLayout.getState().main).not.toBe(before);

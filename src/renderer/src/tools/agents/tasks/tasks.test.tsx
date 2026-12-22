@@ -4,14 +4,14 @@
 // fold when the task is completed; `open` re-targets an open tab, through the real panel host and through E1's
 // `show_pane` bridge alike, a pinned tab on another session included. No edit control exists.
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId, RequestId, SessionId } from '@shared/graph/ids';
 import type { EventPayload } from '@shared/ipc/schema';
 import type { PersistedTask } from '@shared/wire/store';
 import { record, status } from '../../../../../../test/support/builders';
 import { connectAgentWorkEvents } from '../../../ipc/events';
-import { instanceOf, panelHost } from '../../../panel/host';
+import { connectPanelHost, instanceOf, panelHost } from '../../../panel/host';
 import { useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
 import { A, B, panelOf, pinIds, resetPanelStores, TestHost } from '../../../test-support/panel';
@@ -226,11 +226,16 @@ describe('the target', () => {
   });
 
   it('a pinned tab on another session carries show_pane’s target to the session it is shown for, and only there', async () => {
+    onTestFinished(connectPanelHost()); // what waits for a session is opened as it is shown
     render(<TestHost />);
     addTasks(A, undefined, true);
     const [pinned] = pinIds();
     await waitFor(() => expect(rows()).toHaveLength(2));
-    show(B, '2');
+    show(B, '2'); // session tabs, Binding 6: nothing of what A shows changes, and B's target waits for B
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(rows()).toEqual(['Checking keyboard reorder', 'Run tests']);
+    expect(selectedRows()).toEqual([]);
+    act(() => useLayout.getState().openSession(B));
     await waitFor(() => expect(selectedRows()).toEqual(['2']));
     expect(rows()).toEqual(['Write the parser', 'Wire up the CLI']);
     expect(handleOf(pinned!).snapshot()).toMatchObject({ appSessionId: B, selected: '2' });

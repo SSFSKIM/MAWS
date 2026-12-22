@@ -26,7 +26,8 @@ import { ExternalRow, rowButton } from './ExternalRow';
 import { useViewer, viewState, type ReadyFrame, type ViewerEntry } from './viewer-store';
 
 // Card 4's one place (decision 15; L1, L2): both fragments were found honoured by Electron's viewer (M1, rows h and i).
-// The fragment never reaches main; a tab that moves is drawn by a new element in its new place, with its new host's.
+// The fragment never reaches main. It goes by what draws the file, a tab of Files or one of the file's own, not by where
+// the tab stands, so a tab that moves keeps its element and the page it was read to (session tabs, Binding 1).
 export function pdfFragment(host: 'side' | 'main'): string {
   return host === 'side' ? '#toolbar=0&navpanes=0' : '#navpanes=0';
 }

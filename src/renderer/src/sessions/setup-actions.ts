@@ -12,7 +12,6 @@ import { sendToSession } from '../session/controls/controls-for'; // P2-A; P5 O9
 import { pickDirectModel } from '../gateway/direct-model'; // debt wave 4: the direct route's model refusal
 import { ipc } from '../ipc/client';
 import { clearComposer, useComposerStore } from '../stores/composer'; // P2-A; U13a: what waits for a composer
-import type { ReplaceVerdict } from '../stores/layout';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { acquireSession, acquisitionWords, dockFor } from './acquire'; // P2-A
@@ -286,18 +285,15 @@ export function isEmptyDraft(draft: SetupIntent['draft']): boolean {
   return !hasContent(draft.doc);
 }
 
-// E11 F2b (plan 2.5; owner decision 2): opening a session in an unstarted tab's place. A start in flight keeps the tab
-// (the launch must land somewhere); a draft (typed text, attachments, a first message held behind a card) is set aside:
-// the tab goes to the ⌘⇧T history with its intent and draft kept, nothing asked. A blank one answers null: discarded
-// silently by its close guard, as before. A session with a record is not this verdict's.
-export function unstartedReplaceVerdict(appSessionId: AppSessionId): ReplaceVerdict {
+// Whether a chat not started yet holds nothing the person typed (text, attachments, a first message held behind a card) and
+// no start of it is under way: what ⌘W closes without asking.
+export function isBlankChat(appSessionId: AppSessionId): boolean {
   const setup = useSetup.getState();
   const intent = setup.intents.get(appSessionId);
-  if (intent === undefined || useSessions.getState().records.has(appSessionId)) return null;
-  if (isStarting(setup, appSessionId)) return { keep: 'The new chat is starting' };
+  if (useSessions.getState().records.has(appSessionId) || isStarting(setup, appSessionId)) return false;
+  if (intent === undefined) return true;
   const liveDoc = liveDraftDoc(appSessionId);
-  const blank = (liveDoc === undefined ? isEmptyDraft(intent.draft) : isEmptyDoc(liveDoc)) && intent.message === null;
-  return blank ? null : { aside: 'Draft kept' }; // the word cut (W34): the toast's Reopen is the way back
+  return (liveDoc === undefined ? isEmptyDraft(intent.draft) : isEmptyDoc(liveDoc)) && intent.message === null;
 }
 
 // C5's close guard for a session tab: a session with a record closes as usual; an unstarted one with nothing typed is
@@ -336,7 +332,7 @@ async function discardIntent(intent: SetupIntent): Promise<boolean> {
 // a relaunch (connect.ts): nothing typed or attached, no first message held, no attempt to start. A fork, a side thread,
 // a remote spawn's intent, a worktree location and a checkout kept from a failed attempt are not empty: bringing one
 // forward would start the owner where they did not ask, and closing it would leave a worktree behind a notice. Choices
-// that are not typed (a model, a mode, a directory added) leave a chat empty, as they do for a replace's verdict.
+// that are not typed (a model, a mode, a directory added) leave a chat empty, as they do for a close.
 
 export function isEmptyIntent(intent: SetupIntent): boolean {
   const { progress } = intent;

@@ -180,10 +180,10 @@ export async function lookShot(page: Page): Promise<Buffer> {
 }
 
 // ---- the steps and what each draws -------------------------------------------------------------------------------------
-/** A session in front, by Open in its row's menu: a click on the row of one that waits goes to its question, and shows the sheet. */
+/** A session in front, by Go to session in its row's menu: a click on the row of one that waits goes to its question, and shows the sheet. */
 export async function openLookSession(page: Page, appId: string): Promise<void> {
   await (await sidebarRow(page, { appSessionId: appId })).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Open', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Go to session', exact: true }).click();
   await page.mouse.move(LOOK_WINDOW.width - 2, LOOK_WINDOW.height - 2);
   await expect(page.locator('[data-region="main"] .transcript-row[data-kind]').first(), 'the session’s transcript').toBeVisible({ timeout: 20_000 });
 }

@@ -28,6 +28,7 @@ import { REL } from '../test-support/relative-time';
 import type { UsageSnapshot } from '@shared/usage/types'; // UX wave U7b (O-47): Settings › Usage
 import { ClaudeUsageReader } from '../../../main/usage/claude-usage-reader';
 import { useUsage } from '../stores/usage';
+import { showing } from '../test-support/spaces';
 
 let b: SettingsBridge;
 
@@ -173,14 +174,14 @@ describe('settings tab writes one field per row', () => {
   });
 
   it('opens the Customize page from the index, closing the Settings dialog, without changing settings', () => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: { section: null } });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: { section: null } });
     renderView();
     fireEvent.click(screen.getByRole('button', { name: 'Customize' }));
     expect(useLayout.getState().destination).toEqual({ kind: 'customize', view: 'mine', show: 'all' }); // UX wave U7b: a page, no tab; U11c: All
     expect(useLayout.getState().settings).toBeNull();
     expect(useLayout.getState().main).toBe(LAYOUT_DEFAULTS.main);
     expect(b.sets).toEqual([]);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   });
 
   it('Engine and Sessions: the binary, the config home, and the subagent model as one field', async () => {

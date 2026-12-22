@@ -1,5 +1,4 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { storedMain } from '@shared/ipc/schema/layout';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'; // C7: vi; UX wave U2b: onTestFinished
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -16,7 +15,7 @@ import { SessionPane } from './SessionPane';
 import { useSetup } from '../sessions/store';
 import { intent, resetSetupStore } from '../test-support/setup-intents';
 import { useMachines } from '../stores/machines';
-import { useLayout } from '../stores/layout';
+import { persistLayout, storedLayout, useLayout } from '../stores/layout';
 import { connectRemoteLaneB } from '../lane-b/remote-connect';
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { remoteSessionState } from '../lane-b/test-support/remote-session';
@@ -304,7 +303,7 @@ describe('session pane', () => {
       resetRemoteLaneBStore();
       useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: T0, generation: 0, carrier: 'relay' }]);
       useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'app-r'), appId: REMOTE }]]), listedMachines: new Set([OTHER_MACHINE]) });
-      fake = fakeClient({ 'session.get': null, 'layout.set': undefined });
+      fake = fakeClient({ 'session.get': null });
       off = connectRemoteLaneB(fake.client);
       registerSlot('transcript', ({ appSessionId }) => <p>transcript {appSessionId}</p>);
       registerSlot('newSession', () => <h2>setup</h2>);
@@ -324,11 +323,13 @@ describe('session pane', () => {
 
     it('says main can’t place the session, with Try again, which writes the tabs again', () => {
       useLayout.setState({ hydrated: true });
+      const stop = persistLayout(fake.client);
       applyRemoteSession(remoteSessionState(REMOTE, { stream: 'ended', reason: 'mini can’t place this session' }));
       render(<SessionPane appSessionId={REMOTE} paneIndex={0} />);
       expect(screen.getByRole('status').textContent).toContain('mini can’t place this session');
       act(() => screen.getByRole('button', { name: 'Try again' }).click());
-      expect(fake.invoked('layout.set')).toEqual([{ key: 'main.tabs', value: storedMain(useLayout.getState().main) }]);
+      expect(fake.invoked('layout.commit')).toEqual([{ entries: [{ key: 'main.tabs', value: storedLayout(useLayout.getState()).get('main.tabs') }] }]);
+      stop();
       useLayout.setState({ hydrated: false });
     });
 

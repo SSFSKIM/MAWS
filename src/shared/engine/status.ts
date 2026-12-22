@@ -3,6 +3,7 @@
 // `toSessionRecordPatch`, what C4's index applies from a status. Strict: an app shape.
 import * as z from 'zod';
 import { AUTO_MODE_REFUSAL_CODES, ExitCauseSchema, PermissionModeSchema } from '../graph/enums';
+import { CreatedPullSchema } from '../graph/pull-request';
 import { AppSessionIdSchema, EventIdSchema, MessageUuidSchema, SessionIdSchema, TaskIdSchema } from '../graph/ids';
 import type { SessionRecord } from '../graph/session';
 import { EffortSchema } from './launch-spec';
@@ -111,6 +112,9 @@ export const EngineSessionStatusSchema = z.strictObject({
   // (unverified), the verb, and when. It moves no ref the git watcher sees, so the PR row re-asks gh when `at` moves
   // rather than at its next poll. Absent before the first, and from an older host.
   published: z.strictObject({ url: z.string(), action: z.string().nullable(), at: z.string() }).optional(),
+  // Every pull request this process's session created, oldest first: `published` keeps only the latest change, of any
+  // verb. The index keeps them for good (the record's `pullRequests`). Absent before the first, and from an older host.
+  created: z.array(CreatedPullSchema).min(1).optional(),
   // O16 M5 (additive): the idle and budget releases' reap (src/engine-host/holder/reap.ts) and the gate's observer of this
   // process (holder/gate.ts): `absent` while none was ever seen on it, `unhealthy` once one was seen and went silent or
   // away. Absent from an older host.

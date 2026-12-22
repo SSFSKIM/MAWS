@@ -76,7 +76,7 @@ export function CommentCard({ card, style, pinned, frame, visible, mode, onDismi
   const thread = phase.kind === 'thread' ? phase : null;
   const ref = useRef<HTMLDivElement>(null);
   const inThread = thread !== null;
-  const shown = useLayout((s) => shownSession(s.main)); // UX wave U5a (decision 16)
+  const shown = useLayout((s) => shownSession(s)); // UX wave U5a (decision 16)
   // the composer's field goes with the composing phase: focus stays in the card, so Escape still reaches it
   useEffect(() => {
     if (inThread && !ref.current?.contains(document.activeElement)) ref.current?.focus();

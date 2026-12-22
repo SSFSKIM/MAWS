@@ -32,16 +32,18 @@ function inspect(id: AppSessionId | undefined) {
   return { id, itemId: item?.id ?? null, requestId: item?.request.requestId ?? null };
 }
 
-// P5 O7 M6: Enter opens a card's session; another machine's listed one through its lane's opener (M2's pane), unless split.
-function openCard(appSessionId: AppSessionId, split: boolean): void {
-  if (!split && openListed(appSessionId)) return;
-  useLayout.getState().openSession(appSessionId, { split });
+// P5 O7 M6: Enter goes to a card's session, another machine's listed one through its lane's opener; `here` (⌘-click, ⌘Enter)
+// opens it as a tab of the space shown. The session shown already is only what the Overview then uncovers.
+function openCard(appSessionId: AppSessionId, here: boolean, uncover: () => void): void {
+  const { shown, main } = useLayout.getState();
+  if (!openListed(appSessionId, { here })) useLayout.getState().openSession(appSessionId, { here });
+  if (useLayout.getState().shown === shown && useLayout.getState().main === main) uncover();
 }
 
 const NEXT = new Set(['ArrowDown', 'ArrowRight']);
 const PREVIOUS = new Set(['ArrowUp', 'ArrowLeft']);
 
-export function Overview({ paneIndex, onSessionCreated }: { paneIndex: PaneIndex; onSessionCreated?: () => void }) {
+export function Overview({ paneIndex, onSessionCreated, onUncover = () => {} }: { paneIndex: PaneIndex; onSessionCreated?: () => void; onUncover?: () => void }) {
   const sessions = useSessions(
     useShallow((s) => ({ loaded: s.loaded, records: s.records, recordsVersion: s.recordsVersion, listed: s.listed, digests: s.digests, projects: selectProjectOrder(s), indexing: s.indexing })),
   );
@@ -85,12 +87,12 @@ export function Overview({ paneIndex, onSessionCreated }: { paneIndex: PaneIndex
       }}
     >
       {sessions.indexing && <IndexingNote indexing={sessions.indexing} className="px-4 pt-2" />}
-      <Board scopes={scopes} paneIndex={paneIndex} held={held} />
+      <Board scopes={scopes} paneIndex={paneIndex} held={held} onUncover={onUncover} />
     </div>
   );
 }
 
-function Board({ scopes, paneIndex, held }: { scopes: Record<Filter, Group[]>; paneIndex: PaneIndex; held: Set<AppSessionId> }) {
+function Board({ scopes, paneIndex, held, onUncover }: { scopes: Record<Filter, Group[]>; paneIndex: PaneIndex; held: Set<AppSessionId>; onUncover(): void }) {
   const board = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState<Filter>('All');
   const [target, setTarget] = useState(() => inspect(scopes.All[0].sessions[0]));
@@ -108,8 +110,8 @@ function Board({ scopes, paneIndex, held }: { scopes: Record<Filter, Group[]>; p
     if (board.current) board.current.scrollTop = 0;
   }
 
-  function select(id: AppSessionId, split: boolean) {
-    if (split) openCard(id, true);
+  function select(id: AppSessionId, here: boolean) {
+    if (here) openCard(id, true, onUncover);
     else setTarget(inspect(id));
   }
 
@@ -123,7 +125,7 @@ function Board({ scopes, paneIndex, held }: { scopes: Record<Filter, Group[]>; p
     else if (event.key === 'End') index = order.length - 1;
     else if (event.key === 'Enter') {
       event.preventDefault();
-      openCard(id, event.metaKey);
+      openCard(id, event.metaKey, onUncover);
       return;
     } else return;
     event.preventDefault();
@@ -159,7 +161,7 @@ function Board({ scopes, paneIndex, held }: { scopes: Record<Filter, Group[]>; p
           {groups.length === 0 && <p className="m-0 p-2 text-ui-sm text-fg-muted">No sessions in this view</p>}
         </div>
         {showDetail ? (
-          <SessionCard key={showDetail.id} target={showDetail} paneIndex={paneIndex} onOpen={(split) => openCard(showDetail.id, split)} />
+          <SessionCard key={showDetail.id} target={showDetail} paneIndex={paneIndex} onOpen={(here) => openCard(showDetail.id, here, onUncover)} />
         ) : (
           <div className="flex items-center justify-center overflow-auto p-4 text-ui text-fg-muted">
             {groups.length === 0 ? <button type="button" className="rounded-sm px-2 py-1 text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2" onClick={() => changeFilter('All')}>Show all sessions</button> : 'Select a session to inspect it'}

@@ -1216,6 +1216,7 @@ export class EngineSession {
       work: { ...tracked.work, descendants: this.transport?.pid == null ? 0 : this.descendants }, kept: this.kept, // P5 O2 M2; O16 M5: descendants
       ...(this.surface.attached && { uiSurface: { clientId: this.surface.clientId, places: [...RENDER_SITE_ONLY], textWithheld: true as const } }), // R2; the mod client repair's U2
       ...(tracked.published && { published: tracked.published }), // P5 E312
+      ...(tracked.created && { created: tracked.created }),
       ...(this.reapView && { reap: { ...this.reapView } }), // O16 M5
       holder: this.holderStatus(), // P5 O16 M2
     };

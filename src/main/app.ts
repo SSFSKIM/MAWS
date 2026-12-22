@@ -102,7 +102,7 @@ import { baseUrlFrom, ClaudeUsageControl } from './usage/claude-usage-control'; 
 import { shell } from 'electron';
 // C8c end
 // C10 start (emit comes with C3's imports, shell with C8c's)
-import { captureShellEnvironment } from '@shared/host/shell-env';
+import { captureShellEnvironment, SHELL_START_TIMEOUT_MS } from '@shared/host/shell-env';
 // C10 end
 // C11 start
 // (electron's `shell` comes with C8c's imports above, `onEmitted` with C7's)
@@ -181,6 +181,7 @@ import { registerAssetDownload } from './dashboard/download';
 import { holdAsset, registerDatasetHolds } from './dashboard/holds'; // E3
 // P3-E end
 import { startCatalog } from './catalog'; // P4-AGG M2: Discover's catalog
+import { startPulls } from './pulls';
 // P5 O4 M2 start: what stays in the app of the connectors and delivery
 import { startAppConnectors } from './connectors';
 import { adoptLegacyGrants } from './connectors/adoption';
@@ -717,7 +718,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // The engine's environment (the login-shell capture): main's gcloud lookup reads its PATH (mawsd captures its own for
   // the spine's launches, the checkouts' scm and Send to's gws).
   const home = app.getPath('home');
-  const engineEnv = captureShellEnvironment();
+  const engineEnv = captureShellEnvironment({ timeoutMs: SHELL_START_TIMEOUT_MS });
   // P5 O3-C (docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, Interfaces §D); P5 O3-D M5b: the spine is
   // `mawsd`'s; main holds of it only its view through main's mirror, the one way the code that stays in the app reads the
   // spine (the notifier, the quit guard, the chat panels, the interest report, the browser, the export authors, the org
@@ -1145,6 +1146,21 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     userAgent: `MAWS/${app.getVersion()}`,
   });
   shutdown.add('catalog', catalog.stop);
+  // Pull requests in the app: GitHub's, read and acted on through this Mac's `gh` and login (`APP_PAGE_ONLY` above)
+  shutdown.add(
+    'pulls',
+    startPulls({
+      register: registerMainHandler,
+      emit: (name, payload) => emit(name, payload),
+      view,
+      invoke: (name, input) => bus.invoke(name, input, { client: mainClient }),
+      // the engine host owns the queue a message waits in while a turn runs, as for a notification's reply
+      send: async (appSessionId, text) => (await hosts.dispatch('engine-host', 'session.send', { appSessionId, content: text })).ok,
+      file: join(app.getPath('userData'), 'pull-request-tells.json'),
+      captured: () => captureShellEnvironment(),
+      env: process.env,
+    }).stop,
+  );
   shutdown.add('presenter', registerPresenter({ register: registerMainHandler, appUrl, env: process.env }).end); // P3-C M6: `presentations.present`, the show's windows
   // P3-L M5b: the library's export formats and Save as of an export or a stored file, whatever the index's state. P5
   // O3-C (D22): the client's; the library's derived index is the spine's. P5 O4 M3 (D19): the reads of a stored file

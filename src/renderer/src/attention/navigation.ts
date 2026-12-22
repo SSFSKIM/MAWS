@@ -1,6 +1,5 @@
 // Getting to what needs you (charter §5.7; C5 execution document, M5): ⌘⇧J opens the oldest Needs-you session that is
-// not the one in front of you, in the focused pane (a session tab, never the Overview, because the item wants an
-// answer and the docked card is where scopes live); a notification click arrives from main as `attention.navigate`
+// not the one in front of you, in its own space, its conversation uncovered there; a notification click arrives from main as `attention.navigate`
 // and opens the same way (W9: the item it names is no longer kept for a transcript jump nothing built; P2-C M6: an
 // owner-channel item it names opens at its mark in the report, anchor.ts); when main could
 // not post an OS notification (`attention.notified { delivery: 'fallback' }`) the page shows a toast in its place.
@@ -25,9 +24,10 @@ import { registerAction } from '../keymap/actions-runtime';
 import { surfaceSession, surfaceTabs } from '../panel/surface-model';
 import { SIDE_TOOL_ID } from '../side/actions';
 import { selectNeedsYou, useAttention } from '../stores/attention';
-import { pageOpen, tabOnScreen, useLayout } from '../stores/layout';
+import { pageOpen, useLayout } from '../stores/layout';
 import { currentSet, floatingPane } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
+import { sideInView, toolInView } from '../stores/spaces';
 import { queueComposerAttachment } from '../stores/composer';
 import { useSessions } from '../stores/sessions';
 import { sideChildrenShown } from '../side/store';
@@ -35,6 +35,7 @@ import { useCommentCard } from '../side/card/store'; // P2-E1
 import { askSheet } from '../tools/maws/ask/store';
 import { openAnchor, ownerAnchorOf } from './anchor'; // P2-C
 import { connectModNotices } from './mod-notice'; // the mod client repair's U4
+import { focusedSession } from '../composer/ComposerAppKeys';
 import { nextNeedsYou } from './derive';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { openListed } from '../sessions/remote-openers'; // P5 O7 M6
@@ -46,11 +47,10 @@ import { isSheetItem } from '@shared/attention/sheet-item'; // Peers, the closin
 import { placeWaiting } from '@shared/attention/waiting'; // Peers, the closing review's sweep#7
 import { openTaskBoard } from '../main/task-board'; // the Task Board's B3 M3
 
-const openInFocusedPane = (appSessionId: AppSessionId) => {
-  const layout = useLayout.getState();
-  layout.revealMain(); // P3-G: a maximized or floating panel docks
-  if (openListed(appSessionId)) return; // P5 O7 M6: another machine's session, through its lane's opener
-  layout.openTab({ kind: 'session', appSessionId }, { pane: 'focused' });
+// The session's own space, its conversation uncovered where it stands (session tabs, Binding 5)
+const goToSession = (appSessionId: AppSessionId) => {
+  openListed(appSessionId); // P5 O7 M6: another machine's session, through its lane's opener, which opens its space
+  useLayout.getState().goToChat(appSessionId);
 };
 
 // UX wave U1b: the request an open names, when its item waits on an answer; else it goes to none
@@ -60,8 +60,7 @@ function openNextNeedsYou(): void {
   const rows = selectNeedsYou(useAttention.getState(), useSessions.getState());
   // UX wave U7b (§N, the second table; the architect's ruling): behind a page no session is current, so the session
   // behind it, when it waits, is opened first, which leaves the page.
-  const tab = tabOnScreen(useLayout.getState());
-  const current = tab?.kind === 'session' ? tab.appSessionId : null;
+  const current = focusedSession();
   const next = nextNeedsYou(rows, current);
   if (next) openItem(next.appSessionId, next.oldest, null);
 }
@@ -80,7 +79,7 @@ function openItem(appSessionId: AppSessionId, item: AttentionItem | undefined, r
   const anchor = item === undefined ? null : ownerAnchorOf(item);
   if (anchor !== null) openAnchor(appSessionId, anchor);
   else {
-    openInFocusedPane(appSessionId);
+    goToSession(appSessionId);
     if (request !== undefined) showWaiting(appSessionId, request);
   }
 }
@@ -104,12 +103,12 @@ function requestOnScreen(appSessionId: AppSessionId, attentionId: AttentionId, i
   const { main, regions } = layout;
   const context = surfaceSession(layout);
   const surfaces = surfaceTabs(layout, context);
-  const panelOpen = !regions.panel.collapsed;
-  const toolOnScreen = (toolId: string) => panelOpen && surfaces.some((tab) => tab.toolId === toolId);
+  const toolOnScreen = (toolId: string) => toolInView(layout, toolId);
   const set = currentSet(main);
   // P4-B3: a pane that yielded into the split's card is not in front (its tab stays active); the open card is (below)
   const inFront = set.panes.some((pane, i) => i !== floatingPane(set) && pane.activeTabId === tabId({ kind: 'session', appSessionId }));
   if (inFront && (surfaces.length === 0 || !panelInMain(regions))) return true;
+  if (sideInView(layout).some((tab) => tab.kind === 'session' && tab.appSessionId === appSessionId)) return true; // its conversation in the right sidebar
   if (openCardSession(layout) === appSessionId) return true; // P3-G
   if (toolOnScreen(SIDE_TOOL_ID) && context !== null && sideChildrenShown().get(context) === appSessionId) return true;
   // P2-E1 start (2026-10-09): a thread a comment card draws on screen shows its requests inline (C7's card in the card's
@@ -158,7 +157,7 @@ function fallbackToast(toasted: ToastedItems, { appSessionId, attentionId, deliv
     const record = useSessions.getState().records.get(appSessionId);
     const digest = useSessions.getState().digests.get(appSessionId);
     useNotices.getState().toast({ level: 'info', text: `${record ? displayTitle(record) : 'A session'} finished${digest?.lastAssistantLine ? ` · ${digest.lastAssistantLine}` : ''}`,
-      actions: [{ label: 'Open', run: () => useLayout.getState().openSession(appSessionId) }], dismissible: true });
+      actions: [{ label: 'Open', run: () => goToSession(appSessionId) }], dismissible: true });
     return;
   }
   const id = appSessionId as AppSessionId;

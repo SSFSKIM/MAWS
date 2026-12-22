@@ -26,11 +26,11 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { IpcError } from '@shared/ipc/errors';
 import type { MawsBridge } from '@shared/ipc/schema';
-import { tabId } from '@shared/ipc/schema/layout';
 import { addressOf, bareOf, machineOf } from '@shared/machine/address';
 import { HOME_CHECKOUT, type SessionSpawnInput } from '@shared/ipc/schema/session';
 import type { MachineRef } from '@shared/machine/ref';
 import type { Location } from '@shared/sessions/intent';
+import { carryArtifactStates } from '../artifacts/registry';
 import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
 import { rememberRemoteDraft } from '../composer/editor/drafts';
 import type { Serialized } from '../composer/editor/serialize';
@@ -336,7 +336,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   markSpawnedHere(spawned); // P5 O7 M8: it leads its sidebar group until its first turn ends
   if (handed || editKept) rememberRemoteDraft(spawned, doc);
   if (handed) queueFirstSend(spawned);
-  useLayout.getState().retargetTab(tabId({ kind: 'session', appSessionId: from }), { kind: 'session', appSessionId: spawned });
+  carryArtifactStates(from, spawned, () => useLayout.getState().handOver(from, spawned));
   useRemoteSpawn.getState().choose(from, null);
   void client.invoke('session.intent.discard', { appSessionId: from }).then((result) => {
     if (!result.ok) console.warn('[sessions] the New chat tab’s intent was not discarded after its spawn', result.error);

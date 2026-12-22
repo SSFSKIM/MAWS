@@ -14,6 +14,7 @@ import { openDeckTabs } from '../presentation/tab-state';
 import { adoptStagedArtifactEditorState, artifactEditorFor, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors, stageArtifactEditorState } from '../../artifacts/registry'; // P4-B3 M5
 import { registerDesignEditor } from './index'; // P4-B3 M5
 import { DesignTabState, openDesignTabs } from './tab-state';
+import { HOME } from '@shared/layout/spaces';
 
 function designDoc() {
   const doc = newDoc();
@@ -151,7 +152,7 @@ describe('a design moved between a main tab and the panel', () => {
     const handle = handleOf();
     const host = { open: vi.fn(async () => handle), assetUrl: () => '', identity: () => ({ actor: { kind: 'human' }, name: 'You', color: '--author-2' }) } as unknown as ArtifactHost;
     const off = registerDesignEditor(() => ({ host, log: () => {}, confirmDiscard: async () => true }));
-    const main = { surface: 'main', tabId: 'artifact:design-1' } as const;
+    const main = { surface: 'main', space: HOME, tabId: 'artifact:design-1' } as const;
     const panel = { surface: 'panel', tabId: 'p1' } as const;
     const { state } = holdArtifactEditorState<DesignTabState>(main, 'design-1', TEST_MACHINE, 'design', artifactEditorFor('design') as never);
     await vi.waitFor(() => expect(state.snapshot().session).not.toBeNull());

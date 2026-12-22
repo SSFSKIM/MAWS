@@ -65,7 +65,7 @@ const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? pat
 // E4a: `browserTitle` is a `browser` tab's page title (else host), when the browser store lists the tab. (E2's
 // `deliverable` tab and its title left with P3-L's cutover, M6b.)
 export function toolbarTitle(
-  tab: TabRef | null,
+  tab: Exclude<TabRef, { kind: 'tool' }> | null,
   records: ReadonlyMap<AppSessionId, SessionRecord>,
   browserTitle: string | null = null, // E4a
   artifactTitle: string | null = null, // P3-L: an `artifact` tab's row title, when the library store holds it
@@ -218,7 +218,7 @@ function SessionMenuOverflow({ appSessionId }: { appSessionId: AppSessionId }) {
       {ownable && <AddOwnerMenuItem appSessionId={appSessionId} />}
     </SessionMenu>;
   }
-  const ids = record ? sessionActionsFor(record, { bridged, remote: isRemoteLaneB(record.appId) /* P5 O7 M2 */, remoteReading, mine }).filter((id) => id !== 'open' && id !== 'openInNewTab') : [];
+  const ids = record ? sessionActionsFor(record, { bridged, remote: isRemoteLaneB(record.appId) /* P5 O7 M2 */, remoteReading, mine }).filter((id) => id !== 'open' && id !== 'openHereMain' && id !== 'openHereSide') : [];
   return <SessionMenu disabled={!record && !shareable && !elsewhere}>
     {record && ids.map((id) => <SessionMenuItem key={id} id={id} appSessionId={record.appId} label={id === 'pin' && record.pinned ? 'Unpin' : SESSION_ACTIONS[id]} />)}
     {(record || elsewhere) && <OpenInSubmenu appSessionId={appSessionId} menu="dropdown" /> /* UX wave U6b-4a: the working folder; disabled for another machine */}

@@ -11,6 +11,7 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { registerSidePane } from '../side/register';
 import { openBtwCard, resetSideQuestions } from '../side/store';
 import { resetSlots } from './slots';
+import { showing } from '../test-support/spaces';
 
 vi.mock('./Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -46,7 +47,7 @@ afterEach(() => {
 
 describe('the main split drop edge beside session cards', () => {
   it('yields the outer main edge during an accepted tab drag and restores the same cards on cancel or drop', () => {
-    useLayout.setState({ main: mainShowing(A, B) });
+    useLayout.setState({ ...showing(mainShowing(A, B)) });
     renderShell();
     const cards = screen.getByRole('complementary', { name: 'Session cards' });
     const regions = useLayout.getState().regions;
@@ -75,7 +76,7 @@ describe('the main split drop edge beside session cards', () => {
   });
 
   it('does not yield cards for a lone tab that cannot open a split', () => {
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...showing(mainShowing(A)) });
     renderShell();
     const cards = screen.getByRole('complementary', { name: 'Session cards' });
     drag('dragStart', sessionTab(), transfer());
@@ -102,7 +103,7 @@ describe('the /btw card at the column’s foot during an edge drag', () => {
   });
 
   it('is hidden with the column and drawn nowhere else while an accepted drag lasts, and is the same element at the foot when it is cancelled or dropped', () => {
-    useLayout.setState({ main: mainShowing(A, B) }); // B in front: the column speaks of B
+    useLayout.setState({ ...showing(mainShowing(A, B)) }); // B in front: the column speaks of B
     renderShell();
     act(() => openBtwCard(B));
     const cards = screen.getByRole('complementary', { name: 'Session cards' });

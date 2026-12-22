@@ -11,6 +11,7 @@ import type { ResubmitProvider } from '../composer/resubmit-seam';
 import { failureWords } from '@shared/ipc/remote-unavailable';
 import { ipc } from '../ipc/client';
 import { isRemoteLaneB } from '../lane-b/remote-session'; // the UX wave, U9
+import { askBeforeRemoval } from '../shell/removal';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines'; // the UX wave, U9
 import { toast, useNotices } from '../stores/notices';
@@ -35,11 +36,6 @@ export const titleOf = (appSessionId: AppSessionId): string => {
 // A session on another machine (the UX wave, U9): what this window does to one is noted in the sessions store at once.
 export const onAnotherMachine = (appSessionId: AppSessionId): boolean => isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
 
-// A record that leaves the sidebar (archived or deleted) takes its tabs along.
-export function dropTabs(appSessionId: AppSessionId): void {
-  useLayout.getState().dropSession(appSessionId);
-}
-
 // `session.archive`: archived, or the refusal in words (a foreign holder; under `onlyIfIdle` a session live by now, under
 // `unlessWorking` one with work under way, which `live` marks on any machine, so the caller can ask before ending it). A
 // service of a build before `unlessWorking` refuses the input: whether anything is under way is then not known.
@@ -51,7 +47,7 @@ export async function archiveSession(appSessionId: AppSessionId, opts: { onlyIfI
   }
   const outcome = result.value;
   if ('archived' in outcome) {
-    dropTabs(appSessionId);
+    useLayout.getState().goBackFrom(appSessionId, (id) => useSessions.getState().records.get(id)?.archived === true); // its space is kept for its return (session tabs, 2026-12-22)
     // the UX wave, U9: another machine's session leaves this sidebar at once, before its listing does
     if (onAnotherMachine(appSessionId)) useSessions.getState().noteArchived(appSessionId);
     return { archived: true };
@@ -70,13 +66,27 @@ function remoteArchiveRefusal(outcome: Exclude<ArchiveOutcome, { archived: true 
   return `held by ${holderWords(outcome.holder)}; archive it where it runs`;
 }
 
-// `session.delete`: whole or not at all. A delete that finished drops the tabs and any interrupted-delete note; one that
+/** What a delete came to: main's answer, a failure in words, or `kept`: the person kept the session when asked about what is unsaved in its space. */
+export type DeleteAnswer = DeleteOutcome | { status: 'error'; error: string } | { status: 'kept' };
+
+// `session.delete`: whole or not at all, once what is unsaved in its space was asked about (session tabs, Binding 2), while
+// its files can still be written. A delete that finished drops the session's space and any interrupted-delete note; one that
 // stopped half-way leaves its manifest, which the session's tab offers to finish.
-export async function deleteSession(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteOutcome | { status: 'error'; error: string }> {
+export async function deleteSession(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteAnswer> {
+  const removal = await askBeforeRemoval(appSessionId);
+  if (removal === null) return { status: 'kept' };
+  try {
+    return await deleteNow(appSessionId, stopIfLive);
+  } finally {
+    removal.end();
+  }
+}
+
+async function deleteNow(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteAnswer> {
   const result = await ipc.invoke('session.delete', { appSessionId, stopIfLive });
   if (!result.ok) return { status: 'error', error: result.error.message };
   if (result.value.status === 'deleted') {
-    dropTabs(appSessionId);
+    useLayout.getState().dropSession(appSessionId);
     useSetup.getState().setDeletion(appSessionId, null);
   } else if (result.value.status === 'partial') {
     const manifests = await ipc.invoke('session.deletions.list', undefined);
@@ -85,9 +95,10 @@ export async function deleteSession(appSessionId: AppSessionId, stopIfLive: bool
   return result.value;
 }
 
-export function deleteOutcomeWords(outcome: DeleteOutcome | { status: 'error'; error: string }): string | null {
+export function deleteOutcomeWords(outcome: DeleteAnswer): string | null {
   switch (outcome.status) {
     case 'deleted':
+    case 'kept':
       return null;
     case 'held':
       return `Held by ${holderWords(outcome.holder)}; it cannot be deleted while it runs there`;

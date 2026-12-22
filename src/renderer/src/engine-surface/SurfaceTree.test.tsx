@@ -23,6 +23,7 @@ import { useViewer } from '../tools/code/viewer/viewer-store';
 import type { Site } from './actions';
 import { fenced, SurfaceTree } from './SurfaceTree';
 import { parseTree, type SurfaceNode } from './tree';
+import { showing } from '../test-support/spaces';
 
 const offs: (() => void)[] = [];
 afterEach(() => {
@@ -403,13 +404,13 @@ describe('a path in a surface’s Markdown (U6b-4b)', () => {
   it('a path outside the folders makes one read, by name, for the site’s session, refused as today', async () => {
     const SESSION = at('app-r2' as AppSessionId);
     offs.push(registerTranscriptActions(codeTranscriptActions));
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     useViewer.getState().reset();
     const fake = draw('See [o](/elsewhere/o.md).', null, SESSION);
     window.maws = fake.client as unknown as PreloadBridge;
     offs.push(() => delete (window as { maws?: unknown }).maws);
     fireEvent.click(await screen.findByRole('button', { description: '/elsewhere/o.md' }), { metaKey: true });
-    const tab = allTabs(useLayout.getState().main).find((t): t is Extract<typeof t, { kind: 'file' }> => t.kind === 'file');
+    const tab = allTabs(useLayout.getState().spaces.get(SESSION)!.main).find((t): t is Extract<typeof t, { kind: 'file' }> => t.kind === 'file');
     expect(tab).toMatchObject({ path: '/elsewhere/o.md', appSessionId: SESSION });
     render(<FileViewer tab={tab!} />);
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));

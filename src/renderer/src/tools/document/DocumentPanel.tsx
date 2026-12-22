@@ -17,6 +17,7 @@ import type { Node as PMNode } from '@tiptap/pm/model'; // P3-E
 import type { ViewEnvironment } from '@artifacts/document/editor/nodes/views'; // P3-E
 import type { EditorHostAction } from '../../panel/editor-host'; // P3-E
 import { takeCarriedView, useArtifactViewCapture, type ArtifactEditorProps } from '../../artifacts/registry'; // P4-B3 M5: the view carry
+import { useRegion } from '../../panel/region';
 import { useRegionMarkupSurface } from '../../markup/surface';
 import { useEditorHost } from '../../panel/editor-host';
 import { useSendToAction } from '../../delivery/header'; // P4-B5
@@ -59,6 +60,7 @@ export function DocumentPanel(props: DocumentEditorProps & DocumentShellAddition
 const NO_TARGET = { context: { kind: 'none' } } as const; // P3-F1: unused while the target is unread (no comments offered)
 
 export function DocumentBody({ artifactId, machine, state, scope, visible, onShown, surface, renderChart, artifactKind, additionalActions, onDisplayedDocument, blockCommentQuote /* P3-E */ }: DocumentEditorProps & DocumentShellAdditions & { surface: 'panel' | 'main' }) {
+  const region = useRegion(surface); // where the tab stands now
   const snapshot = useSyncExternalStore(state.subscribe, state.snapshot);
   const title = snapshot.title || 'Document'; // until the artifact's row is read
   const governing = useSystemFor(snapshot.placement, machine);
@@ -99,7 +101,7 @@ export function DocumentBody({ artifactId, machine, state, scope, visible, onSho
   // the artifact's own context (its session, a session its directory starts on Comment, or a card saying why not);
   // not offered only while that is unread.
   const target = useArtifactCommentTarget(artifactId, machine);
-  const comments = useDocumentComments({ artifactId, machine, ...(target ?? NO_TARGET), title, mode: surface === 'main' ? 'tab' : 'panel', visible, holdReplica: state.hold, ...(artifactKind !== undefined && { artifactKind }) /* P3-E */, hostId: state.commentHostId /* P4-B3 M6: a move keeps the composing card */ });
+  const comments = useDocumentComments({ artifactId, machine, ...(target ?? NO_TARGET), title, mode: region === 'main' ? 'tab' : 'panel', visible, holdReplica: state.hold, ...(artifactKind !== undefined && { artifactKind }) /* P3-E */, hostId: state.commentHostId /* P4-B3 M6: a move keeps the composing card */ });
 
   // The page is the tab's Mark-up surface while it is on screen.
   const page = useRef<HTMLElement | null>(null);
@@ -168,7 +170,7 @@ export function DocumentBody({ artifactId, machine, state, scope, visible, onSho
   const commentsView = useSettings((s) => s.state?.settings.artifacts.commentsView ?? 'expand');
   const onCommentsViewChange = useCallback((view: CommentsView) => void setCommentsView(view), []);
   const onPreviewChange = useCallback((previewing: boolean, shown: DocumentShown) => state.setPreviewing(previewing, shown), [state]); // P3-F (F7): shown
-  const reveal = useOpenRequest(artifactId, machine, scope.surface); // P4-B4
+  const reveal = useOpenRequest(artifactId, machine, scope); // P4-B4
   // P4-B4 (the B3 merge's review): a place asked after a move's hand-off (a link, show_pane's at) is newer than the view
   // the move carried: the carried restore (its scheduled frame, its scroll held while the page settles) gives way to it
   const placed = reveal?.location !== undefined;

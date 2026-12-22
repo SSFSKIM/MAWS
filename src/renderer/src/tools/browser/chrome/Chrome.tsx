@@ -35,6 +35,7 @@ import { Notices } from './Notices';
 import { TabStrip } from './TabStrip';
 
 import type { Room } from '../viewport'; // U12a
+import { useRegion } from '../../../panel/region';
 
 export interface ChromeProps {
   appSessionId: AppSessionId;
@@ -54,6 +55,7 @@ const findOpened = (tabId: string) => (open: Finding | null) => ({ tabId, focus:
 
 export function Chrome({ appSessionId, surface, tab, tabs, owns = false, room = null, agent, onLocal }: ChromeProps) {
   const addressRef = useRef<HTMLInputElement>(null);
+  const region = useRegion(surface); // the area it stands in, whose floating chat it hosts
   const [finding, setFinding] = useState<Finding | null>(null); // the open find bar
   const tabId = tab?.tabId ?? null;
   const partition = tab?.partition ?? DEFAULT_PARTITION;
@@ -99,7 +101,7 @@ export function Chrome({ appSessionId, surface, tab, tabs, owns = false, room = 
 
   return (
     <div data-browser-chrome="" onKeyDown={onKeyDown} className="relative z-10 flex shrink-0 flex-col border-b border-border bg-bg-raised has-[[data-address-suggestions]]:z-30">
-      <TabStrip appSessionId={appSessionId} surface={surface} tabs={tabs} shownId={tabId} trailing={owns ? <ChromePill surface={surface} /> : null} agent={agent} onLocal={onLocal} />
+      <TabStrip appSessionId={appSessionId} surface={surface} tabs={tabs} shownId={tabId} trailing={owns ? <ChromePill surface={region} /> : null} agent={agent} onLocal={onLocal} />
       <NavRow appSessionId={appSessionId} surface={surface} tab={tab} addressRef={addressRef} owns={owns} room={room} onFind={openFind} />
       {tab?.control === 'human' && <ControlSlot tab={tab} />}
       {tab && tab.partition !== DEFAULT_PARTITION && <BookmarksBar tab={tab} /> /* cua #90 */}

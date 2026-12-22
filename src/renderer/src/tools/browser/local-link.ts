@@ -6,11 +6,14 @@
 // parent's) with no forward, so the dev server an agent starts here opens beside the chat as one elsewhere does. Anything
 // else is left to its surface (`layout.openExternal`, `pty.openLink`). A terminal opens a link only on ⌘-click and passes
 // no option, so a loopback link there opens in the app, whose browser can take it further.
+// A pull request's address in a conversation opens as its tab in that session's space, whichever machine the session is
+// on, since it is read with this Mac's login (docs/doperpowers/specs/2026-12-22-pull-requests-design.md); ⌘ leaves the app.
 import type { AppSessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import { isLoopbackLink } from '@shared/machine/loopback-link';
 import { ipc } from '../../ipc/client';
 import { DEFAULT_ACTIONS } from '../../transcript/view/default-actions';
+import { openPullUrl } from '../../pulls/open';
 import { openBrowserUrl, openForwardedLink } from './comment/actions';
 
 /** `http:` or `https:`, on a loopback host (`isLoopbackLink`). */
@@ -38,7 +41,8 @@ export function openLinkInApp(appSessionId: AppSessionId, url: string, options?:
   return false;
 }
 
-/** A mounted transcript's web-link opener (App.tsx registers it as `openExternal`): the decision above, else the host's default, which asks main told the session's machine. */
+/** A mounted transcript's web-link opener (App.tsx registers it as `openExternal`): a pull request's tab, the decision above, else the host's default, which asks main told the session's machine. */
 export function openWebLink(url: string, appSessionId?: AppSessionId | null, options?: { external?: boolean }): void {
+  if (options?.external !== true && appSessionId != null && openPullUrl(appSessionId, url)) return;
   if (appSessionId == null || !openLinkInApp(appSessionId, url, options)) DEFAULT_ACTIONS.openExternal(url, appSessionId);
 }

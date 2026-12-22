@@ -27,6 +27,8 @@ Desktop's behaviour is the baseline, and where the comparison showed Desktop its
 - **An unhooked place costs nothing**: one question per place and engine process, no drawing, no layout shift.
 - **Pane tabs and placement belong to the session tabs work** (`ux-session-tabs`): do not edit `PaneTool.tsx` or `panes.ts` beyond what a unit below names.
 
+  As built: the session tabs keep a pane's tab while its session rests, and once they were in `ux-renewal` this work drew the pane's last drawing in it (`RestingPane`) and the reason a pane is empty (`PaneNothingDrawn`).
+
 ## Design, by unit
 
 ### U1. Drawing (renderer: `engine-surface/tree.ts`, `style.ts`, `SurfaceTree.tsx`, new files beside them)
@@ -71,6 +73,12 @@ An element or a property MAWS does not draw is reported once per session in the 
 - Transcript marks stay as well.
 - **Status line**: one quiet line in the foot under the message box, `<mod> <text>`, newest first, the rest behind `+N`, which opens a small list; at narrow widths only the count. It stays while the session rests. The places where status is drawn today keep it.
 - **A mod that failed says so**: a pane or band with nothing drawn says that the mod has drawn nothing yet, and, when the engine tells why (its load issue, its log line, a failed ask), gives that reason. Desktop shows no reason.
+
+As built (2026-12-23), what the whole-branch review settled:
+
+- Everything a mod draws beside one of MAWS's cards inside its drawing (a question, a blocked call's "Approve and retry") stands in its own paint box, whatever the element, so nothing beside a card can cover it.
+- The engine orders and hides the band's rows itself (`AbovePromptList` is inside its AbovePrompt answer), so MAWS asks no such place and adds only the person's own hiding of a row.
+- A field in a place asked by name carries that place, so that the engine finds it again after a redraw; it takes none for `CommandRow` and `AbovePromptList`.
 
 ### U4. The missing places (after U1 to U3)
 

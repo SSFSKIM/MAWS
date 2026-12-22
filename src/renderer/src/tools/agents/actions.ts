@@ -8,7 +8,9 @@ import { panelHost, shownSession } from '../../panel/host';
 import { registeredActions, useTranscriptStore, type Cell, type SubagentRef, type TranscriptActions } from '../../transcript';
 import { openLog } from './log/LogTool';
 import { AGENT_TOOL_IDS } from './tool-ids';
+import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions'; // E7
+import { conversationsInView, frontIn } from '../../stores/spaces';
 import type { PeerAddress, PeerReplies } from '../../transcript'; // E7
 import { peerRelayKey, useRelays } from './relay-store'; // E7
 import type { BackgroundParams } from './background/BackgroundTool'; // E7
@@ -16,16 +18,19 @@ import { isRemoteLaneA } from '../../lane-a/remote-session'; // UX wave U3
 
 export { AGENT_TOOL_IDS } from './tool-ids';
 
-// The session a hand-off acts on: the focused pane's at click time (a pane focuses on pointerdown, so it is the pane
-// whose transcript was clicked; the drill-in's own transcript sits in the panel, which shows that same session), else
-// the session whose transcript holds what was clicked (a child's key `<app>:<agent>` names its parent's session).
+// The session a hand-off acts on: the one whose transcript holds what was clicked (a child's key `<app>:<agent>` names its
+// parent's session), a guest's as the space's own (session tabs, 2026-12-22, Binding 6). A fork holds what its parent holds,
+// so of several the conversation in front in the focused place comes first (a press focuses its place), then the others in
+// view. With no transcript to say (a drill-in's row the page has not loaded), the session shown.
+const sessionOfKey = (key: string) => (key.includes(':') ? key.slice(0, key.lastIndexOf(':')) : key) as AppSessionId;
 function sessionAtClick(holds: (key: string) => boolean): AppSessionId | null {
-  const focused = shownSession();
-  if (focused !== null) return focused;
-  const keys = Object.keys(useTranscriptStore.getState().entries);
-  const key = keys.find((k) => !k.includes(':') && holds(k)) ?? keys.find((k) => k.includes(':') && holds(k));
-  if (key === undefined) return null;
-  return (key.includes(':') ? key.slice(0, key.lastIndexOf(':')) : key) as AppSessionId;
+  const state = useLayout.getState();
+  const shown = shownSession();
+  const front = frontIn(state, state.focusedPlace);
+  const keys = Object.keys(useTranscriptStore.getState().entries).filter(holds);
+  const holders = [...keys.filter((key) => !key.includes(':')), ...keys].map(sessionOfKey);
+  const order = [front?.kind === 'session' ? front.appSessionId : null, ...conversationsInView(state), shown, ...holders];
+  return order.find((session) => session !== null && holders.includes(session)) ?? shown;
 }
 
 // C6 leaves `agentId` null and puts the agent id in `taskId` once `subagent.started` arrived; before that `taskId` is
@@ -58,7 +63,7 @@ export function openSubagentOf(appSessionId: AppSessionId, ref: SubagentRef): vo
 export function openFullLog(cell: Cell): void {
   const store = useTranscriptStore.getState();
   const appSessionId = sessionAtClick((key) => cell.toolUseId !== null && (store.entries[key]?.state.index.toolUses.has(cell.toolUseId) ?? false));
-  if (appSessionId !== null) openFullLogOf(appSessionId, cell, false);
+  if (appSessionId !== null) openFullLogOf(appSessionId, cell, appSessionId !== shownSession());
 }
 
 /** "Open full log" for a cell of `appSessionId`; `named`, its Edit cell's file opens on that session too (Peers M3). */

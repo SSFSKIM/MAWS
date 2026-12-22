@@ -113,6 +113,9 @@ export const commands = {
     output: z.strictObject({ process: z.string().nullable(), busy: z.boolean() }),
     owner: 'pty-host',
   },
+  // Whether a shell may be ended with nobody asked: nothing runs in its terminal, in front, behind or stopped, where
+  // `pty.foreground` speaks of the front alone. A host of an earlier build does not know the command, and its shells stay.
+  'pty.idle': { input: z.strictObject({ ptyId: PtyIdSchema }), output: z.strictObject({ idle: z.boolean() }), owner: 'pty-host' },
   // Handler in main: the one scheme-checked `shell.openExternal` (`openExternalUrl`, src/main/open-external.ts).
   'pty.openLink': { input: z.strictObject({ url: z.url() }), output: z.strictObject({ opened: z.boolean() }), owner: 'main' },
   // P5 O7 M3 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M3 "Acts, then streams", Interfaces §O; the pty

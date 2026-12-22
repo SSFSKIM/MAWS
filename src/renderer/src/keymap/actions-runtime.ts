@@ -5,19 +5,21 @@
 // enabled set the dispatcher reports to main.
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { tabId, type Strip, type TabRef, type TabTarget } from '@shared/ipc/schema/layout';
+import type { TabRef } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ActionId } from '@shared/keymap/actions';
 import type { Location } from '@shared/sessions/intent';
-import { askEditorHostClose } from '../panel/editor-host'; // P3-G
+import { askEditorHostClose, scopeOfTab } from '../panel/editor-host'; // P3-G
+import { panelHost } from '../panel/host';
+import { askBeforeRemoval } from '../shell/removal';
 import { markFocusOnMount, useComposerStore } from '../stores/composer';
-import { frontOf, placeOf as viewedPlace, useLayout, type ReplaceVerdict } from '../stores/layout';
-import { toast } from '../stores/notices';
+import { placeOf as viewedPlace, useLayout } from '../stores/layout';
 import { NEW_CHAT } from '../sessions/title';
-import { allTabs, currentSet, locateTab } from '../stores/layout-model';
+import { currentSet, locateTab, toRef } from '../stores/layout-model';
+import { conversationsInView, heldTabs, isOwnChat, placeOfTab, sessionOfSpace, shownKey, spaceKeys, tabOf, type Held, type PlaceName, type SpaceKey } from '../stores/spaces';
 import { surfaceSession } from '../panel/surface-model';
-import { focusPaneElement, paneDomId } from '../main/pane-dom';
+import { focusPaneElement, focusSideElement, paneDomId } from '../main/pane-dom';
 import { useMachines } from '../stores/machines';
 import { selectListRecords, useSessions, type SessionsState } from '../stores/sessions';
 import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
@@ -61,22 +63,21 @@ export const useSessionCreatorRegistered = (): boolean => creators.useEnabled('c
 
 // C12: answers the new session's id (null when none was made), so the Worktrees… dialog can set its location. The project
 // registry: `registry`, the registry project a New chat with no project here is opened in (sidebar/registry-new-chat.ts),
-// the unstarted session's before its tab opens (panel sweep#3), so its tab names that project's row. ticket 497 (UX wave U13a):
-// the tab in front is read at the call and again at the answer; a chat whose answer finds another tab in front is added
-// after that tab, unselected, and its composer takes the keyboard when the person selects it. UX wave U7b (M5, decision 11):
-// what the person looks at is compared (the store's `placeOf`), so a chat that arrives after a page or the Settings dialog opened is
-// added unselected and takes neither away.
+// the unstarted session's before its tab opens (panel sweep#3), so its tab names that project's row. ticket 497 (UX wave U13a;
+// session tabs, 2026-12-22): a chat is a space from the start. What the person looks at (the store's `placeOf`) is read at
+// the call and again at the answer; a chat whose answer finds them elsewhere gets its space, not shown (the next New chat
+// goes to it), takes nothing away, and its composer takes the keyboard when they go to it.
 // UX wave U10b (M8, ruled 2026-11-15): `front`, the place in front when the person pressed, for a caller that waited
 // before calling (the Library's card, on a Space's folder); it stands in for the read at the call.
 export type ViewedPlace = ReturnType<typeof viewedPlace>;
-export async function createSession(projectId: ProjectId | null, opts: { pane?: 0 | 1 | 'focused'; location?: Location; registry?: string; front?: ViewedPlace } = {}): Promise<AppSessionId | null> {
+export async function createSession(projectId: ProjectId | null, opts: { location?: Location; registry?: string; front?: ViewedPlace } = {}): Promise<AppSessionId | null> {
   const front = opts.front ?? viewedPlace(useLayout.getState());
   const appSessionId = await makeChat(projectId, opts);
-  if (appSessionId !== null) showChat(appSessionId, front, opts.pane); // C12
+  if (appSessionId !== null) showChat(appSessionId, front); // C12
   return appSessionId;
 }
 
-/** A chat made with no tab of its own, for a start that stays where the person is (a project's list); `showChat` opens it. */
+/** A chat made with no space yet, for a start that stays where the person is (a project's list); `showChat` opens it. */
 export async function makeChat(projectId: ProjectId | null, opts: { location?: Location; registry?: string } = {}): Promise<AppSessionId | null> {
   const creator = creators.get('create') as SessionCreator | undefined;
   if (!creator) return null; // C12
@@ -92,25 +93,26 @@ export async function makeChat(projectId: ProjectId | null, opts: { location?: L
   return appSessionId;
 }
 
-/** Opens an unstarted chat's tab: in front while the person still looks at `front`, else unselected. */
-export function showChat(appSessionId: AppSessionId, front: ViewedPlace, pane: 0 | 1 | 'focused' = 'focused'): void {
-  // W9 (H3): the new tab's composer takes the keyboard as it mounts, so typing goes on without a click (Claude Desktop's
-  // and T3's new thread); marked as the tab opens, before anything could render its composer
+/** Goes to an unstarted chat's space while the person still looks at `front`; else only makes it. */
+export function showChat(appSessionId: AppSessionId, front: ViewedPlace): void {
+  // W9 (H3): the composer takes the keyboard as it mounts, so typing goes on without a click (Claude Desktop's and T3's
+  // new thread); marked before anything could render its composer
   markFocusOnMount(appSessionId);
-  const tab: TabTarget = { kind: 'session', appSessionId };
-  if (viewedPlace(useLayout.getState()) === front) useLayout.getState().openTab(tab, { pane });
-  else useLayout.getState().openTab(tab, { activate: false });
+  if (viewedPlace(useLayout.getState()) === front) useLayout.getState().openSession(appSessionId);
+  else useLayout.getState().openTab({ kind: 'session', appSessionId }, { activate: false });
 }
 
 // ---- New chat (UX wave U13a: its section's rule 6, O-01 "New chat"; the plan's Interfaces §E) ------------------------------
 // The one way an empty chat is asked for: every New chat control calls `newChat`. It brings back an empty chat of the
-// place it would start one in rather than make a second, and closes the strip's other empty chats. `createSession`
+// place it would start one in rather than make a second, and closes the other empty chats. `createSession`
 // stays underneath for a creation that carries something (the Worktrees dialog's checkout, the Library's prompt).
 
 // What `sessions/` tells the shell about a chat (registered by its composition in launch mode `index`; with none, as in
 // mode `scenario`, no chat is empty and each press makes one).
 export interface EmptyChats {
   isEmpty(appSessionId: AppSessionId): boolean;
+  /** Whether nothing was typed in it and nothing of it is starting: what ⌘W closes without asking. */
+  isBlank(appSessionId: AppSessionId): boolean;
   /** Discards the chat's intent and asks nothing. false: main refused, and the person has been told why. */
   discard(appSessionId: AppSessionId): Promise<boolean>;
 }
@@ -125,7 +127,6 @@ export function registerEmptyChats(port: EmptyChats): () => void {
 }
 
 export interface NewChatOptions {
-  pane?: 0 | 1;
   row?: RowKey | null; // null: with no project; left out: the place in front's
   carries?: true; // the caller has words for the chat, so it never shares another press's
 }
@@ -153,42 +154,45 @@ function isFor(appSessionId: AppSessionId, place: Place): boolean {
   return place.kind === 'elsewhere' ? registry === place.target.registry : registry === undefined;
 }
 
-const sessionTab = (appSessionId: AppSessionId): TabTarget => ({ kind: 'session', appSessionId });
+// The tabs of a session's space that are its own work: not its chat, nor a tool shown in every session.
+export function workOf(session: AppSessionId, state: Held = useLayout.getState()): TabRef[] {
+  const everywhere = new Set([...state.panelPinned, ...state.mainPins].map((ref) => ref.id));
+  return heldTabs(state).flatMap(({ space, tab }) => (space !== session || isOwnChat(space, tab) || everywhere.has(tab.id) ? [] : [tab]));
+}
+const isGuest = (session: AppSessionId, state: Held): boolean => heldTabs(state).some(({ space, tab }) => space !== session && tab.kind === 'session' && tab.appSessionId === session);
+/** Nothing goes with the chat when it goes. */
+export const chatAlone = (session: AppSessionId, state: Held = useLayout.getState()): boolean => workOf(session, state).length === 0 && !isGuest(session, state);
 
-function emptyChatsOfStrip(): AppSessionId[] {
+// Every space's, shown or not. A chat with a terminal or a page beside it is somebody's work, however little was typed.
+function emptyChatsKept(): AppSessionId[] {
   const port = emptyChats;
   if (port === null) return [];
-  return allTabs(useLayout.getState().main).flatMap((t) => (t.kind === 'session' && port.isEmpty(t.appSessionId) ? [t.appSessionId] : []));
+  return spaceKeys(useLayout.getState()).flatMap((key) => {
+    const session = sessionOfSpace(key);
+    return session !== null && port.isEmpty(session) && chatAlone(session) ? [session] : [];
+  });
 }
 
-// The chat comes to the front in the pane asked for, moved there from the other, and its composer takes the keyboard: at
-// once when it is mounted there already, else as it mounts.
-function bringForward(appSessionId: AppSessionId, pane: 0 | 1 | undefined): void {
-  const id = tabId(sessionTab(appSessionId));
+// The chat's space is shown and its composer takes the keyboard: at once when it is in view already, else as it mounts.
+function bringForward(appSessionId: AppSessionId): void {
   const layout = useLayout.getState();
-  const { panes, focusedPane } = layout.main;
-  const at = locateTab(layout.main, id)!;
-  const to = pane !== undefined && pane < panes.length ? pane : focusedPane;
-  const target = panes[to]!; // a pane the strip has
-  const mounted = at.pane === to && target.activeTabId === id;
-  if (at.pane === to) layout.activateTab(id);
-  else layout.moveTab(id, to, target.tabs.findIndex((t) => t.id === target.activeTabId) + 1);
+  const mounted = layout.shown === appSessionId && conversationsInView(layout).includes(appSessionId);
+  layout.goToChat(appSessionId);
   const composer = mounted ? useComposerStore.getState().focusTargets.get(appSessionId) : undefined;
   if (composer) composer.focusFrame();
   else markFocusOnMount(appSessionId);
 }
 
-async function pressNewChat({ pane, row }: NewChatOptions): Promise<AppSessionId | null> {
+async function pressNewChat({ row }: NewChatOptions): Promise<AppSessionId | null> {
   const place = placeOf(row === undefined ? currentRow() : row);
-  const found = emptyChatsOfStrip();
+  const found = emptyChatsKept();
   const same = found.find((id) => isFor(id, place));
   if (same !== undefined) {
-    bringForward(same, pane);
+    bringForward(same);
     for (const id of found) if (id !== same) closeEmptyChat(id);
     return same;
   }
-  const opts = pane === undefined ? {} : { pane };
-  const created = place.kind === 'elsewhere' ? await newChatElsewhere(place.target, opts) : await createSession(place.kind === 'here' ? place.projectId : null, opts);
+  const created = place.kind === 'elsewhere' ? await newChatElsewhere(place.target) : await createSession(place.kind === 'here' ? place.projectId : null);
   // after the arrival, so a new chat takes the front from an empty one beside it before that one is closed
   if (created !== null) for (const id of found) closeEmptyChat(id);
   return created;
@@ -208,51 +212,42 @@ export function newChat(opts: NewChatOptions = {}): Promise<AppSessionId | null>
   return press;
 }
 
-/** Closes an empty chat for the person, never through `requestCloseTab` (whose tab stays selectable while its discard
-    is on the way): checked again and taken out of the strip in one run, and only then discarded, put back unselected
-    if main refuses. A chat in front, no longer empty or with no tab is left alone. */
+/** Closes an empty chat for the person: checked again and its space taken away in one run, and only then discarded; put
+    back, still not shown, if main refuses. A chat that is shown, in view or no longer empty and alone is left. */
 export function closeEmptyChat(appSessionId: AppSessionId): void {
   const port = emptyChats;
-  const tab = sessionTab(appSessionId);
   const layout = useLayout.getState();
-  const open = findTab(layout.main, tabId(tab));
-  if (port === null || open === null || !port.isEmpty(appSessionId) || frontOf(layout) === tabId(tab)) return;
-  // only the tab leaves now, with no reopen entry (as an unstarted chat's close); what else the session holds (its side
-  // tools and their state) goes once main has agreed, so a refusal puts back exactly what was there
-  layout.closeTab(open.id, { remember: false });
+  if (port === null || layout.shown === appSessionId || !port.isEmpty(appSessionId) || !spaceKeys(layout).includes(appSessionId) || !chatAlone(appSessionId)) return;
+  const held = layout.spaces.get(appSessionId);
+  layout.dropSession(appSessionId);
+  // as it was, its pin among it; a visit meanwhile has made it one already
   const putBack = () => {
-    useLayout.getState().openTab(tab, { activate: false });
-    if (open.pinned) useLayout.getState().togglePinned(open.id); // a new ref is unpinned
+    const now = useLayout.getState();
+    if (held !== undefined && !spaceKeys(now).includes(appSessionId)) useLayout.setState({ spaces: new Map(now.spaces).set(appSessionId, held) });
   };
   port.discard(appSessionId).then(
-    (discarded) => {
-      if (!discarded) return putBack();
-      useLayout.getState().dropSession(appSessionId);
-      useSessions.getState().dropUnstarted(appSessionId);
-    },
+    (discarded) => (discarded ? useSessions.getState().dropUnstarted(appSessionId) : putBack()),
     (error: unknown) => {
-      console.error('[actions] discarding an empty chat failed; its tab is back', error);
+      console.error('[actions] discarding an empty chat failed; its space is back', error);
       putBack();
     },
   );
 }
 
 // ---- closing tabs -------------------------------------------------------------------------------------------------------
-// C10's ask of C5 (C5 execution document, Decision Log 2026-09-28): a guard per tab kind, asked before a tab of that
-// kind closes; the tab closes only on true. C10 registers the `session` guard, which asks about a non-empty draft
-// itself, so the shell shows no dialog of its own. Every close the user makes (the strip's control, a middle-click,
-// Delete, ⌘W) goes through `requestCloseTab`; the layout store's `closeTab` stays the unguarded transition underneath.
+// A guard per tab kind, asked before a tab of that kind closes; the tab closes only on true. A tool is asked by the panel
+// host (`beforeClose`), in either place. C10's `session` guard is asked before an unstarted chat is discarded, and asks
+// about a draft itself. Every close the user makes (the strips' controls, a middle-click, Delete, ⌘W) goes through
+// `requestCloseTab`; the layout store's `closeTab` stays the unguarded transition underneath.
 export type CloseGuard = (ref: TabRef) => Promise<boolean>;
 
 const closeGuards = createHandlerRegistry<TabRef['kind'], [TabRef]>('close guard');
 
 export const registerCloseGuard = (kind: TabRef['kind'], guard: CloseGuard): (() => void) => closeGuards.register(kind, guard);
 
-const findTab = (main: Strip, id: string): TabRef | null => allTabs(main).find((t) => t.id === id) ?? null;
-
-async function guardAllows(ref: TabRef): Promise<boolean> {
+async function guardAllows(space: SpaceKey, ref: TabRef): Promise<boolean> {
   // P3-G (§D2.3): an editor registered in the tab (X32) is asked first; its veto stops before the kind's guard.
-  const editor = askEditorHostClose({ surface: 'main', tabId: ref.id });
+  const editor = askEditorHostClose(scopeOfTab(space, ref));
   if (editor !== null && !(await editor)) return false;
   const guard = closeGuards.get(ref.kind) as CloseGuard | undefined;
   if (!guard) return true;
@@ -264,83 +259,91 @@ async function guardAllows(ref: TabRef): Promise<boolean> {
   }
 }
 
-// A session with no record yet: an unstarted tab, which leaves nothing to reopen.
+// A session with no record yet: an unstarted chat, which leaves nothing to reopen.
 export const isUnstarted = (appSessionId: AppSessionId): boolean => !useSessions.getState().records.has(appSessionId);
 
-export async function requestCloseTab(id: string): Promise<void> {
-  const before = useLayout.getState().main;
-  const ref = findTab(before, id);
-  if (!ref) return;
-  const pane = currentSet(before).panes.findIndex((p) => p.tabs.some((t) => t.id === id));
-  // Capture DOM ownership before a guard's sheet displaces focus. Selection alone does not own
-  // the keyboard: a middle-close in one pane must leave the other pane's editor alone.
+// Whether the keyboard is in a tab or in what it shows. Captured before a guard's sheet displaces focus. Selection alone
+// does not own the keyboard: a middle-close in one pane must leave the other pane's editor alone.
+function holdsKeyboard(id: string, place: PlaceName, pane: 0 | 1): boolean {
   const focused = document.activeElement;
-  // A portaled tab menu carries its originating tab's ownership outside the pane DOM.
-  const focusedTab = focused?.closest('[data-tab-id]')?.getAttribute('data-tab-id')
-    ?? focused?.closest('[data-tab-focus-owner]')?.getAttribute('data-tab-focus-owner');
-  const focusedContent = focused?.closest('[role="tabpanel"]')?.closest('[data-pane]')?.getAttribute('data-pane');
-  const restore = pane !== -1 && (focusedTab === id || (focusedContent === String(pane) && currentSet(before).panes[pane].activeTabId === id));
-  if (!(await guardAllows(ref))) return;
-  // An unstarted tab and its intent disappear without a reopen entry; other tabs close normally.
-  if (ref.kind === 'session' && isUnstarted(ref.appSessionId)) {
-    useLayout.getState().dropSession(ref.appSessionId);
-    useSessions.getState().dropUnstarted(ref.appSessionId);
+  if (focused === null || focused === document.body) return false;
+  // A portaled tab menu carries its originating tab's ownership outside the row.
+  const owner = focused.closest('[data-tab-id]')?.getAttribute('data-tab-id') ?? focused.closest('[data-tab-focus-owner]')?.getAttribute('data-tab-focus-owner');
+  if (owner !== undefined && owner !== null) return owner === id;
+  if (place === 'side') return focused.closest('[data-side-group]')?.querySelector('[role="tab"][aria-selected="true"]')?.closest('[data-tab-id]')?.getAttribute('data-tab-id') === id;
+  return focused.closest('[role="tabpanel"]')?.closest('[data-pane]')?.getAttribute('data-pane') === String(pane) && currentSet(useLayout.getState().main).panes[pane]?.activeTabId === id;
+}
+
+/** Closes a tab of the shown space, in either place, as the person asked. The session's own chat never closes: its space is left for the one shown before (`leaveChat`). */
+export async function requestCloseTab(id: string): Promise<void> {
+  const before = useLayout.getState();
+  const space = shownKey(before);
+  const place = placeOfTab(before, space, id);
+  const ref = tabOf(before, space, id);
+  if (place === null || ref === null) return;
+  if (isOwnChat(space, ref) && ref.kind === 'session') return leaveChat(ref.appSessionId);
+  const pane = (locateTab(before.main, id)?.pane ?? 0) as 0 | 1;
+  const restore = holdsKeyboard(id, place, pane);
+  if (ref.kind === 'tool') {
+    if (!(await panelHost.closeTab(id))) return;
   } else {
-    useLayout.getState().closeTab(id);
+    // another session's conversation leaves nothing behind: its draft and its queue are its own space's
+    if (ref.kind !== 'session' && !(await guardAllows(space, ref))) return;
+    useLayout.getState().closeTab(id, { at: space });
   }
-  if (restore) {
-    // Wait for React to replace the tab/content, including collapsing a split whose last tab closed. The restore only
-    // places the focus the close let fall: focus that another surface took within that frame (the Overview opened at
-    // once, a dialog, a click elsewhere) stays there (P3-F, tracker rows 200 and 264).
-    requestAnimationFrame(() => {
-      const target = currentSet(useLayout.getState().main).panes.length === 1 ? 0 : pane as 0 | 1;
-      if (!focusLeftTo(pane as 0 | 1, target)) return;
-      focusPaneElement(target);
-    });
+  if (restore) returnKeyboard(place, pane);
+}
+
+/**
+ * ⌘W on a session's own chat: the space shown before this one. A chat not started yet with nothing typed and nothing
+ * beside it goes with it; any other keeps its space, and its row in the sidebar.
+ */
+export async function leaveChat(appSessionId: AppSessionId): Promise<void> {
+  const layout = useLayout.getState();
+  if (isUnstarted(appSessionId) && (emptyChats?.isBlank(appSessionId) ?? true) && chatAlone(appSessionId)) {
+    if (!(await discardChat(appSessionId))) return;
+  } else layout.goBackFrom(appSessionId);
+  returnKeyboard('main', 0);
+}
+
+/** Discards an unstarted chat and its space, asked about first where there is a draft or a tool at work; false: it stays,
+    with everything beside it. The tools end as the space goes, once nothing can refuse any more. */
+export async function discardChat(appSessionId: AppSessionId): Promise<boolean> {
+  const removal = await askBeforeRemoval(appSessionId);
+  if (removal === null) return false;
+  try {
+    for (const tab of workOf(appSessionId)) if (tab.kind === 'tool' && !removal.asked.has(tab.id) && !(await panelHost.mayClose(tab.id))) return false;
+    if (!(await guardAllows(appSessionId, toRef({ kind: 'session', appSessionId })))) return false;
+    useLayout.getState().dropSession(appSessionId);
+    useSessions.getState().dropUnstarted(appSessionId);
+    return true;
+  } finally {
+    removal.end();
   }
 }
 
-// Whether focus is still the close's to place: fallen to the page, or still inside the pane it closed in or the one it
-// goes to.
+// Wait for React to replace the tab and its content, a split that collapsed or another space's included. The restore only
+// places the focus the close let fall: focus that another surface took within that frame (the Overview opened at once, a
+// dialog, a click elsewhere) stays there (P3-F, tracker rows 200 and 264).
+function returnKeyboard(place: PlaceName, pane: 0 | 1): void {
+  requestAnimationFrame(() => {
+    const target = currentSet(useLayout.getState().main).panes.length === 1 ? 0 : pane;
+    if (!focusLeftTo(pane, target)) return;
+    if (place === 'side' && focusSideElement()) return;
+    focusPaneElement(target);
+  });
+}
+
+// Whether focus is still the close's to place: fallen to the page, or still inside the pane it closed in, the one it
+// goes to, or the right sidebar.
 function focusLeftTo(...panes: Array<0 | 1>): boolean {
   const now = document.activeElement;
   if (now === null || now === document.body) return true;
-  return panes.some((index) => document.getElementById(paneDomId(index))?.contains(now) ?? false);
-}
-
-// I2: an unstarted tab a session opened beside in its place (the layout store's `ReplaceGuard`): its guard as for a
-// close, then its intent goes; the store drops the tab itself, so it leaves no ⌘⇧T entry either.
-export async function discardForReplace(ref: TabRef): Promise<boolean> {
-  if (ref.kind !== 'session' || !(await guardAllows(ref))) return false;
-  useSessions.getState().dropUnstarted(ref.appSessionId);
-  return true;
-}
-
-// E11 F2b (plan 2.5; owner decision 2): what replacing a tab would cost, per kind (the layout store's
-// `ReplaceGuard.verdict`), answered at once and without asking: E5's editor keeps an unsaved or saving file, C10 keeps a
-// launch in flight and sets an unstarted chat's draft aside. A kind with none registered is replaced.
-export type ReplaceVerdictOf = (ref: TabRef) => ReplaceVerdict;
-const replaceVerdicts = createHandlerRegistry<TabRef['kind'], [TabRef]>('replace verdict');
-export const registerReplaceVerdict = (kind: TabRef['kind'], verdict: ReplaceVerdictOf): (() => void) => replaceVerdicts.register(kind, verdict);
-export const replaceVerdict = (ref: TabRef): ReplaceVerdict => (replaceVerdicts.get(ref.kind) as ReplaceVerdictOf | undefined)?.(ref) ?? null;
-
-// Says why a tab stayed, or where its work went (with the way back).
-export function announceReplace(ref: TabRef, verdict: NonNullable<ReplaceVerdict>): void {
-  if ('keep' in verdict) {
-    toast({ level: 'info', text: `${verdict.keep}, so it stays open`, actions: [], dismissible: true });
-    return;
-  }
-  const reopen = () => {
-    const { id: _id, pinned: _pinned, ...target } = ref;
-    void _id;
-    void _pinned;
-    useLayout.getState().openTab(target as TabTarget);
-  };
-  toast({ level: 'info', text: verdict.aside, actions: [{ label: 'Reopen', run: reopen }], dismissible: true });
+  return [...panes.map(paneDomId), 'region-panel'].some((id) => document.getElementById(id)?.contains(now) ?? false);
 }
 
 // ---- unstarted titles ---------------------------------------------------------------------------------------------------
-// What the strip and the toolbar call a session tab with no record yet. C10 registers its `unstartedTitle` over its
+// What the tabs, the sidebar and the toolbar call a session with no record yet. C10 registers its `unstartedTitle` over its
 // intent store; until then C5 answers from `sessions.unstarted`: "New chat" and the project it was created in. The
 // registered function is called during render and must not call hooks; when what it would answer changes, its
 // registrant calls `unstartedTitlesChanged` (New chat, 2026-10-01: the project row chooses the project after the tab
@@ -356,6 +359,9 @@ export type UnstartedTitle = (appSessionId: AppSessionId) => UnstartedTitleAnswe
 const unstartedTitles = createHandlerRegistry<'title', [AppSessionId]>('unstarted title');
 // a hook by name, so the React Compiler never memoizes its call away
 const useTitleRevision = create<{ n: number }>()(() => ({ n: 0 }));
+
+/** Moves whenever what the unstarted titles say, or the project one is in, changes. */
+export const useUnstartedRevision = (): number => useTitleRevision((s) => s.n);
 
 export const registerUnstartedTitle = (fn: UnstartedTitle): (() => void) => unstartedTitles.register('title', fn);
 export const unstartedTitlesChanged = (): void => useTitleRevision.setState((s) => ({ n: s.n + 1 }));
@@ -444,7 +450,7 @@ export function useCurrentRow(): RowKey | null {
   return session === null ? null : rowOrNone(rowOf(session, { projects, registry, records, listed, unstarted }, loaded, revision));
 }
 
-/** `sessionRow` of each session, as a hook (U13a: the place each session tab names, `main/tab-place.ts`). */
+/** `sessionRow` of each session, as a hook (the project a guest's header names, `main/session-place.ts`). */
 export function useSessionRows(appSessionIds: readonly AppSessionId[]): (RowKey | null | undefined)[] {
   const loaded = useMachines((s) => s.loaded);
   const projects = useWhileShown(sessionsStore, (s) => s.projects);

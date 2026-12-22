@@ -14,9 +14,10 @@ import {
   type EditorHostRegistration,
   type EditorHostScope,
 } from './editor-host';
+import { HOME } from '@shared/layout/spaces';
 
 const PANEL: EditorHostScope = { surface: 'panel', tabId: 'tool:aaaaaaaa' };
-const MAIN: EditorHostScope = { surface: 'main', tabId: 'tool:aaaaaaaa' }; // the same id on the other surface is another scope
+const MAIN: EditorHostScope = { surface: 'main', space: HOME, tabId: 'tool:aaaaaaaa' }; // the same id on the other surface is another scope
 
 beforeEach(() => resetEditorHosts());
 afterEach(() => {

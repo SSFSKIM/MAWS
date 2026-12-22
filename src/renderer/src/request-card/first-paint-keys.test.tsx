@@ -41,6 +41,7 @@ import { resetShellStores } from '../test-support/shell-stores';
 import { connectRequestCard } from './index';
 import { RequestCard } from './RequestCard';
 import { itemFor, permission } from './test-requests';
+import { showing } from '../test-support/spaces';
 
 vi.mock('radix-ui', async (importOriginal) => {
   const actual = await importOriginal<typeof import('radix-ui')>();
@@ -88,7 +89,7 @@ beforeEach(() => {
   const page = addressing.output('session.get').lift(record(bareOf(APP)), TEST_MACHINE)! as SessionRecord;
   const engine = addressing.output('engine.sessions').lift([status(bareOf(APP), { engineState: 'running', turn: humanTurn })], TEST_MACHINE)[0]! as EngineSessionStatus;
   useSessions.setState({ records: new Map(s.records).set(APP, page), engine: new Map(s.engine).set(APP, engine), recordsVersion: s.recordsVersion + 1 });
-  useLayout.setState((l) => ({ main: { ...l.main, panes: [{ tabs: [{ id: `session:${APP}`, kind: 'session', appSessionId: APP, pinned: false }], activeTabId: `session:${APP}` }], focusedPane: 0, splitRatio: 0.5 } }) as never);
+  useLayout.setState((l) => ({ ...showing({ ...l.main, panes: [{ tabs: [{ id: `session:${APP}`, kind: 'session', appSessionId: APP, pinned: false }], activeTabId: `session:${APP}` }], focusedPane: 0, splitRatio: 0.5 }) }) as never);
   act(() => useAttention.getState().applySnapshot([prompt], TEST_MACHINE));
 });
 afterEach(() => {

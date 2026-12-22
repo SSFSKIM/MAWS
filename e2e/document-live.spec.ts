@@ -8,7 +8,7 @@
 //      board ticket 420 `artifact_edit` is deferred, so this first edit is made after a ToolSearch loaded it (the
 //      tool-choice plan's M6, A12);
 //   2. in ONE `artifact_edit` batch replaces a sentence, inserts a section after a heading and sets a table cell, while
-//      the test composes Korean in another paragraph of the open editor (the panel's Artifacts tool, a second replica
+//      the test composes Korean in another paragraph of the open editor (a tab of the right sidebar, a second replica
 //      of the host doc) from the moment the read's answer is in the journal until the batch's answer is;
 //   3. without reading again, sends a batch whose second op quotes a sentence the test has meanwhile changed: refused,
 //      naming the block and its current text, and nothing of the batch lands;
@@ -488,9 +488,8 @@ test('the live run: the agent creates, reads and edits a document in one batch w
     note(`A12: the session's first artifact_edit call at seq ${firstEdit.callSeq}, its definition loaded by ToolSearch at seq ${firstEdit.loadSeq ?? 'none'}; the warm-up edit landed`);
     expect(firstEdit.loadSeq, 'artifact_edit is deferred: a ToolSearch loaded it before its first call').not.toBeNull();
 
-    // the document in the panel's Artifacts tool (its record view): a second replica of the host doc
-    await openArtifactInPanel(page, artifactId);
-    const record = panel.locator(`[data-artifact-record="${artifactId}"]`);
+    // the document in a tab of the right sidebar: a second replica of the host doc
+    const record = await openArtifactInPanel(page, artifactId);
     const editor = record.locator('.ds-doc .ProseMirror');
     await expect(editor).toBeVisible({ timeout: 15_000 });
     await expect(editor.locator('[data-id="p3"]')).toHaveText('Nothing is known yet; the review is pending.', { timeout: 15_000 });

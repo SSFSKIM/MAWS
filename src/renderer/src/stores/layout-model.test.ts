@@ -4,8 +4,8 @@ import { OTHER_MACHINE, TEST_MACHINE as M } from '../../../../test/support/machi
 import type { OrgKey } from '@shared/machine/org-key';
 import { EMPTY_TAB_SET, LAYOUT_DEFAULTS, LayoutMainSchema, storedMain, type ProjectKey, type Strip, type TabRef, type TabSet, type TabTarget } from '@shared/ipc/schema/layout';
 import {
-  activateTab, activeTab, closeTab, currentSet, cycleTab, dockSplit, dropSession, floatingPane, floatSplit, focusPane, moveTab, openSession, openTab,
-  rekeyExpanded, reopenClosed, repairMain, replaceActive, retargetTab, selectTab, sessionOfTab, setSplitRatio, splitWithActive, togglePinned, type RekeyOf,
+  activateTab, activeTab, closeTab, currentSet, cycleTab, dockSplit, dropSession, floatingPane, floatSplit, focusPane, moveTab, openTab,
+  popClosed, rekeyExpanded, repairMain, retargetTab, selectTab, sessionOfTab, setSplitRatio, splitWithActive, togglePinned, type RekeyOf,
   paramsHoldFile, repairFileTabs, type StoredSide, // UX wave U6b-1
 } from './layout-model';
 import { addressOf } from '@shared/machine/address'; // UX wave U6b-1
@@ -21,7 +21,7 @@ const one = (set: TabSet): Strip => ({ ...set, closedTabs: [] });
 const A_ID = 'a' as AppSessionId;
 // a, b, c in pane 0 with c active (the default is one empty pane: W5's Overview is no tab).
 const abc = () => [S('a'), S('b'), S('c')].reduce((m, t) => openTab(m, t), base);
-const split = () => openSession(abc(), 'd' as AppSessionId, { split: true }); // pane 1: [d]
+const split = () => openTab(abc(), S('d'), { pane: 'other' }); // pane 1: [d]
 
 describe('layout store transitions', () => {
   it('openTab, not open: inserts after the target pane’s active tab, activates it and focuses that pane', () => {
@@ -42,19 +42,18 @@ describe('layout store transitions', () => {
     expect(active(openTab(abc(), S('a')))).toEqual(['session:a']);
   });
 
-  it('openSession with split and no split: opens it in a new pane 1 at ratio 0.5 and focuses it', () => {
+  it('openTab in the other pane, no split: opens it in a new pane 1 at ratio 0.5 and focuses it', () => {
     const m = split();
     expect(ids(m)).toEqual([['session:a', 'session:b', 'session:c'], ['session:d']]);
     expect(cur(m)).toMatchObject({ focusedPane: 1, splitRatio: 0.5 });
-    const moved = openSession(abc(), 'b' as AppSessionId, { split: true });
-    expect(ids(moved)).toEqual([['session:a', 'session:c'], ['session:b']]); // an open session moves across
+    expect(ids(moveTab(abc(), 'session:b', 1, 0))).toEqual([['session:a', 'session:c'], ['session:b']]); // an open tab moves across
   });
 
   it('closeTab: removes it, remembers it, and activates the right neighbour, else the left', () => {
     const m = closeTab(activateTab(abc(), 'session:b'), 'session:b');
     expect(ids(m)).toEqual([['session:a', 'session:c']]);
     expect(active(m)).toEqual(['session:c']);
-    expect(m.closedTabs.map((t) => t.id)).toEqual(['session:b']);
+    expect(m.closedTabs.map((t) => t.tab.id)).toEqual(['session:b']);
     expect(active(closeTab(abc(), 'session:c'))).toEqual(['session:b']);
     expect(active(closeTab(abc(), 'session:a'))).toEqual(['session:c']); // an inactive tab leaves the active one alone
   });
@@ -83,19 +82,16 @@ describe('layout store transitions', () => {
   it('closeTab keeps at most ten closed tabs, newest last', () => {
     let m = base;
     for (let i = 0; i < 12; i += 1) m = closeTab(openTab(m, S(`s${i}`)), `session:s${i}`);
-    expect(m.closedTabs.map((t) => t.id)).toEqual(Array.from({ length: 10 }, (_, i) => `session:s${i + 2}`));
+    expect(m.closedTabs.map((t) => t.tab.id)).toEqual(Array.from({ length: 10 }, (_, i) => `session:s${i + 2}`));
   });
 
   // W5: with the Overview out of the strip nothing is permanent; the last tab closes to one empty pane, which ⌘⇧T refills.
-  it('closeTab: the last tab leaves the only pane empty, and reopenClosed brings it back there', () => {
+  it('closeTab: the last tab leaves the only pane empty, and remembers where it stood', () => {
     const m = closeTab(openTab(base, S('a')), 'session:a');
-    expect(m).toEqual({ ...base, closedTabs: [{ id: 'session:a', ...S('a'), pinned: false }] });
+    expect(m).toEqual({ ...base, closedTabs: [{ tab: { id: 'session:a', ...S('a'), pinned: false }, place: 'main', pane: 0, index: 0 }] });
     expect(LayoutMainSchema.safeParse(storedMain(m)).success).toBe(true);
     const all = ['session:d', 'session:a', 'session:b', 'session:c'].reduce((m, id) => closeTab(m, id), split());
     expect(cur(all)).toMatchObject({ panes: [{ tabs: [], activeTabId: '' }], focusedPane: 0 });
-    const back = reopenClosed(m, 0);
-    expect(ids(back)).toEqual([['session:a']]);
-    expect(active(back)).toEqual(['session:a']);
   });
 
   it('moveTab: moves it to the index in the other pane, activates and focuses there; an emptied source collapses without a closed-tab entry', () => {
@@ -117,8 +113,8 @@ describe('layout store transitions', () => {
     const one = openTab(base, S('a'));
     expect(splitWithActive(one)).toEqual(one); // a pane's only tab has nowhere to split from
     expect(splitWithActive(base)).toEqual(base); // nor has an empty pane anything to split
-    // "Open in split" (or ⌘Enter on a card) with nothing open fills the empty pane rather than opening a second one
-    expect(ids(openSession(base, 'x' as AppSessionId, { split: true }))).toEqual([['session:x']]);
+    // An open asked for in the other pane with nothing open fills the empty pane rather than opening a second one
+    expect(ids(openTab(base, S('x'), { pane: 'other' }))).toEqual([['session:x']]);
     expect(ids(openTab(base, { kind: 'diagnostics' }, { pane: 'other' }))).toEqual([['diagnostics']]);
   });
 
@@ -142,14 +138,14 @@ describe('layout store transitions', () => {
     expect(cycleTab(base, 1)).toBe(base);
   });
 
-  it('reopenClosed: brings the last closed tab back where it was, in the focused pane', () => {
-    const closed = closeTab(activateTab(abc(), 'session:b'), 'session:b');
-    const m = reopenClosed(closed, 1);
-    expect(ids(m)).toEqual([['session:a', 'session:b', 'session:c']]);
-    expect(active(m)).toEqual(['session:b']);
-    expect(m.closedTabs).toEqual([]);
-    expect(ids(reopenClosed(closed, null))).toEqual([['session:a', 'session:c', 'session:b']]); // no memory: openTab
-    expect(reopenClosed(base, null)).toEqual(base);
+  // The tab goes back through the space it was closed in (`spaces.test.ts`, "the tab closed last").
+  it('popClosed: answers the last closed tab with where it stood, and the strip without its entry', () => {
+    const closed = closeTab(closeTab(activateTab(split(), 'session:b'), 'session:b'), 'session:d');
+    const popped = popClosed(closed)!;
+    expect(popped.entry).toEqual({ tab: { id: 'session:d', ...S('d'), pinned: false }, place: 'main', pane: 1, index: 0 });
+    expect(popped.rest).toEqual({ ...closed, closedTabs: closed.closedTabs.slice(0, 1) });
+    expect(popClosed(popped.rest)!.entry).toMatchObject({ tab: { id: 'session:b' }, pane: 0, index: 1 });
+    expect(popClosed(base)).toBeNull();
   });
 
   it('togglePinned: flips pinned and keeps pinned tabs ahead', () => {
@@ -163,7 +159,7 @@ describe('layout store transitions', () => {
     const withAgent = openTab(split(), { kind: 'agent', appSessionId: 'd' as AppSessionId, agentId: 'g1' as never });
     const m = dropSession(closeTab(withAgent, 'session:a'), 'd' as AppSessionId);
     expect(ids(m)).toEqual([['session:b', 'session:c']]);
-    expect(m.closedTabs.map((t) => t.id)).toEqual(['session:a']);
+    expect(m.closedTabs.map((t) => t.tab.id)).toEqual(['session:a']);
   });
 
   it('drag to the right edge, no split: moveTab(id, 1, 0) creates pane 1 like a split open', () => {
@@ -208,8 +204,6 @@ describe('layout store transitions', () => {
   });
 });
 
-// I2 (§5.2 as amended 2026-10-01): a session opened from the sidebar, the Overview or the palette replaces the focused
-// pane's session.
 // cua #90: an options tab main replaced with a page (`browser.extensions.reveal`'s replacement)
 // UX wave U13a (§B, revised 2026-11-13): a background open (`activate: false`, which §C routes outside `commitShown`)
 // changes no pane's focus and no pane's active tab, so the tab in front stays in front.
@@ -286,64 +280,6 @@ describe('retargeting a tab', () => {
     expect(retargetTab(m, 'browser:a:gone', W('page'))).toBe(m);
     expect(retargetTab(m, 'browser:a:opt', S('a'))).toBe(m);
   });
-});
-
-describe('replacing the active session', () => {
-  it('an unpinned session tab active in the focused pane gives its place to the session, remembered for ⌘⇧T', () => {
-    const m = replaceActive(activateTab(abc(), 'session:b'), 'x' as AppSessionId);
-    expect(ids(m)).toEqual([['session:a', 'session:x', 'session:c']]);
-    expect(active(m)).toEqual(['session:x']);
-    expect(m.closedTabs.map((t) => t.id)).toEqual(['session:b']);
-    expect(ids(reopenClosed(m, null))).toEqual([['session:a', 'session:x', 'session:b', 'session:c']]);
-    expect(openSession(abc(), 'x' as AppSessionId)).toEqual(replaceActive(abc(), 'x' as AppSessionId)); // openSession's default
-  });
-
-  it('a session open anywhere is activated, in its pane, and nothing is replaced', () => {
-    const m = replaceActive(focusPane(split(), 1), 'b' as AppSessionId);
-    expect(ids(m)).toEqual(ids(split()));
-    expect(active(m)).toEqual(['session:b', 'session:d']);
-    expect(cur(m).focusedPane).toBe(0);
-    expect(m.closedTabs).toEqual([]);
-  });
-
-  it('a pinned tab or an empty pane is left alone: the session opens after the active tab', () => {
-    const pinned = togglePinned(abc(), 'session:c');
-    expect(ids(replaceActive(pinned, 'x' as AppSessionId))).toEqual([['session:c', 'session:x', 'session:a', 'session:b']]);
-    expect(ids(replaceActive(base, 'x' as AppSessionId))).toEqual([['session:x']]);
-    expect(replaceActive(pinned, 'x' as AppSessionId).closedTabs).toEqual([]);
-    const pinnedFile = togglePinned(openTab(abc(), { kind: 'file', path: '/r/a.ts', line: null, appSessionId: 'a' as AppSessionId, machine: M }), `file:${M}:/r/a.ts`);
-    expect(ids(replaceActive(pinnedFile, 'x' as AppSessionId))[0]).toEqual(expect.arrayContaining([`file:${M}:/r/a.ts`, 'session:x']));
-  });
-
-  // E11 F2b (plan 2.5; owner decision 2): opening a session replaces the main tab whatever it shows; what must not be
-  // lost (an unsaved file, a launch in flight) is the store's to keep out of this (`layout.ts` openSession)
-  it('an unpinned tab of any kind gives its place to the session, remembered for ⌘⇧T', () => {
-    const kinds: TabTarget[] = [
-      { kind: 'diagnostics' },
-      { kind: 'file', path: '/r/a.ts', line: null, appSessionId: 'a' as AppSessionId, machine: M },
-      { kind: 'diff', appSessionId: 'a' as AppSessionId, ref: 'HEAD' },
-      { kind: 'agent', appSessionId: 'a' as AppSessionId, agentId: 'ag-1' as AgentId },
-    ];
-    for (const target of kinds) {
-      const shown = openTab(abc(), target);
-      const old = active(shown)[0]!;
-      const m = replaceActive(shown, 'x' as AppSessionId);
-      expect(ids(m), target.kind).toEqual([['session:a', 'session:b', 'session:c', 'session:x']]);
-      expect(active(m)).toEqual(['session:x']);
-      expect(m.closedTabs.map((t) => t.id)).toEqual([old]);
-    }
-  });
-
-  it('replaces in the focused pane of a split, leaving the other pane alone', () => {
-    const m = replaceActive(split(), 'x' as AppSessionId); // pane 1 focused, d active
-    expect(ids(m)).toEqual([['session:a', 'session:b', 'session:c'], ['session:x']]);
-    expect(cur(m).focusedPane).toBe(1);
-  });
-
-  it('openSession with how: tab opens a tab of its own, as before', () => {
-    expect(ids(openSession(abc(), 'x' as AppSessionId, { how: 'tab' }))).toEqual([['session:a', 'session:b', 'session:c', 'session:x']]);
-  });
-
 });
 
 describe('file tabs and the panel’s session (C8’s tenth ask)', () => {
@@ -460,9 +396,6 @@ describe('the split’s float', () => {
     expect(ids(viaSplit)).toEqual([[`artifact:${M}:doc-1`, 'session:d'], ['session:e']]);
     expect('floating' in cur(viaSplit)).toBe(false);
     expect(floatingPane(cur(viaSplit))).toBeNull();
-    const viaOpen = openSession(m, 'd' as AppSessionId, { split: true }); // "Open in split" on the floating session
-    expect(ids(viaOpen)).toEqual([[`artifact:${M}:doc-1`, 'session:d'], ['session:e']]);
-    expect('floating' in cur(viaOpen)).toBe(false);
     const viaMove = moveTab(m, 'session:d', 0, 1); // a drag between the strips
     expect('floating' in cur(viaMove)).toBe(false);
   });

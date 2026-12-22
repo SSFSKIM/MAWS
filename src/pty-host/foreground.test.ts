@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
-import { foregroundOf, runProbe, type ProbeRunner } from './foreground';
+import { foregroundOf, runProbe, shellAlone, type ProbeRunner } from './foreground';
 
 // An idle macOS `/bin/sh`: node-pty names it "bash", since `/bin/sh` re-executes bash.
 const IDLE_SH = { pid: 4242, shell: '/bin/sh', process: 'bash' };
@@ -29,6 +29,34 @@ describe('foreground detection', () => {
     await expect(foregroundOf(IDLE_SH, runner({ ps: null, pgrep: null }))).resolves.toMatchObject({ busy: true });
     await expect(foregroundOf(IDLE_SH, runner({ ps: null, pgrep: { code: 3, stdout: '' } }))).resolves.toMatchObject({ busy: true });
     await expect(foregroundOf({ pid: 4242, shell: '/bin/zsh', process: 'zsh' }, runner({ ps: null, pgrep: null }))).resolves.toMatchObject({ busy: false });
+  });
+
+  describe('whether the shell is alone in its terminal', () => {
+    const shell = '  4242   900 ttys004\n';
+    const others = '    1     0 ??\n  900     1 ??\n 5000   900 ttys009\n';
+    const processes = (listed: string | null, group = '4242\n'): ProbeRunner => async (file, args) =>
+      file !== '/bin/ps' ? null : args.includes('tpgid=') ? { code: 0, stdout: group } : listed === null ? null : { code: 0, stdout: listed };
+
+    it('is, with processes only of other terminals and of none', async () => {
+      await expect(shellAlone(IDLE_SH, processes(others + shell))).resolves.toBe(true);
+    });
+
+    it.each([
+      ['a job behind the prompt, or a stopped one', ' 4300  4242 ttys004\n'],
+      ['a job whose own parent has gone', ' 4300     1 ttys004\n'],
+      ['a child that left the terminal', ' 4300  4242 ??\n'],
+    ])('is not with %s, though the prompt holds the foreground', async (_, job) => {
+      const run = processes(others + shell + job);
+      await expect(foregroundOf(IDLE_SH, run)).resolves.toMatchObject({ busy: false });
+      await expect(shellAlone(IDLE_SH, run)).resolves.toBe(false);
+    });
+
+    it('is not while a program holds the foreground, nor when the processes cannot be read', async () => {
+      await expect(shellAlone({ ...IDLE_SH, process: 'sleep' }, processes(others + shell, '4300\n'))).resolves.toBe(false);
+      await expect(shellAlone(IDLE_SH, processes(null))).resolves.toBe(false);
+      await expect(shellAlone(IDLE_SH, processes(others))).resolves.toBe(false);
+      await expect(shellAlone(IDLE_SH, processes('  4242   900 ??\n'))).resolves.toBe(false);
+    });
   });
 
   describe('second probe against real processes', () => {

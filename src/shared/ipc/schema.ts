@@ -72,6 +72,7 @@ import * as sheet from './schema/sheet'; // the question sheet's C3 M2
 import * as taskBoard from './schema/task-board'; // the Task Board's B3 M1
 import * as peers from './schema/peers'; // the Peers spec's M1
 import * as triage from './schema/triage'; // the attention sidebar
+import * as pulls from './schema/pulls'; // pull requests
 import * as machineSettings from './schema/machine-settings'; // P5 O3-D
 import * as clientPort from './schema/client-port'; // P5 O3-D
 import * as render from './schema/render'; // P5 O5 M3
@@ -189,6 +190,7 @@ export const commands = {
   ...taskBoard.commands, // the Task Board's B3 M1
   ...peers.commands, // the Peers spec's M1
   ...triage.commands, // the attention sidebar
+  ...pulls.commands, // pull requests
   ...machineSettings.commands, // P5 O3-D
   ...clientPort.commands, // P5 O3-D
   ...render.commands, // P5 O5 M3
@@ -254,6 +256,7 @@ export const events = {
   ...taskBoard.events, // the Task Board's B3 M1
   ...peers.events, // the Peers spec's M1
   ...triage.events, // the attention sidebar
+  ...pulls.events, // pull requests
   ...machineSettings.events, // P5 O3-D
   ...clientPort.events, // P5 O3-D
   ...render.events, // P5 O5 M3

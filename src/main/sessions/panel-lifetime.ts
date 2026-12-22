@@ -7,9 +7,12 @@ import type { SpineView } from '@shared/spine/view';
 import { PANEL_DROP_DELAY_MS, panelKeysOf, registerLayoutHandlers, type LayoutStore } from '../layout/store';
 
 // P5 O6 M2: `local` is this main's machine, whose sessions' panel keys are `panel.<local>/<id>` (../layout/store.ts).
-export function registerChatPanels(store: LayoutStore, view: Pick<SpineView, 'known' | 'on'>, local: MachineRef): () => void {
+export function registerChatPanels(store: LayoutStore, view: Pick<SpineView, 'known' | 'on' | 'unavailable'>, local: MachineRef): () => void {
   const known = (id: AppSessionId) => view.known(id);
-  registerLayoutHandlers(store, known, local);
+  // Until the view is read it knows no session, which says nothing of one's removal: the renderer's first write can come
+  // before it, and holds the tabs of every session at the first start after an update. What it leaves of a session that is
+  // gone the renderer drops once it has the list.
+  registerLayoutHandlers(store, (id) => view.unavailable() !== null || known(id), local);
   const timers = new Map<AppSessionId, ReturnType<typeof setTimeout>>();
   const removed = (id: AppSessionId) => {
     if (timers.has(id)) return;

@@ -3277,7 +3277,7 @@ test('a mod’s band, mode slot, hint and pane draw in the session (R2, pass3/mo
     // the turn as recorded: the mod opens its pane when the turn completes, and the panel shows it as a plugin pane tab
     value(await invoke(page, 'session.send', { appSessionId: id as never, content: 'Reply with exactly MODS_PROBE_OK' }));
     const panel = page.locator('[data-region="panel"]');
-    await expect(panel.getByRole('tab', { name: /Plugin pane · Probe pane/ })).toBeVisible({ timeout: 20_000 });
+    await expect(panel.getByRole('tab', { name: /^Probe pane · / })).toBeVisible({ timeout: 20_000 });
     await expect(panel.locator('[data-plugin-pane="mods-probe-pane"]')).toContainText('MODS_PROBE_PANE picked=one');
     await expect(panel.getByRole('combobox', { name: 'Pick' })).toHaveValue('one');
     await expect(panel.getByRole('link', { name: 'Probe link' })).toHaveAttribute('href', 'https://example.com/mods-probe');

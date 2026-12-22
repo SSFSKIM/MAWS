@@ -34,6 +34,7 @@ import {
 import { Shell } from './Shell';
 import { registerSlot, resetSlots } from './slots';
 import { useShown } from './shown';
+import { showing } from '../test-support/spaces';
 
 vi.mock('./Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -146,15 +147,16 @@ describe('shell renders the panel host in the region', () => {
     expect(probe.disposed).toEqual(['terminal:aaaaaaaa']);
     expect(probe.beforeClose).toEqual([]);
     expect(instanceIds()).toEqual(['terminal:pin00000']);
-    expect(shownSession()).toBeNull(); // the Overview: the pin alone in the strip
+    expect(shownSession()).toBeNull(); // the home space, which holds the pin alone
     expect(effectiveIds()).toEqual(['terminal:pin00000']);
-    expect(panel().inert).toBe(true); // the pin survives, but no surface is selected on the Overview
+    expect(panel().inert).toBe(false); // session tabs: shown in every session, so in view in a space that never held anything
+    expect(selectedId()).toBe('terminal:pin00000');
   });
 
   it('addTool for a session with activate: false while the Overview is focused writes that session’s list and switches nothing', () => {
     const { tool, probe } = probeTool('terminal');
     register(tool);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, panelPinned: [ref('terminal:pin00000', true)], panelActiveNoSession: 'terminal:pin00000' });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('terminal:pin00000', true)], panelActiveNoSession: 'terminal:pin00000' });
     renderShell();
     const main = useLayout.getState().main;
     let id = '';
@@ -168,25 +170,27 @@ describe('shell renders the panel host in the region', () => {
     expect(probe.created.at(-1)).toMatchObject({ appSessionId: A, instanceId: id });
   });
 
-  it('the same call with activate defaulted opens the session’s tab and selects the new tab in its list', () => {
+  // Session tabs (Binding 6; X5 as amended): it lands in the session's space and brings nothing forward.
+  it('the same call with activate defaulted selects the new tab in that session’s space, which is not brought forward', () => {
     register(probeTool('terminal').tool);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, panelPinned: [ref('terminal:pin00000', true)], panelActiveNoSession: 'terminal:pin00000' });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('terminal:pin00000', true)], panelActiveNoSession: 'terminal:pin00000' });
     renderShell();
     let id = '';
     act(() => void (id = panelHost.addTool('terminal', { appSessionId: A })));
-    expect(shownSession()).toBe(A);
+    expect(shownSession()).toBeNull();
+    expect(selectedId()).toBe('terminal:pin00000');
     expect(panelOf(A)).toEqual({ tabs: [ref(id)], activeTabId: id });
+    act(() => useLayout.getState().goTo(A));
     expect(effectiveIds()).toEqual(['terminal:pin00000', id]);
     expect(selectedId()).toBe(id);
-    expect(screen.getByTestId(`body:${id}`).textContent).toBe(`terminal · ${A} · unpinned · visible · focus 1`);
+    expect(screen.getByTestId(`body:${id}`).textContent).toContain(`terminal · ${A} · unpinned · visible`);
   });
 
-  it('keeps the session’s surface icons on a document tab and opens the tool for the remembered session, not a document-only scope', async () => {
+  it('keeps the session’s surface icons on a document tab and opens the tool for the session whose space it is in, not a document-only scope', async () => {
     const user = userEvent.setup();
     const terminal = probeTool('terminal', { title: 'Terminal' });
     register(terminal.tool);
-    useLayout.setState({ main: mainShowing(A, B) });
-    useLayout.getState().activateTab(`session:${A}`);
+    useLayout.setState({ ...showing(mainShowing(A, B), A) });
     useLayout.getState().openTab({ kind: 'artifact', artifactId: 'document-a', machine: TEST_MACHINE });
     renderShell();
     const row = within(screen.getByRole('toolbar', { name: 'Session surfaces' }));
@@ -197,7 +201,7 @@ describe('shell renders the panel host in the region', () => {
     expect(terminal.probe.created).toEqual([expect.objectContaining({ appSessionId: A, instanceId: id })]);
     expect(panelOf(B)).toBeUndefined();
     expect(screen.getByTestId(`body:${id}`).textContent).toContain(`${A} · unpinned · visible`);
-    expect(within(panel()).getByRole('tablist', { name: 'Panel tools' })).toBeTruthy();
+    expect(within(panel()).getByRole('tablist', { name: 'Right sidebar tabs' })).toBeTruthy();
   });
 
   describe('over a held hydration and a recorded layout.json', () => {
@@ -218,12 +222,12 @@ describe('shell renders the panel host in the region', () => {
         expect(pendingAdds().map((p) => p.id)).toEqual([own, pin]);
         expect(terminal.probe.created).toEqual([]);
         expect([pinIds(), panelOf(A)]).toEqual([[], undefined]);
+        expect(bridge.sets).toEqual([]);
       });
       expect(shownSession()).toBe(B);
       expect(panelOf(A)!.tabs).toEqual([ref(own)]);
       expect(pinIds()).toEqual([pin]);
       expect(effectiveIds()).toEqual([pin]); // B on screen: the pin alone
-      expect(bridge.sets.filter((s) => s.key.startsWith('panel.'))).toEqual([]); // not yet: C5's 250 ms write-back
       stopPersistence(); // flushes what is pending
       expect(bridge.written(`panel.${A}`)).toEqual({ tabs: [ref(own)], activeTabId: null });
       expect(bridge.written('panel.pinned')).toEqual([ref(pin, true)]);
@@ -237,7 +241,7 @@ describe('shell renders the panel host in the region', () => {
       resetPanelHost();
       register(probeTool('terminal').tool);
       const { panelPinned, panelBySession } = relaunched.getState();
-      useLayout.setState({ panelPinned, panelBySession, main: mainShowing(A), hydrated: true });
+      useLayout.setState({ panelPinned, panelBySession, ...showing(mainShowing(A)), hydrated: true });
       renderShell();
       expect(effectiveIds()).toEqual([pin, own]);
       expect(instanceIds().sort()).toEqual([own, pin].sort());
@@ -291,8 +295,10 @@ describe('shell renders the panel host in the region', () => {
       stopPersistence();
       expect(bridge.written('panel.pinned')).toEqual([ref('t:pin00000', true)]);
       expect(bridge.written(`panel.${B}`)).toEqual({ tabs: [], activeTabId: 't:pin00000' });
-      // The prune writes the shown list back once through onChange; A's own tab and selection are unchanged.
-      expect(bridge.written(`panel.${A}`)).toEqual({ tabs: [ref('t:aaaaaaaa')], activeTabId: 't:aaaaaaaa' });
+      // The prune writes the shown list back once through onChange; A's own tab and selection are unchanged, so what the
+      // file holds of them stays as it was.
+      expect(panelOf(A)).toEqual({ tabs: [ref('t:aaaaaaaa')], activeTabId: 't:aaaaaaaa' });
+      expect(bridge.written(`panel.${A}`)).toBeUndefined();
     });
 
     it('a pending singleton replacing a restored pinned ref carries A’s, B’s and the no-session selection to the new id, opening nothing', async () => {
@@ -306,14 +312,14 @@ describe('shell renders the panel host in the region', () => {
       );
       // A pin selected on the Overview earlier in this launch, before the layout is read (it holds no
       // `panelTools.activeNoSession`, so this selection is the one hydration keeps).
-      useLayout.setState({ panelActiveNoSession: 'session-info:restored' });
+      useLayout.getState().showSurfaceTab(null, 'session-info:restored');
       const stopPersistence = persistLayout(bridge.client);
       connect();
       const info = probeTool('session-info', { multiInstance: false });
       register(info.tool, probeTool('t').tool);
       renderShell();
       let id = '';
-      await hydrateHeld(bridge, () => void (id = panelHost.addTool('session-info', { appSessionId: A, params: 'p', activate: false })));
+      await hydrateHeld(bridge, () => void (id = panelHost.addTool('session-info', { appSessionId: null, pin: true, params: 'p', activate: false })));
       stopPersistence();
       expect(bridge.written('panel.pinned')).toEqual([ref(id, true), ref('t:pin00000', true)]);
       expect((bridge.written(`panel.${A}`) as PanelSessionState).activeTabId).toBe(id);

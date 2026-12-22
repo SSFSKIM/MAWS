@@ -13,6 +13,7 @@ import { MainArea } from '../main/MainArea';
 import { MarkupLayer } from '../markup/MarkupLayer';
 import { CommandPalette } from '../palette/CommandPalette';
 import { KeyboardShortcuts } from '../keymap/KeyboardShortcuts';
+import { RecentSwitcher } from '../keymap/RecentSwitcher';
 import { PanelRegion } from '../panel/PanelRegion';
 import { FloatingSummary } from '../panel/summary/Summary';
 import { activeTab, currentSet } from '../stores/layout-model';
@@ -31,6 +32,9 @@ import { Toolbar } from './Toolbar';
 import { holdCover } from '../tools/browser/covering';
 import { ShownProvider } from './shown'; // perf-under-load M7
 import { useDragAccepted } from '../shell/transfer';
+import { SideDropEdge } from '../shell/SideDropEdge';
+import { PullMarks } from '../pulls/marks';
+import { TabBodies } from '../shell/tab-bodies';
 
 export const SIDEBAR_REGION_ID = 'region-sidebar';
 export const MAIN_REGION_ID = 'region-main';
@@ -39,12 +43,13 @@ export function Shell() {
   const geometry = useShellGeometry();
   const { session, room, placed, shown: cards } = useCardColumn(); // UX wave U8b (§C.2): the card column's one source
   const page = useLayout(pageOpen); // UX wave U7b
-  const active = useLayout((s) => activeTab(s.main)?.id);
+  const active = useLayout((s) => `${s.shown ?? ''} ${activeTab(s.main)?.id ?? ''}`);
   const overlay = useShellView((s) => s.sidebarOverlay);
   const split = useLayout((s) => currentSet(s.main).panes.length === 2);
-  const edgeDrag = useDragAccepted('edge');
-  // Let the split target reach the main region's outer edge; keep cards mounted for a lossless cancel.
-  const yieldCards = edgeDrag && !split;
+  const splitDrag = useDragAccepted('split');
+  const sideDrag = useDragAccepted('side');
+  // Let the drop targets reach the main region's outer edge; keep cards mounted for a lossless cancel.
+  const yieldCards = (splitDrag && !split) || sideDrag;
   // Wide cards reserve a column below; explicitly opened narrow cards overlay main's native pages.
   const cardsCover = cards && !yieldCards && room < CARD_COLUMN_ROOM;
   useEffect(() => connectSelectAll(), []);
@@ -57,31 +62,35 @@ export function Shell() {
   useEffect(() => { useShellView.setState({ sidebarOverlay: false }); }, [active, destination, settingsOpen]);
   return (
     <div data-shell className="relative grid h-full grid-rows-[var(--toolbar-h)_auto_minmax(0,1fr)] bg-bg text-fg" style={{ gridTemplateColumns: geometry.columns }}>
-      <Toolbar />
-      <BannerHost className={`${page || geometry.sharedHeader ? 'col-start-1 col-span-3' : 'col-span-2'} row-start-2`} />
-      {geometry.sidebarAside && overlay && <button aria-label="Close sidebar overlay" onClick={() => useShellView.setState({ sidebarOverlay: false })} className="absolute inset-0 top-(--toolbar-h) z-30 bg-scrim" />}
-      <SidebarRegion />
-      <section id={MAIN_REGION_ID} data-region="main" aria-label="Main" inert={!page && (geometry.mainHidden || geometry.sheet)} className="relative col-start-2 row-start-3 flex min-h-0 min-w-0 flex-col overflow-hidden">
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={placed && !yieldCards && room >= CARD_COLUMN_ROOM ? { paddingRight: 296 /* the card column's own width: a mod's backdrop runs to its edge */ } : undefined}>
-          <div data-behind-page inert={page} className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${page ? 'invisible' : ''}`}>
-            {/* perf-under-load M7 (board 951): main is on screen as mainAreaOnScreen says: no page over it, and the side
-                column neither maximized nor floating over it (zero-width) nor a sheet over it. The panel's floating card
-                lives in the panel's region, under its own host, and stays live */}
-            <ShownProvider shown={!page && !geometry.mainHidden && !geometry.sheet}>
-              <MainArea />
-            </ShownProvider>
+      <TabBodies>
+        <Toolbar />
+        <BannerHost className={`${page || geometry.sharedHeader ? 'col-start-1 col-span-3' : 'col-span-2'} row-start-2`} />
+        {geometry.sidebarAside && overlay && <button aria-label="Close sidebar overlay" onClick={() => useShellView.setState({ sidebarOverlay: false })} className="absolute inset-0 top-(--toolbar-h) z-30 bg-scrim" />}
+        <SidebarRegion />
+        <section id={MAIN_REGION_ID} data-region="main" aria-label="Main" inert={!page && (geometry.mainHidden || geometry.sheet)} className="relative col-start-2 row-start-3 flex min-h-0 min-w-0 flex-col overflow-hidden">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={placed && !yieldCards && room >= CARD_COLUMN_ROOM ? { paddingRight: 296 /* the card column's own width: a mod's backdrop runs to its edge */ } : undefined}>
+            <div data-behind-page inert={page} className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${page ? 'invisible' : ''}`}>
+              {/* perf-under-load M7 (board 951): main is on screen as mainAreaOnScreen says: no page over it, and the side
+                  column neither maximized nor floating over it (zero-width) nor a sheet over it. The panel's floating card
+                  lives in the panel's region, under its own host, and stays live */}
+              <ShownProvider shown={!page && !geometry.mainHidden && !geometry.sheet}>
+                <MainArea />
+              </ShownProvider>
+              <SideDropEdge />
+            </div>
+            <OverviewHost />
           </div>
-          <OverviewHost />
-        </div>
-        {placed && <aside data-region="cards" aria-label="Session cards" hidden={yieldCards} inert={!cards} className={`absolute top-0 right-0 bottom-0 z-20 w-74 overflow-y-auto border-l border-border bg-bg p-2 ${cardsCover ? 'shadow-float' : ''} ${cards ? '' : 'invisible'}`}><ShownProvider shown={cards && !page && !yieldCards}><FloatingSummary appSessionId={session} /></ShownProvider></aside>}
-      </section>
-      <DestinationPage />
-      <ToastHost />
-      <PanelRegion />
-      <MarkupLayer />
-      <CommandPalette />
-      <KeyboardShortcuts />
-      <SettingsDialog />
+          {placed && <aside data-region="cards" aria-label="Session cards" hidden={yieldCards} inert={!cards} className={`absolute top-0 right-0 bottom-0 z-20 w-74 overflow-y-auto border-l border-border bg-bg p-2 ${cardsCover ? 'shadow-float' : ''} ${cards ? '' : 'invisible'}`}><ShownProvider shown={cards && !page && !yieldCards}><FloatingSummary appSessionId={session} /></ShownProvider></aside>}
+        </section>
+        <DestinationPage />
+        <ToastHost />
+        <PanelRegion />
+        <MarkupLayer />
+        <CommandPalette />
+        <KeyboardShortcuts />
+        <RecentSwitcher />
+        <SettingsDialog />
+      </TabBodies>
     </div>
   );
 }
@@ -101,6 +110,7 @@ function SidebarRegion() {
       onKeyDown={(event) => { if (floating && event.key === 'Escape') { event.stopPropagation(); useShellView.setState({ sidebarOverlay: false }); } }}
       className={`${floating ? 'absolute inset-y-0 top-(--toolbar-h) left-0 z-40 shadow-float' : 'relative col-start-1 row-start-3'} flex min-h-0 min-w-0 bg-rail ${hidden ? 'overflow-hidden' : 'border-r border-border'}`} style={floating ? { width } : undefined}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"><Sidebar /></div>
+      <ShownProvider shown={!hidden}><PullMarks /></ShownProvider>
       {!hidden && !floating && <Resizer label="Resize sidebar" controls={SIDEBAR_REGION_ID} value={width} min={SIDEBAR_BOUNDS.min} max={SIDEBAR_BOUNDS.max} defaultValue={240} collapseThreshold={COLLAPSE_THRESHOLD_PX} restoreValue={persisted}
         onChange={(next) => setSidebar({ width: next })} onCollapse={(restore) => setSidebar({ collapsed: true, width: restore })} className="absolute inset-y-0 -right-0.75" />}
     </section>

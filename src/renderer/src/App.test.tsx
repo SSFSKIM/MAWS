@@ -117,6 +117,7 @@ function fakeMain(initial: SettingsState['settings']['theme'], { onAnnounce }: {
       case 'layout.get':
         return { value: null };
       case 'layout.set':
+      case 'layout.commit':
       case 'layout.setEnabledActions':
       case 'session.setVisible':
       case 'attention.viewing':
