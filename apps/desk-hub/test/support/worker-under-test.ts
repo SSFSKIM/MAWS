@@ -274,9 +274,18 @@ export class Registry extends DeployedRegistry {
   }
 
   /** Armed `storeChanged`, refused as a Registry on the code before the store would refuse it: the one call a Store's
-   * feed frames and notices ride, failed. */
+   * feed frames and notices ride, failed. Armed `store-privates`, read as a Registry that still pushed private counts
+   * reads it, which throws where the report has no `privates`; armed `store-owning`, taken as a Store of that code sends
+   * it, a task's private count changed for the members the report's records name. */
   storeChanged(...args: Parameters<DeployedRegistry['storeChanged']>): ReturnType<DeployedRegistry['storeChanged']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'storeChanged') throw new TypeError('The RPC receiver does not implement the method "storeChanged".');
+    const [ref, report] = args;
+    const fault = this.ctx.storage.kv.get<string>('lacks');
+    if (fault === 'store-privates') for (const count of (report as unknown as { privates: unknown[] }).privates) void count;
+    if (fault === 'store-owning') {
+      const owning = report.changed.flatMap((c) => (Array.isArray(c.whose) ? c.whose : []));
+      return super.storeChanged(ref, { ...report, changed: [{ kind: 'task', whose: { owning } }, ...report.changed] });
+    }
     return super.storeChanged(...args);
   }
 

@@ -10,7 +10,7 @@
 // so two machines that list one session id are two rows, and opens by both: `onOpen` and `hrefOf` are handed the part's
 // machine's ref beside the session, which is the record's storage session (S18: every address the system writes names
 // one). With more than one part a row names its Mac (S10). A part whose copy is behind, off or dropped says so at the
-// head, its private count at the foot, and a record too large to send is a row by its title.
+// head, and a record too large to send is a row by its title.
 import { useEffect, useState, type MouseEvent } from 'react';
 import { keeperOf, type SheetSummary } from '@shared/sheet/model';
 import { SHEET_WORDS } from './copy';
@@ -96,12 +96,11 @@ function Row({ row, now, onOpen, hrefOf }: { row: OverviewRow; now: number; onOp
 }
 
 // H7: the rows of several machines' parts, each part's sheets in their order and then its stubs, and the lines its copy
-// says of itself: at the head, a copy behind (KS3), off or dropped (KS10); at the foot, its private count (KS9)
-function partsOf(parts: readonly SheetPart[], now: number): { rows: OverviewRow[]; head: { key: string; text: string; exact?: string }[]; foot: { key: string; text: string }[] } {
+// says of itself at the head: a copy behind (KS3), off or dropped (KS10)
+function partsOf(parts: readonly SheetPart[], now: number): { rows: OverviewRow[]; head: { key: string; text: string; exact?: string }[] } {
   const many = parts.length > 1;
   const rows: OverviewRow[] = [];
   const head: { key: string; text: string; exact?: string }[] = [];
-  const foot: { key: string; text: string }[] = [];
   for (const { machine, sessions, stubs, copy } of parts) {
     const mac = many ? machine.name : null;
     for (const summary of sessions) rows.push({ is: 'sheet', summary, address: summary.session, machine: machine.ref, mac });
@@ -113,9 +112,8 @@ function partsOf(parts: readonly SheetPart[], now: number): { rows: OverviewRow[
       if (behind !== null) head.push({ key: `${machine.ref}:behind`, ...behind });
       if (!copy.on) head.push({ key: `${machine.ref}:off`, text: SHEET_WORDS.store.takesNone.off(machine.name) });
     }
-    if (copy.private > 0) foot.push({ key: `${machine.ref}:private`, text: SHEET_WORDS.store.privateMore(copy.private, machine.name) });
   }
-  return { rows, head, foot };
+  return { rows, head };
 }
 
 const NOTE = 'm-0 px-2.5 text-ui-sm text-fg-muted';
@@ -126,28 +124,28 @@ export function SheetOverview({ sessions, onOpen, hrefOf, parts }: SheetOverview
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  const { rows, head, foot } = parts === undefined ? { rows: sessions.map((summary): OverviewRow => ({ is: 'sheet', summary, address: keeperOf(summary), mac: null })), head: [], foot: [] } : partsOf(parts, now);
+  const { rows, head } = parts === undefined ? { rows: sessions.map((summary): OverviewRow => ({ is: 'sheet', summary, address: keeperOf(summary), mac: null })), head: [] } : partsOf(parts, now);
   const shown = rows.filter((row) => row.is === 'stub' || listed(row.summary));
   const groups = [
     { name: WORDS.running, rows: shown.filter((row) => row.is === 'stub' || row.summary.live !== false) },
     { name: WORDS.stopped, rows: shown.filter((row) => row.is === 'sheet' && row.summary.live === false) },
   ].filter((group) => group.rows.length > 0);
-  const notes = (lines: { key: string; text: string; exact?: string }[], at: 'head' | 'foot') =>
+  const notes = (lines: { key: string; text: string; exact?: string }[]) =>
     lines.map((line) =>
       line.exact !== undefined ? (
-        <div key={line.key} data-sheet-overview-line={at}>
+        <div key={line.key} data-sheet-overview-line="head">
           <CopyAge text={line.text} exact={line.exact} className="px-2.5" />
         </div>
       ) : (
-        <p key={line.key} data-sheet-overview-line={at} className={NOTE}>
+        <p key={line.key} data-sheet-overview-line="head" className={NOTE}>
           {line.text}
         </p>
       ),
     );
-  if (groups.length === 0 && head.length === 0 && foot.length === 0) return <p className="m-0 p-6 text-center text-fg-muted">{WORDS.empty}</p>;
+  if (groups.length === 0 && head.length === 0) return <p className="m-0 p-6 text-center text-fg-muted">{WORDS.empty}</p>;
   return (
     <div className="flex min-w-0 flex-col gap-4 text-ui text-fg" data-sheet-overview="">
-      {head.length > 0 && <div className="flex min-w-0 flex-col gap-1">{notes(head, 'head')}</div>}
+      {head.length > 0 && <div className="flex min-w-0 flex-col gap-1">{notes(head)}</div>}
       {groups.length === 0 && <p className="m-0 p-6 text-center text-fg-muted">{WORDS.empty}</p>}
       {groups.map((group) => (
         <section key={group.name} className="flex min-w-0 flex-col gap-1">
@@ -159,7 +157,6 @@ export function SheetOverview({ sessions, onOpen, hrefOf, parts }: SheetOverview
           </ul>
         </section>
       ))}
-      {foot.length > 0 && <div className="flex min-w-0 flex-col gap-1">{notes(foot, 'foot')}</div>}
     </div>
   );
 }

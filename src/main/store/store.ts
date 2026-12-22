@@ -117,6 +117,7 @@ function standingOf(entry: StoreIndexKind): KindStanding {
   delete standing.form;
   delete standing.records;
   delete standing.streams;
+  delete standing.private;
   return standing as unknown as KindStanding;
 }
 

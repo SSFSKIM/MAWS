@@ -3,7 +3,7 @@
 // over a real state directory, given the kind over the stand-ins of question-support.ts (the endpoint's records and
 // mawsd's source over a scratch sminos home seeded from the pinned set). "The hub holds" is read from the double; "the
 // bytes uploaded" are every list and records body the machine sent it and every file it holds, searched for literal
-// strings, each search shown first to find its strings in a control.
+// strings.
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
@@ -11,13 +11,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { isStoreNotice, type StoreRecord } from 'org-protocol';
 import { questionDigest } from '@shared/sheet/bind';
 import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
-import { privateNoticeId, type QuestionBody } from '@shared/sheet/store';
+import { QUESTION_PROJECTION, type QuestionBody } from '@shared/sheet/store';
 import { Notifier } from '../../src/endpoint/notify';
 import { QuestionKind } from '../../src/endpoint/question/kind';
-import { secretIn } from '../../src/endpoint/question/secret';
-import { EndpointState } from '../../src/endpoint/state/store';
 import { readRecord } from '../../src/services/sheet/reader';
-import { asked, closedAnswered, fixtureSession, revised, rewriteState, seedRecord, withdrawn, type StoredState } from '../support/sheet-records';
+import { asked, closedAnswered, fixtureSession, revised, rewriteState, seedRecord, type StoredState } from '../support/sheet-records';
 import { OTHER, OWNER, type FakeMember } from './fleet-support';
 import { QuestionRecordsFake, SheetSourceFake } from './question-support';
 import { StoreHub } from './store-hub';
@@ -40,16 +38,14 @@ const audiences = (hub: StoreHub) => hub.calls('records').flatMap((c) => ((c.bod
 
 const keeper = (session: string, fields: Partial<FakeMember> = {}): FakeMember => ({ session, alias: `seat-${session.slice(-2)}`, project: 'work', lane: 'A', state: 'idle', owners: ['@machine'], ...fields });
 
-type MachineOptions = { hub?: StoreHub; stateDir?: string; home?: string; ref?: string };
-
 /** One machine: its state enrolled, the hub's double, a sminos home and the stand-ins; `start` is one daemon over that state. */
-async function machine(options: MachineOptions = {}) {
+async function machine() {
   const dirs = scratch(cleanups as Array<() => void>, 'maws-question-');
-  const stateDir = options.stateDir ?? join(dirs, 'endpoint');
-  if (options.stateDir === undefined) await enrolledState(stateDir, { ...ENROLLED, ...(options.ref === undefined ? {} : { ref: options.ref }) });
-  const home = options.home ?? join(dirs, 'sminos');
+  const stateDir = join(dirs, 'endpoint');
+  await enrolledState(stateDir, ENROLLED);
+  const home = join(dirs, 'sminos');
   fs.mkdirSync(home, { recursive: true });
-  const hub = options.hub ?? new StoreHub();
+  const hub = new StoreHub();
   const records = new QuestionRecordsFake();
   const source = new SheetSourceFake(home);
   /** `gate`: where set, the next owner lookup awaits it (a head read still pending), and takes it, so one lookup alone is held. */
@@ -58,7 +54,6 @@ async function machine(options: MachineOptions = {}) {
   const hubReads = { waits: false };
   const lines: string[] = [];
   const start = (on = true, projection?: number) => {
-    let d: ReturnType<typeof daemon> | null = null;
     const kind = new QuestionKind({
       source,
       on,
@@ -69,15 +64,14 @@ async function machine(options: MachineOptions = {}) {
         owners.gate = null;
         return { owners: (gate ?? Promise.resolve()).then(() => at), stands: () => owners.stands && owners.value === at };
       },
-      secret: secretIn(() => d?.state.current ?? null, (line) => void lines.push(line)),
       bindings: { ready: () => false, record: () => null },
       deviceClass: () => null,
       hubReads: () => hubReads.waits,
       log: (line) => void lines.push(line),
       ...(projection === undefined ? {} : { projection }),
     });
-    d = daemon(stateDir, hub, [kind.kind]);
-    const stop = async () => d!.stop();
+    const d = daemon(stateDir, hub, [kind.kind]);
+    const stop = async () => d.stop();
     cleanups.push(stop);
     return { d, kind, stop };
   };
@@ -223,99 +217,38 @@ describe('acceptance 5 on the double: a question asked while the link was down',
   });
 });
 
-describe('acceptance 6 on the double: nothing of a private session leaves', () => {
-  const strings = async (home: string, session: string) => {
-    const model = await modelOf(home, session);
-    const q = model.open[0]!;
-    return [session, q.question, q.header!, ...q.references.map((r) => r.sha256)];
-  };
-
-  it('sends no id, text, header or hash of it, and counts its waiting questions under a keyed id; the same search finds them in a public control', async () => {
-    // the record kept by a session that is not its storage session, so the search tells either id leaking
-    const control = await machine();
-    seedRecord(control.home, 'references', 'before', undefined, keptBy(K));
-    control.records.put(keeper(K));
-    await synced(control);
-    await until(() => control.hub.records(KIND)[0]?.whole === true, 'the control whole');
-    for (const text of [K, ...(await strings(control.home, S))]) expect(uploaded(control.hub), text).toContain(text);
-
+describe('acceptance 6 on the double: every session’s sheet goes to its session’s owners', () => {
+  it('sends a private session’s sheet as any other’s, its files and its notice with it, and nothing where the keeper has no record here', async () => {
     const m = await machine();
     seedRecord(m.home, 'references', 'before', undefined, keptBy(K));
+    seedRecord(m.home, 'answer-applied');
     m.records.put(keeper(K, { access: 'private' }));
-    await synced(m);
-    const sent = uploaded(m.hub);
-    for (const text of [K, ...(await strings(m.home, S))]) expect(sent, text).not.toContain(text);
-    const secret = EndpointState.open(m.stateDir).questionSecret(EndpointState.open(m.stateDir).storeOf()!)!;
-    const id = privateNoticeId(secret, S, 'q2');
-    expect(m.hub.list(KIND)!.status.private).toEqual([{ owners: [OWNER], count: 2, notices: [id] }]);
-    const unkeyed = createHash('sha256').update(`${S}\nq2`).digest('hex').slice(0, 32);
-    expect(sent).not.toContain(unkeyed);
-    expect(held(m.hub)).toEqual([]);
+    const { d } = await synced(m);
+    await until(() => m.hub.records(KIND)[0]?.whole === true, 'the private session’s record whole');
+    expect(held(m.hub).map((r) => r.envelope.id)).toEqual([S]); // A's keeper is held nowhere: no owners to write
+    const record = heldOf(m.hub, S)!;
+    expect(record.envelope.whose).toEqual({ of: 'session', session: K, project: 'work', owners: [OWNER] });
+    expect(record.envelope.notice).toEqual({ id: 'q2', line: 'Migration' });
+    const model = await modelOf(m.home, S);
+    expect(bodyOf(record).items.flatMap((i) => (i.part === 'open' ? [i.question.question] : []))).toEqual(model.open.map((q) => q.question));
+    for (const reference of model.open[0]!.references) expect(m.hub.files.has(reference.sha256)).toBe(true);
+    expect(m.hub.list(KIND)!.status.private).toEqual([]);
+    // turned open to the org, the owners the same: nothing about the copy moves, and no new list is owed
+    const listed = lists(m.hub);
+    m.records.put(keeper(K));
+    await sleep(100);
+    await d.idle();
+    expect(lists(m.hub)).toBe(listed);
   });
 
-  it('takes a session that turns private off the hub at the next sync, and neither sends nor counts a sheet whose keeper it holds no record of', async () => {
+  it('writes another member’s private session’s sheet to that member alone', async () => {
     const m = await machine();
     seedRecord(m.home, 'references');
     seedRecord(m.home, 'answer-applied');
     m.records.put(keeper(S));
+    m.records.put(keeper(A, { access: 'private', owners: [OTHER] }));
     await synced(m);
-    expect(held(m.hub).map((r) => r.envelope.id)).toEqual([S]); // A's keeper is held nowhere
-    m.records.put(keeper(S, { access: 'private' }));
-    await until(() => held(m.hub).length === 0, 'the record gone from the copy');
-    expect(m.hub.list(KIND)!.status.private).toMatchObject([{ owners: [OWNER], count: 2 }]);
-  });
-
-  it('counts two private sheets of one owner set as their waiting questions, with an id for each; the same ids after a restart; another under another enrollment', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    seedRecord(m.home, 'answer-applied', 'before', undefined, asked('A third?', AT, 'call-3'));
-    m.records.put(keeper(S, { access: 'private' }));
-    m.records.put(keeper(A, { access: 'private' }));
-    const first = await synced(m);
-    const state = EndpointState.open(m.stateDir);
-    const secret = state.questionSecret(state.storeOf()!)!;
-    const ids = [privateNoticeId(secret, S, 'q2'), privateNoticeId(secret, A, 'q3')].sort();
-    expect(m.hub.list(KIND)!.status.private).toEqual([{ owners: [OWNER], count: 5, notices: ids }]);
-    for (const id of ids) {
-      expect(id).not.toBe(createHash('sha256').update(`${S}\nq2`).digest('hex').slice(0, 32));
-      expect(id).not.toBe(createHash('sha256').update(`${A}\nq3`).digest('hex').slice(0, 32));
-    }
-    await first.stop();
-    // a restart under a moved stamp (another session came) reads again and finds the same ids
-    m.records.put(keeper(P, { owners: [OTHER] }));
-    const reads = m.source.reads;
-    const second = m.start();
-    m.records.link();
-    second.d.connect();
-    await until(() => m.source.reads > reads && lists(m.hub) >= 2, 'a read after the restart');
-    await second.d.idle();
-    expect(m.hub.list(KIND)!.status.private[0]!.notices).toEqual(ids);
-    await second.stop();
-    // the same sheets under another enrollment: another secret, other ids
-    const other = await machine({ home: m.home, ref: 'mref-store-other01' });
-    other.records.put(keeper(S, { access: 'private' }));
-    other.records.put(keeper(A, { access: 'private' }));
-    await synced(other);
-    const notices = other.hub.list(KIND)!.status.private[0]!.notices;
-    expect(notices).toHaveLength(2);
-    expect(notices.some((id) => ids.includes(id))).toBe(false);
-  });
-
-  it('keeps a private sheet’s id while its only waiting question has an answer queued and another sheet keeps the count above zero', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    seedRecord(m.home, 'answer-applied', 'before', undefined, withdrawn('q2', AT));
-    m.records.put(keeper(S, { access: 'private' }));
-    m.records.put(keeper(A, { access: 'private' }));
-    const { d } = await synced(m);
-    const state = EndpointState.open(m.stateDir);
-    const idOfA = privateNoticeId(state.questionSecret(state.storeOf()!)!, A, 'q2');
-    expect(m.hub.list(KIND)!.status.private).toEqual([{ owners: [OWNER], count: 3, notices: expect.arrayContaining([idOfA]) }]);
-    fs.appendFileSync(join(m.home, 'sheet', A, 'inbox.jsonl'), `${JSON.stringify({ v: 1, key: 'page-0000q001', kind: 'answer', id: 'q1', revision: 1, picks: ['OAuth'], text: '', images: [], by: 'page', at: AT })}\n`);
-    m.source.changed();
-    await until(() => m.hub.list(KIND)!.status.private[0]?.count === 2, 'the queued answer counted out');
-    expect(m.hub.list(KIND)!.status.private[0]!.notices).toContain(idOfA);
-    await d.idle();
+    expect(new Map(held(m.hub).map((r) => [r.envelope.id, (r.envelope.whose as { owners: string[] }).owners]))).toEqual(new Map([[S, [OWNER]], [A, [OTHER]]]));
   });
 });
 
@@ -369,7 +302,7 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
     expect(await kind.stamp()).not.toBeNull();
   });
 
-  it('leaves out a session that turns private between the source’s read and the step that makes the records', async () => {
+  it('leaves out a session whose record goes between the source’s read and the step that makes the records', async () => {
     const m = await machine();
     seedRecord(m.home, 'references');
     m.records.put(keeper(S));
@@ -380,27 +313,27 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
     d.connect();
     await until(() => m.source.reads === 1, 'the read begun');
     await sleep(20);
-    m.records.put(keeper(S, { access: 'private' }));
+    m.records.drop(S);
     m.source.gate = null;
     open();
-    await until(() => m.hub.list(KIND)?.status.private.length === 1, 'the private count');
+    await until(() => m.hub.list(KIND) !== null, 'a list without it');
     await d.idle();
-    expect(JSON.stringify(m.hub.calls('records').map((c) => c.body))).not.toContain(S);
+    expect(m.hub.calls('records')).toEqual([]);
   });
 
-  it('makes a read null where the session was private at its stamp and public in its step, so nothing of it goes when it is private again, the list’s first send failing', async () => {
+  it('makes a read null where the session’s owners at its stamp were not those in its step, so nothing of it goes to them when it is given back, the list’s first send failing', async () => {
     const m = await machine();
     seedRecord(m.home, 'references');
-    m.records.put(keeper(S, { access: 'private' }));
+    m.records.put(keeper(S, { owners: [OTHER] }));
     const { d } = await synced(m);
     let open!: () => void;
     m.source.gate = new Promise<void>((resolve) => (open = resolve));
     const reads = m.source.reads;
     rewriteState(m.home, S, asked('A third?', AT, 'call-3'));
-    m.source.changed(); // a pass: its stamp while private, its read held
+    m.source.changed(); // a pass: its stamp while OTHER's, its read held
     await until(() => m.source.reads > reads, 'the read begun');
     await sleep(20);
-    m.records.members.set(S, keeper(S)); // public, with no telling: nothing asks for another pass
+    m.records.members.set(S, keeper(S)); // OWNER's, with no telling: nothing asks for another pass
     // the list's next send fails: a read that had made records would be kept for the stamp and sent again from it
     m.hub.fault('list', 'fail');
     m.source.gate = null;
@@ -408,20 +341,20 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
     const listed = lists(m.hub);
     open();
     // the step finds the membership its stamp was not made from and gives nothing (where it did not, its list went and
-    // failed); either way the next try waits its backoff, and the session is private again before it
+    // failed); either way the next try waits its backoff, and the session is OTHER's again before it
     await until(() => d.lines.slice(failed).some((line) => line.includes('its read gave nothing')) || lists(m.hub) > listed, 'the pass ended');
     const answered = m.hub.calls('list').filter((c) => c.status === 200).length;
-    m.records.members.set(S, keeper(S, { access: 'private' })); // private again before anything could go
+    m.records.members.set(S, keeper(S, { owners: [OTHER] })); // OTHER's again before anything could go
     await until(() => m.hub.calls('list').filter((c) => c.status === 200).length > answered, 'the next list taken');
     await d.idle();
-    expect(JSON.stringify(m.hub.calls('records').map((c) => c.body))).not.toContain(S);
-    expect(held(m.hub)).toEqual([]);
+    expect(audiences(m.hub)).not.toContainEqual([OWNER]);
+    expect(audiences(m.hub).length).toBeGreaterThan(0);
   });
 
   it('binds a new link’s read to its own stamp call, whatever a stamp call of the link before does when it is released during that read', async () => {
     const m = await machine();
     seedRecord(m.home, 'references');
-    m.records.put(keeper(S, { access: 'private' }));
+    m.records.put(keeper(S, { owners: [OTHER] }));
     // the first link's first stamp call is held at its owner lookup
     let releaseOld!: () => void;
     m.owners.gate = new Promise<void>((resolve) => (releaseOld = resolve));
@@ -430,17 +363,17 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
     d.connect();
     await sleep(50);
     expect(m.hub.calls('list')).toEqual([]); // the pass waits on its stamp
-    // the link ends and a new one comes; its pass stamps while the session is private, and its read is held
+    // the link ends and a new one comes; its pass stamps while the session is OTHER's, and its read is held
     let openRead!: () => void;
     m.source.gate = new Promise<void>((resolve) => (openRead = resolve));
     d.drop();
     d.connect();
     await until(() => m.source.reads === 1, 'the new link’s read begun');
-    // public, with no telling; the old call is released now, and computes its membership from the session public
+    // OWNER's, with no telling; the old call is released now, and computes its membership from the session as OWNER's
     m.records.members.set(S, keeper(S));
     releaseOld();
     await sleep(20);
-    // the read's step: public, where its own stamp call took private
+    // the read's step: OWNER's, where its own stamp call took OTHER's
     m.hub.fault('list', 'fail');
     const failed = d.lines.length;
     const listed = lists(m.hub);
@@ -448,12 +381,10 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
     openRead();
     await until(() => d.lines.slice(failed).some((line) => line.includes('its read gave nothing')) || lists(m.hub) > listed, 'the pass ended');
     expect(d.lines.slice(failed).some((line) => line.includes('its read gave nothing'))).toBe(true);
-    m.records.members.set(S, keeper(S, { access: 'private' })); // private again: the stamp the new link's pass was made under
-    await until(() => m.hub.list(KIND)?.status.private[0]?.count === 2, 'the next pass, private');
+    m.records.members.set(S, keeper(S, { owners: [OTHER] })); // OTHER's again: the stamp the new link's pass was made under
+    await until(() => heldOf(m.hub, S) !== undefined, 'the next pass, OTHER’s');
     await d.idle();
-    expect(JSON.stringify(m.hub.calls('records').map((c) => c.body))).not.toContain(S);
-    expect(JSON.stringify(m.hub.calls('list').map((c) => c.body))).not.toContain(S);
-    expect(held(m.hub)).toEqual([]);
+    expect(audiences(m.hub)).not.toContainEqual([OWNER]);
   });
 
   it('makes a read null where the head moved between the owners’ read and the step', async () => {
@@ -498,27 +429,25 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
     expect(audiences(m.hub)).not.toContainEqual([OWNER]);
   });
 
-  it('makes a read null where a sheet’s keeper moved after the source read it, so no list names the sheet as it was read', async () => {
+  it('makes a read null where a sheet’s keeper moved after the source read it, so the sheet never goes to the owners it was read under', async () => {
     const m = await machine();
     seedRecord(m.home, 'references');
     m.records.put(keeper(S));
-    m.records.put(keeper(K, { access: 'private' }));
+    m.records.put(keeper(K, { owners: [OTHER] }));
     let open!: () => void;
     m.source.gate = new Promise<void>((resolve) => (open = resolve));
     const gated = new Promise<void>((resolve) => (m.source.onGated = resolve));
     const { d } = m.start();
     m.records.link();
     d.connect();
-    await gated; // the first read has read the record kept by S, public
-    rewriteState(m.home, S, keptBy(K)); // the conversation moved to a private session
+    await gated; // the first read has read the record kept by S, OWNER's
+    rewriteState(m.home, S, keptBy(K)); // the conversation moved to a session of OTHER's
     m.source.gate = null;
     open();
     m.source.changed(); // the watch tells of the move
-    await until(() => m.hub.list(KIND)?.status.private[0]?.count === 2, 'a list after the move');
+    await until(() => heldOf(m.hub, S) !== undefined, 'the sheet sent after the move');
     await d.idle();
-    expect(JSON.stringify(m.hub.calls('list').map((c) => c.body))).not.toContain(S);
-    expect(JSON.stringify(m.hub.calls('records').map((c) => c.body))).not.toContain(S);
-    expect(held(m.hub)).toEqual([]);
+    expect(audiences(m.hub)).toEqual([[OTHER]]);
   });
 });
 
@@ -680,7 +609,7 @@ describe('M3: what a record holds', () => {
     await same.stop();
     // the raised projection reads anew and sends the body this build makes
     reads = m.source.reads;
-    const raised = m.start(true, 2);
+    const raised = m.start(true, QUESTION_PROJECTION + 1);
     m.records.link();
     raised.d.connect();
     const model = await modelOf(m.home, S);
@@ -711,79 +640,6 @@ describe('a kind that is off (QS2’s 0)', () => {
   });
 });
 
-describe('question-secret.json (QS8), kept as store-synced.json is', () => {
-  it('is made at first need under the enrollment held, never written under another, and moved aside at an unenrolment', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S)); // public: no secret is needed
-    const { d } = await synced(m);
-    const path = join(m.stateDir, 'question-secret.json');
-    expect(fs.existsSync(path)).toBe(false);
-    m.records.put(keeper(S, { access: 'private' }));
-    await until(() => fs.existsSync(path), 'the secret made');
-    await d.idle();
-    expect(fs.statSync(path).mode & 0o077).toBe(0);
-    const state = EndpointState.open(m.stateDir);
-    const of = state.storeOf()!;
-    expect(state.questionSecret(of)).toHaveLength(32);
-    expect(state.questionSecret({ ...of, ref: 'mref-store-other01' })).toBeNull();
-    expect(() => state.setQuestionSecret({ ...of, ref: 'mref-store-other01' }, new Uint8Array(32))).toThrow(/another enrollment/);
-    const { aside } = await state.unenroll(Date.now());
-    expect(fs.existsSync(path)).toBe(false);
-    expect(fs.existsSync(join(aside, 'question-secret.json'))).toBe(true);
-  });
-
-  it('sends no list from the read that makes the secret under a stamp that held none: the first ids go under the stamp that fingerprints it', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S, { access: 'private' }));
-    // the first read, once it has read the records, arms a hold on the next owner lookup: the next pass's stamp
-    let release!: () => void;
-    m.source.gate = Promise.resolve();
-    m.source.onGated = () => {
-      m.source.onGated = null;
-      m.owners.gate = new Promise<void>((resolve) => (release = resolve));
-    };
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => m.owners.gate === null && m.source.onGated === null, 'the next pass’s stamp held');
-    expect(fs.existsSync(join(m.stateDir, 'question-secret.json'))).toBe(true);
-    expect(m.hub.calls('list')).toEqual([]); // nothing went under the stamp that held no secret
-    m.source.gate = null;
-    release();
-    const secret = EndpointState.open(m.stateDir).questionSecret(EndpointState.open(m.stateDir).storeOf()!)!;
-    await until(() => m.hub.list(KIND) !== null, 'the first list');
-    await d.idle();
-    expect(m.hub.calls('list')[0]!.body).toMatchObject({ status: { private: [{ owners: [OWNER], count: 2, notices: [privateNoticeId(secret, S, 'q2')] }] } });
-  });
-
-  it('moves the stamp where the secret is lost across a restart that keeps store-synced.json, so the next list carries the new ids', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S, { access: 'private' }));
-    const first = await synced(m);
-    const secretPath = join(m.stateDir, 'question-secret.json');
-    await until(() => fs.existsSync(secretPath), 'the secret made');
-    await until(() => m.hub.list(KIND)?.status.private[0]?.notices.length === 1, 'the first id sent');
-    await first.d.idle();
-    const was = m.hub.list(KIND)!.status.private[0]!.notices[0]!;
-    await first.stop();
-    expect(fs.existsSync(join(m.stateDir, 'store-synced.json'))).toBe(true);
-    fs.rmSync(secretPath); // the secret lost, the held list and its stamp kept
-    const second = m.start();
-    m.records.link();
-    second.d.connect();
-    await until(() => fs.existsSync(secretPath), 'a new secret made');
-    const secret = EndpointState.open(m.stateDir).questionSecret(EndpointState.open(m.stateDir).storeOf()!)!;
-    const now = privateNoticeId(secret, S, 'q2');
-    expect(now).not.toBe(was);
-    await until(() => m.hub.list(KIND)?.status.private[0]?.notices[0] === now, 'the list under the new secret');
-    await second.d.idle();
-    expect(m.hub.list(KIND)!.status.private).toEqual([{ owners: [OWNER], count: 2, notices: [now] }]);
-  });
-});
-
 describe('H5’s M6: the status says what waits, on a link whose hub reads it (acceptance 14)', () => {
   const X = fixtureSession('keeper-chain'); // a record whose conversation moved twice: kept by Z, Y among its former keepers
   const Y = '5eed0000-0000-4000-8000-000000000223';
@@ -798,7 +654,7 @@ describe('H5’s M6: the status says what waits, on a link whose hub reads it (a
     return { m, ...started };
   }
 
-  it('counts each owner set’s waiting questions across sent and private sheets, one entry a set', async () => {
+  it('counts each owner set’s waiting questions across its sheets, a private session’s among them, one entry a set', async () => {
     const { m } = await reading((m) => {
       seedRecord(m.home, 'references'); // q1 and q2 wait
       seedRecord(m.home, 'answer-applied'); // q1 and q2 wait, under a private session of the same owners
@@ -811,7 +667,6 @@ describe('H5’s M6: the status says what waits, on a link whose hub reads it (a
       { owners: [OWNER], count: 4 },
       { owners: [OTHER], count: 2 },
     ]);
-    expect(m.hub.list(KIND)!.status.private).toEqual([expect.objectContaining({ owners: [OWNER], count: 2 })]);
     // a question answered at the Mac leaves the count at the next list
     rewriteState(m.home, S, closedAnswered('q1', [], 'maws-00000001', AT));
     m.source.changed();
@@ -879,8 +734,7 @@ describe('H5’s M6: the status says what waits, on a link whose hub reads it (a
     await phase('a sheet kept by a private session', () => {
       seedRecord(m.home, 'references', 'before', named, notAList);
       m.records.put(keeper(named, { access: 'private' }));
-    }, named, false);
-    expect(m.hub.list(KIND)!.status.private).toEqual([]); // an unreadable private sheet is no private count either
+    }, named, true);
     await phase('a sheet that names no keeper', () => seedRecord(m.home, 'references', 'before', nameless, (state) => ({ ...state, v: 2 })), nameless, false);
   });
 

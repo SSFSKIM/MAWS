@@ -9,10 +9,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { isStoreKey, isStoreNotice, isStoreRecord, isStoreStub, STORE_RECORD_MAX_FILES } from 'org-protocol';
+import { isStoreNotice, isStoreRecord, isStoreStub, STORE_RECORD_MAX_FILES } from 'org-protocol';
 import { TASK_BOARD_FIXTURES, TASK_BOARD_SET } from '../../../test/support/task-board-records';
 import { SET_LINKS } from '@shared/task-board/model';
-import { cutTitle, privateNoticeId, readStoreTask, TASK_FILES_SET, TASK_KEPT_MS, TASK_KIND, TASK_PROJECTION, taskNotice, taskNoticeId, taskRecord, taskStub, type StoreTask, type TaskBody } from './records';
+import { cutTitle, readStoreTask, TASK_FILES_SET, TASK_KEPT_MS, TASK_KIND, TASK_PROJECTION, taskNotice, taskNoticeId, taskRecord, taskStub, type StoreTask, type TaskBody } from './records';
 
 type Task = Record<string, unknown>;
 const example = (name: 'list' | 'show') => JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples', `${name}.json`), 'utf8')) as { set: number; tasks?: Task[]; task?: Task };
@@ -199,8 +199,8 @@ describe('taskRecord (T3)', () => {
     expect(task.more).toBe(2); // the links of the comments of seq 3 and 2
   });
 
-  it('raises the projection for the linked copies a record names (T6)', () => {
-    expect(TASK_PROJECTION).toBe(2);
+  it('raises the projection for the linked copies a record names, and for every task being a record (T6)', () => {
+    expect(TASK_PROJECTION).toBe(3);
   });
 
   it('cuts a blocking task’s title of 200 characters outside the basic plane between characters, in its line and its stub', () => {
@@ -316,55 +316,24 @@ describe('the notice (T5)', () => {
     const printed = { ...OPEN_BLOCKING, outcomes: [], reopens: [{ at: '2026-11-27T16:06:00.000Z', seq: 5, text: '', was }, { at: '2026-11-27T16:07:00.000Z', seq: 6, text: '', was }] };
     expect(read(printed).opening).toBe(1);
   });
-
-  it('keys a private count’s id: the same under the same key, another under another, and never the record’s', () => {
-    const key = new Uint8Array(32).fill(7);
-    const id = privateNoticeId(key, 't1', 1);
-    expect(isStoreKey(id)).toBe(true);
-    expect(id).toMatch(/^[0-9a-f]{32}$/);
-    expect(privateNoticeId(new Uint8Array(32).fill(7), 't1', 1)).toBe(id);
-    expect(privateNoticeId(new Uint8Array(32).fill(8), 't1', 1)).not.toBe(id);
-    expect(privateNoticeId(key, 't1', 2)).not.toBe(id);
-    expect(id).not.toBe(taskNoticeId('t1', 1));
-  });
 });
 
 describe('readStoreTask', () => {
-  it('reads what the kind needs of a task, and the sessions it names as its own', () => {
-    expect(read(LIST.tasks![1]!)).toEqual({ id: 't2', open: true, state: 'open', blocking: false, title: 'Rotate the signing key', opening: 1, closedAt: null, deferred: false, asker: '5eed0000-0000-4000-8000-0000000000a9', target: '5eed0000-0000-4000-8000-0000000000a2', authors: ['5eed0000-0000-4000-8000-0000000000a2', '5eed0000-0000-4000-8000-0000000000a9'], files: [], more: 0, linked: [] });
-    expect(read(CLOSED_WITH_FILES)).toMatchObject({ open: false, state: 'done', closedAt: '2026-11-27T16:15:00.000Z', opening: 2 });
-  });
-
-  it('names every author the pinned set prints: each asker, the target, and an agent’s comment’s session, not the human’s', () => {
-    const shown = read(CLOSED_WITH_FILES);
-    const comments = CLOSED_WITH_FILES.comments as Task[];
-    const agent = comments.find((comment) => typeof comment.by === 'object')!.by as { session: string };
-    expect(comments.some((comment) => comment.by === 'human')).toBe(true);
-    const askers = (CLOSED_WITH_FILES.askers as Array<{ session: string }>).map((asker) => asker.session);
-    expect(new Set(shown.authors)).toEqual(new Set([...askers, (CLOSED_WITH_FILES.target as { session: string }).session, agent.session]));
-  });
-
-  it('names version 9’s closers: an outcome’s, the closing’s, each entry of closings’ and the closing a reopen undid; a by that is null or the human’s names none', () => {
-    const closer = (n: number) => ({ thread: null, session: `5eed0000-0000-4000-8000-0000000009${String(n).padStart(2, '0')}`, alias: null, project: null });
-    const v9 = {
-      ...CLOSED_WITH_FILES,
-      outcomes: [...(CLOSED_WITH_FILES.outcomes as Task[]).map((outcome) => ({ ...outcome, by: null })), { ...(CLOSED_WITH_FILES.outcomes as Task[])[0]!, key: 't1.9', seq: 90, by: closer(1) }],
-      closed: { ...(CLOSED_WITH_FILES.closed as Task), by: closer(2) },
-      closings: [{ how: 'done', seq: 91, at: '2026-11-27T16:15:00.000Z', text: 'ran it', by: closer(3) }, { how: 'done', seq: 92, at: '2026-11-27T16:15:00.000Z', text: '', dismissed: true }],
-      reopens: [{ seq: 93, at: '2026-11-27T16:15:00.000Z', text: 'again', was: { how: 'done', seq: 80, at: '2026-11-27T16:15:00.000Z', text: '', by: closer(4) } }],
-    };
-    const authors = read(v9, 9).authors!;
-    for (const n of [1, 2, 3, 4]) expect(authors).toContain(closer(n).session);
-    expect(authors).toHaveLength(read(CLOSED_WITH_FILES).authors!.length + 4);
-  });
-
-  it('answers no authors, a task sent by no reading of it, where a by is present and names no session it can read', () => {
-    const comments = CLOSED_WITH_FILES.comments as Task[];
-    for (const by of ['agent', { agent: null, alias: null }, { session: 7 }, 3]) {
-      expect(read({ ...CLOSED_WITH_FILES, comments: [{ ...comments[0]!, by }] }).authors).toBeNull();
-      expect(read({ ...CLOSED_WITH_FILES, closed: { ...(CLOSED_WITH_FILES.closed as Task), by } }).authors).toBeNull();
+  it('reads a task whose closings do not read with no opening, so its record is sent as printed and carries no notice', () => {
+    for (const closings of ['none', null, [null], [['done']]]) {
+      const printed = { ...OPEN_BLOCKING, closings };
+      const task = readStoreTask(printed, 9);
+      expect(task).toMatchObject({ id: 't1', open: true, blocking: true, opening: null });
+      expect(taskNotice(task!)).toBeUndefined();
+      const record = taskRecord(printed, task!, false, 9);
+      expect('notice' in record.envelope).toBe(false);
+      expect((record.body as TaskBody).task).toEqual(printed);
     }
-    expect(read({ ...CLOSED_WITH_FILES, closings: 'none' }).authors).toBeNull();
+  });
+
+  it('reads what the kind needs of a task', () => {
+    expect(read(LIST.tasks![1]!)).toEqual({ id: 't2', open: true, state: 'open', blocking: false, title: 'Rotate the signing key', opening: 1, closedAt: null, deferred: false, files: [], more: 0, linked: [] });
+    expect(read(CLOSED_WITH_FILES)).toMatchObject({ open: false, state: 'done', closedAt: '2026-11-27T16:15:00.000Z', opening: 2 });
   });
 
   it('reads a task of an older reader, which prints no reopens', () => {

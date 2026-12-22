@@ -398,7 +398,7 @@ export class Members implements RecordSource, CheckoutSource {
   /**
    * The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS9): true from the end of a
    * restatement opened on the link still held, false from a link's end or a restatement's opening, the moments `onSeen`
-   * tells. While it is false the records held are what a link left behind, and prove nothing of a session turned private.
+   * tells. While it is false the records held are what a link left behind, and prove nothing of whose a session is now.
    */
   linked(): boolean {
     return this.#linked;

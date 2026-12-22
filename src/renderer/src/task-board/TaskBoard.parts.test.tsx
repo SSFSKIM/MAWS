@@ -56,8 +56,8 @@ function doorHost(changes: Partial<TaskBoardHost> = {}) {
   return host;
 }
 
-// A fresh copy: heard a minute ago, on, not read-only, at set 9, nothing private
-const fresh = (changes: Partial<PartCopy> = {}): PartCopy => ({ listed: ago(60_000), heard: ago(60_000), gone: false, on: true, readOnly: false, set: 9, private: 0, ...changes });
+// A fresh copy: heard a minute ago, on, not read-only, at set 9
+const fresh = (changes: Partial<PartCopy> = {}): PartCopy => ({ listed: ago(60_000), heard: ago(60_000), gone: false, on: true, readOnly: false, set: 9, ...changes });
 
 function part(machine: typeof STUDIO, tasks: BoardTask[], changes: Partial<BoardPart> = {}, closedTasks: BoardTask[] = []): BoardPart {
   const board = snapshot(tasks);
@@ -392,10 +392,9 @@ describe('the stub (S13; KS8; clause 8)', () => {
 });
 
 describe('what a part says of itself (S17; KS9, KS10; clause 9)', () => {
-  it('counts a part’s private records and the records it could not read, one line each at the list’s foot', () => {
-    render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), copy: fresh({ private: 2 }), unread: 1 }), part(LOFT, [T3_LOFT], { host: storeBoardHost(), copy: fresh({ private: 0 }), unread: 3 })]} />);
-    expect([...document.querySelectorAll('[data-task-part="private"], [data-task-part="unread"]')].map((line) => line.textContent)).toEqual([
-      '2 more on studio, from private sessions',
+  it('counts the records a part could not read, one line a part at the list’s foot', () => {
+    render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), unread: 1 }), part(LOFT, [T3_LOFT], { host: storeBoardHost(), unread: 3 })]} />);
+    expect([...document.querySelectorAll('[data-task-part="unread"]')].map((line) => line.textContent)).toEqual([
       '1 task on studio can’t be shown here. Open it on studio.',
       '3 tasks on loft can’t be shown here. Open them on loft.',
     ]);
