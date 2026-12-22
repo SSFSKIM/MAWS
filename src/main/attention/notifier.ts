@@ -52,7 +52,7 @@ import type { EventPayload, NotificationKinds, Settings, SessionDigest } from '@
 import type { AttentionNavigate } from '@shared/ipc/schema/attention';
 import type { MachineRef } from '@shared/machine/ref';
 import { isActionable, waits } from '@shared/attention/kinds';
-import { isAway } from '@shared/triage/place';
+import { isAway, placeInputOf } from '@shared/triage/place';
 import { previewLine } from '@shared/owner/preview';
 import type { emit as emitEvent, emitFrom as emitEventFrom } from '../ipc/events';
 import type { RemoteAttention, RemoteAttentionChange, RemoteMachineAttention } from '../lane-b/remote-attention';
@@ -221,15 +221,19 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
   };
   // The ended turns of sessions put away. The digest tells the end; what the turn said to the person is read from the
   // transcript, mostly a moment later, and takes the session back to them. It is told then, unless they acted meanwhile.
-  const unread = new Map<AppSessionId, { body: string; endedBy: number; person: SessionRecord['person']; state: string | undefined; at: string | undefined }>();
+  const unread = new Map<AppSessionId, { body: string; tellBefore: number; words: string; state: string | undefined; at: string | undefined }>();
+  // What was last said between the session and the person, as the placing rule reads it
+  const wordsOf = (record: SessionRecord): string => {
+    const { addressedAt, promptAt } = placeInputOf({ record, items: [], running: null, activeAt: null, triage: null });
+    return `${addressedAt}\n${promptAt}`;
+  };
   const onRecord = (id: AppSessionId, record: SessionRecord | null) => {
     updateBadge();
     const turn = unread.get(id);
     if (turn === undefined) return;
     const triage = view.triage(id);
-    if (!tellsTurns(record) || now() > turn.endedBy || triage?.state !== turn.state || triage?.at !== turn.at) return void unread.delete(id);
-    const read = record.person?.addressed?.at !== turn.person?.addressed?.at || record.person?.promptAt !== turn.person?.promptAt;
-    if (!read || away(id, record)) return;
+    if (!tellsTurns(record) || now() > turn.tellBefore || triage?.state !== turn.state || triage?.at !== turn.at) return void unread.delete(id);
+    if (wordsOf(record) === turn.words || away(id, record)) return;
     unread.delete(id);
     post({ appSessionId: id, attentionId: null, body: turn.body });
   };
@@ -245,7 +249,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     const body = digest.lastAssistantLine ?? 'Turn finished';
     if (away(digest.appSessionId, record)) { // snoozed or completed: only a wait is told
       const triage = view.triage(digest.appSessionId);
-      unread.set(digest.appSessionId, { body, endedBy: now() + TURN_READ_MS, person: record.person, state: triage?.state, at: triage?.at });
+      unread.set(digest.appSessionId, { body, tellBefore: now() + TURN_READ_MS, words: wordsOf(record), state: triage?.state, at: triage?.at });
       return;
     }
     post({ appSessionId: digest.appSessionId, attentionId: null, body });
@@ -260,7 +264,6 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
   };
 
   // ---- P5 O7 M6: other machines' items ----------------------------------------------------------------------------------
-  const now = deps.now ?? Date.now;
   const startedAt = now();
   /** Each remote item met, by machine and id: raised at most once. */
   const remoteSeen = new Set<string>();
