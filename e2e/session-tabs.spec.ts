@@ -457,3 +457,51 @@ test('two sessions that ask, both in view: a key answers the one it is pressed i
   await expect(asks(side(page))).toBeVisible();
   await expect(mainTabById(page, id), 'the chat was not moved for it').toHaveCount(0);
 });
+
+test('every tool of the "+" menu is drawn in both places, as one view that a move keeps', async () => {
+  test.setTimeout(180_000);
+  const page = await start();
+  await go(page, 'Harness A');
+  await openSurface(page, 'Files'); // the right sidebar stays open under what comes and goes
+  const files = (await side(page).locator('[data-tab-id]').first().getAttribute('data-tab-id'))!;
+  const chat = `session:${await addressed(page, 'A')}`;
+  const add = mainTabs(page).getByRole('button', { name: 'Add a tool' });
+  const another = page.getByRole('menuitem', { name: /Harness B/ });
+  await add.click();
+  await expect(another).toBeVisible();
+  const names = (await page.getByRole('menu').getByRole('menuitem').allTextContents()).filter((name) => !name.includes('Harness B'));
+  await page.keyboard.press('Escape');
+  expect(names).toEqual(expect.arrayContaining(['Agents', 'Peers', 'Review', 'Terminal', 'Files', 'Background', 'Session info', 'Tasks', 'Sheet', 'Source control', 'Side', 'Artifacts', 'Browser']));
+
+  // Files is open already, so its item brings that tab forward: the two moves are made with it, from the right
+  await choose(page, sideTabById(page, files), 'Move to main space');
+  const tree = (scope: Locator) => scope.locator(`[data-tab-body="${files}"] > div > :first-child`).first();
+  await mark(tree(main(page)));
+  await choose(page, mainTabById(page, files), 'Move to right sidebar');
+  expect(await marked(tree(side(page))), 'Files: the same view').toBe(true);
+
+  for (const name of names.filter((one) => one !== 'Files')) await test.step(name, async () => {
+    await add.click();
+    await page.getByRole('menuitem', { name, exact: true }).click();
+    const opened = async (scope: Locator) => (await scope.locator('[data-tab-id]').evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')!))).filter((id) => id !== chat && id !== files);
+    await expect.poll(() => opened(mainTabs(page)), { message: `${name} in the main space` }).toHaveLength(1);
+    const [id] = await opened(mainTabs(page));
+    const view = (scope: Locator) => scope.locator(`[data-tab-body$="${id}"] > div > :first-child`).first();
+    const drawn = async (scope: Locator, place: string) => {
+      await expect(view(scope), `${name} drawn ${place}`).toBeVisible();
+      const box = (await view(scope).boundingBox())!;
+      expect([box.width > 200, box.height > 100], `${name} fills its place ${place}: ${box.width} × ${box.height}`).toEqual([true, true]);
+    };
+    await drawn(main(page), 'in the main space');
+    await mark(view(main(page)));
+    await choose(page, mainTabById(page, id!), 'Move to right sidebar');
+    await drawn(side(page), 'on the right');
+    expect(await marked(view(side(page))), `${name}: the same view on the right`).toBe(true);
+    await choose(page, sideTabById(page, id!), 'Move to main space');
+    await drawn(main(page), 'in the main space again');
+    expect(await marked(view(main(page))), `${name}: the same view back in the main space`).toBe(true);
+    await choose(page, mainTabById(page, id!), 'Close');
+    await expect(mainTabById(page, id!)).toHaveCount(0);
+  });
+  expect(launch!.consoleErrors(), 'the console stays free of errors').toEqual([]);
+});
