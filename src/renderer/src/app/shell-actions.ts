@@ -26,6 +26,7 @@ import { pinRemote } from '../lane-b/remote-reading'; // P5 O8 M6a
 import { focusRegion, focusSidebar, stepTab } from '../keymap/shell-navigation';
 import { toggleKeyboardShortcuts } from '../keymap/KeyboardShortcuts';
 import { toggleSidebar } from './shell-view';
+import { archive, complete } from '../triage/acts';
 import { toggleSessionCards, toggleSurface } from '../panel/SurfaceRow';
 
 export function registerShellActions(client: MawsBridge = ipc): () => void {
@@ -69,6 +70,10 @@ export function registerShellActions(client: MawsBridge = ipc): () => void {
       const tab = tabOnScreen(layout()); // UX wave U7b (§N): nothing behind a page
       if (tab?.kind === 'session') await setSessionUnread(tab.appSessionId, true, client);
     }),
+    ...([['session.complete', complete], ['session.archive', archive]] as const).map(([id, run]) => registerAction(id, () => {
+      const tab = tabOnScreen(layout());
+      if (tab?.kind === 'session') void run(tab.appSessionId);
+    })),
     registerAction('tab.reopen', reopenTab),
     // W5: ⌘0, the View menu and the palette open the floating Overview, or bring focus back to it when it is open.
     registerAction('tab.overview', () => {

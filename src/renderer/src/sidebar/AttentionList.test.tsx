@@ -3,7 +3,7 @@
 // it. What is placed where is `triage/places.test.ts`'s, the order inside each list `arrange.test.ts`'s.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { item, record } from '../../../../test/support/builders';
@@ -105,6 +105,18 @@ describe('the four lists', () => {
     await userEvent.click(heading('Needs attention'));
     expect(rows('attention')).toEqual([]);
     expect(useSidebarView.getState().state.open).toEqual(['working']);
+  });
+
+  // Its heading is stuck in view wherever the list stands, so a list opened below the sidebar's end would show nothing
+  it('brings a list into view as it is opened, and moves nothing as one is closed', async () => {
+    const shown: Element[] = [];
+    Element.prototype.scrollIntoView = function scrolled(this: Element) { shown.push(this); };
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, 'scrollIntoView'));
+    view();
+    await userEvent.click(heading('Working'));
+    expect(shown).toEqual([within(list('working')).getByRole('group', { name: 'Working' })]);
+    await userEvent.click(heading('Working'));
+    expect(shown).toHaveLength(1);
   });
 
   it('keeps what has been quiet for three days folded inside Snoozed, counted apart', async () => {

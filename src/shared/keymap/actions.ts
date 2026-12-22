@@ -125,6 +125,9 @@ export const ACTIONS = {
   'session.previous':    { title: 'Previous session', chord: 'Cmd+Shift+[', sink: 'menu', menu: 'go', scope: 'app' },
   'session.next':        { title: 'Next session', chord: 'Cmd+Shift+]', sink: 'menu', menu: 'go', scope: 'app' },
   'session.markUnread':  { title: 'Mark session unread', chord: 'Cmd+Alt+U', sink: 'menu', menu: 'go', scope: 'app' },
+  // the attention sidebar (2026-12-22): the acts its rows have, for the session on screen
+  'session.complete':    { title: 'Complete session', chord: null, sink: 'menu', menu: 'go', scope: 'app' },
+  'session.archive':     { title: 'Archive session', chord: null, sink: 'menu', menu: 'go', scope: 'app' },
   'attention.next':       { title: 'Next Needs-you',              chord: 'Cmd+Shift+J',  sink: 'menu', menu: 'go',   scope: 'app' },
   // UX wave U3b, landing 2 (decision 20; Interfaces §I): the focused session pane's previous and next prompt, a group of
   // their own after Next Needs-you. No rebinding while build F may run

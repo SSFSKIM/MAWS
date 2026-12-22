@@ -68,7 +68,7 @@ export function AttentionList({ lists, tally, unlisted, open, nameOf, reconnecti
       {stick === 1 && <div aria-hidden className="h-2" />}
       <Heading id={listNodeId(key)} labelId={`list-${key}`} label={PLACE_WORDS[key]} count={tally[key]} hint={hints[key]} spoken={hints[key] ?? undefined} open={open.has(key)} level={1} place={key} strong stick={stick} onToggle={onToggle} />
       {open.has(key) && (
-        <div role="group" aria-labelledby={`list-${key}`} className="pb-1.5 [&_[data-tree-id]]:[scroll-margin:var(--clear)]" style={{ '--clear': clearOfHeadings(stick) } as CSSProperties}>
+        <div role="group" aria-labelledby={`list-${key}`} className="pb-1.5 [scroll-margin:var(--clear)] [&_[data-tree-id]]:[scroll-margin:var(--clear)]" style={{ '--clear': clearOfHeadings(stick) } as CSSProperties}>
           {body(key)}
         </div>
       )}
