@@ -9,6 +9,8 @@ type Table = Readonly<Record<string, Verdict>>;
 const drawn = (names: string): Table => Object.fromEntries(names.split(/\s+/).filter(Boolean).map((name) => [name, 'drawn' as const]));
 const out = (reason: string, names: string): Table => Object.fromEntries(names.split(/\s+/).filter(Boolean).map((name) => [name, `left out: ${reason}` as const]));
 const TERMINAL = 'the terminal alone asks it';
+// 2.1.337 cli.pretty.js:628350 takes it off every tree but a terminal's; d.ts BoxProps `overflowY` says the same.
+const UNSENT = 'the engine takes it off a desktop’s tree before sending it, so Claude Desktop never has it either: the whole pane scrolls';
 const ENGINE = 'the engine’s own work, which no surface raises or answers';
 const LATER = (unit: string) => `it comes with ${unit} of the mod client repair`;
 
@@ -26,7 +28,7 @@ export const PROPS: Readonly<Record<string, Table>> = {
     ...drawn('key hover position top left right bottom anchor display flexDirection flexGrow flexShrink flexWrap alignItems alignSelf justifyContent gap columnGap rowGap width height minWidth minHeight'),
     ...drawn('margin marginX marginY marginTop marginBottom marginLeft marginRight padding paddingX paddingY paddingTop paddingBottom paddingLeft paddingRight'),
     ...drawn('borderStyle borderColor borderDimColor backgroundColor overflow overflowX mono blur'),
-    ...out('the terminal’s alone; elsewhere the engine has the whole tree scroll', 'overflowY'),
+    ...out(UNSENT, 'overflowY'),
   },
   Text: drawn('hover color backgroundColor dimColor size weight mono tabular bold italic underline strikethrough inverse dir wrap maxLines'),
   Button: { ...drawn('key label hotkey plain dimColor variant role autoFocus hover onPress'), ...out('a chord of the engine’s keymap, which MAWS has none of', 'action') },
@@ -60,7 +62,7 @@ export const VALUES: Readonly<Record<string, Table>> = {
   'Box.justifyContent': drawn('flex-start center flex-end space-between space-around space-evenly'),
   'Box.overflow': drawn('visible hidden'),
   'Box.overflowX': drawn('visible scroll'),
-  'Box.overflowY': out('the terminal’s alone; elsewhere the engine has the whole tree scroll', 'scroll'),
+  'Box.overflowY': out(UNSENT, 'scroll'),
   'Box.display': drawn('flex none'),
   'Text.size': drawn('caption footnote body heading title'),
   'Text.weight': drawn('regular medium semibold bold'),

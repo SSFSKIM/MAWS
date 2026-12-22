@@ -375,7 +375,7 @@ function InputNode({ node }: { node: Extract<SurfaceNode, { type: 'Input' }> }) 
       {field.refused && <FieldError id={field.errorId} />}
       {submitLabel ? (
         // Enter's act for the pointer, which leaves the keyboard in the field
-        <button type="button" tabIndex={-1} onMouseDown={(event) => event.preventDefault()} onClick={field.submit} className={BUTTON}>{submitLabel}</button>
+        <button type="button" tabIndex={-1} aria-label={submitLabel} onMouseDown={(event) => event.preventDefault()} onClick={field.submit} className={BUTTON}>{submitLabel}</button>
       ) : (
         focused && <span className="shrink-0">{SURFACE_COPY.submit}</span>
       )}

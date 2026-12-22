@@ -93,7 +93,7 @@ const SCHEMAS = {
   Progress: z.looseObject({ type: z.literal('Progress'), props: z.looseObject({ label: str.trim().min(1), value: z.number().optional().catch(undefined), max: z.number().optional().catch(undefined), valueText: opt, color: opt }) }),
   Client: z.looseObject({
     type: z.literal('Client'),
-    props: z.looseObject({ key: str.min(1).max(256), module: str.min(1).max(256), props: z.unknown(), width: size.optional().catch(undefined), height: size.optional().catch(undefined), flexGrow: z.number().finite().optional().catch(undefined), autoFocus: flag.catch(undefined) }),
+    props: z.looseObject({ key: str.min(1).max(256), module: str.min(1).max(256), props: z.unknown().optional(), width: size.optional().catch(undefined), height: size.optional().catch(undefined), flexGrow: z.number().finite().optional().catch(undefined), autoFocus: flag.catch(undefined) }),
     client: z.looseObject({ plugin: str.min(1).max(256) }),
   }),
 };

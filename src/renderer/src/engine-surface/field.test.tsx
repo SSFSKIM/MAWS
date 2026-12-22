@@ -42,7 +42,7 @@ function mask({ handler, asks }: { handler: number; asks: number }) {
   const client = {
     ...fake.client,
     invoke: (async (method: string, input: { viewport?: { columns: number } }) => {
-      if (method !== 'session.ui.render') return { ok: true, value: undefined };
+      if (method !== 'session.ui.render') return { ok: true, value: { offset: null, followEnd: false } }; // the place's scroll
       const fresh = input.viewport !== undefined;
       await later(asks);
       const value = DOT.repeat((fresh ? secret : settled).length);
