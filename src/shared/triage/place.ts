@@ -173,13 +173,17 @@ export function placeInputOf({ record, items, running, activeAt, triage, shown }
   // The live stream knows of failures the transcript does not hold (a turn stopped at a limit). A seen one is retired
   // from the person's list and stays the session's last word until they answer it.
   const failed = later(...items.filter((item) => item.kind === 'error').map((item) => item.createdAt));
-  const errorAt = later(person?.error?.at, ms(failed) > ms(promptAt) ? failed : null);
+  const lookAt = later(record.lastSeen.at, person?.presentAt);
+  // A failure that may lie further back than the reader looks stands until the person has looked: what it shows them is
+  // all there is to know.
+  const maybe = ms(person?.errorUnsure) > ms(lookAt) ? person?.errorUnsure : null;
+  const errorAt = later(person?.error?.at, ms(failed) > ms(promptAt) ? failed : null, maybe);
   // Where the transcript's facts are not known, or may have missed a word to the person, it counts as said: the person
   // looks once too often rather than never.
   const addressedAt = person !== undefined ? later(person.addressed?.at, person.unsure) : record.unread && activeAt !== null ? new Date(activeAt).toISOString() : null;
   return {
     archived: record.archived, pinned: record.pinned, waits: waitsOf(items, record.held), errorAt, addressedAt, promptAt,
-    lookAt: later(record.lastSeen.at, person?.presentAt), running, activeAt, triage, ...(shown && { shown }),
+    lookAt, running, activeAt, triage, ...(shown && { shown }),
   };
 }
 
