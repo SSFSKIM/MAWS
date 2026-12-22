@@ -319,6 +319,18 @@ describe('the notice (T5)', () => {
 });
 
 describe('readStoreTask', () => {
+  it('reads a task whose closings do not read with no opening, so its record is sent as printed and carries no notice', () => {
+    for (const closings of ['none', null, [null], [['done']]]) {
+      const printed = { ...OPEN_BLOCKING, closings };
+      const task = readStoreTask(printed, 9);
+      expect(task).toMatchObject({ id: 't1', open: true, blocking: true, opening: null });
+      expect(taskNotice(task!)).toBeUndefined();
+      const record = taskRecord(printed, task!, false, 9);
+      expect('notice' in record.envelope).toBe(false);
+      expect((record.body as TaskBody).task).toEqual(printed);
+    }
+  });
+
   it('reads what the kind needs of a task', () => {
     expect(read(LIST.tasks![1]!)).toEqual({ id: 't2', open: true, state: 'open', blocking: false, title: 'Rotate the signing key', opening: 1, closedAt: null, deferred: false, files: [], more: 0, linked: [] });
     expect(read(CLOSED_WITH_FILES)).toMatchObject({ open: false, state: 'done', closedAt: '2026-11-27T16:15:00.000Z', opening: 2 });
@@ -345,7 +357,6 @@ describe('readStoreTask', () => {
       ['no title', { ...OPEN_BLOCKING, title: '' }],
       ['outcomes that are not a list', { ...OPEN_BLOCKING, outcomes: {} }],
       ['no outcomes', without(OPEN_BLOCKING, 'outcomes')],
-      ['closings that are not a list', { ...OPEN_BLOCKING, closings: 'none' }],
       ['no comments', without(OPEN_BLOCKING, 'comments')],
       ['no files of its own from a reader that prints them', without(OPEN_BLOCKING, 'files')],
       ['no files on a comment from a reader that prints them', { ...CLOSED_WITH_FILES, comments: [without((CLOSED_WITH_FILES.comments as Task[])[0]!, 'files')] }],

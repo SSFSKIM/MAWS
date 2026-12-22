@@ -40,7 +40,7 @@ export type StoreTask = {
   state: string; // for the stub
   blocking: boolean; // class === 'blocking'
   title: string;
-  opening: number; // T5's e: one more than the done closings (outcomes of kind done, set 9's closings) less the human's reopens of a done
+  opening: number | null; // T5's e: one more than the done closings (outcomes of kind done, set 9's closings) less the human's reopens of a done; null where the closings do not read
   closedAt: string | null; // closed.at
   /**
    * H5's MS14: a deferral stands at this read, as the reader judged it by the machine's date: `deferred` an object, from
@@ -64,7 +64,7 @@ const isTime = (value: unknown): value is string => typeof value === 'string' &&
 const listOf = (value: unknown): Obj[] | null => (Array.isArray(value) && value.every(isObj) ? value : null);
 /**
  * A list a reader of an older set leaves out, and the set's schema otherwise requires: `reopens`, before version 6, and
- * `closings`, before 9. One that is there and is no list of objects does not read, since T5's opening is counted from both.
+ * `closings`, before 9. Null where one is there and is no list of objects.
  * (`files`, absent before 7, is read only from a reader of 7 or later, which prints it on every holder.)
  */
 const laterListOf = (value: unknown): Obj[] | null => (value === undefined ? [] : listOf(value));
@@ -145,13 +145,14 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
   const reopens = laterListOf(printed.reopens);
   const comments = listOf(printed.comments);
   const closings = laterListOf(printed.closings);
-  if (outcomes === null || reopens === null || comments === null || closings === null) return null;
+  if (outcomes === null || reopens === null || comments === null) return null;
 
   // T5: every done of a task open now was undone by one reopen, the human's (in `reopens`) or a session's (not there).
   // A done is an outcome of kind `done` (the human's, another session's at set 9) or, at set 9, an entry of `closings`
   // (the target's own done and the human's dismissal, which make no outcome); the two never record the same closing,
-  // and a reader before set 9 prints no `closings`
-  const dones = outcomes.filter((outcome) => outcome.kind === 'done').length + closings.filter((entry) => entry.how === 'done').length;
+  // and a reader before set 9 prints no `closings`. Closings that do not read leave the opening unknown and fail this
+  // task's notice alone, never the board: a notice under a guessed opening could be one already pushed
+  const dones = closings === null ? null : outcomes.filter((outcome) => outcome.kind === 'done').length + closings.filter((entry) => entry.how === 'done').length;
   const undone = reopens.filter((reopen) => isObj(reopen.was) && reopen.was.how === 'done').length;
 
   let files: StoreBytes[] = [];
@@ -167,7 +168,7 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
     state,
     blocking: printed.class === 'blocking',
     title,
-    opening: Math.max(0, dones - undone) + 1,
+    opening: dones === null ? null : Math.max(0, dones - undone) + 1,
     closedAt: open ? null : ((closed as Obj).at as string),
     deferred: setTakesDefer(set ?? undefined) && isObj(printed.deferred),
     files: files.slice(0, STORE_RECORD_MAX_FILES),
@@ -188,9 +189,9 @@ export function taskNoticeId(task: string, opening: number): string {
   return createHash('sha256').update(`maws-task-notice-v1:${task}:${opening}`).digest('hex').slice(0, 32);
 }
 
-/** T5: a task's notice while it is open and blocking, a deferral standing or not; its line is the title, cut. */
+/** T5: a task's notice while it is open and blocking, a deferral standing or not, and its opening is known; its line is the title, cut. */
 export function taskNotice(task: StoreTask): StoreNotice | undefined {
-  return task.open && task.blocking ? { id: taskNoticeId(task.id, task.opening), line: cutTitle(task.title) } : undefined;
+  return task.open && task.blocking && task.opening !== null ? { id: taskNoticeId(task.id, task.opening), line: cutTitle(task.title) } : undefined;
 }
 
 /**
