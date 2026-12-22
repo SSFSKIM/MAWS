@@ -18,14 +18,17 @@ const words = (text: string): SurfaceNode => ({ type: 'Text', props: {}, childre
 const button = (label: string, props: { role?: 'dismiss' } = {}, plugin = 'p'): SurfaceNode => ({ type: 'Button', props: { key: label, label, ...props }, press: { plugin, handle: 1 } });
 const field: SurfaceNode = { type: 'Input', props: { key: 'reply' }, press: { plugin: 'p', handle: 2 } };
 
-// The parts of a laid out row, left to right: each part's words, its Buttons' labels among them
-const parts = (node: SurfaceNode): string[] => (typeof node !== 'string' && 'children' in node ? node.children! : []).map((child) => textOf(child).trim().replace(/\s+/g, ' '));
+// A laid out row's words, its controls and, at the far end, its dismiss
+const kids = (node: SurfaceNode | undefined): Kids => (node !== undefined && typeof node !== 'string' && 'children' in node ? node.children! : []);
+const parts = (node: SurfaceNode): string[] => {
+  const [flow, ...dismiss] = kids(node);
+  return [...kids(flow), ...dismiss].map((child) => textOf(child).trim().replace(/\s+/g, ' '));
+};
 
 describe('a row of the band', () => {
   it('puts the Buttons that end it apart from the words before them', () => {
     expect(parts(shapedRow(box({ gap: 'sm' }, words('BAND'), words('cols 84'), button('Press'))))).toEqual(['BAND cols 84', 'Press']);
     expect(parts(shapedRow(box({}, 'Ready ', box({ marginLeft: 1 }, button('Go')), ' ', button('Stop'))))).toEqual(['Ready', 'Go Stop']);
-    expect(parts(shapedRow(box({}, field, button('Send'))))).toEqual(['', 'Send']);
     // the only thing in a Box of margins
     expect(parts(shapedRow(box({ marginTop: 1 }, box({}, words('BAND'), button('Press')))))).toEqual(['BAND', 'Press']);
   });
@@ -38,7 +41,11 @@ describe('a row of the band', () => {
 
   it('stands a dismiss at the far end, past the Buttons', () => {
     const row = shapedRow(box({}, words('Saved'), button('Undo'), button('Close', { role: 'dismiss' })));
-    expect(parts(row)).toEqual(['Saved Undo', 'Close']);
+    expect(parts(row)).toEqual(['Saved', 'Undo', 'Close']);
+  });
+
+  it('that holds a field keeps it where it was, the room before the Buttons between them', () => {
+    expect(shapedRow(box({ gap: 'sm' }, field, button('Send')))).toMatchObject({ children: [field, { type: 'Box', props: { flexGrow: 1 } }, button('Send')] });
   });
 
   it('keeps the nodes a press is sent for as they came', () => {
@@ -79,7 +86,7 @@ describe('several mods’ rows in one band', () => {
     expect(band(row('one'), box({}), row('two')).children.map(parts)).toEqual([['one', 'one go'], [], ['two', 'two go']]);
     expect(band(row('one')).children.map(parts)).toEqual([['one', 'one go']]);
     // words of one mod are never drawn beside another's Buttons
-    expect(band(words('one'), box({}, button('two go', {}, 'two'))).children.map(parts)).toEqual([['one'], ['two go']]);
+    expect(band(words('one'), box({}, button('two go', {}, 'two'))).children).toEqual([words('one'), box({}, button('two go', {}, 'two'))]);
   });
 });
 
@@ -94,13 +101,41 @@ describe('the band on screen', () => {
   });
   afterEach(cleanup);
 
+  const attached = () => act(() => useSessions.getState().applyStatus({ appSessionId: ID, status: { ...status(BARE), appSessionId: ID, uiSurface: { clientId: 'maws-main' } } }, TEST_MACHINE));
+
+  it('keeps the field a person types in, and a focused Button, as Buttons come and go beside them', async () => {
+    const send = button('Send'), close = button('Close', { role: 'dismiss' });
+    let tree = box({}, field);
+    fake = fakeClient({ 'session.ui.render': () => ({ tree, props: {}, rewritten: false, hooked: true, drawnBy: ['p'] }) });
+    attached();
+    let working = false;
+    const view = render(<PluginBand appSessionId={ID} working={working} />);
+    const draw = async (next: SurfaceNode) => {
+      tree = next;
+      view.rerender(<PluginBand appSessionId={ID} working={(working = !working)} />);
+      await act(async () => {});
+    };
+    const input = await screen.findByRole('textbox', { name: 'reply' });
+    act(() => input.focus());
+    for (const buttons of [[send], [send, close], [close], []]) {
+      await draw(box({}, field, ...buttons));
+      expect(screen.queryAllByRole('button', { name: /Send|Close/ })).toHaveLength(buttons.length);
+      expect(screen.getByRole('textbox', { name: 'reply' })).toBe(input);
+      expect(document.activeElement).toBe(input);
+    }
+    await draw(box({}, words('Saved'), send));
+    const pressed = screen.getByRole('button', { name: 'Send' });
+    await draw(box({}, words('Saved'), send, close));
+    expect(screen.getByRole('button', { name: 'Send' })).toBe(pressed);
+  });
+
   it('sends a press for the Button as the mod drew it, and keeps the keyboard on it over a redraw', async () => {
     let turn = 1;
     fake = fakeClient({
       'session.ui.render': () => ({ tree: box({ gap: 'sm' }, words(`turn ${turn}`), { ...(button('Hide') as Extract<SurfaceNode, { type: 'Button' }>), press: { plugin: 'p', handle: turn } }), props: {}, rewritten: false, hooked: true, drawnBy: ['p'] }),
       'session.ui.press': () => ({ delivered: true }),
     });
-    act(() => useSessions.getState().applyStatus({ appSessionId: ID, status: { ...status(BARE), appSessionId: ID, uiSurface: { clientId: 'maws-main' } } }, TEST_MACHINE));
+    attached();
     const view = render(<PluginBand appSessionId={ID} working={false} />);
     const hide = await screen.findByRole('button', { name: 'Hide' });
     act(() => hide.focus());

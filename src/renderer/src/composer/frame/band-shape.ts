@@ -6,7 +6,7 @@
 // their hotkeys and their keys are too.
 import type { SiteAnswer, SurfaceNode } from '../../engine-surface';
 import { askedAt, noteAsked } from '../../engine-surface/order';
-import { firstEngineNode, hasInk, type StyleProps } from '../../engine-surface/tree';
+import { carryUndrawn, firstEngineNode, hasInk, type StyleProps } from '../../engine-surface/tree';
 import { bandRows } from './band-rows';
 
 type Box = Extract<SurfaceNode, { type: 'Box' }>;
@@ -24,6 +24,10 @@ const isControl = (node: SurfaceNode): node is Button => typeof node !== 'string
 const isDismiss = (node: SurfaceNode): boolean => isControl(node) && node.props.role === 'dismiss';
 const isWords = (node: SurfaceNode): boolean =>
   typeof node === 'string' || node.type === 'Text' || node.type === 'Markdown' || node.type === 'Link' || ((node.type === 'Box' || node.type === 'fragment') && node.children.every(isWords));
+
+// What a person types or picks in is kept by its element, which React keeps only under the same parents
+const holdsField = (node: SurfaceNode): boolean =>
+  typeof node !== 'string' && (node.type === 'Input' || node.type === 'Select' || node.type === 'Client' || ('children' in node && node.type !== 'Button' && node.children!.some(holdsField)));
 
 /** What stands in Boxes that hold it alone and add no more than a margin. */
 function within(node: SurfaceNode): SurfaceNode {
@@ -46,16 +50,22 @@ function controlsOf(node: SurfaceNode): SurfaceNode[] | null {
 // One mod's controls beside its own words: where another mod's drawing is among them they are not of one row
 const ofOneMod = (controls: readonly SurfaceNode[]): boolean => new Set(controls.filter(isControl).map((control) => control.press.plugin)).size === 1;
 
-/** The words left, the controls at the right edge. `aligned` is how the mod aligned its row, if it did. */
-function apart(row: Box, words: SurfaceNode, controls: readonly SurfaceNode[], aligned: StyleProps): SurfaceNode {
+// A row's own name and its margins to the sides; the room above and under it is the band's
+const outside = (row: Box): StyleProps => Object.fromEntries(Object.entries(row.props).filter(([name]) => name === 'key' || name === 'marginX' || name === 'marginLeft' || name === 'marginRight'));
+
+/**
+ * The words left, the controls at the right edge, in the same Boxes with a dismiss and without one, so a Button keeps the
+ * keyboard as one comes. `aligned` is how the mod aligned its row, if it did; `line` names the Box the controls stood in.
+ */
+function apart(row: Box, words: SurfaceNode, controls: readonly SurfaceNode[], aligned: StyleProps, line?: StyleProps[string]): SurfaceNode {
   const dismiss = controls.find(isDismiss);
   const rest = controls.filter((control) => control !== dismiss);
   const flow: StyleProps = { flexWrap: 'wrap', gap: 'sm', ...aligned };
-  const line = [words, ...(rest.length === 0 ? [] : [box(flow, rest)])];
-  const across: StyleProps = Object.fromEntries(Object.entries(row.props).filter(([name]) => name === 'key' || name === 'marginX' || name === 'marginLeft' || name === 'marginRight'));
-  if (dismiss === undefined) return { ...row, props: { ...across, ...flow }, children: line };
-  return { ...row, props: { ...across, columnGap: 'sm', alignItems: 'flex-start' }, children: [box({ flexGrow: 1, ...flow }, line), dismiss] };
+  const parts = [words, ...(rest.length === 0 ? [] : [box({ ...(line !== undefined && { key: line }), ...flow }, rest)])];
+  return { ...row, props: { ...outside(row), columnGap: 'sm', alignItems: 'flex-start' }, children: [box({ flexGrow: 1, ...flow }, parts), ...(dismiss === undefined ? [] : [dismiss])] };
 }
+
+const keyOf = (node: SurfaceNode) => (isLayout(node) ? node.props.key : undefined);
 
 function shapedLayout(node: SurfaceNode): SurfaceNode {
   if (!isLayout(node)) return node;
@@ -66,7 +76,7 @@ function shapedLayout(node: SurfaceNode): SurfaceNode {
     if (controls === null || !ofOneMod(controls) || !items.slice(0, -1).every(isWords)) return node;
     const props = Object.fromEntries(Object.entries(node.props).filter(([name]) => name !== 'key' && !MARGINS.includes(name)));
     const words = box({ ...props, flexGrow: 1 }, items.slice(0, -1));
-    return apart(node, words, controls, { alignItems: items.length === 2 ? 'center' : 'flex-start' });
+    return apart(node, words, controls, { alignItems: items.length === 2 ? 'center' : 'flex-start' }, keyOf(within(items.at(-1)!)));
   }
   if (flexDirection !== 'row') return node;
   const items = node.children.map(within);
@@ -75,6 +85,10 @@ function shapedLayout(node: SurfaceNode): SurfaceNode {
   if (first === -1 || !controls.every(isControl) || !ofOneMod(controls) || items.slice(0, first).every(isBlank)) return node;
   const space = columnGap ?? gap ?? (justifyContent === 'space-between' ? 'sm' : undefined);
   const aligned: StyleProps = alignItems === undefined ? {} : { alignItems };
+  // a field's row stays the one Box it is without its Buttons, which may come and go as the person types
+  if (items.slice(0, first).some(holdsField)) {
+    return { ...node, props: { ...outside(node), flexWrap: 'wrap', gap: space ?? 'sm', ...aligned }, children: [...node.children.slice(0, first), box({ flexGrow: 1 }, []), ...node.children.slice(first)] };
+  }
   return apart(node, box({ flexGrow: 1, flexWrap: 'wrap', ...(space !== undefined && { columnGap: space }), ...aligned }, node.children.slice(0, first)), controls, aligned);
 }
 
@@ -103,6 +117,9 @@ export function shapedBand({ drawnBy }: Pick<SiteAnswer, 'drawnBy'>, tree: Surfa
   const drawn = rows.map((row) => (alone || hasInk(row) || firstEngineNode(row) !== null ? shapedRow(row) : box({ display: 'none' }, [])));
   const shaped = alone ? drawn[0]! : box({ flexDirection: 'column', gap: 'sm' }, drawn);
   const asked = askedAt(tree);
-  if (asked !== undefined && shaped !== tree) noteAsked(shaped, asked);
+  if (shaped !== tree) {
+    if (asked !== undefined) noteAsked(shaped, asked);
+    carryUndrawn(tree, shaped);
+  }
   return shaped;
 }
