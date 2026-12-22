@@ -31,6 +31,7 @@ import { useViewer } from '../../code/viewer/viewer-store';
 import { byteViewer, type ByteViewerState } from './ByteViewer';
 import { resetArtifactConsole } from './console';
 import { requestArtifactOpen, resetOpenRequests } from './requests';
+import { showing } from '../../../test-support/spaces';
 
 // The frame the viewer last handed its card host, so a case can call what a card thread's artifact row calls
 // (`showVersion`); the host itself is the real one.
@@ -643,21 +644,21 @@ describe('the File viewer', () => {
     names = { 9: 'notes.md' };
     served = { content: '[setup](setup.md)', mime: 'text/markdown' };
     const opened = () => allTabs(useLayout.getState().main).filter((tab) => tab.kind === 'file');
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     mount('file');
     const chip = await screen.findByRole('button', { description: 'setup.md' }); // ticket 815: a path link's path is its tip
     act(() => void fireEvent.click(chip, { metaKey: true }));
     expect(opened()).toEqual([expect.objectContaining({ path: 'setup.md', appSessionId: PAGE_P })]); // not /store/9/setup.md, nor /repo/setup.md
     cleanup();
     useViewer.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     row = rowOf('file', { title: 'notes', sessions: [] });
     useSessions.setState({ records: new Map() });
     mount('file');
     const alone = await screen.findByRole('button', { description: 'setup.md' });
     act(() => void fireEvent.click(alone, { metaKey: true }));
     expect(opened()).toEqual([expect.objectContaining({ path: 'setup.md', appSessionId: null })]);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
   });
 
   it('has no Comment, and its Export menu saves a copy', async () => {

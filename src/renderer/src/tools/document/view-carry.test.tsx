@@ -28,10 +28,11 @@ import { liveBody, SCROLL_SETTLE_MS } from './view-carry';
 import { requestArtifactOpen, resetOpenRequests } from '../artifacts/viewers/requests'; // P4-B4
 import { activeThread, pinnedThread } from '@artifacts/document/editor/comments/plugins';
 import { installResizeObserver } from '../../test-support/resize';
+import { HOME } from '@shared/layout/spaces';
 
 const A = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
 const panel: EditorHostScope = { surface: 'panel', tabId: 'panel-tab-1' };
-const main: EditorHostScope = { surface: 'main', tabId: `artifact:${TEST_MACHINE}:${A}` };
+const main: EditorHostScope = { surface: 'main', space: HOME, tabId: `artifact:${TEST_MACHINE}:${A}` };
 
 let memory: MemoryDocumentHost;
 let off = () => {};

@@ -32,6 +32,7 @@ import { commentDraftOf } from '../document/comment-drafts';
 import { artifactCommentAnchor, useDocumentComments } from '../document/comments';
 import { registerDesignEditor } from './index';
 import type { DesignTabState } from './tab-state';
+import { HOME } from '@shared/layout/spaces';
 
 const PARENT = at('a1111111-1111-4111-8111-111111111111' as AppSessionId);
 const onBoard: CommentedPassage = { threadId: 't1', tabId: 'phone', tabTitle: 'Phone', quote: 'Phone', artifactTarget: 'board' };
@@ -83,7 +84,7 @@ describe('a design opened as its own tab', () => {
   const OWN_BARE = 'a2222222-2222-4222-8222-222222222222' as AppSessionId; // as main's library row names it
   const OWN = at(OWN_BARE);
   const DESIGN = '66666666-6666-4666-8666-666666666666';
-  const scope: EditorHostScope = { surface: 'main', tabId: 'main-tab-1' };
+  const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: 'main-tab-1' };
   // a library row as main answers it (the IPC client validates every answer)
   const row = (over: Partial<LibraryRow>): LibraryRow => ({
     id: DESIGN, kind: 'design', title: 'Launch screens', createdBy: { kind: 'human' }, createdAt: 1, updatedAt: 1, lastViewedAt: null, pinned: false, agentEditsAsSuggestions: false,
@@ -162,7 +163,7 @@ describe('a design opened as its own tab', () => {
 // instead of anchoring a second thread, and the tab's close guard asks before the draft is lost (not on a move).
 describe('a design’s compose card keeps its draft', () => {
   const DESIGN = '66666666-6666-4666-8666-666666666666';
-  const scope: EditorHostScope = { surface: 'main', tabId: 'main-tab-1' };
+  const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: 'main-tab-1' };
   let off = () => {};
   beforeEach(() => {
     resetLibrary();

@@ -21,6 +21,7 @@ import { useViewer } from '../viewer/viewer-store';
 import { EditorDialogs, useEditorDialog } from './EditorDialogs';
 import { registerEditor } from './register'; // E11
 import { runAction } from '../../../keymap/actions-runtime'; // E11
+import { showing } from '../../../test-support/spaces';
 
 // P5 O6 M2: the page's id is an address and its file tabs name their machine; the fake disk (main) is told MAIN_A.
 const MAIN_A = 'app-a' as AppSessionId;
@@ -55,7 +56,7 @@ describe('editor modes', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     useEditorDialog.setState({ open: null });
   });
   afterEach(() => {
@@ -301,7 +302,7 @@ describe('editor modes', () => {
       act(() => view().dispatch({ selection: { anchor: view().state.doc.line(9).to } }));
       runAction('file.commentLine');
       expect(composer).toHaveBeenLastCalledWith(expect.objectContaining({ line: 9 }), { appSessionId: A });
-      useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true }); // no file tab in front
+      useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true }); // no file tab in front
       runAction('file.commentLine');
       expect(composer).toHaveBeenCalledTimes(2);
     });

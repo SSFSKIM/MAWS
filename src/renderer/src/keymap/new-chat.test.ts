@@ -19,6 +19,7 @@ import { allTabs } from '../stores/layout-model';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { closeEmptyChat, createSession, newChat, registerEmptyChats, registerSessionCreator, runAction } from './actions-runtime';
+import { showing } from '../test-support/spaces';
 
 const P = at('proj-here' as ProjectId);
 const Q = at('proj-second' as ProjectId);
@@ -74,7 +75,7 @@ afterEach(() => {
   empty.clear();
   resetRemoteSpawn();
   resetComposerStore();
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
   useSessions.setState({ projects: new Map(), records: new Map(), unstarted: new Map() });
   useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
   delete (window as { maws?: PreloadBridge }).maws;
@@ -432,7 +433,7 @@ describe('closing an empty chat for the person', () => {
   it.each([['refuses', false], ['throws', new Error('main went away')], ['agrees', true]] as const)('keeps the chat’s side tools and their state until main agrees (main %s)', async (_how, answer) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     resetPanelStores();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     disposers.push(connectPanelHost());
     const { tool, probe } = probeTool('t');
     disposers.push(registerPanelTool(tool));

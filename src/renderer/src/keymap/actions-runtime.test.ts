@@ -25,6 +25,7 @@ import {
 } from './actions-runtime';
 import { connectActions } from './dispatcher';
 import { currentSet } from '../stores/layout-model';
+import { showing } from '../test-support/spaces';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const disposers: (() => void)[] = [];
@@ -121,7 +122,7 @@ describe('session creator', () => {
   const NEW = 'app-new-1' as AppSessionId;
   afterEach(() => {
     disposers.splice(0).forEach((off) => off());
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     useSessions.setState({ unstarted: new Map() });
     resetComposerStore(); // W9 (H3): no focus mark outlives its case
   });
@@ -214,7 +215,7 @@ describe('the current project', () => {
   const front = (id: AppSessionId) => useLayout.getState().openTab({ kind: 'session', appSessionId: id });
   const records = (...entries: [AppSessionId, ProjectId | null][]) => new Map(entries.map(([id, projectId]) => [id, record(id, { projectId })]));
   afterEach(() => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     useSessions.setState({ projects: new Map(), records: new Map() });
     useMachines.setState({ loaded: new Set() });
     delete (window as { maws?: PreloadBridge }).maws;

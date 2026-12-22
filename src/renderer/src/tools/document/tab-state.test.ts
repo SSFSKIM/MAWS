@@ -23,6 +23,7 @@ import { docPage, dsOverrides } from '@artifacts/document/meta'; // UX wave U10b
 import { DocumentTabState, EXPORT_ACK_WAIT_MS, type DocumentTabDeps } from './tab-state';
 import { EXPORT_COPY } from './header'; // UX wave U10b
 import { pageInForce } from './page'; // UX wave U10b
+import { HOME } from '@shared/layout/spaces';
 
 const A = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
 const row = (fields: Record<string, unknown> = {}) => ({ id: A, kind: 'document', title: 'Launch plan', lastViewedAt: 1_000, agentEditsAsSuggestions: false, revision: 3, ...fields });
@@ -517,14 +518,14 @@ describe('a document tab’s state', () => {
     await ready(state);
     const views = { Panel: () => null, createState: () => null };
     holdArtifactEditorState({ surface: 'panel', tabId: 'view-1' }, A, TEST_MACHINE, 'document', views);
-    holdArtifactEditorState({ surface: 'main', tabId: 'view-2' }, A, other, 'document', views);
+    holdArtifactEditorState({ surface: 'main', space: HOME, tabId: 'view-2' }, A, other, 'document', views);
     try {
       unsent('Monthly?');
       expect(await state.closeGuard()).toBe(canClose);
       expect(w.confirm).toHaveBeenCalledTimes(canClose ? 0 : 1);
     } finally {
       releaseArtifactEditorState({ surface: 'panel', tabId: 'view-1' });
-      releaseArtifactEditorState({ surface: 'main', tabId: 'view-2' });
+      releaseArtifactEditorState({ surface: 'main', space: HOME, tabId: 'view-2' });
     }
   });
 

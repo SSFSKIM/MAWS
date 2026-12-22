@@ -16,6 +16,7 @@ import { useLayout } from '../stores/layout';
 import { allTabs } from '../stores/layout-model';
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { TEST_MACHINE } from '../../../../test/support/machine';
+import { HOME } from '@shared/layout/spaces';
 
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -61,7 +62,7 @@ describe('X32 in a main tab', () => {
 
     render(<Shell />);
     act(() => useLayout.getState().openTab(PREFS));
-    expect(scope).toEqual({ surface: 'main', tabId: PREFS_ID });
+    expect(scope).toEqual({ surface: 'main', space: HOME, tabId: PREFS_ID });
     const row = mainHeader()!;
     expect(row.querySelector('[data-header-title]')!.textContent).toBe('Preferences');
     expect(row.textContent).toContain('All changes saved');
@@ -106,23 +107,23 @@ describe('X32 in a main tab', () => {
     allow = true;
     await user.keyboard('{Delete}');
     await waitFor(() => expect(prefsOpen()).toBe(false));
-    expect(editorHostOf({ surface: 'main', tabId: PREFS_ID }), 'closed, its registration goes').toBeNull();
+    expect(editorHostOf({ surface: 'main', space: HOME, tabId: PREFS_ID }), 'closed, its registration goes').toBeNull();
   });
 
   it('a tab closing or being replaced clears its registration, a direct registerEditorHost included', async () => {
     render(<Shell />);
     act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
-    act(() => void registerEditorHost({ surface: 'main', tabId: 'diagnostics' }, { title: 'Logs' }));
+    act(() => void registerEditorHost({ surface: 'main', space: HOME, tabId: 'diagnostics' }, { title: 'Logs' }));
     expect(mainHeader()?.querySelector('[data-header-title]')?.textContent).toBe('Logs');
     await act(() => requestCloseTab('diagnostics'));
-    expect(editorHostOf({ surface: 'main', tabId: 'diagnostics' }), 'closed').toBeNull();
+    expect(editorHostOf({ surface: 'main', space: HOME, tabId: 'diagnostics' }), 'closed').toBeNull();
     act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
     expect(mainHeader(), 'reopened, the tab starts with no registration').toBeNull();
 
     // A session tab another session replaces (I2's replace in the focused pane).
     const first = idOf('Charter + research');
     act(() => useLayout.getState().openSession(first));
-    const scope: EditorHostScope = { surface: 'main', tabId: `session:${first}` };
+    const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: `session:${first}` };
     act(() => void registerEditorHost(scope, { title: 'Charter notes' }));
     act(() => useLayout.getState().openSession(idOf('Fix sidebar drag')));
     expect(allTabs(useLayout.getState().main).some((t) => t.id === scope.tabId), 'replaced').toBe(false);

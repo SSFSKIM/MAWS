@@ -18,6 +18,7 @@ import { useFiles } from '../files/store';
 import { openFile } from '../open-file';
 import { FileViewer } from './FileViewer';
 import { useViewer } from './viewer-store';
+import { showing } from '../../../test-support/spaces';
 
 // What the HTML frame is given, prop by prop (decision 13: no bridge): the real frame, drawn through a recorder.
 const htmlProps = vi.hoisted(() => [] as Record<string, unknown>[]);
@@ -58,7 +59,7 @@ beforeEach(() => {
   installResizeObserver();
   useViewer.getState().reset();
   useFiles.getState().reset();
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   htmlProps.splice(0);
 });
 afterEach(() => {

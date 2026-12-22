@@ -36,6 +36,7 @@ import { dirname, expandTo, hidden, joinPath, roleOf, rootsFor, rowsOf, sameFile
 import { activeTab, allTabs, currentSet } from '../../../stores/layout-model';
 import { useSetup } from '../../../sessions/store'; // E11
 import { FILES_COPY } from '../copy'; // E11
+import { showing } from '../../../test-support/spaces';
 
 // P5 O6 M2: the page's ids (S, and the panel's A and B) are addresses; the fake main is asked and emits with bare ids.
 const MAIN_S = 'app-a' as AppSessionId;
@@ -1441,7 +1442,7 @@ describe('a file beside the chat as an editor', () => {
   beforeAll(() => import('../viewer/CodeView'));
   beforeEach(() => {
     resetPanelStores();
-    useLayout.setState({ main: mainShowing(B, A) }); // A in front, B's tab beside it: what comes to the front when A goes
+    useLayout.setState({ ...showing(mainShowing(B, A)) }); // A in front, B's tab beside it: what comes to the front when A goes
     resetKeptOpens();
     resetTreeState();
     useViewer.getState().reset();

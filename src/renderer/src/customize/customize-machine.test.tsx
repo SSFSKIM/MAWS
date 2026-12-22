@@ -17,6 +17,7 @@ import { preloadOf } from '../test-support/preload-of';
 import { forgetKeptOperations } from '../widgets/plugins/operation';
 import { mountCustomize } from '../test-support/customize-page';
 import { openDiscover, useCustomizeProject } from './open';
+import { showing } from '../test-support/spaces';
 
 const P = at('project-one' as ProjectId);
 const R = addressOf(OTHER_MACHINE, 'project-b' as ProjectId); // B's project, at the same path as P
@@ -30,7 +31,7 @@ afterEach(() => {
   cleanup();
   forgetKeptOperations();
   useSessions.setState({ projects: new Map(), records: new Map(), engine: new Map() });
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   useMachines.setState({ loaded: new Set() });
   useCustomizeProject.setState({ projectId: undefined }, true);
 });

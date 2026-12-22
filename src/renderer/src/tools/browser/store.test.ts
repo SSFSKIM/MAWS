@@ -12,6 +12,7 @@ import { BROWSER_NOTICE_MS, browser, connectBrowser, dismissNotice, listSession,
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
+import { showing } from '../../test-support/spaces';
 
 const A = 'app-a' as AppSessionId;
 const B = 'app-b' as AppSessionId;
@@ -117,7 +118,7 @@ describe('connectBrowser', () => {
 
   // cua #90 (M3's re-review P3): an options tab main replaced with a page leaves one main tab where there was one
   it('an options tab replaced with a page: the main tab showing it shows the page in place, and no chrome is asked to open one', () => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     const { openTab } = useLayout.getState();
     openTab({ kind: 'browser', appSessionId: A, browserTabId: T1 }); // the options tab, as its own main tab
     openTab({ kind: 'diagnostics' });

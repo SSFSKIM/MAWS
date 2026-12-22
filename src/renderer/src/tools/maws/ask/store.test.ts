@@ -23,6 +23,7 @@ import { connectAsks } from './connect';
 import { surfaceTabs } from '../../../panel/surface-model';
 import { EMPTY_DRAFT, pickOption, setDesignSystem, setOther, setText } from './draft';
 import { applyAskEvents, askSheet, dismissAsk, editDraft, ensureLoaded, resetAskSheets, selectAsk, shownAsk, submitAsk } from './store';
+import { showing } from '../../../test-support/spaces';
 
 const QUESTIONS: AskQuestion[] = [
   { id: 'q1', question: 'Which colour?', modality: 'choice', options: [{ label: 'Red' }, { label: 'Blue' }] },
@@ -346,7 +347,7 @@ describe('connectAsks', () => {
   const tabsOf = () => panelOf(A)?.tabs.map((tab) => tab.toolId);
   const shownSession = () => sessionOfTab(activeTab(useLayout.getState().main));
   const show = async (id: typeof A) => {
-    useLayout.setState({ main: mainShowing(id) });
+    useLayout.setState({ ...showing(mainShowing(id)) });
     await Promise.resolve();
     await Promise.resolve();
   };

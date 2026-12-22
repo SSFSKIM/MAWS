@@ -21,6 +21,7 @@ import { openFile, resetKeptOpens } from '../open-file';
 import { FileViewer } from '../viewer/FileViewer';
 import { useViewer } from '../viewer/viewer-store';
 import { sideFilesViewer } from './register';
+import { showing } from '../../../test-support/spaces';
 
 const A = at('app-a' as AppSessionId); // P5 O6 M2: the page's address; its file tabs name their machine
 const FILE = (path: string) => `file:${TEST_MACHINE}:${path}`;
@@ -37,7 +38,7 @@ describe('unsaved files for the quit guard', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   });
   afterEach(() => {
     cleanup();

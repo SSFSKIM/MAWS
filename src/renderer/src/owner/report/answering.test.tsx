@@ -18,6 +18,7 @@ import { resetOwnerChannelStore, useOwnerChannelStore } from '../../stores/owner
 import { mainShowing } from '../../test-support/panel';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { connectTranscript } from '../../transcript/shell';
+import { showing } from '../../test-support/spaces';
 
 // the page's `ipc` answers before a case sets its client: a module the transcript's shell imports reads `localMachine`
 // as it loads (the terminals store reads the registry's host; the shell reaches it since U3b), before any machine is known
@@ -36,7 +37,7 @@ let disconnect: () => void;
 beforeEach(() => {
   fake = fakeClient({ 'ownerChannel.markRead': undefined });
   hold.client = fake.client;
-  act(() => useLayout.setState({ main: mainShowing(APP) }));
+  act(() => useLayout.setState({ ...showing(mainShowing(APP)) }));
   disconnect = connectTranscript();
 });
 afterEach(() => {

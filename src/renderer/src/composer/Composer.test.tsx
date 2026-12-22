@@ -91,6 +91,7 @@ import { DictationKeys } from './dictation/DictationKeys'; // E9
 import { modelSelector } from '../widgets/ModelSelector'; // P2-F S chip (review)
 import { resetModelRequests } from '../widgets/model'; // P2-F S chip (review)
 import { resetDictationStore, useDictationStore } from './dictation/store'; // E9
+import { showing } from '../test-support/spaces';
 
 // Board ticket 741: the characters the one-writer rule's fold (shared/engine/grant.ts `neutraliseGrant`) goes over, the
 // function itself passed through unchanged
@@ -2970,7 +2971,7 @@ describe('P3-G: a mark-up attached to the session’s draft', () => {
 
   it('a composer with a send in flight refuses Add to chat: the session stays with its drawing and the toast says so; once the send settles it takes it', async () => {
     live(A);
-    useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
+    useLayout.setState({ ...showing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
     mount([{ index: 0, id: A }]);
     await waitFor(() => expect(editorOf().editor.getText()).toBe('keep this thought'));
     await key(editorOf(), { key: 'Enter' }); // the send stays in flight: the editor is busy
@@ -3034,7 +3035,7 @@ describe('P3-G: a mark-up attached to the session’s draft', () => {
     let decode: (() => void) | null = null;
     vi.stubGlobal('createImageBitmap', () => new Promise((resolve) => (decode = () => resolve({ width: 4, height: 4, close: () => {} }))));
     live(A);
-    useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
+    useLayout.setState({ ...showing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
     mount([{ index: 0, id: A }], <MarkupLayer />);
     await waitFor(() => expect(editorOf().editor.getText()).toBe('keep this thought'));
 

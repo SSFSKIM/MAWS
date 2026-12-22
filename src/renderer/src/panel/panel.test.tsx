@@ -14,6 +14,7 @@ import { TRANSFER_COPY } from '../tools/artifacts/copy';
 import { drag, transfer } from '../test-support/drag';
 import { accessibleDescription } from '../test-support/accessible-text';
 import type { PanelTool } from './tool';
+import { showing } from '../test-support/spaces';
 
 const offs: (() => void)[] = [];
 const register = (...tools: PanelTool<ProbeState, unknown>[]) => tools.forEach((t) => offs.push(registerPanelTool(t)));
@@ -106,7 +107,7 @@ describe('surface icons and same-tool tabs', () => {
   it('with no session shown new surfaces are greyed, saying why, but an existing pin remains selectable and a sessionless pin still lands', async () => {
     const user = userEvent.setup();
     register(probeTool('terminal', { title: 'Terminal' }).tool, probeTool('session-info', { title: 'Session info', multiInstance: false }).tool);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, panelPinned: [ref('terminal:pin00000', true)] });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('terminal:pin00000', true)] });
     renderHost();
     expect(icon('Session cards').getAttribute('aria-disabled')).toBe('true');
     expect(accessibleDescription(icon('Session cards'))).toMatch(/^Select a session’s tab to show its cards/);
@@ -126,7 +127,7 @@ describe('surface icons and same-tool tabs', () => {
   it('on the Overview, clicking an open pinned surface hides the column, keeping the pin and what it showed', async () => {
     const user = userEvent.setup();
     register(probeTool('terminal', { title: 'Terminal' }).tool);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, panelPinned: [ref('terminal:pin00000', true)] });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('terminal:pin00000', true)] });
     renderHost();
     await user.click(icon('Terminal'));
     expect(useLayout.getState().panelActiveNoSession).toBe('terminal:pin00000');
@@ -217,7 +218,7 @@ describe('surface icons and same-tool tabs', () => {
     await user.click(screen.getByRole('button', { name: 'Pin Tee' }));
     expect(pinIds()).toEqual([id]);
     expect(useLayout.getState().effectivePanelTabs(A).map((tab) => tab.toolId)).toEqual(['t', 'files', 'log']);
-    act(() => useLayout.setState({ main: mainShowing(B) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(B)) }));
     expect(useLayout.getState().effectivePanelTabs(B).map((tab) => tab.id)).toEqual([id]);
     await user.click(icon('More surfaces'));
     await user.click(screen.getByRole('menuitem', { name: 'Tee' }));

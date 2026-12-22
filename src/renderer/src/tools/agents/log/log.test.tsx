@@ -20,6 +20,7 @@ import { fakeAgentWorkClient } from '../fake-work-client';
 import { agentTranscriptActions, registerAgentTools } from '../index';
 import { LOG_PAGE_BYTES, LOG_WINDOW_PAGES, pageWindow } from './log-model';
 import { COPY_FEEDBACK_MS, logTool, openLog, type LogHandle, type LogParams } from './LogTool';
+import { showing } from '../../../test-support/spaces';
 
 const PATH = '/private/tmp/claude-501/proj/sess/tasks/b53no4rmo.output';
 
@@ -316,14 +317,14 @@ describe('log tool: openLog and openFullLog', () => {
 
   it('openFullLog does nothing when no session is focused and no transcript holds the cell', () => {
     act(() => useSessions.setState({ records: new Map() }));
-    act(() => useLayout.setState({ main: LAYOUT_DEFAULTS.main })); // nothing open
+    act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) })); // nothing open
     expect(() => agentTranscriptActions.openFullLog(cell(shell({ spill: spillOf(PATH) })))).not.toThrow();
     expect(logTabs(A)).toEqual([]);
   });
 
   // No focused pane: the session is the one whose transcript indexes the cell's tool use; a child's key names its parent.
   function unfocusWithTranscript(key: string): void {
-    act(() => useLayout.setState({ main: LAYOUT_DEFAULTS.main })); // nothing open
+    act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) })); // nothing open
     const state = createState(null, null);
     state.index.toolUses.set('toolu_1' as ToolUseId, 'turn-1' as never);
     useTranscriptStore.setState({ entries: { [key]: { state } as never } });

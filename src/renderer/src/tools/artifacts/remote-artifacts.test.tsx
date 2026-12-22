@@ -39,6 +39,7 @@ import { artifactRow, countsOf, libraryRow } from '../../test-support/remote-art
 import { ipc } from '../../ipc/client';
 import { registerDocumentEditor } from '../document';
 import { artifactsTool, openArtifactInPanel, type ArtifactsHandle, type ArtifactsParams } from './ArtifactsTool';
+import { HOME } from '@shared/layout/spaces';
 
 const R = addressOf(OTHER_MACHINE, 'app-r') as AppSessionId; // a session on another machine
 const MAIN_R = 'app-r';
@@ -244,7 +245,7 @@ it('opens and edits each machine’s document when both copies have the same art
     await act(() => main.emit('library.changed', { revision: 2 }, OTHER_MACHINE));
     expect(main.targetsOf('library.get')).toEqual([OTHER_MACHINE, TEST_MACHINE, OTHER_MACHINE]);
     await waitFor(() => {
-      expect(editorHostOf({ surface: 'main', tabId: tab.id })?.title).toBe('Field notes');
+      expect(editorHostOf({ surface: 'main', space: HOME, tabId: tab.id })?.title).toBe('Field notes');
       expect(editorHostOf({ surface: 'panel', tabId: TAB })?.title).toBe('Lab notes');
     });
     act(() => {
@@ -259,7 +260,7 @@ it('opens and edits each machine’s document when both copies have the same art
     expect(tabBody(remote.doc, 'page')?.toString()).not.toContain('Field observation');
   } finally {
     cleanup();
-    releaseArtifactEditorState({ surface: 'main', tabId: tab.id });
+    releaseArtifactEditorState({ surface: 'main', space: HOME, tabId: tab.id });
     for (const handle of handles.splice(0)) artifactsTool.dispose(handle);
     local.destroy();
     remote.destroy();

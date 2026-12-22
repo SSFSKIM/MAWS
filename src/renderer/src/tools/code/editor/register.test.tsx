@@ -29,6 +29,7 @@ import { FileViewer } from '../viewer/FileViewer';
 import { existingViewState, useViewer } from '../viewer/viewer-store';
 import { EditorDialogs, useEditorDialog } from './EditorDialogs';
 import { focusedFile, registerEditor, sideFilesViewer } from './register';
+import { showing } from '../../../test-support/spaces';
 
 const A = at('app-a' as AppSessionId); // P5 O6 M2: the page's address
 const APP = '/r/app.ts';
@@ -48,7 +49,7 @@ describe('editor registrations', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     useEditorDialog.setState({ open: null });
     offs.push(registerEditor());
   });
@@ -677,7 +678,7 @@ describe('a file outside the folders on another machine, closed while its save i
     useFiles.getState().reset();
     useEditorDialog.setState({ open: null });
     overRl2(T);
-    useLayout.setState({ main: mainShowing(T) });
+    useLayout.setState({ ...showing(mainShowing(T)) });
     disk = installDisk({ [OUT]: 'one\n' }, { outside: ['/elsewhere'], names: (appSessionId, path) => appSessionId === 'app-there' && path === OUT });
     offs.push(registerPanelTool(filesTool), registerEditor(), connectSideFiles(sideFilesViewer), connectCodeEvents());
   });

@@ -43,6 +43,7 @@ import { filesTool } from '../files/FilesTool';
 import { currentSet } from '../../../stores/layout-model';
 import { accessibleDescription } from '../../../test-support/accessible-text';
 import { keyboardFocus } from '../../../test-support/keyboard-focus';
+import { showing } from '../../../test-support/spaces';
 
 // UX wave U6b-2: happy-dom knows no `maws-artifact:` scheme, so a file's frame only takes its URL (child-frame navigation off)
 beforeAll(() => void ((window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation.disableChildFrameNavigation = true));
@@ -190,7 +191,7 @@ describe('viewer', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   });
   afterEach(() => {
     cleanup();
@@ -651,7 +652,7 @@ describe('a read-only mount (E2)', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   });
   afterEach(() => cleanup());
 
@@ -686,7 +687,7 @@ describe('a file the transcript names (U6c), from a daemon of the parent pin', (
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   });
   afterEach(() => cleanup());
 
@@ -966,7 +967,7 @@ describe('a file from outside the folders edits and saves (U6e)', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   });
   afterEach(() => {
     cleanup();
@@ -1753,7 +1754,7 @@ describe('a framed file (UX wave U6b-2)', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   });
   afterEach(() => {
     cleanup();
@@ -2130,7 +2131,7 @@ describe('a framed file (UX wave U6b-2)', () => {
 });
 
 describe('open file', () => {
-  beforeEach(() => useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true }));
+  beforeEach(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true }));
 
   it('normalises a path lexically before opening its tab', () => {
     expect(normalizeLexically('/r/src/../README.md')).toBe('/r/README.md');
@@ -2180,7 +2181,7 @@ describe('a file outside the folders on another machine (U6f)', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     resetRemoteLaneBStore();
     forgetOpenedThere();
     forgetStarts();
@@ -2565,7 +2566,7 @@ describe('a file outside the folders on another machine (U6f)', () => {
       fireEvent.click(within(body()!).getByRole('button', { name: 'Open it' }));
       await waitFor(() => expect(reads(main).at(-1)).toMatchObject({ open: true }));
       cleanup();
-      act(() => useLayout.setState({ main: LAYOUT_DEFAULTS.main })); // the tab closed
+      act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) })); // the tab closed
       act(() => useViewer.getState().prune());
       gate.release();
       await settle();
@@ -2624,7 +2625,7 @@ describe('a link in a shown Markdown file, and in a subagent’s transcript (U6b
     useViewer.getState().reset();
     useFiles.getState().reset();
     resetFollows(); // UX wave U6b-4c
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     offs.push(registerPanelTool(filesTool));
   });
   afterEach(() => {
@@ -2753,7 +2754,7 @@ describe('a link followed from a shown Markdown file, or from a subagent’s tra
     useViewer.getState().reset();
     useFiles.getState().reset();
     resetFollows();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     offs.push(registerPanelTool(filesTool));
   });
   afterEach(() => {
@@ -3456,7 +3457,7 @@ describe('the notice of a file that cannot be read (U6b-4b)', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   });
   afterEach(() => {
     cleanup();
@@ -3948,7 +3949,7 @@ describe('the file tab’s bar, cut', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   });
   afterEach(() => cleanup());
   const bar = () => document.querySelector<HTMLElement>('[data-bar-controls]')!.parentElement!;

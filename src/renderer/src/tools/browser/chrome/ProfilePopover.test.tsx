@@ -20,6 +20,7 @@ import { BROWSER_COPY } from '../copy';
 import { coverPane, resetCovering } from '../covering';
 import { browserImport, resetBrowserImport } from '../import/store';
 import { PartitionPill } from './PartitionPill';
+import { showing } from '../../../test-support/spaces';
 
 // P5 O6 M2: the page's id is an address; main (installFakeMain) is asked and answers with the bare MAIN_A.
 const MAIN_A = 'app-a' as AppSessionId;
@@ -37,7 +38,7 @@ let main: ReturnType<typeof installFakeMain>;
 beforeEach(() => {
   resetCovering();
   resetBrowserImport();
-  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, main: LAYOUT_DEFAULTS.main, overviewOpen: false, destination: null, settings: null });
+  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), overviewOpen: false, destination: null, settings: null });
   main = installFakeMain((name) => {
     switch (name) {
       case 'browser.profiles.list':

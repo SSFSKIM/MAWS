@@ -21,6 +21,7 @@ import { useFiles } from '../files/store';
 import { openFile } from '../open-file';
 import { FileViewer } from '../viewer/FileViewer';
 import { useViewer, VIEWER_ENTRIES_MAX } from '../viewer/viewer-store';
+import { showing } from '../../../test-support/spaces';
 
 // P5 O6 M2: the page's ids are addresses and its file tabs name their machine; the fake disk (main) is asked and
 // answers with the bare MAIN_A and MAIN_B.
@@ -67,7 +68,7 @@ describe('editor', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   });
   afterEach(() => {
     cleanup();

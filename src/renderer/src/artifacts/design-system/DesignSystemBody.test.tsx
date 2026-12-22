@@ -19,8 +19,9 @@ import { TEST_MACHINE } from '../../../../../test/support/machine';
 import { artifactReplaceVerdict } from '../../library/ArtifactTab';
 import { DesignSystemBody, savedStateOf } from './DesignSystemBody';
 import { OpenedSystem } from './editor';
+import { HOME } from '@shared/layout/spaces';
 
-const SCOPE: EditorHostScope = { surface: 'main', tabId: 'artifact:ds1' };
+const SCOPE: EditorHostScope = { surface: 'main', space: HOME, tabId: 'artifact:ds1' };
 
 function fakeHandle() {
   const doc = newDoc();

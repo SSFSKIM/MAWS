@@ -40,10 +40,11 @@ import { registerCommentComposer } from '../code/anchor/anchor';
 import { commentDraftOf } from './comment-drafts';
 import { registerDocumentEditor } from './index';
 import type { DocumentTabDeps, DocumentTabState } from './tab-state';
+import { HOME } from '@shared/layout/spaces';
 
 const DOC = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
 const panel: EditorHostScope = { surface: 'panel', tabId: 'panel-tab-1' };
-const main: EditorHostScope = { surface: 'main', tabId: `artifact:${TEST_MACHINE}:${DOC}` };
+const main: EditorHostScope = { surface: 'main', space: HOME, tabId: `artifact:${TEST_MACHINE}:${DOC}` };
 const HOST_BOX = { width: 900, height: 900 };
 
 let memory: MemoryDocumentHost;

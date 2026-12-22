@@ -32,6 +32,7 @@ import { TRANSFER_COPY } from '../tools/artifacts/copy';
 import { coverPane, resetCovering } from '../tools/browser/covering';
 import { PANEL_TAB_DRAG_TYPE, TAB_DRAG_TYPE } from './transfer';
 import { TEST_MACHINE } from '../../../../test/support/machine';
+import { showing } from '../test-support/spaces';
 
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -193,7 +194,7 @@ describe('a main tab dragged onto the panel', () => {
   });
 
   it('the right edge promises no split over an empty main area: a record dropped there fills its one pane', async () => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     act(() => useLayout.getState().setPanelTabs(null, { tabs: [], activeTabId: null }));
     const pin = (() => {
       let pinId = '';

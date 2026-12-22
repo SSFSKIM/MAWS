@@ -20,6 +20,7 @@ import { useViewer } from '../tools/code/viewer/viewer-store';
 import type { Site } from './actions';
 import { fenced, SurfaceTree } from './SurfaceTree';
 import { parseTree, type SurfaceNode } from './tree';
+import { showing } from '../test-support/spaces';
 
 const offs: (() => void)[] = [];
 afterEach(() => {
@@ -408,7 +409,7 @@ describe('a path in a surface’s Markdown (U6b-4b)', () => {
   it('a path outside the folders makes one read, by name, for the site’s session, refused as today', async () => {
     const SESSION = at('app-r2' as AppSessionId);
     offs.push(registerTranscriptActions(codeTranscriptActions));
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     useViewer.getState().reset();
     const fake = draw('See [o](/elsewhere/o.md).', null, SESSION);
     window.maws = fake.client as unknown as PreloadBridge;

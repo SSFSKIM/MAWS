@@ -30,6 +30,7 @@ import { addressOf } from '@shared/machine/address';
 import type { AppSessionId } from '@shared/graph/ids';
 import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
 import { mainShowing } from '../test-support/panel';
+import { showing } from '../test-support/spaces';
 
 // The Pane answer of the fixture (seq 58).
 const PANE_ANSWER = (() => {
@@ -368,7 +369,7 @@ describe('plugin panes of a session on another machine', () => {
 
   it('show the declared reason in their tabs, ask the machine nothing, and close here alone', async () => {
     useSessions.setState({ listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r'), appId: R }]]), listedMachines: new Set([OTHER_MACHINE]) });
-    act(() => useLayout.setState({ main: mainShowing(R) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(R)) }));
     connect({});
     render(<TestHost />);
     act(() => useSessions.getState().applyStatus({ appSessionId: R, status: { ...status(R), uiSurface: { clientId: 'maws-main' } } }, OTHER_MACHINE));

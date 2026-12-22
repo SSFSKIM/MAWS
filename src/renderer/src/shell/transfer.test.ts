@@ -28,12 +28,14 @@ import { requestArtifactOpen, resetOpenRequests, useOpenRequest } from '../tools
 import { recordTranscriptScroll, takeTranscriptCarry } from '../transcript/view/scroll-carry'; // P4-B3 M5
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { dragAccepted, moveArtifactToPanel, moveArtifactToTab, moveFocusedArtifactToPanel, transferRefusal, useCoverState, useTransferRefusal } from './transfer';
+import { HOME } from '@shared/layout/spaces';
+import { showing } from '../test-support/spaces';
 
 const DOC = 'doc-1';
 const OTHER = 'doc-2';
 const artifactTab = (artifactId: string, pinned = false): TabRef => ({ id: tabId({ kind: 'artifact', artifactId, machine: TEST_MACHINE }), kind: 'artifact', artifactId, machine: TEST_MACHINE, pinned });
 const DOC_TAB = artifactTab(DOC);
-const mainScope = (artifactId = DOC): EditorHostScope => ({ surface: 'main', tabId: tabId({ kind: 'artifact', artifactId, machine: TEST_MACHINE }) });
+const mainScope = (artifactId = DOC): EditorHostScope => ({ surface: 'main', space: HOME, tabId: tabId({ kind: 'artifact', artifactId, machine: TEST_MACHINE }) });
 const panelScope = (panelTabId: string): EditorHostScope => ({ surface: 'panel', tabId: panelTabId });
 
 function metadata(artifactId: string, projectId?: ProjectId, machine = TEST_MACHINE): void {
@@ -125,7 +127,7 @@ describe('main → panel', () => {
     const containing = at('project-x' as ProjectId);
     const actual = at('project-y' as ProjectId);
     sessionsIn({ [A]: containing, [B]: actual });
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     if (open) useLayout.getState().openSession(B, { how: 'tab' });
     useLayout.getState().openSession(A, { how: 'tab' }); // the chat in front is of another project
     useLayout.getState().openDestination({ kind: 'library' }); // UX wave U7b: the library is a page, which the artifact's tab leaves
@@ -160,7 +162,7 @@ describe('main → panel', () => {
   it.each([false, true])('Library → artifact → Show in panel targets and activates the remembered session (existing record: %s)', async (existing) => {
     const shared = at('project-x' as ProjectId);
     sessionsIn({ [A]: shared, [B]: shared });
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     useLayout.getState().openSession(A, { how: 'tab' });
     useLayout.getState().openSession(B, { how: 'tab' });
     useLayout.getState().activateTab(sessionTab(A).id); // most recently active, not the neighbour of Library
@@ -184,7 +186,7 @@ describe('main → panel', () => {
     const otherProject = at('project-y' as ProjectId);
     const project = at('project-x' as ProjectId);
     sessionsIn({ [A]: otherProject, [B]: project });
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     useLayout.getState().openSession(A, { how: 'tab' });
     useLayout.getState().openDestination({ kind: 'library' }); // UX wave U7b: the library is a page, which the artifact's tab leaves
     useLayout.getState().openTab({ kind: 'artifact', artifactId: DOC, machine: TEST_MACHINE });
@@ -509,7 +511,7 @@ describe('the right edge’s offer (P4-B3 fix wave)', () => {
   it('a panel record is offered the edge only when main has a tab to split beside', () => {
     const src = addArtifacts(A, DOC);
     const dragging = { source: 'panel' as const, tabId: src, toolId: ARTIFACTS_TOOL_ID, artifactId: DOC };
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     expect(dragAccepted('edge', dragging), 'an empty main: no split to promise').toBe(false);
     expect(dragAccepted('main', dragging), 'its body still takes it').toBe(true);
     useLayout.setState({ main: panes([sessionTab(A)]) });

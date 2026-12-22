@@ -19,6 +19,7 @@ import { A, B, mainShowing, panelOf, probeTool, resetPanelStores } from '../../.
 import { browserTool } from '../BrowserTool';
 import { browser, resetBrowser, sessionTabs } from '../store';
 import { connectBrowserAgent } from './connect';
+import { showing } from '../../../test-support/spaces';
 
 let fake: FakeClient;
 let disconnect: () => void;
@@ -134,7 +135,7 @@ describe('the Browser tool follows the agent', () => {
     await acted(B);
     expect(shows()).toEqual([]);
     expect(browserTabs(B)).toHaveLength(0);
-    useLayout.setState({ main: mainShowing(B) });
+    useLayout.setState({ ...showing(mainShowing(B)) });
     await acted(B);
     expect(browserTabs(B)).toHaveLength(1);
   });
@@ -244,7 +245,7 @@ describe("the window's sequence while main's answer is awaited", () => {
 
   it('the shown session changing during the wait opens nothing', async () => {
     acting(A);
-    useLayout.setState({ main: mainShowing(B) });
+    useLayout.setState({ ...showing(mainShowing(B)) });
     await fake.reply('browser.agent.show', answer(T1));
     expect(browserTabs(A)).toHaveLength(0);
     expect(browserTabs(B)).toHaveLength(0);
@@ -268,8 +269,8 @@ describe("the window's sequence while main's answer is awaited", () => {
 
   it('the shown session changing and coming back during the wait drops the opening', async () => {
     acting(A);
-    useLayout.setState({ main: mainShowing(B) });
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...showing(mainShowing(B)) });
+    useLayout.setState({ ...showing(mainShowing(A)) });
     await fake.reply('browser.agent.show', answer(T1));
     expect(browserTabs(A)).toHaveLength(0);
   });

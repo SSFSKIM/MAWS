@@ -31,6 +31,7 @@ import { useViewer } from '../viewer/viewer-store';
 import { filesTool } from './FilesTool';
 import { useFiles } from './store';
 import { connectSideFiles, fileKey, fileOfTab, keep, placeOpen, sideFileKeys, type OpenRequest, type Placement } from './tabs';
+import { showing } from '../../../test-support/spaces';
 
 const KEY = (path: string, machine = TEST_MACHINE) => `file:${machine}:${path}`;
 const R = addressOf(OTHER_MACHINE, 'app-remote') as AppSessionId; // a session of another machine
@@ -429,7 +430,7 @@ describe('a relative path opens against the session’s working folder (U6b-4b, 
     const X = at('app-unlisted' as AppSessionId);
     withoutRecord(X);
     withRecord(B, { directory: '/r' });
-    useLayout.setState({ main: mainShowing(B) });
+    useLayout.setState({ ...showing(mainShowing(B)) });
     const main = mainFor({ '/r/a.ts': 'a\n' });
     render(<TestHost />);
     act(() => codeTranscriptActions.openFile('src/./a.ts', 4, X));

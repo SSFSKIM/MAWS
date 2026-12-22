@@ -22,6 +22,7 @@ import { TEST_FIXTURE_DIR } from '../../../../test/support/fixtures';
 import { loadScenario, type Scenario } from '../../../../test/support/scenario';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { resetPlaceNotes } from '../side/card/store'; // UX wave U5a
+import { showing } from './spaces';
 
 export function scenarioFile(name: 'nine-sessions' | 'empty' | 'many-sessions'): Scenario {
   return loadScenario(join(TEST_FIXTURE_DIR, `shell/${name}.json`));
@@ -96,7 +97,7 @@ export function resetShellStores(): void {
   useSessions.getState().resetMachine(TEST_MACHINE);
   useLayout.setState({
     regions: LAYOUT_DEFAULTS.regions,
-    main: LAYOUT_DEFAULTS.main,
+    ...showing(LAYOUT_DEFAULTS.main),
     panelPinned: [],
     panelBySession: new Map(),
     panelActiveNoSession: null,

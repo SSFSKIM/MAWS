@@ -24,6 +24,7 @@ import { openInSidebar, resetShellStores } from '../test-support/shell-stores';
 import { Sidebar } from '../sidebar/Sidebar';
 import { CHANNEL } from './copy';
 import { channelOfRow, channelProjects } from './project';
+import { showing } from '../test-support/spaces';
 
 const NORTH = '1f0e2d3c-4b5a-4968-8776-a5b4c3d2e1f0';
 const HUB = '2a3b4c5d-6e7f-4081-9293-a4b5c6d7e8f9';
@@ -106,7 +107,7 @@ describe('has a channel: one rule, the sidebar menus’ answer', () => {
     const answers: Record<string, string | null> = {};
     for (const { key } of rows) {
       answers[key] = await menuAnswer(key);
-      useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+      useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     }
     expect(Object.fromEntries(rows.map(({ key }) => [key, channelOfRow(key, index)]))).toEqual(answers);
     // the cases, named: Channel where the project is the hub's or a .smns project's, and nowhere else

@@ -38,6 +38,7 @@ import { openFile, resetKeptOpens } from '../tools/code/open-file';
 import { FileViewer } from '../tools/code/viewer/FileViewer';
 import { existingViewState, useViewer, VIEWER_ENTRIES_MAX } from '../tools/code/viewer/viewer-store';
 import { moveFileToMain, moveFileToSide, transferRefusal } from './transfer';
+import { showing } from '../test-support/spaces';
 
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -55,7 +56,7 @@ beforeEach(async () => {
   // Review in view beside A's chat, so the column is drawn before a file is beside it (a target for a main tab's drag).
   const review = ref('review:aaaa0001');
   useLayout.setState({
-    main: mainShowing(B, A),
+    ...showing(mainShowing(B, A)),
     panelBySession: new Map([[A, { tabs: [review], activeTabId: review.id }]]),
     panelSurfaces: { version: 2, stacks: { [A]: [review.id] }, pinnedTools: [], contexts: {} },
   });

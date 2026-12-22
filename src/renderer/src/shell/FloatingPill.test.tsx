@@ -34,6 +34,7 @@ import { FloatingCardLayer, SplitCardLayer } from './FloatingCard';
 import { chatPresentation, hideChat, useFloatingCard } from './floating';
 import { drawsBesideTheBox } from './FloatingPill';
 import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
+import { showing } from '../test-support/spaces';
 
 // P5 O6 M2: the page holds addresses; the fake `window.maws` (main) is asked with, and keys its drafts by, the bare ids
 const BARE_A = 'app-a' as AppSessionId;
@@ -69,7 +70,7 @@ beforeEach(() => {
   // Keep the pinned terminal selected for both sessions so switching A/B tests the same live card boundary.
   const terminal = ref('terminal:shared00', true);
   useLayout.setState({
-    main: mainShowing(A),
+    ...showing(mainShowing(A)),
     panelPinned: [terminal],
     panelBySession: new Map([A, B].map((id) => [id, { tabs: [], activeTabId: terminal.id }])),
   });
@@ -113,12 +114,12 @@ it('follows panel selection with a separate editor, draft persistence and submis
   mount();
   await waitFor(() => expect(fake.invoked('session.drafts.get')).toHaveLength(1));
   act(() => void message().editor.commands.insertContent('Alpha private draft'));
-  act(() => useLayout.setState({ main: mainShowing(B) }));
+  act(() => useLayout.setState({ ...showing(mainShowing(B)) }));
   await waitFor(() => expect(message().editor.getText()).toBe('Beta draft'));
   expect(compact().querySelector('[data-composer]')?.getAttribute('data-composer')).toBe(B);
   fireEvent.click(within(compact()).getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(fake.invoked('session.send')).toEqual([{ appSessionId: BARE_B, content: 'Beta draft' }]));
-  act(() => useLayout.setState({ main: mainShowing(A) }));
+  act(() => useLayout.setState({ ...showing(mainShowing(A)) }));
   await waitFor(() => expect(message().editor.getText()).toBe('Alpha private draft'));
 });
 
@@ -256,7 +257,7 @@ it('a session whose machine’s link is not up shows the link’s phase words ab
   act(() => useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: new Date().toISOString(), generation: 0 }, machine('connecting')]));
   registerSlot('composer', () => <div data-testid="composer" data-composer-box="" />); // the composer's place, as a probe: its box alone
   useSessions.setState({ records: new Map([[R, record(R)]]), engine: new Map() });
-  useLayout.setState({ main: mainShowing(R), panelBySession: new Map([[R, { tabs: [], activeTabId: useLayout.getState().panelPinned[0]!.id }]]) });
+  useLayout.setState({ ...showing(mainShowing(R)), panelBySession: new Map([[R, { tabs: [], activeTabId: useLayout.getState().panelPinned[0]!.id }]]) });
   mount();
   const bar = compact();
   const line = bar.querySelector<HTMLElement>('[data-link-phase]');

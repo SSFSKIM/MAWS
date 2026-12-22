@@ -25,6 +25,7 @@ import { artifactReplaceVerdict, registerArtifactTabs } from './ArtifactTab';
 import { connectLibrary, resetLibrary } from './store';
 import { noteDeletedReplica, resetDeletedReplicas } from '../artifacts/deleted-replicas'; // UX wave U10b
 import { deferred } from '../test-support/code'; // UX wave U10b
+import { HOME } from '@shared/layout/spaces';
 
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -149,7 +150,7 @@ describe('an artifact in a main tab', () => {
     await act(() => requestCloseTab(TAB));
     expect(tabOpen()).toBe(false);
     expect(editor.dispose).toHaveBeenCalledWith(state);
-    expect(editorHostOf({ surface: 'main', tabId: TAB })).toBeNull();
+    expect(editorHostOf({ surface: 'main', space: HOME, tabId: TAB })).toBeNull();
 
     // opened again: a new open, a new state
     act(() => openArtifactTab(A));
@@ -248,7 +249,7 @@ describe('an artifact in a main tab', () => {
     expect(main.callsOf('artifacts.get'), 'the host confirms it is gone').toEqual([{ artifactId: A }]);
     expect(editor.dispose).toHaveBeenCalledTimes(1);
     expect(headerTitle(), 'the stale editor header is replaced').toBe('Artifact not found');
-    expect(editorHostOf({ surface: 'main', tabId: TAB })?.closeGuard ?? null, 'no editor guard holds the tab now').toBeNull();
+    expect(editorHostOf({ surface: 'main', space: HOME, tabId: TAB })?.closeGuard ?? null, 'no editor guard holds the tab now').toBeNull();
     await act(() => requestCloseTab(TAB));
     expect(tabOpen()).toBe(false);
     expect(editor.dispose).toHaveBeenCalledTimes(1);

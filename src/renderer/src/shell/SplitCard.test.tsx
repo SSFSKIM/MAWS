@@ -35,6 +35,7 @@ import { builder } from '../transcript/model/test-events';
 import type { TranscriptSource } from '../transcript/source/types';
 import { Transcript } from '../transcript/view/Transcript';
 import { accessibleDescription } from '../test-support/accessible-text';
+import { showing } from '../test-support/spaces';
 
 // The region's controls as the side column's first strip draws them (UX wave U8b, M2), in a header row as before.
 const PanelControls = () => <div data-editor-header><RegionControls hide={() => {}} /></div>;
@@ -339,7 +340,7 @@ describe('the split’s floating card in the Shell', () => {
   it('relaunch: a stored floating split comes back with the card open', async () => {
     const values: Record<string, unknown> = { regions: LAYOUT_DEFAULTS.regions, 'main.tabs': storedMain({ ...splitOf(DIAGNOSTICS), floating: { sessionTabId: S.id } }) };
     const { client } = fakeClient({ 'layout.list': { keys: ['regions', 'main.tabs'] }, 'layout.get': (input: unknown) => ({ value: values[(input as { key: string }).key] ?? null }) });
-    useLayout.setState({ hydrated: false, main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ hydrated: false, ...showing(LAYOUT_DEFAULTS.main) });
     useFloatingCard.setState({ closed: true }); // a moment's choice of the last run, never restored
     shell();
     await act(() => useLayout.getState().hydrate(client, () => true));

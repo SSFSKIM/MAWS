@@ -41,6 +41,7 @@ import { BtwCard } from './BtwCard';
 import { BtwWidget } from './BtwWidget';
 import { registerSidePane } from './register';
 import { btwCardOf, btwUnseen, onSideOperation, openBtwCard, resetSideQuestions, sidePaneOf, useBtwCards, useSidePane } from './store';
+import { showing } from '../test-support/spaces';
 
 // UX wave U6b-4b (R4): the opener the answers' chips call, spied through to the real one, so a case counts its calls
 vi.mock('../tools/code/open-file', async (importOriginal) => {
@@ -188,7 +189,7 @@ describe('the /btw card', () => {
     await screen.findByText('ZEBRA');
     const unseen = () => btwUnseen(btwCardOf(useBtwCards.getState(), B), sidePaneOf(useSidePane.getState(), B).exchanges ?? []);
     expect(unseen()).toBe(true);
-    act(() => useLayout.setState({ main: mainShowing(B) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(B)) }));
     expect(unseen()).toBe(false);
   });
 
@@ -589,7 +590,7 @@ describe('a path in the card’s answer (U6b-4b)', () => {
     useViewer.getState().reset();
     vi.mocked(openFile).mockClear();
     withProcess(A, 'ready');
-    useLayout.setState({ main: mainShowing(B) }); // another session in front
+    useLayout.setState({ ...showing(mainShowing(B)) }); // another session in front
   });
   afterEach(() => unregister());
 

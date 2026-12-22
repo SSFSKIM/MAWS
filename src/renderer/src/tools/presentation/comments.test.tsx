@@ -30,6 +30,7 @@ import { commentDraftOf } from '../document/comment-drafts';
 import { artifactCommentAnchor, useDocumentComments } from '../document/comments';
 import { registerPresentationEditor } from './index';
 import type { DeckTabState } from './tab-state';
+import { HOME } from '@shared/layout/spaces';
 
 const PARENT = at('a1111111-1111-4111-8111-111111111111' as AppSessionId);
 const passage = { threadId: 't1', tabId: 's3', tabTitle: 'slide 3: Plan', quote: 'One path' };
@@ -75,7 +76,7 @@ describe('a deck comment’s anchor', () => {
 // discards the card, and the tab's close guard asks before the draft is lost (not on a move, which keeps the card).
 describe('a deck’s compose card keeps its draft', () => {
   const DECK = '77777777-7777-4777-8777-777777777777';
-  const scope: EditorHostScope = { surface: 'main', tabId: 'main-tab-1' };
+  const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: 'main-tab-1' };
   let off = () => {};
   beforeEach(() => {
     resetLibrary();

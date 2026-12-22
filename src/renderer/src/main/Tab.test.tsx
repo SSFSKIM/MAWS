@@ -34,6 +34,7 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import type { MachineState } from '@shared/ipc/schema/machines'; // the UX wave, U9
 import { useMachines } from '../stores/machines'; // the UX wave, U9
 import { setDocumentHidden } from '../test-support/document-hidden'; // perf-under-load M7
+import { HOME } from '@shared/layout/spaces';
 
 const DECK = '00000000-0000-4000-8000-000000000001';
 const ARTIFACT: TabRef = { id: tabId({ kind: 'artifact', artifactId: DECK, machine: TEST_MACHINE }), kind: 'artifact', artifactId: DECK, machine: TEST_MACHINE, pinned: false };
@@ -114,7 +115,7 @@ describe('Show in panel on an artifact tab', () => {
   it('moves without asking the tab’s own guard', async () => {
     useLayout.setState({ main: showing(sessionTab(A), ARTIFACT) });
     const closeGuard = vi.fn(async () => false);
-    act(() => void registerEditorHost({ surface: 'main', tabId: ARTIFACT.id }, { title: 'Deck', closeGuard }));
+    act(() => void registerEditorHost({ surface: 'main', space: HOME, tabId: ARTIFACT.id }, { title: 'Deck', closeGuard }));
     render(<MainArea />);
     fireEvent.click(await menuItem());
     await waitFor(() => expect(artifactTabOpen()).toBe(false));

@@ -24,6 +24,8 @@ import { A, B, heldBridge, hydrateHeld, panelOf, persisted, resetPanelStores, Te
 import { ARTIFACTS_TOOL_ID, artifactsTool, openArtifactInPanel, type ArtifactsHandle, type ArtifactsParams } from './ArtifactsTool';
 import { ArtifactsSummary } from './Summary';
 import { resetOpenRequests, useOpenRequest } from './viewers/requests';
+import { HOME } from '@shared/layout/spaces';
+import { showing } from '../../test-support/spaces';
 
 // P5 O6 M2: main's rows and the filters it is asked with hold bare ids; the page's A and B are addresses.
 const MAIN_A = bareOf(A);
@@ -637,7 +639,7 @@ describe('restore', () => {
   async function launch(layoutJson: Record<string, unknown>) {
     cleanup();
     resetPanelHost();
-    useLayout.setState({ hydrated: false, regions: LAYOUT_DEFAULTS.regions, main: LAYOUT_DEFAULTS.main, panelPinned: [], panelBySession: new Map(), panelActiveNoSession: null, panelParams: {} });
+    useLayout.setState({ hydrated: false, regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), panelPinned: [], panelBySession: new Map(), panelActiveNoSession: null, panelParams: {} });
     const bridge = heldBridge(layoutJson);
     offs.push(persistLayout(bridge.client), connectPanelHost());
     registerPanelTool(artifactsTool);
@@ -791,7 +793,7 @@ describe('in the panel', () => {
     await settle();
     expect(allTabs(useLayout.getState().main).filter((t) => t.kind === 'artifact')).toMatchObject([{ artifactId: NOTES.id }]);
     expect((instanceOf(tabId)!.state as ArtifactsHandle).snapshot().view).toEqual({ kind: 'list' });
-    expect(heldArtifactEditorState({ surface: 'main', tabId: `artifact:${TEST_MACHINE}:${NOTES.id}` })?.state).toBe(editor.createState.mock.results[0]!.value);
+    expect(heldArtifactEditorState({ surface: 'main', space: HOME, tabId: `artifact:${TEST_MACHINE}:${NOTES.id}` })?.state).toBe(editor.createState.mock.results[0]!.value);
     expect(editor.createState).toHaveBeenCalledTimes(1);
     expect(editor.dispose).not.toHaveBeenCalled();
   });

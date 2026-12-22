@@ -31,6 +31,7 @@ import { accessibleDescription } from '../test-support/accessible-text';
 import { CommentCardHost } from '../side/card/CardHost'; // P3-G (M4)
 import { fail, installFakeMain, ok } from '../test-support/code'; // P3-G (M4)
 import { itemFor, permission } from '../request-card/test-requests'; // UX wave U1b
+import { showing as spaceShowing } from '../test-support/spaces';
 
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -89,7 +90,7 @@ beforeEach(() => {
   resetShellStores();
   useSessions.setState({ records: new Map([[A, { ...record(A), title: { text: 'Alpha session', source: 'user' } }], [B, record(B)]]) });
   // A real open surface earns the panel column; absent stacks derive these legacy selections.
-  useLayout.setState({ main: mainShowing(A), panelPinned: [SURFACE], panelActiveNoSession: SURFACE.id, panelBySession: new Map([[A, { tabs: [], activeTabId: SURFACE.id }]]) });
+  useLayout.setState({ ...spaceShowing(mainShowing(A)), panelPinned: [SURFACE], panelActiveNoSession: SURFACE.id, panelBySession: new Map([[A, { tabs: [], activeTabId: SURFACE.id }]]) });
   registerSlot('panelHost', () => <PanelControls />);
   useFloatingCard.setState({ closed: false, column: null, columnDrag: null, pillHost: null });
   useComposerStore.setState({ focusTargets: new Map(), focusOnMount: new Set() });
@@ -246,7 +247,7 @@ describe('the floating card in the Shell', () => {
   // P3-F wave S (F6, candidate 58): with no shown session there is nothing for the card to draw, so the panel never takes
   // main's place: a float that meets none docks, and main keeps its tab strip
   it('with no shown session, there is no card and no pill, and main is shown', async () => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, panelPinned: [], panelActiveNoSession: null });
+    useLayout.setState({ ...spaceShowing(LAYOUT_DEFAULTS.main), panelPinned: [], panelActiveNoSession: null });
     useLayout.getState().setPanel({ floating: true });
     render(<Shell />);
     await act(async () => {});

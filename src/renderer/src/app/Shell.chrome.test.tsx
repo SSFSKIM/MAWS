@@ -15,6 +15,7 @@ import { useShellView } from './shell-view';
 import { registerSlot, resetSlots } from './slots';
 import { registerSessionAction } from './session-actions';
 import { registerAction } from '../keymap/actions-runtime';
+import { showing } from '../test-support/spaces';
 
 vi.mock('./Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -124,7 +125,7 @@ describe('the chrome yields to the tab strip', () => {
 
   it('reopens a held global non-primary pin from More without a session tab', async () => {
     const user = userEvent.setup();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, panelPinned: [ref('scm:pinned00', true)], panelActiveNoSession: null });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('scm:pinned00', true)], panelActiveNoSession: null });
     renderShell();
     await user.click(within(chrome()).getByRole('button', { name: 'More surfaces' }));
     const item = await screen.findByRole('menuitem', { name: 'scm' });
@@ -339,7 +340,7 @@ it('keeps Overview reachable at 900 with a surface', async () => {
 describe('the portaled pane strip order', () => {
   it('restores left before right in DOM and keyboard order after the left session floats and docks', async () => {
     const user = userEvent.setup();
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...showing(mainShowing(A)) });
     useLayout.getState().openTab({ kind: 'diagnostics' }, { pane: 'other' }); // a tab of no session
     renderShell();
     const order = () => [...strips().querySelectorAll<HTMLElement>('[data-chrome-pane]')].map((node) => node.dataset.chromePane);

@@ -34,6 +34,7 @@ import {
 import { Shell } from './Shell';
 import { registerSlot, resetSlots } from './slots';
 import { useShown } from './shown';
+import { showing } from '../test-support/spaces';
 
 vi.mock('./Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -154,7 +155,7 @@ describe('shell renders the panel host in the region', () => {
   it('addTool for a session with activate: false while the Overview is focused writes that session’s list and switches nothing', () => {
     const { tool, probe } = probeTool('terminal');
     register(tool);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, panelPinned: [ref('terminal:pin00000', true)], panelActiveNoSession: 'terminal:pin00000' });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('terminal:pin00000', true)], panelActiveNoSession: 'terminal:pin00000' });
     renderShell();
     const main = useLayout.getState().main;
     let id = '';
@@ -170,7 +171,7 @@ describe('shell renders the panel host in the region', () => {
 
   it('the same call with activate defaulted opens the session’s tab and selects the new tab in its list', () => {
     register(probeTool('terminal').tool);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, panelPinned: [ref('terminal:pin00000', true)], panelActiveNoSession: 'terminal:pin00000' });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('terminal:pin00000', true)], panelActiveNoSession: 'terminal:pin00000' });
     renderShell();
     let id = '';
     act(() => void (id = panelHost.addTool('terminal', { appSessionId: A })));
@@ -185,7 +186,7 @@ describe('shell renders the panel host in the region', () => {
     const user = userEvent.setup();
     const terminal = probeTool('terminal', { title: 'Terminal' });
     register(terminal.tool);
-    useLayout.setState({ main: mainShowing(A, B) });
+    useLayout.setState({ ...showing(mainShowing(A, B)) });
     useLayout.getState().activateTab(`session:${A}`);
     useLayout.getState().openTab({ kind: 'artifact', artifactId: 'document-a', machine: TEST_MACHINE });
     renderShell();
@@ -237,7 +238,7 @@ describe('shell renders the panel host in the region', () => {
       resetPanelHost();
       register(probeTool('terminal').tool);
       const { panelPinned, panelBySession } = relaunched.getState();
-      useLayout.setState({ panelPinned, panelBySession, main: mainShowing(A), hydrated: true });
+      useLayout.setState({ panelPinned, panelBySession, ...showing(mainShowing(A)), hydrated: true });
       renderShell();
       expect(effectiveIds()).toEqual([pin, own]);
       expect(instanceIds().sort()).toEqual([own, pin].sort());

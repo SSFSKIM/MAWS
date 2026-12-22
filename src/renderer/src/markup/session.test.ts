@@ -15,6 +15,7 @@ import { resetShellStores } from '../test-support/shell-stores';
 import type { Mark } from './drawing';
 import { addMarkupToChat, endMarkup, MARKUP_COPY, resetMarkup, startMarkup, useMarkup } from './session';
 import { registerMarkupSurface, resetMarkupSurfaces, type MarkupSurface } from './surface';
+import { showing } from '../test-support/spaces';
 
 const A = 'app-a' as AppSessionId;
 const TAB = 'browser:1';
@@ -28,7 +29,7 @@ function surface(answer: CapturedImage | null = still): MarkupSurface & { begin:
 }
 
 function showSessionWithTab(): void {
-  useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [{ id: TAB, toolId: 'browser', pinned: false }, { id: 'artifacts', toolId: 'artifacts', pinned: false }], activeTabId: TAB }]]) });
+  useLayout.setState({ ...showing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [{ id: TAB, toolId: 'browser', pinned: false }, { id: 'artifacts', toolId: 'artifacts', pinned: false }], activeTabId: TAB }]]) });
 }
 
 const toasts = () => useNotices.getState().notices.filter((n) => n.kind === 'toast').map((n) => n.text);
@@ -93,7 +94,7 @@ describe('startMarkup', () => {
     useLayout.getState().setPanel({ collapsed: true });
     await startMarkup();
     useLayout.getState().setPanel({ collapsed: false });
-    useLayout.setState({ main: mainShowing() });
+    useLayout.setState({ ...showing(mainShowing()) });
     await startMarkup(scope);
     expect(s.begin).not.toHaveBeenCalled();
   });
