@@ -305,6 +305,21 @@ describe('what is said of an act that did not go as asked', () => {
     expect(fake.invoked('session.ui.input')).toMatchObject([{ handle: 2, value: 'ab' }]);
   });
 
+  it('words typed at rest reach their field though the engine first asked for its place stopped before it drew', async () => {
+    const view = await rest(drawn(field(1)));
+    void input(site(), restingField().press, 'name', 'change', 'ab');
+    view.unmount();
+    const { invoke } = fake.client;
+    instead('session.ui.render', () => new Promise(() => {}));
+    await wake(drawn(field(2)));
+    await later(1000);
+    attach(false);
+    fake.client.invoke = invoke;
+    await wake(drawn(field(3)));
+    await later(1000);
+    expect(fake.invoked('session.ui.input')).toMatchObject([{ handle: 3, value: 'ab' }]);
+  });
+
   it('a card is another button when its picture is, whatever its words', async () => {
     const png = (last: string) => `iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAA${last}`;
     const card = (handle: number, picture: string) => ({ ...button(handle, 'Card'), children: [{ type: 'Image', props: { source: { png: picture }, columns: 4, rows: 2, alt: 'picture' } }] });

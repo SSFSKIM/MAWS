@@ -143,6 +143,9 @@ function look(place: Place): void {
   const act = place.waiting.find(isAct);
   if (!isLive(address)) {
     clearTimer(place, 'redraw');
+    const { release } = place; // of the site asked of the engine that stopped: the next one is asked anew
+    place.release = null;
+    release?.();
     if (act && place.seenLive) fail(place, WAKE_COPY.stopped); // never carried over to another start
     place.seenLive = false;
     return;

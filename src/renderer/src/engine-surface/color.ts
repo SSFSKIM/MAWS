@@ -52,6 +52,13 @@ const ansiOf = (name: string): Meaning | undefined => own(ANSI, name) ?? own(ANS
 /** Whether MAWS has a colour for a name a mod wrote. */
 export const isColor = (name: string): boolean => NAMES.paint(name, 'ink') !== undefined;
 
+const KEPT = 4_000; // a live drawing may make a new colour each frame
+function keep<T>(cache: Map<string, T>, key: string, value: T): T {
+  if (cache.size >= KEPT) cache.clear();
+  cache.set(key, value);
+  return value;
+}
+
 /** One theme's token values, and the inks worked out over them. */
 export class Look {
   private readonly tokens = new Map<string, Rgb | null>();
@@ -70,7 +77,7 @@ export class Look {
     if (typeof name !== 'string') return undefined;
     const key = `${role} ${name}`;
     let paint = this.paints.get(key);
-    if (paint === undefined) this.paints.set(key, (paint = this.painted(name.replace(/^ansi:/, ''), role)));
+    if (paint === undefined) paint = keep(this.paints, key, this.painted(name.replace(/^ansi:/, ''), role));
     return paint ?? undefined;
   }
 
@@ -102,7 +109,7 @@ export class Look {
     if (ground === null || rgb === null) return ink?.css;
     const key = `${ink?.css ?? ''}|${rgbToHex(ground)}|${floor}`;
     let css = this.inks.get(key);
-    if (css === undefined) this.inks.set(key, (css = contrastRatio(rgb, ground) >= floor ? (ink?.css ?? '') : ink ? shaded(rgb, ground, floor) : this.plain(ground)));
+    if (css === undefined) css = keep(this.inks, key, contrastRatio(rgb, ground) >= floor ? (ink?.css ?? '') : ink ? shaded(rgb, ground, floor) : this.plain(ground));
     return css === '' ? undefined : css;
   }
 

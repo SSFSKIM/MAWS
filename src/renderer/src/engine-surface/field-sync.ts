@@ -247,9 +247,12 @@ export class FieldSync {
     const at = this.steps.findIndex((step) => !isEdit(step));
     const text = applied(this.base, at < 0 ? this.steps : this.steps.slice(0, at));
     if (text.length > SURFACE_VALUE_MAX) { // a rewrite made what was typed too long
+      const acts = this.steps.filter((step): step is Act => step !== 'enter' && !isEdit(step));
       this.steps = this.steps.filter(isEdit);
       this.refused = true;
+      this.disarm();
       this.show();
+      for (const { go } of acts) go(); // a Button pressed after it is still pressed
       return null;
     }
     const kind = this.steps[at] === 'enter' ? 'submit' : 'change';

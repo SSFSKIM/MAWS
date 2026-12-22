@@ -1,6 +1,7 @@
 // U1 of the mod client repair: a field a mod rewrites keeps every letter. The mod here is the evidence's `g-mask`: it
 // keeps the real text and draws dots, over an engine whose answers and drawings take as long as a test says.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SURFACE_VALUE_MAX } from '@shared/engine/surface';
 import { editOf, ENTER_CEILING_MS, FieldSync, type FieldPorts } from './field-sync';
 import { tick } from './order';
 
@@ -416,6 +417,21 @@ describe('an act behind what was typed', () => {
     field.after(go);
     release();
     expect([sent.at(-1), go.mock.calls.length]).toEqual([['change', 'abc'], 2]);
+  });
+
+  it('still goes where a rewrite left what was typed too long to send', async () => {
+    let held = '';
+    const { ports, sent } = engine({ value: () => held, on: (_, text) => ((held = text === 'a' ? 'x'.repeat(SURFACE_VALUE_MAX) : text), true) }, { input: 20, draw: 20 });
+    const field = new FieldSync('');
+    field.connect(ports);
+    type(field, 'a');
+    type(field, 'b');
+    const go = vi.fn();
+    expect(field.after(go)).toBe(true);
+    await settle();
+    expect(go).toHaveBeenCalledTimes(1);
+    expect(field.snapshot()).toMatchObject({ refused: true, text: `${'x'.repeat(SURFACE_VALUE_MAX)}b` });
+    expect(sent).toEqual([['change', 'a']]);
   });
 });
 
