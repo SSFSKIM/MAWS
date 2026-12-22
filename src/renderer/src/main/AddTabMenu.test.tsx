@@ -13,6 +13,7 @@ import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { A, B, C, probeTool, resetPanelStores, TestHost, type ProbeState } from '../test-support/panel';
 import { showing } from '../test-support/spaces';
+import { tabFocusSettled } from '../test-support/tab-focus';
 import { MainArea } from './MainArea';
 
 const offs: (() => void)[] = [];
@@ -27,8 +28,9 @@ beforeEach(() => {
     ]),
   });
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await tabFocusSettled();
   offs.splice(0).forEach((off) => off());
 });
 
@@ -86,12 +88,12 @@ describe('"+" at the end of a row', () => {
     render(<><MainArea /><TestHost /></>);
     let menu = await openAdd(row('Main space tabs'));
     expect(offered(menu).sessions).toEqual(['Book the hall']);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Book the hall' }));
+    await user.click(within(menu).getByRole('menuitem', { name: /Book the hall$/ }));
     expect(useLayout.getState().shown).toBe(A);
     expect(tabIds('Main space tabs')).toEqual([`session:${A}`, `session:${B}`]);
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     menu = await openAdd(row('Right sidebar tabs'));
-    await user.click(within(menu).getByRole('menuitem', { name: 'Book the hall' }));
+    await user.click(within(menu).getByRole('menuitem', { name: /Book the hall$/ }));
     expect(tabIds('Main space tabs')).toEqual([`session:${A}`]); // it moved: a session is in a space at most once
     expect(tabIds('Right sidebar tabs')).toEqual([toolIn('files'), `session:${B}`]);
   });
@@ -103,7 +105,7 @@ describe('"+" at the end of a row', () => {
     const menu = await openAdd(row('Main space tabs'));
     expect(offered(menu)).toEqual({ tools: [COPY.addNoSession], sessions: ['Plan the trip', 'Book the hall'] });
     expect(within(menu).getByRole('menuitem', { name: COPY.addNoSession }).getAttribute('aria-disabled')).toBe('true');
-    await user.click(within(menu).getByRole('menuitem', { name: 'Book the hall' }));
+    await user.click(within(menu).getByRole('menuitem', { name: /Book the hall$/ }));
     expect(useLayout.getState().shown).toBeNull();
     expect(tabIds('Main space tabs')).toEqual([`session:${B}`]);
   });

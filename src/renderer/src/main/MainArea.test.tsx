@@ -162,13 +162,13 @@ describe('tab strip reorders, closes, reopens', () => {
     render(<Shell />);
     act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
     expect(tabNames()).toEqual(['Diagnostics']);
-    await user.click(sidebarRow('Fix sidebar drag'));
-    expect(tabNames()).toEqual(['Fix sidebar drag']);
+    await user.click(sidebarRow('Sidebar interaction pass'));
+    expect(tabNames()).toEqual(['Sidebar interaction pass']);
     act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
     await user.click(sidebarRow('Charter + research'));
     expect(tabNames()).toEqual(['Charter + research']);
-    await user.click(sidebarRow('Fix sidebar drag'));
-    expect(tabNames()).toEqual(['Fix sidebar drag', 'Diagnostics']);
+    await user.click(sidebarRow('Sidebar interaction pass'));
+    expect(tabNames()).toEqual(['Sidebar interaction pass', 'Diagnostics']);
     expect(selected()).toBe('Diagnostics');
     act(() => useLayout.getState().goTo(null));
     expect(tabNames(), 'the home space').toEqual(['Diagnostics']);

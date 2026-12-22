@@ -1,6 +1,6 @@
 // Where the person had a mod's pane, by the plugin and the pane's own id (session tabs, 2026-12-22): its place, its spot in
-// the row, and whether it was in front. A pane's tab goes with the engine's roster (panes.ts), so a session whose engine
-// stops loses its panes; one the mod opens again returns to where it was. Kept in the layout file under a key of its own.
+// the row, and whether it was in front. A pane's tab goes when the engine closes the pane or, after a rest, has not opened it
+// yet (panes.ts); one the mod opens again returns to where it was. Kept in the layout file under a key of its own.
 import type { SurfacePane } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -29,7 +29,7 @@ function frontAt(state: LayoutState, session: AppSessionId, { place, group }: Pi
   return (group === 0 ? groups.upper : groups.lower)?.shown?.id ?? null;
 }
 
-/** Remembers where the pane's tab stands, as it is about to go. `resting`: with its session's engine, so it was not closed by anyone. */
+/** Remembers where the pane's tab stands, as it is about to go. `resting`: it rested with its session and the engine, back, has not opened it, so nobody closed it. */
 export function rememberPlace(session: AppSessionId, pane: PaneName, tabId: string, resting: boolean): void {
   const state = layout();
   const strip = stripOfSpace(state, session);

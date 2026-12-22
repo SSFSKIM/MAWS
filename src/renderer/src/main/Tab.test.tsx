@@ -22,6 +22,7 @@ import { MainArea } from './MainArea';
 import { Tab } from './Tab';
 import { useTabLabel } from './tab-label';
 import { accessibleDescription } from '../test-support/accessible-text';
+import { tabFocusSettled } from '../test-support/tab-focus';
 import { hover, unhover } from '../test-support/pointing'; // board 939
 import type { SessionRecord } from '@shared/graph/session';
 import { digest, record, remoteRow } from '../../../../test/support/builders';
@@ -66,8 +67,9 @@ beforeEach(() => {
   });
   offs.push(registerPanelTool(artifactsTool));
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await tabFocusSettled();
   resetSlots();
   offs.splice(0).forEach((off) => off());
 });

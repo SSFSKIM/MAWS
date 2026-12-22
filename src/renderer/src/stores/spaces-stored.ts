@@ -37,7 +37,7 @@ export function storedSpace(state: Held, key: SpaceKey): StoredSpace | null {
   const only = model.allTabs(main as Strip);
   // the title is what names the chat of a machine that is not reached yet: kept for the sessions shown lately
   const plain = (tab: TabRef) => isOwnChat(key, tab) && !tab.pinned && (tab.kind !== 'session' || tab.title === undefined || !state.recent.includes(tab.appSessionId));
-  if (tabs.length === 0 && closedTabs.length === 0 && activeTabId === null && !panel.collapsed && only.every(plain) && sameJson(widths, freshSpace(state, key).widths)) return null;
+  if (tabs.length === 0 && closedTabs.length === 0 && stack === undefined && activeTabId === null && !panel.collapsed && only.every(plain) && sameJson(widths, freshSpace(state, key).widths)) return null;
   return {
     version: 1, main, panel, widths, closed: closedTabs,
     side: { tabs, activeTabId, ...(stack !== undefined && { stack }), ...(lower !== undefined && { lower }) },

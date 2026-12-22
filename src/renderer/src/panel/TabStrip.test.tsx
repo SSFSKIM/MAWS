@@ -18,6 +18,7 @@ import { SPACE_COPY } from '../shell/copy';
 import { allTabs } from '../stores/layout-model';
 import { fitTabs, ICON_TAB_PX, MIN_TAB_PX, TabStrip } from './TabStrip';
 import { keyboardFocus } from '../test-support/keyboard-focus';
+import { tabFocusSettled } from '../test-support/tab-focus';
 
 const offs: (() => void)[] = [];
 beforeEach(() => resetPanelStores());
@@ -236,6 +237,7 @@ describe('a strip too narrow for its tabs (decision 5)', () => {
 
 // Session tabs (2026-12-22): both rows have the one menu (`main/TabMenu.tsx`), which makes every move a drag makes.
 describe('a side tab’s menu', () => {
+  afterEach(tabFocusSettled);
   const tabOf = (id: string) => document.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
   const menuOf = async (id: string) => {
     fireEvent.contextMenu(tabOf(id));
