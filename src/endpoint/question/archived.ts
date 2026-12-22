@@ -14,9 +14,13 @@ import type { QuestionIndexed } from '@shared/sheet/store-source';
 export type SheetSessionsKept = { read(): SheetSessions | null; write(sheets: SheetSessions): void };
 type Held = SheetSessions[string];
 
-/** `held` as the index's word on `engine` leaves it: the keeper's before the storage session's, any other session's nothing. */
-function following(storage: string, held: Held, engine: string, archived: boolean): Held {
-  if (engine === held.keeper || (engine === storage && held.session !== held.keeper)) return { keeper: held.keeper, session: engine, archived };
+/**
+ * `held` as the index's word on one record leaves it, `ids` being every engine session the record answers for: the
+ * keeper's before the storage session's, any other session's nothing.
+ */
+function following(storage: string, held: Held, ids: readonly string[], archived: boolean): Held {
+  if (ids.includes(held.keeper)) return { keeper: held.keeper, session: held.keeper, archived };
+  if (ids.includes(storage) && held.session !== held.keeper) return { keeper: held.keeper, session: storage, archived };
   return held;
 }
 
@@ -42,14 +46,19 @@ export class SheetSessionWords {
     return Object.entries(this.#held()).flatMap(([storage, held]) => (held.archived ? [storage] : [])).sort();
   }
 
-  /** The index said a session's record changed; whether a sheet's word moved. */
+  /**
+   * The index said a session's record changed; whether a sheet's word moved. The record's word is each earlier engine
+   * session's too (`continuedFrom`): the index finds a conversation that went on by any id it had, as a read does.
+   */
   changed(record: unknown): boolean {
     if (typeof record !== 'object' || record === null) return false;
-    const { engineSessionId: engine, archived } = record as { engineSessionId?: unknown; archived?: unknown };
-    if (typeof engine !== 'string' || engine === '' || typeof archived !== 'boolean') return false;
-    this.#heard.set(engine, { at: ++this.#count, archived });
+    const { engineSessionId, continuedFrom, archived } = record as { engineSessionId?: unknown; continuedFrom?: unknown; archived?: unknown };
+    const ids = [engineSessionId, ...(Array.isArray(continuedFrom) ? (continuedFrom as unknown[]) : [])].filter((id): id is string => typeof id === 'string' && id !== '');
+    if (ids.length === 0 || typeof archived !== 'boolean') return false;
+    this.#count += 1;
+    for (const id of ids) this.#heard.set(id, { at: this.#count, archived });
     const before = this.archived().join();
-    this.#set(Object.fromEntries(Object.entries(this.#held()).map(([storage, held]) => [storage, following(storage, held, engine, archived)])));
+    this.#set(Object.fromEntries(Object.entries(this.#held()).map(([storage, held]) => [storage, following(storage, held, ids, archived)])));
     return this.archived().join() !== before;
   }
 
@@ -67,7 +76,7 @@ export class SheetSessionWords {
       let word: Held = indexed !== null ? { keeper, ...indexed } : was?.keeper === keeper ? was : { keeper, session: null, archived: false };
       for (const session of [storage, keeper]) {
         const said = this.#heard.get(session);
-        if (said !== undefined && said.at > since) word = following(storage, word, session, said.archived);
+        if (said !== undefined && said.at > since) word = following(storage, word, [session], said.archived);
       }
       next[storage] = word;
     }

@@ -43,6 +43,25 @@ describe('SheetSessionWords', () => {
     expect(made.archived()).toEqual([]);
   });
 
+  it('takes a record’s word for each engine session its conversation had: a sheet still kept by an earlier one follows it', () => {
+    const { made } = words();
+    // the index joined K1 to K2, and finds K1 at the row that went on; the sheet's step has not adopted it yet
+    made.learn([{ storage: 'old', keeper: 'k1', indexed: { session: 'k1', archived: false } }], made.now());
+    const row = (archived: boolean) => ({ appId: 'app', engineSessionId: 'k2', continuedFrom: ['k0', 'k1'], archived });
+    expect(made.changed(row(true))).toBe(true);
+    expect(made.archived()).toEqual(['old']);
+    // heard during a read too, over what the read found; and the keeper's word stands before the storage session's
+    const since = made.now();
+    expect(made.changed(row(false))).toBe(true);
+    made.changed(said('old', true));
+    made.learn([{ storage: 'old', keeper: 'k1', indexed: { session: 'k1', archived: true } }], since);
+    expect(made.archived()).toEqual([]);
+    // no keeper in the index: the storage session's, by an earlier id likewise
+    made.learn([{ storage: 'k1', keeper: 'unknown', indexed: { session: null, archived: false } }], made.now());
+    expect(made.changed(row(true))).toBe(true);
+    expect(made.archived()).toEqual(['k1']);
+  });
+
   it('keeps the word of a read that could not ask the index while the keeper is the same, and drops a sheet the read did not name', () => {
     const { made } = words({ one: { keeper: 'one', session: 'one', archived: true }, two: { keeper: 'two', session: 'two', archived: true }, gone: { keeper: 'gone', session: 'gone', archived: true } });
     made.learn(
