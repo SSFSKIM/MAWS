@@ -134,6 +134,9 @@ const api: PanelHarnessApi = {
   switchSession(id) {
     useLayout.getState().goTo(id === null ? null : fakeId(id)); // null: the home space
   },
+  showChat(id) {
+    useLayout.getState().goToChat(fakeId(id));
+  },
   addTool(toolId, opts = {}) {
     const appSessionId = opts.appSessionId === undefined ? surfaceSession(useLayout.getState()) : opts.appSessionId === null ? null : fakeId(opts.appSessionId);
     return panelHost.addTool(toolId, { appSessionId, params: opts.params, pin: opts.pin, activate: opts.activate });

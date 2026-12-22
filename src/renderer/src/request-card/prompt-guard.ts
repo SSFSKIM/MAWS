@@ -21,11 +21,13 @@
 // taken from the body, where overlays, menus and notices are portalled). An overlay's open and close are heard from the
 // `data-state` it toggles.
 import type { AppSessionId } from '@shared/graph/ids';
+import { focusedSession } from '../composer/ComposerAppKeys';
 import { useDictationStore } from '../composer/dictation/store';
 import { BUTTON_LIKE_INPUTS, OPEN_OVERLAY } from '../keymap/dispatcher';
 import { useComposerStore } from '../stores/composer';
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
+import { sideInView } from '../stores/spaces';
 
 export const PROMPT_GRACE_MS = 400;
 
@@ -202,6 +204,16 @@ const HISTORY_LINE = '[aria-label="Prompt history"]';
 // the main pane the card stands for draws no session of its own while the card draws it (`main/Pane.tsx`).
 const paneOf = (pane: HTMLElement): string | undefined => (pane.dataset.pane === 'card' ? pane.dataset.cardPane : pane.dataset.pane);
 
+// Whether a press from nothing is for the conversation `pane` draws. In the right sidebar (`data-pane="side"`, session tabs,
+// 2026-12-22, Binding 4) it is when that conversation is the one keys act on; a main pane yields to one only while the
+// sidebar was used last.
+function takesPresses(pane: HTMLElement, appSessionId: AppSessionId): boolean {
+  if (pane.dataset.pane === 'side') return focusedSession() === appSessionId;
+  const layout = useLayout.getState();
+  if (layout.focusedPlace === 'side' && sideInView(layout).some((tab) => tab.kind === 'session')) return false;
+  return paneOf(pane) === String(currentSet(layout.main).focusedPane);
+}
+
 /**
  * Whether the keyboard is where a press may answer the prompt drawn in `row` (§F, "Whose focus"): on `row` itself, or
  * inside it on what is not a text field, a button or a link; in the session's own composer in `row`'s pane, while none of
@@ -217,7 +229,7 @@ export function promptFocused(row: HTMLElement, appSessionId: AppSessionId, from
   if (useLayout.getState().overviewOpen) return false;
   const focused = document.activeElement;
   const pane = from === 'pane' ? row.closest<HTMLElement>('[data-pane]') : null;
-  if (focused === null || focused === document.body) return pane !== null && paneOf(pane) === String(currentSet(useLayout.getState().main).focusedPane);
+  if (focused === null || focused === document.body) return pane !== null && takesPresses(pane, appSessionId);
   if (row.contains(focused)) return focused === row || !(isTextEntry(focused) || isButtonOrLink(focused));
   if (pane === null) return false;
   const box = focused.closest<HTMLElement>('[data-key-sink="composer"]');

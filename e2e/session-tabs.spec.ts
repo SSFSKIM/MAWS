@@ -98,11 +98,12 @@ const shellOf = async (page: Page, session: string): Promise<Pty> => {
 async function countingTerminal(page: Page, session: string): Promise<string> {
   await openSurface(page, 'Terminal');
   await expect.poll(async () => (await shellsOf(page, session)).length, { timeout: 20_000, message: `a shell for ${session}` }).toBe(1);
+  await expect.poll(async () => (await shellOf(page, session)).offset, { timeout: 20_000, message: 'its prompt' }).toBeGreaterThan(0);
   await side(page).locator('.xterm').click();
   await page.keyboard.type('n=0; while :; do n=$((n+1)); echo tick-$n; sleep 0.1; done');
   await page.keyboard.press('Enter');
   const { label, offset } = await shellOf(page, session);
-  await expect.poll(async () => (await shellOf(page, session)).offset, { message: 'the counter runs' }).toBeGreaterThan(offset + 200);
+  await expect.poll(async () => (await shellOf(page, session)).offset, { timeout: 20_000, message: 'the counter runs' }).toBeGreaterThan(offset + 200);
   return label;
 }
 

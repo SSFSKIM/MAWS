@@ -568,7 +568,7 @@ test.describe('the #panel harness: Review and its hand-offs', () => {
             await expect(viewMenu).toHaveCount(0);
           }
         }
-        await mainTabById(h.page, `session:${await addressed(h.page, 'A')}`).click(); // back to the transcript for the next theme
+        await h.panel('showChat', 'A'); // back to the transcript for the next theme
       };
       await scan('dark');
       await scan('light');

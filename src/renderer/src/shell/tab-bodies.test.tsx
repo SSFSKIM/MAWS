@@ -124,6 +124,7 @@ describe('a body whose tab moves', () => {
     move(chatId(B), { place: 'side' });
     expect([regionOf(`chat ${B}`), body(`chat ${B}`)]).toEqual(['panel', element]);
     expect(counted(B)).toEqual([1, 0]);
+    expect(element.closest<HTMLElement>('[data-pane]')?.dataset.pane, 'a boundary of its own, as a pane is').toBe('side');
     expect(body(id), 'behind it now').toBeNull();
   });
 
@@ -203,6 +204,23 @@ describe('carrying a body’s element', () => {
     expect(moveBefore).toHaveBeenCalledExactlyOnceWith(host, null);
     expect(to.append).not.toHaveBeenCalled();
     expect(scroller.scrollTop).toBe(340);
+  });
+
+  // The text above wraps onto more lines in a narrower place, so the offset alone would show what came before
+  it.each([['auto', 400], ['none', 340]])('keeps the block that was read at the top where the new place wraps the text otherwise (overflow-anchor: %s)', (anchor, expected) => {
+    const { to, host, scroller, drops } = scene();
+    scroller.style.setProperty('overflow-anchor', anchor);
+    const block = scroller.appendChild(document.createElement('p'));
+    let start = 330; // from the scroller's own start; it is read ten pixels in
+    block.getBoundingClientRect = () => ({ top: start - scroller.scrollTop, bottom: start + 80 - scroller.scrollTop, height: 80 }) as DOMRect;
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500 }) as DOMRect;
+    const moveBefore = vi.fn((node: Node) => {
+      drops(node);
+      start = 390;
+    });
+    Object.assign(to, { moveBefore });
+    carry(host, to);
+    expect(scroller.scrollTop).toBe(expected);
   });
 
   it('a body not in the document yet is appended, since `moveBefore` refuses it', () => {

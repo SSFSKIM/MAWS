@@ -2,7 +2,8 @@
 // and the pane or the sidebar group that has the tab in front holds that element (`TabOutlet`). A move changes which
 // place holds it and nothing else: React sees the same body, so a terminal, a frame, an editor and a form keep running, and
 // the element goes over with `moveBefore`, which keeps the keyboard, the selection and a frame's document where they were.
-// Scroll offsets are the one thing the browser drops on the way, so they are carried by hand.
+// Scroll offsets are the one thing the browser drops on the way, so they are carried by hand, with what was read at the top
+// kept there where the new place is wider or narrower.
 //
 // Only what is in view is mounted, as before: a tab behind another, and every space not shown, has no body. Outside the
 // shell (a harness, a test of one part) there is no layer, and an outlet draws its body in place.
@@ -42,9 +43,32 @@ function frontsOf(state: LayoutState): Front[] {
 interface Bodies { hostOf(identity: string): HTMLDivElement; isFront(identity: string): boolean; park(host: HTMLElement): void }
 const BodiesContext = createContext<Bodies | null>(null);
 
-type Scrolled = [element: Element, top: number, left: number][];
-const offsets = (host: HTMLElement): Scrolled =>
-  [...host.querySelectorAll('*')].flatMap((element): Scrolled => (element.scrollTop !== 0 || element.scrollLeft !== 0 ? [[element, element.scrollTop, element.scrollLeft]] : []));
+interface Scrolled { element: Element; top: number; left: number; reading: { block: Element; below: number } | null }
+
+// How far a block's top is below its scroller's.
+const below = (block: Element, scroller: Element): number => block.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+
+// The block at a scroller's top, as the browser's own scroll anchoring picks one: the innermost whose end is still in view.
+// None where a scroller says it keeps its place itself (`overflow-anchor: none`: the transcript's, a code editor's).
+function readingAt(scroller: Element): Scrolled['reading'] {
+  if (scroller.scrollTop === 0 || getComputedStyle(scroller).getPropertyValue('overflow-anchor') === 'none') return null;
+  const { top, bottom } = scroller.getBoundingClientRect();
+  let block: Element | null = null;
+  for (let within: Element | null = scroller; within !== null; ) {
+    const next: Element | undefined = [...within.children].find((child) => {
+      const at = child.getBoundingClientRect();
+      return at.height > 0 && at.bottom > top + 1 && at.top < bottom && !['sticky', 'fixed', 'absolute'].includes(getComputedStyle(child).position);
+    });
+    if (next === undefined) break;
+    block = next;
+    within = next.getBoundingClientRect().top < top ? next : null; // one that starts in view is where the reading is
+  }
+  return block && { block, below: below(block, scroller) };
+}
+
+const offsets = (host: HTMLElement): Scrolled[] =>
+  [...host.querySelectorAll('*')].flatMap((element): Scrolled[] =>
+    element.scrollTop !== 0 || element.scrollLeft !== 0 ? [{ element, top: element.scrollTop, left: element.scrollLeft, reading: readingAt(element) }] : []);
 
 /** Puts a body's element into another container as it is: running, focused, scrolled. */
 export function carry(host: HTMLElement, to: HTMLElement): void {
@@ -53,9 +77,10 @@ export function carry(host: HTMLElement, to: HTMLElement): void {
   const scrolled = host.isConnected ? offsets(host) : [];
   if (live) (to as HTMLElement & { moveBefore(node: Node, child: Node | null): void }).moveBefore(host, null);
   else to.append(host);
-  for (const [element, top, left] of scrolled) {
+  for (const { element, top, left, reading } of scrolled) {
     element.scrollTop = top;
     element.scrollLeft = left;
+    if (live && reading?.block.isConnected) element.scrollTop += below(reading.block, element) - reading.below;
   }
 }
 
@@ -116,8 +141,9 @@ function Body({ front: { space, place, tab } }: { front: Front }) {
     if (place === 'side') layout.focusPlace('side');
     else if (layout.main.focusedPane !== place || layout.focusedPlace !== 'main') layout.focusPane(place);
   };
+  // `data-pane`: the boundary a prompt's keys and a docked card's focus ask for, which the main area's panes are themselves
   return (
-    <div className="contents" onPointerDownCapture={focus} onFocusCapture={focus}>
+    <div data-pane={place === 'side' ? 'side' : undefined} className="contents" onPointerDownCapture={focus} onFocusCapture={focus}>
       <ShownProvider shown={shown}>
         <TabBody space={space} tab={tab} place={place} shown={shown} />
       </ShownProvider>
