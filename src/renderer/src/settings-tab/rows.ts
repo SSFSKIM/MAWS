@@ -72,8 +72,8 @@ export const SETTINGS_ROWS: readonly SettingsRow[] = [
   { id: 'sessions.mcpServers', section: 'sessions', label: MCP_SERVERS.label, states: MCP_SERVERS.notes, keywords: ['connectors', 'integrations', 'tools'] },
   { id: 'sessions.subagent', section: 'sessions', label: SESSIONS.subagent, states: SESSIONS.subagentNotes },
   { id: 'sessions.autoFallback', section: 'sessions', label: SESSIONS.autoFallback, states: SESSIONS.autoFallbackNotes },
-  { id: 'sessions.terminalActs', section: 'sessions', label: TERMINAL_ACTS.label, states: TERMINAL_ACTS.notes, keywords: ['slash commands', 'plugin', 'triage'] },
   { id: 'sessions.archive', section: 'sessions', label: SESSIONS.archive, states: SESSIONS.archiveNotes, keywords: [SESSIONS.archiveWas] },
+  { id: 'sessions.terminalActs', section: 'sessions', label: TERMINAL_ACTS.label, states: TERMINAL_ACTS.notes, keywords: ['slash commands', 'plugin', 'triage'] },
 
   { id: 'gateway.defaultRoute', section: 'gateway', label: GATEWAY.defaultRoute, states: GATEWAY.defaultRouteNotes, keywords: GATEWAY_WORDS },
   { id: 'gateway.policy', section: 'gateway', label: GATEWAY.policy, states: GATEWAY.policyNotes, keywords: [...GATEWAY_WORDS, GATEWAY.policyWas] },
