@@ -132,9 +132,9 @@ const handedStep = ([studioPart]: PartState[]) => ({
 });
 
 const SCENES: Record<string, Scene> = {
-  // 1, 2: the list of two machines, studio's copy behind, loft's private count and a record it cannot read
-  list: { parts: () => [studio({ copy: behind(SET) }), storePart(LOFT, LOFT_TASKS, { copy: fresh(SET, { private: 2 }), unread: 1 })], chosen: studioT1 },
-  filter: { parts: () => [studio({ copy: behind(SET) }), storePart(LOFT, LOFT_TASKS, { copy: fresh(SET, { private: 2 }), unread: 1 })], chosen: { machine: LOFT.ref, task: 't1' } },
+  // 1, 2: the list of two machines, studio's copy behind, and a record of loft's it cannot read
+  list: { parts: () => [studio({ copy: behind(SET) }), storePart(LOFT, LOFT_TASKS, { copy: fresh(SET), unread: 1 })], chosen: studioT1 },
+  filter: { parts: () => [studio({ copy: behind(SET) }), storePart(LOFT, LOFT_TASKS, { copy: fresh(SET), unread: 1 })], chosen: { machine: LOFT.ref, task: 't1' } },
   // 3 to 5: a Done with a note pressed on studio's t1, which waits; then handed; and one whose arrival is not known
   waiting: { parts: () => [studio(), loft()], chosen: studioT1, steps: handedStep },
   unknown: { parts: () => [studio({ unknown: true }), loft()], chosen: studioT1, steps: () => ({ 'retry-answers': () => retries.splice(0).forEach((answer) => answer()) }) },

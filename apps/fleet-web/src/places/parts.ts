@@ -19,7 +19,6 @@ export function partCopyOf(machine: MachineCopy, kind: string): PartCopy {
     on: entry?.status.on ?? false,
     readOnly: entry?.status.readOnly ?? false,
     set: entry?.status.set ?? null,
-    private: entry?.private ?? 0,
   };
 }
 

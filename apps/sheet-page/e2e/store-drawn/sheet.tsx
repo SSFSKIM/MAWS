@@ -103,7 +103,7 @@ function summaryOf(model: SheetModel, title: string, live: boolean): SheetSummar
 function Overview() {
   const login = pinModel('answer-applied', 'before')!;
   const parts: SheetPart[] = [
-    { machine: STUDIO, sessions: [summaryOf(login, 'Login rework', true), summaryOf(pinModel('mixed', 'before')!, 'Settings page', false)], stubs: [], copy: behind(SET, { private: 2 }) },
+    { machine: STUDIO, sessions: [summaryOf(login, 'Login rework', true), summaryOf(pinModel('mixed', 'before')!, 'Settings page', false)], stubs: [], copy: behind(SET) },
     {
       machine: LOFT,
       // the same session id as studio's first: two machines' sheets, two rows, two addresses

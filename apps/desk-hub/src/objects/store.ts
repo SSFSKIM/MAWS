@@ -27,10 +27,10 @@
 // The inbox (M3, store-inbox.ts): a member's upload and press, its fate and its cancel; the machine's presses page, the
 // file a press brings, and its answers. A press recorded nudges the machine (`relayStoreAsk`) and tells its member.
 //
-// Notices (M4, store-notices.ts): a step that shows a record with a notice the hub has not seen, or installs a list
-// whose private counts carry one, writes it down, and once its kind has a baseline hands it to the Registry in the same
-// `storeChanged` call, which pushes it. The call follows the step's writes (the output gate) and is never made again,
-// so a notice is pushed at most once, across a restart and a lost answer alike.
+// Notices (M4, store-notices.ts): a step that shows a record with a notice the hub has not seen writes it down, and once
+// its kind has a baseline hands it to the Registry in the same `storeChanged` call, which pushes it. The call follows
+// the step's writes (the output gate) and is never made again, so a notice is pushed at most once, across a restart and
+// a lost answer alike.
 //
 // The count (H5, docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, MS14): what waits on a member in this
 // copy, summed from what the `task` and `question` lists' statuses say (`waiting`), which the Registry asks when it
@@ -170,12 +170,14 @@ export class Store extends DurableObject<Env> {
   private tell(): void {
     const changed = this.copy.takeChanges();
     const presses = this.inbox.takeChanges();
-    const { notices, privates } = this.copy.takeNotices();
-    if (changed.length === 0 && presses.length === 0 && notices.length === 0 && privates.length === 0) return;
+    const notices = this.copy.takeNotices();
+    if (changed.length === 0 && presses.length === 0 && notices.length === 0) return;
     const { org, ref } = this.where();
     const registry = this.env.REGISTRY.get(this.env.REGISTRY.idFromName(org));
-    void registry.storeChanged(ref, { changed, presses, notices, privates }).catch((error: unknown) => {
-      note({ event: 'changed-failed', notices: notices.length, privates: privates.length, error: lacksMethod(error, 'storeChanged') ? 'hub-updating' : described(error) });
+    // `privates`: read by a Registry on the code before, which throws without it, and this call's notices, written down as
+    // announced already, would be lost for good. It can go once every hub's Registry is on this code (one deploy later).
+    void registry.storeChanged(ref, { changed, presses, notices, privates: [] }).catch((error: unknown) => {
+      note({ event: 'changed-failed', notices: notices.length, error: lacksMethod(error, 'storeChanged') ? 'hub-updating' : described(error) });
     });
   }
 

@@ -22,7 +22,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const KEY = new Uint8Array(32).fill(7);
 const RECORDED = '2026-12-05T10:00:00.000Z';
 let lineKeys = 0;
 /** A line's key: a UUID of the pin's family, counted. */
@@ -37,7 +36,7 @@ const answering =
   (fields: Record<string, unknown> = {}) =>
   (text: string): TaskHanded => ({ ran: true, code: 0, printed: [verdictFor(JSON.parse(text) as Line, fields)] });
 
-/** A kind over a scripted source and the endpoint's records, linked: sid(1) listed, sid(2) private; t1 sent, t2 private, t3 unheld. */
+/** A kind over a scripted source and the endpoint's records, linked: sid(1) listed, sid(2) private; t1 the listed one's, t2 the private one's, t3 one's not held. */
 function kindWorld(options: { on?: boolean; now?: () => number } = {}) {
   const source = new FakeTaskSource();
   const records = new FakeRecords();
@@ -50,7 +49,7 @@ function kindWorld(options: { on?: boolean; now?: () => number } = {}) {
       return { owners: Promise.resolve([OWNER]), stands: () => authority.head === head };
     },
     readOnly: () => authority.readOnly,
-    scratch: () => dir, noticeKey: () => KEY, now: options.now ?? Date.now, log: (line) => void lines.push(line), hubReads: () => true });
+    scratch: () => dir, now: options.now ?? Date.now, log: (line) => void lines.push(line), hubReads: () => true });
   cleanups.push(() => kind.stop());
   kind.start();
   records.put(member(1));
@@ -137,7 +136,7 @@ describe('admit (T7)', () => {
     expect(await w.kind.admit(pressOf(lineOf('done')))).toEqual({ ok: false, wait: 'board-unread' });
   });
 
-  it('answers alike whether or not the board holds the task: a sent one, a private one, an unheld one and one never held', async () => {
+  it('answers alike whether or not the board holds the task: one of a listed, of a private and of an unheld session, and one never held', async () => {
     const w = kindWorld();
     for (const task of ['t1', 't2', 't3', 't40']) await admitted(w, pressOf(lineOf('done', task)));
   });
@@ -157,7 +156,7 @@ describe('admit (T7)', () => {
     expect(w.source.handed).toHaveLength(4);
   });
 
-  it('stands while nothing it read moved, and not once the door’s version, a session, the store’s file or the link moved', async () => {
+  it('stands while nothing it read moved, and not once the door’s version, the store’s file, the enrollment or the head moved; no session moves it', async () => {
     const moves: Array<[string, (w: KindWorld) => Promise<void> | void]> = [
       [
         'the door’s version, read by a later press',
@@ -166,10 +165,7 @@ describe('admit (T7)', () => {
           await admitted(w, pressOf(lineOf('comment')));
         },
       ],
-      ['a session turned private', (w) => w.records.put(member(1, { access: 'private' }))],
-      ['a session arrived', (w) => w.records.put(member(3))],
       ['the store’s file replaced', (w) => w.source.replace()],
-      ['the link ended', (w) => w.records.tell('ended')],
       ['the kind stopped', (w) => w.kind.stop()],
       ['the enrollment changed, nothing else moving', (w) => w.kind.enrollmentChanged()],
       ['a new head, the owners the same', (w) => void (w.authority.head += 1)],
@@ -177,7 +173,9 @@ describe('admit (T7)', () => {
     for (const [what, move] of moves) {
       const w = kindWorld();
       const admit = await admitted(w, pressOf(lineOf('done')));
-      w.records.put(member(1, { state: 'working' })); // work and waiting move nothing
+      w.records.put(member(1, { state: 'working', access: 'private' }));
+      w.records.put(member(3)); // a session arrived
+      w.records.tell('ended'); // sminos's link: whose a task is turns on no session
       expect(admit.stands(), what).toBe(true);
       await move(w);
       expect(admit.stands(), what).toBe(false);
@@ -196,37 +194,28 @@ describe('the door’s step (T7)', () => {
     expect(w.source.handed[0]).not.toContain('\n');
   });
 
-  it('refuses switched-off (no-record) a press for a private task, one of a session it holds no record of, and one for a task never held, handing nothing', async () => {
+  it('hands over a press for a private session’s task and for one of a session it holds no record of, and refuses one for a task never held switched-off (no-record)', async () => {
     const w = kindWorld();
-    for (const task of ['t2', 't3', 't40']) expect(await through(w, pressOf(lineOf('done', task)))).toEqual({ is: 'refusal', refusal: 'switched-off', detail: 'no-record' });
-    expect(w.source.handed).toEqual([]);
+    for (const task of ['t2', 't3']) expect(await through(w, pressOf(lineOf('done', task)))).toMatchObject({ is: 'receipt' });
+    expect(w.source.handed).toHaveLength(2);
+    expect(await through(w, pressOf(lineOf('done', 't40')))).toEqual({ is: 'refusal', refusal: 'switched-off', detail: 'no-record' });
+    expect(w.source.handed).toHaveLength(2);
+  });
+
+  it('waits board-moved where the store’s file moved after the press was admitted, handing nothing; admitted again, the new read answers', async () => {
+    const w = kindWorld();
+    const press = pressOf(lineOf('done'));
+    await admitted(w, press);
+    w.source.replace();
+    expect(await w.kind.door(press, { recorded: RECORDED, files: new Map(), holds: () => true })).toEqual({ is: 'wait', why: 'board-moved' });
     expect(w.source.calls.hand).toBe(0);
+    expect(await through(w, press)).toMatchObject({ is: 'receipt' });
   });
 
-  it('waits board-moved where a session, the store’s file or the link moved after the press was admitted, handing nothing; admitted again, the new read answers', async () => {
-    const moves: Array<[string, (w: KindWorld) => void]> = [
-      ['a session turned private', (w) => w.records.put(member(1, { access: 'private' }))],
-      ['the store’s file replaced', (w) => w.source.replace()],
-      ['the link ended and came back', (w) => (w.records.tell('ended'), w.records.link())],
-    ];
-    for (const [what, move] of moves) {
-      const w = kindWorld();
-      const press = pressOf(lineOf('done'));
-      await admitted(w, press);
-      move(w);
-      expect(await w.kind.door(press, { recorded: RECORDED, files: new Map(), holds: () => true }), what).toEqual({ is: 'wait', why: 'board-moved' });
-      expect(w.source.calls.hand, what).toBe(0);
-      const again = await through(w, press);
-      if (what === 'a session turned private') expect(again).toEqual({ is: 'refusal', refusal: 'switched-off', detail: 'no-record' });
-      else expect(again, what).toMatchObject({ is: 'receipt' });
-    }
-  });
-
-  it('launches nothing where a session, the store’s file, the enrollment, the head or the read-only setting moves during the hand-over’s own awaits, and waits board-moved', async () => {
+  it('launches nothing where the store’s file, the enrollment, the head or the read-only setting moves during the hand-over’s own awaits, and waits board-moved', async () => {
     // the endpoint tells of a new enrollment before RL10's teardown moves the link: nothing else has moved at that call; a
     // head adopted meanwhile may have revoked the signer or the member's ownership, which the engine judged before the door
     const moves = [
-      (w: KindWorld) => w.records.put(member(1, { access: 'private' })),
       (w: KindWorld) => w.source.replace(),
       (w: KindWorld) => w.kind.enrollmentChanged(),
       (w: KindWorld) => void (w.authority.head += 1),
@@ -278,16 +267,6 @@ describe('the owners’ head (T7, the branch review)', () => {
     await admitted(w, press);
     w.authority.head += 1;
     expect(await w.kind.door(press, { recorded: RECORDED, files: new Map(), holds: () => true })).toEqual({ is: 'wait', why: 'board-moved' });
-    expect(w.source.calls.hand).toBe(0);
-  });
-});
-
-describe('every author (T4)', () => {
-  it('refuses an owner’s press switched-off (no-record) for a task a private session commented on, handing nothing', async () => {
-    const w = kindWorld();
-    const by = { agent: null, alias: null, session: sid(2) };
-    w.source.tasks.push(printed(4, { asker: sid(1), comments: [{ n: 1, seq: 11, by, at: RECORDED, text: 'a private session’s words', outcome: null, files: [] }] }));
-    expect(await through(w, pressOf(lineOf('done', 't4')))).toEqual({ is: 'refusal', refusal: 'switched-off', detail: 'no-record' });
     expect(w.source.calls.hand).toBe(0);
   });
 });
@@ -396,7 +375,7 @@ describe('doorText (T7)', () => {
 const receipt = (fate: PressFate | undefined) => (fate !== undefined && 'receipt' in fate ? fate.receipt : undefined);
 const refusal = (fate: PressFate | undefined) => (fate !== undefined && 'refusal' in fate ? { refusal: fate.refusal, ...(fate.detail === undefined ? {} : { detail: fate.detail }) } : fate);
 
-/** The machine of store-press-rig.ts given the board's kind over a scripted source: t1 sent (sid 1), t2 private (sid 2), t3 unheld. */
+/** The machine of store-press-rig.ts given the board's kind over a scripted source: t1 (sid 1, listed), t2 (sid 2, private), t3 (a session not held). */
 async function taskWorld() {
   const source = new FakeTaskSource();
   const records = new FakeRecords();
@@ -411,7 +390,7 @@ async function taskWorld() {
     make: (root): StoreKind => {
       const dir = join(root, 'task-files');
       fs.mkdirSync(dir, { recursive: true });
-      made = () => taskKind({ source, on: true, timing: { linkWaitMs: 100 }, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), readOnly: () => false, scratch: () => dir, noticeKey: () => KEY, now: Date.now, log: (line) => void logs.push(line), hubReads: () => true });
+      made = () => taskKind({ source, on: true, timing: { linkWaitMs: 100 }, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), readOnly: () => false, scratch: () => dir, now: Date.now, log: (line) => void logs.push(line), hubReads: () => true });
       return { name: TASK_KIND, form: 'whole', stamp: () => of().stamp(), watch: (changed) => of().watch(changed), read: () => of().read(), stub: (record) => of().stub(record), open: (sha256) => of().open(sha256), admit: (p) => of().admit(p), door: (p, ctx) => of().door(p, ctx) };
     },
   });
@@ -505,7 +484,7 @@ describe('through the engine: a restart', () => {
     const w = await taskWorld();
     const first = w.start();
     first.connect();
-    await until(() => w.hub.records(TASK_KIND).length === 1, 'the list held');
+    await until(() => w.hub.records(TASK_KIND).length === 3, 'the list held');
     await first.idle();
     first.drop();
     await first.stop();
@@ -525,17 +504,18 @@ describe('through the engine: a restart', () => {
   });
 });
 
-describe('through the engine: clause 8, private and whose', () => {
-  it('answers an owner’s press for a private task, an unheld one and one never held switched-off (no-record), handing the door nothing', async () => {
+describe('through the engine: clause 8, whose', () => {
+  it('hands an owner’s press for a private session’s task and for an unheld one’s to the door, and answers one for a task never held switched-off (no-record)', async () => {
     const w = await taskWorld();
-    const keys = await Promise.all(['t2', 't3', 't40'].map(async (task) => (await w.pressLine(lineOf('done', task))).key));
+    const [t2, t3, none] = await Promise.all(['t2', 't3', 't40'].map(async (task) => (await w.pressLine(lineOf('done', task))).key));
     w.start().connect();
-    await until(() => keys.every((key) => answered(w.fate(key))), 'the presses answered');
-    for (const key of keys) expect(refusal(w.fate(key))).toEqual({ refusal: 'switched-off', detail: 'no-record' });
-    expect(w.source.calls.hand).toBe(0);
+    await until(() => [t2!, t3!, none!].every((key) => answered(w.fate(key))), 'the presses answered');
+    for (const key of [t2!, t3!]) expect(receipt(w.fate(key))).toMatchObject({ verdict: 'applied' });
+    expect(refusal(w.fate(none!))).toEqual({ refusal: 'switched-off', detail: 'no-record' });
+    expect(w.source.handed).toHaveLength(2);
   });
 
-  it('answers another member’s press not-theirs alike for a sent task, a private one, an unheld one and one never held', async () => {
+  it('answers another member’s press not-theirs alike for a listed session’s task, a private one’s, an unheld one’s and one never held', async () => {
     const w = await taskWorld();
     const keys = await Promise.all(['t1', 't2', 't3', 't40'].map(async (task) => (await w.otherLine(lineOf('done', task))).key));
     w.start().connect();
@@ -549,41 +529,18 @@ describe('through the engine: clause 8, private and whose', () => {
     expect(w.source.calls.hand).toBe(0);
   });
 
-  for (const move of ['private', 'replaced'] as const) {
-    it(`waits a press whose ${move === 'private' ? 'session turns private' : 'store’s file is replaced'} during the hand-over, admits it again, and answers it by the new read`, async () => {
-      const w = await taskWorld();
-      const held = gate();
-      w.source.handGate = held.promise;
-      const { key } = await w.pressLine(lineOf('done'));
-      w.start().connect();
-      await until(() => w.source.calls.hand === 1, 'the hand-over begun');
-      if (move === 'private') w.records.put(member(1, { access: 'private' }));
-      else w.source.replace();
-      w.source.handGate = null;
-      held.open();
-      await until(() => answered(w.fate(key)), 'the press answered');
-      if (move === 'private') expect(refusal(w.fate(key))).toEqual({ refusal: 'switched-off', detail: 'no-record' });
-      else expect(receipt(w.fate(key))).toMatchObject({ verdict: 'applied' });
-      // the first hand-over launched nothing; the second, made on the new read, ran where the task is still sent
-      expect([w.source.calls.hand, w.source.handed.length]).toEqual(move === 'private' ? [1, 0] : [2, 1]);
-    });
-  }
-
-  it('answers a press applied while its task was sent with its receipt, after the session turned private before the hub confirmed it', async () => {
+  it('waits a press whose store’s file is replaced during the hand-over, admits it again, and answers it by the new read', async () => {
     const w = await taskWorld();
-    const line = lineOf('done');
-    const { key } = await w.pressLine(line);
-    w.hub.fault('answers', 'drop');
-    const d = w.start({ timing: { answerRetry: { firstMs: 60_000, capMs: 60_000 } } });
-    d.connect();
-    await until(() => w.source.handed.length === 1 && w.hub.calls('answers').length === 1, 'the door run and its answer lost');
-    await d.idle();
-    expect(w.fate(key)).toEqual({ key, state: 'handed' });
-    w.records.put(member(1, { access: 'private' }));
-    d.drop();
-    d.connect();
+    const held = gate();
+    w.source.handGate = held.promise;
+    const { key } = await w.pressLine(lineOf('done'));
+    w.start().connect();
+    await until(() => w.source.calls.hand === 1, 'the hand-over begun');
+    w.source.replace();
+    w.source.handGate = null;
+    held.open();
     await until(() => answered(w.fate(key)), 'the press answered');
-    expect(receipt(w.fate(key))).toEqual(verdictFor(line));
-    expect(w.source.handed).toHaveLength(1);
+    expect(receipt(w.fate(key))).toMatchObject({ verdict: 'applied' });
+    expect([w.source.calls.hand, w.source.handed.length]).toEqual([2, 1]); // the first hand-over launched nothing
   });
 });
