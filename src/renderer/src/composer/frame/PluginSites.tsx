@@ -4,11 +4,13 @@
 // the tree scrolling past twelve rows (the props Claude Desktop sends, c95e4d2cf-BLkI1oZK.js:9934-9941). SessionMode: a
 // chip after the permission mode in the toolbar, the tree on one line, or the mode labels a hook added. PromptHint: a dim
 // line under the frame, the tree or the hint a hook wrote and what it put after it (`tail`).
-import { useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { BandNothingDrawn, drawnTree, SurfaceSite } from '../../engine-surface';
 import { useCells } from '../../engine-surface/cells';
 import type { SiteAnswer } from '../../engine-surface';
+import { BandMenu } from './BandMenu';
+import { shownBand, useHiddenRows } from './band-rows';
 
 export const PLUGIN_SITES = { band: 'From plugins', mode: 'Plugin modes', hint: 'Plugin hint' };
 const BAND_ROWS = 12;
@@ -20,6 +22,8 @@ const HINT_CLASS = 'min-w-0 truncate px-3 text-ui-sm text-fg-faint';
 
 export function PluginBand({ appSessionId, working }: { appSessionId: AppSessionId; working: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  const hidden = useHiddenRows((s) => s.mods);
+  const shown = useCallback((answer: SiteAnswer) => shownBand(answer, hidden), [hidden]);
   const { columns } = useCells(ref, { columns: 100, rows: BAND_ROWS });
   const props = { hasSurvey: false, isWorking: working, maxRows: BAND_ROWS, bodyColumns: columns, scroll: { offset: 0, bodyRows: BAND_ROWS }, view: {} };
   return (
@@ -30,9 +34,11 @@ export function PluginBand({ appSessionId, working }: { appSessionId: AppSession
         instanceId="above-prompt"
         props={props}
         engine={(answer) => <BandNothingDrawn appSessionId={appSessionId} answer={answer} />}
-        frame={(tree) => (
-          <section aria-label={PLUGIN_SITES.band} data-plugin-band="" className="flex max-h-[calc(12lh+1rem)] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-bg-raised px-3 py-2 text-ui text-fg">
+        shown={shown}
+        frame={(tree, answer) => (
+          <section aria-label={PLUGIN_SITES.band} data-plugin-band="" data-hover-scope="" className="relative flex max-h-[calc(12lh+1rem)] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-bg-raised px-3 py-2 text-ui text-fg">
             {tree}
+            <BandMenu answer={answer} />
           </section>
         )}
       />

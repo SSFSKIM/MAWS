@@ -4,6 +4,7 @@ import { Shell } from './app/Shell';
 import { connectScenarioSessionCreator } from './app/scenario-session-creator';
 import { connectPluginToasts } from './app/plugin-toasts'; // R1
 import { connectEngineSurface, connectSurfaceAsks } from './engine-surface'; // R2
+import { connectModAsks } from './session/mod-asks'; // the mod client repair's U4
 import { connectPluginPanes } from './engine-surface/panes'; // R2
 import { connectAttention } from './attention/navigation';
 import { connectChannelAction } from './channel/open-action'; // U11a M5
@@ -216,6 +217,7 @@ export function App() {
   useEffect(() => connectPluginToasts(), []); // R1: a plugin's toast, for a session this window shows
   useEffect(() => connectEngineSurface(), []); // R2: the engine's drawings re-asked when it invalidates them
   useEffect(() => connectSurfaceAsks(), []); // R2: a plugin's copy and prompt requests, answered by this window
+  useEffect(() => connectModAsks(), []); // the mod client repair's U4: its asks for the selection and a view
   useEffect(() => connectPluginPanes(), []); // R2: a plugin's panes as panel tabs, from the engine's roster
   useEffect(() => connectKeys(), []); // C5: renderer-sink chords, bound to the element that holds focus
   useEffect(() => connectActions(), []); // C5: menu actions in, the enabled set out

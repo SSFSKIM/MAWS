@@ -28,7 +28,7 @@ export const SURFACE_SUPPORT: SurfaceSupport = {
     ClientFocus: false, // a `Client`'s `autoFocus`, and the focus ring stopping on one
     PartCell: true, // a Box offset by part of a cell; without it the engine rounds each
   },
-  answers: { ui_copy: true, ui_prompt_read: true, ui_prompt_fill: true, ui_prompt_suggest: true, ui_read_selection: false, ui_view: false },
+  answers: { ui_copy: true, ui_prompt_read: true, ui_prompt_fill: true, ui_prompt_suggest: true, ui_read_selection: true, ui_view: true },
   notifications: true, // main raises them (src/main/attention/mod-notices.ts); `CLAUDE_CODE_NOTIFICATIONS_HOST` at launch; without it `$.ui.notify` answers `no-surface`
 };
 // What every engine with `ui_surface_v1` takes, asked again when one refuses the longer offer: a name an engine does not

@@ -16,6 +16,7 @@ import { withArtifacts, type MawsToolSet } from '@shared/maws/tool-set';
 import { ipc } from '../../ipc/client';
 import type { EditorHandle } from '../editor/controller';
 import { ADD_DIRECTORY, useAddDirectory } from '../frame/add-directory';
+import { HiddenBandItems } from '../frame/BandMenu'; // the mod client repair's U4
 import type { ChipBinding } from '../frame/bindings';
 import { useOpenWhileShown } from '../frame/draft-shown';
 import { UNAVAILABLE_HINT } from '../mentions/items';
@@ -120,6 +121,7 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
             {widgetItem('Connectors', 'mcp')}
             {widgetItem('Plugins', 'plugins')}
             {tools !== null && <ToolsSubmenu tools={tools} edits={toolEdits} />}
+            <HiddenBandItems />
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
