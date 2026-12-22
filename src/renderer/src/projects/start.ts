@@ -29,7 +29,7 @@ const wordsOf = (project: GroupKey): Words => useWords.getState().of.get(project
 const change = (project: GroupKey, by: Partial<Words>): void => useWords.setState(({ of }) => ({ of: new Map(of).set(project, { ...wordsOf(project), ...by }) }));
 export const writeStart = (project: GroupKey, value: string): void => change(project, { value });
 
-const notStarted = (text: string = LIST.notStarted): void => toast({ level: 'danger', text, actions: [], dismissible: true });
+const notStarted = (text: string = LIST.notStarted): void => void toast({ level: 'danger', text, actions: [], dismissible: true });
 
 // what the composer reads as a command of its own: only it can answer one
 const isCommand = (text: string): boolean => /^\s*[/!#]/.test(text);

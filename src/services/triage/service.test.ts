@@ -48,7 +48,7 @@ const stop = async () => {
   await service?.stop();
   service = null;
 };
-const call = <N extends 'triage.list' | 'triage.act' | 'triage.undo' | 'triage.takeHidden'>(name: N, input?: CommandInput<N>) => handlers.get(name)!(input as never) as CommandOutput<N>;
+const call = <N extends 'triage.list' | 'triage.act' | 'triage.undo' | 'triage.takeHidden'>(name: N, input?: CommandInput<N>) => handlers.get(name)!(input as never) as N extends 'triage.takeHidden' ? Promise<CommandOutput<N>> : CommandOutput<N>;
 const act = (session: string, state: 'snoozed' | 'completed' | 'open', over: Partial<CommandInput<'triage.act'>> = {}) => call('triage.act', { session, state, until: null, covers: COVERS_NOTHING, standing: null, ...over });
 const session = (person: PersonFacts = facts(), n = 1) => index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(n), person })).record.appId;
 const stored = (id: string) => call('triage.list').entries.find((entry) => entry.session === id) ?? null;
@@ -243,17 +243,17 @@ describe('an act belongs to its conversation', () => {
 });
 
 describe('the sessions an earlier build hid', () => {
-  it('are snoozed until woken, once, and never over an act', () => {
+  it('are snoozed until woken, once, and never over an act', async () => {
     const [failed, completed] = [session(facts({ error: { uuid: randomUUID() as never, at: t(-1) } })), session(facts(), 2)];
     const remote = `${'r'.repeat(20)}/${randomUUID()}`;
     items.set(failed, [item(failed, 'question', t(-2))]);
     act(completed, 'completed');
-    expect(call('triage.takeHidden', { sessions: [failed, completed, remote] })).toEqual({ taken: true });
+    expect(await call('triage.takeHidden', { sessions: [failed, completed, remote] })).toEqual({ taken: true });
     expect(stored(failed)).toMatchObject({ state: 'snoozed', until: null, undoable: false, covers: { waits: [items.get(failed)![0]!.id], errorAt: t(0) } });
     expect(stored(completed)).toMatchObject({ state: 'completed', revision: 1 });
     expect(stored(remote)).toMatchObject({ state: 'snoozed' });
     call('triage.undo', { session: completed, revision: 1 });
-    expect(call('triage.takeHidden', { sessions: [completed] })).toEqual({ taken: false });
+    expect(await call('triage.takeHidden', { sessions: [completed] })).toEqual({ taken: false });
   });
 });
 
@@ -311,19 +311,22 @@ describe('acts a terminal hands over', () => {
     start();
     expect(() => act(id, 'snoozed')).toThrow(/older|update/i);
     expect(() => call('triage.undo', { session: id, revision: 1 })).toThrow(/older|update/i);
-    expect(() => call('triage.takeHidden', { sessions: [id] })).toThrow(/older|update/i);
+    await expect(call('triage.takeHidden', { sessions: [id] })).rejects.toThrow(/older|update/i);
     await stop();
     expect(existsSync(path)).toBe(true);
     ready = false;
     capable = true;
     generation++;
     start();
-    expect(() => call('triage.takeHidden', { sessions: [id] })).toThrow(/still|moment/i);
+    // Asked once at a launch, with nothing to say when to ask again: it waits for the sessions to be read
+    const taken = call('triage.takeHidden', { sessions: [id] });
+    tellReady();
+    expect(stored(id)).toBeNull();
     ready = true;
     tellReady();
     await emptied();
     expect(stored(id)?.state).toBe('completed');
-    expect(call('triage.takeHidden', { sessions: [id] })).toEqual({ taken: true });
+    expect(await taken).toEqual({ taken: true });
   });
 
   it('lets the archive run only after each generation’s first hand-over pass', async () => {

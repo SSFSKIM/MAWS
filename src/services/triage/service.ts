@@ -51,9 +51,10 @@ export function startTriage(deps: TriageDeps): TriageService {
     if (index.unavailable !== null) throw new Error(`The session index is unavailable: ${index.unavailable}`);
     if (!deps.capable()) throw new Error('The session engine is an older version. Update it before snoozing or completing sessions.');
   };
+  const factsRead = () => archiveReady() || deps.ready();
   const requireFacts = () => {
     requireHost();
-    if (!archiveReady() && !deps.ready()) throw new Error('Sessions are still being read. Try again in a moment.');
+    if (!factsRead()) throw new Error('Sessions are still being read. Try again in a moment.');
   };
 
   // A session of this machine as the placing rule reads it; null for another machine's, or one the index does not hold.
@@ -83,7 +84,11 @@ export function startTriage(deps: TriageDeps): TriageService {
   deps.register('triage.folders', async () => ({ gone: await goneFolders(index.projects.list().filter((project) => !project.hidden)) }));
   deps.register('triage.terminalMod', () => deps.terminalMod.status());
   deps.register('triage.setTerminalMod', ({ on }) => deps.terminalMod.set(on));
-  deps.register('triage.takeHidden', ({ sessions }) => {
+  // A window asks this once as it opens, and nothing tells it when to ask again: it is answered when the sessions are read.
+  const waiting = new Set<() => void>();
+  deps.register('triage.takeHidden', async ({ sessions }) => {
+    requireHost();
+    if (!factsRead()) await new Promise<void>((resolve) => void waiting.add(resolve));
     requireFacts();
     const at = time();
     // Whatever failed before was hidden with the session, though its transcript may not be read yet at an upgrade
@@ -123,7 +128,14 @@ export function startTriage(deps: TriageDeps): TriageService {
     store.forgetHanded(now());
     handovers.start();
   }
-  const offReady = deps.onReady(() => void handovers.read());
+  const answerWaiting = () => {
+    for (const answer of [...waiting]) answer();
+    waiting.clear();
+  };
+  const offReady = deps.onReady(() => {
+    if (factsRead()) answerWaiting();
+    void handovers.read();
+  });
 
   return {
     archiveReady,
@@ -153,6 +165,7 @@ export function startTriage(deps: TriageDeps): TriageService {
     stop: async () => {
       offChange();
       offReady();
+      answerWaiting(); // refused, as the sessions are still unread
       await handovers.stop();
     },
   };
