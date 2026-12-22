@@ -956,6 +956,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       const stopped = await stopContext(link, lane, presented, deadline);
       if ('ok' in stopped) return stopped;
       context = stopped;
+    }
     // RW1 delayed controls. Event ids are assigned to a particular row of a
     // particular launch. Request ids and the same tool/input digest can recur after replacement.
     // No ready launch means there is no known live request: never start a process to answer one.
