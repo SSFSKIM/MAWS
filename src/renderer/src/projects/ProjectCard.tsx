@@ -1,5 +1,6 @@
 // A project's card. The whole card is one button, laid over what it shows: it opens the project's list, or, while cards
 // are being selected, it is the card's checkbox. Its menu's button lies above it.
+import { formatAgo } from '@shared/app/date-format';
 import type { ProjectRecord } from '@shared/ipc/schema';
 import { MachineChip } from '../app/MachineChip';
 import { useWhileShown } from '../app/shown';
@@ -11,7 +12,6 @@ import { countWords, needWords, PROJECTS } from './copy';
 import type { Card } from './grid';
 import { askForMenu } from './PageMenu';
 import { SessionLine } from './SessionLine';
-import { ageOf } from './session-words';
 
 export interface CardFace {
   card: Card;
@@ -26,7 +26,7 @@ interface ProjectCardProps extends CardFace {
   onPress(key: GroupKey): void;
 }
 
-const useAgo = (at: number | null): string | null => useWhileShown(nowClock, (now) => (at === null ? null : ageOf(at, now)));
+const useAgo = (at: number | null): string | null => useWhileShown(nowClock, (now) => (at === null ? null : formatAgo(Math.max(0, now - at))));
 
 export function ProjectCard({ card, name, folder, menu, picked, pickable, stop, onPress }: ProjectCardProps) {
   const { key, counts, quiet: quietly, first, lastAt } = card;

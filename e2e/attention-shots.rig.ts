@@ -77,7 +77,7 @@ async function look(page: Page, at: number) {
   await openList(page);
   await page.getByRole('grid', { name: 'Needs attention' }).getByRole('row').nth(at).click();
   await expect(page.locator('[data-session-status]')).toBeVisible();
-  await expect(page.locator('[data-session-status]').getByRole('progressbar')).toHaveCount(0);
+  if (at === 1) await expect(page.locator('[data-session-status] [data-unread]'), 'its message, whole').toBeVisible();
   await away(page);
 }
 /** The pointer over nothing, so no row is drawn pointed at. */

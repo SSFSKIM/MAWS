@@ -20,7 +20,7 @@ export const PROJECTS = {
   rest: 'Nothing open',
   more: (name: string) => `More: ${name}`,
   empty: 'No sessions yet',
-  lastActive: (ago: string) => `Last active ${ago} ago`,
+  lastActive: (ago: string) => `Last active ${ago}`,
   show: 'Show',
   hide: 'Hide',
   leftOut: 'Scratch projects',

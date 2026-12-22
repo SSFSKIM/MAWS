@@ -3,7 +3,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { isActionable } from '@shared/attention/kinds';
 import { previewLine } from '@shared/owner/preview';
-import { formatAgo } from '@shared/app/date-format';
+import { dateFormats } from '@shared/app/date-format';
 import { readable, useWhileShown } from '../app/shown';
 import { nowClock } from '../app/use-now';
 import { waitingItem } from '../attention/derive';
@@ -42,10 +42,12 @@ export function useLine({ id, placed, running }: Listing): string | null {
   return waits ? (placed.why === 'error' ? 'Stopped on an error' : 'Waits for your answer') : null;
 }
 
-export const ageOf = (at: number, now: number): string => formatAgo(Math.max(0, now - at), { narrow: true });
-
-/** Its age, or when a snoozed one comes back. */
+/** As its row in the sidebar says it: how long it has waited, when a snoozed one comes back, else its age. */
 export const useWhen = ({ placed, activeAt }: Listing): string =>
-  useWhileShown(nowClock, (now) => (placed.place === 'snoozed' && !placed.quiet ? rowWake(placed.wakesAt, now) : activeAt === 0 ? '' : ageOf(activeAt, now)));
+  useWhileShown(nowClock, (now) => {
+    if (placed.place === 'snoozed' && !placed.quiet) return rowWake(placed.wakesAt, now);
+    const at = placed.place === 'attention' ? (placed.since ?? activeAt) : activeAt;
+    return at === 0 ? '' : dateFormats().age(Math.max(0, now - at));
+  });
 
 export const useAgents = (id: AppSessionId): number => useWhileShown(sessionsStore, (s) => s.digests.get(id)?.childAgents.active ?? 0);
