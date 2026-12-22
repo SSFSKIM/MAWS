@@ -379,9 +379,15 @@ it('typed at rest, each text goes at once in place of the last, and the one the 
   expect(sent.at(-1)).toEqual(['change', 'abc!d']);
 });
 
+// A mod that draws what it was given, by a change or whatever kind it answers.
+const plain = (answers?: string): Mod => {
+  let held = '';
+  return { value: () => held, on: (kind, text) => (answers !== undefined && kind !== answers ? false : ((held = text), true)) };
+};
+
 describe('an act behind what was typed', () => {
   it('goes right after the text typed before it, not before and not with what follows', async () => {
-    const { ports, sent } = engine({ value: () => 'ab', on: () => true }, { input: 50, draw: 50 });
+    const { ports, sent } = engine(plain(), { input: 50, draw: 50 });
     const field = new FieldSync('');
     field.connect(ports);
     type(field, 'a');
@@ -404,7 +410,7 @@ describe('an act behind what was typed', () => {
     type(field, 'b');
     const go = vi.fn();
     field.after(go);
-    await wait(ENTER_CEILING_MS);
+    await vi.advanceTimersByTimeAsync(ENTER_CEILING_MS);
     expect([sent.at(-1), go.mock.calls.length]).toEqual([['change', 'ab'], 1]);
     type(field, 'c');
     field.after(go);
@@ -414,7 +420,7 @@ describe('an act behind what was typed', () => {
 });
 
 it('letters that went with an Enter the mod takes no notice of are still sent as a change', async () => {
-  const { ports, sent } = engine({ value: () => 'x', on: (kind) => kind === 'change' }, { input: 20 });
+  const { ports, sent } = engine(plain('change'), { input: 20 });
   const field = new FieldSync('');
   field.connect(ports);
   type(field, 'a');
@@ -423,7 +429,7 @@ it('letters that went with an Enter the mod takes no notice of are still sent as
   type(field, 'c');
   await settle();
   expect(sent.slice(0, 3)).toEqual([['change', 'a'], ['submit', 'ab'], ['change', 'ab']]);
-  expect(sent.at(-1)![1]).toContain('c');
+  expect(sent.at(-1)).toEqual(['change', 'abc']);
 });
 
 it('two Enters behind a stuck round trip each have their ceiling', async () => {
@@ -436,6 +442,6 @@ it('two Enters behind a stuck round trip each have their ceiling', async () => {
   field.enter();
   type(field, 'c');
   field.enter();
-  await wait(2 * ENTER_CEILING_MS);
+  await vi.advanceTimersByTimeAsync(2 * ENTER_CEILING_MS);
   expect(sent).toEqual([['change', 'a'], ['submit', 'ab'], ['submit', 'abc']]);
 });
