@@ -14,17 +14,21 @@ import { useSessions } from '../stores/sessions';
 import {
   createSession,
   currentRow,
+  discardChat,
   enabledActions,
   focusedProject,
   isActionEnabled,
   isSessionCreatorRegistered,
   registerAction,
+  registerCloseGuard,
   registerSessionCreator,
   runAction,
   sessionRow,
 } from './actions-runtime';
 import { connectActions } from './dispatcher';
 import { currentSet } from '../stores/layout-model';
+import { connectPanelHost, instanceOf, panelHost, registerPanelTool } from '../panel/host';
+import { A, panelOf, probeTool, resetPanelStores } from '../test-support/panel';
 import { showing } from '../test-support/spaces';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -265,5 +269,33 @@ describe('the current project', () => {
     front(ON_B);
     expect(currentRow()).not.toBeNull();
     expect(focusedProject(), 'another machine’s project: no folder here').toBeNull();
+  });
+});
+
+describe('discarding an unstarted chat with a tool beside it', () => {
+  afterEach(() => disposers.splice(0).forEach((off) => off()));
+
+  it('ends nothing until the draft may go, and asks the tool first', async () => {
+    resetPanelStores();
+    let busy = true;
+    const { tool, probe } = probeTool('shell', { mayClose: async () => !busy });
+    const guard = vi.fn(async () => false);
+    disposers.push(connectPanelHost(), registerPanelTool(tool), registerCloseGuard('session', guard));
+    const id = panelHost.addTool('shell', { appSessionId: A });
+
+    await expect(discardChat(A)).resolves.toBe(false);
+    expect(guard, 'the tool keeps it').not.toHaveBeenCalled();
+    busy = false;
+    await expect(discardChat(A)).resolves.toBe(false);
+    expect(guard).toHaveBeenCalledOnce();
+    expect(probe.disposed).toEqual([]);
+    expect(probe.beforeClose).toEqual([]);
+    expect(instanceOf(id)).toBeDefined();
+    expect(panelOf(A)!.tabs.map((tab) => tab.id)).toEqual([id]);
+
+    guard.mockResolvedValue(true);
+    await expect(discardChat(A)).resolves.toBe(true);
+    expect(probe.disposed).toEqual([id]);
+    expect(panelOf(A)).toBeUndefined();
   });
 });

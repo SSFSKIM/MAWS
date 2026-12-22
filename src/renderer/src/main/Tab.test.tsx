@@ -184,6 +184,25 @@ describe('the rest of a main tab’s menu', () => {
     expect(labels(await menuOf(ARTIFACT.id))).not.toContain('Unpin tab');
   });
 
+  it('closes the others of the space it was asked in, and stops when another session is shown before it is through', async () => {
+    let answer!: (allowed: boolean) => void;
+    const { tool, probe } = probeTool('probe', { beforeClose: () => new Promise<boolean>((resolve) => (answer = resolve)) });
+    offs.push(registerPanelTool(tool));
+    show(showing(sessionTab(A), ARTIFACT));
+    act(() => useLayout.getState().goTo(B));
+    act(() => useLayout.getState().openTab(ARTIFACT));
+    act(() => useLayout.getState().goTo(A));
+    act(() => void panelHost.addTool('probe', { appSessionId: A, at: { place: 'main', index: 1 }, activate: false }));
+    render(<MainArea />);
+    fireEvent.click(itemOf(await menuOf(sessionTab(A).id), 'Close other tabs')); // the tool first, whose answer is waited for
+    act(() => useLayout.getState().goTo(B));
+    await act(async () => answer(true));
+    const { main, spaces } = useLayout.getState();
+    expect(allTabs(main).map((t) => t.id), 'B’s own tab of the same artifact').toContain(ARTIFACT.id);
+    expect(allTabs(spaces.get(A)!.main).map((t) => t.id)).toEqual([sessionTab(A).id, ARTIFACT.id]);
+    expect(probe.disposed).toHaveLength(1);
+  });
+
   it('refuses to close the session’s own chat, and offers a guest the way to its own space', async () => {
     show(showing(sessionTab(A), ARTIFACT));
     act(() => useLayout.getState().openSession(B, { here: true }));

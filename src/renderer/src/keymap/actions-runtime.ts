@@ -12,11 +12,12 @@ import type { ActionId } from '@shared/keymap/actions';
 import type { Location } from '@shared/sessions/intent';
 import { askEditorHostClose, scopeOfTab } from '../panel/editor-host'; // P3-G
 import { panelHost } from '../panel/host';
+import { askBeforeRemoval } from '../shell/removal';
 import { markFocusOnMount, useComposerStore } from '../stores/composer';
-import { placeOf as viewedPlace, useLayout, type LayoutState } from '../stores/layout';
+import { placeOf as viewedPlace, useLayout } from '../stores/layout';
 import { NEW_CHAT } from '../sessions/title';
 import { currentSet, locateTab, toRef } from '../stores/layout-model';
-import { conversationsInView, heldTabs, isOwnChat, placeOfTab, sessionOfSpace, shownKey, spaceKeys, tabOf, type PlaceName, type SpaceKey } from '../stores/spaces';
+import { conversationsInView, heldTabs, isOwnChat, placeOfTab, sessionOfSpace, shownKey, spaceKeys, tabOf, type Held, type PlaceName, type SpaceKey } from '../stores/spaces';
 import { surfaceSession } from '../panel/surface-model';
 import { focusPaneElement, focusSideElement, paneDomId } from '../main/pane-dom';
 import { useMachines } from '../stores/machines';
@@ -154,13 +155,13 @@ function isFor(appSessionId: AppSessionId, place: Place): boolean {
 }
 
 // The tabs of a session's space that are its own work: not its chat, nor a tool shown in every session.
-export function workOf(session: AppSessionId, state: LayoutState = useLayout.getState()): TabRef[] {
+export function workOf(session: AppSessionId, state: Held = useLayout.getState()): TabRef[] {
   const everywhere = new Set([...state.panelPinned, ...state.mainPins].map((ref) => ref.id));
   return heldTabs(state).flatMap(({ space, tab }) => (space !== session || isOwnChat(space, tab) || everywhere.has(tab.id) ? [] : [tab]));
 }
-const isGuest = (session: AppSessionId): boolean => heldTabs(useLayout.getState()).some(({ space, tab }) => space !== session && tab.kind === 'session' && tab.appSessionId === session);
-// Nothing goes with the chat when it goes.
-const chatAlone = (session: AppSessionId): boolean => workOf(session).length === 0 && !isGuest(session);
+const isGuest = (session: AppSessionId, state: Held): boolean => heldTabs(state).some(({ space, tab }) => space !== session && tab.kind === 'session' && tab.appSessionId === session);
+/** Nothing goes with the chat when it goes. */
+export const chatAlone = (session: AppSessionId, state: Held = useLayout.getState()): boolean => workOf(session, state).length === 0 && !isGuest(session, state);
 
 // Every space's, shown or not. A chat with a terminal or a page beside it is somebody's work, however little was typed.
 function emptyChatsKept(): AppSessionId[] {
@@ -305,13 +306,20 @@ export async function leaveChat(appSessionId: AppSessionId): Promise<void> {
   returnKeyboard('main', 0);
 }
 
-/** Discards an unstarted chat and its space, asked about first where there is a draft or a tool at work; false: it stays. */
+/** Discards an unstarted chat and its space, asked about first where there is a draft or a tool at work; false: it stays,
+    with everything beside it. The tools end as the space goes, once nothing can refuse any more. */
 export async function discardChat(appSessionId: AppSessionId): Promise<boolean> {
-  for (const tab of workOf(appSessionId)) if (tab.kind === 'tool' && !(await panelHost.closeTab(tab.id))) return false;
-  if (!(await guardAllows(appSessionId, toRef({ kind: 'session', appSessionId })))) return false;
-  useLayout.getState().dropSession(appSessionId);
-  useSessions.getState().dropUnstarted(appSessionId);
-  return true;
+  const removal = await askBeforeRemoval(appSessionId);
+  if (removal === null) return false;
+  try {
+    for (const tab of workOf(appSessionId)) if (tab.kind === 'tool' && !removal.asked.has(tab.id) && !(await panelHost.mayClose(tab.id))) return false;
+    if (!(await guardAllows(appSessionId, toRef({ kind: 'session', appSessionId })))) return false;
+    useLayout.getState().dropSession(appSessionId);
+    useSessions.getState().dropUnstarted(appSessionId);
+    return true;
+  } finally {
+    removal.end();
+  }
 }
 
 // Wait for React to replace the tab and its content, a split that collapsed or another space's included. The restore only

@@ -102,9 +102,14 @@ const rightOf = (main: Strip, id: string, pane: 0 | 1) => {
   return at === -1 ? [] : tabs.slice(at + 1);
 };
 
+// It stops once another session's space is shown: `requestCloseTab` closes in the space on screen, which may hold a tab of
+// the same id.
 async function closeAll(tabs: (main: Strip) => TabRef[]): Promise<void> {
   const { main, shown } = useLayout.getState();
-  for (const tab of closable(tabs(main), shown)) await requestCloseTab(tab.id);
+  for (const tab of closable(tabs(main), shown)) {
+    if (useLayout.getState().shown !== shown) return;
+    await requestCloseTab(tab.id);
+  }
 }
 
 function CloseMoreItems({ id, pane }: { id: string; pane: 0 | 1 }) {

@@ -1,7 +1,6 @@
-// The slot component C8a registers into C5's `panelHost` slot (C8a execution document, M1). What the strip is about to
-// show is decided here: restored Log refs are dropped before it renders them (and pruned from the store once), and a tab
-// appearing for the first time gets its instance (`createState` with the shown session and, P4-B3, the params its tool
-// persisted). UX wave U8b (M2 and M3; its execution document, Interfaces §B): the side column draws each group of
+// The slot component C8a registers into C5's `panelHost` slot (C8a execution document, M1). A tab appearing for the
+// first time gets its instance here (`createState` with the shown session and, P4-B3, the params its tool persisted).
+// UX wave U8b (M2 and M3; its execution document, Interfaces §B): the side column draws each group of
 // `sideGroups`, one or two, one above the other: the group's strip, the tool's own header row only for a tab that
 // registers one (X32), then the body of its one tab in view. Between two groups a bar shares the height (`groupSplit`).
 // Nothing is drawn while the column is hidden for the scope (the cards show).
@@ -20,7 +19,7 @@ import { dropOn, useCoverState } from '../shell/transfer';
 import { shownGroups } from './shown-groups';
 import { sideGroups, type SideGroupName } from './surface-model';
 import { PanelHeader, StripControls } from './PanelHeader';
-import { ensureShownInstances, isRestoredLog, pruneRestoredLogs, usePanelHost } from './host';
+import { ensureShownInstances, usePanelHost } from './host';
 import type { PanelHostProps } from './host-slot';
 // Summary cards live over main; the panel never reserves a summary column.
 import { LowerGroupDrop, TabStrip } from './TabStrip';
@@ -30,7 +29,7 @@ const groupId = (name: SideGroupName) => `panel-host-group-${name}`;
 // Before the column has a height (a first render, a test), a nominal one stands in.
 const NOMINAL_HEIGHT_PX = 806;
 
-export function PanelHost({ appSessionId, tabs, activeTabId, onChange }: PanelHostProps) {
+export function PanelHost({ appSessionId, tabs }: PanelHostProps) {
   const tools = usePanelHost((s) => s.tools); // a tool that registers later than its tab appeared
   const layout = useLayout();
   const groups = sideGroups(layout, appSessionId);
@@ -40,13 +39,11 @@ export function PanelHost({ appSessionId, tabs, activeTabId, onChange }: PanelHo
   const room = (height > 0 ? height : NOMINAL_HEIGHT_PX) - GROUP_BAR_PX;
   const split = drawn.length === 2 && groups.lower !== null ? groupSplit(room, groups.lower.share) : null;
 
-  // Before paint: prune what must not show, then give every shown tab of a registered tool its instance (a tool that
-  // registers later than the tab appeared gets it here too, since `tools` changes).
+  // Before paint: every shown tab of a registered tool gets its instance (a tool that registers later than the tab
+  // appeared gets it here too, since `tools` changes).
   useLayoutEffect(() => {
-    const visible = tabs.filter((t) => !isRestoredLog(t.id)); // before the prune forgets which ids were restored Logs
-    pruneRestoredLogs({ tabs, activeTabId, onChange });
-    ensureShownInstances(visible.filter((t) => t.tab === undefined), appSessionId);
-  }, [appSessionId, tabs, activeTabId, onChange, tools]);
+    ensureShownInstances(tabs.filter((t) => t.tab === undefined), appSessionId);
+  }, [appSessionId, tabs, tools]);
 
   const hide = () => useLayout.getState().hideSurfaces(appSessionId);
   return (
@@ -98,8 +95,10 @@ interface GroupProps { name: SideGroupName; shown: PanelTabRef; bodyId: string; 
 function Group({ name, shown, bodyId, space, style, className, children }: GroupProps) {
   const { title } = useTabLabel(toMain(shown));
   const cover = useCoverState('side');
+  // A press or the keyboard in the group's row or header makes it the one in use; its body says so itself (`TabBodies`).
+  const use = () => useLayout.getState().focusPlace('side', name);
   return (
-    <section id={groupId(name)} data-side-group={name} aria-label={title} style={style} className={className}>
+    <section id={groupId(name)} data-side-group={name} aria-label={title} onPointerDownCapture={use} onFocusCapture={use} style={style} className={className}>
       {children}
       <div data-surface={shown.toolId} aria-label={title} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {shown.tab === undefined && <PanelHeader tab={shown} />}

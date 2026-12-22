@@ -21,7 +21,6 @@ import { foldEnded } from '../stores/layout-model'; // P4-B3x: foldEnded
 import { heldToolIds, placeOfTab, sessionOfSpace, spaceKeys, toolRefs, type Place, type SpaceKey } from '../stores/spaces';
 import { useSessions } from '../stores/sessions';
 import { askEditorHostClose, clearEditorHost } from './editor-host'; // P3-G
-import type { PanelHostProps } from './host-slot';
 import { groupForOpen, sideGroups, surfaceRefs, surfaceScope, surfaceSession, surfaceTabs, type SideGroupName } from './surface-model';
 import type { PanelTool, PanelToolInit } from './tool';
 
@@ -89,12 +88,15 @@ export const usePanelHost = create<PanelHostState>()(initialState);
 const instances = new Map<string, Instance>();
 const registrations = new Map<string, symbol>(); // the current registration of each tool id
 let pending: PendingAdd[] = [];
-let restoredLogs = new Set<string>();
 let barrierPassed = false; // the barrier runs once per module lifetime (an HMR reload of this file starts again)
 // A pending add whose reservation landed on another tab at the barrier (two scopes' reservations of one single-instance
-// tool meeting on one restored pin): its caller's id resolves to that tab.
+// tool meeting on one restored pin): its caller's id resolves to that tab, and a restored tab's id to the one that
+// replaced it there.
 const aliases = new Map<string, string>();
-const resolveId = (tabId: string): string => aliases.get(tabId) ?? tabId;
+function resolveId(tabId: string): string {
+  const now = aliases.get(tabId);
+  return now === undefined ? tabId : resolveId(now);
+}
 // An open asked of a tool shown in every session for a session that is not on screen (Binding 6): made when that session's
 // space is shown, so nothing of the one on screen changes.
 let later = new Map<AppSessionId, { tabId: string; params: unknown; activate: boolean }[]>();
@@ -297,11 +299,14 @@ interface Add {
   asked?: 'agent';
 }
 
-// Opens an existing single-instance tab: its state first when it has none, then `open`, then the call's activation. One
-// shown in every session has one state for all of them, so an open for a session that is not on screen waits for it.
+// A tool shown in every session has one state for all of them, so an open for a session that is not on screen waits for it.
+const waitsFor = (ref: PanelTabRef, { target }: Add): AppSessionId | null => (ref.pinned && target !== layout().shown ? target : null);
+
+// Opens an existing single-instance tab: its state first when it has none, then `open`, then the call's activation.
 function retarget(ref: PanelTabRef, add: Add): string {
-  if (ref.pinned && add.target !== null && add.target !== layout().shown) {
-    later.set(add.target, [...(later.get(add.target) ?? []), { tabId: ref.id, params: add.params, activate: add.activate }]);
+  const session = waitsFor(ref, add);
+  if (session !== null) {
+    later.set(session, [...(later.get(session) ?? []), { tabId: ref.id, params: add.params, activate: add.activate }]);
     return ref.id;
   }
   const instance = ensureInstance(ref, add.tool, add.target);
@@ -315,10 +320,11 @@ function openWaiting(shown: AppSessionId | null): void {
   if (shown === null || opens === undefined) return;
   later.delete(shown);
   for (const { tabId, params, activate } of opens) {
-    const instance = instances.get(tabId);
-    if (!instance || placeOfTab(layout(), shown, tabId) === null) continue;
-    instance.tool.open?.(instance.state, params);
-    if (activate) activateIn(shown, tabId);
+    const ref = toolRefs(layout(), shown).find((entry) => entry.id === resolveId(tabId));
+    const tool = ref && usePanelHost.getState().tools.get(ref.toolId);
+    if (!ref || !tool) continue;
+    tool.open?.(ensureInstance(ref, tool, shown).state, params); // one not drawn yet in this run has no state until now
+    if (activate) activateIn(shown, ref.id);
   }
 }
 
@@ -328,7 +334,7 @@ function applyAdd(add: Add, id?: string, restored?: ReadonlySet<string>): string
   const { tool, target, params, pin, activate } = add;
   if (!tool.multiInstance) {
     const existing = scopeRefs(target).find((t) => t.toolId === tool.id);
-    if (existing && id !== undefined && restored?.has(existing.id) && !instances.has(existing.id)) return replaceRestored(existing, add, id);
+    if (existing && id !== undefined && restored?.has(existing.id) && !instances.has(existing.id) && waitsFor(existing, add) === null) return replaceRestored(existing, add, id);
     if (existing) return retarget(existing, add);
   } else if (tool.reuse) {
     // UX wave U6b-1 (Decision 21): a multi-instance tool may name the tab of its own an add re-targets
@@ -354,6 +360,7 @@ function replaceRestored(existing: PanelTabRef, add: Add, id: string): string {
   const ref: PanelTabRef = { id, toolId: add.tool.id, pinned: add.pin || existing.pinned };
   createInstance(ref, add.tool, { appSessionId: add.target, session: sessionRecord(add.target), instanceId: id, params: add.params });
   layout().replaceTool(existing.id, ref);
+  aliases.set(existing.id, id);
   if (add.activate) activateIn(add.target, id);
   return id;
 }
@@ -389,7 +396,8 @@ function passBarrier(): void {
   barrierPassed = true;
   const l = layout();
   const restored = new Set(allRefs(l).map((t) => t.id));
-  restoredLogs = new Set(allRefs(l).flatMap((t) => (t.toolId === LOG_TOOL ? [t.id] : [])));
+  // A Log reads a file of the run it was opened in, so none comes back: gone from every space before anything is drawn.
+  l.removeTools(new Set(allRefs(l).flatMap((t) => (t.toolId === LOG_TOOL ? [t.id] : []))));
   const entries = pending;
   pending = [];
   for (const entry of entries) {
@@ -402,7 +410,7 @@ function passBarrier(): void {
     for (const queued of entry.opens) {
       if (queued.appSessionId !== null && !known(queued.appSessionId)) continue;
       const ref = allRefs().find((t) => t.id === tabId);
-      if (ref && instances.has(tabId)) retarget(ref, { tool, target: queued.appSessionId, params: queued.params, pin: false, activate: queued.activate, asked: queued.asked });
+      if (ref) retarget(ref, { tool, target: queued.appSessionId, params: queued.params, pin: false, activate: queued.activate, asked: queued.asked });
     }
   }
 }
@@ -465,7 +473,7 @@ export function connectPanelHost(): () => void {
     if (state.hydrated && !prev.hydrated) passBarrier();
     if (HOLDERS.some((key) => state[key] !== prev[key])) {
       reconcile();
-      numberTools(state);
+      numberTools(layout()); // what the barrier wrote just above included
     }
     noteInView(state, prev);
     if (state.shown !== prev.shown) openWaiting(state.shown);
@@ -476,27 +484,13 @@ export function connectPanelHost(): () => void {
       if (selected !== null) requestFocus(selected);
     }
   });
-  // Connected after hydration (an HMR reload of this module): the barrier runs now, once, so the restored-Log set is
-  // captured and anything pending lands.
+  // Connected after hydration (an HMR reload of this module): the barrier runs now, once, and anything pending lands.
   if (layout().hydrated && !barrierPassed) passBarrier();
   numberTools(layout());
   return off;
 }
 
-// ---- the restored-Log prune ----------------------------------------------------------------------------------------------
-
-export const isRestoredLog = (tabId: string): boolean => restoredLogs.has(tabId);
-export const restoredLogIds = (): ReadonlySet<string> => restoredLogs;
-
-// Called by the host component with the tabs it is about to show: drops restored Log refs before the strip renders
-// them, written back once through `onChange`; the store moves every scope's view off them (a pruned pinned Log leaves
-// every session's list).
-export function pruneRestoredLogs(props: Pick<PanelHostProps, 'tabs' | 'activeTabId' | 'onChange'>): void {
-  const pruned = new Set(props.tabs.flatMap((t) => (restoredLogs.has(t.id) ? [t.id] : [])));
-  if (pruned.size === 0) return;
-  for (const id of pruned) restoredLogs.delete(id);
-  props.onChange({ tabs: props.tabs.filter((t) => !pruned.has(t.id)), activeTabId: props.activeTabId });
-}
+// ---- showing in every session -------------------------------------------------------------------------------------------
 
 // Shown in every session, in the place it stands, or in this one alone again (D-10).
 export function togglePinned(id: string): void {
@@ -543,6 +537,18 @@ export const panelHost = {
     if (focus) activateIn(owner, tabId); // passive roster changes open no hidden sidebar and take no keyboard
     else if (at.place === 'side') layout().showSurfaceTab(owner, tabId);
     else layout().revealTab(owner, tabId);
+  },
+  // Whether the tab may close, asked of the person where there is something to ask, and nothing ended by it.
+  async mayClose(id: string): Promise<boolean> {
+    const instance = instanceOf(id);
+    if (!instance) return true;
+    try {
+      const editor = askEditorHostClose({ surface: 'panel', tabId: instance.ref.id });
+      return (editor === null || (await editor)) && (await (instance.tool.mayClose?.(instance.state) ?? true));
+    } catch (error) {
+      console.error(`[panel] ${instance.tool.id} mayClose failed`, error);
+      return false;
+    }
   },
   closeTab(id: string): Promise<boolean> {
     const tabId = resolveId(id);
@@ -610,7 +616,6 @@ export function resetPanelHost(): void {
   instances.clear();
   registrations.clear();
   pending = [];
-  restoredLogs = new Set();
   barrierPassed = false;
   aliases.clear();
   lastInView.clear();

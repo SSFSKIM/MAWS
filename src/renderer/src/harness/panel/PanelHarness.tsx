@@ -21,7 +21,7 @@ import { registerSlot } from '../../app/slots';
 import { ipc } from '../../ipc/client';
 import { connectPanelEvents } from '../../ipc/events';
 import { queryClient } from '../../ipc/query';
-import { connectPanelHost, instanceIds, instanceOf, isRestoredLog, panelHost, pendingAdds, registerPanelTool, shownSession, togglePinned, usePanelHost } from '../../panel/host';
+import { connectPanelHost, instanceIds, instanceOf, panelHost, pendingAdds, registerPanelTool, shownSession, togglePinned, usePanelHost } from '../../panel/host';
 import { PanelHost } from '../../panel/PanelHost';
 import { PanelRegion } from '../../panel/PanelRegion';
 import { panelWidthClass, persistLayout, useLayout } from '../../stores/layout';
@@ -151,7 +151,6 @@ const api: PanelHarnessApi = {
     const active = shown ? (layout.panelBySession.get(shown)?.activeTabId ?? null) : layout.panelActiveNoSession;
     return layout
       .effectivePanelTabs(shown)
-      .filter((t) => !isRestoredLog(t.id))
       .map((t) => ({
         id: t.id,
         toolId: t.toolId,
