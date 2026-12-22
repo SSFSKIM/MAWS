@@ -44,7 +44,7 @@ import { startSampler } from './load-sampler';
 import { probeLines, stubCounts, stubStarts } from './load-scratch';
 import { killScratchProcesses } from './processes';
 import { backToTabs, mainTabById, openSurface, sideColumn, surface } from './shell';
-import { sidebarOf, sidebarRow } from './sidebar';
+import { showProjectList, sidebarOf, sidebarRow } from './sidebar';
 import { tmpSocketDirOf } from './supervisor-socket';
 import { wordsChannel } from './words-channel';
 
@@ -590,6 +590,7 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   // the channel, as a person opens it: the project row's menu, Channel; its rows read, then left behind the sessions, a tab
   // of the one strip or of the home space
   const projectRow = page.locator(`[data-menu="project:${await addressed(page, project.id)}"]`).first();
+  await showProjectList(page);
   await expect(projectRow).toBeVisible({ timeout: 30 * SEC });
   await projectRow.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Channel', exact: true }).click();

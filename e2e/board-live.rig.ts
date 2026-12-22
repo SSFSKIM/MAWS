@@ -104,7 +104,7 @@ import { mawsJournal, metaRows, outUsers, spawnRows } from './support/sheet-live
 import { menu } from './support/menu';
 import { activeMainTab, backToTabs, mainTabs, pageTitle, showSessionCards } from './support/shell';
 import { addressed } from './support/address';
-import { newChatIn, sidebarOf, sidebarRow } from './support/sidebar';
+import { newChatIn, showView, sidebarOf, sidebarRow, waitingRow } from './support/sidebar';
 import { expectNewChatInFront } from './support/screen-reader-only';
 
 const TURN_MS = 300_000; // one model turn under a loaded machine
@@ -162,6 +162,11 @@ const doneOf = (task: string, note: string): NoticeWant => ({ kind: 'done', task
 
 const boardPage = (page: Page) => page.locator('[data-region="page"][data-destination="taskBoard"]');
 const tasksRow = (page: Page) => sidebarOf(page).locator('[data-tasks-row]');
+// The session's row in the sidebar's Attention view, which this shows, while a task of its waits for the person
+async function underNeedsAttention(page: Page, sess: Session): Promise<Locator> {
+  await showView(page, 'Attention');
+  return waitingRow(page, await addressed(page, sess.appId), TASK_FOR_YOU);
+}
 const taskRow = (page: Page, id: string) => boardPage(page).locator(`[data-task-row="${id}"]`);
 const taskCard = (page: Page, id: string) => boardPage(page).locator(`[data-task-card="${id}"]`);
 const noteField = (page: Page, id: string) => boardPage(page).getByLabel(BOARD_WORDS.fieldName(id), { exact: true });
@@ -661,13 +666,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const sess = s1();
       const p = page();
       await expect(tasksRow(p).locator('[data-tasks-count="warning"]')).toHaveText(blocking(2), { timeout: 30_000 });
-      // S1 in front: the mark on its tree row and on its tab, and its row in Needs you (N4 to N8)
+      // S1 in front: the mark on its tree row and on its tab, and its row under Needs attention (N4 to N8)
       const row = await sidebarRow(p, { appSessionId: sess.appId });
       await row.click();
       const at = await addressed(p, sess.appId);
       await expect(row.getByRole('img', { name: TASK_FOR_YOU }), 'S1’s tree row').toHaveText(TASK_MARK, { timeout: 15_000 });
       await expect(p.locator(`[role="tab"][data-tab-id="session:${at}"]`).getByRole('img', { name: TASK_FOR_YOU }), 'S1’s tab').toHaveText(TASK_MARK, { timeout: 15_000 });
-      await expect(sidebarOf(p).getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${at}"]`), 'in Needs you').toHaveAccessibleName(/ · Task for you$/, { timeout: 15_000 });
+      await expect(await underNeedsAttention(p, sess), 'under Needs attention').toHaveCount(1, { timeout: 15_000 });
+      await showView(p, 'Projects');
       await picture('2a-sidebar');
       // the mark pulses while S1 works: a turn whose reply the stand-in holds, pictured, then let go (N5)
       const mark = row.getByRole('img', { name: TASK_FOR_YOU });
@@ -724,7 +730,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await expect(otherTab, 'the empty chat closed').toHaveCount(0, { timeout: 15_000 });
       return {
         rows: Object.keys(tasks).length,
-        surfaces: 'tree row, tab, Needs you, Waiting for you, hover card, Overview card, page at 1440 and 1200 px; one marked session (S1), the run has no other',
+        surfaces: 'project row, tab, Needs attention, Waiting for you, hover card, Overview card, page at 1440 and 1200 px; one marked session (S1), the run has no other',
         pulse: 'seen: the mark pulsing while a turn of S1 ran, its reply held at the stand-in, and at rest after',
       };
     }, { model: true });
@@ -785,7 +791,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await expect(taskCard(page(), ids.rotate).locator('[data-task-sentence]')).toHaveText(BOARD_WORDS.maws(who));
       const row = await sidebarRow(page(), { appSessionId: sess.appId });
       await expect(row.getByRole('img', { name: TASK_FOR_YOU }), 'the mark stands on a stopped session').toHaveText(TASK_MARK);
-      await expect(sidebarOf(page()).getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page(), sess.appId)}"]`), 'and in Needs you').toHaveAccessibleName(/ · Task for you$/);
+      await expect(await underNeedsAttention(page(), sess), 'and under Needs attention').toHaveCount(1);
+      await showView(page(), 'Projects');
       await picture('4b-stopped-marked');
       await quiet(QUIET_MS, nothingOf(sess, before));
       expect(launches(sess), 'no start of S1').toBe(before.launches);
@@ -1690,7 +1697,6 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const s8 = () => made.sessions.get('S8')!;
     const laterTab = () => boardPage(page()).getByRole('tab', { name: new RegExp(`^${BOARD_WORDS.later}`) });
     const boardTabs = () => boardPage(page()).locator('[data-task-list] [role="tab"]');
-    const needsYou = async (sess: Session) => sidebarOf(page()).getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page(), sess.appId)}"]`);
     const markOf = async (sess: Session) => (await sidebarRow(page(), { appSessionId: sess.appId })).getByRole('img', { name: TASK_FOR_YOU });
     /** The board's counts as drawn: the Open tab's and the Tasks row's over B8's base, and the Later tab's. */
     const b8Counts = async (want: { open: number; blocking: number; later: number }, timeout = MEASURED) => {
@@ -1783,7 +1789,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       return { set, base: b8Base, ids: b8, session: sess.sid, second: { member: second.member, after: second.after }, targets: tasks.filter((t) => Object.values(b8).includes(t.id)).map((t) => ({ id: t.id, class: t.class, state: t.target.state, runner: t.target.runner })) };
     }, { b8Step: true });
 
-    // ---- 24 (B8's 2): the three under Open, the tabs Open, Later, Closed; the Tasks row two more; S marked, in Needs you --
+    // ---- 24 (B8's 2): the three under Open, the tabs Open, Later, Closed; the Tasks row two more; S marked, under Needs attention --
     await step(24, 'b8-open', async () => {
       await wide();
       await openBoard();
@@ -1792,7 +1798,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       for (const id of Object.values(b8)) await expect(taskRow(page(), id), `${id} under Open`).toBeVisible({ timeout: 15_000 });
       await b8Counts({ open: 3, blocking: 2, later: 0 });
       await expect(await markOf(s8()), 'S’s row shows the task’s mark').toHaveText(TASK_MARK, { timeout: 15_000 });
-      await expect(await needsYou(s8()), 'S in Needs you').toHaveAccessibleName(/ · Task for you$/, { timeout: 15_000 });
+      await expect(await underNeedsAttention(page(), s8()), 'S under Needs attention').toHaveCount(1, { timeout: 15_000 });
       await picture('24-open');
       return { tabs: await boardTabs().allInnerTexts() };
     }, { b8Step: true });
@@ -1812,11 +1818,11 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       b8Tomorrow = line.until!;
       // A15: applied and told now, the door reading S, which MAWS runs, as running
       expect(answered, 'applied, told now').toMatchObject({ verdict: 'applied', told: 'now' });
-      // within the two seconds: gone from Open, S unmarked and out of Needs you, and under Later its row with its day
+      // within the two seconds: gone from Open, S unmarked and out of Needs attention, and under Later its row with its day
       await b8Counts({ open: 2, blocking: 1, later: 1 });
       await expect(taskRow(page(), b8.first), 'gone from Open').toHaveCount(0);
       await expect(await markOf(s8()), 'S’s row shows no task’s mark').toHaveCount(0, { timeout: MEASURED });
-      await expect(await needsYou(s8()), 'S has left Needs you').toHaveCount(0, { timeout: MEASURED });
+      await expect(await underNeedsAttention(page(), s8()), 'S has left Needs attention').toHaveCount(0, { timeout: MEASURED });
       await laterTab().click();
       await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(b8Tomorrow, Date.now(), BOARD_WORDS.untilRow), { timeout: MEASURED });
       const underLater = twoSeconds8('the task under Later with its day, S unmarked, from the press', pressedAt);

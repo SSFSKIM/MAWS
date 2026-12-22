@@ -47,7 +47,7 @@ import { journal, mainResults, processCost } from './support/c7-live';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { clearToasts, eventsOf, mcpCalls, mcpResultOf, ofKind, recordEvents, resultText, seedTranscripts, shootThemes, type Frame } from './support/maws-tools';
-import { sidebarOf, sidebarRow } from './support/sidebar';
+import { showView, sidebarRow, waitingRow } from './support/sidebar';
 
 test.skip(process.env.MAWS_E1_LIVE !== '1', 'the E1 live sitting runs only under MAWS_E1_LIVE=1');
 test.describe.configure({ timeout: 1_500_000 });
@@ -312,9 +312,10 @@ test('the live sitting: a blocking ask, an async ask folded into its turn, show_
       await expect(capsule).toBeVisible();
       await shoot(s, 'capsule-pending');
 
-      // the attention item: in Needs you and on the Overview card
-      const needsYou = sidebarOf(page).getByRole('list', { name: 'Needs you' }).getByRole('button').filter({ hasText: 'Question' });
-      await expect(needsYou).toHaveCount(1);
+      // the attention item: under Needs attention and on the Overview card
+      await showView(page, 'Attention');
+      const questionRow = waitingRow(page, await addressed(page, session.id), 'Question');
+      await expect(questionRow).toHaveCount(1);
       await maws.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('tab.overview')?.click());
       const overview = page.locator('[data-region="main"]').getByRole('dialog', { name: 'Overview' });
       const card = overview.getByRole('article').filter({ has: page.getByRole('button', { name: 'Answer…', exact: true }) }); // the word cut (C108)
@@ -358,13 +359,13 @@ test('the live sitting: a blocking ask, an async ask folded into its turn, show_
       expect(answered!.answers).toMatchObject(opened!.questions.map((q) => ({ ...(q.id === undefined ? {} : { id: q.id }), ...given(q) })));
       await expect(capsule).toHaveAttribute('data-ask-state', 'answered');
       await expect(capsule.locator('[data-ask-chip]')).toHaveText('Answered');
-      await expect(needsYou).toHaveCount(0);
+      await expect(questionRow).toHaveCount(0);
       const reply = mainTurnsEnded(await s.events(session.id)).at(-1)?.resultText ?? '';
       await shoot(s, 'capsule-answered');
       await expect(capsule.locator('button.transcript-ask-top')).toHaveAccessibleDescription('View answers'); // the word cut (T98): the row is the press
       await capsule.locator('button.transcript-ask-top').click();
       await expect(sheetOf(s).locator('[data-ask-readonly]')).toBeVisible();
-      note(`G3: Submit wrote ${JSON.stringify(answered!.answers.map((a) => [a.id, a.status, a.value ?? null, a.otherText ?? null]).map((a) => JSON.stringify(a).replace(sc.root, '<scratch>')))}; the attention item left Needs you; the capsule reads "Answered"; View answers reopened it read-only; reply ${JSON.stringify(reply.replace(sc.root, '<scratch>'))}`);
+      note(`G3: Submit wrote ${JSON.stringify(answered!.answers.map((a) => [a.id, a.status, a.value ?? null, a.otherText ?? null]).map((a) => JSON.stringify(a).replace(sc.root, '<scratch>')))}; the attention item left Needs attention; the capsule reads "Answered"; View answers reopened it read-only; reply ${JSON.stringify(reply.replace(sc.root, '<scratch>'))}`);
       expect(reply).toMatch(/Blue/);
       expect(reply).toMatch(/SKIPPED/i);
       await end(s, session, before);

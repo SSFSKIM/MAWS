@@ -47,7 +47,7 @@ export async function revokedOffline(n:Native):Promise<Executor> {
   const before = route.wireBytes;
   const {page} = await n.restart(()=>o.start());
   await painted(page.locator('[data-region="main"]'));
-  const stale = page.locator(`[data-composer="${guarded}"],[data-needs-you="${guarded}"],[data-pending-send]`);
+  const stale = page.locator(`[data-composer="${guarded}"],[data-place="attention"][data-menu="session:${guarded}"],[data-pending-send]`);
   const seen = await stale.count();
   await (await sidebarRow(page,{appSessionId:own})).click();
   await painted(page.locator(`[data-composer="${local}"]`));

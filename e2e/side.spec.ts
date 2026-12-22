@@ -892,9 +892,10 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
 
     // the sidebar: B and C under A, a level in; the hover card says whose fork
     // (a disk fork's `createdAt` is its copied first record's, the original's, so two siblings tie and keep the
-    // sidebar's own order, newest activity first)
-    await expect.poll(async () => (await projectRows(page, a)).map((r) => `${r.id}@${r.level}`).sort()).toEqual([`${a}@2`, `${b}@3`, `${cc}@3`].sort());
-    expect((await projectRows(page, a))[0], 'the original leads its forks').toEqual({ id: a, level: '2' });
+    // sidebar's own order, newest activity first). The transcripts are weeks old, so all three are Quiet, a list inside
+    // the project's Snoozed one: the family stands two levels further in than a working one does.
+    await expect.poll(async () => (await projectRows(page, a)).map((r) => `${r.id}@${r.level}`).sort()).toEqual([`${a}@4`, `${b}@5`, `${cc}@5`].sort());
+    expect((await projectRows(page, a))[0], 'the original leads its forks').toEqual({ id: a, level: '4' });
     const forkRow = await sidebarRow(page, { appSessionId: b });
     await expect(forkRow.getByTestId('row-nested')).toHaveText('↳');
     await expect(async () => {

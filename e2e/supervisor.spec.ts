@@ -511,7 +511,7 @@ test('(c) G3: kill -9 of the engine host mid-turn with a session nothing can ado
     // offers to start the session again
     await expect(submitOf(run.page)).toHaveAttribute('data-submit-state', 'send');
     await expect(submitOf(run.page)).toHaveAttribute('aria-description', 'Starts this session');
-    await expect(glyphOf(row)).not.toHaveAttribute('aria-label', /Working|Needs approval/);
+    await expect(glyphOf(row)).not.toHaveAttribute('aria-label', /^(Running|Needs approval)$/);
     const composer = `"${await submitOf(run.page).textContent()}" (${await submitOf(run.page).getAttribute('title')})`;
     // the transcript closes the dead turn once the successor's table does not list the session: stopped, not Working
     await expect(run.page.getByText('Session process exited (crash)')).toBeVisible();

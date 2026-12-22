@@ -397,7 +397,7 @@ export async function wakeCoverage(n:Native) {
   const {machines,results} = await page.evaluate(async({lane,remote})=>{
     const wake = (window as unknown as WakeWindow).__rwWake;
     const local = wake.machines.find(m=>m.local);
-    const notice = (id:string) => Array.from(document.querySelectorAll('[data-needs-you]')).some(row=>row.getAttribute('data-needs-you')===local?.ref+'/'+id);
+    const notice = (id:string) => Array.from(document.querySelectorAll('[data-region="sidebar"] [data-place="attention"]')).some(row=>row.getAttribute('data-menu')==='session:'+local?.ref+'/'+id);
     const feed = lane==='A' ? await window.maws.invoke('laneA.list',undefined) : await window.maws.invoke('attention.list',undefined);
     const results = wake.feeds.slice();
     if (local && feed.ok && (remote || (Array.isArray(feed.value) ?

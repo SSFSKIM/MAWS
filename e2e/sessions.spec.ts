@@ -610,17 +610,34 @@ test.describe('sessions', () => {
     await expect.poll(async () => value(await invoke(page, 'session.intent.get', { appSessionId: id }))!.message, { message: 'released in main' }).toBeNull();
   });
 
-  test('archive and unarchive: the sheet archives, the row goes, Archived sessions brings it back', async () => {
+  test('archive a session whose request is open: the sheet asks first, Enter archives it and ends its process', async () => {
+    const { page, trustedRepos } = await begin({ fixtures: [READ_ONLY] });
+    const project = await addProject(page, trustedRepos[0]!.root);
+    const id = await plus(page, project.name);
+    const prompt = fixtureIdentity(READ_ONLY).firstPrompt!;
+    await startDirect(page, id, {}, { content: prompt.content as string, display: prompt.display });
+    await untilPhase(page, id, 'ready');
+    await expect((await row(page, id)).getByRole('img', { name: 'Needs approval' })).toBeVisible({ timeout: 20_000 });
+    await menu(page, id, 'Archive');
+    const sheet = page.getByRole('dialog', { name: /^Archive “/ });
+    await expect(sheet).toBeVisible();
+    expect(value(await invoke(page, 'session.get', { appSessionId: id as never })), 'nothing is archived before the answer').toMatchObject({ archived: false });
+    await page.keyboard.press('Enter');
+    await expect(sheet).toHaveCount(0);
+    await expect(await row(page, id)).toHaveCount(0);
+    expect(value(await invoke(page, 'session.list', { includeArchived: true })).sessions.find((r) => r.appId === id)).toMatchObject({ archived: true });
+    await expect.poll(async () => value(await invoke(page, 'engine.sessions', undefined)).find((s) => s.appSessionId === id)?.process ?? 'gone', { message: 'its process ended' }).toMatch(/^(exited|gone)$/);
+  });
+
+  test('archive and unarchive: a session with nothing under way is archived with no question, the row goes, Archived sessions brings it back', async () => {
     const { page, trustedRepos } = await begin({ fixtures: [AUTO_ROUTED] });
     const project = await addProject(page, trustedRepos[0]!.root);
     const id = await plus(page, project.name);
     await startDirect(page, id);
     await untilPhase(page, id, 'ready');
     await menu(page, id, 'Archive');
-    const sheet = page.getByRole('dialog', { name: /^Archive “/ });
-    await expect(sheet).toBeVisible();
-    await page.keyboard.press('Enter');
     await expect(await row(page, id)).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: /^Archive “/ }), 'its process waited between turns: nothing was asked').toHaveCount(0);
     expect(value(await invoke(page, 'session.list', { includeArchived: true })).sessions.find((r) => r.appId === id)).toMatchObject({ archived: true });
     // the process stopped: C3's table lists it exited, or no longer at all
     await expect.poll(async () => value(await invoke(page, 'engine.sessions', undefined)).find((s) => s.appSessionId === id)?.process ?? 'gone').toMatch(/^(exited|gone)$/);
@@ -788,9 +805,9 @@ test.describe('sessions', () => {
     // its own space, a tab here in either place (session tabs, 2026-12-22, Binding 5), Open in with the opens (U6b-4a), then
     // what moves it between the sidebar's lists (the attention sidebar), and no act on its record
     const HERE = ['Go to session', 'Open here, in the main space', 'Open here, in the right sidebar'];
-    const REST = ['Open in', 'Snooze…⌃S', 'Complete⌃X', /^Mark (un)?read$/];
+    const REST = ['Snooze…⌃S', 'Complete⌃X', 'Mark unread'];
     await (await sidebarRow(page, { appSessionId: id })).click({ button: 'right' }); // W11: in its expanded project
-    await expect(page.getByRole('menuitem')).toHaveText([...HERE, 'Attach in a terminal tab', ...REST]);
+    await expect(page.getByRole('menuitem')).toHaveText([...HERE, 'Attach in a terminal tab', 'Open in', ...REST]);
     await page.keyboard.press('Escape');
     await (await row(page, id)).click();
     const notice = page.locator('[data-region="main"]').getByRole('note');
@@ -826,7 +843,7 @@ test.describe('sessions', () => {
     await expect(notice.getByRole('button', { name: 'Attach in a terminal tab' })).toHaveCount(0);
     await expect(notice.getByRole('button', { name: 'Fork a copy' })).toBeVisible();
     await (await sidebarRow(page, { appSessionId: id })).click({ button: 'right' });
-    await expect(page.getByRole('menuitem')).toHaveText([...HERE, ...REST]);
+    await expect(page.getByRole('menuitem')).toHaveText([...HERE, 'Open in', 'Wake now', ...REST]); // Wake now, for a session quiet for weeks
     await page.keyboard.press('Escape');
     await store.removeRegistryRecord(pid);
     expect(launched.maws.consoleErrors()).toEqual([]);
@@ -1146,6 +1163,7 @@ test.describe('sessions', () => {
     const repo = trustedRepos[0]!;
     expect(value(await invoke(page, 'layout.pickFiles', { kind: 'directory', directory: null, multiple: false })), 'unset: answered as cancelled').toEqual({ files: [] });
     const addDialog = page.getByRole('dialog', { name: 'Add project', exact: true });
+    await showProjectList(page); // the button is in the Projects view's heading
     await page.getByRole('button', { name: 'Add project', exact: true }).first().click();
     await expect(addDialog).toBeVisible();
     await addDialog.getByRole('button', { name: 'Choose folder…', exact: true }).click();
