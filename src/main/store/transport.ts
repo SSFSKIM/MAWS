@@ -65,6 +65,7 @@ export function signedTransport(deps: TransportDeps): StoreTransport {
       { v: 1, org: identity.org, member: identity.member, device: identity.device, at: new Date(now()).toISOString(), method, path, body: sha256 },
       identity.channelKey,
     );
+    if (deps.current() === null) throw new Error('signed out'); // while it was signed
     return { base: hub.url.replace(/\/+$/, ''), headers: { ...headers, [STORE_REQUEST_HEADER]: encodeStoreRequest(proof) } };
   }
 

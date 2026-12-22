@@ -8,6 +8,7 @@
 // did not move is the same object after a change and after a whole read again, and a list of which nothing moved is the
 // same list.
 import type { PressFate, PressLine, StoreRead } from 'org-protocol';
+import type { Pressed } from '@shared/store-host/host';
 import type { CopiedPress } from './copy';
 import type { KindStanding, MachineStanding } from './parts';
 
@@ -32,6 +33,10 @@ export type StoreHeld = { n: number; connection: StoreConnection; machines: Wind
 /** What moved: a member absent did not. `machines` is every machine, in order, so one it does not name is gone with its
  * records; `records` is by machine and kind what to put (added or replaced) and what to drop. */
 export type StoreChange = { n: number; connection?: StoreConnection; machines?: WindowMachine[]; records?: Array<{ machine: string; kind: string; put: StoreRead[]; drop: string[] }>; untold?: StoreUntold[] };
+
+/** What main answers a press. A `no` with its `press` is of an act main had kept already: the window that shows the refusal
+ * says so (`org.store.told`), or it is told as one not applied, in case that window is gone. */
+export type StorePressed = Pressed | { sent: 'no'; message: string; press?: string };
 
 export type WindowPort = {
   read(): Promise<StoreHeld>;
@@ -58,6 +63,8 @@ export class WindowCopy {
   /** Changes heard while the whole is being read. */
   #ahead: StoreChange[] = [];
   #reading = false;
+  /** Raised at every stop: a whole asked for before it is not taken after it. */
+  #life = 0;
   #listeners = new Set<() => void>();
   #off: (() => void) | null = null;
   #retry: ReturnType<typeof setTimeout> | null = null;
@@ -86,6 +93,8 @@ export class WindowCopy {
     if (this.#retry !== null) clearTimeout(this.#retry);
     this.#retry = null;
     this.#ahead = [];
+    this.#life++;
+    this.#reading = false;
   }
 
   #heard(change: StoreChange): void {
@@ -103,12 +112,13 @@ export class WindowCopy {
   async #whole(): Promise<void> {
     if (this.#reading) return;
     this.#reading = true;
+    const life = this.#life;
     let held: StoreHeld;
     try {
       held = await this.port.read();
     } catch (error) {
+      if (life !== this.#life) return;
       this.#reading = false;
-      if (this.#off === null) return;
       this.port.log('reading what main holds of the store', error);
       this.#retry ??= setTimeout(() => {
         this.#retry = null;
@@ -116,8 +126,8 @@ export class WindowCopy {
       }, WHOLE_RETRY_MS);
       return;
     }
+    if (life !== this.#life) return;
     this.#reading = false;
-    if (this.#off === null) return;
     this.#n = held.n;
     this.#connection = same(held.connection, this.#connection) ? this.#connection : held.connection;
     this.#stand(held.machines);

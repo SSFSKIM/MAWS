@@ -15,6 +15,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, vi 
 import type { StoreChange } from '@shared/store-client/window';
 import type { LocalHub } from '../../apps/desk-hub/test/support/local';
 import { ORG } from '../../apps/desk-hub/test/support/local';
+import { revokedDevice } from '../../apps/desk-hub/test/support/org';
 import { TestOrg } from '../../apps/desk-hub/test/support/rl1';
 import { StoreMember } from '../../apps/desk-hub/test/support/store-member';
 import { orgFiles } from '../../src/main/org/files';
@@ -34,6 +35,7 @@ let preload: string;
 let hub: LocalHub;
 let stopHub: () => Promise<void>;
 let org: TestOrg;
+let owner: StoreMember;
 let made = 0;
 const machines: TaskMachine[] = [];
 const apps: App[] = [];
@@ -45,6 +47,7 @@ beforeAll(async () => {
   if (!existsSync(MAWSD)) return;
   ({ hub, stop: stopHub } = await startMiniflareHub({ store: { sites: [] } }));
   org = await TestOrg.root(hub);
+  owner = await StoreMember.owner(org);
 });
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.store.close();
@@ -87,7 +90,7 @@ function start(member: StoreMember, local: string, userData: string): App {
     loaded: Promise.resolve(),
     local,
     files: orgFiles({ userData, log: () => {} }),
-    links: { kinds: () => null, onChanged: () => () => {} },
+    links: { linked: () => [], kinds: () => null, onChanged: () => () => {} },
     emit: (change) => void app.changes.push(change),
     fetch: (async (url: string, init: RequestInit) => {
       const { pathname } = new URL(url);
@@ -131,7 +134,6 @@ const actOf = (t: TaskMachine, line: { task: string }): StoreActInput => ({ mach
 
 describe.skipIf(!existsSync(MAWSD))('the app’s store client on the hub’s local runtime', () => {
   it('1 and 2: another Mac’s tasks are read, this Mac’s never asked for; a lost hint is caught up by the re-read, which moves nothing where nothing moved; a Done sent while that Mac sleeps is applied once and leaves no entry', async () => {
-    const owner = await StoreMember.owner(org);
     const board = pinStore('done-current', 'before'); // t1 open, at revision 2
     const t = await machine('app-other', owner, board);
     const own = await machine('app-own', owner, board);
@@ -184,7 +186,6 @@ describe.skipIf(!existsSync(MAWSD))('the app’s store client on the hub’s loc
   });
 
   it('4: a refusal that came while the app was closed is told once at the next start, with its note; an act the app was killed before sending is told as not applied', async () => {
-    const owner = await StoreMember.owner(org);
     const seed = pinStore('revise', 'before'); // t1 at revision 1
     const t = await machine('app-late', owner, seed);
     const userData = userDataOf();
@@ -239,7 +240,9 @@ describe.skipIf(!existsSync(MAWSD))('the app’s store client on the hub’s loc
       expect(kept(of)!.acts).toHaveLength(1);
     }
     await away.store.close();
+    const revoked = (await Promise.all([running, closed].map(({ id, mac }) => revokedDevice(id, mac.device)))).flat();
     await org.accept((s) => {
+      s.revoked.push(...revoked);
       for (const { id, mac } of [running, closed]) {
         const member = s.members.find((m) => m.id === id)!;
         member.devices = member.devices.filter((d) => d.id !== mac.device.id);
@@ -254,7 +257,6 @@ describe.skipIf(!existsSync(MAWSD))('the app’s store client on the hub’s loc
     await until(() => kept(again) === null, 'the file erased at the start', 60_000);
     expect(again.store.held()).toMatchObject({ connection: { state: 'off' }, machines: [], records: [], untold: [] });
 
-    const owner = await StoreMember.owner(org);
     const v = await machine('app-out', owner, pinStore('done-current', 'before'));
     const last = start(owner, 'm-00000000000self', userDataOf());
     await until(() => task(last, v) !== undefined, 'the task', 60_000);

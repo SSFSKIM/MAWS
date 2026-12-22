@@ -7,8 +7,7 @@
 // (src/shared/store-client/window.ts keeps them). What main sends is the shared client's own shapes, which its guards
 // held to the hub's contract as they were read, so they are named here and not restated. What a window sends is held.
 import * as z from 'zod';
-import type { Pressed } from '../../store-host/host';
-import type { StoreChange, StoreHeld } from '../../store-client/window';
+import type { StoreChange, StoreHeld, StorePressed } from '../../store-client/window';
 import type { CommandSpec } from './common';
 
 const isNumbered = (value: unknown): boolean => typeof value === 'object' && value !== null && Number.isSafeInteger((value as { n?: unknown }).n);
@@ -33,8 +32,8 @@ export const StoreActSchema = z.strictObject({
 const PressedSchema = z.discriminatedUnion('sent', [
   z.strictObject({ sent: z.literal('recorded'), press: Name }),
   z.strictObject({ sent: z.literal('unknown'), press: Name }),
-  z.strictObject({ sent: z.literal('no'), message: z.string() }),
-]) satisfies z.ZodType<Pressed>;
+  z.strictObject({ sent: z.literal('no'), message: z.string(), press: Name.optional() }),
+]) satisfies z.ZodType<StorePressed>;
 
 /** A page of a file a record names: its type and whole size with the bytes. `gone`: main's copy or the hub has none. */
 const StorePageSchema = z.discriminatedUnion('ok', [

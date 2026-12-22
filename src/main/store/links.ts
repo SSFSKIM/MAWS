@@ -36,6 +36,7 @@ export function storeLinks(links: Links, now: readonly MachineRef[]): StoreDeps[
   follow(now);
   return {
     kinds: (machine) => links.remote(machine as MachineRef)?.peerCapabilities()?.filter((name) => name.startsWith(PREFIX)).map((name) => name.slice(PREFIX.length)) ?? null,
+    linked: () => [...heard.keys()],
     onChanged(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

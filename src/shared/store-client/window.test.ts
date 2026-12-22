@@ -10,7 +10,7 @@ const B = 'm-000000000000000b';
 
 const read = (id: string, digest = '1'): StoreRead => ({ envelope: { v: 1, kind: 'task', id, whose: { of: 'machine' }, lapses: null, bytes: [] }, body: {}, digest: digest.repeat(64) });
 const mac = (ref: string, fields: Record<string, unknown> = {}): WindowMachine =>
-  ({ ref, name: ref.slice(-1), store: true, heard: null, silent: false, indexed: true, kinds: [{ kind: 'task', listed: null, status: { on: true, readOnly: false, set: 11 }, loading: false, presses: [], ...fields }] }) as WindowMachine;
+  ({ ref, name: ref.slice(-1), store: true, heard: null, silent: false, indexed: true, kinds: [{ kind: 'task', listed: null, status: { on: true, readOnly: false, set: 11 }, loading: false, presses: [], ...fields }] }) as unknown as WindowMachine;
 const whole = (n: number, records: StoreRead[] = [read('t1'), read('t2')], machines = [mac(A)]): StoreHeld => ({ n, connection: { state: 'up' }, machines, records: machines.map((m) => ({ machine: m.ref, kind: 'task', records })), untold: [] });
 
 /** A window over a main whose reads are answered as the test settles them. */
@@ -118,6 +118,18 @@ describe('a window’s copy', () => {
     expect([ids(copy, A), ids(copy, B)]).toEqual([[], ['t1', 't2']]);
     hear({ n: 3, connection: { state: 'off' }, machines: [] });
     expect([copy.machines(), ids(copy, B), copy.connection()]).toEqual([[], [], { state: 'off' }]);
+  });
+
+  it('begun again takes no whole asked for before it stopped', async () => {
+    const { copy, answer, reads } = stand();
+    copy.start();
+    copy.stop();
+    copy.start();
+    expect(reads).toHaveLength(2);
+    await answer(whole(1)); // of the session that has ended since
+    expect([copy.machines(), copy.connection()]).toEqual([[], { state: 'connecting' }]);
+    await answer({ n: 2, connection: { state: 'off' }, machines: [], records: [], untold: [] });
+    expect([copy.machines(), copy.connection()]).toEqual([[], { state: 'off' }]);
   });
 
   it('stopped hears nothing and asks for nothing', async () => {

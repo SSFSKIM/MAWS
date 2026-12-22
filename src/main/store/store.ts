@@ -24,18 +24,17 @@ import { isPressLines, isStoreStub, STORE_CLOCK_MS, STORE_KINDS, type PressFate,
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import type { Pressed, StorePress } from '@shared/store-host/host';
 import { StoreClient, StoreRefused } from '@shared/store-client/client';
-import { LiveCopy } from '@shared/store-client/copy';
+import { LiveCopy, READ_RETRY_MAX_MS, READ_RETRY_MS } from '@shared/store-client/copy';
 import type { KindStanding } from '@shared/store-client/parts';
 import { pressing, type PressAct, type Pressing } from '@shared/store-client/press';
-import type { StoreChange, StoreConnection, StoreHeld, StoreUntold, WindowMachine } from '@shared/store-client/window';
+import type { StoreChange, StoreConnection, StoreHeld, StorePressed, StoreUntold, WindowMachine } from '@shared/store-client/window';
 import { receiptOf } from '@shared/task-board/presses';
 import type { BoardActLine } from '@shared/task-board/model';
 import { WAKE_DROP_MS, type WakeSource } from '../net/wake';
-import type { OrgFiles } from '../org/files';
 import type { WebSocketLike } from '../org/registry-feed';
 import type { OrgSession, SignedIn } from '../org/session';
 import type { OrgTiming } from '../org/timing';
-import { ActsFile, STORE_ACTS_FILE, type KeptAct } from './acts-file';
+import { ActsFile, type ActsFiles, type KeptAct } from './acts-file';
 import { signedTransport, type Unusable } from './transport';
 
 /** The kinds the app reads and presses. */
@@ -48,25 +47,27 @@ export const CLOCK_OFF = 'This Mac’s clock is off, so the hub takes nothing fr
 /** How long after an act a miss by its key is not yet the hub's last word: it may be taken for `STORE_CLOCK_MS` of the
  * hub's clock, which may itself be that far from this Mac's. */
 export const MISS_COUNTS_MS = 2 * STORE_CLOCK_MS;
-/** The wait before an act's fate that could not be read is asked for again. */
-const FATE_RETRY_MS = 30_000;
+/** How long a refused act waits for the window that pressed to say it showed the refusal, before it is told to all. */
+export const REFUSAL_SHOWN_MS = 5_000;
 
 export type StorePage = { ok: true; type: string; bytes: number; content: Uint8Array } | { ok: false; why: 'gone' | 'failed' };
 export type StoreActInput = { machine: string; kind: string; record: string; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: string[] };
 
 export type StoreDeps = {
   session: OrgSession;
-  /** Whether this device is known to be in the org: `out` once it is known to be signed out or removed; `unknown` while
+  /** Whether this device is known to be in the org: `out` once it is known to be signed out or removed, or the hub admits
+   * the member no more; `unknown` while
    * the session is still being read from the disk, or is being made. */
   standing(): 'in' | 'out' | 'unknown';
   /** Resolved once the session has been read from the disk. */
   loaded: Promise<void>;
   /** This Mac's ref, whose records are never read. */
   local: string;
-  files: Pick<OrgFiles, 'ensure' | 'read' | 'write' | 'remove'>;
+  files: ActsFiles;
   wake?: Pick<WakeSource, 'onWake'>;
-  /** What each Mac says over its link: the kinds it sends, null while no link to it stands; and that some of it moved. */
-  links: { kinds(machine: string): readonly string[] | null; onChanged(listener: () => void): () => void };
+  /** What each Mac says over its link: the kinds it sends, null while no link to it stands; the Macs
+   * there are links to, whatever the hub knows; and that some of it moved. */
+  links: { linked(): readonly string[]; kinds(machine: string): readonly string[] | null; onChanged(listener: () => void): () => void };
   emit(change: StoreChange): void;
   fetch?: typeof fetch;
   socket?: (url: string, headers: Record<string, string>) => WebSocketLike;
@@ -81,7 +82,7 @@ export type StoreDeps = {
 export interface Store {
   /** What a window is given: the whole, under the number of the last change. */
   held(): StoreHeld;
-  press(act: StoreActInput): Promise<Pressed>;
+  press(act: StoreActInput): Promise<StorePressed>;
   again(press: string): void;
   cancel(machine: string, press: string): Promise<void>;
   /** One page of a file a record names, from `offset`, at most `ATTACHED_PAGE_BYTES`. */
@@ -133,8 +134,14 @@ class Run {
   readonly #sending = new Set<string>();
   readonly #unknown = new Set<string>();
   readonly #keys = new WeakMap<PressAct, string>();
+  /** Refused as they came in, their window not heard yet. */
+  readonly #refused = new Set<string>();
+  /** Acts whose fate is being asked for by the key, or waits to be asked for again. */
   readonly #asking = new Set<string>();
-  #judgeAt: ReturnType<typeof setTimeout> | null = null;
+  readonly #askWaits = new Map<string, number>();
+  /** Acts the hub knew nothing of: `early` where it might yet have taken one, `last` where not. */
+  readonly #missed = new Map<string, 'early' | 'last'>();
+  readonly #timers = new Set<ReturnType<typeof setTimeout>>();
   #over = false;
 
   constructor(
@@ -212,6 +219,10 @@ class Run {
     this.#stands({ state: 'down', cause, since: this.#answered });
   }
 
+  #clockOff(): boolean {
+    return this.connection.state === 'down' && this.connection.cause === 'clock';
+  }
+
   #removed(): void {
     if (!this.#over) this.on.removed();
   }
@@ -232,12 +243,12 @@ class Run {
     return this.copy.records(machine, kind).find((r) => r.envelope.id === id);
   }
 
-  async press(input: StoreActInput): Promise<Pressed> {
-    const no = (message: string): Pressed => ({ sent: 'no', message });
+  async press(input: StoreActInput): Promise<StorePressed> {
+    const no = (message: string): StorePressed => ({ sent: 'no', message });
     const { machine, kind, record, lines } = input;
     if (machine === this.deps.local) return no('This is this Mac’s own: nothing was sent to the hub.');
     if (!KINDS.includes(kind) || !isPressLines(lines)) return no('Not an act this build sends: nothing was sent.');
-    if (this.connection.state !== 'up') return no(this.connection.state === 'down' && this.connection.cause === 'clock' ? CLOCK_OFF : NOT_CONNECTED);
+    if (this.connection.state !== 'up') return no(this.#clockOff() ? CLOCK_OFF : NOT_CONNECTED);
     const entry = this.copy.machines().find((m) => m.ref === machine)?.kinds.find((k) => k.kind === kind);
     if (entry === undefined || !entry.status.on || entry.status.readOnly || !this.shows(machine, kind)) return no('That Mac takes no acts on this now: nothing was sent.');
     if (this.record(machine, kind, record) === undefined) return no('This is no longer in that Mac’s copy: nothing was sent.');
@@ -247,10 +258,24 @@ class Run {
     if (key !== undefined) {
       if (pressed.sent === 'unknown') this.#unknown.add(key);
       this.#sending.delete(key);
-      if (pressed.sent === 'no') this.file.drop(key); // the window that pressed is told now, its note still in its field
+      if (pressed.sent === 'no') {
+        this.#refuse(key);
+        return { sent: 'no', message: this.#clockOff() ? CLOCK_OFF : pressed.message, press: key };
+      }
       this.judge();
     }
-    return pressed.sent === 'no' && this.connection.state === 'down' && this.connection.cause === 'clock' ? no(CLOCK_OFF) : pressed;
+    return pressed;
+  }
+
+  /** An act the hub refused as it came in is the pressing window's to show, which says so (`told`). One that has not, as a
+   * window closed meanwhile cannot, leaves it to be told as any other. */
+  #refuse(press: string): void {
+    if (this.#over) return; // it stays in the file, if that stays
+    this.#refused.add(press);
+    this.#after(REFUSAL_SHOWN_MS, () => {
+      const act = this.file.acts().find((a) => a.press === press);
+      if (this.#refused.delete(press) && act !== undefined) this.#tell(act, null);
+    });
   }
 
   /** `pressing`'s `before`: the act is on the disk before anything of it leaves. */
@@ -272,13 +297,13 @@ class Run {
 
   /**
    * Settles each kept act whose end is known: one applied, taken back, or answered in words this build does not read
-   * (which its card draws) is forgotten; one refused is told. One the hub knows nothing of is asked for by its key, once
-   * its Mac's records are read, and a miss there is an act not applied, told unless its record is closed already.
+   * (which its card draws) is forgotten; one refused is told. One the copy knows nothing of is asked for by its key,
+   * whatever else reads, and a miss there is an act not applied, told unless its record is closed already.
    */
   judge(): void {
     if (this.#over || !this.copy.rostered()) return;
     for (const act of this.file.acts()) {
-      if (this.untold.has(act.press) || this.#sending.has(act.press)) continue;
+      if (this.untold.has(act.press) || this.#sending.has(act.press) || this.#refused.has(act.press)) continue;
       const fate = this.copy.fate(act.machine, act.press);
       if (fate?.state === 'answered') this.#end(act, fate);
       else if (fate === null && !this.#unknown.has(act.press)) this.#ask(act);
@@ -296,45 +321,80 @@ class Run {
   }
 
   #ask(act: KeptAct): void {
-    if (this.#asking.has(act.press)) return;
+    const { press } = act;
+    if (this.#asking.has(press)) return;
+    const miss = this.#missed.get(press);
+    if (miss === 'last') return this.#miss(act);
     const machine = this.copy.machines().find((m) => m.ref === act.machine);
     // Its Mac left the org, and what the hub held of it with it.
     if (machine === undefined) return this.#tell(act, null);
-    if (machine.store && !machine.indexed) return;
-    // Whether the record is closed is read from the copy, which must be whole; a kind no longer listed never will be.
-    const lists = machine.kinds.some((k) => k.kind === act.kind);
-    if (lists && !this.copy.read(act.machine, act.kind)) return;
-    const age = this.now() - Date.parse(act.at);
-    if (age >= 0 && age < MISS_COUNTS_MS) return this.#judgeIn(MISS_COUNTS_MS - age);
-    this.#asking.add(act.press);
-    void this.client
-      .fate(act.machine, act.press)
-      .then(
-        (view) => {
-          this.#asking.delete(act.press);
-          if (!this.#over) this.copy.noteFate(act.machine, view);
-        },
-        (error: unknown) => {
-          this.#asking.delete(act.press);
-          if (this.#over) return;
-          if (!(error instanceof StoreRefused && error.error === 'not-found')) return this.#judgeIn(FATE_RETRY_MS);
-          const { state } = taskOf(this.record(act.machine, act.kind, act.record));
-          if (state !== '' && state !== 'open') this.file.drop(act.press);
-          else this.#tell(act, null);
-        },
-      );
+    const left = this.#early(act);
+    if (miss === 'early' && left > 0) return this.#judgeIn(left);
+    this.#asking.add(press);
+    this.client.fate(act.machine, press).then(
+      (view) => {
+        this.#asking.delete(press);
+        if (!this.#over) this.copy.noteFate(act.machine, view);
+      },
+      (error: unknown) => {
+        if (this.#over) return;
+        if (error instanceof StoreRefused && error.error === 'not-found') {
+          this.#asking.delete(press);
+          this.#missed.set(press, left > 0 ? 'early' : 'last');
+          return this.judge();
+        }
+        // Not read: asked for again as any failed read is.
+        const wait = this.#askWaits.get(press) ?? READ_RETRY_MS;
+        this.#askWaits.set(press, Math.min(2 * wait, READ_RETRY_MAX_MS));
+        this.#after(wait, () => {
+          this.#asking.delete(press);
+          this.judge();
+        });
+      },
+    );
   }
 
+  /** How long the hub might yet take `act`, by this Mac's clock. */
+  #early(act: KeptAct): number {
+    const age = this.now() - Date.parse(act.at);
+    return age >= 0 ? Math.max(0, MISS_COUNTS_MS - age) : 0;
+  }
+
+  /** The hub knows nothing of `act` and will not: told, or forgotten where its record is closed, which is judged by the
+   * record, or by its absence once its kind is read whole. */
+  #miss(act: KeptAct): void {
+    const record = this.record(act.machine, act.kind, act.record);
+    if (record === undefined) {
+      const machine = this.copy.machines().find((m) => m.ref === act.machine);
+      if (machine?.store && (!machine.indexed || (machine.kinds.some((k) => k.kind === act.kind) && !this.copy.read(act.machine, act.kind)))) return;
+    }
+    const { state } = taskOf(record);
+    if (state !== '' && state !== 'open') this.file.drop(act.press);
+    else this.#tell(act, null);
+  }
+
+  #judging = false;
   #judgeIn(ms: number): void {
-    if (this.#judgeAt !== null) return;
-    this.#judgeAt = setTimeout(() => {
-      this.#judgeAt = null;
+    if (this.#judging) return;
+    this.#judging = true;
+    this.#after(ms, () => {
+      this.#judging = false;
       this.judge();
+    });
+  }
+
+  /** Runs `then` in `ms`, unless the run ends first. */
+  #after(ms: number, then: () => void): void {
+    const timer = setTimeout(() => {
+      this.#timers.delete(timer);
+      then();
     }, ms);
-    (this.#judgeAt as { unref?: () => void }).unref?.();
+    this.#timers.add(timer);
+    timer.unref();
   }
 
   told(press: string): void {
+    if (this.#refused.delete(press)) return this.file.drop(press);
     if (!this.untold.delete(press)) return;
     this.file.drop(press);
     this.on.changed();
@@ -361,19 +421,21 @@ class Run {
 
   /** Keeps what each linked Mac says it sends, for when its link is down. */
   hearLinks(): void {
-    for (const { ref } of this.copy.machines()) {
+    for (const ref of this.deps.links.linked()) {
       const kinds = this.deps.links.kinds(ref);
       if (kinds !== null) this.file.heard(ref, kinds);
     }
   }
 
   start(): void {
+    this.hearLinks();
     this.copy.start();
   }
 
   stop(): void {
     this.#over = true;
-    if (this.#judgeAt !== null) clearTimeout(this.#judgeAt);
+    for (const timer of this.#timers) clearTimeout(timer);
+    this.#timers.clear();
     this.copy.stop();
   }
 }
@@ -389,6 +451,9 @@ export function createStore(deps: StoreDeps): Store {
   let closed = false;
   /** The file's work, one step at a time: opened, erased, opened again. */
   let filing: Promise<void> = Promise.resolve();
+  /** The next try at a file that did not read, and its wait. */
+  let reopen: NodeJS.Timeout | null = null;
+  let reopenMs = READ_RETRY_MS;
 
   // ---- To the windows ------------------------------------------------------------------------------------------------
 
@@ -458,6 +523,8 @@ export function createStore(deps: StoreDeps): Store {
 
   /** Ends the run in place, or being made. The windows are told at once. */
   function end(): Run | null {
+    if (reopen !== null) clearTimeout(reopen);
+    reopen = null;
     const ended = run;
     run = null;
     made = null;
@@ -472,7 +539,7 @@ export function createStore(deps: StoreDeps): Store {
 
   function erase(ended: Run | null): void {
     const erased = ended?.file.erase();
-    filing = filing.then(() => erased ?? deps.files.remove(STORE_ACTS_FILE)).catch((error: unknown) => log(`the kept acts could not be erased: ${(error as Error).message}`));
+    filing = filing.then(() => erased ?? ActsFile.wipe(deps.files)).catch((error: unknown) => log(`the kept acts could not be erased: ${(error as Error).message}`));
   }
 
   function removed(): void {
@@ -487,8 +554,9 @@ export function createStore(deps: StoreDeps): Store {
     const signedIn = deps.session.current();
     if (signedIn === null || signedIn.hub === null) {
       const ended = end();
-      // Signed out, or removed by a verified state: nothing of it stays. With the hub's sign-in ended the acts do.
-      if (signedIn === null && deps.standing() === 'out') erase(ended);
+      // Signed out, removed by a verified state, or admitted by the hub no more (which the session may hear before this
+      // client's own feed does): nothing of it stays. With only the hub's sign-in ended the acts do.
+      if (deps.standing() === 'out') erase(ended);
       return;
     }
     const key = keyOf(signedIn);
@@ -504,10 +572,20 @@ export function createStore(deps: StoreDeps): Store {
         if (closed || made !== key || run !== null) return;
         const next = new Run(key, signedIn, file, inner, { changed, removed });
         run = next;
+        reopenMs = READ_RETRY_MS;
         next.start();
         changed();
       })
-      .catch((error: unknown) => log(`the store’s client could not start: ${(error as Error).message}`));
+      .catch((error: unknown) => {
+        log(`the kept acts do not read, so the store’s client waits: ${(error as Error).message}`);
+        if (closed || made !== key || run !== null) return;
+        reopen = setTimeout(() => {
+          made = null;
+          reconcile();
+        }, reopenMs);
+        reopen.unref();
+        reopenMs = Math.min(2 * reopenMs, READ_RETRY_MAX_MS);
+      });
   }
 
   const offSession = deps.session.onChanged(() => {
@@ -545,8 +623,10 @@ export function createStore(deps: StoreDeps): Store {
     async file({ machine, kind, record, sha256, offset }) {
       const named = run?.record(machine, kind, record)?.envelope.bytes.find((b) => b.sha256 === sha256);
       if (run === null || named === undefined || !run.shows(machine, kind) || offset >= named.size) return { ok: false, why: 'gone' };
+      const of = run;
       try {
-        const content = await run.client.fileBytes(machine, sha256, { kind, record }, { offset, length: Math.min(ATTACHED_PAGE_BYTES, named.size - offset) });
+        const content = await of.client.fileBytes(machine, sha256, { kind, record }, { offset, length: Math.min(ATTACHED_PAGE_BYTES, named.size - offset) });
+        if (run !== of) return { ok: false, why: 'gone' }; // the session ended while it was read
         return { ok: true, type: named.type, bytes: named.size, content };
       } catch (error) {
         return { ok: false, why: error instanceof StoreRefused && error.error === 'not-found' ? 'gone' : 'failed' };

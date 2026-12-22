@@ -31,7 +31,15 @@ const isKept = (value: unknown): value is KeptAct =>
   isText(value.at) &&
   !Number.isNaN(Date.parse(value.at));
 
-type Files = Pick<OrgFiles, 'ensure' | 'read' | 'write' | 'remove'>;
+export type ActsFiles = Pick<OrgFiles, 'ensure' | 'text' | 'write' | 'remove' | 'sweep'>;
+
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
 
 export class ActsFile {
   readonly #acts = new Map<string, KeptAct>();
@@ -43,19 +51,28 @@ export class ActsFile {
   #writing: Promise<void> = Promise.resolve();
 
   private constructor(
-    private readonly files: Files,
+    private readonly files: ActsFiles,
     private readonly owner: ActsOwner,
     private readonly log: (line: string) => void,
   ) {}
 
-  /** The file of `owner`: what is kept, or nothing where it is another's, which is erased first. */
-  static async open(files: Files, owner: ActsOwner, log: (line: string) => void): Promise<ActsFile> {
+  /** Removes the file, and what a write of it cut short left. Never while a write is under way. */
+  static async wipe(files: ActsFiles): Promise<void> {
+    await files.remove(STORE_ACTS_FILE);
+    await files.sweep(STORE_ACTS_FILE);
+  }
+
+  /** The file of `owner`: what is kept, or nothing where it is another's, which is erased first. Rejected where there
+   * may be a file that could not be read: taken as none, the next write would lose what it keeps. */
+  static async open(files: ActsFiles, owner: ActsOwner, log: (line: string) => void): Promise<ActsFile> {
     const file = new ActsFile(files, owner, log);
-    const kept = await files.read(STORE_ACTS_FILE);
-    if (kept === null) return file;
+    const text = await files.text(STORE_ACTS_FILE);
+    await files.sweep(STORE_ACTS_FILE);
+    if (text === null) return file;
+    const kept = parsed(text);
     if (!isObject(kept) || kept.v !== 1 || kept.org !== owner.org || kept.member !== owner.member || kept.device !== owner.device) {
       log('the kept acts are another member’s or device’s, or do not read: erased');
-      await files.remove(STORE_ACTS_FILE);
+      await ActsFile.wipe(files);
       return file;
     }
     for (const act of Array.isArray(kept.acts) ? kept.acts : []) {
@@ -107,7 +124,7 @@ export class ActsFile {
     this.#erased = true;
     this.#acts.clear();
     this.#kinds.clear();
-    this.#writing = this.#writing.catch(() => {}).then(() => this.files.remove(STORE_ACTS_FILE));
+    this.#writing = this.#writing.catch(() => {}).then(() => ActsFile.wipe(this.files));
     return this.#writing.catch((error: unknown) => this.log(`the kept acts could not be erased: ${(error as Error).message}`));
   }
 

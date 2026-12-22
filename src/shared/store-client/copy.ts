@@ -268,7 +268,8 @@ export class LiveCopy implements StoreCopy {
     this.#publish();
   }
 
-  /** This Mac slept, and what was open is from before: the feed is opened again at once, and everything read when it is. */
+  /** This Mac slept, and what was open is from before: the feed is opened again at once, and everything read, now and
+   * when it opens, since it may not. */
   woke(): void {
     if (!this.#running) return;
     const feed = this.#socket;
@@ -278,6 +279,7 @@ export class LiveCopy implements StoreCopy {
     this.#retry = null;
     this.#retryMs = this.options.feedRetryMs ?? FEED_RETRY_MS;
     void this.#connect();
+    void this.refresh();
   }
 
   /** A stream's read mark the member moved (FV4's G6), held at once so the page reads it read before the index is read
@@ -436,6 +438,7 @@ export class LiveCopy implements StoreCopy {
     for (const kind of [...held.whole.keys()]) if (!kinds.has(kind) || index.kinds.find((k) => k.kind === kind)!.form !== 'whole') held.whole.delete(kind);
     for (const kind of [...held.streams.keys()]) if (!kinds.has(kind) || index.kinds.find((k) => k.kind === kind)!.form !== 'streams') held.streams.delete(kind);
     this.#publish();
+    let failed = false;
     try {
       for (const kind of index.kinds) {
         if (kind.form === 'whole') await this.#readWhole(ref, kind, live);
@@ -444,12 +447,15 @@ export class LiveCopy implements StoreCopy {
         held.read.add(kind.kind);
         this.#publish();
       }
-      const failed = await this.#readFates(ref, index.presses, since, live);
-      if (live()) this.#publish();
-      return failed;
     } catch (error) {
-      return this.#failed(`reading ${ref}'s records`, error);
+      if (!this.#failed(`reading ${ref}'s records`, error)) return false;
+      failed = true;
     }
+    if (!live()) return false;
+    // What became of a press does not wait for a record that will not read.
+    failed = (await this.#readFates(ref, index.presses, since, live)) || failed;
+    if (live()) this.#publish();
+    return failed;
   }
 
   async #readWhole(ref: string, kind: Extract<StoreIndexKind, { form: 'whole' }>, live: () => boolean): Promise<void> {

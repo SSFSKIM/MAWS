@@ -809,7 +809,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     standing: () => {
       const status = orgSession?.status();
       if (status === undefined) return session.current() === null ? 'out' : 'in'; // the development session, once loaded
-      return status.state === 'none' ? 'out' : status.state !== 'registered' ? 'unknown' : status.session === 'signed-in' ? 'in' : 'out';
+      return status.state === 'none' ? 'out' : status.state !== 'registered' ? 'unknown' : status.session === 'signed-in' && status.hubAccess !== 'denied' ? 'in' : 'out';
     },
     loaded: (devOrg ?? orgSession!).loaded,
     local,

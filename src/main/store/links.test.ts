@@ -24,6 +24,7 @@ describe('the kinds a Mac says it sends', () => {
     const link = linkOf(['rl2.attach', 'rl2.store-task']);
     const links = storeLinks({ remote: (m) => (m === A ? (link as never) : null), onRemote: () => () => {} }, [A]);
     expect(links.kinds(A)).toEqual(['task']);
+    expect(links.linked()).toEqual([A]);
     link.capabilities = ['rl2.attach'];
     expect(links.kinds(A)).toEqual([]);
     link.capabilities = null;

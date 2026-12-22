@@ -27,6 +27,7 @@ Terms: the **hub** is the owner's hosted service. A **copy** is what the hub hol
 - [ ] The owner has seen L1's pictures.
 - [ ] **L1, other Macs' tasks:** T1 to T6 (section 8), T7 when its sminos change exists.
   - [x] (2026-12-22) T2: the store's client is `src/shared/store-client/`, and a failed read is made again. On branch `hosted-store-h8-l1`, not merged.
+  - [x] (2026-12-22) T3: the app's one client is `src/main/store/`, with its file, its commands and its events (`org.store.*`). Acceptance 1 to 4 run against the hub's local runtime in `test/endpoint/store-app.local.test.ts`, 5 with a stand-in link in `src/main/store/store.test.ts`. On the same branch, not merged. T4 draws from `WindowCopy` (`src/shared/store-client/window.ts`).
 - [ ] The owner has seen L2's pictures.
 - [ ] **L2, questions while a Mac is offline:** Q1 to Q5.
 - [ ] **N, macOS notifications:** last, and it may be dropped.
@@ -64,7 +65,7 @@ Terms: the **hub** is the owner's hosted service. A **copy** is what the hub hol
 
 **Main holds the only client of the store, for every window and every other Mac.** The device key, the hub's headers, the Dock's badge and the attention of other machines are all in main; a client in each window would need the key outside main. The daemon (`mawsd`) is not the place either: it holds the machine's credential, not the person's device, and its role is to send this Mac's records up.
 
-- **Its life is the session's.** It runs while `OrgSession.current()` has a hub. A sign-out, another member or device, or the feed's close `4403` stops it, empties it, and tells the windows. A new head of the org's state restarts nothing.
+- **Its life is the session's.** It runs while `OrgSession.current()` has a hub. A sign-out, another member or device, or the feed's close `4403` stops it, empties it, and tells the windows. Where only the hub's sign-in has ended, the acts' file stays: the device is still in the org, and its acts are settled once the sign-in is made again. A new head of the org's state restarts nothing.
 - **No record of another Mac is written to this disk:** a signed-out or removed device must keep nothing. After a start with the hub down, other Macs' tasks are therefore not shown, and Tasks says so. *Weighed:* a cache on disk. It buys only that one case, and brings eviction and revocation rules.
 - **Two small things are kept, in one file of the app's own data,** erased at sign-out and at the device's removal, and at a start that finds another member or another device: the acts of this device not yet settled (section 4), and each Mac's last word on which kinds it sends (section 5).
 - **It never reads this Mac's own records.** The machine whose ref is this Mac's (`localMachine()`) is left out before its index is asked for, so this Mac's part always comes from its own services.
@@ -138,6 +139,7 @@ These commands and events belong to the app's main process alone. They add nothi
 
 - Main writes each act to the file of section 1 before it sends it: the press's key, the Mac, the task's id and title, the act, the note, the time. That is the owner's own act, not a record of the other Mac.
 - An entry goes when the press is applied or taken back, or when its refusal has been shown: as a toast with Open, or on the task's card if that is on screen. The toast's task opens with the note back in its field.
+- An act the hub refuses as it comes in stays in the file too. Its answer names the press, and the window that shows the refusal says so (`org.store.told`); where none has within five seconds, since the window may have closed, it is told as one not applied.
 - At a start, main asks the hub for the fate of each entry's key. A refusal that came while the app was closed is told then.
 - The hub forgets an ended press after seven days, and never knew one the app failed to send before it quit. Where it knows no such key, the entry goes silently if the task is closed, and otherwise is told as not applied, with its note.
 
@@ -157,7 +159,7 @@ These commands and events belong to the app's main process alone. They add nothi
 
 **"Offline" is the app's own knowledge.** H7 can judge only by the Mac's last call to the hub, so it calls a Mac with nothing to say old after ten minutes. The app has a better witness, its link, and already has the word and the rule for it (`phaseOf`, one minute). So `PartCopy` gains one optional member saying whether the Mac is reachable, `copyBehind` reads it first, and the app fills it. A page that cannot fill it draws as before. "Asleep" is never said, since a closed lid and a lost network look alike.
 
-**A copy left behind is not shown.** A Mac put back to a build that sends nothing makes no call, so its last copy stands at the hub for thirty days, still "on". The owner does go back and forth between builds. So the daemon lists on the link which kinds its settings have it send, as it lists its other abilities. A kind it does not list reads as switched off there. The app keeps each Mac's last such word on disk and holds to it while the link is down, so an old copy does not come back when that Mac sleeps or the app restarts. A Mac never yet heard over the link is taken at its copy's word.
+**A copy left behind is not shown.** A Mac put back to a build that sends nothing makes no call, so its last copy stands at the hub for thirty days, still "on". The owner does go back and forth between builds. So the daemon lists on the link which kinds its settings have it send, as it lists its other abilities. The name is `rl2.store-<kind>` (`rl2.store-task`, `rl2.store-question`), listed exactly while its settings have it send the kind. A kind it does not list reads as switched off there. The app keeps each Mac's last such word on disk and holds to it while the link is down, so an old copy does not come back when that Mac sleeps or the app restarts. A Mac never yet heard over the link is taken at its copy's word.
 
 **This Mac's own tasks and questions never pass through the hub to be shown here.** Sending them up, so that another Mac can show them, is that switch's matter and changes nothing on this Mac.
 
