@@ -17,7 +17,7 @@ import { installToHumanPlugin } from '../test/support/to-human-plugin'; // P4-R7
 import { sessionJournal } from './support/live-turns';
 import { clearToasts, metaEvents } from './support/maws-tools';
 import { expectDrawn } from './support/screen-reader-only';
-import { sidebarRow } from './support/sidebar';
+import { showView, sidebarRow, waitingRow } from './support/sidebar';
 import { SUMMARY, summaryJournal, SUPPLEMENT, supplementJournal, TO_HUMAN, toHumanJournal, toHumanSessionId } from './support/to-human-replay';
 import { foldsFileOf } from '../src/shared/owner/folds'; // UX wave U2b: the mod's file of fold summaries, by session
 
@@ -70,7 +70,7 @@ test('legacy mark text stays unboxed; attention jumps and owner-channel read/ans
     const must = pane.locator('[data-kind="assistant_text"]').filter({ hasText: TO_HUMAN.essential });
     await expect(must).toContainText(TO_HUMAN.essential, { timeout: 20_000 });
     // UX wave U2b (decisions 20 and 21): the bar went with its unread count and its Mark read; "Mark all read" is a
-    // command of the palette, and a must-read's own Mark read is its card's in Needs you
+    // command of the palette, and a must-read's own Mark read is its card's on the Overview
     await expect(pane.getByRole('button', { name: 'Mark read', exact: true })).toHaveCount(0);
     await expect(pane.locator('[data-owner-card]')).toHaveCount(0);
     await expect.poll(turn, { timeout: 20_000 }).toBeNull();
@@ -82,17 +82,30 @@ test('legacy mark text stays unboxed; attention jumps and owner-channel read/ans
     await expect(question).toContainText(TO_HUMAN.question);
     await expect.poll(turn).not.toBeNull();
 
-    // Leaving the tab: the row's glyph is the question's; Needs you leads with the oldest item, in sight as well as in its name.
+    // Leaving the tab: the row's mark is the question's, under Needs attention, and its card shows the oldest item, the
+    // must-read, in its own words
     await (await sidebarRow(page, { appSessionId: other })).click();
     await page.mouse.move(700, 450);
     await expect(pane.locator(`[data-composer="${await addressed(page, other)}"]`)).toBeVisible();
     await expect((await sidebarRow(page, { appSessionId: asking })).getByRole('img', { name: 'Question waiting' })).toBeVisible();
     await page.mouse.move(700, 450);
-    const needs = page.getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page, asking)}"]`);
-    await expect(needs).toHaveAccessibleName(`repo · a session that asks · Must read — ${TO_HUMAN.essential}`);
-    await expectDrawn(needs.getByText(`Must read — ${TO_HUMAN.essential}`, { exact: true }));
+    await showView(page, 'Attention');
+    const needs = waitingRow(page, await addressed(page, asking), 'Question waiting');
+    await expect(needs).toHaveAccessibleName('a session that asks');
+    const card = page.locator('[data-hover-card]');
+    const cardSays = async (words: string) => {
+      await expect(async () => {
+        await page.mouse.move(700, 450);
+        await needs.hover();
+        await expect(card).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 10_000 });
+      await expectDrawn(card.getByText(words, { exact: true }));
+      await page.mouse.move(700, 450);
+      await expect(card).toHaveCount(0);
+    };
+    await cardSays(TO_HUMAN.essential);
 
-    // The Needs-you row opens the session at the mark, in the report. P3-F (tracker row 199, the must-read): a focus that
+    // The row opens the session at the mark, in the report. P3-F (tracker row 199, the must-read): a focus that
     // never lands reports the page's focus timeline, its frame rate and the window's state.
     const trace = await traceForeground(maws.app, page);
     await trace.step(
@@ -121,8 +134,7 @@ test('legacy mark text stays unboxed; attention jumps and owner-channel read/ans
     const asked = (await ownerState()).marks.find((mark) => mark.kind === 'need-input')!;
     value(await invoke(page, 'ownerChannel.markRead', { appSessionId: asking as never, markIds: [essential.id] }));
     await expect.poll(async () => (await ownerState()).marks.find((mark) => mark.id === essential.id)?.essential?.state).toBe('read');
-    await expect(needs).toHaveAccessibleName(`repo · a session that asks · Question — ${TO_HUMAN.question}`);
-    await expectDrawn(needs.getByText(`Question — ${TO_HUMAN.question}`, { exact: true }));
+    await cardSays(TO_HUMAN.question);
     await expect(question.getByRole('button')).toHaveCount(0);
 
     await composer.click();

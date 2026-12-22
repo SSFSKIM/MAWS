@@ -44,7 +44,7 @@
 //
 // The question sheet's C3 M6 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md, "The look") added launch
 // 17 and the `qs-` scenes: the built look of the sheet's surfaces for the owner's first sight of them, the carried
-// draft's card and the calm Needs you row first. Master has no sheet, so the scenes have no before. One launch alone:
+// draft's card and the calm row under Needs attention first. Master has no sheet, so the scenes have no before. One launch alone:
 //
 //   WORDS_OUT=$HOME/maws-words/qs WORDS_ONLY='qs-*' pnpm shots:words
 //
@@ -8462,15 +8462,15 @@ test('board 815: tooltips the keyboard reaches', async () => {
 // which runs it with this Node whatever PATH the shell has and refuses a Send on demand. Every scene reaches its state by
 // the steps of e2e/support/sheet-look.ts, which e2e:lane-a's two built-look cases take and assert:
 //   sheet   the pin's `batch` record (q1 and q3 the main conversation's, q2 the subagent reviewer's) beside the two calls
-//           that asked q1 and q3: Needs you, the waiting card, the side sheet at q2, q1's draft carried over its
+//           that asked q1 and q3: its row under Needs attention, the waiting card, the side sheet at q2, q1's draft carried over its
 //           rewrite, q3's Send refused, then queued;
 //   rows    the same record seeded as its own and made one call's, beside that call: its row at rest, then its receipts;
 //   forms   a transcript alone: calls that added two questions, revised both, did nothing, and were refused whole.
-// The records are seeded when their scenes begin, as the cases seed theirs, so Needs you holds the one session the case's
+// The records are seeded when their scenes begin, as the cases seed theirs, so Needs attention holds the one session the case's
 // picture holds. The scenes run in order and build on each other; a step that ran already leaves the state as it was.
 // ======================================================================================================================
 const QS_IDS = ['qs-needs-you-calm', 'qs-waiting-card', 'qs-side-sheet', 'qs-carried-draft', 'qs-refused-send', 'qs-queued-stopped', 'qs-row-rest', 'qs-row-receipts', 'qs-row-forms'];
-test('the question sheet: the calm Needs you row, the waiting card, the side sheet, a carried draft, a refused Send, the row’s lines and head lines', async () => {
+test('the question sheet: the calm row under Needs attention, the waiting card, the side sheet, a carried draft, a refused Send, the row’s lines and head lines', async () => {
   test.setTimeout(600_000);
   if (!QS_IDS.some(wanted)) return;
   const repo = makeRepo('orbit');
@@ -8514,7 +8514,7 @@ test('the question sheet: the calm Needs you row, the waiting card, the side she
     // ---- the sheet session: its record seeded now, as the case seeds it ------------------------------------------------
     look.seedSheetRecord(maws.sminosHome);
     await expect.poll(() => items(SESSIONS.sheet), { timeout: 15_000, message: 'the sheet session’s three questions waiting' }).toBe(3);
-    await shot(page, meta('qs-needs-you-calm', 'Needs you, a session whose waiting items are all sheet questions', 'The sheet session’s record seeded; no session opened yet', 'The sidebar’s Needs you row of the stopped session: its mark in the calm info tone, where every row today uses the warning tone', ['attention', 'sidebar']), async () => {
+    await shot(page, meta('qs-needs-you-calm', 'Needs attention, a session whose waiting items are all sheet questions', 'The sheet session’s record seeded; no session opened yet', 'The stopped session’s row under Needs attention in the sidebar: its mark in the calm info tone, where every row today uses the warning tone', ['attention', 'sidebar']), async () => {
       await reset(page);
     }, { check: () => look.calmRow(page, sid.sheet!) });
     await shot(page, meta('qs-waiting-card', 'The “Waiting for you” card with the sheet’s question lines', 'The sheet session opened, its cards shown', 'Three lines, each the calm question mark, the sentence that asks and its age; the subagent’s with “from reviewer”; nothing opened in the side column', ['request-card', 'attention', 'panel']), async () => {

@@ -113,10 +113,10 @@
 // with no banner and no wait for idle (handedOverCrossing). Where either does not (the merge-base peer at O16's landing),
 // O3-D's crossing above stands; the first landing after O16 that bumps WIRE_MINOR runs the handover's branch against
 // O16's merge as the peer.
-// UX wave U7a: (sidebar, both ways), a layout key one build stores and the other does not know, read across the two
-// builds in both directions; its block is at the end of this file, and its row is in U13a's UC-14 coverage table.
+// The attention sidebar: (triage, both ways), what the person put away in either build's sidebar, read across the two in
+// both directions; its block is at the end of this file, and its rows are in U13a's UC-14 coverage table.
 // UX wave U7b: (destinations, both ways), the pages' key and the four retired tab kinds, the same way; its block follows
-// (sidebar, both ways), and its rows are in the same table.
+// (triage, both ways), and its rows are in the same table.
 // UX wave U4a: (stage, its message waiting) and (stage, its message taken), a take-back's stage, the one stored value of
 // U4a build F can meet; their block is at the end of this file, and their row is in U13a's UC-14 coverage table.
 // Board ticket 711: (envelope, to the peer) and (envelope, from the peer), an async ask's answer envelope one build's host
@@ -189,7 +189,7 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch'; // UX
 import { addressed, localRef } from './support/address'; // U13a; UX wave U6e: localRef, a main file tab's machine
 import { menu } from './support/menu'; // U13a: Settings and the split
 import { activeMainTab, mainTabById, mainTabs, moveSideTab, openAppDestination, openArtifactInPanel, openSurface, pageRegion, pinSurfaceForSessions, sessionCard, sessionCards, sideColumn, sideGroup, sideTab, sideTabNames, settingsDialog, surface /* UX wave U6b-3a */, surfaceRow, unfoldSessionCard } from './support/shell'; // U13a; UX wave U8b: the side column's groups and tabs; UX wave U7b: the page and the dialog; U8c-2: unfoldSessionCard
-import { newChatIn, openProject, showProjectList, sidebarOf, sidebarRow } from './support/sidebar'; // U13a; UX wave U7a: sidebarOf; UX wave U5b: a new chat, the parent of a side thread
+import { listHeading, newChatIn, openProject, showProjectList, showView, sidebarOf, sidebarRow, waitingRow, waitingRowInEither } from './support/sidebar'; // U13a; UX wave U7a: sidebarOf; UX wave U5b: a new chat, the parent of a side thread
 import { answerOf, fitTo, refusedSample, sampleOf, samplesFor, type ProbeAnswer } from './support/cross-build-samples';
 import { endProfileProcesses, isAlive } from './support/processes';
 import { spineFiles, spineFilesOpen } from '../test/support/spine-files';
@@ -1932,9 +1932,14 @@ test('(pre-O17 app, unit mawsd) the peer’s app over this build’s unit mawsd:
 //   |                                               | written value keeps `none` beside its own entries     | `contexts` back to `none` alone                    |
 //   | `regions`                                     | (layout, to the peer): the width drawn; version 5 in  | the return of (layout, to the peer): the sidebar   |
 //   |                                               | what F writes                                         | folded                                             |
-//   | `sidebar.hidden` (U7a)                        | (sidebar, both ways): F draws the session it does not | the return of (sidebar, both ways): the row under  |
-//   |                                               | know to be hidden, and the key is in the file F wrote | Hidden. F never writes the key                     |
-//   |                                               | after its act                                         |                                                    |
+//   | `sidebar.hidden` (U7a)                        | never written here since the attention sidebar; the   | (triage, both ways): the peer's hides are snoozed  |
+//   |                                               | return of (triage, both ways): the peer's own value,  | sessions here, taken once per profile, the peer's  |
+//   |                                               | as it wrote it. A build before U7a keeps the key      | value left as it was                               |
+//   | the index's `triage` table (the attention     | (triage, both ways): the peer opens the profile, lists| the return of (triage, both ways): the session     |
+//   | sidebar)                                      | a session completed here as an open one, and leaves   | still completed after a stay under the peer. The   |
+//   |                                               | the table alone                                       | peer never writes the table                        |
+//   | `sidebar.view` (the attention sidebar)        | (triage, both ways): refused nowhere, and in the file | the return: the view as this build left it         |
+//   |                                               | the peer wrote after its act                          |                                                    |
 //   | `destination` (U7b)                           | (destinations, both ways): F draws its tabs and keeps | the return: not restored after F wrote `main.tabs`,|
 //   |                                               | the key through its write                             | and deleted. F never writes the key                |
 //   | tabs of the four kinds (U7b): Settings,       | not written by this build                             | (destinations, both ways): dropped, the page of the|
@@ -2424,73 +2429,105 @@ test('(settings, both ways) a theme and an idle time changed through this build�
   });
 });
 
-// ---- UX wave U7a: the sidebar's hidden sessions, a layout key the peer does not know ----------------------------------
+// ---- the attention sidebar: what the person put away, across a stay under the build before it -------------------------
 
-// UX wave U7a (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, M4 and Interfaces §G; the
-// wave's root, UC-14): a hidden session is stored under a layout key of its own, `sidebar.hidden`, which a build from
-// before U7a (build F on the owner's machines) never asks for: it is outside that build's LayoutKeySchema, and that
-// build's main keeps every top-level key of layout.json and writes the whole file back with each write of its own. Its
-// row is in UC-14's coverage table above (U13a's block).
-//   (sidebar, both ways) this build hides the seeded session from its row's menu and quits. The peer opens the profile:
-//                        it draws the session's row in its project, logs no "[layout] … is not a valid value", and folds
-//                        its sidebar, after which layout.json still holds `sidebar.hidden` with the same entry. This
-//                        build opens the profile again: the sidebar is folded as the peer left it, and the row stands
-//                        under its project's "Hidden · 1". Skipped for a peer whose layout schema names the key.
+// docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Stored state": what the person snoozed or completed is
+// in a table of the index, which the build before this one does not know, and that build's own hides, in its layout key
+// `sidebar.hidden`, are read here once as sessions snoozed until the person wakes them, the key left as it was.
+//   (triage, both ways) the peer opens the profile first, since the hides are taken once per profile, and holds a hide of
+//                       the seeded session and of one on a machine that is not connected, as its own menu stores them.
+//                       This build shows the seeded session under Snoozed, and its triage holds both with no end; the
+//                       person wakes it, then completes it. The peer opens the profile again: the session is in its list
+//                       of sessions, not archived, no stored layout value is refused, and it folds its sidebar. This
+//                       build once more: the session is still completed, the sidebar folded as the peer left it, its
+//                       view as this build left it. The peer's own `sidebar.hidden` is never touched. Skipped for a peer
+//                       whose layout schema names `sidebar.view`: a build with this sidebar.
 const layoutSchemaNames = (build: Build, key: string) => readFileSync(join(build.root ?? REPO_ROOT, 'src/shared/ipc/schema/layout.ts'), 'utf8').includes(`'${key}'`);
 const storedLayout = (userData: string) => JSON.parse(readFileSync(join(userData, 'layout.json'), 'utf8')) as Record<string, unknown>;
 const sidebarFolded = (userData: string) => (storedLayout(userData).regions as { sidebar?: { collapsed?: boolean } } | undefined)?.sidebar?.collapsed ?? null;
+const NOT_CONNECTED = 'b1c2d3e4f5a60718' as MachineRef; // no machine of the scene's
 const WIDE = { x: 72, y: 48, width: 1360, height: 860 }; // wide enough that the sidebar folds in place, not as an overlay
 
-test('(sidebar, both ways) this build hides a session and quits; the peer, which knows no sidebar.hidden, draws the session, refuses no layout value, folds its sidebar and keeps the key; this build reads the session back hidden, the sidebar folded', async () => {
+test('(triage, both ways) the sessions the peer hid are snoozed in this build; one woken and completed here is an open session to the peer, which refuses no layout value and folds its sidebar, and is completed here still', async () => {
   const { here, peer } = builds();
-  test.skip(layoutSchemaNames(peer, 'sidebar.hidden'), `the peer (wire ${wireOf(peer)}) names sidebar.hidden in its layout schema: a build from U7a on, not one that has never heard of the key`);
-  await withScratch('xb-sidebar', async (s) => {
-    const said: string[] = [`${here.label} (wire ${wireOf(here)}) hides a session; ${peer.label} (wire ${wireOf(peer)}) opens the profile; ${here.label} opens it again`];
+  test.skip(layoutSchemaNames(peer, 'sidebar.view'), `the peer (wire ${wireOf(peer)}) names sidebar.view in its layout schema: a build with the attention sidebar, not the one before it`);
+  await withScratch('xb-triage', async (s) => {
+    const said: string[] = [`${peer.label} (wire ${wireOf(peer)}) hides two sessions; ${here.label} (wire ${wireOf(here)}) opens the profile; then ${peer.label} and ${here.label} again`];
     const wide = (run: Run) => run.maws.app.evaluate(({ BrowserWindow }, bounds) => BrowserWindow.getAllWindows()[0].setBounds(bounds), WIDE);
+    const hides = () => storedLayout(s.userData)['sidebar.hidden'];
+    type Triaged = { session: string; state: string; until: string | null };
+    const triaged = async (page: Page) => value(await invoke(page, 'triage.list', undefined)).entries.map(({ session, state, until }): Triaged => ({ session, state, until })).sort((a, b) => a.session.localeCompare(b.session));
+    const entries = (...list: Triaged[]) => list.sort((a, b) => a.session.localeCompare(b.session));
 
-    // this build: the seeded session hidden from its row's menu, and the key written
+    // the peer, the first to open the profile: two hides under its own key, as its sidebar's menu stores them
+    const first = await s.launch({}, peer.root);
+    await s.ready(first.page, () => true, 60_000);
+    const id = await s.record(first.page);
+    const address = await addressed(first.page, id);
+    const elsewhere = addressOf(NOT_CONNECTED, 'app-on-a-machine-that-is-off');
+    const at = new Date().toISOString();
+    const stored = { version: 1, hidden: { [address]: { at, armedAt: null }, [elsewhere]: { at, armedAt: null } } };
+    value(await invoke(first.page, 'layout.set', { key: 'sidebar.hidden', value: stored } as never));
+    expect(first.maws.consoleErrors()).toEqual([]);
+    await s.quit(first);
+    await endProfileProcesses(s.userData); // this build's app starts a mawsd of its own build
+    expect(hides(), 'layout.json holds both hides as the peer quit').toEqual(stored);
+    said.push(`  ${peer.label}: hid ${address} and ${elsewhere}`);
+
+    // this build: both snoozed until the person wakes them; the seeded one woken, then completed
     const ours = await s.launch();
     await s.ready(ours.page, (st) => st.daemon !== null, 60_000);
-    const id = await s.record(ours.page);
-    const address = await addressed(ours.page, id);
     await wide(ours);
-    const row = await sidebarRow(ours.page, { appSessionId: id });
+    await expect.poll(() => triaged(ours.page), { timeout: 30_000, message: 'both hides taken, snoozed with no end' }).toEqual(entries({ session: id, state: 'snoozed', until: null }, { session: elsewhere, state: 'snoozed', until: null }));
+    await showView(ours.page, 'Attention');
+    await listHeading(ours.page, 'Snoozed').click();
+    const row = sidebarOf(ours.page).locator(`[role="treeitem"][data-menu="session:${address}"]`);
+    await expect(row, 'the seeded session under Snoozed').toHaveAttribute('data-place', 'snoozed');
+    await expect(row.getByRole('img', { name: 'Snoozed', exact: true }), 'put away, not quiet by its age').toBeVisible();
     await row.click({ button: 'right' });
-    await ours.page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
-    await expect(row, 'the row leaves its project’s list').toHaveCount(0);
-    await expect(sidebarOf(ours.page).locator('[data-kind="hidden"]')).toHaveText('Hidden · 1');
-    type Hidden = { version: 1; hidden: Record<string, { at: string; armedAt: string | null }> };
-    let entry: Hidden['hidden'][string] | null = null;
-    await expect
-      .poll(async () => (entry = ((value(await invoke(ours.page, 'layout.get', { key: 'sidebar.hidden' })).value as Hidden | null)?.hidden[address] ?? null)), { message: 'this build stored the hide' })
-      .not.toBeNull();
+    await ours.page.getByRole('menuitem', { name: 'Wake now', exact: true }).click();
+    await expect.poll(() => triaged(ours.page), { message: 'woken' }).toEqual(entries({ session: id, state: 'open', until: null }, { session: elsewhere, state: 'snoozed', until: null }));
+    const woken = await sidebarRow(ours.page, { appSessionId: id });
+    await expect(woken.getByRole('img', { name: 'Snoozed', exact: true })).toHaveCount(0);
+    await woken.click({ button: 'right' });
+    await ours.page.getByRole('menuitem', { name: 'Complete', exact: true }).click();
+    const completed = entries({ session: id, state: 'completed', until: null }, { session: elsewhere, state: 'snoozed', until: null });
+    await expect.poll(() => triaged(ours.page), { message: 'completed' }).toEqual(completed);
+    await showView(ours.page, 'Attention');
+    await expect(listHeading(ours.page, 'Completed')).toHaveAccessibleName('Completed, 1');
+    await expect.poll(() => (storedLayout(s.userData)['sidebar.view'] as { open?: string[] } | undefined)?.open ?? [], { message: 'how this build left its sidebar is stored' }).toContain('snoozed');
     expect(ours.maws.consoleErrors()).toEqual([]);
     await s.quit(ours);
-    await endProfileProcesses(s.userData); // the peer's app starts a mawsd of its own build
-    const stored = storedLayout(s.userData)['sidebar.hidden'];
-    expect(stored, 'layout.json holds the hide as this build quit').toEqual({ version: 1, hidden: { [address]: entry } });
-    said.push(`  hidden: ${address}, stored ${JSON.stringify(entry)}`);
+    await endProfileProcesses(s.userData);
+    expect(hides(), 'the peer’s hides as they were').toEqual(stored);
+    const view = storedLayout(s.userData)['sidebar.view'];
+    said.push(`  ${here.label}: both snoozed with no end; ${id} woken, then completed`);
 
-    // the peer: the session drawn, no layout value refused, its fold written with the key kept
+    // the peer again: an open session of its list, no layout value refused, its fold written with both keys kept
     const theirs = await s.launch({}, peer.root);
     const messages: string[] = [];
     theirs.page.on('console', (message) => messages.push(message.text()));
     messages.push(...(await theirs.page.consoleMessages({ filter: 'all' })).map((message) => message.text()));
     await s.ready(theirs.page, () => true, 60_000);
     await wide(theirs);
-    await expect(await sidebarRow(theirs.page, { appSessionId: id }), `${peer.label} draws the session in its project`).toBeVisible({ timeout: 20_000 });
+    const listed = value(await invoke(theirs.page, 'session.list', {})).sessions.find((record) => record.appId === id);
+    expect(listed, `${peer.label} lists the session`).toBeDefined();
+    expect(listed!.archived, 'and not as archived').toBe(false);
+    await sidebarRow(theirs.page, { appSessionId: id }); // its project opened
+    await sidebarOf(theirs.page).locator('[data-kind="hidden"]').click();
+    await expect(sidebarOf(theirs.page).locator(`[role="treeitem"][data-menu="session:${address}"]`), 'under its own Hidden, as it left it').toBeVisible();
     expect(sidebarFolded(s.userData), 'the sidebar not folded before the peer folds it').not.toBe(true);
     await menu(theirs.maws.app, 'sidebar.toggle');
     await expect.poll(() => sidebarFolded(s.userData), { timeout: 10_000, message: `${peer.label} wrote its fold to layout.json` }).toBe(true);
-    expect(storedLayout(s.userData)['sidebar.hidden'], `the key is in the file ${peer.label} wrote after its act, its entry the same`).toEqual(stored);
     expect(messages.filter((text) => INVALID_LAYOUT.test(text)), `${peer.label} refuses no stored layout value`).toEqual([]);
     expect(theirs.maws.consoleErrors()).toEqual([]);
     await s.quit(theirs);
     await endProfileProcesses(s.userData);
-    expect(storedLayout(s.userData)['sidebar.hidden'], `the key as ${peer.label} quit`).toEqual(stored);
-    said.push(`  ${peer.label}: the row drawn, nothing refused, the sidebar folded, sidebar.hidden kept`);
+    expect(hides(), `its hides as ${peer.label} quit`).toEqual(stored);
+    expect(storedLayout(s.userData)['sidebar.view'], `this build’s own key in the file ${peer.label} wrote`).toEqual(view);
+    said.push(`  ${peer.label}: the session listed, not archived, nothing refused, the sidebar folded`);
 
-    // this build again: the fold the peer left, and the row under Hidden
+    // this build once more: the fold the peer left, and the session still completed
     const again = await s.launch();
     await s.ready(again.page, (st) => st.daemon !== null, 60_000);
     const sidebar = sidebarOf(again.page);
@@ -2499,15 +2536,14 @@ test('(sidebar, both ways) this build hides a session and quits; the peer, which
     await wide(again);
     await menu(again.maws.app, 'sidebar.toggle');
     await expect(sidebar).toHaveJSProperty('inert', false);
-    const back = await sidebarRow(again.page, { appSessionId: id });
-    const hiddenRow = sidebar.locator('[data-kind="hidden"]');
-    await expect(hiddenRow, 'the session is still hidden: its project ends in Hidden · 1').toHaveText('Hidden · 1', { timeout: 20_000 });
-    await expect(back, 'out of its project’s list').toHaveCount(0);
-    await hiddenRow.click();
-    await expect(back, 'under the Hidden row').toHaveAttribute('data-indented', 'true');
+    expect(await triaged(again.page), 'the triage as this build left it, no hide taken twice').toEqual(completed);
+    await expect(sidebar.getByRole('tab', { name: 'Attention', exact: true }), 'the view as this build left it').toHaveAttribute('aria-selected', 'true');
+    await expect(listHeading(again.page, 'Snoozed')).toHaveAttribute('aria-expanded', 'true');
+    await expect(await sidebarRow(again.page, { appSessionId: id }), 'still completed').toHaveAttribute('data-place', 'completed');
     expect(again.maws.consoleErrors()).toEqual([]);
     await s.quit(again);
-    said.push(`  ${here.label} again: the sidebar folded, the row under Hidden · 1`);
+    expect(hides(), 'the peer’s hides untouched throughout').toEqual(stored);
+    said.push(`  ${here.label} again: the sidebar folded, the session completed still, the peer's hides untouched`);
     record(said);
   });
 });
@@ -4628,7 +4664,7 @@ test('(another machine’s outside file, the peer as that machine) this build’
 // (`sheetFeedPeer`); for one that names it the case skips, saying so. A B the rig cannot start fails it.
 //   (the sheet's capability, the peer as that machine)  machine B is a private `mawsd` of the peer's build (e2e/support/
 //        remote-scene.ts with `b.buildRoot`), its session holding a pending permission on a replay journal; this build's
-//        app as A reaches it over RL2. B's entry in A's roster is `up`, A's Needs you draws B's permission (the attention
+//        app as A reaches it over RL2. B's entry in A's roster is `up`, A's Needs attention draws B's permission (the attention
 //        feed opened and was read in today's shape), and for 20 s after that the entry's generation does not move, A's
 //        main log says no channel was lost or closed by the machine, and B's log gains no line of a refused or failed
 //        channel. At M1 it holds the handshake and the reader; from M2 on, that the app asks such an endpoint for no feed
@@ -4641,7 +4677,7 @@ const SHEET_PEER_TITLE = 'B’s waiting session of the peer’s build';
 const SHEET_PEER_ASK = 'Check the build on B.';
 const SHEET_PEER_WORD = 'sheet-peer-asked';
 
-test('(the sheet’s capability, the peer as that machine) this build’s app, which lists rl2.sheet, holds its link to a mawsd of a peer that knows no `sheet` feed: B’s permission is in A’s Needs you, and for 20 s B’s entry stays up at one generation with no channel lost', async () => {
+test('(the sheet’s capability, the peer as that machine) this build’s app, which lists rl2.sheet, holds its link to a mawsd of a peer that knows no `sheet` feed: B’s permission is under A’s Needs attention, and for 20 s B’s entry stays up at one generation with no channel lost', async () => {
   const { here, peer } = builds();
   const knows = sheetFeedPeer(peer);
   test.skip(knows !== null, knows ?? '');
@@ -4687,9 +4723,11 @@ test('(the sheet’s capability, the peer as that machine) this build’s app, w
     expect((await machineB())?.capabilities ?? [], 'B’s endpoint lists no rl2.sheet').not.toContain('rl2.sheet');
     await sc.sminos.list({ engine: SHEET_PEER_SESSION, app, owners: [sc.member], project: machineProjectId((await sc.org.chain()).org, B_NAME), title: SHEET_PEER_TITLE, cwd: checkout });
     // B's permission, under its listed row: the attention feed opened on this channel and its snapshot read
-    const row = sidebarOf(page).getByRole('list', { name: 'Needs you' }).locator(`button[data-needs-you="${addressOf(b.ref, app)}"]`);
-    await expect(row, `B’s permission in A’s Needs you\n${b.log().slice(-3000)}`).toHaveAccessibleName(`${B_NAME} · ${SHEET_PEER_TITLE} · Approval needed`, { timeout: 90_000 });
-    said.push('  A: B up; B’s permission in Needs you (the attention feed read in today’s shape)');
+    await showView(page, 'Attention');
+    const row = waitingRow(page, addressOf(b.ref, app), 'Needs approval');
+    await expect(row, `B’s permission under A’s Needs attention\n${b.log().slice(-3000)}`).toHaveAccessibleName(SHEET_PEER_TITLE, { timeout: 90_000 });
+    await expect(row.locator('[data-machine-chip]')).toHaveText(`@${B_NAME}`);
+    said.push('  A: B up; B’s permission under Needs attention (the attention feed read in today’s shape)');
 
     // 20 s on one channel: the generation does not move, the link stays up, and neither side says a channel ended
     const generation = (await machineB())!.generation;
@@ -4706,7 +4744,7 @@ test('(the sheet’s capability, the peer as that machine) this build’s app, w
     expect(aSaid, 'A’s log: no channel to B lost, closed by B or malformed').toEqual([]);
     const bSaid = b.log().slice(bMark).split('\n').filter((line) => /channel was refused|could not be sent on channel|route failed|malformed/.test(line));
     expect(bSaid, 'B’s log: no channel refused or failed').toEqual([]);
-    await expect(row, 'B’s permission still in Needs you').toBeVisible();
+    await expect(row, 'B’s permission still under Needs attention').toBeVisible();
     expect(launched.consoleErrors()).toEqual([]);
     said.push(`  20 s at generation ${generation}: up, no channel lost on either side`);
     record(said);
@@ -4793,8 +4831,9 @@ test('(a video, on the peer’s daemon) this build’s window on the peer’s un
       said.push(`  sheet.read: ${sent.length} recordings, none with changed; sheet.file answered ${asked.ok ? 'ok' : asked.error.code}`);
 
       // the card, from the session's waiting row
-      const row = sidebarOf(page).locator(`[data-needs-you="${await addressed(page, id)}"]`);
-      await expect(row, `the session's questions wait in Needs you\n${s.daemonLog().slice(-3000)}`).toBeVisible({ timeout: 60_000 });
+      await showView(page, 'Attention');
+      const row = waitingRow(page, await addressed(page, id));
+      await expect(row, `the session's questions wait under Needs attention\n${s.daemonLog().slice(-3000)}`).toBeVisible({ timeout: 60_000 });
       await row.click();
       const card = page.locator('[data-sheet-tool] [data-sheet-question="q1"]');
       await expect(card).toBeVisible({ timeout: 30_000 });
@@ -4955,7 +4994,6 @@ async function settle(steps: (() => unknown)[], passed: boolean): Promise<void> 
 const viewedQuestions = (viewed: unknown) =>
   (viewed as { value: { items: { part: string; question?: { videos?: Record<string, unknown>[] } }[] } }).value.items.flatMap((item) => (item.part === 'open' && item.question !== undefined ? [item.question] : []));
 const viewOf = (page: Page, b: RemoteScene['b']) => page.evaluate(([session, machine]) => window.maws.invoke('sheet.view' as never, { session, page: 0 } as never, machine as never), [C9_PEER_SESSION, b.ref] as const);
-const needsYouOnB = (page: Page, b: RemoteScene['b'], app: string) => sidebarOf(page).getByRole('list', { name: 'Needs you' }).locator(`button[data-needs-you="${addressOf(b.ref, app)}"]`);
 
 test('(a video, the peer as that machine) this build’s app reaches a mawsd of the peer’s build as B: B’s view holds the recordings with no `changed`; A’s card draws each as its name and the sentence and the placed picture as its chip, whose row draws its body from B', async () => {
   const { here, peer } = builds();
@@ -4974,8 +5012,8 @@ test('(a video, the peer as that machine) this build’s app reaches a mawsd of 
     said.push(`  B's view: ${sent.length} recordings, none with changed`);
 
     // A's card, from B's session's waiting row
-    const row = needsYouOnB(page, b, app);
-    await expect(row, `B's question in A's Needs you\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 90_000 });
+    const row = await waitingRowInEither(page, addressOf(b.ref, app));
+    await expect(row, `B's question under A's Needs attention\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 90_000 });
     await row.click();
     const card = page.locator('[data-sheet-tool] [data-sheet-question="q1"]');
     await expect(card).toBeVisible({ timeout: 60_000 });
@@ -5016,8 +5054,8 @@ test('(a video, the peer’s app for this build’s machine) the peer’s app re
     said.push(`  B's view, taken by ${peer.label}'s app: ${sent.length} recordings`);
 
     // the peer's card, from B's session's waiting row
-    const row = needsYouOnB(page, b, app);
-    await expect(row, `B's question in the peer's Needs you\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 90_000 });
+    const row = await waitingRowInEither(page, addressOf(b.ref, app));
+    await expect(row, `B's question among what waits in the peer's sidebar\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 90_000 });
     await row.click();
     const card = page.locator('[data-sheet-tool] [data-sheet-question="q1"]');
     await expect(card).toBeVisible({ timeout: 60_000 });

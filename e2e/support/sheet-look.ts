@@ -18,7 +18,7 @@ import { frameDrawn } from './frame-drawn';
 import { assistantRecord, userRecord } from './lane-a';
 import type { MawsLaunch } from './launch';
 import { showSessionCards } from './shell';
-import { sidebarOf, sidebarRow } from './sidebar';
+import { showView, sidebarOf, sidebarRow, waitingRow } from './sidebar';
 
 /** The words rig's window (its W and H) and theme, so a case's picture is the one the rig's launch takes. */
 export const LOOK_WINDOW = { width: 1440, height: 900 } as const;
@@ -150,7 +150,11 @@ export const sheetRows = (page: Page): Locator => page.locator('[data-region="ma
 export const rowLines = (row: Locator): Promise<string[]> =>
   row.locator('[data-sheet-line]').evaluateAll((lines) => lines.map((line) => Array.from(line.children, (cell) => cell.textContent).filter((text) => text !== '').join(' | ')));
 export const rowHeads = (page: Page): Promise<string[]> => sheetRows(page).locator('.transcript-run-label').allTextContents();
-export const needsYouRow = async (page: Page, appId: string): Promise<Locator> => sidebarOf(page).locator(`[data-needs-you="${await addressed(page, appId)}"]`);
+/** The session's row in the sidebar's Attention view, which this shows, while a sheet question of its waits. */
+export async function sheetWaitingRow(page: Page, appId: string): Promise<Locator> {
+  await showView(page, 'Attention');
+  return waitingRow(page, await addressed(page, appId), 'Question waiting');
+}
 const waitingRegion = (cards: Locator): Locator => cards.getByRole('region', { name: 'Waiting for you', exact: true });
 
 // ---- the window --------------------------------------------------------------------------------------------------------
@@ -184,17 +188,22 @@ export async function openLookSession(page: Page, appId: string): Promise<void> 
 }
 
 /**
- * The sidebar's Needs you row of a session whose waiting items are all sheet questions: its mark calm, in the info tone;
+ * The row under Needs attention of a session whose waiting items are all sheet questions: its mark in the calm tone, info;
  * and so every mark that counts the same fact (L5, the composite's writer, 2026-11-27): its project row's waiting count
- * and the toolbar's Overview badge.
+ * and the toolbar's Overview badge. The Attention view shows after it.
  */
 export async function calmRow(page: Page, appId: string): Promise<void> {
-  await calmMark((await needsYouRow(page, appId)).locator('[data-tone]'), 'the Needs you row’s mark');
-  await calmMark(sidebarOf(page).locator('[data-kind="project"] [data-tone]'), 'the project row’s waiting count');
-  await calmMark(page.locator('[data-toolbar] [data-tone]'), 'the toolbar’s Overview badge');
+  await showView(page, 'Projects');
+  await calmCount(sidebarOf(page).locator('[data-kind="project"] [data-tone]'), 'the project row’s waiting count');
+  await calmCount(page.locator('[data-toolbar] [data-tone]'), 'the toolbar’s Overview badge');
+  await calmMark((await sheetWaitingRow(page, appId)).getByRole('img', { name: 'Question waiting', exact: true }), 'the mark of its row under Needs attention');
 }
-async function calmMark(mark: Locator, what: string): Promise<void> {
-  await expect(mark, what).toHaveAttribute('data-tone', 'calm', { timeout: 15_000 });
+async function calmCount(count: Locator, what: string): Promise<void> {
+  await expect(count, what).toHaveAttribute('data-tone', 'calm', { timeout: 15_000 });
+  await calmMark(count, what);
+}
+export async function calmMark(mark: Locator, what: string): Promise<void> {
+  await expect(mark, what).toBeVisible({ timeout: 15_000 });
   const tones = await mark.evaluate((el) => {
     const probe = (tone: string) => {
       const span = document.createElement('span');
