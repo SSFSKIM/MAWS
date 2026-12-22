@@ -131,10 +131,18 @@ describe('the session and project entries', () => {
   });
 
   it('the per-session entries open their sheets', () => {
-    for (const [id, kind] of [['rename', 'rename'], ['forkToWorktree', 'fork'], ['archive', 'archive'], ['deleteConversation', 'delete']] as const) {
+    for (const [id, kind] of [['rename', 'rename'], ['forkToWorktree', 'fork'], ['deleteConversation', 'delete']] as const) {
       act(() => runSessionAction(id, A));
       expect(useDialogs.getState().open, id).toMatchObject({ kind, appSessionId: A });
     }
+  });
+
+  it('Archive opens its sheet only where the service finds work under way', async () => {
+    act(() => runSessionAction('archive', A));
+    await waitFor(() => expect(fake.pending('session.archive')).toBe(1));
+    expect(useDialogs.getState().open).toBeNull();
+    await act(() => fake.reply('session.archive', { status: 'skipped_live', holder: { kind: 'self' } }));
+    await waitFor(() => expect(useDialogs.getState().open).toEqual({ kind: 'archive', appSessionId: A }));
   });
 
   const answer = (yes: boolean) => act(() => (useDialogs.getState().open as { answer(yes: boolean): void }).answer(yes));
