@@ -6,6 +6,7 @@ import { AppSessionIdSchema, MessageUuidSchema, ProjectIdSchema, SessionIdSchema
 import { JsonValueSchema } from '../ipc/schema/common'; // P5 O7 M4: `launchedBy.action`, a JSON value
 import { ObservedRouteSchema, RouteSchema } from '../engine/route'; // P5 O7 M9
 import { MawsToolSetSchema } from '../maws/tool-set'; // board ticket 421
+import { CreatedPullSchema } from './pull-request';
 import { HeldStateSchema, PersonFactsSchema } from '../triage/facts';
 
 // Requested versus effective permission mode with the refusal code when they differ (D-18): `refusal` is null exactly
@@ -104,6 +105,9 @@ export const SessionRecordSchema = z.strictObject({
   // session no terminal or background job holds, and before the registry is read
   person: PersonFactsSchema.optional(),
   held: HeldStateSchema.optional(),
+  // The pull requests its engine reported creating, oldest first (docs/doperpowers/specs/2026-12-22-pull-requests-design.md,
+  // Binding 7; X1, additive): kept for good, whatever becomes of the branch or the session's archive; absent, none
+  pullRequests: z.array(CreatedPullSchema).min(1).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

@@ -1,0 +1,101 @@
+// Pull requests in the app: the reads, the acts and the pictures behind `pulls.*`, composed in main, on the Mac whose
+// `gh` and login they use. The router answers these names for a live page of the app's window alone.
+import type { ServicesBus } from '@shared/spine/bus';
+import type { SpineView } from '@shared/spine/view';
+import { ipcError } from '@shared/ipc/errors';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
+import { createGitRunner } from '../../services/git/runner';
+import { runCollected, runReason } from '../../services/scm/remote-runner';
+import { childEnvironment } from '../../services/scm/remote-env';
+import { gitProgram } from '../../services/scm/which';
+import { CommandFailure } from '../ipc/router';
+import { PullActs, QuestionGone } from './acts';
+import { Gh, type SpawnFn } from './gh';
+import { PullPictures } from './pictures';
+import { projectFolders, repositoriesOf } from './repositories';
+import { PullReads } from './service';
+import { PullTells } from './tell';
+import { FETCH_TIMEOUT_MS, openWorktree } from './worktree';
+
+export interface PullsDeps {
+  register<N extends CommandName>(name: N, handler: (input: CommandInput<N>) => CommandOutput<N> | Promise<CommandOutput<N>>): void;
+  emit: ServicesBus['emit'];
+  view: Pick<SpineView, 'projects' | 'record' | 'triage' | 'engineStatuses' | 'visibleSessions' | 'on' | 'acquire'>;
+  invoke<N extends 'git.worktree.add'>(name: N, input: CommandInput<N>): Promise<CommandResult<N>>; // the machine's own
+  send(appSessionId: AppSessionId, text: string): Promise<boolean>; // a message to a session that is ready; false: whether it arrived is not known
+  file: string; // which sessions are told of which pull requests
+  captured(): Promise<Record<string, string>>;
+  env: NodeJS.ProcessEnv;
+  spawn?: SpawnFn;
+}
+
+export function startPulls({ register, emit, view, invoke, send, file, captured, env, spawn }: PullsDeps): { stop(): Promise<void> } {
+  const git = createGitRunner();
+  const gh = new Gh({ captured, env, ...(spawn !== undefined && { spawn }) });
+  const folders = projectFolders({ projects: () => view.projects(), git });
+  const reads = new PullReads({ gh, repositories: async () => repositoriesOf(await folders()) });
+  const tells = new PullTells({ file, gh, view, send, changed: (now) => emit('pulls.tellChanged', { tells: now }) });
+  const acts = new PullActs({
+    gh,
+    ended: ({ repository, number }) => {
+      const pulls = [{ repository, number }];
+      reads.forget(pulls);
+      emit('pulls.changed', { pulls });
+    },
+  });
+  const pictures = new PullPictures(env);
+
+  register('pulls.list', ({ finished, also, again }) => reads.list(finished, also, again));
+  register('pulls.read', ({ repository, number, again }) => {
+    tells.lookedAt({ repository, number }); // a page reads it only while the person has it on screen
+    return reads.view({ repository, number }, again);
+  });
+  register('pulls.files', (input) => reads.files(input));
+  register('pulls.patch', async (input) => ({ patch: await reads.patch(input) }));
+  register('pulls.log', (input) => reads.log(input));
+  register('pulls.picture', async ({ url }) => ({ dataUrl: await pictures.dataUrl(url) }));
+  register('pulls.choices', ({ pull, of, like }) => reads.choices(pull, of, like));
+  register('pulls.ask', (question) => acts.ask(question));
+  register('pulls.answer', async ({ token }) => {
+    try {
+      return { outcomes: await acts.answer(token) };
+    } catch (error) {
+      if (error instanceof QuestionGone) throw new CommandFailure(ipcError('invalid_input', error.message));
+      throw error;
+    }
+  });
+  register('pulls.act', (act) => acts.act(act));
+  register('pulls.tells', async () => ({ tells: await tells.list() }));
+  register('pulls.tell', async ({ pull, appSessionId }) => ({ tells: await tells.set(pull, appSessionId) }));
+  register('pulls.worktree', (input) =>
+    openWorktree(
+      {
+        reads,
+        folders,
+        git,
+        fetch: async (cwd, remote, ref) => {
+          const shell = await captured();
+          const run = await runCollected({
+            program: await gitProgram(childEnvironment(shell, 'remote'), env),
+            argv: ['fetch', '--no-tags', '--no-write-fetch-head', '--no-auto-maintenance', '--no-recurse-submodules', remote, ref],
+            cwd, captured: shell, timeoutMs: FETCH_TIMEOUT_MS,
+          });
+          return run.exitCode === 0 ? null : runReason(run, 'git fetched nothing');
+        },
+        add: async ({ repoRoot, name, base }) => {
+          const made = await invoke('git.worktree.add', { repoRoot, name, branch: { kind: 'new', name, base } });
+          if (made.ok) return { ok: true, made: made.value };
+          return { ok: false, taken: /worktree path exists|branch exists/.test(made.error.message), detail: made.error.message };
+        },
+      },
+      input,
+    ),
+  );
+  return {
+    stop: async () => {
+      gh.close();
+      await tells.close();
+    },
+  };
+}

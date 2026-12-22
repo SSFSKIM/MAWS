@@ -991,6 +991,22 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     await until(() => expect(events('session.changed').at(-1)).toMatchObject({ record: { appId, archived: true } }));
   });
 
+  it('keeps the pull requests a status says the session created: both of one turn, after a restart, its branch gone and archived', async () => {
+    const { record } = index.sessions.createForLaunch({ directory: '/x', additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null } });
+    const fake = scriptedHost();
+    begin(fake.host);
+    const created = [{ repository: 'o/r', number: 7, at: 't1' }, { repository: 'o/r', number: 8, at: 't1' }];
+    fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { created }) });
+    expect(index.sessions.get(record.appId)?.pullRequests).toEqual(created);
+    // the next process of the session knows nothing of them, and a later one adds its own
+    fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { launchId: 'L2', published: { url: 'https://github.com/o/r/pull/9', action: 'edited', at: 't2' } }) });
+    fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { launchId: 'L3', created: [{ repository: 'O/R', number: 8, at: 't3' }, { repository: 'o/other', number: 8, at: 't3' }] }) });
+    index.sessions.update(record.appId, { archived: true });
+    index.close();
+    index = new Index(join(dir.path, 'index.sqlite'));
+    expect(index.sessions.get(record.appId)).toMatchObject({ archived: true, pullRequests: [...created, { repository: 'o/other', number: 8, at: 't3' }] });
+  });
+
   it('a session.status event for a bound app id updates the engine id, holder and gateway through applyEngineStatus, and binds the host', async () => {
     const fake = scriptedHost();
     begin(fake.host);

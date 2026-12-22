@@ -180,6 +180,7 @@ import { registerAssetDownload } from './dashboard/download';
 import { holdAsset, registerDatasetHolds } from './dashboard/holds'; // E3
 // P3-E end
 import { startCatalog } from './catalog'; // P4-AGG M2: Discover's catalog
+import { startPulls } from './pulls';
 // P5 O4 M2 start: what stays in the app of the connectors and delivery
 import { startAppConnectors } from './connectors';
 import { adoptLegacyGrants } from './connectors/adoption';
@@ -1132,6 +1133,21 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     userAgent: `MAWS/${app.getVersion()}`,
   });
   shutdown.add('catalog', catalog.stop);
+  // Pull requests in the app: GitHub's, read and acted on through this Mac's `gh` and login (`APP_PAGE_ONLY` above)
+  shutdown.add(
+    'pulls',
+    startPulls({
+      register: registerMainHandler,
+      emit: (name, payload) => emit(name, payload),
+      view,
+      invoke: (name, input) => bus.invoke(name, input, { client: mainClient }),
+      // the engine host owns the queue a message waits in while a turn runs, as for a notification's reply
+      send: async (appSessionId, text) => (await hosts.dispatch('engine-host', 'session.send', { appSessionId, content: text })).ok,
+      file: join(app.getPath('userData'), 'pull-request-tells.json'),
+      captured: () => captureShellEnvironment(),
+      env: process.env,
+    }).stop,
+  );
   shutdown.add('presenter', registerPresenter({ register: registerMainHandler, appUrl, env: process.env }).end); // P3-C M6: `presentations.present`, the show's windows
   // P3-L M5b: the library's export formats and Save as of an export or a stored file, whatever the index's state. P5
   // O3-C (D22): the client's; the library's derived index is the spine's. P5 O4 M3 (D19): the reads of a stored file

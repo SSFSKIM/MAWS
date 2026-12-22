@@ -69,6 +69,15 @@ export const QUERY_COMMANDS = [
   'browser.bookmarks.tree', // cua #90: the bookmarks bar's tree
   'browser.bookmarks.favicons', // cua #90: the bar's icons, from the partition's favicon cache
   'browser.extensions.actions', // cua #90: the extensions action bar's list
+  // Pull requests in the app: GitHub's own answers
+  'pulls.list',
+  'pulls.read',
+  'pulls.files',
+  'pulls.patch',
+  'pulls.log',
+  'pulls.picture',
+  'pulls.choices',
+  'pulls.tells',
 ] as const satisfies readonly ValueCommand[];
 export type QueryCommand = (typeof QUERY_COMMANDS)[number];
 

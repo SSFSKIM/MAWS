@@ -144,7 +144,7 @@ describe('the catalog egress rule', () => {
   const SERVER_SVG = 'https://storage.googleapis.com/media-assets-299d7136-cb52-d546-ee02-34bc1307c35f/mcp-directory/icons/pubmed.svg';
 
   it('is declared beside google-fonts', () => {
-    expect(EGRESS_RULES.map((rule) => rule.name)).toEqual(['google-fonts', 'catalog']);
+    expect(EGRESS_RULES.map((rule) => rule.name)).toEqual(['google-fonts', 'catalog', 'pull-pictures']);
   });
 
   it('admits exactly its six routes: a seed manifest, the two directory walks with their page tokens, plugin-details, the two icon routes', () => {

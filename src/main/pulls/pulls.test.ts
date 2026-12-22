@@ -1,0 +1,289 @@
+// The reads and the acts of pull requests over a stand-in GitHub: what is asked of `gh`, what each answer is read as,
+// and how an act ends. No `gh` runs here and nothing reaches a network.
+import { describe, expect, it } from 'vitest';
+import type { PullAct, PullQuestion } from '@shared/ipc/schema/pulls';
+import { ghChild, type GhCall } from '../../../test/support/fake-gh-child';
+import { answer, github, oid, pull, repository, type FakeAnswer, type FakeState } from '../../../test/support/fake-github';
+import { PullActs, QuestionGone } from './acts';
+import { Gh } from './gh';
+import { endOfLog, PullReads } from './service';
+
+const ATLAS = 'harbor/atlas';
+const at = (number: number, name = ATLAS) => ({ repository: name, number });
+let clock = Date.parse('2026-12-22T10:00:00Z');
+
+function over(state: FakeState, answered?: (call: GhCall) => FakeAnswer | null) {
+  clock = Date.parse('2026-12-22T10:00:00Z');
+  const child = ghChild(state, answered);
+  const gh = new Gh({ captured: () => Promise.resolve({ PATH: '/invented' }), env: { MAWS_GH: '/invented/gh' }, spawn: child.spawn, kill: child.kill, now: () => clock });
+  const asked = Object.keys(state.repositories);
+  const reads = new PullReads({ gh, now: () => clock, repositories: () => Promise.resolve({ projects: [], asked }) });
+  const ended: string[] = [];
+  const acts = new PullActs({ gh, now: () => clock, ended: (ref) => { ended.push(`${ref.repository}#${ref.number}`); reads.forget([ref]); } });
+  return { ...child, gh, reads, acts, ended, state };
+}
+const one = (over: Partial<Parameters<typeof pull>[0]>) => github({ [ATLAS]: repository([pull({ number: 7, ...over })]) });
+const verdict = async (state: FakeState) => (await over(state).reads.view(at(7), false)).value!.verdict;
+
+describe('what GitHub says of a pull request', () => {
+  it('offers a merge for GitHub’s own word alone', async () => {
+    expect((await verdict(one({ checks: [{ name: 'Types', state: 'SUCCESS', required: true }] }))).state).toBe('ready');
+    expect(await verdict(one({ standing: 'BLOCKED', checks: [{ name: 'Unit', state: 'FAILURE', required: true }] }))).toMatchObject({ state: 'blocked', failing: ['Unit'] });
+    expect((await verdict(one({ mergeable: 'CONFLICTING', standing: 'DIRTY' }))).state).toBe('conflict');
+    expect((await verdict(one({ draft: true }))).state).toBe('draft');
+    expect((await verdict(one({ mergeable: 'UNKNOWN', standing: 'UNKNOWN' }))).state).toBe('computing');
+    expect((await verdict(one({ state: 'MERGED', mergedAt: '2026-12-22T09:30:00Z' }))).state).toBe('merged');
+    expect((await verdict(one({ standing: 'BEHIND' }))).state).toBe('behind');
+    expect(await verdict(one({ standing: 'BLOCKED', review: 'REVIEW_REQUIRED' }))).toMatchObject({ state: 'blocked', review: 'required' });
+    expect((await verdict(github({ [ATLAS]: repository([pull({ number: 7 })], { permission: 'READ' }) }))).state).toBe('forbidden');
+  });
+
+  it('lets a failing check that is not required through, and names it', async () => {
+    expect(await verdict(one({ standing: 'UNSTABLE', checks: [{ name: 'Types', state: 'SUCCESS', required: true }, { name: 'Pictures', state: 'FAILURE' }] }))).toMatchObject({ state: 'ready', failing: [], optional: ['Pictures'] });
+  });
+
+  it('never calls an answer read in part ready', async () => {
+    const state = one({ checks: [{ name: 'Types', state: 'SUCCESS', required: true }] });
+    const { reads } = over(state, ({ argv, input, operation }) => {
+      if (operation !== 'One') return null;
+      const answered = answer(state, argv, input);
+      return { ...answered, code: 1, stdout: JSON.stringify({ ...(JSON.parse(answered.stdout) as object), errors: [{ type: 'FORBIDDEN', path: ['repository', 'pullRequest', 'checks'], message: 'Resource not accessible' }] }) };
+    });
+    const { value } = await reads.view(at(7), false);
+    expect(value!.verdict.state).toBe('partial');
+    expect(value!.missing).toEqual(['checks']);
+  });
+
+  it('counts the last run of a check that ran twice', async () => {
+    const { value } = await over(one({ checks: [{ name: 'Unit', state: 'FAILURE', startedAt: '2026-12-22T07:00:00Z' }, { name: 'Unit', state: 'SUCCESS', startedAt: '2026-12-22T08:00:00Z' }] })).reads.view(at(7), false);
+    expect(value!.checks.map(({ name, state }) => [name, state])).toEqual([['Unit', 'passed']]);
+  });
+});
+
+describe('the list', () => {
+  it('is one request for forty pull requests of ten repositories, and serves another ask of the same moment', async () => {
+    const repositories = Object.fromEntries(Array.from({ length: 10 }, (_, r) => [`harbor/r${r}`, repository([1, 2, 3, 4].map((number) => pull({ number, title: `r${r} ${number}` })))]));
+    const { reads, operations } = over(github(repositories));
+    const { value, trouble } = await reads.list(false, [], false);
+    expect([value!.rows.length, value!.repositories.length, trouble]).toEqual([40, 10, null]);
+    await reads.list(false, [], false);
+    expect(operations()).toEqual(['List']);
+  });
+
+  it('asks which checks are required for the rows that turn on it, in one more', async () => {
+    const { reads, operations } = over(github({ [ATLAS]: repository([
+      pull({ number: 1, standing: 'BLOCKED', checks: [{ name: 'Unit', state: 'FAILURE', required: true }] }),
+      pull({ number: 2, standing: 'UNSTABLE', checks: [{ name: 'Pictures', state: 'FAILURE' }] }),
+      pull({ number: 3, checks: [{ name: 'Unit', state: 'SUCCESS', required: true }] }),
+    ]) }));
+    const { value } = await reads.list(false, [], false);
+    const of = (number: number) => value!.rows.find((row) => row.number === number)!.verdict;
+    expect(of(1)).toMatchObject({ state: 'blocked', failing: ['Unit'] });
+    expect(of(2)).toMatchObject({ state: 'ready', optional: ['Pictures'] });
+    expect(of(3).state).toBe('ready');
+    expect(operations()).toEqual(['List', 'Required']);
+  });
+
+  it('keeps the rest of a list one repository refused, and names that one', async () => {
+    const { reads } = over(github({ [ATLAS]: repository([pull({ number: 7 })]) }));
+    const { value, trouble } = await reads.list(false, ['harbor/hidden'], false);
+    expect(value!.rows).toHaveLength(1);
+    expect(value!.refused).toEqual([{ repository: 'harbor/hidden', detail: expect.stringContaining('harbor/hidden') }]);
+    expect(trouble).toBeNull();
+  });
+
+  it('reads a long list on, a bounded number of times', async () => {
+    const many = (count: number) => github({ [ATLAS]: repository(Array.from({ length: count }, (_, i) => pull({ number: i + 1 }))) });
+    const some = over(many(60));
+    const { value } = await some.reads.list(false, [], false);
+    expect([value!.rows.length, value!.more, some.operations().length]).toEqual([60, [], 2]);
+    const all = await over(many(400)).reads.list(false, [], false);
+    expect(all.value!.more).toEqual([ATLAS]);
+  });
+});
+
+describe('an answer that does not come', () => {
+  const trouble = async (state: FakeState, answered?: (call: GhCall) => FakeAnswer | null, name = ATLAS) => (await over(state, answered).reads.view(at(7, name), false)).trouble?.kind;
+
+  it('says which: signed out, offline, no access', async () => {
+    expect(await trouble({ ...one({}), mode: 'signed_out' })).toBe('signed_out');
+    expect(await trouble({ ...one({}), mode: 'offline' })).toBe('offline');
+    expect(await trouble(one({}), undefined, 'harbor/hidden')).toBe('no_access');
+  });
+
+  it('says that gh is missing', async () => {
+    const gh = new Gh({ captured: () => Promise.resolve({ PATH: '/nowhere-invented' }), env: {} });
+    expect(await gh.read('query X { x }', {})).toMatchObject({ ok: false, trouble: { kind: 'gh_missing' }, sent: 'no' });
+  });
+
+  it('keeps the last answer with its age', async () => {
+    const run = over(one({}));
+    const first = await run.reads.view(at(7), false);
+    run.state.mode = 'offline';
+    clock += 120_000;
+    expect(await run.reads.view(at(7), false)).toEqual({ value: first.value, readAt: first.readAt, trouble: expect.objectContaining({ kind: 'offline' }) });
+  });
+
+  it('stops reading while little of the hour’s allowance is left, and still acts', async () => {
+    const run = over(one({}));
+    run.state.rate.remaining = 400;
+    await run.reads.view(at(7), false);
+    clock += 120_000;
+    const { trouble, value } = await run.reads.view(at(7), false);
+    expect(trouble).toMatchObject({ kind: 'allowance', until: '2026-12-22T23:00:00.000Z' });
+    expect(value).not.toBeNull();
+    expect(run.operations()).toEqual(['One']);
+    expect((await run.acts.act({ act: 'comment', pull: at(7), body: 'Looks right' })).result).toBe('done');
+  });
+});
+
+describe('files and logs', () => {
+  it('gives the files of the shown commit, and none once it has moved', async () => {
+    const state = one({ files: [{ path: 'src/a.ts', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' }, { path: 'logo.png', additions: 0, deletions: 0 }] });
+    const run = over(state);
+    const head = oid('c7');
+    expect((await run.reads.files({ ...at(7), head })).value).toMatchObject({ moved: false, files: [{ path: 'src/a.ts', drawn: true }, { path: 'logo.png', drawn: false }] });
+    expect(await run.reads.patch({ ...at(7), head, path: 'src/a.ts' })).toBe('@@ -1 +1 @@\n-a\n+b');
+    state.repositories[ATLAS]!.pulls[0]!.head = oid('d7');
+    const later = over(state);
+    expect((await later.reads.files({ ...at(7), head })).value).toMatchObject({ moved: true, files: [] });
+  });
+
+  it('reads a log to its last error, less the times and colours', () => {
+    const raw = ['2026-12-22T08:00:00.1234567Z ##[group]Run tests', '2026-12-22T08:00:01.1234567Z \u001B[31mFAIL\u001B[0m a.test.ts', '2026-12-22T08:00:02.1234567Z ##[error]Process completed with exit code 1.', '2026-12-22T08:00:03.1234567Z Post job cleanup.', ''].join('\n');
+    expect(endOfLog(raw)).toEqual({ text: 'Run tests\nFAIL a.test.ts\nProcess completed with exit code 1.', cut: false });
+  });
+});
+
+describe('an act', () => {
+  const run = async (state: FakeState, act: PullAct) => { const all = over(state); return { ...all, outcome: await all.acts.act(act) }; };
+
+  it('hands text to gh as data on its input: one that starts with @ or a dash is posted as written', async () => {
+    for (const body of ['@ren look at this', '--body-file /etc/hosts', '-F x=@y', '{owner} $x "quoted"']) {
+      const { outcome, calls, state } = await run(one({}), { act: 'comment', pull: at(7), body });
+      expect(outcome.result).toBe('done');
+      expect(state.repositories[ATLAS]!.pulls[0]!.comments[0]!.body).toBe(body);
+      for (const { argv } of calls) expect(argv).toEqual(['api', 'graphql', '--hostname', 'github.com', '--method', 'POST', '--input', '-']);
+    }
+  });
+
+  it('writes to a thread of the named pull request alone', async () => {
+    const state = github({ [ATLAS]: repository([pull({ number: 7 }), pull({ number: 8, threads: [{ id: 'RT_8', path: 'a.ts', line: 1, settled: false, remarks: [{ id: 'RC_1', author: 'ren', at: '2026-12-22T09:00:00Z', body: 'why?' }] }] })]) });
+    const wrong = await run(state, { act: 'settle', pull: at(7), thread: 'RT_8', settled: true });
+    expect(wrong.outcome).toMatchObject({ result: 'refused', reason: 'not_found' });
+    expect((await run(state, { act: 'reply', pull: at(8), thread: 'RT_8', body: 'because' })).outcome.result).toBe('done');
+    expect((await run(state, { act: 'settle', pull: at(8), thread: 'RT_8', settled: true })).outcome.result).toBe('done');
+    expect(state.repositories[ATLAS]!.pulls[1]!.threads[0]).toMatchObject({ settled: true, remarks: [{}, { body: 'because' }] });
+  });
+
+  it('approves the shown commit of another’s, and says where it landed when a push came between', async () => {
+    const mine = await run(one({}), { act: 'review', pull: at(7), head: oid('c7'), verdict: 'approve', body: '' });
+    expect(mine.outcome).toMatchObject({ result: 'refused', reason: 'mine' });
+    const moved = await run(one({ author: 'ren', head: oid('d7') }), { act: 'review', pull: at(7), head: oid('c7'), verdict: 'approve', body: '' });
+    expect(moved.outcome).toMatchObject({ result: 'skipped', reason: 'head_moved' });
+    expect(moved.operations()).toEqual(['One']);
+    const overtaken = await run({ ...one({ author: 'ren' }), push: oid('e7') }, { act: 'review', pull: at(7), head: oid('c7'), verdict: 'approve', body: '' });
+    expect(overtaken.outcome).toEqual({ ...at(7), result: 'done', reason: 'landed_earlier', detail: null, commit: oid('c7') });
+  });
+
+  it('does not write over words that changed meanwhile', async () => {
+    const { outcome, state } = await run(one({ title: 'Newer' }), { act: 'edit', pull: at(7), was: { title: 'Older', body: '' }, title: 'Mine', body: '' });
+    expect(outcome).toMatchObject({ result: 'skipped', reason: 'text_moved' });
+    expect(state.repositories[ATLAS]!.pulls[0]!.title).toBe('Newer');
+  });
+
+  it('keeps the reviewers already asked beside a new one', async () => {
+    const { state } = await run(one({ reviewers: ['ren'] }), { act: 'reviewers', pull: at(7), add: ['ola'], remove: [] });
+    expect(state.repositories[ATLAS]!.pulls[0]!.reviewers).toEqual(['ren', 'ola']);
+  });
+
+  it('adds and takes off labels by name', async () => {
+    const { state, outcome } = await run(one({ labels: ['bug'] }), { act: 'labels', pull: at(7), add: ['design'], remove: ['bug'] });
+    expect([outcome.result, state.repositories[ATLAS]!.pulls[0]!.labels]).toEqual(['done', ['design']]);
+  });
+});
+
+describe('a question', () => {
+  const shown = (number: number, name = ATLAS, over: object = {}) => ({ ...at(number, name), head: oid(`c${number}`), base: 'main', method: 'squash' as const, ...over });
+  const asked = async (state: FakeState, question: PullQuestion, before: (s: FakeState) => void = () => {}) => {
+    const all = over(state);
+    const { token } = all.acts.ask(question);
+    before(state);
+    return { ...all, token, outcomes: await all.acts.answer(token) };
+  };
+  const first = (state: FakeState) => state.repositories[ATLAS]!.pulls[0]!;
+
+  it('merges the shown commit by the named method, once', async () => {
+    const { outcomes, calls, acts, token, state } = await asked(one({}), { act: 'merge', pulls: [shown(7)] });
+    expect(outcomes).toMatchObject([{ result: 'done' }]);
+    expect(JSON.parse(calls.at(-1)!.input)).toMatchObject({ variables: { input: { expectedHeadOid: oid('c7'), mergeMethod: 'SQUASH' } } });
+    expect(first(state).state).toBe('MERGED');
+    await expect(acts.answer(token)).rejects.toThrow(QuestionGone);
+  });
+
+  it('merges nothing when the head moved, before the look or after it', async () => {
+    const before = await asked(one({}), { act: 'merge', pulls: [shown(7)] }, (state) => { first(state).head = oid('d7'); });
+    expect(before.outcomes).toMatchObject([{ result: 'skipped', reason: 'head_moved' }]);
+    expect(before.operations()).toEqual(['One']);
+    const between = await asked(one({}), { act: 'merge', pulls: [shown(7)] }, (state) => { state.push = oid('d7'); });
+    expect(between.outcomes).toMatchObject([{ result: 'skipped', reason: 'head_moved' }]);
+    expect(first(between.state).state).toBe('OPEN');
+  });
+
+  it('gives a refusal in GitHub’s words, and never asks past a rule', async () => {
+    const words = 'Repository rule violations found: changes must be made through a pull request.';
+    const refused = await asked(github({ [ATLAS]: repository([pull({ number: 7 })], { refuse: words }) }), { act: 'merge', pulls: [shown(7)] });
+    expect(refused.outcomes).toMatchObject([{ result: 'refused', detail: words }]);
+    const admin = await asked(github({ [ATLAS]: repository([pull({ number: 7, standing: 'BLOCKED' })], { permission: 'ADMIN' }) }), { act: 'merge', pulls: [shown(7)] });
+    expect(admin.outcomes).toMatchObject([{ result: 'skipped', reason: 'not_ready' }]);
+    expect(admin.operations()).toEqual(['One']);
+  });
+
+  it('reads an unanswered merge again and sends it once', async () => {
+    const went = await asked({ ...one({}), lose: 'answer' }, { act: 'merge', pulls: [shown(7)] });
+    expect(went.outcomes).toMatchObject([{ result: 'done' }]);
+    expect(went.operations()).toEqual(['One', 'mergePullRequest', 'One']);
+    const lost = await asked({ ...one({}), lose: 'request' }, { act: 'merge', pulls: [shown(7)] });
+    expect(lost.outcomes).toMatchObject([{ result: 'unknown' }]);
+    expect(lost.operations()).toEqual(['One', 'mergePullRequest', 'One']);
+  });
+
+  it('ends each of several alone: same numbers, one changed meanwhile, one whose answer is lost', async () => {
+    const B = 'harbor/beacon';
+    const state = github({ [ATLAS]: repository([pull({ number: 7 }), pull({ number: 8 })]), [B]: repository([pull({ number: 7 }), pull({ number: 9 })]) });
+    const all = over(state, ({ operation, input }) => (operation === 'mergePullRequest' && input.includes('PR_harbor_beacon_9') ? { code: 1, stdout: '', stderr: 'gh: Bad gateway (HTTP 502)\n' } : null));
+    const { token } = all.acts.ask({ act: 'merge', pulls: [shown(7), shown(8), shown(7, B), shown(9, B)] });
+    state.repositories[ATLAS]!.pulls[1]!.head = oid('d8');
+    const outcomes = await all.acts.answer(token);
+    expect(outcomes.map(({ repository: name, number, result, reason }) => [name, number, result, reason])).toEqual([
+      [ATLAS, 7, 'done', null], [ATLAS, 8, 'skipped', 'head_moved'], [B, 7, 'done', null], [B, 9, 'unknown', null],
+    ]);
+  });
+
+  it('tries no more of several once GitHub cannot be reached, and says so of each', async () => {
+    const state = github({ [ATLAS]: repository([pull({ number: 7 }), pull({ number: 8 })]) });
+    const { outcomes } = await asked(state, { act: 'close', pulls: [shown(7), shown(8)].map(({ method: _, ...each }) => each) }, () => { state.mode = 'offline'; });
+    expect(outcomes.map(({ result, reason }) => [result, reason])).toEqual([['refused', 'trouble'], ['untried', 'trouble']]);
+  });
+
+  it('is frozen as it was asked and gone after its time', async () => {
+    const { acts } = over(one({}));
+    const question: PullQuestion = { act: 'merge', pulls: [shown(7)] };
+    const { token } = acts.ask(question);
+    question.pulls[0]!.number = 8;
+    expect((await acts.answer(token))[0]).toMatchObject({ number: 7, result: 'done' });
+    const late = acts.ask({ act: 'close', pulls: [at(7), at(7)].map((each) => ({ ...each, head: oid('c7'), base: 'main' })) });
+    clock += 11 * 60_000;
+    await expect(acts.answer(late.token)).rejects.toThrow(QuestionGone);
+  });
+
+  it('arms GitHub’s own standing request while a required check is out, and merges at once when all have passed', async () => {
+    const waiting = await asked(one({ standing: 'BLOCKED', checks: [{ name: 'Unit', state: 'IN_PROGRESS', required: true }] }), { act: 'arm', pulls: [shown(7)] });
+    expect([waiting.outcomes[0]!.result, first(waiting.state).armed]).toEqual(['done', 'SQUASH']);
+    const passed = await asked(one({ checks: [{ name: 'Unit', state: 'SUCCESS', required: true }] }), { act: 'arm', pulls: [shown(7)] });
+    expect([passed.outcomes[0]!.result, first(passed.state).state]).toEqual(['done', 'MERGED']);
+    const optional = await asked(one({ standing: 'UNSTABLE', checks: [{ name: 'Pictures', state: 'IN_PROGRESS' }] }), { act: 'arm', pulls: [shown(7)] });
+    expect(optional.outcomes).toMatchObject([{ result: 'refused', reason: 'nothing_to_wait_for' }]);
+    expect(first(optional.state).state).toBe('OPEN');
+  });
+});

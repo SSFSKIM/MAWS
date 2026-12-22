@@ -110,6 +110,21 @@ describe('SessionStatusTracker.published', () => {
     tracker.observe({ type: 'system', subtype: 'code_change_published', parent_tool_use_id: 'toolu_1', provider: 'gerrit', url: 'https://x.googlesource.com/c/r/+/9', repo: 'r', identifier: '9' }, '2026-10-29T06:41:00.000Z');
     expect(tracker.snapshot().published).toEqual({ url: 'https://x.googlesource.com/c/r/+/9', action: null, at: '2026-10-29T06:41:00.000Z' });
   });
+
+  it('keeps every pull request the session created, each on its own, and none it only worked on', () => {
+    const tracker = new SessionStatusTracker(spec, () => {});
+    const say = (action: string, number: number, at: string, repo = 'o/r') =>
+      tracker.observe({ type: 'system', subtype: 'code_change_published', provider: 'github', url: `https://github.com/${repo}/pull/${number}`, repo, identifier: String(number), action }, at);
+    for (const action of ['edited', 'merged', 'closed', 'pushed', 'checked_out']) say(action, 3, 't0');
+    expect(tracker.snapshot().created).toBeUndefined();
+    say('created', 7, 't1');
+    say('created', 7, 't2', 'O/R'); // the same one, its name in another case
+    say('created', 8, 't2');
+    say('edited', 9, 't3');
+    expect(tracker.snapshot().created).toEqual([{ repository: 'o/r', number: 7, at: 't1' }, { repository: 'o/r', number: 8, at: 't2' }]);
+    tracker.observe({ type: 'system', subtype: 'code_change_published', provider: 'gitlab', url: 'https://gitlab.com/o/r/-/merge_requests/9', repo: 'o/r', identifier: '9', action: 'created' }, 't4');
+    expect(tracker.snapshot().created).toHaveLength(2);
+  });
 });
 
 // P5 O2 M2 (P5 Decision Log 49): the cron record goes out at each Stop and cron tool when it differs from the one last
