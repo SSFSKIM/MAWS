@@ -5,10 +5,11 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { useLayout } from '../stores/layout';
-import { surfaceTabs } from '../panel/surface-model';
+import { surfaceSession, surfaceTabs } from '../panel/surface-model';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
 import { connectVisibility } from './visibility';
+import { connectWindowFocus } from '../app/window-active'; // ticket 979
 import { hideSideChild, showSideChild, useSidePane } from '../side/store'; // E3
 import { hideCardThread, showCardThread, useCommentCard } from '../side/card/store'; // P2-E1
 import { closeCard, dockSplit, floatSplit, openCard, useFloatingCard } from '../shell/floating'; // P3-G; P4-B3: the split's
@@ -207,6 +208,90 @@ describe('session visibility', () => {
       { appSessionId: A, visible: true },
       { appSessionId: B, visible: true },
     ]);
+  });
+
+  // Ticket 979: the in-app browser is a view of its own in the same window; while it holds the keys the page's document
+  // reports no focus, and the session beside it is still the one being read. Main says whose window has the native focus.
+  describe('while the in-app browser holds the keys', () => {
+    const viewing = () => fake.invoked('attention.viewing');
+    let offFocus: () => void;
+    beforeEach(async () => {
+      stop();
+      fake = fakeClient({ 'session.setVisible': undefined, 'attention.onScreen': undefined, 'attention.windowFocus': { focused: true } });
+      offFocus = connectWindowFocus(fake.client);
+      await Promise.resolve();
+      stop = connectVisibility(fake.client);
+      useLayout.getState().openSession(A);
+      expect([sent(), viewing()]).toEqual([[{ appSessionId: A, visible: true }], [{ appSessionId: A }]]);
+    });
+    afterEach(() => offFocus());
+    const keysTo = (where: 'page' | 'browser') => {
+      focused = where === 'page';
+      window.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
+    };
+
+    it('keeps the session visible and viewed as the keys pass to the browser and back, with nothing sent between', () => {
+      keysTo('browser');
+      keysTo('page');
+      keysTo('browser');
+      expect([sent(), viewing()]).toEqual([[{ appSessionId: A, visible: true }], [{ appSessionId: A }]]);
+    });
+
+    it('sends false and viewing none once the window itself loses the focus, and both again when it comes back to the browser', () => {
+      keysTo('browser');
+      fake.event('attention.windowFocusChanged', { focused: false });
+      expect([sent().slice(1), viewing().slice(1)]).toEqual([[{ appSessionId: A, visible: false }], [{ appSessionId: null }]]);
+      fake.event('attention.windowFocusChanged', { focused: true });
+      expect([sent().slice(2), viewing().slice(2)]).toEqual([[{ appSessionId: A, visible: true }], [{ appSessionId: A }]]);
+    });
+
+    // Below 700 px the side column is a sheet over main, which is mounted, inert and covered (shell-view.ts,
+    // `mainAreaOnScreen`); the document's focus no longer says so while the sheet's own page holds the keys
+    describe('and the side column is a sheet over a narrow window', () => {
+      const width = window.innerWidth;
+      const resizeTo = (to: number) => {
+        window.innerWidth = to;
+        window.dispatchEvent(new Event('resize'));
+      };
+      afterEach(() => void (window.innerWidth = width));
+
+      it('the session it covers is neither visible, viewed nor on screen, and is all three again once the window is wide enough', () => {
+        const onScreen = () => fake.invoked('attention.onScreen').at(-1);
+        useLayout.getState().setPanel({ collapsed: false });
+        showSurface(A, 'browser');
+        keysTo('browser');
+        expect([sent().slice(1), onScreen()]).toEqual([[], { shown: [A] }]);
+        resizeTo(699);
+        expect([sent().slice(1), viewing().at(-1), onScreen()]).toEqual([[{ appSessionId: A, visible: false }], { appSessionId: null }, { shown: [] }]);
+        resizeTo(700);
+        expect([sent().slice(2), viewing().at(-1), onScreen()]).toEqual([[{ appSessionId: A, visible: true }], { appSessionId: A }, { shown: [A] }]);
+      });
+
+      it('covers the split’s open card with the panes, and not a thread the sheet itself draws', () => {
+        useLayout.getState().openSession(B, { here: { place: 'main', pane: 'other' } });
+        floatSplit(`session:${A}`);
+        const CHILD = at('app-child' as AppSessionId);
+        useSessions.setState({ records: new Map([[A, record(A)], [B, record(B)], [CHILD, record(CHILD)]]) });
+        useLayout.getState().setPanel({ collapsed: false });
+        const parent = surfaceSession(useLayout.getState())!; // the session whose space is shown
+        showSurface(parent, 'side');
+        showSideChild(parent, CHILD);
+        const visible = () => {
+          const last = new Map((sent() as { appSessionId: AppSessionId; visible: boolean }[]).map((entry) => [entry.appSessionId, entry.visible]));
+          return [...last].filter(([, shown]) => shown).map(([id]) => id).sort();
+        };
+        expect(visible()).toEqual([A, B, CHILD].sort());
+        resizeTo(699);
+        expect(visible()).toEqual([CHILD]);
+      });
+    });
+
+    it('is false while the page is hidden, whatever main says of the window', () => {
+      keysTo('browser');
+      visibility = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect([sent().slice(1), viewing().slice(1)]).toEqual([[{ appSessionId: A, visible: false }], [{ appSessionId: null }]]);
+    });
   });
 
   // perf-under-load M12 (board 951): what the page draws goes to main for the engine host's release of a quiet follow,

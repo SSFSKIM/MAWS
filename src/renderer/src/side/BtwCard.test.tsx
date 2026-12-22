@@ -196,6 +196,34 @@ describe('the /btw card', () => {
     expect(unseen()).toBe(false);
   });
 
+  it('an answer that settles under a side column drawn as a sheet is unseen until the window is wide enough to show the session', async () => {
+    const width = window.innerWidth;
+    try {
+      window.innerWidth = 699;
+      listing([pending({ question: 'Over here?' })]);
+      act(() => {
+        useLayout.setState({ ...showing(mainShowing(B)) });
+        useLayout.getState().setPanel({ collapsed: false });
+        useLayout.getState().setPanelTabs(B, { tabs: [{ id: 'browser:probe', toolId: 'browser', pinned: false }], activeTabId: 'browser:probe' });
+        useLayout.getState().showSurfaceTab(B, 'browser:probe');
+        openBtwCard(B);
+      });
+      render(<BtwCard appSessionId={B} />);
+      await screen.findByText('Over here?');
+      act(() => onSideOperation(completion(B, 'op-1', answered('ZEBRA'))));
+      await screen.findByText('ZEBRA');
+      const unseen = () => btwUnseen(btwCardOf(useBtwCards.getState(), B), sidePaneOf(useSidePane.getState(), B).exchanges ?? []);
+      expect(unseen()).toBe(true);
+      act(() => {
+        window.innerWidth = 700;
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(unseen()).toBe(false);
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   // the panel's finding 9: the guard on a promotion in flight outlives the card's fold, so a second press opens no second thread
   it('a “Continue as thread” in flight stays in flight across a fold: the button still waits, its spinner named Starting…, and a second press asks nothing', async () => {
     fake = fakeClient({ 'side.question.list': { exchanges: [exchange({})] } }); // `side.thread.open` left unanswered

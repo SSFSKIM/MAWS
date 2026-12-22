@@ -1407,6 +1407,60 @@ describe('session.stop { ifIdle } stops only a process that could end without lo
   });
 });
 
+// The attention sidebar: a person's archive ends a process that only waits, and no work.
+describe('session.stop { reason: archive, ifIdle } ends only a process that waits for the next prompt', () => {
+  const CRON = { id: 'c1', schedule: '0 9 * * *', recurring: true, prompt: 'Report' };
+  const live = async (id: AppSessionId) => {
+    let transport!: ScriptedTransport;
+    const host = engineHost({
+      binaryProbe: async () => OK_BINARY, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }),
+      spawn: () => (transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder({ end_session: () => null })) })),
+    });
+    await host.call('session.launch', { spec: spec({ appSessionId: id }) });
+    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
+    return { host, transport, archive: () => host.call('session.stop', { appSessionId: id, reason: 'archive', ifIdle: true }), now: () => host.statuses(id).at(-1)! };
+  };
+  const tasks = (list: { task_id: string; task_type: string; description: string; ambient?: boolean }[], uuid: string) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: list, uuid, session_id: 's' });
+  const SKIPPED = { exited: false, code: null, signal: null, skipped: true };
+
+  it('ends an idle live process at once', async () => {
+    const { transport, archive } = await live('app-waits' as AppSessionId);
+    const archiving = archive();
+    await until(() => transport.requestsOf('end_session').length === 1, 'end_session');
+    transport.exit(0);
+    expect((await archiving).skipped).toBeUndefined();
+  });
+
+  it('leaves one with a background command, until the command ends; the engine’s own housekeeping holds nothing', async () => {
+    const { transport, archive, now } = await live('app-command' as AppSessionId);
+    transport.push(tasks([{ task_id: 't1', task_type: 'local_bash', description: 'sleep 900' }], 'bg-1'));
+    await until(() => now().backgroundTasks.length === 1, 'the command');
+    expect(await archive()).toEqual(SKIPPED);
+    expect(transport.requestsOf('end_session')).toHaveLength(0);
+    transport.push(tasks([{ task_id: 't2', task_type: 'local_agent', description: 'memory', ambient: true }], 'bg-2'));
+    await until(() => now().backgroundTasks[0]?.ambient === true, 'housekeeping alone');
+    const archiving = archive();
+    await until(() => transport.requestsOf('end_session').length === 1, 'end_session');
+    transport.exit(0);
+    await archiving;
+  });
+
+  it('leaves one whose turn began after the person looked', async () => {
+    const { host, transport, archive, now } = await live('app-between' as AppSessionId);
+    expect(now().turn).toBeNull(); // what the window saw
+    await host.call('session.send', { appSessionId: 'app-between' as AppSessionId, content: 'one more thing' });
+    expect(await archive()).toEqual(SKIPPED);
+    expect(transport.requestsOf('end_session')).toHaveLength(0);
+    expect(now().process).toBe('ready');
+  });
+
+  it('leaves one with a schedule', async () => {
+    const { transport, archive, now } = await live('app-cron' as AppSessionId);
+    transport.push({ type: 'control_request', request_id: 'stop-1', request: { subtype: 'hook_callback', callback_id: 'maws_Stop_1', input: { hook_event_name: 'Stop', session_id: 's', stop_hook_active: false, last_assistant_message: 'Done.', background_tasks: [], session_crons: [CRON] } } });
+    await until(() => (now().work?.crons.length ?? 0) === 1, 'the schedule');
+    expect(await archive()).toEqual(SKIPPED);
+  });
+});
 
 describe('F2 persisted queue and cwd regressions', () => {
   it('edits and removes retained prompts without launching a session, preserving the pause', async () => {

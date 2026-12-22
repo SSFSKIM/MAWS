@@ -35,11 +35,15 @@ export const titleOf = (appSessionId: AppSessionId): string => {
 // A session on another machine (the UX wave, U9): what this window does to one is noted in the sessions store at once.
 export const onAnotherMachine = (appSessionId: AppSessionId): boolean => isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
 
-// `session.archive`: archived, or the refusal in words (a foreign holder; under `onlyIfIdle`, a session live by now, which
-// `live` marks on any machine, so the caller can ask before ending its process).
-export async function archiveSession(appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean } = {}): Promise<{ archived: true } | { skipped: string; live?: true } | { error: string; live?: true }> {
-  const result = await ipc.invoke('session.archive', { appSessionId, ...(opts.onlyIfIdle ? { onlyIfIdle: true } : {}) });
-  if (!result.ok) return { error: result.error.message };
+// `session.archive`: archived, or the refusal in words (a foreign holder; under `onlyIfIdle` a session live by now, under
+// `unlessWorking` one with work under way, which `live` marks on any machine, so the caller can ask before ending it). A
+// service of a build before `unlessWorking` refuses the input: whether anything is under way is then not known.
+export async function archiveSession(appSessionId: AppSessionId, opts: { onlyIfIdle?: true; unlessWorking?: true } = {}): Promise<{ archived: true } | { skipped: string; live?: true } | { error: string; live?: true }> {
+  const result = await ipc.invoke('session.archive', { appSessionId, ...opts });
+  if (!result.ok) {
+    const older = opts.unlessWorking === true && (result.error.code === 'invalid_input' || (result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'malformed');
+    return { error: result.error.message, ...(older && { live: true as const }) };
+  }
   const outcome = result.value;
   if ('archived' in outcome) {
     useLayout.getState().goBackFrom(appSessionId); // its space is kept for its return (session tabs, 2026-12-22)

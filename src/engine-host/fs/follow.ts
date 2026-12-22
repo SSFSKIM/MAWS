@@ -21,7 +21,8 @@ import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, Sess
 import { HostCommandError, type HostEmit } from '@shared/host/runtime';
 import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
-import { ChainFollower, type ChainFollowerOptions, type FileReader, type FollowerEvent, type FollowRest, type FollowState, type LastWord, type ReloadReport, type WakeReport } from './chain-follower';
+import type { CheckpointOptions } from './fold-checkpoint';
+import { ChainFollower, type ChainFollowerOptions, type FileReader, type FileStat, type FollowerEvent, type FollowRest, type FollowState, type LastWord, type ReloadReport, type WakeReport } from './chain-follower';
 import { errorClass } from './error-class';
 import { FollowIndex, jsonFloor, type IndexedFollow, type PinBudget } from './follow-index';
 import { FollowLog } from './follow-log';
@@ -64,13 +65,16 @@ export class FsFileReader implements FileReader {
     return this.locate() ?? '';
   }
 
-  async stat(): Promise<{ ino: number; size: number } | null> {
+  async stat(): Promise<FileStat | null> {
     const file = await this.open();
     if (file === null) return null;
     try {
-      const info = await file.stat();
-      this.expectedIno = info.ino;
-      return { ino: info.ino, size: info.size };
+      const info = await file.stat({ bigint: true });
+      this.expectedIno = Number(info.ino);
+      return {
+        dev: Number(info.dev), ino: this.expectedIno, size: Number(info.size),
+        birthtimeNs: String(info.birthtimeNs), mtimeNs: String(info.mtimeNs), ctimeNs: String(info.ctimeNs),
+      };
     } finally {
       await file.close();
     }
@@ -109,6 +113,10 @@ export class FsFileReader implements FileReader {
 }
 
 export interface FollowOptions {
+  checkpoint?: CheckpointOptions;
+  resume?: ChainFollowerOptions['resume'];
+  storeFailed?: ChainFollowerOptions['storeFailed'];
+  onLoad?: ChainFollowerOptions['onLoad'];
   appSessionId: AppSessionId;
   sessionId: SessionId;
   agent: { agentId: AgentId; parentToolUseId: ParentToolUseId | null } | null;
@@ -134,7 +142,7 @@ export interface FollowOptions {
   pins?: PinBudget;
   // M2, a released history follow's wake (Design §6): what each wake did; and the agent listing caught up, which a drain
   // waits on before it maps a row while the follow has slept since the listing was last caught up (IX-29), or for a reload
-  // a page's failed check asked for (the panel's sweep#5; null: nothing to wait for)
+  // a page's failed check asked for (the panel's sweep#5), and before a load folds its suffix (SB-4; null: nothing to wait for)
   onWake?: (report: WakeReport & { ms: number }) => void;
   prepareWake?: () => Promise<void> | null;
   // M2 (§10): a reload outside a wake, with its cause, so the diagnostics name it a rebuild (a wake's names its own)
@@ -152,6 +160,7 @@ export interface FollowOptions {
   afresh?: boolean;
   // IX-35: the first window went out (from the pin, or read and committed): the owner's count of restarts starts over
   onWindowSent?: () => void;
+  onPrimed?: () => void; // stored index §8: a proactive show can have no client read to time
 }
 
 /** What one read of a follow did (§10's `reads`): the bytes read from the file to answer, whence, and whether it waited for a wake. */
@@ -175,6 +184,10 @@ export function agentSlice(events: readonly SessionEvent[], agentId: AgentId, ha
 }
 
 export class Follow {
+  private readonly options: FollowOptions;
+  private loading = false;
+  private prefix?: ReadStats['prefix'];
+  private serviceAppended = false;
   readonly appSessionId: AppSessionId;
   readonly agentId: AgentId | null;
   readonly started: Promise<void>; // the backfill: resolves once the follower first reports following (or an error)
@@ -203,13 +216,21 @@ export class Follow {
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
   private stopped = false;
 
-  constructor(private readonly options: FollowOptions) {
+  constructor({ resume, ...options }: FollowOptions) {
+    this.options = options;
+    this.loading = resume !== undefined;
+    if (resume && (!options.index || options.shadow !== undefined || options.agent !== null || options.startAt !== undefined)) {
+      throw new Error('only an indexed session follow can load a checkpoint');
+    }
     this.appSessionId = options.appSessionId;
     this.agentId = options.agent?.agentId ?? null;
     this.budget = options.window ?? HISTORY_WINDOW_BUDGET;
     // M2b: the index numbers its source rows by the follower's own keys for their uuids, so each uuid is held once
-    const keys = options.index ? new UuidKeys() : undefined;
-    const index = options.index ? new TranscriptIndex({ ...(options.index === true ? {} : options.index), keys }) : null;
+    // The prepared index accepts K-17 deliveries at the call, but stays behind the first-read gate
+    // until the resolver has checked the file. No prefix event enters the pin (SB-4).
+    const keys = resume?.keys ?? (options.index ? new UuidKeys() : undefined);
+    const index = resume?.index ?? (options.index ? new TranscriptIndex({ ...(options.index === true ? {} : options.index), keys }) : null);
+    const prefixEnd = resume?.end;
     const host: IndexedFollow = {
       follower: () => this.follower,
       reader: options.reader,
@@ -252,6 +273,16 @@ export class Follow {
         runs: options.runs,
         isOwnRecord: options.isOwnRecord,
         ...(options.startAt !== undefined && { startAt: options.startAt }),
+        resume,
+        storeFailed: options.storeFailed,
+        onLoad: (report) => {
+          this.loading = false;
+          this.prefix = { end: prefixEnd!, report };
+          options.onLoad?.(report);
+        },
+        ...(options.checkpoint && { checkpoint: {
+          ...options.checkpoint, index: () => this.transcriptIndex, shadow: options.shadow !== undefined, service: () => this.serviceAppended,
+        } }),
         // through this follow, so a stop lets the index go
         ...(index !== null && { index: { add: (event, origin) => this.guarded((indexed) => indexed.record(event, origin)), endBatch: () => this.guarded((indexed) => indexed.index.endBatch()), reloaded: (same) => this.guarded((indexed) => indexed.repointed(same)) } }),
         ...(this.logged === null && { keepDelivered: false }), // M2: no second list of every event (K-2) beside an index
@@ -279,6 +310,10 @@ export class Follow {
   }
 
   private stateChanged(event: Extract<FollowerEvent, { t: 'state' }>): void {
+    // IX-18: losing the only index on the supplied exit queues recovery, but the first
+    // 'following' arrives synchronously. Keep deliveries behind the backfill gate and
+    // announce no chain without its window. Only the owner's stop may still go out.
+    if (!this.backfilled && this.indexed === null && this.logged === null && event.state !== 'stopped') return;
     this.phase = event.state;
     // The backfill is done: its newest window goes out, once, before the state that says so (K-19)
     if (event.state === 'following' && !this.backfilled) {
@@ -339,7 +374,13 @@ export class Follow {
   // every send waits behind it until it is out (`readWindow`). Then the newest window enters the cache (`prime`).
   private firstFollowing(indexed: FollowIndex): void {
     if (!this.indexSends) {
-      indexed.prime((run) => this.answering(indexed, run));
+      indexed.prime((run) => {
+        const answer = this.answering(indexed, run);
+        if (this.options.onPrimed) void answer.then((page) => {
+          if (!this.stopped && page !== NOT_READY && page.complete) this.options.onPrimed?.();
+        }, () => {});
+        return answer;
+      }, this.prefix);
       return;
     }
     const cut = indexed.index.occurrences;
@@ -366,6 +407,7 @@ export class Follow {
     }
     this.held = null;
     this.windowOut();
+    this.prefix = undefined;
     for (const events of batches(window)) this.indexSend(this.batch(events));
     indexed.prime((run) => this.answering(indexed, run));
     this.options.onWindowSent?.();
@@ -397,7 +439,7 @@ export class Follow {
     let failedAt: number | null = null; // the epoch of the reading whose rows first failed their check
     let told = false;
     for (;;) {
-      const stats: ReadStats = { bytesRead: 0 };
+      const stats: ReadStats = { bytesRead: 0, prefix: this.prefix };
       const outcome = await this.follower.onQueue(async (): Promise<'gone' | 'retry' | 'absent' | 'lost' | 'sent'> => {
         if (!waiting()) return 'gone';
         // asked on every attempt: a reload since the last (a row rewritten under its uuid while the window was read back)
@@ -412,6 +454,7 @@ export class Follow {
         if (!there && this.options.afresh !== true) return 'absent';
         if (!waiting()) return 'gone';
         this.clearWindowTimer();
+        this.prefix = undefined;
         this.flushHeld(page.events);
         indexed.prime((run) => this.answering(indexed, run));
         this.options.onWindowSent?.();
@@ -627,6 +670,7 @@ export class Follow {
   // the follower's, at the call (K-17): into the index with no row (K-4), and behind anything the index holds back
   deliver(events: SessionEvent[]): void {
     if (this.stopped || events.length === 0) return;
+    this.serviceAppended = true; // SB-2: what the service delivered cannot be folded from the file
     for (const event of events) this.guarded((indexed) => indexed.record(event, null));
     this.guarded((indexed) => indexed.index.endBatch());
     this.delivered(events);
@@ -694,12 +738,12 @@ export class Follow {
 
   // The transcript index (its spec, M1a), or null when this follow builds none or was stopped
   get transcriptIndex(): TranscriptIndex | null {
-    return this.indexed?.index ?? null;
+    return this.loading ? null : this.indexed?.index ?? null;
   }
 
   // The index's report (B-16), with the rows and state of the follower it reads through; null without an index
   indexReport(): IndexReport | null {
-    return this.indexed?.report() ?? null;
+    return this.loading ? null : this.indexed?.report() ?? null;
   }
 
   // A read: from the index (M2, M4), or from the log a follow with no index keeps (history-answer.ts). Until the backfill
@@ -747,7 +791,7 @@ export class Follow {
     // the follow is replaced) its index is not ready, as a first read not through is not
     if (this.held !== null) return notThrough(request.before ?? null);
     const until = performance.now() + SNAPSHOT_WAIT_MS;
-    const stats: ReadStats = { bytesRead: 0 };
+    const stats: ReadStats = { bytesRead: 0, prefix: this.prefix };
     if (this.follower.reloading) await this.reloadEnded(until);
     const indexed = this.indexed;
     // and again after the wait: the reload waited out may have been the first read's, its window held since (the
@@ -776,6 +820,7 @@ export class Follow {
         info.from = stats.bytesRead === 0 && (stats.cacheHits ?? 0) > 0 ? 'cache' : 'index'; // `cache` only when the cache answered
       }
       if (page === NOT_READY && refused) this.refusedAnswer(indexed, request, count, complete);
+      if (page !== NOT_READY) this.prefix = undefined;
       return page === NOT_READY ? notThrough(request.before ?? null) : page;
     }
   }
@@ -955,6 +1000,7 @@ export class Follow {
 
   /** Every occurrence's placement fields, in order: from the log a follow keeps, or its index's (`mapTail`'s scan). */
   placed(): PlacementList {
+    if (this.loading) return { length: 0, at: () => undefined };
     return this.logged?.events ?? this.indexed?.fields() ?? { length: 0, at: () => undefined };
   }
 

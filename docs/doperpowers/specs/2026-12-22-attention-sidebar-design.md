@@ -13,10 +13,11 @@ It must not become a mailbox full of agent chatter, lose a session that waits fo
 - [x] (2026-12-22) Owner approved the mockup and the rules below, with two changes: Needs attention rows show the title only, and the app's components shrink slightly.
 - [x] (2026-12-22) Architectural spec review folded: facts, occurrences, revisions, handover and archive rules below.
 - [x] (2026-12-22) Triage state, facts and commands, reviewed (`high`), sixteen findings fixed.
-- [ ] Sidebar, Projects page and project list.
+- [x] (2026-12-22) Sidebar, Projects page and project list.
 - [x] (2026-12-22) Commands in terminal sessions, and the setting that installs them.
 - [x] (2026-12-22) Component sizes; the charter's entry.
-- [ ] Whole-branch review; staging app tried by the owner.
+- [x] (2026-12-22) Whole-branch review (`xhigh`), 45 findings: 29 fixed, 14 logged, 2 dismissed.
+- [ ] Staging app tried by the owner.
 
 ## Design
 
@@ -74,7 +75,7 @@ The machine's inactivity archiving, automatic and by command (`src/services/sess
 
 The installed MAWS and this build open the same profile in turn, and the older one must go on working: it ignores the table, and a completed session is an ordinary open one there, since completing never sets `archived`. New commands and events on the wire are additive, with the minor raised; an engine host or daemon of the previous minor leaves the acts unavailable with the reason and breaks nothing else.
 
-Completing, snoozing and waking change where a session is listed and nothing else: they do not stop work, close tabs, send anything to the session, or remove a worktree. Archiving keeps its existing guarded path, which may stop a running process, so an archive of a session that is still running asks first. Undoing an archive brings the session back to the list and place it had, not a process that was stopped.
+Completing, snoozing and waking change where a session is listed and nothing else: they do not stop work, close tabs, send anything to the session, or remove a worktree. Archiving keeps its existing guarded path, which may stop a running process, so archiving one session, by its button, menu or key, asks first while it is still running: a turn, an accepted or queued prompt, a background command, a subagent, a schedule or an open request that the archive would end, or work that cannot be read. A process that only waits for the next prompt is ended with the archive, unasked, and the engine host decides which it is in the step that ends it. A session a terminal holds is archived where it runs. Undoing an archive brings the session back to the list and place it had, not a process that was stopped.
 
 `sidebar.hidden` (Hide until the next turn) is replaced by snooze. Its entries are read once as "snoozed until I wake it" where no triage is stored, and the key is left as it was for the older build. Hide and Unhide leave the menus.
 
@@ -152,3 +153,15 @@ The Overview panel (it now overlaps with a project's list; the owner decides lat
 15. The counts in the sidebar, the grid and a project's list agree for every session state above.
 
 Verification: one architectural review of this spec; focused tests for the placing rule and the time grammar; `scripts/ci-gate.sh "$PWD" --gates static,unit,probes` and the e2e groups the change touches; `doperpowers:review-code` at xhigh on the finished branch (it crosses storage, wire, renderer and a mod); a staging app on real data, tried by the session before the owner. No merge to master.
+
+## Outcomes & Retrospective
+
+The sidebar lists by who has to act, in the four places above, and one rule computes them for the sidebar, the Projects page, a project's list, the hover card, Overview and the Dock badge. The person puts a session away by row, menu, key, drop or a terminal's command, and it comes back by itself when it needs them. Nothing is stored but their acts. What was checked and what was not is in the [report](2026-12-22-attention-sidebar-report.md); what was left has its rows of 2026-12-22 in `docs/tech-debt-tracker.md`.
+
+Not yet done: a trial on the owner's sessions, VoiceOver by ear, and a second real machine.
+
+What the work taught:
+
+- The facts are the hard part, not the lists. Two reviews found most of their serious faults in what a transcript says about the person: an answer that a Stop hook sends back to work, a sheet that was only dismissed, a file written anew. Recorded transcripts found them, and reading a file in pieces and in one go must give the same facts, which a test now holds.
+- A list that holds still under the pointer has to say what it holds back. Every such list first hid a new wait somewhere: under a cap, in an empty section, or with a row that was already listed. Compare what a surface shows with the live places, not with its last change.
+- A wait has more than one witness (the terminal, its bridge, another machine's listing), and each names it in its own way and time. What an act covers is therefore compared by time and by name, and where neither is certain the session comes back.

@@ -480,6 +480,17 @@ hardware collection still run in isolated mode on its Mac.
   performance. Only fixed synthetic, aggregate shapes cross the evidence
   boundary. Archives and operating-system traces remain private.
 
+### Entry versus exact text
+
+A terminal or app replay can witness a unique Send even when the composer
+stripped the marker's final LF. Count receipt, admission and entry only from
+actual host events. A match missing **only** that byte retains `text-loss`:
+it fails the exact-text check and cannot supply a clean local price. Other
+content mismatches are not evidence of the intended entry. A missing result
+paint still fails the sender, even when a queued Send has entered the engine.
+Use the same witness revision for both builds; don't pool earlier attempts
+that could not trigger reply loss after a normalized app entry.
+
 ### Cost and reset boundary
 
 The single-slot entry is the isolation control and pilot, **not** a proposal

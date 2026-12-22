@@ -50,8 +50,9 @@ export const SOURCE_READERS = [
   { trees: ['src/renderer/'], suites: ['test/support/tokens-guard.test.ts'] },
   // P3-F: the suites the compiled projects take, read from src/renderer and src/main/artifacts by name and imports.
   { trees: ['src/renderer/', 'src/main/artifacts/'], suites: ['test/support/compiled-suites.test.ts'] },
-  // C4: the filesystem service's sources, for a Node API that writes.
-  { trees: ['src/engine-host/fs/'], suites: ['test/support/read-only-guard.test.ts'] },
+  // C4: the filesystem service's sources and the project modules they import (relative, @shared, @artifacts), for a
+  // Node API that writes or spawns outside the allowed index store (the stored index, SB-11).
+  { trees: ['src/engine-host/', 'src/shared/', 'src/artifacts/'], suites: ['test/support/read-only-guard.test.ts'] },
   // The one-schema rule linted over every src/ file that builds a ProseMirror schema.
   { trees: ['src/'], suites: ['test/artifacts/one-schema.test.ts'] },
   // out/main and out/preload, which the unit job builds from src/ (`pnpm build:main-preload`) before its tests.

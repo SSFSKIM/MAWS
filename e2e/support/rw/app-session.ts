@@ -119,6 +119,7 @@ export async function executor(n: Native, marks: HostMarks, result: string, barr
 export async function delivered(n: Native, s: Subject, launch = s.launch, o = n.observe) {
   const proof = delivery(await tape(n, s), o.barrier, n.cell.scene.effect, launch);
   if (proof.violation) o.violate(proof.violation);
+  if (proof.normalized && proof.violation !== 'text-loss') o.violate('text-loss');
   return executor(n, proof.marks, proof.result, o.barrier);
 }
 

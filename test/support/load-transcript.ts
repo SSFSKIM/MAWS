@@ -7,7 +7,7 @@
 // `segmentBytes` each. A turn is a prompt, a Bash call, its result (kept twice, as the engine keeps a tool's result in the
 // message and in `toolUseResult`) and a reply ending the turn. Synthetic content only: nothing here comes from a real
 // transcript. M1's scene asks by size, session and folder alone: the title and the tail then take the defaults below.
-import { closeSync, openSync, writeSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync, writeSync } from 'node:fs';
 
 export interface LoadTranscriptOptions {
   sessionId: string;
@@ -173,3 +173,74 @@ function counter(tally: { bytes: number; tailBytes: number; compactions: number 
 }
 
 const turnsOf = (lines: string[]) => lines.filter((l) => l.includes('"stop_reason":"end_turn"')).length;
+
+// The stored index's M4 (docs/doperpowers/specs/2026-12-19-stored-index-design.md, Acceptance 5): turns appended to a written
+// transcript, so a checked load's suffix can be held to their size exactly. Their uuids carry a prefix no generated
+// transcript uses, numbered on from the file's last appended one, so no append repeats a uuid the file holds.
+const APPENDED = '5e1f0000-0000-4000-8000-';
+const LAST_LINE_MAX = 1 << 20;
+
+export interface AppendedTurns {
+  bytes: number; // exactly what was appended
+  sizeBefore: number;
+  sizeAfter: number;
+  records: number;
+}
+
+/**
+ * Whole turns (a prompt, a Bash call, its result, the reply) appended to `file` in one write, at least `bytes` of them and
+ * by at most one turn more, chained onto its last record and carrying its session, folder and version. Throws for a size
+ * that is not positive, and for a file that does not end on a complete record, since a turn chained onto a partial
+ * line would be no append the engine writes.
+ */
+export function appendLoadTurns(file: string, bytes: number): AppendedTurns {
+  if (!(bytes > 0)) throw new Error(`an append needs a positive size (${bytes})`);
+  const fd = openSync(file, 'r+');
+  try {
+    const sizeBefore = fstatSync(fd).size;
+    const span = Math.min(sizeBefore, LAST_LINE_MAX);
+    const end = Buffer.alloc(span);
+    readSync(fd, end, 0, span, sizeBefore - span);
+    const text = end.toString('utf8');
+    if (!text.endsWith('\n')) throw new Error('the transcript does not end on a complete record');
+    const lastLine = text.slice(0, -1).split('\n').at(-1)!;
+    let last: { uuid?: unknown; sessionId?: unknown; cwd?: unknown; version?: unknown; timestamp?: unknown };
+    try {
+      last = JSON.parse(lastLine) as typeof last;
+    } catch {
+      throw new Error('the transcript does not end on a complete record');
+    }
+    if (typeof last.uuid !== 'string' || typeof last.sessionId !== 'string' || typeof last.cwd !== 'string') throw new Error('the transcript does not end on a complete record with a uuid');
+    let n = last.uuid.startsWith(APPENDED) ? Number.parseInt(last.uuid.slice(APPENDED.length), 16) : 0;
+    const uuid = () => `${APPENDED}${(++n).toString(16).padStart(12, '0')}`;
+    const at0 = typeof last.timestamp === 'string' && Number.isFinite(Date.parse(last.timestamp)) ? Date.parse(last.timestamp) : START;
+    let step = 0;
+    const base = () => ({ isSidechain: false, userType: 'external', cwd: last.cwd, sessionId: last.sessionId, version: typeof last.version === 'string' ? last.version : '2.1.309', timestamp: new Date(at0 + ++step * STEP_MS).toISOString() });
+    let parent = last.uuid;
+    const lines: string[] = [];
+    let appended = 0;
+    while (appended < bytes) {
+      const turn = n + 1;
+      const [user, call, result, reply] = [uuid(), uuid(), uuid(), uuid()];
+      const tool = `toolu_append${turn.toString().padStart(12, '0')}`;
+      const output = filler(turn, RESULT_BYTES);
+      const usage = { input_tokens: 4, output_tokens: 120, cache_creation_input_tokens: 600, cache_read_input_tokens: 24_000 };
+      for (const record of [
+        { parentUuid: parent, ...base(), type: 'user', message: { role: 'user', content: `Appended step ${turn}: run the next part of the build and report what changed.` }, uuid: user },
+        { parentUuid: user, ...base(), type: 'assistant', message: { id: `msg_append_${turn}_1`, type: 'message', role: 'assistant', model: 'claude-sonnet-4-5', content: [{ type: 'tool_use', id: tool, name: 'Bash', input: { command: `printf 'appended ${turn}'`, description: `Run appended step ${turn}` } }], stop_reason: 'tool_use', stop_sequence: null, usage }, requestId: `req_append_${turn}_1`, uuid: call },
+        { parentUuid: call, ...base(), type: 'user', message: { role: 'user', content: [{ tool_use_id: tool, type: 'tool_result', content: output, is_error: false }] }, toolUseResult: { stdout: output, stderr: '', interrupted: false, isImage: false }, uuid: result },
+        { parentUuid: result, ...base(), type: 'assistant', message: { id: `msg_append_${turn}_2`, type: 'message', role: 'assistant', model: 'claude-sonnet-4-5', content: [{ type: 'text', text: `Appended step ${turn} is done. ${filler(turn + 1, 400)}` }], stop_reason: 'end_turn', stop_sequence: null, usage }, requestId: `req_append_${turn}_2`, uuid: reply },
+      ]) {
+        const l = JSON.stringify(record);
+        lines.push(l);
+        appended += Buffer.byteLength(l) + 1;
+      }
+      parent = reply;
+    }
+    const out = Buffer.from(`${lines.join('\n')}\n`);
+    for (let written = 0; written < out.length; ) written += writeSync(fd, out, written, out.length - written, sizeBefore + written);
+    return { bytes: out.length, sizeBefore, sizeAfter: sizeBefore + out.length, records: lines.length };
+  } finally {
+    closeSync(fd);
+  }
+}

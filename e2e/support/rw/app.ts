@@ -549,7 +549,7 @@ export async function runApp(n: Native) {
     if (error instanceof CapabilityMissing || kind === 'stream') throw error;
     if (!n.observe.started) throw error;
     n.observe.fail();
-    if (['send','stop','steer','answer','lost-reply','settle'].includes(kind)) return delivered(n,s);
+    if (['send','stop','steer','answer','lost-reply','queued','settle'].includes(kind)) return delivered(n,s);
     const marks = isView(kind) ? viewProof(await tape(n,s),n.barrier,s.launch,viewIndex(kind,s)) : [];
     return executor(n, marks, 'unknown');
   }

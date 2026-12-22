@@ -20,6 +20,7 @@ export interface Trace {
   at: number;
   launch: string;
   barrier?: string;
+  normalized?: true;
   index?: number;
   key?: string;
   cursor?: number;
@@ -58,6 +59,7 @@ export function delivery(trace: Trace[], barrier: string, effect: string, launch
   const first = effect === 'interrupted' ? 'stop' : effect === 'settled' ? 'answer' : 'receive';
   const stages = effect === 'observed' ? [first, 'snapshot'] : [first, 'admit', effect];
   const names = effect === 'observed' ? ['receive', 'snapshot'] : ['receive', 'admit', 'effect'];
+  const normalized = relevant.some(t => t.kind === 'receive' && t.normalized);
   const violation = relevant.some(t => t.launch !== launch || t.kind === 'misdirected') ? 'wrong-target' as const :
     relevant.some(t => t.kind === 'unexpected') ? 'text-loss' as const :
     relevant.filter(t => t.kind === first).length > 1 ? 'duplicate' as const : undefined;
@@ -67,7 +69,7 @@ export function delivery(trace: Trace[], barrier: string, effect: string, launch
     if (!marks.length) start = event.at;
     marks.push([names[marks.length], Math.ceil(event.at - start)]);
   }
-  return { marks, violation, result: !violation && marks.length === stages.length ? effect : 'unknown' };
+  return { marks, normalized, violation: violation ?? (normalized ? 'text-loss' as const : undefined), result: !violation && marks.length === stages.length ? effect : 'unknown' };
 }
 
 export type Stopped = {process:string;exit?:{reason:string}|null};

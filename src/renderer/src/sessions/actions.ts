@@ -23,7 +23,7 @@ import { selectOffline, useMachines } from '../stores/machines';
 import { rowOfListed, rowProjects, selectOrgIndex, sessionsOfRow, type RowKey } from '../stores/org-projects';
 import { isRegistryRecord, locationAddress, type OrgProjectLocation } from '../stores/registry'; // the project registry
 import { addFolder, cancelRemoval, removeLocation } from '../sidebar/registry-acts';
-import { sayUndoable } from '../triage/acts';
+import { archive, sayUndoable } from '../triage/acts';
 import { placesStore, type Listing } from '../triage/places';
 
 const fail = (text: string) => toast({ level: 'danger', text, actions: [], dismissible: true });
@@ -233,7 +233,7 @@ export function registerSessionActions(): () => void {
     registerSessionAction('rename', (id) => openDialog({ kind: 'rename', appSessionId: id })),
     registerSessionAction('fork', (id) => forkInPlace(id)),
     registerSessionAction('forkToWorktree', (id) => openDialog({ kind: 'fork', appSessionId: id })),
-    registerSessionAction('archive', (id) => openDialog({ kind: 'archive', appSessionId: id })),
+    registerSessionAction('archive', archive),
     registerSessionAction('deleteConversation', (id) => openDialog({ kind: 'delete', appSessionId: id })),
     registerSessionAction('removeWorktree', removeWorktree),
     registerSessionAction('attach', (id) => attachOrSay(id)),

@@ -1,8 +1,7 @@
 // The transcript index's U-6 (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, "Empirical unknowns", U-6;
 // the probe scenarios/pass3/ix-u6-rewrite.mjs): what its record holds, read from the record alone. The record is made by
-// one run on a VM made for probes (VM.md), a paid engine run made on the owner's word; until it is committed every test
-// here that reads it is skipped. Once it is, the findings file (findings-ix-u6-rewrite.txt) states the answer, and a test
-// pinning that answer joins these. The probe's instrument, its emulated reader and its row comparison, is tested now on
+// one run on a VM made for probes (VM.md), a paid engine run made on the owner's word (2026-12-22); without it every test
+// here that reads it is skipped. The findings file (findings-ix-u6-rewrite.txt) states the answer, and a test pins it. The probe's instrument, its emulated reader and its row comparison, is tested now on
 // a scratch file, so the paid run does not depend on an untried one.
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
@@ -48,6 +47,16 @@ test('ix-u6: the two ways of looking agree: rows changed or gone under the same 
   if(!(p.present&&p.sameInode===true&&p.sizeDelta>=0&&p.changed.length+p.removed.length>0))continue;
   assert.ok(p.events.some(e=>e.kind==='rewritten-below-cursor'||e.kind==='shrunk'),p.label);
  }
+});
+
+// findings-ix-u6-rewrite.txt's verdict
+test('ix-u6: 2.1.337 only appended: one inode, a larger file after every phase, and nothing below the cursor or under a uuid changed',{skip:SKIP},()=>{
+ assert.deepEqual(record.answer,{
+  rewrittenBelowCursorSameInode:false,phasesRewritingBelowCursor:[],phasesReplacing:[],phasesShrinking:[],
+  phasesChangingRowsInPlace:[],rowRewrittenUnderItsUuid:false,
+ });
+ assert.equal(new Set(record.phases.map(p=>p.ino)).size,1);
+ for(const p of record.phases)assert.ok(p.sizeDelta>0&&p.removed.length===0,p.label);
 });
 
 const scratch=mkdtempSync(join(tmpdir(),'ix-u6-reader-'));
