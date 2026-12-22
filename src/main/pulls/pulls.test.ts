@@ -1,5 +1,8 @@
 // The reads and the acts of pull requests over a stand-in GitHub: what is asked of `gh`, what each answer is read as,
 // and how an act ends. No `gh` runs here and nothing reaches a network.
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PullAct, PullQuestion } from '@shared/ipc/schema/pulls';
 import { ghChild, type GhCall } from '../../../test/support/fake-gh-child';
@@ -186,6 +189,25 @@ describe('an answer that does not come', () => {
   it('says that gh is missing', async () => {
     const gh = new Gh({ captured: () => Promise.resolve({ PATH: '/nowhere-invented' }), env: {} });
     expect(await gh.read('query X { x }', {})).toMatchObject({ ok: false, trouble: { kind: 'gh_missing' }, sent: 'no' });
+  });
+
+  // a Mac under load answers with the app's own PATH first, and with the shell's once the shell has started
+  it('looks for a missing gh again at each read, and holds nothing of the one before', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'maws-gh-'));
+    try {
+      writeFileSync(join(dir, 'gh'), '');
+      chmodSync(join(dir, 'gh'), 0o755);
+      let PATH = '/nowhere-invented';
+      const child = ghChild(one({}));
+      const gh = new Gh({ captured: () => Promise.resolve({ PATH }), env: {}, spawn: child.spawn, kill: child.kill, now: () => clock });
+      const reads = new PullReads({ gh, now: () => clock, repositories: () => Promise.resolve({ projects: [], asked: [ATLAS] }) });
+      const all = async () => [await reads.view(at(7), false), await reads.list(false, [], false), await reads.states([at(7)])].map((read) => read.trouble?.kind ?? null);
+      expect(await all()).toEqual(['gh_missing', 'gh_missing', 'gh_missing']);
+      PATH = dir;
+      expect(await all()).toEqual([null, null, null]);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 
   it('keeps the last answer with its age', async () => {
