@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PAPER, PAPER_DARK_ONLY, UNREADABLE, WRONG_SHAPE } from '../../../../test/support/mod-look';
 import { coloursOf, GROUNDS, LEAST, modesOf, TABLE, WORDS, type Mode, type Tokens } from './colours';
+import { bundledThemes } from 'shiki';
+import { codeThemeOf, codeTokens } from './code-theme';
 import { contrastRatio, readColour } from './ink';
 import { ownTokens } from './own';
 
@@ -67,4 +69,16 @@ it('names the modes it has colours for', () => {
   expect(modesOf(PAPER_DARK_ONLY)).toEqual(['dark']);
   expect(modesOf(undefined)).toEqual([]);
   expect(coloursOf(PAPER_DARK_ONLY, 'light', ownTokens('light'))).toBeNull();
+});
+
+it('a code theme the palette names colours the code, each word readable on the look’s own card', async () => {
+  const colors = { ...PAPER, codeTheme: { light: 'nord', dark: 'no-such-theme' } };
+  expect(codeThemeOf(colors, 'light')).toBe('nord');
+  expect(codeThemeOf(colors, 'dark')).toBeNull();
+  const code = codeTokens((await bundledThemes.nord()).default as Parameters<typeof codeTokens>[0]);
+  const plain = coloursOf(PAPER, 'light', ownTokens('light'))!.tokens;
+  const { tokens } = coloursOf(colors, 'light', ownTokens('light'), code)!;
+  expect(tokens['code-keyword']).not.toBe(plain['code-keyword']);
+  for (const word of ['code-keyword', 'code-string', 'code-function', 'code-comment']) expect(ratio(tokens, word, 'bg-raised'), word).toBeGreaterThanOrEqual(4.49);
+  expect(coloursOf(PAPER, 'dark', ownTokens('dark'), code)!.tokens['code-string']).toBe(code['code-string']!.toLowerCase());
 });

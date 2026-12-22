@@ -41,7 +41,7 @@ function Painted({ worn, scene }: { worn: Worn; scene: Scene }) {
         </div>
       )}
       {(veil.opacity > 0 || veil.blur > 0) && (
-        <div data-look-veil className="look-veil absolute inset-y-0 left-1/2 -translate-x-1/2" style={{ backgroundColor: colour, ...(veil.blur > 0 && { backdropFilter: `blur(${veil.blur}px)` }) }} />
+        <div data-over={scene.background ? 'ground' : 'scene'} className="look-veil" style={{ backgroundColor: colour, ...(veil.blur > 0 && { backdropFilter: `blur(${veil.blur}px)` }) }} />
       )}
     </div>
   );

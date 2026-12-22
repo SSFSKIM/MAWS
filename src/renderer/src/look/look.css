@@ -21,8 +21,11 @@
   & [style*="24292E" i] { color: var(--code-variable); }
 }
 
-/* The frosted panel a scene's words stand on: the reading column and what may reach past it, its edges soft. */
-.look-veil {
-  width: min(100%, calc(var(--measure-wide) + 48px));
-  mask-image: linear-gradient(to right, transparent, black 16px, black calc(100% - 16px), transparent);
+/* The frosted panel a scene's words stand on: the reading column and what may reach past it. Its edges fade in the room
+   there is beside the column, so no word stands on a fading one. A still ground's covers it whole. */
+.look-veil { --edge: clamp(0px, calc((100% - var(--measure)) / 2), 40px); position: absolute; inset: 0; }
+.look-veil[data-over="scene"] {
+  margin-inline: auto;
+  width: min(100%, calc(var(--measure-wide) + 80px));
+  mask-image: linear-gradient(to right, transparent, black var(--edge), black calc(100% - var(--edge)), transparent);
 }
