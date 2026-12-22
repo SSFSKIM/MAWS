@@ -38,12 +38,14 @@ export const projectLine = (row: Locator) => row.locator('[data-project-line]');
 
 // An expanding or collapsing project moves what sits below it (300 ms): the motion is finished at once, so a row's box is
 // where it stays (a hidden window, which some specs use, may not run it at all). Only the sidebar's finite animations:
-// a spinner or a shimmer never ends, and finishing it throws.
+// a spinner or a shimmer never ends, and finishing it throws. Until the motion's own time is up the body keeps the height
+// it opened to, over whatever a list opened inside it adds (`ui/disclosure.tsx`), so that is waited for too.
 async function settled(page: Page): Promise<void> {
   await page.evaluate(() => {
     const animations = document.querySelector('[data-region="sidebar"]')?.getAnimations({ subtree: true }) ?? [];
     for (const animation of animations) if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
   });
+  await page.waitForFunction(() => document.querySelector('[data-region="sidebar"] [data-kind="project"] > [role="group"][style*="overflow"]') === null);
 }
 
 // Every project row on screen: the Projects view, with the list's "Show more" pressed when it shows.
@@ -54,8 +56,8 @@ export async function showProjectList(page: Page): Promise<void> {
 }
 
 // A click opens or closes the row as the sidebar sees it at that moment (`Sidebar.tsx`, `toggleProject`). Right after a
-// launch the sidebar draws every project closed until how it was left is read (`sidebar/view.ts`), and that may open this very row between the read and the click, which then closes it again. So a click follows only
-// a read that says collapsed, and the row is read back until it holds expanded; a click the restored state overtook is
+// launch the sidebar draws every project closed until how it was left is read (`sidebar/view.ts`), and that may open this
+// very row between the read and the click, which then closes it again. So a click follows only a read that says collapsed, and the row is read back until it holds expanded; a click the restored state overtook is
 // made again from a fresh read (a click is a discrete event, whose toggle React renders before the event's dispatch
 // returns to Playwright, so the read-back does not race the click it follows).
 // P5 O3-B: `rowOf` may locate the row afresh at each try (sidebarRow's, whose key can change under it), and the row
@@ -120,8 +122,8 @@ const INSIDE = ['more:top', 'fold:snoozed', 'more:snoozed', 'fold:quiet', 'more:
 const ATTENTION = ['list:attention', 'list:working', 'more:working', 'list:snoozed', 'more:snoozed', 'list:quiet', 'more:quiet', 'list:completed', 'more:completed'];
 
 // The row of a session, its project opened first (which closes the one that was open) and the folded list that holds it. A
-// session of this machine's with no project is reached in the Attention view, which lists it whatever folder it ran in. P5 O6 M4: `machine` names another machine's session, read through the raw bridge on
-// that machine (a `{ appSessionId }` match is then that machine's bare id).
+// session of this machine's with no project is reached in the Attention view, which lists it whatever folder it ran in.
+// P5 O6 M4: `machine` names another machine's session, read through the raw bridge on that machine (a `{ appSessionId }` match is then that machine's bare id).
 export async function sidebarRow(page: Page, match: SessionMatch, machine?: MachineRef): Promise<Locator> {
   const read = () =>
     page.evaluate(async ([match, machine]) => {

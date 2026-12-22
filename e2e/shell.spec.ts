@@ -16,12 +16,12 @@ import { formatChord } from '../src/shared/keymap/chord';
 import { addressed, localName, localRef } from './support/address';
 import { invoke, value } from './support/c7-replay'; // P5 O6 M2: the upgrade scene's raw-bridge calls
 import { activateForScene, traceForeground } from './support/foreground-trace';
-import { clickRevealed } from './support/hover'; // UX wave U7: the row's own Hide, shown on hover
+import { clickRevealed } from './support/hover'; // a row's own Snooze and Complete, shown on hover
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { scratchProject } from './support/maws-tools'; // P5 O6 M2: the upgrade scene's indexed sessions
 import { slashPaletteMovesNothing } from './support/palette-geometry';
 import { END_ROW } from './support/request-keys'; // UX wave U1b
-import { closeProject, openProject, projectLine, projectRow, showProjectList, sidebarRow } from './support/sidebar';
+import { closeProject, listHeading, needsRow, openProject, projectLine, projectRow, showProjectList, showView, sidebarRow } from './support/sidebar';
 import { activeMainTab, backToTabs, mainTab, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, settingsDialog, sidebarFooter, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
 import { emptyPaneOverview, expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
 import { expectDrawn } from './support/screen-reader-only';
@@ -182,8 +182,8 @@ test('a layout from before O6 comes back after the upgrade, addressed, and a thi
 });
 
 // U13a (O-01, A1, A8, A9; the UX wave's U13, which amends I3 and W12 of 2026-10-01 and P3-F wave S's F17, 2026-11-12):
-// one strip for everything open. Sessions of two projects sit in one strip; a click on a project's row or on the
-// machine's own row opens or closes the row and changes no tab; a plain click on a session of the other project still
+// one strip for everything open. Sessions of two projects sit in one strip; a click on a project's row
+// opens or closes the row and changes no tab; a plain click on a session of the other project still
 // replaces the tab in front (I2) and ⌘⇧T brings it back beside the one that took its place; ⌘1–9 count over the whole
 // pane. In a strip of one place no tab names it; once places mix, every session tab names its place after its title.
 // The word cut (W4) took the title bar's project chip: the tab in front names its place once places mix, and the
@@ -191,7 +191,7 @@ test('a layout from before O6 comes back after the upgrade, addressed, and a thi
 // stored `main.tabs` is version 3 with the one set `none` (UC-14). Two screenshots for the owner's look: the title bar
 // with the mixed strip, and the same strip at a narrow window, where each tab's place gives way before its
 // title (CSS only: no unit test can measure it, so the scene also holds that a truncated title has no place drawn).
-test('one strip: a project or machine row changes no tab, ⌘1 counts over the pane, tabs name their place once places mix, the palette reveals a row', async () => {
+test('one strip: a project row changes no tab, ⌘1 counts over the pane, tabs name their place once places mix, the palette reveals a row', async () => {
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { app, page } = maws;
@@ -205,7 +205,7 @@ test('one strip: a project or machine row changes no tab, ⌘1 counts over the p
       await projectLine(row).click();
       await expect(row, `the click opens or closes ${name}'s row`).toHaveAttribute('aria-expanded', expanded === 'true' ? 'false' : 'true');
     };
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
 
     // one project's sessions: no tab names its place, and the title bar draws no project chip (the word cut, W4); the
     // strip that took the chip's room takes clicks, not window drags
@@ -225,8 +225,8 @@ test('one strip: a project or machine row changes no tab, ⌘1 counts over the p
     await expect.poll(() => tabLabels(page, 'Open tabs'), { message: 'one strip, each session tab naming its place' }).toEqual(mixed);
     await expect(frontPlace()).toHaveText('codex_somersault');
 
-    // a click on either project's row and on the machine's own row opens or closes the row and changes no tab
-    for (const name of ['MAWS', 'codex_somersault', await localName(page)]) {
+    // a click on either project's row opens or closes the row and changes no tab
+    for (const name of ['MAWS', 'codex_somersault']) {
       await toggleRow(name);
       expect(await tabLabels(page, 'Open tabs'), `${name}'s row changed no tab`).toEqual(mixed);
       expect(await selectedTab(page, 'Open tabs'), `${name}'s row changed no tab in front`).toBe(CODEX_(QUOTA));
@@ -362,7 +362,7 @@ test('a session opens in place of Settings or Diagnostics; a pin keeps its tab; 
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { app, page } = maws;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     const strip = 'Open tabs';
     const labels = () => tabLabels(page, strip);
     const tabNamed = (name: string) => page.getByRole('tablist', { name: strip }).getByRole('tab', { name, exact: true });
@@ -438,7 +438,7 @@ test('Float with no session in front: greyed with its reason, the action floats 
       await expect.poll(async () => (await main.boundingBox())?.width ?? 0, { message }).toBeGreaterThan(0);
       await expect(strip, message).toBeVisible();
     };
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     await (await sidebarRow(page, NORTH)).click();
     // UX2 owner ruling: surfaces are optional; Float's controls exist only over an explicitly opened surface.
     await page.locator('[data-surface-row]').getByRole('button', { name: 'Files', exact: true }).click();
@@ -501,7 +501,7 @@ test('the slash palette opens above a started session’s composer and moves not
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { app, page } = maws;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width: 1200, height: 440 }));
     await (await sidebarRow(page, NORTH)).click();
     const composer = page.locator('[data-region="main"]').getByRole('textbox', { name: 'Message' });
@@ -520,29 +520,44 @@ test('the slash palette opens above a started session’s composer and moves not
   }
 });
 
-// W11 at scale (many-sessions.json: three projects of 120 sessions, a third of MAWS's in a managed and a sibling
-// worktree): Codex's flat tree, 36px project rows expanding in place to 32px session rows, five and then eight at most,
-// one flat list with a worktree mark at left; only the hover card names its branch and folder; ArrowLeft
-// steps out to the project.
-test('sidebar at scale: the flat tree, 36px project rows, 32px session rows, five then eight', async () => {
+// The sidebar at scale (many-sessions.json: three projects of 120 sessions, a third of MAWS's in a managed and a sibling
+// worktree): 32px project rows, one open at a time over its 30px session rows; its open sessions twenty at a time, the
+// old ones folded, so a closed list draws no row; a worktree mark at a row's left and its branch and folder in the hover
+// card alone; ArrowLeft steps out to the project.
+test('sidebar at scale: one project open, 32px project rows over 30px session rows, long lists in parts', async () => {
   const maws = await launchMaws({ env: { MAWS_SESSION_SOURCE: 'stub:test/fixtures/shell/many-sessions.json', MAWS_SCENARIO_CLOCK: 'manual' } });
   try {
     const { app, page } = maws;
     const sidebar = page.locator('[data-region="sidebar"]');
+    await showView(page, 'Projects');
     await expect(sidebar.locator('[data-kind="project"]')).toHaveCount(3, { timeout: 15_000 });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width: 1360, height: 860 }));
     const heights = (scope: Locator) => scope.evaluateAll((els) => [...new Set(els.map((el) => Math.round(el.getBoundingClientRect().height)))]);
-    expect(await heights(sidebar.locator('[data-project-line]')), 'project rows are 36px').toEqual([36]);
+    expect(await heights(sidebar.locator('[data-project-line]')), 'project rows are 32px').toEqual([32]);
 
     await openProject(page, 'MAWS');
     const maWS = projectRow(page, 'MAWS');
     const rows = maWS.locator('[data-kind="session"]');
-    await expect(rows, 'five sessions first').toHaveCount(5);
+    const open = await rows.count();
+    // The scenario's dates are months old, so what nobody is in, and nobody waits for, is quiet
+    const snoozed = maWS.locator('[data-tree-id="fold:snoozed"]');
+    await expect(snoozed).toHaveAttribute('aria-expanded', 'false');
+    await snoozed.click();
+    const quiet = maWS.locator('[data-tree-id="fold:quiet"]');
+    await expect(quiet).toHaveAttribute('aria-expanded', 'false');
+    const count = Number(/, (\d+)/.exec((await quiet.getAttribute('aria-label'))!)![1]);
+    expect(open + count, 'every session of the project is in one of its lists').toBeGreaterThanOrEqual(120);
+    await expect(rows, 'a closed list draws no row').toHaveCount(open);
+    await quiet.click();
+    await expect.poll(async () => (await rows.count()) - open, { message: 'its first rows' }).toBeLessThan(count);
+    const first = (await rows.count()) - open;
+    expect(first).toBeGreaterThan(0);
     expect(await heights(rows), 'session rows are 30px').toEqual([30]);
-    await expect(maWS.getByRole('group'), 'one flat list: no Main or worktree groups').toHaveCount(1);
-    await maWS.getByRole('treeitem', { name: 'Show more' }).click();
-    await expect(rows, 'eight at most').toHaveCount(8);
-    await expect(maWS.getByRole('treeitem', { name: 'Show more' })).toHaveCount(0);
+    await maWS.locator('[data-tree-id="more:quiet"]').click();
+    await expect.poll(async () => (await rows.count()) - open, { message: 'and more of them' }).toBeGreaterThan(first);
+    await openProject(page, 'codex_somersault');
+    await openProject(page, 'MAWS');
+    expect(await sidebar.locator('[data-kind="project"][aria-expanded="true"]').count(), 'one project open at a time').toBe(1);
 
     // A worktree session, found through the search (which lists the project open on its matches).
     await sidebar.getByRole('searchbox', { name: 'Search projects and sessions' }).fill('scale-alpha');
@@ -587,7 +602,7 @@ test('a long project name: no chip in the title bar, and the tab’s place stays
     const maws = await launchMaws({ env: { ...SHELL_ENV, MAWS_SESSION_SOURCE: `stub:${source}` } });
     try {
       const { app, page } = maws;
-      await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width: 1360, height: 860 }));
       await (await sidebarRow(page, 'Trace stream reconnects')).click();
       await expect.poll(() => tabLabels(page, 'Open tabs'), { message: 'a session of the long-named project in front' }).toEqual(['Trace stream reconnects']);
@@ -623,86 +638,98 @@ test('a long project name: no chip in the title bar, and the tab’s place stays
   }
 });
 
-// UX wave U7a, O-16 (the same document, M4; A2). Hide from a row's context menu takes the row out of its project's list
-// at once, and "Hidden · 1" stands at the project's end, closed; open, it holds the hidden row, indented one step. A
-// relaunch shows the same. Unhide puts the row at the project's head, and `sidebar.hidden` in layout.json is left with no
-// entry. Then the row's own button (M3, decision 9; the owner's answer, "Button on the row"): one click hides, opening
-// nothing, and the hidden row's button unhides. The session is one at rest (no holder, exited), so no look returns it
-// by itself while the scene runs.
-test('hide and unhide', async () => {
-  const SDK = 'SDK wire inventory';
-  const shown = ['Usage reset countdown', 'Settings idle probe'];
-  const parts = (page: Page) => {
-    const project = projectRow(page, USAGE_PROJECT);
-    return { project, row: project.getByRole('treeitem', { name: SDK, exact: true }), hidden: project.locator('[data-kind="hidden"]') };
+// The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar" and "Stored
+// state"): a session completed by its row's button and one snoozed from its row's menu leave for those lists at once,
+// Undo brings one back, and a relaunch shows them where they were put. The relaunch also takes over a session an earlier
+// build hid (`sidebar.hidden`), as snoozed until the person wakes it, and leaves that key as it was. On a focused row
+// `⌃X` completes and, pressed again, archives the same one. Indexed sessions, since a stub scenario keeps no index.
+test('complete, snooze and wake, across a relaunch', async () => {
+  test.setTimeout(150_000);
+  const [ALPHA, BETA, GAMMA] = ['Alpha report', 'Beta report', 'Gamma report'];
+  const scratch = scratchProject({ titles: [ALPHA, BETA, GAMMA], label: 'triage' });
+  const launch = () => launchMaws({ userData: scratch.userData, env: { MAWS_HARNESS: '0', CLAUDE_CONFIG_DIR: scratch.config } });
+  const row = (page: Page, title: string) => page.getByTestId('sidebar-tree').getByRole('treeitem', { name: title, exact: true });
+  const count = async (page: Page, list: Parameters<typeof listHeading>[1]) => Number(/, (\d+)/.exec((await listHeading(page, list).getAttribute('aria-label'))!)![1]);
+  const open = async (page: Page, list: Parameters<typeof listHeading>[1]) => {
+    if ((await listHeading(page, list).getAttribute('aria-expanded')) !== 'true') await listHeading(page, list).click();
   };
-  const closedHiddenRow = async ({ project, row, hidden }: ReturnType<typeof parts>, message: string) => {
-    await expect(row, message).toHaveCount(0);
-    expect(await treeRows(project), `${message}: the rest of the list`).toEqual(shown);
-    await expect(hidden, message).toHaveText('Hidden · 1');
-    await expect(hidden).toHaveAccessibleName('Hidden, 1 session');
-    await expect(hidden, `${message}: closed`).toHaveAttribute('aria-expanded', 'false');
-    await expect(project.locator('[role="treeitem"]').last(), `${message}: the project's last row`).toHaveAttribute('data-kind', 'hidden');
-  };
-  const openHiddenRow = async ({ project, row, hidden }: ReturnType<typeof parts>) => {
-    await hidden.click();
-    await expect(hidden).toHaveAttribute('aria-expanded', 'true');
-    await expect(row).toBeVisible();
-    await expect(row, 'the hidden row is the Hidden row’s contents').toHaveAttribute('data-indented', 'true');
-    await expect(row, 'indented one step, the inset of a nested row').toHaveCSS('padding-left', '30px');
-    await expect(project.getByRole('treeitem', { name: shown[0], exact: true }), 'a shown row keeps its inset').toHaveCSS('padding-left', '7px');
-  };
-  const unhidden = async ({ project, row, hidden }: ReturnType<typeof parts>, userData: string, message: string) => {
-    await expect(hidden, message).toHaveCount(0);
-    await expect.poll(() => treeRows(project), { message: `${message}: the row first, the pointer still in the sidebar` }).toEqual([SDK, ...shown]);
-    await expect(row).not.toHaveAttribute('data-indented', 'true');
-    await expect.poll(() => storedKey(userData, 'sidebar.hidden'), { message: `${message}: sidebar.hidden in layout.json, with no entry` }).toEqual({ version: 1, hidden: {} });
-  };
-
-  const first = await launchMaws({ env: SHELL_ENV });
+  const placed = (page: Page, title: string) => expect.poll(async () => ((await row(page, title).count()) === 0 ? null : row(page, title).getAttribute('data-place')), { message: `${title}'s list` });
   try {
-    const { page } = first;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
-    const at = parts(page);
-    await openProject(page, USAGE_PROJECT);
-    expect(await treeRows(at.project)).toEqual([...shown, SDK]);
-    await at.row.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
-    await expect(page.getByRole('menu')).toHaveCount(0);
-    await closedHiddenRow(at, 'hidden from its menu');
-    const address = await addressed(page, 'app-1238089b');
-    await expect.poll(async () => Object.keys(((await layoutGet(page, 'sidebar.hidden')) as { hidden: Record<string, unknown> } | null)?.hidden ?? {}), { message: 'the hide is stored' }).toEqual([address]);
-    await openHiddenRow(at);
-    await attachWindowShot(first, 'u7a-hidden-list', 1280, 820);
-    expect(first.consoleErrors(), 'the console stays free of errors').toEqual([]);
-    await first.app.close();
+    const first = await launch();
+    try {
+      const { page } = first;
+      const ids = async () => {
+        const { sessions } = value(await invoke(page, 'session.list', {}));
+        return scratch.engineIds.map((engine) => sessions.find((session) => session.engineSessionId === engine)?.appId ?? null);
+      };
+      await expect.poll(async () => (await ids()).includes(null), { timeout: 20_000, message: 'the seeded sessions are indexed' }).toBe(false);
+      for (const title of [ALPHA, BETA, GAMMA]) await sidebarRow(page, title);
+      const [quiet] = [await sidebarRow(page, ALPHA)];
+      await expect(quiet, 'dates of months ago: nothing happened for 3 days').toHaveAttribute('data-place', 'snoozed');
+      await showView(page, 'Attention');
+      await open(page, 'Snoozed');
+      await page.getByTestId('sidebar-tree').locator('[data-tree-id="list:quiet"]').click();
+      await expect(row(page, ALPHA)).toBeVisible();
 
-    const second = await launchMaws({ env: SHELL_ENV, userData: first.userData });
+      await clickRevealed(row(page, ALPHA), row(page, ALPHA).getByRole('button', { name: 'Wake now', exact: true }));
+      await placed(page, ALPHA).toBe(null); // woken by hand, it is open again, in a closed list
+      await open(page, 'Working');
+      await placed(page, ALPHA).toBe('working');
+      await clickRevealed(row(page, ALPHA), row(page, ALPHA).getByRole('button', { name: 'Complete', exact: true }));
+      await expect.poll(() => count(page, 'Completed')).toBe(1);
+      expect(await tabLabels(page, 'Open tabs'), 'its button opened no session').toEqual([]);
+      await page.getByRole('button', { name: /^Undo/ }).last().click();
+      await expect.poll(() => count(page, 'Completed'), { message: 'Undo' }).toBe(0);
+      await clickRevealed(row(page, ALPHA), row(page, ALPHA).getByRole('button', { name: 'Complete', exact: true }));
+      await expect.poll(() => count(page, 'Completed')).toBe(1);
+
+      await row(page, BETA).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: /^Snooze/ }).click();
+      await page.getByRole('dialog', { name: `Snooze ${BETA}` }).getByRole('button', { name: 'Until I wake it', exact: true }).click();
+      await expect.poll(() => count(page, 'Snoozed')).toBe(1);
+
+      // What an earlier build left: Gamma hidden from its sidebar until its next turn
+      const hidden = { version: 1, hidden: { [await addressed(page, (await ids())[2]!)]: { at: '2026-11-12T10:00:00.000Z', armedAt: null } } };
+      value(await invoke(page, 'layout.set', { key: 'sidebar.hidden', value: hidden }));
+      await expect.poll(() => storedKey(scratch.userData, 'sidebar.hidden')).toEqual(hidden);
+      await expect.poll(() => storedKey(scratch.userData, 'sidebar.view'), { message: 'the view and its open lists' }).toMatchObject({ version: 1, view: 'attention', open: expect.arrayContaining(['attention', 'snoozed', 'quiet', 'working']) });
+      expect(first.consoleErrors(), 'the console stays free of errors').toEqual([]);
+      await first.app.close();
+    } finally {
+      await first.cleanup();
+    }
+
+    const second = await launch();
     try {
       const { page } = second;
-      const again = parts(page);
-      await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
-      await openProject(page, USAGE_PROJECT);
-      await closedHiddenRow(again, 'after the relaunch');
-      await openHiddenRow(again);
-      await again.row.click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Unhide', exact: true }).click();
-      await unhidden(again, second.userData, 'unhidden from its menu');
+      await expect(listHeading(page, 'Snoozed'), 'its lists open as they were left').toHaveAttribute('aria-expanded', 'true', { timeout: 20_000 });
+      await placed(page, BETA).toBe('snoozed');
+      await expect.poll(() => count(page, 'Snoozed'), { message: 'and the one the earlier build hid', timeout: 20_000 }).toBe(2);
+      await expect(row(page, GAMMA).getByRole('img', { name: 'Snoozed', exact: true })).toBeVisible();
+      expect(Object.keys((storedKey(scratch.userData, 'sidebar.hidden') as { hidden: object }).hidden), 'the earlier build’s own key stays').toHaveLength(1);
 
-      // the row's own button: one click hides and opens nothing; in the Hidden list it reads Unhide
-      const tabs = await tabLabels(page, 'Open tabs');
-      await clickRevealed(again.row, again.row.getByRole('button', { name: 'Hide', exact: true }));
-      await closedHiddenRow(again, 'hidden by its button');
-      expect(await tabLabels(page, 'Open tabs'), 'the button opened no session').toEqual(tabs);
-      await openHiddenRow(again);
-      await clickRevealed(again.row, again.row.getByRole('button', { name: 'Unhide', exact: true }));
-      await unhidden(again, second.userData, 'unhidden by its button');
+      await open(page, 'Completed');
+      const alpha = row(page, ALPHA);
+      await expect(alpha.getByRole('img', { name: 'Completed', exact: true })).toBeVisible();
+      await alpha.getByText(ALPHA).hover();
+      await expect(alpha.getByRole('button', { name: 'Reopen', exact: true })).toBeVisible();
+      await page.mouse.move(700, 400);
+      await row(page, BETA).focus();
+      await page.keyboard.press('Control+x');
+      await expect(row(page, BETA), 'completed, and still where it was').toBeFocused();
+      await expect.poll(() => count(page, 'Completed')).toBe(2);
+      await page.keyboard.press('Control+x');
+      await expect(row(page, BETA), 'archived: no list has it').toHaveCount(0);
+      await expect.poll(() => count(page, 'Completed')).toBe(1);
+      await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-tree-id]') !== null), { message: 'the keyboard stays in the list' }).toBe(true);
+      await attachWindowShot(second, 'attention-sidebar', 1280, 820);
       expect(second.consoleErrors(), 'the relaunched console stays free of errors').toEqual([]);
+      await second.app.close();
     } finally {
       await second.cleanup();
     }
   } finally {
-    await first.cleanup(); // removes the profile both launches used
+    rmSync(scratch.root, { recursive: true, force: true });
   }
 });
 
@@ -715,7 +742,7 @@ test('Settings is a dialog', async () => {
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { app, page } = maws;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     // the premise: a session whose composer is drawn (CHARTER_TITLE, above)
     await (await sidebarRow(page, CHARTER_TITLE)).click();
     await expect.poll(() => tabLabels(page, 'Open tabs')).toEqual([CHARTER_TITLE]);
@@ -791,7 +818,7 @@ test('Settings is a dialog', async () => {
 // title bar spans to the window's right edge with the ring at its end, Back and "Customize" stand where the strip was,
 // and the sidebar's row is current. ⌘, opens the dialog over the page and Esc shows the page again. Back returns to the
 // same tab with its draft, and to the side surface as it was, with nothing of the side column written by the visit.
-// A session's row leaves the page. A request raised while a page is open shows under Needs you and on the Overview
+// A session's row leaves the page. A request raised while a page is open shows under Needs attention and on the Overview
 // button, and the page stays. A relaunch with the page open shows the page; with the dialog open over it, the page
 // without the dialog. The transcript's scroll offset across the page (A7) is not read here: the nine-sessions stub gives
 // its sessions no history (its answer is empty by design, so a transcript there has no rows to scroll); it is
@@ -803,7 +830,7 @@ test('a page beside the sidebar', async () => {
   const first = await launchMaws({ env: SHELL_ENV });
   try {
     const { app, page, userData } = first;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width: 1360, height: 760 }));
     await page.waitForFunction(() => innerWidth === 1360);
     const labels = () => tabLabels(page, 'Open tabs');
@@ -896,14 +923,15 @@ test('a page beside the sidebar', async () => {
     await expect(region).toHaveCount(0);
     await expect.poll(() => selectedTab(page, 'Open tabs')).toBe(NORTH);
 
-    // a request raised while a page is open shows under Needs you and on the Overview button; the page stays
+    // a request raised while a page is open shows under Needs attention and on the Overview button; the page stays
     await openAppDestination(page, 'Customize');
-    const sidebar = page.locator('[data-region="sidebar"]');
+    await showView(page, 'Attention');
+    const charter = needsRow(page, await addressed(page, CHARTER));
     const overviewButton = bar.getByRole('button', { name: /^Overview/ });
     const waitingBefore = await overviewButton.getAttribute('aria-label');
-    await expect(sidebar.getByRole('list', { name: 'Needs you' }).getByRole('button').filter({ hasText: 'Charter + research' })).toHaveCount(0);
+    await expect(charter).toHaveCount(0);
     await advanceTo(app, 3000); // the scenario's read-only request for Charter + research
-    await expect(sidebar.getByRole('list', { name: 'Needs you' }).getByRole('button').filter({ hasText: 'Charter + research' }), 'under Needs you').toHaveCount(1);
+    await expect(charter, 'under Needs attention').toHaveCount(1);
     await expect.poll(() => overviewButton.getAttribute('aria-label'), { message: 'on the Overview button' }).not.toBe(waitingBefore);
     await expect(overviewButton).toHaveAccessibleName(/^Overview, \d+ waiting$/);
     await expect(region, 'nothing of the request took the page away').toHaveAttribute('data-destination', 'customize');
@@ -942,7 +970,7 @@ test('⌘⇧\\ under a page', async () => {
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { app, page } = maws;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     const main = page.locator('[data-region="main"]');
     await (await sidebarRow(page, NORTH)).click();
     await (await sidebarRow(page, FIX)).click({ modifiers: ['Meta'] }); // a tab of its own
@@ -978,7 +1006,7 @@ test('the Overview over a page', async () => {
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { app, page } = maws;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     const main = page.locator('[data-region="main"]');
     const panel = page.locator('[data-region="panel"]');
     const card = panel.getByRole('region', { name: 'Session card' });
@@ -1098,6 +1126,7 @@ interface Saved {
   main: unknown;
   panelPinned: unknown;
   surfaces: unknown;
+  sidebar: unknown;
   side: { groups: unknown; widths: unknown; cards: unknown }; // UX wave U8b's three keys
   keys: string[];
   bounds: { x: number; y: number; width: number; height: number };
@@ -1141,21 +1170,17 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await expect(page.locator('[data-region="panel"]')).toHaveJSProperty('inert', true);
     await expect.poll(async () => (await page.locator('[data-region="panel"]').boundingBox())?.width ?? 0).toBe(0);
 
-    // W11: the project list, most recently active first, with each collapsed project's waiting and working counts; no
-    // Pinned section. M2 restores cross-project Needs you above it, independent of expansions.
-    await expect(sidebar.getByRole('heading', { name: 'Needs you · 3' })).toBeVisible();
-    const needsYou = sidebar.getByRole('list', { name: 'Needs you' }).getByRole('button');
-    await expect(needsYou).toHaveText([
-      /Review.*git log --oneline.*Fix sidebar drag.*MAWS/,
-      /Which color do you prefer\?.*Sidebar interaction pass.*MAWS/,
-      /Review plan.*Quota reset recovery.*codex_somersault/,
-    ]);
-    for (const [index, label] of [`MAWS · ${FIX} · Approval needed`, `MAWS · ${SIP} · Question`, `codex_somersault · ${QUOTA} · Plan review`].entries()) {
-      await expect(needsYou.nth(index), 'compact rows retain their attention reason for assistive technology').toHaveAccessibleName(label);
-    }
-    // K moved Search above the app destinations; L's old Search -> Needs you Tab adjacency no longer applies. The Task
-    // Board's row (B3's N1, on by default) sits under New chat; it is drawn once the board's state is read, so it is
-    // waited for before the walk, and found by its mark, as its name may carry a count.
+    // Attention first: what needs the person, by project, the longest wait first; the other lists closed, each saying
+    // how many it holds.
+    const tree = page.getByTestId('sidebar-tree');
+    await expect(sidebar.getByRole('tab', { name: 'Attention', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(listHeading(page, 'Needs attention')).toHaveAccessibleName('Needs attention, 3');
+    await expect(listHeading(page, 'Needs attention')).toHaveAttribute('aria-expanded', 'true');
+    for (const list of ['Working', 'Snoozed', 'Completed'] as const) await expect(listHeading(page, list)).toHaveAttribute('aria-expanded', 'false');
+    expect(await treeRows(tree)).toEqual([FIX, SIP, QUOTA]);
+    expect(await rowGlyphs(tree)).toEqual({ [FIX]: 'Needs approval', [SIP]: 'Question', [QUOTA]: 'Plan review' });
+    // The Task Board's row (B3's N1, on by default) sits under New chat; it is drawn once the board's state is read, so
+    // it is waited for before the walk, and found by its mark, as its name may carry a count.
     const destinations = sidebar.getByRole('navigation', { name: 'App destinations' });
     await expect(destinations.locator('[data-tasks-row]')).toBeVisible({ timeout: 30_000 });
     await sidebar.getByRole('searchbox').focus();
@@ -1164,50 +1189,56 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
       await expect(destination === 'Tasks' ? destinations.locator('[data-tasks-row]') : destinations.getByRole('button', { name: destination, exact: true })).toBeFocused();
     }
     await page.keyboard.press('Tab');
-    await expect(needsYou.nth(0)).toBeFocused();
+    await expect(sidebar.getByRole('tab', { name: 'Attention', exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(listHeading(page, 'Needs attention'), 'the tree is one stop').toBeFocused();
     await sidebar.getByRole('searchbox').focus();
     await page.keyboard.press('ArrowDown');
-    await expect(needsYou.nth(0)).toBeFocused();
+    await expect(listHeading(page, 'Needs attention')).toBeFocused();
     await page.keyboard.press('End');
-    await expect(needsYou.nth(2)).toBeFocused();
+    await expect(listHeading(page, 'Completed')).toBeFocused();
     await page.keyboard.press('Home');
-    await expect(needsYou.nth(0)).toBeFocused();
+    await expect(listHeading(page, 'Needs attention')).toBeFocused();
+    await sidebar.getByRole('tab', { name: 'Attention', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(sidebar.getByRole('tab', { name: 'Projects', exact: true })).toBeFocused();
+    await expect(sidebar.getByRole('tab', { name: 'Projects', exact: true })).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Tab');
     await expect(sidebar.getByRole('button', { name: 'Filter projects' })).toBeFocused();
     await sidebar.getByRole('searchbox').focus();
     await expect(page.locator('[data-hover-card]')).toHaveCount(0);
-    const here = await localName(page); // P5 O6 M5 (T3): the machine's own row, in place of "Other sessions"
-    expect(await projectRows(sidebar)).toEqual([USAGE_PROJECT, 'codex_somersault', 'MAWS', here]);
-    expect(await rollups(sidebar)).toEqual({ [USAGE_PROJECT]: '●1', codex_somersault: '◐1', MAWS: '◐2●1', [here]: '' });
+
+    // Projects: the latest active first, each saying how many of its sessions need the person and how many run. The
+    // session of no project ran in a folder MAWS lists nothing of, so it is in the Attention view alone.
+    expect(await projectRows(sidebar)).toEqual([USAGE_PROJECT, 'codex_somersault', 'MAWS']);
+    expect(await rollups(sidebar)).toEqual({ [USAGE_PROJECT]: ['1 working'], codex_somersault: ['1 waiting'], MAWS: ['2 waiting', '1 working'] });
+    // An open project's own rows, then its folded lists': the scenario's dates are months old, so what is neither
+    // waiting, running nor pinned is quiet
     const pages: Record<string, string[]> = {
-      MAWS: ['Workstation north star', FIX, SIP, 'Charter + research'],
+      MAWS: [FIX, SIP, 'Workstation north star', 'Charter + research'],
       codex_somersault: [QUOTA, 'Somersault terminal run', 'Trace stream reconnects'],
       [USAGE_PROJECT]: ['Usage reset countdown', 'Settings idle probe', 'SDK wire inventory'],
-      [here]: ['Terminal workflow notes'],
     };
     const glyphs: Record<string, string | null | undefined> = {};
-    const unread: string[] = [];
     for (const [project, rows] of Object.entries(pages)) {
       await openProject(page, project);
+      await openFolds(projectRow(page, project));
       expect(await treeRows(projectRow(page, project)), `${project}'s sessions`).toEqual(rows);
       Object.assign(glyphs, await rowGlyphs(projectRow(page, project)));
-      unread.push(...(await unreadRows(projectRow(page, project))).filter((title): title is string => title !== null));
       await closeProject(page, project);
     }
-    expect(glyphs, 'every glyph as the glyph table labels it').toEqual({
-      'Workstation north star': 'Done',
+    expect(glyphs, 'every mark says where its session stands').toEqual({
+      'Workstation north star': 'Open, nothing running',
       [FIX]: 'Needs approval',
       [SIP]: 'Question',
-      'Charter + research': 'Working',
+      'Charter + research': 'Running',
       [QUOTA]: 'Plan review',
-      'Somersault terminal run': 'Live in terminal',
-      'Trace stream reconnects': 'Done',
-      'Usage reset countdown': 'Working',
-      'Settings idle probe': 'Idle',
-      'SDK wire inventory': 'Done',
-      'Terminal workflow notes': 'Idle, unread',
+      'Somersault terminal run': 'Open, nothing running',
+      'Trace stream reconnects': 'Quiet',
+      'Usage reset countdown': 'Running',
+      'Settings idle probe': 'Quiet',
+      'SDK wire inventory': 'Quiet',
     });
-    expect(unread.sort(), 'unread dots on exactly the unread records').toEqual([FIX, QUOTA, 'Terminal workflow notes'].sort());
 
     const foreignCard = await hoverRow(page, 'Somersault terminal run'); // W5: the row is one line; its holder is in the hover card
     await expect(foreignCard.getByTestId('hover-activity')).toHaveText('Running in Terminal'); // the word cut (W75): no pid
@@ -1216,7 +1247,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     expect((await foreign.boundingBox())!.height, 'a 30px row').toBe(30);
     await foreign.click({ button: 'right' });
     await expect(page.getByRole('menu')).toBeVisible();
-    expect(await page.getByRole('menuitem').allTextContents(), 'a foreign-live session offers only the opens (I2) with Open in (UX wave U6b-4a), then Hide (UX wave U7, O-16)').toEqual(['Open', 'Open in new tab', 'Open in', 'Hide']);
+    expect(await page.getByRole('menuitem').allTextContents(), 'a foreign-live session offers the opens (I2) with Open in (UX wave U6b-4a), and what moves it between the lists').toEqual(['Open', 'Open in new tab', 'Open in', 'FOREIGN']);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
     expect(await noLeftovers(page, tokens.dark), 'no dark colour in the light theme').toEqual([]);
@@ -1372,8 +1403,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
   await test.step('The 8 s entry: Usage reset countdown ends its turn while nobody looks at it', async () => {
     await advanceTo(app, 8000);
     const usageRow = await sidebarRow(page, 'Usage reset countdown');
-    await expect(usageRow.getByRole('img', { name: 'Idle, unread' })).toBeVisible();
-    await expect(usageRow.getByRole('img', { name: 'Unread', exact: true })).toBeVisible();
+    await expect(usageRow.getByRole('img', { name: 'Quiet', exact: true })).toBeVisible();
     await expect(usageCard.getByTestId('card-activity'), 'the word cut (W107): an idle card draws no activity line').toHaveCount(0);
     await expect(usageCard.getByRole('img', { name: 'Unread', exact: true })).toBeVisible();
     await overviewButton.click(); // the button closes it too
@@ -1552,8 +1582,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await dragBy(page, sidebar.getByRole('separator', { name: 'Resize sidebar' }), -40);
     await expect(sidebar.getByRole('separator', { name: 'Resize sidebar' })).toHaveAttribute('aria-valuenow', '200');
     await showProjectList(page);
-    const usageProjectId = await projectRow(page, USAGE_PROJECT).getAttribute('data-menu').then((menuId) => menuId!.slice('project:'.length));
-    await closeProject(page, USAGE_PROJECT); // the 8 s entry left it expanded: the click below is the one that opens it
+    await closeProject(page, USAGE_PROJECT);
     await openProject(page, USAGE_PROJECT);
     // U13a (O-01, A1): a project click opens its row and changes no tab: the split stays as it was, and the tab in front
     // is still the session's, not the row clicked (the word cut, W4, took the title bar's chip that also named its
@@ -1586,17 +1615,20 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await expect(panelResizer).toHaveCount(0);
     await expect.poll(async () => (await page.locator('[data-region="panel"]').boundingBox())?.width ?? 0).toBe(0);
 
+    // How the sidebar was left is a key of its own, which an earlier build keeps and never reads
+    const usageKey = (await projectRow(page, USAGE_PROJECT).getAttribute('data-tree-id'))!.slice('p:'.length);
+    await expect.poll(() => layoutGet(page, 'sidebar.view')).toMatchObject({ version: 1, view: 'projects', project: usageKey });
     await expect
       .poll(async () => {
-        const regions = (await layoutGet(page, 'regions')) as { sidebar: { width: number; expandedProjects: string[] }; panel: { width: number; collapsed: boolean } };
+        const regions = (await layoutGet(page, 'regions')) as { sidebar: { width: number }; panel: { width: number; collapsed: boolean } };
         const main = (await layoutGet(page, 'main.tabs')) as { version: number; current: string; sets: Record<string, { panes: unknown[] }> };
-        return [regions.sidebar.width, regions.panel.width, regions.panel.collapsed, regions.sidebar.expandedProjects.includes(usageProjectId), main.version, main.current, main.sets[main.current]?.panes.length];
+        return [regions.sidebar.width, regions.panel.width, regions.panel.collapsed, main.version, main.current, main.sets[main.current]?.panes.length];
       }, { message: 'the layout is written back' })
-      .toEqual([200, 320, true, true, 3, 'none', 2]);
+      .toEqual([200, 320, true, 3, 'none', 2]);
     // UX2 preserves the layout and adds only the surface-selection key and this session's Files refs; U13a stores the one
     // strip under the set `none`; UX wave U8b's first read writes its three keys (the lower groups, the two widths, the
     // cards' folds) at once.
-    expect((await layoutList(page)).sort()).toEqual(['cards.open', 'main.tabs', `panel.${await addressed(page, CHARTER)}`, 'panel.pinned', 'panelTools.groups', 'panelTools.surfaces', 'panelTools.widths', 'regions', 'window.main'].sort());
+    expect((await layoutList(page)).sort()).toEqual(['cards.open', 'main.tabs', `panel.${await addressed(page, CHARTER)}`, 'panel.pinned', 'panelTools.groups', 'panelTools.surfaces', 'panelTools.widths', 'regions', 'sidebar.view', 'window.main'].sort());
   });
 
   expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
@@ -1605,6 +1637,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     main: await layoutGet(page, 'main.tabs'),
     panelPinned: await layoutGet(page, 'panel.pinned'),
     surfaces: await layoutGet(page, 'panelTools.surfaces'),
+    sidebar: await layoutGet(page, 'sidebar.view'),
     side: { groups: await layoutGet(page, 'panelTools.groups'), widths: await layoutGet(page, 'panelTools.widths'), cards: await layoutGet(page, 'cards.open') },
     keys: (await layoutList(page)).sort(),
     bounds: await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds()),
@@ -1616,7 +1649,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
 async function relaunchedInstance(maws: MawsLaunch, saved: Saved): Promise<void> {
   const { app, page } = maws;
   const sidebar = page.locator('[data-region="sidebar"]');
-  // W11: the sidebar opens with the projects expanded at quit.
+  // The sidebar opens at the view and the project it was left at.
   await expect(projectRow(page, USAGE_PROJECT)).toHaveAttribute('aria-expanded', 'true', { timeout: 10_000 });
   // W5: the app opens to the last active tab; the Overview stays closed until asked for.
   await expect(page.locator('[data-region="main"]').getByRole('dialog', { name: 'Overview' })).toHaveCount(0);
@@ -1625,13 +1658,14 @@ async function relaunchedInstance(maws: MawsLaunch, saved: Saved): Promise<void>
   await expect.poll(() => tabLabels(page, 'Left pane tabs'), { message: 'the tabs and the split are back' }).toEqual(saved.left);
   expect(await tabLabels(page, 'Right pane tabs')).toEqual(saved.right);
   await expect(sidebar.getByRole('separator', { name: 'Resize sidebar' })).toHaveAttribute('aria-valuenow', '200');
-  expect(await treeRows(projectRow(page, USAGE_PROJECT))).toEqual(['Usage reset countdown', 'Settings idle probe', 'SDK wire inventory']);
+  expect(await treeRows(projectRow(page, USAGE_PROJECT)), 'the clock is back at 0, and its folded lists closed').toEqual(['Usage reset countdown']);
   await expect(page.locator('[data-region="panel"]').getByRole('separator')).toHaveCount(0);
   expect((await page.locator('[data-region="panel"]').boundingBox())?.width ?? 0, 'the panel stays collapsed').toBe(0);
   await page.waitForTimeout(500); // past the 250 ms write-back: hydration must not have rewritten anything
   expect(await layoutGet(page, 'regions')).toEqual(saved.regions);
   expect(await layoutGet(page, 'main.tabs')).toEqual(saved.main);
   expect(await layoutGet(page, 'panel.pinned')).toEqual(saved.panelPinned);
+  expect(await layoutGet(page, 'sidebar.view')).toEqual(saved.sidebar);
   // UX2's optional-surface selections/pins round-trip without resetting the established tab sets or preferences.
   expect(await layoutGet(page, 'panelTools.surfaces')).toEqual(saved.surfaces);
   // UX wave U8b: a second launch is no first read: the groups, the two widths and the folds are read as they were left
@@ -1719,7 +1753,7 @@ async function captureEvents(page: Page): Promise<void> {
 
 const captured = (page: Page) => page.evaluate(() => window.__maws_e2e!);
 
-const layoutGet = async (page: Page, key: 'regions' | 'main.tabs' | 'panel.pinned' | 'panelTools.surfaces' | 'sidebar.hidden' | 'panelTools.groups' | 'panelTools.widths' | 'cards.open') => {
+const layoutGet = async (page: Page, key: 'regions' | 'main.tabs' | 'panel.pinned' | 'panelTools.surfaces' | 'sidebar.view' | 'panelTools.groups' | 'panelTools.widths' | 'cards.open') => {
   const result = await page.evaluate((key) => window.maws.invoke('layout.get', { key }), key);
   if (!result.ok) throw new Error(`layout.get ${key}: ${JSON.stringify(result.error)}`);
   return result.value.value;
@@ -1737,24 +1771,27 @@ const layoutList = async (page: Page) => {
 
 const treeRows = (scope: Locator) => scope.locator('[data-kind="session"]').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
 
-// W11: the project rows, and each collapsed project's counts as they read on its line (◐ waiting, ● working).
+// The project rows, and each closed project's counts in the words its line has for them.
 const projectRows = (sidebar: Locator) => sidebar.locator('[data-kind="project"]').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
 const rollups = (sidebar: Locator) =>
   sidebar
     .locator('[data-kind="project"]')
     .evaluateAll((els) =>
-      Object.fromEntries(els.map((el) => [el.getAttribute('aria-label'), Array.from(el.querySelectorAll('[data-project-line] [aria-label$=" waiting"], [data-project-line] [aria-label$=" working"]')).map((n) => n.textContent).join('')])),
+      Object.fromEntries(els.map((el) => [el.getAttribute('aria-label'), Array.from(el.querySelectorAll('[data-project-line] [aria-label$=" waiting"], [data-project-line] [aria-label$=" working"]')).map((n) => n.getAttribute('aria-label'))])),
     );
+
+// Every folded list of an open project, opened in order: Quiet stands inside Snoozed.
+async function openFolds(project: Locator): Promise<void> {
+  for (const fold of ['snoozed', 'quiet', 'completed']) {
+    const heading = project.locator(`[data-tree-id="fold:${fold}"]`);
+    if ((await heading.count()) > 0 && (await heading.getAttribute('aria-expanded')) !== 'true') await heading.click();
+  }
+}
 
 const rowGlyphs = (sidebar: Locator) =>
   sidebar
     .locator('[data-kind="session"]')
-    .evaluateAll((els) => Object.fromEntries(els.map((el) => [el.getAttribute('aria-label'), el.querySelector('[role="img"]:not([aria-label="Worktree"]):not([aria-label="Pinned"]):not([aria-label="Unread"])')?.getAttribute('aria-label')])));
-
-const unreadRows = (sidebar: Locator) =>
-  sidebar
-    .locator('[data-kind="session"]')
-    .evaluateAll((els) => els.filter((el) => el.querySelector('[aria-label="Unread"]')).map((el) => el.getAttribute('aria-label')));
+    .evaluateAll((els) => Object.fromEntries(els.map((el) => [el.getAttribute('aria-label'), el.querySelector('[role="img"]:not([aria-label="Worktree"]):not([aria-label="Pinned"])')?.getAttribute('aria-label')])));
 
 const overviewGroups = (board: Locator) =>
   board.evaluate((el) =>
