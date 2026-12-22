@@ -14,7 +14,7 @@
 import type { AttentionItem } from '../graph/attention';
 import type { AgentId, AppSessionId, AttentionId, RequestId, SessionId, ToolUseId } from '../graph/ids';
 import { bareOf, isAddress } from '../machine/address';
-import { isSheetSession, keeperOf, type SheetModel } from '../sheet/model';
+import { isSheetSession, keeperOf, waitingQuestions, type SheetModel } from '../sheet/model';
 import { questionSentence } from '../sheet/words';
 
 export const SHEET_ITEM_PREFIX = 'sheet:';
@@ -42,23 +42,21 @@ export const sheetItemId = (session: string, questionId: string): AttentionId =>
 export function sheetItemsOf(appSessionId: AppSessionId, model: SheetModel): AttentionItem[] {
   const keeper = keeperOf(model);
   const sessionId = (isSheetSession(keeper) ? keeper : model.session) as SessionId;
-  return model.open
-    .filter((question) => question.queued === undefined)
-    .map((question) => ({
-      id: sheetItemId(model.session, question.id),
-      appSessionId,
-      sessionId,
-      kind: 'async_input',
-      request: {
-        requestId: question.id as RequestId,
-        toolUseId: question.callId as ToolUseId,
-        taskId: null,
-        agentId: (question.asker === 'main' ? null : question.asker.agentId) as AgentId | null,
-      },
-      summary: questionSentence(question.question),
-      createdAt: question.askedAt,
-      state: 'pending',
-      stateChangedAt: question.askedAt,
-      expiresAt: null,
-    }));
+  return waitingQuestions(model).map((question) => ({
+    id: sheetItemId(model.session, question.id),
+    appSessionId,
+    sessionId,
+    kind: 'async_input',
+    request: {
+      requestId: question.id as RequestId,
+      toolUseId: question.callId as ToolUseId,
+      taskId: null,
+      agentId: (question.asker === 'main' ? null : question.asker.agentId) as AgentId | null,
+    },
+    summary: questionSentence(question.question),
+    createdAt: question.askedAt,
+    state: 'pending',
+    stateChangedAt: question.askedAt,
+    expiresAt: null,
+  }));
 }
