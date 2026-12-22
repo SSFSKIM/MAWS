@@ -34,8 +34,8 @@ Desktop's behaviour is the baseline, and where the comparison showed Desktop its
 **Fields keep every letter.** Desktop loses letters here as well (13 keys at 90 ms each kept `crect-horse`), because a drawing arrives that answers older text, and the protocol does not say which. MAWS can know, by keeping one round trip open per field at a time:
 
 - Typing changes the field at once. It is sent as `change` only while no round trip of that field is open; what is typed meanwhile waits and goes as one later `change` with the whole text, so a mod can see fewer changes than letters, as with a paste.
-- A round trip is: `ui_input` sent with text B, answered; then a render of the place asked *after* that answer; then that render answered. Its drawn value D is therefore the mod's answer to B.
-- `handled: false` ran no hook: it closes the round trip with no drawn value. A drawing without `value`, or with the same `value` as before this round trip, is not a rewrite (the mod does not steer the field), and the text stays.
+- A round trip is: `ui_input` sent with text B, answered; then a render of the place asked *after* that answer; then that render answered. The engine holds a state change back from redraws for up to 100 ms and reuses the last drawing meanwhile, so this render asks with a width one column different, which forces a fresh evaluation; only the field's value is taken from it. Its drawn value D is therefore the mod's answer to B.
+- `handled: false` ran no hook: it closes the round trip with no drawn value. A drawing without `value`, or with the same `value` as before this round trip, is not a rewrite (the mod does not steer the field), and the text stays. Once a drawing has changed the value by itself the field is steered, and every fresh answer applies.
 - When it closes with a new D: if D differs from B, the person's edit since B is carried over onto D (one contiguous edit: same position when the lengths match, kept at the end when it was at the end), with the caret after it. The result is what the field shows, and it is sent next if it differs from D.
 - A drawn value from any other render is not applied while a round trip is open or the field has unsent text. With none open, it replaces the text, as today.
 - Enter waits for the open round trip, with a ceiling of about a second, then submits the text as shown.
@@ -72,7 +72,7 @@ An element or a property MAWS does not draw is reported once per session in the 
 
 ### U4. The missing places (after U1 to U3)
 
-Right-click rows on messages and tool rows, with the mod's second line; rows placed in the conversation, after the row they name; slash-menu rows (the mod's drawing, then the command's plain name, then who it is from); agent rows; beside the message box; the hint line's `tail`; notifications, through MAWS's own notification path, titled with the mod's name, as a toast when the session is on screen; `prompt.edit` for each settled edit of the message box, at most one in flight, never delaying a keystroke; reading the selection and `view`. A menu of the band's mods to hide one, as in Desktop.
+Right-click rows on messages and tool rows, with the mod's second line; rows placed in the conversation, after the row they name; slash-menu rows (the mod's drawing, then the command's plain name, then who it is from); agent rows; beside the message box; the hint line's `tail`; notifications, through MAWS's own notification path, titled with the mod's name, as a toast when the session is on screen; `prompt.edit` for each settled edit of the message box, at most one in flight, never delaying a keystroke, and only to an engine host that withholds the text from its journal; reading the selection and `view`. A menu of the band's mods to hide one, as in Desktop.
 
 ### U5. `Client` (after U1 and U2)
 
