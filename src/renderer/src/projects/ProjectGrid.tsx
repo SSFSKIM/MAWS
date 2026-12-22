@@ -10,7 +10,7 @@ import { machineOfRow, type RowKey } from '../stores/org-projects';
 import { usePeople } from '../stores/people';
 import { useSessions } from '../stores/sessions';
 import { useTriage } from '../triage/store';
-import { placesStore, selectFiling, type GroupKey, type Places } from '../triage/places';
+import { placesStore, type Filing, type GroupKey, type Places } from '../triage/places';
 import { useFiling, useGroupNames } from '../triage/use-places';
 import { PlusIcon } from '../ui/icons';
 import { QuietSpinner } from '../ui/spinner';
@@ -29,20 +29,20 @@ const sessionsStore = readable(useSessions);
 const triageStore = readable(useTriage);
 
 // The grid as it is drawn, the same object until something on it changes
-function gridSelector(): (places: Places, people: ReadonlySet<string>) => Grid {
-  let last: { places: Places; people: ReadonlySet<string>; grid: Grid } | null = null;
-  return (places, people) => {
-    if (last === null || last.places !== places || last.people !== people) {
-      const filing = selectFiling(useSessions.getState(), useTriage.getState().gone);
-      last = { places, people, grid: steadyGrid(gridOf(filing, places.of, people), last?.grid ?? null) };
+function gridSelector(): (places: Places, filing: Filing, people: ReadonlySet<string>) => Grid {
+  let last: { places: Places; filing: Filing; people: ReadonlySet<string>; grid: Grid } | null = null;
+  return (places, filing, people) => {
+    if (last === null || last.places !== places || last.filing !== filing || last.people !== people) {
+      last = { places, filing, people, grid: steadyGrid(gridOf(filing, places.of, people), last?.grid ?? null) };
     }
     return last.grid;
   };
 }
-function useGrid(holding: boolean): Grid {
+// `filing` beside the places: a project with no session comes and goes without any session's place changing
+function useGrid(filing: Filing, holding: boolean): Grid {
   const people = usePeople((s) => s.on);
   const [select] = useState(gridSelector);
-  const grid = useWhileShown(placesStore as ReadableStore<Places>, (places) => select(places, people));
+  const grid = useWhileShown(placesStore as ReadableStore<Places>, (places) => select(places, filing, people));
   const [settled, setSettled] = useState(grid);
   if (!holding && settled !== grid) setSettled(grid);
   return holding && settled !== grid ? heldGrid(grid, settled) : grid;
@@ -50,8 +50,8 @@ function useGrid(holding: boolean): Grid {
 
 export function ProjectGrid({ from }: { from: GroupKey | null }) {
   const [on, setOn] = useState({ pointer: false, keyboard: false });
-  const grid = useGrid(on.pointer || on.keyboard);
   const filing = useFiling();
+  const grid = useGrid(filing, on.pointer || on.keyboard);
   const nameOf = useGroupNames();
   const folderOf = useFolders();
   const pathOf = useShortPath();
