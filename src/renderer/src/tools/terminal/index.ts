@@ -11,6 +11,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { ipc } from '../../ipc/client';
 import { panelHost } from '../../panel/host';
 import type { PanelTool, PanelToolInit } from '../../panel/tool';
+import { useLayout } from '../../stores/layout';
 import { terminalMachine } from '../../terminal/machine';
 import { terminals, type Adopting, type TerminalId } from '../../terminal/registry';
 import { TerminalIcon, TerminalView } from './TerminalView';
@@ -238,9 +239,10 @@ function adoptionWait(label: string): Promise<unknown> | null {
 }
 
 // Starts the tab's terminal if it has none: the one the registry re-adopted under this tab's label after a reload, or
-// a new one in `params.cwd`, else the session's directory. A tab with no session yet (X5 allows a pinned tab to be
-// restored while Overview is shown) stays pending; its view asks for a session and calls this again when one is shown.
-// While the page's adoption may still hand it a pty (`adoptionWait`), the tab also stays pending and is retried after.
+// a new one in `params.cwd` (a restored tab's: the folder its last shell was started in), else the session's directory.
+// A tab with no session yet (X5 allows a pinned tab to be restored while Overview is shown) stays pending; its view asks
+// for a session and calls this again when one is shown. While the page's adoption may still hand it a pty
+// (`adoptionWait`), the tab also stays pending and is retried after.
 export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: AppSessionId | null; session: SessionRecord | null }): TerminalId | null {
   // A tab disposed while it waited (closed, reconciled or unregistered before the adoption answered) opens nothing, and
   // a shell the adoption re-created under its label is released, so no shell is left running with no tab. A later call
@@ -272,7 +274,10 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
     // E10, §Design 5; P5 O7 M3: another machine's shell is gone when its machine listed none under the label
     lostAtQuit = remote === undefined ? state.restored && (rested.has(state.instanceId) || (listedLabels !== null && !listedLabels.has(state.instanceId))) : remote !== null && remote.listed && !remote.listedOwn;
   }
-  if (terminalId) state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit, rested: rested.delete(state.instanceId) } : { terminalId });
+  if (!terminalId) return null;
+  // The folder its shell was started in, which the tab's next shell starts in too; a command is run once, never again.
+  useLayout.getState().setPanelParams(state.instanceId, { cwd: adopted?.cwd ?? cwd });
+  state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit, rested: rested.delete(state.instanceId) } : { terminalId });
   return terminalId;
 }
 
@@ -292,12 +297,18 @@ function createState({ appSessionId, session, instanceId, params, restored }: Pa
     ui,
     instanceId,
     restored: restored === true,
-    params: { ...params },
+    params: restored ? restoredParams(params) : { ...params },
     owner: appSessionId ?? session?.appId ?? params?.owner ?? null, // a restored tab, or an addTool without params, has none
     focusSeen: 0,
   };
   ensureTerminal(state, { appSessionId, session });
   return state;
+}
+
+// What the layout kept for the tab, a stored value of any shape.
+function restoredParams(stored: unknown): TerminalParams {
+  const cwd = (stored as TerminalParams | null | undefined)?.cwd;
+  return typeof cwd === 'string' && cwd !== '' ? { cwd } : {};
 }
 
 // New parameters for a tab (X5's re-targeting); a tab still waiting for its terminal starts it with them.
@@ -308,24 +319,26 @@ function open(state: TerminalTabState, params: TerminalParams): void {
 }
 
 // A running terminal asks before it closes when a program other than the shell is in the foreground, and when the
-// host cannot say (fail closed). Otherwise, or once the owner confirmed, the close happens here: the shell is killed
-// and the handle disposed before the host may remove the tab, so a kill that fails keeps the tab with the reason
-// instead of leaving a shell running behind no tab.
-async function beforeClose(state: TerminalTabState): Promise<boolean> {
+// host cannot say (fail closed); not once the owner confirmed.
+async function mayClose(state: TerminalTabState): Promise<boolean> {
   const { confirmed, terminalId } = state.ui.getState();
-  if (!terminalId) return true; // never started: nothing runs
-  if (!confirmed && terminals.get(terminalId)?.info.status === 'running') {
-    let foreground: { process: string | null; busy: boolean };
-    try {
-      foreground = await terminals.foreground(terminalId);
-    } catch {
-      foreground = { process: null, busy: true };
-    }
-    if (foreground.busy) {
-      state.ui.setState({ confirmClose: true, process: foreground.process, closeError: null });
-      return false;
-    }
+  if (!terminalId || confirmed || terminals.get(terminalId)?.info.status !== 'running') return true;
+  let foreground: { process: string | null; busy: boolean };
+  try {
+    foreground = await terminals.foreground(terminalId);
+  } catch {
+    foreground = { process: null, busy: true };
   }
+  if (foreground.busy) state.ui.setState({ confirmClose: true, process: foreground.process, closeError: null });
+  return !foreground.busy;
+}
+
+// The close happens here: the shell is killed and the handle disposed before the host may remove the tab, so a kill that
+// fails keeps the tab with the reason instead of leaving a shell running behind no tab.
+async function beforeClose(state: TerminalTabState): Promise<boolean> {
+  if (!(await mayClose(state))) return false;
+  const { terminalId } = state.ui.getState();
+  if (!terminalId) return true; // never started: nothing runs
   try {
     await terminals.close(terminalId);
   } catch (error) {
@@ -337,14 +350,14 @@ async function beforeClose(state: TerminalTabState): Promise<boolean> {
 }
 
 // The session's space is out of sight for good (archived): a shell with nothing running in it ends, and its tab starts
-// another when it is shown again, as a restored one does. False, and nothing done, while a program runs or the host cannot
-// say. Another machine's shell is let go and lives on there.
+// another when it is shown again, as a restored one does. False, and nothing done, while anything runs there, a background
+// or a stopped job included, or the host cannot say. Another machine's shell is let go and lives on there.
 async function rest(state: TerminalTabState, still: () => boolean): Promise<boolean> {
   const { terminalId } = state.ui.getState();
   const info = terminalId === null ? undefined : terminals.get(terminalId)?.info;
   if (terminalId === null || info?.status !== 'running') return true;
   try {
-    if ((await terminals.foreground(terminalId)).busy || !still()) return false;
+    if (!(await terminals.idle(terminalId)) || !still()) return false;
     if (isRemote(info.appSessionId)) terminals.release(terminalId);
     else await terminals.close(terminalId);
   } catch {
@@ -384,6 +397,7 @@ export const terminalTool: PanelTool<TerminalTabState, TerminalParams> = {
   multiInstance: true,
   createState,
   open,
+  mayClose,
   beforeClose,
   rest,
   dispose,

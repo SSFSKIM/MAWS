@@ -50,6 +50,9 @@ export interface PanelTool<S, P = void> {
   // session's own. Asked now and at the barrier, after hydration, never of a reservation.
   reuse?(refs: readonly PanelTabRef[], params: P): string | null;
   beforeClose(state: S): Promise<boolean>; // false vetoes; the tool shows its own inline confirmation and calls ctx.close() later, and its next beforeClose passes
+  // What `beforeClose` would ask the person, asked alone: nothing is ended. Asked before a close that waits on something else
+  // too (a draft's discard); a tool whose close asks nothing declares none.
+  mayClose?(state: S): Promise<boolean>;
   // Ends what the instance keeps running that the person would not miss, its session out of sight for good (archived): true,
   // and the host lets the instance go, making it again when its tab is shown, as after a restart; false: something runs in
   // it or `still` (asked last, before anything ends) says it is no longer wanted. A tool with nothing running declares none.

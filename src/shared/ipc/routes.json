@@ -221,6 +221,7 @@
   "pty.attach",
   "pty.checkpoint",
   "pty.foreground",
+  "pty.idle",
   "pty.kill",
   "pty.listFor",
   "pty.replay",
