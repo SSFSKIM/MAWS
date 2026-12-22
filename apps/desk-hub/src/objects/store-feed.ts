@@ -2,21 +2,15 @@
 // hibernating sockets that say when a member should read a machine's index again, and who each change is for.
 //
 // A change is told to exactly those whose index it changes, by the rule the index itself follows (StoreCopy.index):
-// a kind's status to everyone the kind is shown to, a record to its audience, a private count to the members its
-// owner set names, and a task's count only to those of them who own the machine, since a machine's tasks are its
-// owners' alone. A socket is sent a frame only once what admitted it is found still good (StoreGate judges that); one
-// that is not is closed `4403` and sent nothing, a `pong` among them. A press is told to the member who pressed it alone.
+// a kind's status to everyone the kind is shown to, a record to its audience. A socket is sent a frame only once what
+// admitted it is found still good (StoreGate judges that); one that is not is closed `4403` and sent nothing, a `pong`
+// among them. A press is told to the member who pressed it alone.
 import type { MemberId, StoreFeedFrame } from 'org-protocol';
 import type { StoreAudience } from './store-copy';
 
-/** Who a change is for: a record's audience, or the members named who also own the machine (a task's private count). */
-export type FeedAudience = StoreAudience | { owning: MemberId[] };
-
 /** Whether `member` is told of a change for `audience`, with `owners` the machine's owners as the head reads them now. */
-export function hears(audience: FeedAudience, member: MemberId, owners: readonly MemberId[]): boolean {
-  if (audience === 'machine') return owners.includes(member);
-  if (Array.isArray(audience)) return audience.includes(member);
-  return audience.owning.includes(member) && owners.includes(member);
+export function hears(audience: StoreAudience, member: MemberId, owners: readonly MemberId[]): boolean {
+  return (audience === 'machine' ? owners : audience).includes(member);
 }
 
 /** A feed socket's attachment: what admitted it, so it is judged again before each frame. */
@@ -67,7 +61,7 @@ export class StoreFeeds {
    */
   changed(
     ref: string,
-    report: { changed: ReadonlyArray<{ kind: string; whose: FeedAudience }>; presses: ReadonlyArray<{ member: MemberId; key: string }> },
+    report: { changed: ReadonlyArray<{ kind: string; whose: StoreAudience }>; presses: ReadonlyArray<{ member: MemberId; key: string }> },
     owners: readonly MemberId[] | null,
     holds: (a: FeedAttachment) => boolean,
   ): void {

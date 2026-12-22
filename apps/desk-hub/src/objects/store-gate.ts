@@ -72,12 +72,12 @@ import { described } from './project';
 import type { Principal, Result } from './registry';
 import { lacksMethod } from './retry';
 import { storeObjectName, type StoreAudience, type StoreCaller } from './store-copy';
-import { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, StoreFeeds, type FeedAttachment, type FeedAudience } from './store-feed';
+import { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, StoreFeeds, type FeedAttachment } from './store-feed';
 import { withWaiting, type StorePushes } from './store-push';
 import { DAY_MS } from './store-times';
 
 export type { StoreAudience, StoreCaller } from './store-copy';
-export { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, type FeedAudience } from './store-feed';
+export { FEED_IDENTITY_HEADER, FEED_WAY_HEADER } from './store-feed';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS store_machines (ref TEXT PRIMARY KEY);
@@ -95,11 +95,10 @@ export type StoreWay = { session: Hex64 } | { proof: unknown; method: string; pa
 
 /** What the Store tells the Registry once a step changed something: by audience, never the record. */
 export type StoreReport = {
-  changed: Array<{ kind: string; whose: FeedAudience }>;
+  changed: Array<{ kind: string; whose: StoreAudience }>;
   presses: Array<{ member: MemberId; key: string }>;
   /** `alias`: the notice's own (H5), handed on to the push and kept nowhere. */
   notices: Array<{ kind: string; record: string; notice: string; line: string; whose: StoreAudience; session: string | null; alias?: string }>;
-  privates: Array<{ kind: string; member: MemberId; count: number }>;
 };
 
 /** A machine the store served, as one head reads it for a count: whether it has left (null: that could not be judged),
@@ -623,7 +622,7 @@ export class StoreGate {
    */
   async storeChanged(ref: string, report: StoreReport): Promise<void> {
     const feeding = this.feeds.any() && (report.changed.length > 0 || report.presses.length > 0);
-    const pushing = report.notices.length > 0 || report.privates.length > 0;
+    const pushing = report.notices.length > 0;
     if (!feeding && !pushing) return;
     // The head is read once a fan-out: the one the judgement found unmoved, or as it stands for a fan-out that sends nothing.
     const holdsUnder = (state: OrgState | undefined) => {
@@ -656,7 +655,7 @@ export class StoreGate {
       // What may leave is judged where it leaves: no await between this look and the fetches `deliver` begins.
       if (this.chain.head()?.state.version === judged.version && this.records.certsVersion() === judged.certs) return this.pushes.deliver(prepared, report);
     }
-    if (pushing) console.log(JSON.stringify({ desk: 'registry', event: 'store-push-unjudged', notices: report.notices.length, privates: report.privates.length }));
+    if (pushing) console.log(JSON.stringify({ desk: 'registry', event: 'store-push-unjudged', notices: report.notices.length }));
   }
 
   /** The pass over the machines the store has served (see the header), after any pass already running. */

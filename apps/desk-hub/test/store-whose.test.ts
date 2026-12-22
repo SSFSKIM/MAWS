@@ -298,43 +298,29 @@ describe('the other member', () => {
     expect(await shown(owner, m, 'question')).toEqual(['q-owner']);
   });
 
-  it('named only by a private count’s owner set has that kind with its count and no record, and hears of a task’s count only as an owner', async () => {
+  it('named only by a private count an older machine still sends has no such kind and hears nothing, and the machine’s owner reads a count of 0', async () => {
     const m = await machine();
     const guestFeed = kept(await guest.feed('browser'));
     const ownerFeed = kept(await owner.feed('browser'));
-    const status = { ...ON, private: [{ owners: [guest.id], count: 3, notices: [] }, { owners: [owner.id, other.id].sort(), count: 2, notices: [] }] };
+    const status = { ...ON, private: [{ owners: [guest.id], count: 3, notices: ['private-q-0001'] }] };
     await m.sendList(m.list('question', [], { status }));
-    await guestFeed.next(tells(m, 'question'), 'the guest’s count');
-    const index = (await guest.appFetch(`${base(m)}/index`)).body;
-    expect(index.kinds).toEqual([{ kind: 'question', listed: expect.any(String), status: { on: true, readOnly: false, set: null }, private: 3, form: 'whole', records: [] }]);
-    expect((await other.appFetch(`${base(m)}/index`)).body.kinds[0]).toMatchObject({ kind: 'question', private: 2, records: [] });
-    // A private count of tasks is given only to an owner of the machine: in the index, and on the feed.
-    const from = guestFeed.frames.length;
-    await m.sendList(m.list('task', [], { status: { ...ON, private: [{ owners: [guest.id], count: 1, notices: [] }] } }));
-    await ownerFeed.next(tells(m, 'task'), 'the owner’s task frame');
-    expect((await guest.appFetch(`${base(m)}/index`)).body.kinds.map((k: { kind: string }) => k.kind)).toEqual(['question']);
-    // The count goes, and the status moves, so the owner hears of it: the guest hears of neither.
-    const ownerFrom = ownerFeed.frames.length;
-    await m.sendList(m.list('task', [], { status: { ...ON, readOnly: true } }));
-    await ownerFeed.next(tells(m, 'task'), 'the owner’s second task frame', ownerFrom);
+    await ownerFeed.next(tells(m, 'question'), 'the owner’s frame');
+    expect((await guest.appFetch(`${base(m)}/index`)).body.kinds).toEqual([]);
+    expect((await owner.appFetch(`${base(m)}/index`)).body.kinds).toEqual([{ kind: 'question', listed: expect.any(String), status: { on: true, readOnly: false, set: null }, private: 0, form: 'whole', records: [] }]);
+    // the count goes, the status as it was: no one hears of it
+    const from = ownerFeed.frames.length;
+    await m.sendList(m.list('question', [], { status: ON }));
     await sleep(200);
-    expect(guestFeed.frames.slice(from).filter((f) => f.machine === m.ref)).toEqual([]);
+    expect([...guestFeed.frames, ...ownerFeed.frames.slice(from)].filter((f) => f.machine === m.ref)).toEqual([]);
   });
 
-  it('who reads a session’s record, or whom a private count names, hears of a change to the kind’s status', async () => {
+  it('who reads a session’s record hears of a change to the kind’s status', async () => {
     const m = await machine();
     const record = wholeRecord('question', 'q-status', { n: 1 }, { whose: sessionWhose('s-status', [guest.id]) });
-    const counted = [{ owners: [other.id], count: 1, notices: [] }];
     await m.sync('question', [record]);
     const guestFeed = kept(await guest.feed('browser'));
-    const otherFeed = kept(await other.feed('browser'));
-    await m.sendList(m.list('question', [record], { status: { ...ON, private: counted } }));
-    await otherFeed.next(tells(m, 'question'), 'the count');
-    const guestFrom = guestFeed.frames.length;
-    const otherFrom = otherFeed.frames.length;
-    await m.sendList(m.list('question', [record], { status: { ...ON, readOnly: true, private: counted } }));
-    await guestFeed.next(tells(m, 'question'), 'the status at the session’s reader', guestFrom);
-    await otherFeed.next(tells(m, 'question'), 'the status at the count’s member', otherFrom);
+    await m.sendList(m.list('question', [record], { status: { ...ON, readOnly: true } }));
+    await guestFeed.next(tells(m, 'question'), 'the status at the session’s reader');
     expect((await guest.appFetch(`${base(m)}/index`)).body.kinds[0]).toMatchObject({ kind: 'question', status: { readOnly: true }, records: [{ id: 'q-status' }] });
   });
 

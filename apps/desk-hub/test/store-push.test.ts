@@ -221,40 +221,12 @@ describe('a notice', () => {
     expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q2'), sheet('sheet-b', 'q1')]), 1)).toEqual(toOwner('sheet-a', 'q2'));
   });
 
-  it('of a private count keeps its ids under no record: two sheets’ ids are pushed once and held as before (H4, M1)', async () => {
+  it('carries nothing of a private count an older machine still sends: no push, and no id kept', async () => {
     const m = await machine();
     await m.sync('question', []);
-    const [a, b] = ['0f'.repeat(16), '1e'.repeat(16)];
-    const status = (notices: string[]) => ({ ...ON, private: [{ owners: [owner.id], count: notices.length, notices }] });
-    const head = { v: 1, store: 'private', machine: m.ref, name: m.rl1.name, kind: 'question' };
-    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: status([a, b]) })), 1)).toEqual([{ to: ownerAll.endpoint, payload: { ...head, count: 2 } }]);
-    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: status([a, b]) })), 0)).toEqual([]);
-    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: status([b]) })), 0)).toEqual([]);
-    expect((await hub.storeView(m.ref)).notices).toEqual([{ kind: 'question', notice: b, record: null }]);
-  });
-
-  it('of a private count pushes each member its owner set names their count, and nothing of a record; a task’s only to an owner of the machine', async () => {
-    const m = await machine();
-    const status = (...private_: Array<{ owners: string[]; count: number; notices: string[] }>) => ({ ...ON, private: private_.map((p) => ({ ...p, owners: [...p.owners].sort() })) });
-    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: status({ owners: [owner.id], count: 1, notices: ['private-q-0001'] }) })), 0)).toEqual([]);
-    const counted = status({ owners: [owner.id], count: 2, notices: ['private-q-0001', 'private-q-0002'] }, { owners: [owner.id, other.id], count: 1, notices: ['private-q-0003'] });
-    const head = { v: 1, store: 'private', machine: m.ref, name: m.rl1.name, kind: 'question' };
-    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: counted })), 2)).toEqual(
-      byEndpoint([
-        { to: ownerAll.endpoint, payload: { ...head, count: 3 } },
-        { to: otherStore.endpoint, payload: { ...head, count: 1 } },
-      ]),
-    );
-    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: counted })), 0)).toEqual([]);
-    await m.sync('task', []);
-    const tasks = status({ owners: [other.id], count: 1, notices: ['private-t-0001'] }, { owners: [owner.id], count: 2, notices: ['private-t-0002'] });
-    const taskHead = { v: 1, store: 'private', machine: m.ref, name: m.rl1.name, kind: 'task', count: 2 };
-    expect(await pushesOf(() => m.sendList(m.list('task', [], { status: tasks })), 2)).toEqual(
-      byEndpoint([
-        { to: ownerAll.endpoint, payload: taskHead },
-        { to: ownerTasks.endpoint, payload: taskHead },
-      ]),
-    );
+    const status = { ...ON, private: [{ owners: [owner.id], count: 2, notices: ['private-q-0001', 'private-q-0002'] }] };
+    expect(await pushesOf(() => m.sendList(m.list('question', [], { status })), 0)).toEqual([]);
+    expect((await hub.storeView(m.ref)).notices).toEqual([]);
   });
 
   it('of a stream dropped and rebuilt by a sparse list is announced for none of the records it held', async () => {
