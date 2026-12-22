@@ -36,6 +36,7 @@ import { persistLayout } from './stores/layout';
 import { useSettings } from './stores/settings';
 import { usePeople } from './stores/people'; // P5 O8 M5
 import { connectTriageUndo } from './triage/acts';
+import { registerTriageActions } from './triage/menu-acts';
 import { connectArchivedRest } from './sessions/archived-rest';
 import { connectElsewhere } from './shell/elsewhere';
 import { registerArtifactRemoval } from './shell/unsaved';
@@ -244,6 +245,7 @@ export function App() {
   useEffect(() => void usePeople.getState().load(), []); // P5 O8 M5: the sidebar's People toggles, read once
   useEffect(() => connectTriage(ipc), []); // the attention sidebar: what the person did with each session
   useEffect(() => connectTriageUndo(), []);
+  useEffect(() => registerTriageActions(), []);
   useEffect(() => connectArchivedRest(), []); // session tabs, 2026-12-22
   useEffect(() => connectElsewhere(), []);
   useEffect(() => registerArtifactRemoval(), []);
