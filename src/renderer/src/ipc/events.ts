@@ -97,12 +97,11 @@ interface Link {
   departures: number; // E10: how often its engine host was heard leaving ready; a table read before the latest is stale
 }
 
-// Another machine's refusal to read a session that asking again would not change (its link down, or a machine that cannot
-// place the session now, is not one).
-const refusedForGood = (error: IpcError): boolean => {
-  const refusal = (error.issues as { refusal?: unknown } | null | undefined)?.refusal;
-  return typeof refusal === 'string' && refusal !== 'unavailable' && error.code !== 'host_unavailable';
-};
+// Another machine's word that this window has nothing to read there: a session it does not have, or does not let it see. Any
+// other refusal (its link closing, a machine busy or restarting) says nothing of the session.
+const refusedAsGone = (error: IpcError): boolean => (error.issues as { refusal?: unknown } | null | undefined)?.refusal === 'grade';
+/** How soon a session nobody could answer for is asked about again. */
+export const ASK_AGAIN_MS = 60_000;
 
 export function connectShell(
   client: MawsBridge = ipc,
@@ -182,7 +181,10 @@ export function connectShell(
       if (item.t === 'removed') {
         // A stale removal (older than what the store knows) leaves the session, so its tabs stay too; so does a tab the
         // registered retention keeps (a rolled-back provisional record, whose tab shows the failure).
-        if (sessions().applyRemoved(item.e, m) && !currentTabRetention()?.retains(item.e.appSessionId)) stores.layout.getState().dropSession(item.e.appSessionId);
+        // A session no list names (an archived one) may have a space and no record here.
+        const { appSessionId: id } = item.e;
+        const applied = sessions().applyRemoved(item.e, m);
+        if ((applied || !(sessions().records.has(id) || sessions().listed.has(id))) && !currentTabRetention()?.retains(id)) stores.layout.getState().dropSession(id);
       } else if (item.t === 'projects') sessions().applyProjects(item.e, m);
       else sessions().applyScanProgress(item.e);
       i++;
@@ -292,9 +294,17 @@ export function connectShell(
 
   // Which of these sessions, in no list held here, are gone. A list leaves an archived session out, and its space is kept for
   // its return, so each is asked for by itself: gone is what its machine says it does not have (or, another machine, does
-  // not let this window read), and one nobody could answer for (its machine offline, or too slow) is not. A record answered is held, as that of a session
+  // not let this window read), and one nobody could answer for (its machine offline, or too slow) is not, and is asked for again. A record answered is held, as that of a session
   // archived in this run is; not for a machine the rows cover, which says nothing here of a change to it.
   const unlisted = new Set<AppSessionId>();
+  const asksAgain = new Map<MachineRef, ReturnType<typeof setTimeout>>();
+  const askAgain = (machine: MachineRef) => {
+    if (asksAgain.has(machine)) return;
+    asksAgain.set(machine, setTimeout(() => {
+      asksAgain.delete(machine);
+      settle(machine);
+    }, ASK_AGAIN_MS));
+  };
   const goneOf = async (ids: AppSessionId[]): Promise<ReadonlySet<AppSessionId>> => {
     const gone = new Set<AppSessionId>();
     const answered = new Map<MachineRef, SessionRecord[]>();
@@ -302,7 +312,8 @@ export function connectShell(
       const machine = machineOf(id);
       const result = await client.invoke('session.get', { appSessionId: id });
       if (result.ok && result.value !== null) answered.set(machine, [...(answered.get(machine) ?? []), result.value]);
-      else if (result.ok || (machine !== local && refusedForGood(result.error))) gone.add(id);
+      else if (result.ok || (machine !== local && refusedAsGone(result.error))) gone.add(id);
+      else if (connected) askAgain(machine);
     }));
     if (!connected) return new Set();
     for (const [machine, records] of answered) {
@@ -539,6 +550,7 @@ export function connectShell(
   return () => {
     connected = false;
     stopLocal();
+    for (const again of asksAgain.values()) clearTimeout(again);
     offRefile();
     offRekey();
     if (timer) clearTimeout(timer);

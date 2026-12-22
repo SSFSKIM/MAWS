@@ -19,7 +19,7 @@ import { createLayoutStore } from '../stores/layout';
 import { heldTabs } from '../stores/spaces';
 import { createMachinesStore, selectOffline } from '../stores/machines';
 import { createSessionsStore } from '../stores/sessions';
-import { connectShell } from './events';
+import { ASK_AGAIN_MS, connectShell } from './events';
 import { queryClient } from './query';
 import { prStateKey, refreshPrState, scmStatusKey } from '../tools/scm/queries';
 import { useNotices } from '../stores/notices';
@@ -274,8 +274,28 @@ describe('shell event subscription', () => {
     await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
     const every = [`session:${A}`, `session:${at('gone' as AppSessionId)}`];
     expect([fake.pending('session.get'), tabIds(stores)]).toEqual([1, every]);
-    await fake.fail('session.get', 'no answer', code);
-    expect(tabIds(stores)).toEqual(every);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      await fake.fail('session.get', 'no answer', code);
+      expect(tabIds(stores)).toEqual(every);
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS); // asked again, and answered: main has no such session
+      await fake.reply('session.get', null);
+      expect(tabIds(stores)).toEqual([`session:${A}`]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops the space of a session that is removed before main has answered for it', async () => {
+    const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? SAVED_TABS : null }), 'machines.list': { machines: [LOCAL_ENTRY] } });
+    const stores = newStores();
+    connectShell(pageClient(fake), stores, { batchMs: 0 });
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(fake.pending('session.get')).toBe(1));
+    fake.event('session.removed', { appSessionId: 'gone', revision: 2 });
+    expect(tabIds(stores)).toEqual([`session:${A}`]);
+    await fake.reply('session.get', { ...record('gone'), archived: true }); // read before the removal
+    expect(tabIds(stores)).toEqual([`session:${A}`]);
   });
 
   describe('tab retention (C10’s seventh ask)', () => {
@@ -815,6 +835,19 @@ describe('the shell per machine', () => {
     await answerOther(fake, [record('b1')], 5);
     expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`, `session:${onB('b9')}`].sort());
     expect(stores.sessions.getState().records.get(onB('b9'))?.archived).toBe(true);
+  });
+
+  it.each([['closed', true], ['busy', true], ['grade', false]])('a refusal of another machine’s session says it is gone only when it is about the session (%s)', async (refusal, kept) => {
+    const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? sessionTabs(A, onB('b9')) : null }), 'machines.list': { machines: [LOCAL_ENTRY, other('connecting', 0)] } });
+    const stores = newStores();
+    const disconnect = connectShell(pageClient(fake), stores, { batchMs: 0 });
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, other('up', 1)] });
+    await answerOther(fake, [], 5);
+    await fake.fail('session.get', 'refused', 'internal', { refusal });
+    expect(tabIds(stores).includes(`session:${onB('b9')}`)).toBe(kept);
+    disconnect();
   });
 
   it('hydrates once the roster has answered or failed: a down machine’s tab and a failed roster’s are kept, a machine no longer listed loses its tabs', async () => {
