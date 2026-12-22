@@ -182,8 +182,9 @@ export const TO_HUMAN_SUPPLEMENT = SUPPLEMENT.text;
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §F, D12): supplement 4, appended in place
 // of 3 beside the plugin's style for a session whose question tool is the engine's own (`question: 'engine'`), which
-// lists no `mcp__maws__ask`. A session's question tool is fixed at its start, so the supplement its prompt recorded is
-// the one its launches want, unless a host makes the launch a sheet launch, which appends supplement 5 (below).
+// lists no `mcp__maws__ask`. The supplement is chosen from the set each launch serves: a host that makes the launch a
+// sheet launch appends supplement 5 (below), and from the question sheet's C7 a session served `ask` before the flip is
+// launched with the engine's question tool, its prompt recorded under 3 rendered anew.
 const ASK_ENGINE = 'Ask the human with the native AskUserQuestion; it waits for their answer. Neither `mcp__sminos__AskUserQuestion` nor `mcp__doperpowers__AskUserQuestion` is available here.';
 
 const SUPPLEMENT_4: ContractText = {

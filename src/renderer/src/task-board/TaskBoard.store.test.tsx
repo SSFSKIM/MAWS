@@ -41,7 +41,7 @@ const T7_LOFT = pinTask({ id: 't7', class: 'blocking', title: 'Renew the loft’
 const T3 = pinTask({ id: 't3', class: 'needed', title: 'Order a paper proof', updated: false });
 
 const snapshot = (tasks: BoardTask[], set = 9): BoardRead => ({ ok: true, board: { v: 1, seq: 3, tasks, set } });
-const fresh = (changes: Partial<PartCopy> = {}): PartCopy => ({ listed: ago(60_000), heard: ago(60_000), gone: false, on: true, readOnly: false, set: 9, private: 0, ...changes });
+const fresh = (changes: Partial<PartCopy> = {}): PartCopy => ({ listed: ago(60_000), heard: ago(60_000), gone: false, on: true, readOnly: false, set: 9, ...changes });
 
 /** A part whose host is `host`, its tasks read from `tasks()` at each render, and its presses the host's as they stand. */
 function part(machine: typeof STUDIO, tasks: () => BoardTask[], host: TaskBoardHost | FixtureStoreBoardHost, changes: Partial<BoardPart> = {}): BoardPart {
@@ -904,10 +904,9 @@ describe('clauses 2, 3 and 9 whole, on parts read from a copy (M5)', () => {
     expect(button('Reopen')).not.toBeNull();
   });
 
-  it('clause 9: a part’s private count is one line in the composite’s words; a part the hub dropped says so; a part with a record this build cannot read draws the rest and says how many it left out', () => {
+  it('clause 9: a part the hub dropped says so; a part with a record this build cannot read draws the rest and says how many it left out', () => {
     const odd = { envelope: { ...recordOf(T3).envelope, id: 't40' }, body: { v: 2, task: { id: 't40' }, wakesMaws: false } } as unknown as ReturnType<typeof recordOf>;
-    mount(() => [studio(fresh({ private: 2 }), [odd]), loft(fresh({ gone: true, heard: ago(31 * 24 * 60 * 60_000) }))]);
-    expect(lines('private')).toEqual(['2 more on studio, from private sessions']);
+    mount(() => [studio(fresh(), [odd]), loft(fresh({ gone: true, heard: ago(31 * 24 * 60 * 60_000) }))]);
     expect(lines('unread')).toEqual(['1 task on studio can’t be shown here. Open it on studio.']);
     expect(rowOf('t7', STUDIO)).not.toBeNull();
     expect(rowOf('t3', STUDIO)).not.toBeNull();

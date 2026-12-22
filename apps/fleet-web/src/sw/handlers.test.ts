@@ -95,7 +95,7 @@ describe('the app’s badge (H5, M1)', () => {
     await onPush(worker, { json: () => ({ ...taskNotice, waiting: 5 }) });
     expect(badges).toEqual([5]);
     expect(steps).toEqual(['lock', 'read the grant', 'show Review the migration', 'badge 5', 'unlock']);
-    await onPush(worker, { json: () => ({ v: 1, store: 'private', machine: REF, name: 'studio', kind: 'question', count: 2, waiting: 0 }) });
+    await onPush(worker, { json: () => ({ ...taskNotice, waiting: 0 }) });
     expect(badges).toEqual([5, 0]);
   });
 

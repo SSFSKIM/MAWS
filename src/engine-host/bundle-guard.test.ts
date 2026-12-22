@@ -518,7 +518,8 @@ describe.skipIf(!existsSync(OUT))('the built main, host and preload files', () =
 // file reads back to the line it came from (scripts/map-stack.mjs): here the engine host's own refusal, thrown by its
 // built bundle run without MAWS_USER_DATA.
 describe.skipIf(chunk === null)('the built main files, minified', () => {
-  it('carry no comment but a legal one and their map\u2019s link, and each has its map beside it', () => {
+  // it parses every built main file: about 2 s, and past the default 5 s on a slow hosted runner
+  it('carry no comment but a legal one and their map\u2019s link, and each has its map beside it', { timeout: 30_000 }, () => {
     const files = readdirSync(OUT, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.js'));
     for (const name of files) {
       const comments: string[] = [];

@@ -15,7 +15,7 @@
 //
 // The directory is made only by a sign-in that reached its end, so a profile that never signs in has none.
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isCertificates, isGrant, isSigned, isSignedOrgState, type Certificates, type Grant, type RootTransition, type Signed, type SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
 
@@ -151,6 +151,10 @@ export interface OrgFiles {
   read(name: string): Promise<unknown | null>;
   write(name: string, value: unknown): Promise<void>;
   remove(name: string): Promise<void>;
+  /** The file's text; null where there is none, and rejected where there may be one that did not read. */
+  text(name: string): Promise<string | null>;
+  /** Removes what a write of `name` cut short by a kill left beside it. Never while one is under way. */
+  sweep(name: string): Promise<void>;
 }
 
 export function orgFiles(input: { userData: string; uid?: number; excludeFromBackup?(path: string): Promise<boolean>; log(line: string): void }): OrgFiles {
@@ -187,6 +191,11 @@ export function privateFiles(input: { dir: string; uid?: number; excludeFromBack
     },
     write: (name, value) => writePrivateFile(dir, name, `${JSON.stringify(value)}\n`),
     remove: (name) => rm(join(dir, name), { force: true }),
+    text: (name) => readPrivateFile(join(dir, name), uid),
+    async sweep(name) {
+      const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? [] : Promise.reject(error)));
+      for (const left of names) if (left.startsWith(`.${name}-`)) await rm(join(dir, left), { force: true });
+    },
   };
 }
 
@@ -215,12 +224,12 @@ async function writePrivateFile(dir: string, name: string, text: string): Promis
   const temp = join(dir, `.${name}-${process.pid}-${crypto.randomUUID()}`);
   const handle = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, FILE_MODE);
   try {
-    await handle.writeFile(text);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
+    try {
+      await handle.writeFile(text);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await rename(temp, join(dir, name));
   } catch (error) {
     await rm(temp, { force: true });

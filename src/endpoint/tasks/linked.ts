@@ -1,9 +1,9 @@
-// The board kind's own word for **linked** (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T4; M3's
+// The board kind's own word for **linked** (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T6; M3's
 // Decisions): whether the endpoint's records of sessions are sminos's present word on them. Built from `rl10.members`'
 // `onSeen` tellings alone: false from a link's end (`ended`) or a restatement's opening (`opened`), true from that
-// restatement's `done`. Until then the records are what the link left behind (Members keeps them when the link ends),
-// so a privacy judged from them may be stale, and an empty set reads every task as private. Never from
-// `sminosView().restating`, which drops before the restatement's last withdrawal.
+// restatement's `done`. Until then the records are what the link left behind (Members keeps them when the link ends), or
+// at a daemon's start none, so a stamp of them would move, and load the spine for a read, where nothing changed. Never
+// from `sminosView().restating`, which drops before the restatement's last withdrawal.
 //
 // Fleet View's reader holds the same rule inside itself (src/endpoint/fleet/reader.ts) and is not edited; folding the
 // two is a ticket of its own.
@@ -13,8 +13,6 @@ type Timer = ReturnType<typeof setTimeout>;
 
 export class TaskLink {
   #link: 'none' | 'restating' | 'linked' = 'none';
-  /** Rises whenever linked turns, either way: a judgment made under one generation stands only in it. */
-  #generation = 0;
   readonly #waiters = new Set<() => void>();
   readonly #turned = new Set<() => void>();
   #unseen: (() => void) | null = null;
@@ -37,10 +35,6 @@ export class TaskLink {
 
   get linked(): boolean {
     return this.#link === 'linked';
-  }
-
-  get generation(): number {
-    return this.#generation;
   }
 
   /** Told each time linked turns. */
@@ -75,7 +69,6 @@ export class TaskLink {
     if (was === this.#link) return;
     this.#wake();
     if ((was === 'linked') === (this.#link === 'linked')) return;
-    this.#generation += 1;
     for (const listener of [...this.#turned]) listener();
   }
 

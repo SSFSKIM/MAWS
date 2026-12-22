@@ -1,15 +1,13 @@
 // A sheet as a record of the hosted store, the `question` kind (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md,
 // QS5 to QS8 and Interfaces, "The record"; the composite's sections 8 and 10): the body a record carries, the files it
-// names, the notice its envelope asks for, and the id a private count carries in its stead. The kind that sends them is
+// names, and the notice its envelope asks for. The kind that sends them is
 // the endpoint's (src/endpoint/question/); Fleet View's sheet place reads a body with `QuestionBodySchema`. And (M4, QS10
 // and QS11; Interfaces, "The press") a Send as a press: its lines as signed, its own bound, the receipt a door's run
 // becomes, the name a pasted picture is staged under, and `questionPressError`, the kind's whole reading of a press.
 //
-// Pure: no Node builtin and no DOM, so a page can import it. The keyed digest is synchronous (the kind makes its records
-// in one synchronous step), so it is HMAC over the dependency-free SHA-256 the composer already carries.
+// Pure: no Node builtin and no DOM, so a page can import it.
 import * as z from 'zod';
 import { isStoreStub, STORE_FILE_MAX_BYTES, STORE_RECORD_MAX_FILES, type DeviceClass, type Press, type StoreBytes, type StoreNotice, type StoreRead } from 'org-protocol';
-import { sha256Bytes } from '@shared/composer/sha256';
 import type { StorePress } from '@shared/store-host/host';
 import { waitingIds } from './cards';
 import {
@@ -33,8 +31,9 @@ import { SEND_MAX_LINES } from './words';
 import { modelOfView, NEUTRAL_DOOR, SheetViewItemSchema, SheetViewPageSchema, viewItems, withdrawnOf, type SheetTooLarge, type SheetViewItem, type SheetWithdrawn } from './view';
 
 export const QUESTION_KIND = 'question'; // STORE_KINDS.question
-/** The revision of what a record holds. In the stamp, so a change of the body's shape reaches a machine that synced before it. */
-export const QUESTION_PROJECTION = 1;
+/** The revision of what a record holds, and of which sheets are records. In the stamp, so a change of either reaches a
+ *  machine that synced before it. 2: a private session's sheet is a record like any other. */
+export const QUESTION_PROJECTION = 2;
 /** The sheet's set a door must know to take a press: the components' own (`./store-host.ts`, H7's `sheetTakes`). */
 export { QUESTION_DOOR_SET } from './store-host';
 
@@ -124,31 +123,6 @@ export function questionNotice(model: SheetModel): StoreNotice | undefined {
   const id = newestQuestion(model);
   if (newest === null || id === null) return undefined;
   return { id, line: questionLine(newest) };
-}
-
-const BLOCK = 64;
-const utf8 = new TextEncoder();
-
-function hmacSha256(key: Uint8Array, message: Uint8Array): Uint8Array {
-  const block = new Uint8Array(BLOCK);
-  block.set(key.length > BLOCK ? sha256Bytes(key) : key);
-  const pad = (byte: number, then: Uint8Array) => {
-    const out = new Uint8Array(BLOCK + then.length);
-    for (let i = 0; i < BLOCK; i++) out[i] = block[i]! ^ byte;
-    out.set(then, BLOCK);
-    return out;
-  };
-  return sha256Bytes(pad(0x5c, sha256Bytes(pad(0x36, message))));
-}
-
-/**
- * QS8: a private sheet's notice id, the first 32 hexadecimal digits of HMAC-SHA-256 under this machine's secret of the
- * storage session, a line feed and `question` (the newest question the record ever asked). The same at every sync,
- * different between sheets, and no question id; the hub, which knew the session while it was public, cannot match it.
- */
-export function privateNoticeId(secret: Uint8Array, storage: string, question: string): string {
-  const mac = hmacSha256(secret, utf8.encode(`${storage}\n${question}`));
-  return Array.from(mac.subarray(0, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 const IMAGE_TYPES: ReadonlySet<string> = new Set(SheetImageTypeSchema.options);

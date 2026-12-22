@@ -66,7 +66,7 @@ function parts(): FleetPart[] {
       streams: [{ project: 'MAWS', writer: W, session: S(1), to: 3, mark: 1 }],
     }),
     // mini last called two hours ago
-    storePart(MINI, 'mini', { sessions: [sessionRecord({ session: S(6), alias: 'visuals', thread: T(6), channels: [], machine: 'mini', project: 'manim' })] }, { heard: iso(NOW - 2 * 3_600_000), private: 2 }),
+    storePart(MINI, 'mini', { sessions: [sessionRecord({ session: S(6), alias: 'visuals', thread: T(6), channels: [], machine: 'mini', project: 'manim' })] }, { heard: iso(NOW - 2 * 3_600_000) }),
   ];
 }
 
@@ -154,12 +154,11 @@ describe('the fleet', () => {
     expect(within(ux).queryByRole('button', { name: 'Drop from MAWS' })).toBeNull();
   });
 
-  it('lists Unchanneled by project, a session MAWS runs listed with its reason and not offered, and the private count', () => {
+  it('lists Unchanneled by project, a session MAWS runs listed with its reason and not offered', () => {
     draw(<UnchanneledPage />);
     const notes = document.querySelector('[data-fleet-thread="Remote notes"]') as HTMLElement;
     fireEvent.click(within(notes).getAllByRole('button')[0]!);
     expect(notes.textContent).toContain('MAWS runs it, so it cannot join a channel.');
-    expect(screen.getByText('2 more on mini, from private sessions')).toBeTruthy();
   });
 
   it('finds a session by its alias, project or works-on line, and adds it; a local part’s act goes to its door and is drawn as it answered', async () => {
@@ -181,14 +180,11 @@ describe('the fleet', () => {
 });
 
 describe('the inbox', () => {
-  it('lists conversations newest first, unread with “Needs you” where an unread message asks, and private messages as a count', () => {
-    const withPrivate = parts();
-    (withPrivate[1] as Extract<FleetPart, { sort: 'store' }>).copy.message = { ...(withPrivate[1] as Extract<FleetPart, { sort: 'store' }>).copy.message, private: 3 };
-    draw(<Inbox channel={null} open={null} wide={false} />, { parts: withPrivate });
+  it('lists conversations newest first, unread with “Needs you” where an unread message asks', () => {
+    draw(<Inbox channel={null} open={null} wide={false} />);
     const ux = document.querySelector('[data-fleet-conversation="ux-wave"]')!;
     expect(ux.hasAttribute('data-fleet-unread')).toBe(true);
     expect(ux.textContent).toContain('Needs you');
-    expect(screen.getByText('3 messages on mini, from private sessions')).toBeTruthy();
   });
 
   it('marks every stream read with “Mark all read”', () => {

@@ -32,8 +32,9 @@ export const STORE_RECORDS_MAX = 64;
 export const STORE_RECORD_MAX_FILES = 64;
 /** The board's own bound on a video. */
 export const STORE_FILE_MAX_BYTES = 64 * 1024 * 1024;
-/** A session's owners; the owner sets a status counts apart; the notices one of them carries. */
+/** A session's owners. */
 export const STORE_OWNERS_MAX = 64;
+/** The bounds on a status's private counts, which only a machine of before sends (`StorePrivate`, store-sync.ts). */
 export const STORE_PRIVATE_MAX = 16;
 export const STORE_PRIVATE_NOTICES_MAX = 32;
 /** The owner sets one status's `waits` counts apart (store-sync.ts). */
@@ -80,7 +81,7 @@ type Fields = Record<string, unknown>;
 
 export const isStoreKind = (value: unknown): value is string => typeof value === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(value);
 export const isStoreId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:~/@-]{0,199}$/.test(value);
-/** A press's key, a line's, a private count's notice id: the sheet's key grammar, which a UUID fits. */
+/** A press's key, a line's, most notices' id: the sheet's key grammar, which a UUID fits. */
 export const isStoreKey = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]{8,128}$/.test(value);
 /** A notice's id: a key, or a sheet's question id (the composite's H4, "A notice's id, for the build"). The question's
  * id is sminos's own grammar (MAWS's `ID`, `src/shared/sheet/read.ts`), so a question's notice is its own id. */
