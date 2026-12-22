@@ -1,7 +1,7 @@
 // The sessions an earlier build hid from its sidebar (`sidebar.hidden`), handed over once as sessions snoozed until the
 // person wakes them (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Stored state"). The service takes
-// them the first time any window asks and passes over a session with a triage of its own, and it refuses until it knows
-// its sessions, so both the read and the hand-over are asked until they are answered. The key stays as it was, for the
+// them the first time any window asks, once it knows its sessions, and passes over a session with a triage of its own. It
+// refuses with no engine host, so the read and the hand-over are asked until answered. The key stays as it was, for the
 // earlier build to read.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
