@@ -945,8 +945,9 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     return start === null ? NO_ROWS : start === 0 ? merged : merged.slice(start);
   }, [merged, startAt, loaded]);
   // Mod client repair, U4: the rows the session's mods placed, after the folds, so a folded message's row stays in sight;
-  // the store's events, which say where, are read when the rows change, as the rows are
-  const modPlaced = usePlacedRows(variant === 'session' && presentation !== 'local' && source.key ? (source.key as AppSessionId) : null);
+  // the store's events, which say where, are read when the rows change, as the rows are. A mount that withholds the acts
+  // that change the session draws none: a mod's row is mostly its buttons
+  const modPlaced = usePlacedRows(variant === 'session' && presentation !== 'local' && withheld === undefined && source.key ? (source.key as AppSessionId) : null);
   const moreAbove = useMoreAbove(source);
   const whole = loaded && !moreAbove && startAt === undefined;
   const marked = useMemo(

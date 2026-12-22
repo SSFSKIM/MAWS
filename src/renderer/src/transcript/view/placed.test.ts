@@ -67,6 +67,16 @@ describe('a row a mod placed', () => {
     expect(rows.slice(-2)).toEqual(['mod:a', 'divider']);
   });
 
+  it('follows the last notice of a message that carries several arrivals, a task’s end known by its run', () => {
+    const b = builder();
+    const end = (runId: string) => ({ class: 'task' as const, taskId: runId, toolUseId: null, runId, outcome: 'completed' as const, summary: `${runId} completed`, durationMs: null, outputFile: null, detail: null });
+    b.emit('turn.started', { userMessageUuid: uuid('n1'), origin: 'task-notification' });
+    b.emit('user.message', { messageUuid: uuid('n1'), content: '…', isReplay: true, isSynthetic: true, origin: 'task-notification', bash: null, arrival: [end('run-1'), end('run-2')] });
+    b.text('f1', 0, 'Both are done.');
+    b.end(['n1']);
+    expect(names(draw(stateOf(b), [placed('a', 'n1')]))).toEqual(['notice', 'notice', 'mod:a', 'assistant_text']);
+  });
+
   it('waits while its message is not loaded; one that names none starts the conversation once it is loaded whole', () => {
     const state = stateOf(session());
     const drawn = rowsOf(state);

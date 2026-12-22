@@ -33,7 +33,8 @@ export interface CardAgentRow {
 
 // The card's rows: the first four first-level agents `onCard` keeps, each followed, while the person has opened it, by
 // its direct children by the same rule, and theirs under an opened child. Mod client repair, U4: a row a mod hides takes
-// no place among the four, and stays in the list, for its row is what asks the mod. Pure.
+// no place among the four, its children stand where it would, and it stays in the list, for its row is what asks the mod.
+// Pure.
 const NONE: ReadonlySet<TaskId> = new Set();
 export function cardAgentRows(graph: TaskGraph, open: ReadonlySet<TaskId>, hidden: ReadonlySet<TaskId> = NONE): { rows: CardAgentRow[]; more: number } {
   const rows: CardAgentRow[] = [];
@@ -42,7 +43,8 @@ export function cardAgentRows(graph: TaskGraph, open: ReadonlySet<TaskId>, hidde
     if (seen.has(taskId)) return;
     seen.add(taskId);
     rows.push({ taskId, depth, orphan: depth === 0 && (graph.tasks.get(taskId)?.agent?.parentAgentId ?? null) !== null });
-    if (open.has(taskId)) for (const child of onCard(graph, nestedOf(graph, taskId).active)) visit(child, depth + 1);
+    const gone = hidden.has(taskId);
+    if (open.has(taskId) || gone) for (const child of onCard(graph, nestedOf(graph, taskId).active)) visit(child, gone ? depth : depth + 1);
   };
   const first = onCard(graph, firstLevelAgents(graph).running);
   let end = 0;

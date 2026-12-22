@@ -60,16 +60,15 @@ export function AgentList({ appSessionId, handle, expanded, shown, expandedFolds
   const activity = useTranscriptStore((s) => s.activity(appSessionId));
   const roster = useMemo(() => teammatesOf(activity), [activity]);
 
+  const hidden = useHiddenAgents(appSessionId, useMemo(() => [...graph.tasks.keys()], [graph])); // mod client repair, U4: a row a mod hides is in no count either
   const rows = useMemo((): Record<ListSection, TreeRow[]> => {
-    const { running, done } = panelRows(graph, open, expandedFolds);
+    const { running, done } = panelRows(graph, open, expandedFolds, hidden);
     return {
       running: withTeam({ agents: running, done: [], running: 0 }, graph, roster).agents,
       done,
       disk: agentRows(graph, 'disk').map((row): TreeRow => ({ kind: 'agent', ...row, foldedUnder: null })),
     };
-  }, [graph, open, expandedFolds, roster]);
-  const listed = useMemo(() => SECTIONS.flatMap((name) => rows[name].flatMap((row) => (row.kind === 'agent' ? [row.taskId] : []))), [rows]);
-  const hidden = useHiddenAgents(appSessionId, listed); // mod client repair, U4: a row a mod hides is in no count either
+  }, [graph, open, expandedFolds, hidden, roster]);
   const doneIds = firstLevelAgents(graph).done.filter((id) => !hidden.has(id));
   const headings: Record<ListSection, PanelHeading> = {
     running: SUBAGENTS_COPY.running(runningAgents(graph) - hiddenRunning(graph, hidden)),

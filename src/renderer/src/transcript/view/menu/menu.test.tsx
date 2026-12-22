@@ -77,9 +77,9 @@ function session(): SessionEvent[] {
   b.end(['u1']);
   return b.events;
 }
-async function open(events = session()) {
+async function open(events = session(), acts?: 'none') {
   const source: TranscriptSource = { key: KEY, subscribe: () => () => {}, snapshot: () => Promise.resolve(events) };
-  const view = render(<Transcript source={source} variant="session" className="h-full" />);
+  const view = render(<Transcript source={source} variant="session" className="h-full" acts={acts} />);
   await waitFor(() => expect(view.container.querySelector('[data-kind="assistant_text"]')).not.toBeNull());
   return view;
 }
@@ -140,6 +140,8 @@ describe('the transcript’s menu', () => {
     });
     click(bubble);
     expect(items()).toContain('Keep this');
+    // drawn in the same pass as the menu's box, whose place is not known yet
+    await waitFor(() => expect(screen.getByText('Keep this').closest<HTMLElement>('[data-mod-rows]')!.style.visibility).toBe(''));
     expect(menuAsks()).toHaveLength(1);
   });
 });
@@ -164,5 +166,14 @@ describe('a placed row in a mounted transcript', () => {
     expect(within(view.container.querySelector<HTMLElement>('[data-kind="mod_row"]')!).getByText('placed summary')).toBeTruthy();
     act(() => placeRows(KEY, []));
     expect(view.container.querySelector('[data-kind="mod_row"]')).toBeNull();
+  });
+
+  it('is not drawn where the mount withholds what changes the session, nor are a mod’s rows in the menu', async () => {
+    const view = await open(session(), 'none');
+    act(() => placeRows(KEY, [{ plugin: 'p', id: 'summary', requestId: 'req-1', afterUuid: 'u1' }]));
+    click(view.container.querySelector('[data-kind="user"] [data-user-content] p')!);
+    expect(items()).toEqual(['Copy message']);
+    expect(view.container.querySelector('[data-kind="mod_row"]')).toBeNull();
+    expect(menuAsks()).toEqual([]);
   });
 });

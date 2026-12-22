@@ -11,6 +11,10 @@ import { resetSurfaceRegistry } from '../../../engine-surface/registry';
 import { parseTree } from '../../../engine-surface/tree';
 import { useSessions } from '../../../stores/sessions';
 import { installFakeMain, ok } from '../../../test-support/code';
+import { cardAgentRows } from '../../../panel/summary/Subagents';
+import { applyTaskEvents, emptyGraph } from '../model/task-graph';
+import { event } from '../../../../../../test/support/agents-events';
+import { panelRows } from './panel-rows';
 import { modAgentRow, useHiddenAgents, useModAgentRow } from './mod-row';
 
 const answer = (tree: unknown, props: Record<string, unknown> = {}, rewritten = false): RenderAnswer => ({ tree, props, rewritten, hooked: true });
@@ -28,6 +32,23 @@ describe('what a mod changes of an agent’s row', () => {
       { type: 'Link', props: { href: 'https://example.com/' }, children: ['notes'] },
     ] };
     expect(read(drawn).words).toBe('docs agent notes');
+  });
+});
+
+describe('a hidden row', () => {
+  it('leaves its children in its own place, open or not, and none of the card’s four places taken', () => {
+    const id = (name: string) => name as TaskId;
+    const agent = (taskId: string, parent: string | null = null) => [
+      ...(parent === null ? [] : [event('tool.use', { toolUseId: `toolu_${taskId}`, toolName: 'Agent', agentId: parent })]),
+      event('subagent.started', { taskId, toolUseId: `toolu_${taskId}` }),
+    ];
+    const graph = applyTaskEvents(emptyGraph(), [...agent('A'), ...agent('A1', 'A'), ...['B', 'C', 'D', 'E'].flatMap((name) => agent(name))]);
+    const shown = (rows: readonly { taskId?: TaskId; depth: number }[]) => rows.map((row) => `${row.taskId} ${row.depth}`);
+    const card = cardAgentRows(graph, new Set(), new Set([id('A')]));
+    expect(shown(card.rows)).toEqual(['A 0', 'A1 0', 'B 0', 'C 0', 'D 0', 'E 0']);
+    expect(card.more).toBe(0);
+    expect(shown(panelRows(graph, new Set([id('A')]), new Set()).running as never).slice(0, 2)).toEqual(['A 0', 'A1 1']);
+    expect(shown(panelRows(graph, new Set(), new Set(), new Set([id('A')])).running as never).slice(0, 2)).toEqual(['A 0', 'A1 0']);
   });
 });
 
@@ -73,5 +94,12 @@ describe('the row’s ask', () => {
     await act(() => vi.advanceTimersByTimeAsync(20_000));
     expect(asks()).toHaveLength(3);
     expect(screen.getByText('Reads false 0')).toBeTruthy();
+  });
+
+  it('goes out again for an agent that ends before its first answer is in', async () => {
+    const view = render(<Row status="running" />);
+    view.rerender(<Row status="done" />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(asks()).toHaveLength(2);
   });
 });

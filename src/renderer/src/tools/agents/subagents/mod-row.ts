@@ -3,7 +3,7 @@
 // props, so the ask carries its id alone. As in Claude Desktop, what a mod changes is the row's words, on one line and
 // with nothing in them to press: the label, or a drawing read as text. Its place, its press, what waits for the person
 // and its elapsed time stay MAWS's. A hidden row stays mounted and asked, drawing nothing, so a hook can show it again.
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { AgentId, AppSessionId, TaskId } from '@shared/graph/ids';
 import { useShown } from '../../../app/shown';
 import { invalidateSession, siteKey, useSurfaceAnswers, type SiteAnswer } from '../../../engine-surface/registry';
@@ -42,16 +42,20 @@ export function useModAgentRow(appSessionId: AppSessionId, agentId: AgentId | Ta
   const answer = useSurfaceSite({ appSessionId, component: COMPONENT, instanceId, props: PROPS });
   const row = useMemo(() => modAgentRow(answer), [answer]);
   const shown = useShown();
+  const unhooked = answer?.hooked === false;
   const ticking = answer?.hooked === true && status === 'running' && shown;
   useEffect(() => {
     if (!ticking) return;
-    const again = () => invalidateSession(appSessionId, [{ component: COMPONENT, instanceId }]);
-    const timer = setInterval(again, REFRESH_MS);
-    return () => {
-      clearInterval(timer);
-      again(); // it ended, say: the hook's word on it as it is now
-    };
+    const timer = setInterval(() => invalidateSession(appSessionId, [{ component: COMPONENT, instanceId }]), REFRESH_MS);
+    return () => clearInterval(timer);
   }, [ticking, appSessionId, instanceId]);
+  // the agent's status is in the engine's props, not in the ask, so a change of it is asked about here, shown or not
+  const asked = useRef(status);
+  useEffect(() => {
+    if (asked.current === status) return;
+    asked.current = status;
+    if (!unhooked) invalidateSession(appSessionId, [{ component: COMPONENT, instanceId }]);
+  }, [status, unhooked, appSessionId, instanceId]);
   return row;
 }
 

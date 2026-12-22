@@ -11,7 +11,7 @@ import { press } from '../../../engine-surface/actions';
 import { useSurfaceAnswers, siteKey } from '../../../engine-surface/registry';
 import { useSurfaceAttached, useSurfaceSite } from '../../../engine-surface/site';
 import { ipc } from '../../../ipc/client';
-import { useTranscriptStore } from '../../../stores/transcript';
+import { liveBuffer, useTranscriptStore } from '../../../stores/transcript';
 import { answerMarkdownOf } from '../../model/answer-actions';
 import { TRANSCRIPT_MENU as COPY } from '../../model/copy';
 import type { Cell, Row } from '../../model/rows';
@@ -101,7 +101,8 @@ function useOwnItems({ row, cell: cellId, path, props }: MenuTarget): OwnItem[] 
     // an answer's own Copy takes its turn's whole answer; so does the menu's on it
     const whole = () => {
       const state = useTranscriptStore.getState().entries[storeKey]?.state;
-      return answer === undefined || state === undefined ? row.markdown : answerMarkdownOf(state, answer.turnId);
+      if (answer !== undefined && state !== undefined) return answerMarkdownOf(state, answer.turnId);
+      return liveBuffer(useTranscriptStore.getState().entries[storeKey], row) ?? row.markdown; // a streaming text's words arrive apart from its row
     };
     add('copy-message', COPY.copyMessage, () => copyText(whole()));
   }
@@ -220,12 +221,22 @@ function Added({ box, children }: { box: RefObject<HTMLDivElement | null>; child
   const list = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ over: boolean; room: number } | null>(null);
   useLayoutEffect(() => {
-    const here = box.current?.getBoundingClientRect();
-    if (here === undefined || list.current === null) return;
-    const under = window.innerHeight - here.bottom - MARGIN;
-    const above = here.top - MARGIN;
-    const over = list.current.scrollHeight > under && above > under;
-    setPlace({ over, room: Math.max(0, over ? above : under) });
+    // Rows a session at rest had kept mount with the box itself, which Radix places above the window's top until it has
+    // measured it
+    let frame = 0;
+    const measure = () => {
+      const here = box.current?.getBoundingClientRect();
+      if (here === undefined || list.current === null || here.bottom < 0) {
+        frame = requestAnimationFrame(measure);
+        return;
+      }
+      const under = window.innerHeight - here.bottom - MARGIN;
+      const above = here.top - MARGIN;
+      const over = list.current.scrollHeight > under && above > under;
+      setPlace({ over, room: Math.max(0, over ? above : under) });
+    };
+    measure();
+    return () => cancelAnimationFrame(frame);
   }, [box]);
   return (
     <div

@@ -37,12 +37,16 @@ function lastEventsOf(turn: TurnState): ReadonlyMap<MessageUuid, number> {
   return map;
 }
 
-// What the row an event draws can be known by, here and in `placesOf`
+// A message that carries arrivals draws a notice for each: a task's end under its run, any other under its place in the message
+const arrivalsOf = (event: SessionEvent): string[] =>
+  event.kind !== 'user.message' ? [] : (event.arrival ?? [null]).map((arrival, i) => rowId.notice(arrival !== null && arrival.class === 'task' ? arrival.runId : null, event.messageUuid ?? event.id, i));
+
+// What the rows an event draws can be known by, here and in `placesOf`
 function keysOf(event: SessionEvent): string[] {
   if (event.kind === 'tool.use' || event.kind === 'tool.result') return [event.toolUseId, rowId.agentMessage(event.id)];
   if (event.kind === 'assistant.block.complete') return [rowId.text(event.apiMessageId, event.blockIndex), rowId.think(event.apiMessageId, event.blockIndex), cellId.thinking(event.apiMessageId, event.blockIndex)];
   const uuid = uuidOf(event);
-  return [rowId.agentMessage(event.id), rowId.error(event.id), rowId.boundary(event.id), rowId.bashOfEvent(event.id), rowId.localOfEvent(event.id), rowId.userOfEvent(event.id), ...(uuid === null ? [] : [uuid, rowId.bash(uuid), rowId.notice(null, uuid, 0)])];
+  return [rowId.agentMessage(event.id), rowId.error(event.id), rowId.boundary(event.id), rowId.bashOfEvent(event.id), rowId.localOfEvent(event.id), rowId.userOfEvent(event.id), ...arrivalsOf(event), ...(uuid === null ? [] : [uuid, rowId.bash(uuid)])];
 }
 
 // Where each row stands by what it draws, the last of several (an approval row stands beside its message)
@@ -70,7 +74,10 @@ function placesOf(rows: readonly Row[]): { byKey: Map<string, number>; lastOfTur
  */
 function placeOf(uuid: string, state: TranscriptState, places: ReturnType<typeof placesOf>): number | null {
   const of = (events: readonly SessionEvent[], from: number): number | undefined => {
-    for (let i = from; i >= 0; i -= 1) for (const key of keysOf(events[i]!)) if (places.byKey.has(key)) return places.byKey.get(key);
+    for (let i = from; i >= 0; i -= 1) {
+      const drawn = keysOf(events[i]!).flatMap((key) => places.byKey.get(key) ?? []);
+      if (drawn.length > 0) return Math.max(...drawn);
+    }
     return undefined;
   };
   // the turns before `turn`, nearest first: none of its own rows is there
