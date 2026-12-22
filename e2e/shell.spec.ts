@@ -1247,7 +1247,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     expect((await foreign.boundingBox())!.height, 'a 30px row').toBe(30);
     await foreign.click({ button: 'right' });
     await expect(page.getByRole('menu')).toBeVisible();
-    expect(await page.getByRole('menuitem').allTextContents(), 'a foreign-live session offers the opens (I2) with Open in (UX wave U6b-4a), and what moves it between the lists').toEqual(['Open', 'Open in new tab', 'Open in', 'FOREIGN']);
+    expect(await page.getByRole('menuitem').allTextContents(), 'a foreign-live session offers the opens (I2) with Open in (UX wave U6b-4a), and what moves it between the lists').toEqual(['Open', 'Open in new tab', 'Open in', 'Snooze…⌃S', 'Complete⌃X', 'Mark unread']);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
     expect(await noLeftovers(page, tokens.dark), 'no dark colour in the light theme').toEqual([]);
