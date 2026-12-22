@@ -156,19 +156,24 @@ function Words({ listing }: { listing: Listing }) {
   const last = useSessions((s) => s.digests.get(id)?.lastAssistantLine ?? null);
   const line = useLine(listing);
   if (unread.status === 'reading') return <p className="m-0"><QuietSpinner label={STATUS.reading} /></p>;
+  const more = unread.status === 'read' && unread.more && <p className="m-0 text-ui-sm text-fg-muted">{STATUS.more}</p>;
   if (unread.status === 'read' && unread.said.length > 0) {
     return (
-      <div data-unread className="-my-2.5 divide-y divide-border">
-        {unread.said.map((said) => (
-          <div key={said.id} className="transcript-answer text-prose text-fg"><Markdown markdown={said.text} live={false} cache /></div>
-        ))}
-      </div>
+      <>
+        {more}
+        <div data-unread className="-my-2.5 divide-y divide-border">
+          {unread.said.map((said) => (
+            <div key={said.id} className="transcript-answer text-prose text-fg"><Markdown markdown={said.text} live={false} cache /></div>
+          ))}
+        </div>
+      </>
     );
   }
   const waits = placed.why === 'blocked' || placed.why === 'error';
   const words = last === null ? (waits ? null : line) : (previewLine(last, LAST_MAX) ?? last);
   return (
     <>
+      {more}
       {words !== null && <p className="m-0 text-prose text-fg [overflow-wrap:anywhere]">{words}</p>}
       {unread.status === 'failed' && <p className="m-0 text-ui-sm text-fg-muted">{STATUS.unreadable}</p>}
     </>

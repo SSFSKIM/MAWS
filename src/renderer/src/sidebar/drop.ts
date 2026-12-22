@@ -4,7 +4,8 @@
 import { useState, type DragEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Place } from '@shared/triage/place';
-import { complete, moveToWorking, takeBackToAttention } from '../triage/acts';
+import { useSessions } from '../stores/sessions';
+import { complete, moveToWorking, takeBackToAttention, workingRefusal } from '../triage/acts';
 import { placesStore } from '../triage/places';
 import { openSnoozeMenu } from '../triage/SnoozeMenu';
 
@@ -13,6 +14,21 @@ export const SESSION_DRAG_TYPE = 'application/x-maws-session';
 export const LISTED_DRAG_TYPE = 'application/x-maws-listed-session';
 
 export type DropPlace = Exclude<Place, 'none'>;
+
+/** What a session's row carries, in any list: a heading takes it, and a pane where this window holds its record. */
+export function carrySession(event: DragEvent, id: AppSessionId): void {
+  const held = useSessions.getState().records.has(id);
+  event.dataTransfer.setData(held ? SESSION_DRAG_TYPE : LISTED_DRAG_TYPE, id);
+  event.dataTransfer.effectAllowed = held ? 'copyMove' : 'move';
+}
+
+/** Whether a drop there would move the session, for a heading that shows only while it can take what is dragged. */
+export function couldTake(place: DropPlace, id: AppSessionId): boolean {
+  const placed = placesStore.getState().of.get(id)?.placed;
+  if (placed === undefined || (placed.place === place && !placed.quiet)) return false;
+  if (place === 'attention') return placed.place === 'snoozed' || placed.place === 'completed';
+  return place !== 'working' || workingRefusal(id) === null;
+}
 
 export function dropOn(place: DropPlace, id: AppSessionId, heading: HTMLElement): void {
   const placed = placesStore.getState().of.get(id)?.placed;

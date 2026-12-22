@@ -3,11 +3,13 @@
 // marked questions and messages, and the end of a turn the person started. A session no tab shows has none of this in the
 // stores, whose digest keeps one line. So its newest history is asked of the engine host as a tab asks it
 // (`session.events`), only for a session that has something unread and once the selection rests on it: the host then
-// follows that transcript for two minutes. Asking shows the session nowhere and marks nothing read.
+// follows that transcript for two minutes. Asking shows the session nowhere and marks nothing read. The newest window can
+// be one long run of tools, so older ones are asked for until the person's last look is in them, up to a bound; what was
+// not reached is said (`more`), never passed over.
 import { useEffect, useState } from 'react';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId } from '@shared/graph/ids';
-import type { MawsBridge } from '@shared/ipc/schema';
+import type { AppSessionId, EventId } from '@shared/graph/ids';
+import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';
 import { finishedTextOf, messageOfCall } from '@shared/owner/to-human-items';
 import { parse } from '@shared/owner/to-human-parser';
@@ -19,6 +21,7 @@ import { inputOf } from '../triage/places';
 export interface Said { id: string; at: string; text: string }
 
 const MAX = 20; // the newest; a session left for a week is read by opening it
+const WINDOWS = 6; // of about 2 MB each
 
 // The marked parts of a text as Markdown, a question with its choices; null for a text with none
 function markedParts(text: string): string[] | null {
@@ -77,7 +80,7 @@ export function messagesSince(events: readonly SessionEvent[], since: number, ru
     }
   }
   if (!running) settle();
-  return said.filter(({ at }) => Date.parse(at) > since).slice(-MAX);
+  return said.filter(({ at }) => Date.parse(at) > since);
 }
 
 // ---- the read ---------------------------------------------------------------------------------------------------------
@@ -92,7 +95,8 @@ export function unreadSince(id: AppSessionId): { since: number; saidAt: number }
   return saidAt > since ? { since, saidAt } : null;
 }
 
-export type Unread = { status: 'none' } | { status: 'reading' } | { status: 'read'; said: Said[] } | { status: 'failed' };
+interface Read { said: Said[]; more: boolean } // `more`: it may have said something before these
+export type Unread = { status: 'none' } | { status: 'reading' } | ({ status: 'read' } & Read) | { status: 'failed' };
 const NONE: Unread = { status: 'none' };
 const READING: Unread = { status: 'reading' };
 
@@ -100,18 +104,42 @@ export const SETTLE_MS = 200; // arrowing down a list reads nothing of the rows 
 const AGAIN_MS = 700;
 const TRIES = 20; // a transcript the host is still reading through answers nothing yet
 
-const kept = new Map<string, Said[]>(); // by session and last word, so going back to a row reads nothing again
+const kept = new Map<string, Read>(); // by session and last word, so going back to a row reads nothing again
 const KEPT_MAX = 30;
 export const clearUnread = (): void => kept.clear();
 
-async function read(client: MawsBridge, id: AppSessionId, live: () => boolean): Promise<SessionEvent[] | null> {
+type Window = CommandOutput<'session.events'>;
+async function windowOf(client: MawsBridge, id: AppSessionId, before: EventId | null, live: () => boolean): Promise<Window | null> {
+  const newest = before === null && machineOf(id) === client.localMachine;
   for (let tries = 0; tries < TRIES && live(); tries++) {
-    const answer = await client.invoke('session.events', { appSessionId: id, afterSeq: null, limit: null, ...(machineOf(id) === client.localMachine && { provisional: true as const }) });
+    const answer = await client.invoke('session.events', { appSessionId: id, afterSeq: null, limit: null, ...(before !== null && { before }), ...(newest && { provisional: true as const }) });
     if (!answer.ok) return null;
-    if (answer.value.complete || answer.value.events.length > 0 || answer.value.historyUnavailable === true) return answer.value.events;
+    const { complete, events, historyUnavailable, omitted } = answer.value;
+    if (complete || events.length > 0 || historyUnavailable === true || omitted !== undefined) return answer.value;
     await new Promise((resolve) => setTimeout(resolve, AGAIN_MS));
   }
   return null;
+}
+
+// The start of a turn, or words the person put into one: what follows is known to be the person's turn or not
+const settlesTurn = (event: SessionEvent): boolean => event.agentId === null && (event.kind === 'turn.started' || (event.kind === 'user.message' && event.origin === 'human' && !event.isSynthetic));
+
+/** The events back to `since`, with the turn that was open then; null, none could be read. `lost`: an older window could not be, so the answer is not kept. */
+async function read(client: MawsBridge, id: AppSessionId, since: number, live: () => boolean): Promise<{ events: SessionEvent[]; more: boolean; lost: boolean } | null> {
+  let window = await windowOf(client, id, null, live);
+  if (window === null) return null;
+  let events: SessionEvent[] = window.events;
+  let gap = false;
+  for (let n = 1; ; n++) {
+    if (window.events.some((event) => settlesTurn(event) && Date.parse(event.at) <= since)) return { events, more: gap, lost: false };
+    gap ||= window.historyUnavailable === true || window.omitted !== undefined;
+    if (window.earlier === undefined) return { events, more: gap, lost: false };
+    if (n === WINDOWS) return { events, more: true, lost: false };
+    const older = await windowOf(client, id, window.earlier, live);
+    if (older === null) return { events, more: true, lost: true };
+    window = older;
+    events = [...older.events, ...events];
+  }
 }
 
 const sessionsStore = readable(useSessions);
@@ -127,12 +155,19 @@ export function useUnread(id: AppSessionId, running: boolean, client: MawsBridge
     if (key === null || kept.has(key)) return;
     let live = true;
     const timer = setTimeout(() => {
-      void read(client, id, () => live).then((events) => {
-        if (events !== null) {
-          kept.set(key, messagesSince(events, unreadSince(id)?.since ?? Number.POSITIVE_INFINITY, running));
+      const since = () => unreadSince(id)?.since ?? Number.POSITIVE_INFINITY;
+      void read(client, id, since(), () => live).then((answer) => {
+        if (answer === null) {
+          if (live) setAnswer({ key, state: { status: 'failed' } });
+          return;
+        }
+        const said = messagesSince(answer.events, since(), running);
+        const found: Read = { said: said.slice(-MAX), more: answer.more || said.length > MAX };
+        if (!answer.lost) {
+          kept.set(key, found);
           if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value!);
         }
-        if (live) setAnswer({ key, state: events === null ? { status: 'failed' } : { status: 'read', said: kept.get(key)! } });
+        if (live) setAnswer({ key, state: { status: 'read', ...found } });
       });
     }, SETTLE_MS);
     return () => {
@@ -142,5 +177,5 @@ export function useUnread(id: AppSessionId, running: boolean, client: MawsBridge
   }, [key, id, running, client]);
   if (key === null) return NONE;
   const had = kept.get(key);
-  return had !== undefined ? { status: 'read', said: had } : answer?.key === key ? answer.state : READING;
+  return had !== undefined ? { status: 'read', ...had } : answer?.key === key ? answer.state : READING;
 }

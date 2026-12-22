@@ -22,13 +22,13 @@ it('is off at first, says what is copied and where, and copies it only when swit
   b.answers['triage.setTerminalMod'] = (input) => ({ state: (input as { on: boolean }).on ? 'on' : 'off', folder });
   render(<TerminalActs />);
   expect((await row()).getAttribute('aria-checked')).toBe('false');
-  expect(screen.getByText(/Copies MAWS's plugin/).textContent).toContain(folder);
+  expect(screen.getByText(/Copies the maws-triage plugin/).textContent).toContain(folder);
   expect(b.calls.some(({ name }) => name === 'triage.setTerminalMod')).toBe(false);
   fireEvent.click(await row());
-  expect((await screen.findByText(/MAWS's plugin is in/)).textContent).toContain(folder);
+  expect((await screen.findByText(/The maws-triage plugin is in/)).textContent).toContain(folder);
   expect((await row()).getAttribute('aria-checked')).toBe('true');
   fireEvent.click(await row());
-  await screen.findByText(/Copies MAWS's plugin/);
+  await screen.findByText(/Copies the maws-triage plugin/);
   expect(b.calls.filter(({ name }) => name === 'triage.setTerminalMod').map(({ input }) => input)).toEqual([{ on: true }, { on: false }]);
 });
 

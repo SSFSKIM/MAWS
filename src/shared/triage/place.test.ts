@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem } from '../graph/attention';
 import type { HeldState, PersonFacts } from './facts';
-import { coversOf, isAway, owesReminder, placeInputOf, placeOf, QUIET_MS, waitsOf, type PlaceInput, type PlaceSources } from './place';
+import { ANSWER_MS, coversOf, isAway, owesReminder, placeInputOf, placeOf, QUIET_MS, waitsOf, type PlaceInput, type PlaceSources } from './place';
 import { COVERS_NOTHING, type Triage } from './state';
 
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
@@ -182,6 +182,50 @@ describe('the input of a session’s readers', () => {
     expect(after(both, { ...both, waits: waitsOf([{ ...dialog, createdAt: t(0) }], held) })).toBe('snoozed');
     expect(after(both, { ...both, waits: waitsOf([{ ...dialog, id: 'lane-a:s:q2' as never }], held) })).toBe('attention');
     expect(after(both, { ...both, waits: waitsOf([dialog], { ...held, since: t(0) }) })).toBe('attention');
+  });
+
+  // The terminal's status and its bridge's request are stamped by two clocks, some way apart
+  it('keeps a dialog put away under the one name that was known, told later under the other', () => {
+    const held: HeldState = { state: 'waiting', since: t(-2), what: 'input needed' };
+    const request = (id: string, hours: number) => item({ id: `lane-a:s:${id}` as never, createdAt: t(hours) });
+    const waitsNow = (from: PlaceSources) => placeInputOf(from).waits;
+    const after = (before: PlaceSources, waits: PlaceInput['waits']) => place({ waits, triage: triage('snoozed', { covers: coversOf(placeInputOf(before)) }) });
+    const terminal = sources({ held });
+    const q1 = request('q1', -1.999);
+    const both = sources({ held }, { items: [q1] });
+    // the terminal's word first, then its bridge comes back
+    expect(after(terminal, waitsNow(both))).toBe('snoozed');
+    expect(after(terminal, waitsNow(sources({}, { items: [q1] })))).toBe('snoozed');
+    // the bridge's request first, then the terminal's word alone
+    expect(after(sources({}, { items: [q1] }), waitsNow(terminal))).toBe('snoozed');
+    expect(after(both, waitsNow(terminal))).toBe('snoozed');
+    // what opened after the act, a second one beside it, and one that took the place of a request they saw are news
+    expect(after(terminal, waitsNow(sources({ held }, { items: [request('q2', -0.5)] })))).toBe('attention');
+    expect(after(terminal, waitsNow(sources({ held }, { items: [q1, request('q2', -1.5)] })))).toBe('attention');
+    expect(after(both, waitsNow(sources({ held }, { items: [request('q2', -1.5)] })))).toBe('attention');
+    expect(after(sources({}, { items: [q1] }), waitsNow(sources({ held: { ...held, since: t(-0.5) } })))).toBe('attention');
+    expect(after(sources({}, { items: [q1] }), waitsNow(sources({ held: { ...held, since: null } })))).toBe('attention');
+  });
+
+  it('counts an answer its turn may go on from once the turn is over', () => {
+    const answered = person({ answer: { uuid: 'u' as never, at: new Date(NOW - 1000).toISOString() } });
+    const at = (more: Partial<PlaceSources>, over: Partial<PlaceSources['record']> = {}, now = NOW) => placeOf(placeInputOf(sources({ person: answered, ...over }, more)), now);
+    expect(at({ running: false })).toMatchObject({ place: 'attention', why: 'addressed' });
+    expect(at({ running: null }).place).toBe('attention'); // nothing says that it runs
+    // running: its hooks may, or a command it left in the background, which must not keep the answer from them
+    const due = NOW - 1000 + ANSWER_MS;
+    expect(at({ running: true })).toMatchObject({ place: 'working', changesAt: due });
+    expect(at({ running: true }, {}, due).place).toBe('attention');
+    // a terminal's own status tells the two apart
+    const held = (state: HeldState['state']) => ({ held: { state, since: null, what: null } });
+    expect(at({ running: true }, held('busy'), due).place).toBe('working');
+    expect(at({ running: true }, held('shell')).place).toBe('attention');
+    // a message sent before it stands
+    expect(at({ running: true }, { person: { ...answered, addressed: { uuid: 'm' as never, at: t(-1) } } })).toMatchObject({ place: 'attention', since: NOW - HOUR });
+    // completed on that answer, it stays so when the turn ends there
+    const input = placeInputOf(sources({ person: answered }, { running: true }));
+    const completed = triage('completed', { at: t(0), covers: coversOf(input) });
+    expect(placeOf(placeInputOf(sources({ person: person({ addressed: answered.answer! }) }, { triage: completed })), NOW).place).toBe('completed');
   });
 
   it('reads what it does not know as something to look at', () => {

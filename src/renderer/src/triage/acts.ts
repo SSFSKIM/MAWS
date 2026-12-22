@@ -51,7 +51,19 @@ function standingOf(id: AppSessionId): number | null {
   return kept !== undefined && placed !== undefined && !placed.quiet && placed.place === kept.state ? kept.revision : null;
 }
 
-async function act(id: AppSessionId, wanted: Pick<Triage, 'state' | 'until'> & { state: 'snoozed' | 'completed' | 'open' }, covers: Triage['covers'], text: (title: string) => string, unchanged?: (title: string) => string): Promise<boolean> {
+// The last act on each session that is not answered yet. A row is drawn as if it were made, and it may still be refused.
+const underway = new Map<AppSessionId, Promise<boolean>>();
+function act(...of: Parameters<typeof make>): Promise<boolean> {
+  const [id] = of;
+  const made = make(...of);
+  const ended = () => {
+    if (underway.get(id) === made) underway.delete(id);
+  };
+  underway.set(id, made);
+  void made.then(ended, ended);
+  return made;
+}
+async function make(id: AppSessionId, wanted: Pick<Triage, 'state' | 'until'> & { state: 'snoozed' | 'completed' | 'open' }, covers: Triage['covers'], text: (title: string) => string, unchanged?: (title: string) => string): Promise<boolean> {
   const title = titleOf(id);
   if (useTriage.getState().unavailable) {
     fail(TOLD.older);
@@ -121,18 +133,8 @@ export function takeBackToAttention(id: AppSessionId): Promise<boolean> {
   return Promise.resolve(false);
 }
 
-/** Archives the session, the existing sheet asking first while it runs or may run: that ends its process. */
-export async function archive(id: AppSessionId): Promise<boolean> {
-  const title = titleOf(id);
-  if (inputOf(id)?.running !== false) {
-    openDialog({ kind: 'archive', appSessionId: id });
-    return false;
-  }
-  const answer = await archiveSession(id);
-  if (!('archived' in answer)) {
-    fail('error' in answer ? answer.error : answer.skipped);
-    return false;
-  }
+/** Says that a session was archived, with its way back to the list and the place it had. A process that was stopped stays so. */
+export function sayArchived(id: AppSessionId, title: string): void {
   say(TOLD.archived(title), remember({
     title,
     back: async () => {
@@ -142,11 +144,37 @@ export async function archive(id: AppSessionId): Promise<boolean> {
       return true;
     },
   }));
+}
+
+const isCompleted = (id: AppSessionId): boolean => placesStore.getState().of.get(id)?.placed.place === 'completed';
+
+/**
+ * Archives the session at once where nothing of it is live. While it runs or may run, or where the service finds a live
+ * process this window took to be at rest, the existing sheet asks first: archiving ends that process. A session drawn as
+ * completed is archived only once the completion is made and still holds.
+ */
+export async function archive(id: AppSessionId): Promise<boolean> {
+  const title = titleOf(id);
+  const completed = isCompleted(id);
+  const pending = underway.get(id);
+  if (pending !== undefined && (!(await pending) || (completed && !isCompleted(id)))) return false;
+  const ask = () => {
+    openDialog({ kind: 'archive', appSessionId: id });
+    return false;
+  };
+  if (inputOf(id)?.running !== false) return ask();
+  const answer = await archiveSession(id, { onlyIfIdle: true });
+  if (!('archived' in answer)) {
+    if (answer.live) return ask();
+    fail('error' in answer ? answer.error : answer.skipped);
+    return false;
+  }
+  sayArchived(id, title);
   return true;
 }
 
 /** `⌃X`, and the row's second button: complete, and once completed, archive. */
-export const completeOrArchive = (id: AppSessionId): Promise<boolean> => (placesStore.getState().of.get(id)?.placed.place === 'completed' ? archive(id) : complete(id));
+export const completeOrArchive = (id: AppSessionId): Promise<boolean> => (isCompleted(id) ? archive(id) : complete(id));
 
 const TEXT = 'input, textarea, select, iframe, [contenteditable]:not([contenteditable="false"])';
 /** Edit › Undo takes back the last act while the keyboard is in no text field. */

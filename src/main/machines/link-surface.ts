@@ -3,7 +3,9 @@
 // `mawsd` (P5 O3-D M6: its services front answers it; O6's stand-in is gone) and for O7's channels.
 //
 // - Commands: every command whose route class is not `client` (src/shared/ipc/routes.ts), and no `internal` one (main's
-//   own, which no caller holds), each presented with owner `machine` and its own schemas.
+//   own, which no caller holds), each presented with owner `machine` and its own schemas. The attention sidebar's
+//   `triage.*` are none of it: they are one person's view of their sessions, kept for the app they sit at, and another
+//   profile's `mawsd` refuses them of a link as well (src/mawsd/front.ts, APP_COMMANDS).
 // - Events: the link events, whose payload names a session, a pty or a path in a session's checkout, or reports the
 //   machine's engine or pty host. Every other event is the app's own until the child that spans its surface moves it.
 //   `ownerChannel.changed` is a link event: its payload names its session (`appSessionId`).
@@ -11,6 +13,7 @@
 // Main-owned schemas cross the link outside the wire manifest (the O6 document's Constraints, "The wire"), so a link joins
 // two profiles of one build; cross-build machine links come when O3 brings the moved namespaces into the manifest.
 import { gradeOf } from '@shared/ipc/grades';
+import { commands as TRIAGE_COMMANDS } from '@shared/ipc/names/triage';
 import { REGISTRY, type WireRegistry } from '@shared/ipc/registry';
 import { routeOf } from '@shared/ipc/routes';
 import type { CommandName, EventName } from '@shared/ipc/schema';
@@ -44,9 +47,11 @@ const eventNames = Object.keys(REGISTRY.events) as EventName[];
 export const LINK_EVENTS: readonly EventName[] = eventNames.filter(placedBy(LINK_RULES));
 export const CLIENT_EVENTS: readonly EventName[] = eventNames.filter(placedBy(CLIENT_RULES));
 
+const OWN_APP: ReadonlySet<string> = new Set(TRIAGE_COMMANDS);
+
 // Whether a command crosses a machine link.
 export function onLink(name: string): boolean {
-  if (!Object.hasOwn(REGISTRY.commands, name) || REGISTRY.mainOnly.has(name)) return false;
+  if (!Object.hasOwn(REGISTRY.commands, name) || REGISTRY.mainOnly.has(name) || OWN_APP.has(name)) return false;
   return routeOf(name as CommandName) !== 'client' && gradeOf(name) !== 'internal';
 }
 

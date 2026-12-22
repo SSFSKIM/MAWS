@@ -23,7 +23,7 @@ export async function commitLayout(client: MawsBridge, entries: Entry[]): Promis
 
 // The Projects page at one project's list, which is stored beside the page (`projects.open`) and not in it: the build
 // before it reads the page strictly.
-const openProjectOf = (page: Destination | null): string | null => (page?.kind === 'projects' ? (page.project ?? null) : null);
+export const openProjectOf = (page: Destination | null): string | null => (page?.kind === 'projects' ? (page.project ?? null) : null);
 
 /** Every key this build keeps, as this state is stored: null for one the file should not hold. */
 export function storedLayout(state: LayoutState): Map<LayoutKey, unknown> {

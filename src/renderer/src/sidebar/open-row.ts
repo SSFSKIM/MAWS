@@ -21,14 +21,28 @@ const heldHere = (id: AppSessionId): boolean => useSessions.getState().records.h
 export function openRow(id: AppSessionId, { here = false }: { here?: boolean } = {}): boolean {
   const oldest = waitingItem(selectPendingOf(useAttention.getState(), id))?.oldest;
   const waits = oldest !== undefined && !isBoardItem(oldest.id);
+  // Another machine's goes through its lane's opener whether its record is held or not: the opener also tries again for one
+  // whose stream has ended
   const open = (session: AppSessionId): boolean => {
-    if (!heldHere(session)) {
-      if (!openListed(session, here ? { here } : undefined)) return false;
-    } else useLayout.getState().openSession(session, { here });
+    if (!openListed(session, here ? { here } : undefined)) {
+      if (!heldHere(session)) return false;
+      useLayout.getState().openSession(session, { here });
+    }
     if (waits && !here) useLayout.getState().goToChat(session);
     return true;
   };
   if (!waits) return open(id);
+  // Another machine's goes through its lane's opener whether its record is held or not: the opener also tries again for one
+  // whose stream has ended
+  const open = (session: AppSessionId): boolean => {
+    if (openListed(session, here ? { here } : undefined)) return true;
+    if (!heldHere(session)) return false;
+    useLayout.getState().openSession(session, here ? { here } : {});
+    return true;
+  };
+  if (here) return open(id);
+  const oldest = waitingItem(selectPendingOf(useAttention.getState(), id))?.oldest;
+  if (oldest === undefined || isBoardItem(oldest.id)) return open(id);
   const anchor = ownerAnchorOf(oldest);
   if (anchor !== null) {
     openAnchor(id, anchor, open);

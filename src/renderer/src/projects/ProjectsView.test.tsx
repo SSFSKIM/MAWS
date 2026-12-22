@@ -1,6 +1,6 @@
 // The Projects page as a person uses it (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The Projects
 // page and one project's list"): the grid, taking projects out of it and back, and one project's list of sessions.
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
@@ -20,6 +20,7 @@ import { useNotices } from '../stores/notices';
 import { resetShellStores } from '../test-support/shell-stores';
 import { undoLast } from '../triage/acts';
 import { selectFiling } from '../triage/places';
+import { SnoozeMenuHost } from '../triage/SnoozeMenu';
 import { useTriage } from '../triage/store';
 import { ProjectsView } from './ProjectsView';
 import { ProjectTitle } from './ProjectTitle';
@@ -95,6 +96,15 @@ describe('the grid', () => {
     expect(within(drawn).getByText('Which layout for the sidebar?')).toBeTruthy();
     expect(within(drawn).getByText('needs you', { exact: false })).toBeTruthy();
     expect(card(/^canvas/).getAttribute('aria-label')).toContain('No sessions yet');
+  });
+
+  it('draws a project added or taken out while no session changes', () => {
+    hold([place('orchard')], [{ name: 'new-layout', in: 'orchard', ago: 3 }]);
+    render(<Page />);
+    act(() => useSessions.setState((s) => ({ projects: new Map(s.projects).set(pid('harbour'), place('harbour')) })));
+    expect(cardNames('Nothing open')).toEqual(['harbour']);
+    act(() => useSessions.setState((s) => ({ projects: new Map(s.projects).set(pid('harbour'), place('harbour', { hidden: true })) })));
+    expect(screen.queryByRole('list', { name: 'Nothing open' })).toBeNull();
   });
 
   it('finds a project by its name or its folder, and Esc in the field brings them all back', async () => {
@@ -313,5 +323,75 @@ describe('a project’s list', () => {
     act(() => useSessions.setState((s) => ({ digests: new Map(s.digests).set(sid('first'), { ...s.digests.get(sid('first'))!, activity: 'Running the unit tests' }) })));
     expect(row(/^first/).textContent).toContain('Running the unit tests');
     expect(row(/^second/)).toBe(before);
+  });
+
+  const list = () => document.querySelector<HTMLElement>('[data-project-list]')!;
+  const heading = (name: string) => screen.queryByRole('button', { name: new RegExp(`^${name}`) });
+  const under = (name: string) => within(screen.getByRole('grid', { name })).getAllByRole('row').map((one) => one.getAttribute('aria-label')!.split(',')[0]);
+  const lift = async (name: RegExp) => {
+    const data = new Map<string, string>();
+    const dataTransfer = { types: [] as string[], effectAllowed: '', dropEffect: '', setData: (type: string, value: string) => void (data.set(type, value), dataTransfer.types.push(type)), getData: (type: string) => data.get(type) ?? '' };
+    fireEvent.dragStart(row(name), { dataTransfer });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    return dataTransfer;
+  };
+
+  it('says that a session comes to need the person while the pointer is in the list, moves no row, and lists it once they leave', () => {
+    orchard([{ name: 'first', in: 'orchard', ago: 1 }, { name: 'second', in: 'orchard', ago: 2 }]);
+    openList();
+    render(<Page />);
+    fireEvent.pointerEnter(list());
+    asks('second', 'Which one?');
+    expect(under('Working')).toEqual(['first', 'second']);
+    expect(screen.getByRole('heading', { level: 2, name: 'Needs attention 1 1 new' })).toBeTruthy();
+    fireEvent.pointerLeave(list());
+    expect([under('Needs attention'), under('Working')]).toEqual([['second'], ['first']]);
+    fireEvent.pointerEnter(list());
+    asks('first', 'And this?');
+    expect(heading('Needs attention')!.textContent).toBe('Needs attention21 new');
+    expect(under('Needs attention')).toEqual(['second']);
+  });
+
+  it('takes a dragged row on a heading, an empty one that could take it shown for as long as it is dragged', async () => {
+    orchard([{ name: 'asks', in: 'orchard', ago: 1 }, { name: 'open', in: 'orchard', ago: 2 }]);
+    asks('asks', 'Which one?');
+    openList();
+    render(<Page />);
+    const carried = await lift(/^open/);
+    expect([carried.types, carried.getData('application/x-maws-session')]).toEqual([['application/x-maws-session'], sid('open')]);
+    expect(heading('Snoozed')).toBeTruthy();
+    const completed = heading('Completed')!;
+    fireEvent.dragOver(completed, { dataTransfer: carried });
+    expect(completed.dataset.drop).toBe('true');
+    fireEvent.drop(completed, { dataTransfer: carried });
+    await waitFor(() => expect(under('Completed')).toEqual(['open']));
+    expect(heading('Snoozed')).toBeNull();
+    // Working would refuse one that waits for an answer, so it is not offered
+    await lift(/^asks/);
+    expect([heading('Working'), heading('Snoozed') !== null]).toEqual([null, true]);
+    fireEvent.dragEnd(row(/^asks/));
+    expect(heading('Snoozed')).toBeNull();
+  });
+
+  it('refuses a session that waits on Working, with the reason', async () => {
+    orchard([{ name: 'asks', in: 'orchard', ago: 1 }, { name: 'open', in: 'orchard', ago: 2 }]);
+    asks('asks', 'Which one?');
+    openList();
+    render(<Page />);
+    fireEvent.drop(heading('Working')!, { dataTransfer: await lift(/^asks/) });
+    expect(under('Needs attention')).toEqual(['asks']);
+    expect(useNotices.getState().notices.at(-1)?.text).toBe('It waits for your answer. Answer it, or snooze it.');
+  });
+
+  it('opens the snooze menu from a row’s own context menu, with no copy of it in the sidebar, and gives the row the keyboard back', async () => {
+    const user = userEvent.setup();
+    orchard([{ name: 'first', in: 'orchard', ago: 1 }]);
+    openList();
+    render(<><Page /><SnoozeMenuHost /></>);
+    fireEvent.contextMenu(row(/^first/));
+    await user.click(await screen.findByRole('menuitem', { name: /^Snooze…/ }));
+    expect(await screen.findByRole('dialog', { name: 'Snooze first' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(document.activeElement).toBe(row(/^first/)));
   });
 });

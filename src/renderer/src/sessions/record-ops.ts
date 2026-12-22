@@ -35,8 +35,9 @@ export const titleOf = (appSessionId: AppSessionId): string => {
 // A session on another machine (the UX wave, U9): what this window does to one is noted in the sessions store at once.
 export const onAnotherMachine = (appSessionId: AppSessionId): boolean => isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
 
-// `session.archive`: archived, or the refusal in words (a foreign holder; under `onlyIfIdle`, a session live by now).
-export async function archiveSession(appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean } = {}): Promise<{ archived: true } | { skipped: string } | { error: string }> {
+// `session.archive`: archived, or the refusal in words (a foreign holder; under `onlyIfIdle`, a session live by now, which
+// `live` marks on any machine, so the caller can ask before ending its process).
+export async function archiveSession(appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean } = {}): Promise<{ archived: true } | { skipped: string; live?: true } | { error: string; live?: true }> {
   const result = await ipc.invoke('session.archive', { appSessionId, ...(opts.onlyIfIdle ? { onlyIfIdle: true } : {}) });
   if (!result.ok) return { error: result.error.message };
   const outcome = result.value;
@@ -47,9 +48,10 @@ export async function archiveSession(appSessionId: AppSessionId, opts: { onlyIfI
     return { archived: true };
   }
   // the UX wave, U9 (UC-7.5's second table): another machine's typed refusal reads as the act not done
-  if (onAnotherMachine(appSessionId)) return { error: failureWords('session.archive', remoteArchiveRefusal(outcome)) };
+  const live = outcome.status === 'skipped_live' ? { live: true as const } : {};
+  if (onAnotherMachine(appSessionId)) return { error: failureWords('session.archive', remoteArchiveRefusal(outcome)), ...live };
   if (outcome.status === 'skipped_ineligible') return { skipped: 'Session is no longer eligible for archive' };
-  if (outcome.status === 'skipped_live') return { skipped: holderWords(outcome.holder) };
+  if (outcome.status === 'skipped_live') return { skipped: holderWords(outcome.holder), ...live };
   return { error: `Held by ${holderWords(outcome.holder)}; archive it where it runs` };
 }
 
