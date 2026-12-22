@@ -14,7 +14,6 @@ import { registerSessionCreator } from '../keymap/actions-runtime';
 import { registerSessionActions } from '../sessions/actions';
 import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { useAttention } from '../stores/attention';
-import { useComposerStore } from '../stores/composer';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { useNotices } from '../stores/notices';
