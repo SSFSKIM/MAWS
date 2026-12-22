@@ -163,7 +163,7 @@ describe('the order with nothing typed', () => {
       expect(PANELS.indexOf('fork')).toBe(PANELS.indexOf('rewind') + 1);
       expect(names(items).filter((n) => n === 'agents')).toHaveLength(1);
       // then the engine's entries in its order, the panels and the hidden ones left out: its eighteen bundled skills
-      // come first, so the fourteen rows after the panels are those of them that can run here (`doctor` is terminal-only)
+      // come first, so the thirteen rows after the panels are those of them that can run here (`doctor` is terminal-only)
       const engine = catalog.commands.map((c) => c.name).filter((n) => !everyPanel.has(n) && !n.startsWith('__') && !catalog.terminalOnly.includes(n));
       expect(names(rows.slice(PANELS.length))).toEqual(engine.slice(0, ROW_LIMIT - PANELS.length));
       expect(rows.at(-1)!.name).toBe('claude-api');
