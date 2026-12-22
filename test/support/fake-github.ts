@@ -1,12 +1,6 @@
 // A stand-in for GitHub as `gh` answers it, for the pull requests' suites and app runs: it holds invented repositories
 // and pull requests, answers the documents `src/main/pulls/queries.ts` asks by their operation, applies the acts, and
 // refuses what GitHub refuses. Nothing here reaches a network.
-//
-// Run by itself (`node fake-github.ts <directory> …gh's arguments`, which an app run's `gh` does), it reads and writes
-// `<directory>/state.json` and appends each call to `<directory>/calls.log`, one JSON line each.
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 type Json = Record<string, unknown>;
 
@@ -274,34 +268,4 @@ export function answer(state: FakeState, argv: readonly string[], input: string)
   const text = log === null ? undefined : state.logs[log[1]!];
   if (text?.includes('\u001B') === true && !argv.includes('--allow-escape-sequences')) return fails('the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\n');
   return text === undefined ? fails('gh: Not Found (HTTP 404)\n', 1, JSON.stringify({ message: 'Not Found', status: '404' })) : { code: 0, stdout: text, stderr: '' };
-}
-
-/** The executable `gh` of an app run: this file, run by the `node` named, over a directory's state. */
-export const ghScript = (node: string, file: string, directory: string): string => `#!/bin/sh\nexec '${node}' --experimental-strip-types --disable-warning=ExperimentalWarning '${file}' '${directory}' "$@"\n`;
-
-const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [directory, ...argv] = process.argv.slice(2) as [string, ...string[]];
-  const input = argv.includes('--input') ? readFileSync(0, 'utf8') : '';
-  const lock = join(directory, 'lock');
-  for (;;) {
-    try {
-      mkdirSync(lock);
-      break;
-    } catch {
-      pause(5);
-    }
-  }
-  try {
-    const file = join(directory, 'state.json');
-    const state = JSON.parse(readFileSync(file, 'utf8')) as FakeState;
-    const said = answer(state, argv, input);
-    writeFileSync(file, JSON.stringify(state));
-    appendFileSync(join(directory, 'calls.log'), `${JSON.stringify({ argv, input })}\n`);
-    process.stdout.write(said.stdout);
-    process.stderr.write(said.stderr);
-    process.exitCode = said.code;
-  } finally {
-    rmSync(lock, { recursive: true, force: true });
-  }
 }

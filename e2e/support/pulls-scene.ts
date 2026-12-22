@@ -1,6 +1,6 @@
 // Invented pull requests to try the Pull requests page on (docs/doperpowers/specs/2026-12-22-pull-requests-design.md):
-// three projects whose repositories a stand-in `gh` answers for (test/support/fake-github.ts, run by the app as its
-// `gh`), the sessions of support/attention-profile.ts on some of their branches, and one running session whose replayed
+// three projects whose repositories a stand-in `gh` answers for (test/support/fake-github.ts, run by the app as
+// its `gh`, ./fake-gh.mts), the sessions of support/attention-profile.ts on some of their branches, and one running session whose replayed
 // engine reports creating a pull request. Nothing here reaches GitHub: the only `gh` the app is given is this one, and
 // each checkout's git rewrites `https://github.com/` to a folder of the scene.
 //
@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
-import { ghScript, github, oid, pull, repository, type FakePull, type FakeState } from '../../test/support/fake-github';
+import { github, oid, pull, repository, type FakePull, type FakeState } from '../../test/support/fake-github';
 import { isolatedGitEnv } from '../../test/support/git-env';
 import { addProjects, seedAttentionProfile, type AttentionProfile, type SeedSession } from './attention-profile';
 import { invoke, launchReady, turnsJournal, value } from './c7-replay';
@@ -28,6 +28,7 @@ const PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 export const MAKER = 'own-tabs'; // the session whose engine created `fernhill/orchard` #128
 
 const SESSIONS: (SeedSession & { branch?: string })[] = [
+  { project: 'orchard', title: MAKER, standing: 'open', ago: 4 * MIN, says: 'Opened the pull request.', branch: 'own-tabs' },
   { project: 'orchard', title: 'agent-rows', standing: 'open', ago: 22 * MIN, says: 'The rows are in.', branch: 'agent-rows' },
   { project: 'orchard', title: 'transcript-index', standing: 'open', ago: 50 * MIN, says: 'Ready to merge.', branch: 'transcript-index' },
   { project: 'harbour', title: 'tide-model', standing: 'open', ago: 40 * MIN, says: 'The faster one holds up.', branch: 'tide-model' },
@@ -128,7 +129,7 @@ export function pullsScene(): PullsScene {
   for (const directory of [home, hub, bin]) mkdirSync(directory);
   writeFileSync(join(hub, 'state.json'), JSON.stringify(invented(Date.now())));
   const gh = join(bin, 'gh');
-  writeFileSync(gh, ghScript(process.execPath, join(REPO_ROOT, 'test/support/fake-github.ts'), hub));
+  writeFileSync(gh, `#!/bin/sh\nexec '${process.execPath}' --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON '${join(REPO_ROOT, 'e2e/support/fake-gh.mts')}' '${hub}' "$@"\n`);
   chmodSync(gh, 0o755);
   const git = (cwd: string, ...args: string[]) => execFileSync('/usr/bin/git', ['-c', 'user.name=MAWS e2e', '-c', 'user.email=e2e@example.test', ...args], { env: isolatedGitEnv(), cwd, stdio: 'ignore' });
   let profile: AttentionProfile | undefined;
@@ -179,11 +180,10 @@ export function pullsScene(): PullsScene {
       await expect.poll(async () => value(await invoke(page, 'session.list', {})).sessions.length, { timeout: 60_000 }).toBe(SESSIONS.length);
       await addProjects(page, profile!);
       const cwd = join(home, 'code', 'orchard');
-      const project = value(await invoke(page, 'session.projects.list', undefined)).projects.find(({ directory }) => directory === cwd)!;
-      const { appSessionId } = value(await invoke(page, 'session.create', { projectId: project.id, location: { kind: 'directory', path: cwd } }));
-      value(await invoke(page, 'session.rename', { appSessionId, title: MAKER }));
+      const appSessionId = value(await invoke(page, 'session.list', {})).sessions.find(({ engineSessionId }) => engineSessionId === profile!.ids.get(MAKER))!.appId;
       await launchReady(page, appSessionId, creation(root, 'https://github.com/fernhill/orchard/pull/128'), { cwd });
       await expect.poll(async () => value(await invoke(page, 'session.list', {})).sessions.find(({ appId }) => appId === appSessionId)?.pullRequests?.length ?? 0, { message: 'the creation is kept' }).toBe(1);
+      value(await invoke(page, 'session.rename', { appSessionId, title: MAKER })); // the replay writes no transcript to be named by
       await clearToasts(page);
       await sidebarOf(page).getByRole('button', { name: 'Pull requests' }).click();
       await expect(page.getByRole('grid', { name: 'Ready to merge' })).toBeVisible();

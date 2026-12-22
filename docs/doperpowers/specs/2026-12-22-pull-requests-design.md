@@ -12,8 +12,8 @@ The approved drawing is [the clickable mockup](../../../mockups/pull-requests.ht
 
 - [x] (2026-12-22) Mockup approved by the owner.
 - [x] (2026-12-22) Architectural review of this document: page and phases sound; nine findings on what GitHub really promises, on whose pull request it is, and on who may read. Folded in, two of them differently than proposed (merge when checks pass, and waking an idle session).
-- [ ] G1 — reading: one pull request, and the list.
-- [ ] G2 — acting.
+- [x] (2026-12-22) G1 — reading: one pull request, and the list.
+- [ ] G2 — acting: built, being checked in the app and reviewed.
 - [ ] G3 — in a session: tab, links, mark (needs `ux-session-tabs` M2).
 - [ ] Review, checks on GitHub, pictures.
 
