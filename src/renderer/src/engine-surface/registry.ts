@@ -333,8 +333,8 @@ const PROBE_FOLLOW_MS = 150;
 // mod's state write tells it only up to 100 ms later that the drawing is stale (2.1.337 cli.pretty.js:216006, 1688320;
 // the same seen on 2.1.355), so a plain ask here can bring the drawing from before the input. Its reuse is keyed by the
 // viewport's columns among others: a probe asks one or two columns past the place's own, never the last ask's, and is
-// evaluated. Its tree is not drawn. It does retire the handles of the one on screen (the engine keeps those a second
-// more), so the ordinary ask follows as the probes stop.
+// evaluated. Its tree is not drawn. Where it differs it does retire the handles of the one on screen, so the ordinary ask
+// follows as the probes stop; until then the engine finds a field again by its key and place (actions.ts).
 export async function probeSite(address: SiteAddress): Promise<SurfaceNode | null> {
   const key = siteKey(address);
   const entry = entries.get(key);

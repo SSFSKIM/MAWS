@@ -9,6 +9,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { IpcError, IpcErrorCode } from '@shared/ipc/errors';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { isUnsent } from '@shared/ipc/unsent';
+import { useSessions } from '../stores/sessions';
 import { namePress } from './presses';
 import { isResting, restedNode } from './registry';
 import type { Press, SurfaceNode } from './tree';
@@ -29,9 +30,15 @@ export interface Within {
   resting(): boolean;
 }
 
-// The site a field's re-resolution names: one of the wire's closed set, else none (the element's plugin and handle still
-// address it).
-const resolvedBy = (site: Site) => (isRenderSiteOnly(site.component) ? {} : { component: site.component, instanceId: site.instanceId });
+// Where a field stands, by which the engine finds it again under its key once a redraw has retired the handle it was sent
+// with. A place outside the wire's closed set goes as `site`, to a host that lists it (one of an earlier build refuses the
+// whole request); the engine's `ui_input` and `ui_select` name neither of UNNAMED, and refuse one that does (2.1.337).
+const UNNAMED: ReadonlySet<AskedSite> = new Set(['CommandRow', 'AbovePromptList']);
+function resolvedBy({ appSessionId, component, instanceId }: Site) {
+  if (!isRenderSiteOnly(component)) return { component, instanceId };
+  const places = useSessions.getState().engine.get(appSessionId)?.uiSurface?.places;
+  return places?.includes(component) && !UNNAMED.has(component) ? { site: component, instanceId } : {};
+}
 
 const warn = (what: string, result: { ok: boolean; error?: { message: string } }): void => {
   if (!result.ok) console.warn(`[engine-surface] ${what} not sent: ${result.error?.message ?? 'unknown error'}`);
