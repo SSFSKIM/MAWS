@@ -1723,11 +1723,11 @@ function callsFrom(w: World, sess: Session, from: number): { name: string; resul
   }
   return calls.map(({ name, result, failed }) => ({ name, result, failed }));
 }
-/** What a session's launch was served: its last spawn row's set and whether it is a sheet launch (MAWS_QUESTION_SHEET, SMINOS_HOME). */
+/** What a session's launch was served: its last spawn row's set and whether it is a sheet launch (MAWS_QUESTION_SHEET; its
+ * settings' SMINOS_HOME says nothing of that, since every launch names it from MAWS #974). */
 function servedOf(w: World, sess: Session) {
   const spawn = spawnRows(journal(w, sess)).at(-1)!;
-  const settingsEnv = (settingsOfSpawn(spawn) as { env?: Record<string, string> } | null)?.env ?? {};
-  return { question: (spawn.mawsTools as { question?: string } | undefined)?.question ?? null, proof: spawn.envKeys?.includes('MAWS_QUESTION_SHEET') ?? false, home: Object.keys(settingsEnv).includes('SMINOS_HOME') };
+  return { question: (spawn.mawsTools as { question?: string } | undefined)?.question ?? null, proof: spawn.envKeys?.includes('MAWS_QUESTION_SHEET') ?? false };
 }
 
 test('scene 18: a new chat set to MAWS’s ask is served the sheet and no ask: its init, its requests and its spawn say so; it asks on its sheet (C7)', async ({ w }) => {
@@ -1736,7 +1736,7 @@ test('scene 18: a new chat set to MAWS’s ask is served the sheet and no ask: i
     await until('V asked on its sheet', TURN_MS, () => state(w, v).questions.length === 1 || null);
     await idle(w, v);
     const served = servedOf(w, v);
-    expect(served, 'the launch is served the engine’s question tool, as a sheet launch').toEqual({ question: 'engine', proof: true, home: true });
+    expect(served, 'the launch is served the engine’s question tool, as a sheet launch').toEqual({ question: 'engine', proof: true });
     const inits = initTools(w, v);
     expect(inits.length, 'an init frame').toBeGreaterThan(0);
     expect(inits.at(-1), 'its init lists no ask').not.toContain('mcp__maws__ask');
@@ -1778,7 +1778,7 @@ test('scene 19: before the flip (the e2e seam): three sessions set to MAWS are s
       await show(w, x);
       const form = w.page.locator('[data-region="main"] section.transcript-ask').last().locator('.transcript-ask-form [data-hover-ask]');
       await expect(form, `${name}: the ask in its form`).toBeVisible({ timeout: TURN_MS });
-      expect(servedOf(w, x), `${name}: served ask, not a sheet launch`).toEqual({ question: 'maws', proof: false, home: false });
+      expect(servedOf(w, x), `${name}: served ask, not a sheet launch`).toEqual({ question: 'maws', proof: false });
       expect(toolNames(mainRequestsOf(w, x)[0]!), `${name}: its first request offers ask`).toContain('mcp__maws__ask');
       expect(supplementOf(mainRequestsOf(w, x)[0]!), `${name}: its prompt carries the supplement for ask`).toBe('ask (3)');
       await form.getByRole('radio', { name: 'Yes' }).click();
@@ -1857,7 +1857,7 @@ test('scene 20: real model: after the flip each of the three, resumed, asks thro
     }
     const count = (vs: Record<string, unknown>[]) => vs.filter((v) => v.askedThroughSheet === true && (v.otherQuestionCalls as string[]).length === 0).length;
     log('s20/verdicts', { throughSheet: { control: count(control), resumed: count(resumed) }, control, resumed });
-    for (const v of [...control, ...resumed]) expect(v.served, `${String(v.session)}: a sheet launch, served no ask`).toEqual({ question: 'engine', proof: true, home: true });
+    for (const v of [...control, ...resumed]) expect(v.served, `${String(v.session)}: a sheet launch, served no ask`).toEqual({ question: 'engine', proof: true });
     for (const v of resumed) {
       expect(v.askedThroughSheet, `${String(v.session)} asked through its sheet`).toBe(true);
       expect(v.otherQuestionCalls, `${String(v.session)} asked no other way first`).toEqual([]);
