@@ -20,9 +20,9 @@ Desktop's behaviour is the baseline, and where the comparison showed Desktop its
 
 - **The engine is unmodified** (charter D-1). A wire claim is checked against the engine's source or a probe, not against this document.
 - **Light default, tokens only.** A mod's own colour is the one exception, and only inside what the mod draws or through the theme path.
-- **A mod never reaches the person's decisions.** Permission requests, plan and question cards of MAWS, their buttons, and the undo of a mod's look are drawn in MAWS's own colours, whatever a mod sets. A mod's drawing cannot cover them.
+- **A mod never reaches the person's decisions.** Permission requests and plan cards are not a place a mod draws, and they, MAWS's question card and the undo of a mod's look keep MAWS's own colours whatever a mod sets. A drawing never paints outside its own place, so it cannot cover them. A mod may draw a question (charter, R3, 2026-10-02); where MAWS's own card stands inside that drawing, nothing around it can move, blur, dim, clip or hide it.
 - **A mod's code never runs in the renderer's own realm.** Trees are data, validated node by node; `Client` code runs in a sandboxed frame with no network, no storage and no MAWS bridge.
-- **What a person types into a mod's field, or into the message box before sending, is not kept in a log.** The journal records that a frame passed and how long its text was, never the text.
+- **What a person types into a mod's field, or into the message box before sending, is not kept in a log.** The journal records that a frame passed and how long its text was, never the text, in both directions. What a mod itself repeats in its drawing or its log is the mod's.
 - **An older peer keeps working.** Additive wire changes only (`src/shared/ipc/wire.ts`); an engine host or a daemon of an earlier build answers `unknown_command`, or `invalid_input` for a place its `session.ui.renderSite` does not know, and the place draws MAWS's own. All of this work shares **one** minor bump, so whoever merges second renumbers in one place.
 - **An unhooked place costs nothing**: one question per place and engine process, no drawing, no layout shift.
 - **Pane tabs and placement belong to the session tabs work** (`ux-session-tabs`): do not edit `PaneTool.tsx` or `panes.ts` beyond what a unit below names.
@@ -38,9 +38,10 @@ Desktop's behaviour is the baseline, and where the comparison showed Desktop its
 - `handled: false` ran no hook: it closes the round trip with no drawn value. A drawing without `value`, or with the same `value` as before this round trip, is not a rewrite (the mod does not steer the field), and the text stays. Once a drawing has changed the value by itself the field is steered, and every fresh answer applies.
 - When it closes with a new D: if D differs from B, the person's edit since B is carried over onto D (one contiguous edit: same position when the lengths match, kept at the end when it was at the end), with the caret after it. The result is what the field shows, and it is sent next if it differs from D.
 - A drawn value from any other render is not applied while a round trip is open or the field has unsent text. With none open, it replaces the text, as today.
-- Enter waits for the open round trip, with a ceiling of about a second, then submits the text as shown.
+- Enter waits for the open round trip, with a ceiling of about a second, then submits the text as it was at that Enter; later typing belongs to the next change.
+- The edit is taken from the caret and selection, not only from comparing texts.
 - Nothing is sent and nothing replaces the text while an input method is composing (the owner types Korean). It resumes at the end of composition.
-- A hook that never answers must not lock the field: past the ceiling, typing goes on being sent.
+- A hook that never answers must not lock the field: past the ceiling the typing stays visible, and its newest state is sent when the hook answers or fails (the engine runs a mod's handlers one after another).
 
 This is a small state machine with no React in it and its own tests, used by one-line and several-line fields. The mod is `probe-mods/g-mask`; the test is 13 letters at 0, 30, 60, 90 and 120 ms against a delayed engine.
 
@@ -65,7 +66,8 @@ An element or a property MAWS does not draw is reported once per session in the 
 
 - A session's drawings outlive its engine. When the engine stops, the last answers stay as they were, marked resting: visible, pressable, and not asked again. They go when the session is closed or archived, when the woken engine answers for that place, or when it no longer hooks the place.
 - Pressing a Button, submitting a field or picking in a resting drawing wakes the session (`session.start` with no message), shows it as working, waits for the place to be drawn afresh, then presses the one element of the same kind, plugin, key and visible label (a picked option must still be offered). If there is none, or more than one, or the wake takes over 90 s, nothing is pressed and one sentence says so. The held press belongs to that wake alone and is never replayed later. No model turn is started by waking.
-- Fields in a resting drawing take typing; it is sent once awake.
+- Fields in a resting drawing take typing. It is sent once awake if the fresh field starts from the same value; a masked field's dots stand for text that is gone, so there the person is asked to type again.
+- A wake already under way is joined. "Nothing was pressed" is said only when nothing was sent.
 - Transcript marks stay as well.
 - **Status line**: one quiet line in the foot under the message box, `<mod> <text>`, newest first, the rest behind `+N`, which opens a small list; at narrow widths only the count. It stays while the session rests. The places where status is drawn today keep it.
 - **A mod that failed says so**: a pane or band with nothing drawn says that the mod has drawn nothing yet, and, when the engine tells why (its load issue, its log line, a failed ask), gives that reason. Desktop shows no reason.
@@ -76,7 +78,7 @@ Right-click rows on messages and tool rows, with the mod's second line; rows pla
 
 ### U5. `Client` (after U1 and U2)
 
-A mod's live drawing runs in a frame with `sandbox="allow-scripts"`, an opaque origin and a policy that allows no network. The code comes from the engine (`ui_client_module`); its tree comes back as data through the same validator; presses, messages and faults go to the engine. One that throws or stops answering is replaced by one sentence and does not affect its pane.
+A mod's live drawing runs in a frame with `sandbox="allow-scripts"`, an opaque origin and a policy that allows no network. The code comes from the engine (`ui_client_module`); its tree comes back as data through a stricter validator (the `Client` element table: no engine slot, no handlers of the engine, no nested `Client`), and MAWS, not the frame, says which mod it is; presses, messages and faults go to the engine. Before it is switched on, two things are shown by a test in the built app: no request leaves the frame (WebRTC and navigation included, see the limits in `src/render/policies.ts`), and a frame that never yields can be ended without freezing the window. One that throws or stops answering is replaced by one sentence and does not affect its pane.
 
 ### U6. Themes, backdrop and sound (last)
 
