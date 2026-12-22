@@ -96,12 +96,11 @@ export const CALLS: Table = {
   ...out('it swaps a picture or a cell grid in place, the terminal’s alone', '$.ui.blit'),
   ...out('it adds a line to the engine’s own dialog, which MAWS’s request card replaces', '$.ui.notice'),
   ...out(ENGINE, '$.ui.render $.prompt.compose $.prompt.media $.prompt.submit $.audio.speak'),
-  ...out('the message box has no painted words of a mod’s', '$.prompt.paint'),
+  ...out('the engine paints its own box alone: a surface has a mod’s marks with a rewrite or a fill', '$.prompt.paint'),
 };
 
 export const EVENTS: Table = {
-  ...drawn('ui.render ui.press ui.input ui.select ui.focus ui.scroll prompt.fill prompt.suggest'),
-  ...out(LATER('U4'), 'prompt.edit'),
+  ...drawn('ui.render ui.press ui.input ui.select ui.focus ui.scroll prompt.edit prompt.fill prompt.suggest'),
   ...out(LATER('U5'), 'ui.message ui.fault'),
   ...out(LATER('U6'), 'ui.pointer'),
   ...out('the message box asks no mod for rows', 'prompt.autocomplete'),

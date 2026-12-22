@@ -3,10 +3,10 @@
 // its place otherwise (MAWS draws none of these itself). AbovePrompt: a band in the column above the composer frame,
 // the tree scrolling past twelve rows (the props Claude Desktop sends, c95e4d2cf-BLkI1oZK.js:9934-9941). SessionMode: a
 // chip after the permission mode in the toolbar, the tree on one line, or the mode labels a hook added. PromptHint: a dim
-// line under the frame, the tree or the hint a hook wrote.
+// line under the frame, the tree or the hint a hook wrote and what it put after it (`tail`).
 import { useRef } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import { BandNothingDrawn, SurfaceSite } from '../../engine-surface';
+import { BandNothingDrawn, drawnTree, SurfaceSite } from '../../engine-surface';
 import { useCells } from '../../engine-surface/cells';
 import type { SiteAnswer } from '../../engine-surface';
 
@@ -15,6 +15,8 @@ const BAND_ROWS = 12;
 const NO_MODES: readonly string[] = [];
 // Wrap intact when possible, but never let a plugin drawing exceed its toolbar's own width.
 const MODE_CLASS = 'inline-flex h-6 max-w-[min(16rem,100%)] min-w-0 shrink-0 items-center overflow-hidden px-1.5 text-ui-sm whitespace-nowrap text-fg-muted';
+
+const HINT_CLASS = 'min-w-0 truncate px-3 text-ui-sm text-fg-faint';
 
 export function PluginBand({ appSessionId, working }: { appSessionId: AppSessionId; working: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -41,7 +43,9 @@ export function PluginBand({ appSessionId, working }: { appSessionId: AppSession
 // A hook that drew nothing of its own but rewrote the props: the words it gave MAWS's own drawing of the site (which is
 // otherwise nothing: MAWS shows no mode labels or hint of its own here).
 export const rewrittenModes = (answer: SiteAnswer): string => (answer.rewritten && Array.isArray(answer.props.modes) ? answer.props.modes.filter((m): m is string => typeof m === 'string').join(' & ') : '');
-export const rewrittenHint = (answer: SiteAnswer): string => (answer.rewritten && typeof answer.props.hint === 'string' ? answer.props.hint : '');
+const HINT_MAX = 512; // Desktop's
+export const rewrittenHint = ({ rewritten, props: { hint, tail } }: SiteAnswer): string =>
+  rewritten ? [hint, tail].filter((words) => typeof words === 'string').join(' ').replace(/\s+/g, ' ').trim().slice(0, HINT_MAX) : '';
 
 export function PluginModeSlot({ appSessionId }: { appSessionId: AppSessionId }) {
   return (
@@ -74,18 +78,12 @@ export function PluginHint({ appSessionId, isDraft, isWorking }: { appSessionId:
       component="PromptHint"
       instanceId="prompt-hint"
       props={{ isDraft, isWorking, hint: '' }}
-      frame={(tree) => (
-        <p aria-label={PLUGIN_SITES.hint} data-plugin-hint="" className="m-0 min-w-0 truncate px-3 text-ui-sm text-fg-faint">
-          {tree}
-        </p>
-      )}
+      frame={(tree) => <div aria-label={PLUGIN_SITES.hint} data-plugin-hint="" className={HINT_CLASS}>{tree}</div>}
       engine={(answer) => {
         const words = answer?.hooked ? rewrittenHint(answer) : '';
-        return words ? (
-          <p aria-label={PLUGIN_SITES.hint} data-plugin-hint="" className="m-0 min-w-0 truncate px-3 text-ui-sm text-fg-faint">
-            {words}
-          </p>
-        ) : null;
+        if (words === '') return null;
+        // inside a drawing that keeps MAWS's own place in it, the words alone
+        return drawnTree(answer) ? words : <div aria-label={PLUGIN_SITES.hint} data-plugin-hint="" className={HINT_CLASS}>{words}</div>;
       }}
     />
   );

@@ -49,6 +49,7 @@ import { useCantRead, useWhomToAsk } from '../sessions/share/reader'; // board 5
 import { useReaderPane } from '../sessions/share/reader-connect'; // board 525
 import { ComputerUseStrip } from '../computer-use/Strip'; // UX wave U12a
 import { BtwCard } from '../side/BtwCard'; // UX wave U4a
+import { BesidePrompt } from '../composer/frame/BesidePrompt'; // the mod client repair's U4
 import { selectWaitingRequests, useAttention } from '../stores/attention'; // UX wave U1b
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3: the waiting line names its tasks
 import { showWaiting, waitingBoardTask } from '../request-card/show-waiting'; // UX wave U1b; the Task Board's B3: waitingBoardTask
@@ -156,7 +157,7 @@ function StartedPane({ appSessionId: id, record, paneIndex, compact }: { appSess
   const thread = useTabStanding(id);
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       {!compact && <ComputerUseStrip appSessionId={id} /> /* UX wave U12a: no height, its line over the transcript's top edge */}
       {/* UX wave U4a (M7): a positioned box around the transcript's scroller, so the session's `/btw` card is a layer of the
           pane over the transcript's bottom right corner and not of the scroller. UX wave U1b (the branch review's rule of
@@ -203,6 +204,7 @@ function StartedPane({ appSessionId: id, record, paneIndex, compact }: { appSess
           )}
         </ComposerColumn>
       </div>
+      {!compact && !noticed && thread !== 'ended' && <BesidePrompt appSessionId={id} /> /* the mod client repair's U4: a layer over the pane, whose place it reads off the footer before it */}
     </div>
   );
 }
