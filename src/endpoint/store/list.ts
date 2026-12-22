@@ -77,7 +77,9 @@ export function prepare(kind: StoreKind, read: KindRead): Prepared | { error: st
   // `waits` rides only a status that says on (H0 refuses one that says off and holds it), and is absent where the kind
   // gave none, so a list of before is the same bytes
   const waits = read.status.on && read.status.waits !== undefined ? { waits: read.status.waits } : {};
-  const status: StoreStatus = { on: read.status.on, readOnly: false, set: read.status.set, private: read.status.private, ...waits };
+  // `private`, the count of a private session's things, is always empty: every record is sent to its owners. A hub of any
+  // build so far refuses a status without the member (`isStoreStatus`), so it stays on the wire
+  const status: StoreStatus = { on: read.status.on, readOnly: false, set: read.status.set, private: [], ...waits };
   const records: StoreRecord[] = [];
   let body: ListBody;
   if (read.form === 'whole') {

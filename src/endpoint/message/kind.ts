@@ -4,13 +4,14 @@
 // needs what only the endpoint holds in the step that makes a read: each session's record as sminos reported it
 // (`rl10.members`), and the machine's owners by the head.
 //
-// **A stream is sent only while the endpoint holds its session's record** (MS5): held and not private, its owners
-// resolving to between one and `STORE_OWNERS_MAX`, it is sent; private, it is counted (MS7); not held, it is neither
-// sent nor counted, since nothing says whose it is. The journal keeps every message all the same.
+// **A stream is sent only while the endpoint holds its session's record** (MS5), its owners resolving to between one and
+// `STORE_OWNERS_MAX`: a record not held says nothing of whose the stream is, so no owners can be written on its
+// envelope. A session's `access` keeps nothing back: `private` hides a session from others in the org, and a stream goes
+// to its session's owners alone. The journal keeps every message all the same.
 //
 // **The stamp** (MS8) loads no spine and runs no command: whether the kind is on, the journal's mark, which messages
-// carry a notice at that moment (MS6), the membership part (each stream's session as held now, its access and resolved
-// owners, with the machine's owners), and the words door's set as `admit` last read it (MS12). It is null while
+// carry a notice at that moment (MS6), the membership part (each stream's session as held now, its resolved owners, with
+// the machine's owners), and the words door's set as `admit` last read it (MS12). It is null while
 // sminos's link is not whole (`linked()`), while the hub's welcome on the present connection does not list
 // `store-waits` (MS1), where the machine's owners cannot be read, and where the journal cannot be read or no enrollment
 // is held: the hub's copy then stands. A stamp call drops what has lapsed before it digests.
@@ -33,11 +34,11 @@
 // **A reply applied is a stream of its own** (MS17): the door journals it before its receipt, on the stream of the
 // session's writer (`<this machine's enrolled name>/<session>`, as the endpoint names its writers) for an audience of
 // its replier, in the project sminos reports the session in. The read sends that stream under MS5 like any other, the
-// replier its one owner, and never counts it in a private count or carries a notice on it.
+// replier its one owner, and never carries a notice on it.
 //
 // Nothing here logs content: a kind's name, a count, a fixed reason.
 import { createHash } from 'node:crypto';
-import { STORE_LIST_MAX_STREAMS, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, type StorePrivate, type StoreRecord, type StoreWhose } from 'org-protocol';
+import { STORE_LIST_MAX_STREAMS, STORE_OWNERS_MAX, type StoreRecord, type StoreWhose } from 'org-protocol';
 import { MESSAGE_KIND, MESSAGE_NOTICE_MS, MessageBodySchema, messageId, messageRecord, messageStub, ReplyBodySchema, replyRecord, type JournaledMessage } from '@shared/message-store/records';
 import { resolveOwners } from '../fleet/select';
 import type { SeenWhat } from '../rl10/members';
@@ -45,7 +46,7 @@ import type { SessionRecord } from '../sources';
 import type { WordsDoor } from '@shared/message-store/reply';
 import type { KindRead, StoreKind } from '../store/kind';
 import { MessageJournal, type HostMessage, type JournaledReplyStream, type JournaledStream } from './journal';
-import { carriedBy, messagePresses } from './press';
+import { carriedOwners, messagePresses } from './press';
 
 /** What the kind reads of the endpoint's records (`rl10.members`), all of it synchronous and writing nothing. */
 export type MessageRecords = {
@@ -81,7 +82,7 @@ export type MessageKindDeps = {
 /** How often a kind that is on drops what lapsed from its journal, link or none: a message's thirty days end within it. */
 export const PRUNE_EVERY_MS = 3_600_000;
 
-const OFF_READ: KindRead = { form: 'streams', status: { on: false, set: null, private: [] }, streams: [] };
+const OFF_READ: KindRead = { form: 'streams', status: { on: false, set: null }, streams: [] };
 
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /** The ids of the messages that carry a notice at `now` (MS6: within a day of their journaling). */
@@ -163,7 +164,7 @@ export class MessageKind {
   /** A receipt about `session` may leave now: sminos's link whole, and the session carried under the owners last read. */
   #leaves(session: string): boolean {
     const read = this.#owners;
-    return this.#deps.records.linked() && read !== null && read.stands() && carriedBy(this.#deps.records, session, read.owners);
+    return this.#deps.records.linked() && read !== null && read.stands() && carriedOwners(this.#deps.records, session, read.owners) !== null;
   }
 
   /**
@@ -198,14 +199,14 @@ export class MessageKind {
     this.#journalNow()?.prune(this.#deps.now());
   }
 
-  /** One `host` message from RL10, with MS6's two tests; the journal holds it to MS4 (a kind that is off takes nothing). */
-  take(message: HostMessage, is: { news: boolean; private: boolean }): void {
+  /** One `host` message from RL10, with MS6's test of news; the journal holds it to MS4 (a kind that is off takes nothing). */
+  take(message: HostMessage, news: boolean): void {
     if (!this.#deps.on) return;
     const journal = this.#journalNow();
     if (journal === null) return;
     const now = this.#deps.now();
     journal.prune(now); // what lapsed goes at each take, the hub linked or not
-    journal.take(message, is, now);
+    journal.take(message, news, now);
   }
 
   /** The org's head or its certificates moved: the machine's owners, which a session's `@machine` resolves to, may have. */
@@ -279,7 +280,7 @@ export class MessageKind {
   }
 
   /**
-   * MS8's read: the sent streams and the private counts, from one moment, or null. It changes nothing: it reads the
+   * MS8's read: the sent streams, from one moment, or null. It changes nothing: it reads the
    * journal as memory holds it (`held()`), and leaves loading the files and dropping what lapsed to the next stamp call.
    * Off, it sends nothing to a hub that does not read `store-waits` (MS1): the engine reads even after a null stamp.
    */
@@ -309,29 +310,12 @@ export class MessageKind {
     return this.#streams(streams, replies, [...owners].sort(), bound.now, bound.set);
   }
 
-  /** The sent streams and the private counts of one read, from the endpoint's records as they are in this step (MS5, MS7). */
+  /** The sent streams of one read, from the endpoint's records as they are in this step (MS5). */
   #streams(streams: readonly JournaledStream[], replies: readonly JournaledReplyStream[], machine: readonly string[], now: number, set: number | null): KindRead | null {
     const sent: Array<{ project: string; writer: string; whose: StoreWhose; records: StoreRecord[] }> = [];
-    const privates = new Map<string, { owners: string[]; count: number }>();
-    /** MS5's first case: the session's resolved owners and whether it is private, where the store may say anything of it. */
-    const carriage = (session: string): { owners: string[]; private: boolean } | null => {
-      const record = this.#deps.records.recordOf(session);
-      if (record === null) return null; // nothing says whose it is or whether it is private: the store's rule is that it is
-      const owners = resolveOwners(record.owners, machine);
-      if (owners.length < 1 || owners.length > STORE_OWNERS_MAX) return null;
-      return { owners, private: record.access === 'private' };
-    };
     for (const stream of streams) {
-      const carried = carriage(stream.session);
-      if (carried === null) continue;
-      const { owners } = carried;
-      if (carried.private) {
-        const key = owners.join(',');
-        const counted = privates.get(key) ?? { owners, count: 0 };
-        privates.set(key, counted);
-        counted.count += stream.messages.length;
-        continue;
-      }
+      const owners = carriedOwners(this.#deps.records, stream.session, machine);
+      if (owners === null) continue;
       const whose: StoreWhose = { of: 'session', session: stream.session, project: stream.project, owners };
       const records = stream.messages.map((m: JournaledMessage) => messageRecord(m, whose, now));
       if (!records.every((r) => MessageBodySchema.safeParse(r.body).success)) {
@@ -341,9 +325,8 @@ export class MessageKind {
       sent.push({ project: stream.project, writer: stream.writer, whose, records });
     }
     for (const stream of replies) {
-      // MS17: a reply's stream is sent while its session is carried and is not private, and is counted nowhere
-      const carried = carriage(stream.session);
-      if (carried === null || carried.private) continue;
+      // MS17: a reply's stream is sent while its session is carried, to its replier alone
+      if (carriedOwners(this.#deps.records, stream.session, machine) === null) continue;
       const records = stream.replies.map((r) => replyRecord(r));
       if (!records.every((r) => ReplyBodySchema.safeParse(r.body).success)) {
         this.#sayOnce('reply-body', `endpoint: the store's ${MESSAGE_KIND} kind holds a reply whose body is out of shape; it gives no list, said once`);
@@ -355,19 +338,15 @@ export class MessageKind {
       this.#sayOnce('streams', `endpoint: the store's ${MESSAGE_KIND} kind holds ${sent.length} streams to send, more than a list may name (${STORE_LIST_MAX_STREAMS}); it gives no list, said once`);
       return null;
     }
-    const counted: StorePrivate[] = [...privates.values()]
-      .map((set) => ({ owners: set.owners, count: set.count, notices: [] }))
-      .sort((a, b) => b.count - a.count || (a.owners.join(',') < b.owners.join(',') ? -1 : 1))
-      .slice(0, STORE_PRIVATE_MAX);
-    return { form: 'streams', status: { on: true, set, private: counted }, streams: sent };
+    return { form: 'streams', status: { on: true, set }, streams: sent };
   }
 
-  /** The membership part: each stream's session as held now, its access and resolved owners, with the machine's owners. */
+  /** The membership part: each stream's session as held now, its resolved owners, with the machine's owners. */
   #membership(streams: readonly JournaledStream[], replies: readonly JournaledReplyStream[], owners: readonly string[]): string {
     const machine = [...owners].sort();
     const sessions = [...new Set([...streams, ...replies].map((s) => s.session))].sort().map((session) => {
       const record = this.#deps.records.recordOf(session);
-      return record === null ? [session, null] : [session, record.access ?? null, resolveOwners(record.owners, machine)];
+      return record === null ? [session, null] : [session, resolveOwners(record.owners, machine)];
     });
     return digest([sessions, machine]);
   }

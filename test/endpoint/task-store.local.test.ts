@@ -5,12 +5,11 @@
 // front (apps/desk-hub/test/support/store-member.ts), which reads through the member routes, presses as the MAWS app does,
 // and holds a store subscription of its browser that reads tasks, whose pushes the hub keeps for the suite.
 //
-// "The bytes uploaded" are every body a daemon sent under `/machine/store/`, captured at its proxy. "Stopped" is the
+// "Stopped" is the
 // daemon's process ended; "killed" is it ended at the stand-in's barrier, between the door's application and MAWS
 // hearing of it; "the hub stopped" is the machine's proxy refusing every connection. Each press carries a line of a
 // pinned step, which the stand-in's door replays; what an agent or an asker does is the suite writing the store, from
-// a step's store where one fits. A search for what must be absent is first shown to find it in the captured uploads of a
-// control where the same things are sent; a record that must be gone is asked for by its id. Pushes are counted as
+// a step's store where one fits. A record that must be gone is asked for by its id. Pushes are counted as
 // deliveries to the suite's subscription, whatever they name; the hub gives no signal that its pushes are done, so a
 // count is read once the machine's uploads have gone quiet and a beat more. Clause 15 is
 // the branch's diff and the board's, the sheet's and the endpoint's own suites, not this file. Skipped without a build,
@@ -22,11 +21,10 @@
 // blocking tasks under no deferral that the `task` lists of the machines they own say; each case's machines leave the
 // org at its end, as an admin retires a machine, so a later case's count is its own machines' alone. One case keeps a hub
 // whose welcome lists no `store-waits`, and its push is the payload of before, byte for byte.
-import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { encodeStoreRequest, isStorePush, keyId, STORE_PATHS, storeFilePath, storeIndexPath, storeRecordsPath, type Hex64, type PressFate, type StoreIndex, type StoreIndexKind, type StoreRead } from 'org-protocol';
+import { encodeStoreRequest, isStorePush, keyId, storeFilePath, storeIndexPath, storeRecordsPath, type Hex64, type PressFate, type StoreIndex, type StoreIndexKind, type StoreRead } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
 import { TASK_KIND, taskNoticeId, type TaskBody } from '@shared/task-store/records';
@@ -45,7 +43,6 @@ vi.setConfig({ testTimeout: 8 * 60_000, hookTimeout: 180_000 });
 const DAY_MS = 86_400_000;
 const FILES = resolve(__dirname, '../fixtures/task-board/files'); // real media, apart from the pin's
 /** Sessions of the scene beside the pin's asker. */
-const PRIVATE = '5eed0000-0000-4000-8000-0000000000b1';
 const UNRECORDED = '5eed0000-0000-4000-8000-0000000000b2';
 const OTHERS = '5eed0000-0000-4000-8000-0000000000b4';
 
@@ -164,10 +161,10 @@ const copyWhen = (t: TaskMachine, check: (copy: Copy) => boolean, what: string, 
   until(async () => ((copy) => (check(copy) ? copy : null))(await copyOf(options.member ?? owner, t)), what, options.ms ?? 60_000);
 
 /** A file of a task as the app reads it: its status, its type and its bytes. */
-async function fileOf(t: TaskMachine, sha256: string, record: string): Promise<{ status: number; type: string | null; bytes: Buffer }> {
+async function fileOf(t: TaskMachine, sha256: string, record: string, member: StoreMember = owner): Promise<{ status: number; type: string | null; bytes: Buffer }> {
   const path = storeFilePath(t.ref, sha256 as Hex64, { kind: TASK_KIND, record });
-  const proof = await owner.proof({ method: 'GET', path, body: null });
-  const response = await hub.fetchAs(owner.email, path, { headers: { 'X-Store-Request': encodeStoreRequest(proof) } });
+  const proof = await member.proof({ method: 'GET', path, body: null });
+  const response = await hub.fetchAs(member.email, path, { headers: { 'X-Store-Request': encodeStoreRequest(proof) } });
   return { status: response.status, type: response.headers.get('content-type'), bytes: Buffer.from(await response.arrayBuffer()) };
 }
 
@@ -182,39 +179,6 @@ async function settled(t: TaskMachine, quietMs = 4_000): Promise<void> {
     }
     return Date.now() - since >= quietMs;
   }, `${t.name}'s uploads settled`);
-}
-
-/** Every value of a member named `id` in what `t` sent under `/machine/store/` as JSON: the records' and entries' ids. */
-function idsUploaded(t: TaskMachine): string[] {
-  const ids: string[] = [];
-  const walk = (value: unknown): void => {
-    if (Array.isArray(value)) value.forEach(walk);
-    else if (value !== null && typeof value === 'object')
-      for (const [name, inner] of Object.entries(value)) {
-        if (name === 'id' && typeof inner === 'string') ids.push(inner);
-        else walk(inner);
-      }
-  };
-  for (const b of t.machine.proxy.bodies.filter((b) => b.path === STORE_PATHS.list || b.path === STORE_PATHS.records)) walk(JSON.parse(b.body));
-  return ids;
-}
-
-/** What must not leave a machine: words, record ids, and files by their id and their bytes. */
-type Secrets = { words: string[]; ids: string[]; files: Array<{ id: string; bytes: Buffer }> };
-
-/** Which of `secrets` the captured uploads of `t` hold: as text, as a record's id, as a file's bytes, its hash, or a path. */
-function foundIn(t: TaskMachine, secrets: Secrets) {
-  const text = t.machine.proxy.uploaded();
-  const bytes = t.machine.proxy.uploadedBytes();
-  const ids = idsUploaded(t);
-  const paths = t.machine.proxy.bodies.map((b) => b.path);
-  return {
-    words: secrets.words.filter((word) => text.includes(word)),
-    ids: secrets.ids.filter((id) => ids.includes(id)),
-    bytes: secrets.files.filter((f) => bytes.includes(f.bytes)).map((f) => f.id),
-    hashes: secrets.files.filter((f) => text.includes(f.id)).map((f) => f.id),
-    paths: secrets.files.filter((f) => paths.some((path) => path.includes(f.id))).map((f) => f.id),
-  };
 }
 
 /** The link the hub took `t`'s task list on last. */
@@ -524,75 +488,44 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     expect(t.store().tasks.t1).toMatchObject({ state: 'done', outcomes: [{ kind: 'done' }] });
   });
 
-  it('8: a private session’s task and an unrecorded one never leave the machine; a session that turns private takes its task away; a press for either is answered as for none', async () => {
+  it('8: every session’s task is sent to the machine’s owner, a private session’s and one of a session sminos holds no record of included, and a member who does not own the machine is served and answered nothing of them', async () => {
     const PIN = pinStore('done-current', 'before'); // t1 open blocking, asked by the pin's asker
     const t1 = PIN.tasks.t1!;
-    const SECRET = { title: 'Sign the lease in the private folder', body: 'the private folder is under the second drawer' };
-    const UNSEEN = { title: 'Renew the domain nobody listed', body: 'the registrar emailed a code to the old address' };
-    /** The two tasks of other sessions, t3 blocking with a picture and t4 needed with a video, their files put in `m`'s store. */
-    const theirTasks = (m: TaskMachine) => [
-      taskFrom(t1, { id: 't3', born: 3, ...SECRET, files: [m.file(join(FILES, 'console.png'), 'lease.png')], ...askedBy(t1, PRIVATE) }),
-      taskFrom(t1, { id: 't4', born: 4, class: 'needed', ...UNSEEN, files: [m.file(join(FILES, 'run.webm'), 'domain.webm')], ...askedBy(t1, UNRECORDED) }),
-    ];
-    const fileSecret = (name: string) => ((bytes) => ({ id: createHash('sha256').update(bytes).digest('hex'), bytes }))(readFileSync(join(FILES, name)));
-    const secrets: Secrets = { words: [SECRET.title, SECRET.body, UNSEEN.title, UNSEEN.body], ids: ['t3', 't4'], files: [fileSecret('console.png'), fileSecret('run.webm')] };
-    const everything = { words: secrets.words, ids: secrets.ids, bytes: secrets.files.map((f) => f.id), hashes: secrets.files.map((f) => f.id), paths: secrets.files.map((f) => f.id) };
-    const nothing = { words: [], ids: [], bytes: [], hashes: [], paths: [] };
-
-    // The control: a machine where both sessions are listed sends the same tasks, and the searches find each in its uploads
-    const control = await machine('tasks-public', [owner.id], [asker(), held(PRIVATE, 'hidden'), held(UNRECORDED, 'unseen')], storeOf([t1], PIN), (m) => m.write(storeOf([t1, ...theirTasks(m)], PIN)));
-    await copyWhen(control, (c) => c.tasks.size === 3, 'the control’s three read');
-    await settled(control);
-    expect(foundIn(control, secrets)).toEqual(everything);
-    expect([...(await readIds(owner, control, ['t3', 't4'])).keys()].sort()).toEqual(['t3', 't4']);
-
     const start = deliveries();
-    const t = await machine('tasks-private', [owner.id], [asker(), held(PRIVATE, 'hidden', { access: 'private' }), held(OTHERS, 'theirs', { owners: [other.id] })], storeOf([t1], PIN));
-    await copyWhen(t, (c) => c.tasks.has('t1'), 'the sent task read');
+    const t = await machine('tasks-every', [owner.id], [held(PIN_ASKER, 'asker', { access: 'private' }), held(OTHERS, 'theirs', { owners: [other.id] })], storeOf([t1], PIN));
+    await copyWhen(t, (c) => c.tasks.has('t1'), 'the private session’s task read');
     expect(await deliveredSince(t, start)).toBe(0);
     const mark = deliveries();
-    t.write(storeOf([t1, ...theirTasks(t)], PIN));
-    const counted = await copyWhen(t, (c) => c.entry?.private === 2, 'the two counted');
-    expect([...counted.tasks.keys()]).toEqual(['t1']);
-    // at most one push, naming no record and carrying no line
-    const raised = await deliveredSince(t, mark);
-    expect(raised).toBeLessThanOrEqual(1);
-    // H5's M6: with the owner's count, t1 and t3 of each of the owner's two machines (a private task counts as a sent one)
-    expect(await pushesFor(t)).toEqual(raised === 0 ? [] : [{ v: 1, store: 'private', machine: t.ref, name: t.name, kind: TASK_KIND, count: 2, waiting: 4 }]);
-    // the same searches find nothing of theirs in this machine's uploads, and neither id is served
-    expect(foundIn(t, secrets)).toEqual(nothing);
-    await unread(owner, t, ['t3', 't4'], 'the private and the unrecorded task');
+    // two more: one of the private session, blocking with a picture; one of a session sminos holds no record of
+    const picture = t.file(join(FILES, 'console.png'), 'lease.png');
+    t.write(storeOf([t1, taskFrom(t1, { id: 't3', born: 3, title: 'Sign the lease', files: [picture] }), taskFrom(t1, { id: 't4', born: 4, class: 'needed', title: 'Renew the domain', ...askedBy(t1, UNRECORDED) })], PIN));
+    const copy = await copyWhen(t, (c) => c.tasks.size === 3, 'the three read');
+    expect(taskOf(copy, 't3')?.title).toBe('Sign the lease');
+    expect(taskOf(copy, 't4')?.title).toBe('Renew the domain');
+    const file = await until(async () => ((read) => (read.status === 200 ? read : null))(await fileOf(t, picture.id, 't3')), 'the private session’s picture read');
+    expect(file.bytes.equals(readFileSync(join(FILES, 'console.png')))).toBe(true);
+    await delivered(t, mark, 1, 'the private session’s blocking task’s push');
+    expect(await pushesFor(t)).toEqual([noticePush(t, 't3', 1, 'Sign the lease', 2)]); // t1 and t3 wait
 
-    // The owner's press naming the private task, and one naming a task the board never held: answered alike, the door handed nothing
-    const forHidden = refusal(await answered(owner, t, await press(owner, t, doneLine('t3'))));
-    const forNone = refusal(await answered(owner, t, await press(owner, t, doneLine('t9'))));
-    expect(forHidden).toEqual({ refusal: 'switched-off', detail: 'no-record' });
-    expect(forNone).toEqual(forHidden);
-    expect(t.acts()).toEqual([]);
-
-    // A member who owns a session here and not the machine: no task and no count, not even the sent one asked by its id;
-    // their press for a sent task and one for none, answered alike
-    expect([...(await readIds(owner, t, ['t1'])).keys()]).toEqual(['t1']);
+    // A member who owns a session here and not the machine: no entry for the kind, no record asked by its id, and no file
     const theirs = await copyOf(other, t);
     expect(theirs.entry).toBeUndefined();
     await unread(other, t, ['t1', 't3', 't4'], 'the other member');
+    expect((await fileOf(t, picture.id, 't3', other)).status).toBe(404);
+    // their press for a sent task and one for a task the board never held, answered alike
     const forSent = refusal(await answered(other, t, await press(other, t, doneLine('t1'))));
     const forNothing = refusal(await answered(other, t, await press(other, t, doneLine('t9'))));
     expect(forSent).toMatchObject({ refusal: 'not-theirs' });
     expect(forNothing).toEqual(forSent);
     expect(t.acts()).toEqual([]);
 
-    // A session that turns private takes its task from the hub at the next sync
-    expect(t.machine.proxy.uploaded()).toContain(t1.title); // the control: sent while its session was listed
-    const from = t.machine.proxy.bodies.length;
-    t.machine.put(held(PIN_ASKER, 'asker', { access: 'private' }));
-    const turned = await copyWhen(t, (c) => !c.tasks.has('t1'), 'the task gone with its session');
-    expect(turned.entry?.private).toBe(3);
-    await unread(owner, t, ['t1'], 'the task of the session turned private');
-    await settled(t);
-    expect(t.machine.proxy.bodies.length).toBeGreaterThan(from);
-    expect(t.machine.proxy.uploaded(from)).not.toContain(t1.title);
-    expect(foundIn(t, secrets)).toEqual(nothing); // over the machine's whole run
+    // The owner's press for a task the board never held, and one for the private session's, which the door applies
+    expect(refusal(await answered(owner, t, await press(owner, t, doneLine('t9'))))).toEqual({ refusal: 'switched-off', detail: 'no-record' });
+    expect(t.acts()).toEqual([]);
+    t.stage('done-current');
+    const done = pinLine('done-current');
+    expect(receipt(await answered(owner, t, await press(owner, t, done)))).toEqual(verdictOf('done-current', done.key));
+    expect(t.acts()).toEqual([handed(done)]);
   });
 
   it('9: kept no longer than its Mac keeps it: a closed task lapses thirty days after it closed, a dropped one leaves at the next sync', async () => {

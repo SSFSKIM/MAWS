@@ -17,7 +17,7 @@ export function sha256Hex(text: string): string {
   return Array.from(sha256Words(new TextEncoder().encode(text)), (word) => word.toString(16).padStart(8, '0')).join('');
 }
 
-/** SHA-256 of bytes (the hosted store's H4: a private count's keyed notice id, `src/shared/sheet/store.ts`). */
+/** SHA-256 of bytes. */
 export function sha256Bytes(bytes: Uint8Array): Uint8Array {
   const out = new Uint8Array(32);
   const view = new DataView(out.buffer);

@@ -1,8 +1,7 @@
 // RL10's hand-over of a `host` message to the message kind's journal (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md,
-// M3, "The journal is fed where the channel's is"; MS6's two tests): every sub-less `host` message whose event's kind is
-// `message` is handed over with whether it is news (above the durable mark the older road keeps for its writer) and
-// whether the endpoint holds its session's record as `private` at that moment, before the mark is read for the older
-// road's `wrote`, and whether or not that `wrote` can go. With nothing given to hand it to, the link is today's.
+// M3, "The journal is fed where the channel's is"; MS6's test): every sub-less `host` message whose event's kind is
+// `message` is handed over with whether it is news (above the durable mark the older road keeps for its writer),
+// before the mark is read for the older road's `wrote`, and whether or not that `wrote` can go. With nothing given to hand it to, the link is today's.
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,7 +27,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-type Taken = { message: HostMessage; is: { news: boolean; private: boolean } };
+type Taken = { message: HostMessage; news: boolean };
 
 /** RL10 over a scratch state, with `messages` where `given`; the older road's `wrote`s kept, each one's `sent` in hand. */
 async function served(given = true) {
@@ -65,7 +64,7 @@ async function served(given = true) {
     },
     machineOwners: async () => [owner],
     dispatch: async () => Promise.reject(new Error('none')),
-    ...(given ? { messages: { take: (message: HostMessage, is: Taken['is']) => void taken.push({ message, is }) } } : {}),
+    ...(given ? { messages: { take: (message: HostMessage, news: boolean) => void taken.push({ message, news }) } } : {}),
     now: Date.now,
     log: (line) => void logs.push(line),
   });
@@ -78,8 +77,7 @@ async function served(given = true) {
   const welcome = await sminos.next((f) => f.t === 'welcome', 'the welcome');
   const host = (seq: number, event: Record<string, unknown> = {}, sub: string | null = null) =>
     sminos.send({ t: 'session', message: { project: P, machine: NAME, session: S, kind: 'host', sub, n: null, body: { id: { writer: WRITER, seq }, event: { writer: WRITER, seq, kind: 'message', text: `Report ${seq}.`, from: 'seat', ts: new Date().toISOString(), ...event } } } });
-  const member = (record: Record<string, unknown>) => sminos.send({ t: 'member', session: S, alias: 'seat', project: P, lane: 'A', state: 'idle', cwd: '/w', owners: ['@machine'], ownersProof: [], origin: { kind: 'terminal' }, ...record });
-  return { rl10, sminos, state, taken, wrote, logs, host, member, welcome };
+  return { sminos, state, taken, wrote, logs, host, welcome };
 }
 
 describe('the hand-over of a host message to the message journal', () => {
@@ -90,25 +88,13 @@ describe('the hand-over of a host message to the message journal', () => {
     host(2); // at the mark: no `wrote`, and not news
     host(3); // above it: news, and its `wrote` asked for, which never goes here
     await expect.poll(() => taken.length).toBe(2);
-    expect(taken.map((t) => [t.message.event.seq, t.is])).toEqual([
-      [2, { news: false, private: false }],
-      [3, { news: true, private: false }],
+    expect(taken.map((t) => [t.message.event.seq, t.news])).toEqual([
+      [2, false],
+      [3, true],
     ]);
     expect(taken[1]!.message).toMatchObject({ project: P, session: S, event: { writer: WRITER, seq: 3, kind: 'message', text: 'Report 3.' } });
     expect(wrote.map((w) => [w.seq, w.taken])).toEqual([[3, 2]]); // the journal had it first
     expect(state.hosts[P]?.[WRITER]).toBe(2); // the mark moves only once a `wrote` went
-  });
-
-  it('says whether the endpoint holds the session’s record as private at that moment', async () => {
-    const { rl10, taken, host, member } = await served();
-    member({ access: 'private', policyRev: 1 });
-    await expect.poll(() => rl10.members.recordOf(S)?.access).toBe('private');
-    host(1);
-    member({ access: 'org-converse', policyRev: 2 });
-    await expect.poll(() => rl10.members.recordOf(S)?.access).toBe('org-converse');
-    host(2);
-    await expect.poll(() => taken.length).toBe(2);
-    expect(taken.map((t) => t.is.private)).toEqual([true, false]);
   });
 
   it('hands over no event of another kind, nor a message under a subscription', async () => {

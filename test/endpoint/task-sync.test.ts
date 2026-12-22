@@ -8,7 +8,7 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { STORE_OWNERS_MAX } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { privateNoticeId, taskNoticeId, TASK_KIND, type TaskBody } from '@shared/task-store/records';
+import { taskNoticeId, TASK_KIND, type TaskBody } from '@shared/task-store/records';
 import { taskKind } from '../../src/endpoint/tasks/kind';
 import { StoreHub } from './store-hub';
 import { daemon, ENROLLED, enrolledState, scratch, sleep, until } from './store-rig';
@@ -43,11 +43,6 @@ async function machine() {
       machineOwners: () => ({ owners: Promise.resolve(owners.value), stands: () => true }),
       readOnly: () => false,
       scratch: () => d!.state.current.subdirectory('store-task-files'),
-      noticeKey: () => {
-        const state = d?.state.current;
-        const of = state?.storeOf() ?? null;
-        return state === undefined || of === null ? null : state.taskNoticeKey(of);
-      },
       now: options.now ?? Date.now,
       log: (line) => void lines.push(line),
       hubReads: () => hubReads.waits,
@@ -122,114 +117,36 @@ describe('clauses 3 and 9: what stands, what lapses, and what leaves', () => {
   });
 });
 
-describe('clause 8: private, and whose', () => {
-  it('sends none of a private or unheld session’s tasks, nor their files, and counts the open ones; a session turning private takes its task at the next list', async () => {
+describe('clause 8: every session’s tasks, for the machine’s owners alone', () => {
+  it('sends a private session’s and an unrecorded session’s tasks like any other, with their files and their notices, each the machine’s owners’; a session turning private takes nothing away', async () => {
     const m = await machine();
     sessions(m);
-    m.records.put(member(3, { state: 'stopped' })); // a listed successor
-    const secret = m.source.hold(named('secret.png', 'a private picture'));
+    const secret = m.source.hold(named('secret.png', 'a private session’s picture'));
     m.source.tasks = [
-      printed(1, { asker: sid(1), title: 'Sent title' }),
+      printed(1, { asker: sid(1), title: 'Listed asker title' }),
       printed(2, { asker: sid(2), title: 'Private asker title', files: [secret] }),
       printed(3, { asker: sid(9), title: 'Unheld asker title' }),
       printed(4, { asker: sid(1), target: sid(2), title: 'Private target title' }),
-      printed(5, { asker: sid(2), target: sid(3), title: 'Private asker, listed successor', class: 'needed' }),
-      printed(6, { asker: sid(2), title: 'Deferred private title', deferred: { until: '2027-01-05', at: '2026-12-01T10:00:00.000Z', seq: 3 } }),
     ];
     const { d } = m.start();
     m.records.link();
     d.connect();
-    await until(() => m.hub.list(TASK_KIND) !== null && heldIds(m.hub).length === 1, 'the list');
-    expect(heldIds(m.hub)).toEqual(['t1']);
-    const bytes = uploaded(m.hub);
-    expect(bytes).toContain('Sent title'); // the search finds what is sent
-    for (const words of ['Private asker title', 'Unheld asker title', 'Private target title', 'Private asker, listed successor', 'Deferred private title', 'a private picture', 'The body of task 2']) expect(bytes).not.toContain(words);
-    expect(m.hub.files.has(secret.id as never)).toBe(false);
-    const key = d.state.current.taskNoticeKey(d.state.current.storeOf()!);
-    expect(m.hub.list(TASK_KIND)!.status.private).toEqual([{ owners: [OWNER], count: 5, notices: [6, 4, 3, 2].map((n) => privateNoticeId(key, `t${n}`, 1)) }]);
-
-    m.records.put(member(1, { state: 'idle', access: 'private' }));
-    await until(() => heldIds(m.hub).length === 0, 'the task of the session turned private gone');
-    expect(m.hub.list(TASK_KIND)!.status.private[0]!.count).toBe(6);
-  });
-
-  it('keeps a private count’s keyed ids across a restart, and never as the ids its records would carry', async () => {
-    const m = await machine();
-    sessions(m);
-    m.source.tasks = [printed(2, { asker: sid(2) })];
-    const first = m.start();
-    m.records.link();
-    first.d.connect();
-    await until(() => m.hub.list(TASK_KIND) !== null, 'the list');
-    const notices = m.hub.list(TASK_KIND)!.status.private[0]!.notices;
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).not.toBe(taskNoticeId('t2', 1));
-    await first.d.idle();
-    await first.stop();
-    m.hub.wipe(); // the hub lost its copy: the second daemon's read is made again
-    m.source.replace();
-    const second = m.start();
-    m.records.link();
-    second.d.connect();
-    await until(() => m.hub.list(TASK_KIND) !== null, 'the list again');
-    expect(m.hub.list(TASK_KIND)!.status.private[0]!.notices).toEqual(notices);
-  });
-
-  it('sends nothing of a task whose session turns private while its video is copied for the hub', async () => {
-    const m = await machine();
-    sessions(m);
-    const video = m.source.hold(named('where.mov', Buffer.alloc(2.5 * 1024 * 1024, 4), 'video/quicktime'));
-    m.source.tasks = [printed(1, { asker: sid(1), files: [video] })];
-    const copying = gate();
-    let held = false;
-    m.source.onFile = (_id, offset) => {
-      if (offset > 0 && !held) {
-        held = true;
-        m.source.fileGate = copying.promise;
-      }
-    };
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => held, 'the copy under way');
-    m.records.put(member(1, { state: 'idle', access: 'private' }));
-    copying.open();
-    await until(() => heldIds(m.hub).length === 0 && m.hub.list(TASK_KIND)!.status.private.length === 1, 'the record gone');
+    await until(() => m.hub.records(TASK_KIND).filter((r) => r.whole).length === 4, 'the four held whole');
+    expect(held(m.hub).map((r) => r.envelope.whose)).toEqual(Array.from({ length: 4 }, () => ({ of: 'machine' })));
+    expect(held(m.hub).find((r) => r.envelope.id === 't2')!.envelope.notice).toEqual({ id: taskNoticeId('t2', 1), line: 'Private asker title' });
+    expect(m.hub.files.get(secret.id as never)!.toString()).toBe('a private session’s picture');
+    expect(m.hub.list(TASK_KIND)!.status.private).toEqual([]);
     await d.idle();
-    expect(putsOf(m.hub)).toBe(0);
-    expect(m.hub.files.has(video.id as never)).toBe(false);
+    const reads = m.source.calls.whole;
+    m.records.put(member(1, { state: 'idle', access: 'private' }));
+    await d.idle();
+    expect(m.source.calls.whole).toBe(reads); // whose a task is turns on no session
+    expect(heldIds(m.hub).sort()).toEqual(['t1', 't2', 't3', 't4']);
   });
 });
 
 // The M3 review's Critical 1, through the engine: what the hub is sent is a projection of the stamp it is sent under
 describe('a read bound to its stamp, through the engine', () => {
-  it('sends no record of a task whose session was listed for a moment across a read made under a stamp that found it private', async () => {
-    const m = await machine();
-    m.records.put(member(1, { state: 'idle', access: 'private' }));
-    m.records.put(member(2, { state: 'idle', access: 'private' }));
-    m.source.tasks = [printed(1, { asker: sid(1), title: 'Momentary title' })];
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => m.hub.list(TASK_KIND)?.status.private[0]?.count === 1, 'the count');
-    await d.idle();
-    const list = m.hub.hold('list', TASK_KIND);
-    let armed = true;
-    m.source.onWhole = () => {
-      if (!armed) return;
-      armed = false;
-      m.records.put(member(1, { state: 'idle' })); // listed while sminos task list runs
-    };
-    m.source.replace(); // a write of the board: a stamp, private, and a read made under it
-    await list.reached;
-    m.records.put(member(1, { state: 'idle', access: 'private' })); // private again before anything more is sent
-    list.release();
-    await until(() => m.hub.list(TASK_KIND)?.status.private[0]?.count === 1 && heldIds(m.hub).length === 0, 'the count again');
-    await d.idle();
-    expect(sentAs(m.hub, 'records')).not.toContain('Momentary title');
-    expect(heldIds(m.hub)).toEqual([]);
-  });
-
   it('sends nothing of a board written while sminos task list ran: the next list is read from the board as written', async () => {
     const m = await machine();
     sessions(m);
@@ -244,13 +161,13 @@ describe('a read bound to its stamp, through the engine', () => {
     m.source.onWhole = () => reached.open();
     m.source.tasks = [printed(1, { asker: sid(1), title: 'Written over title' })];
     m.source.replace();
-    await reached.promise; // the reader has read the board: t1, its outcomes going to a listed session
-    m.source.tasks = [printed(1, { asker: sid(1), target: sid(2), title: 'Written over title' })]; // written: they go to a private one now
+    await reached.promise; // the reader has read the board: t1
+    m.source.tasks = [printed(2, { asker: sid(1), title: 'Written title' })]; // written: t1 dropped, t2 assigned
     m.source.wholeGate = null;
     m.source.onWhole = null;
     m.source.replace();
     running.open();
-    await until(() => m.hub.list(TASK_KIND)?.status.private[0]?.count === 1, 'the count');
+    await until(() => heldIds(m.hub).includes('t2'), 'the board as written');
     await d.idle();
     expect(sentAs(m.hub, 'list')).not.toContain('"t1"');
     expect(sentAs(m.hub, 'records')).not.toContain('Written over title');
@@ -273,10 +190,10 @@ describe('a read bound to its stamp, through the engine', () => {
     m.source.onWhole = () => reached.open();
     m.source.tasks = [printed(1, { asker: sid(1), title: 'Answer of an older command' })];
     m.source.replace();
-    await reached.promise; // the old link's pass: its command has read t1, its outcomes going to a listed session
+    await reached.promise; // the old link's pass: its command has read t1
     m.source.onWhole = null;
     m.source.wholeGate = null;
-    m.source.tasks = [printed(1, { asker: sid(1), target: sid(2), title: 'Answer of an older command' })]; // written: to a private one
+    m.source.tasks = [printed(2, { asker: sid(1), title: 'The board as written' })]; // written: t1 dropped, t2 assigned
     m.source.replace();
     const stamps = m.source.calls.stamp;
     d.drop(); // the link ends; its pass is left running
@@ -289,7 +206,7 @@ describe('a read bound to its stamp, through the engine', () => {
     await d.idle();
     expect(sentAs(m.hub, 'list')).not.toContain('"t1"');
     expect(sentAs(m.hub, 'records')).not.toContain('Answer of an older command');
-    expect(m.hub.list(TASK_KIND)!.status.private[0]!.count).toBe(1);
+    expect(heldIds(m.hub)).toEqual(['t2']);
   });
 });
 

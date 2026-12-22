@@ -17,7 +17,6 @@ import { SIGNER_NOW } from '../../apps/org-protocol/test-support/store-signer.ts
 import { Authorizer, type AuthorizeContext } from '../../src/endpoint/authorize';
 import type { PressCheckContext } from '../../src/endpoint/press-check';
 import { QuestionKind } from '../../src/endpoint/question/kind';
-import { secretIn } from '../../src/endpoint/question/secret';
 import type { SessionTarget } from '../../src/endpoint/sources';
 import type { SheetIndexed, SheetRecordOf } from '../../src/endpoint/targets';
 import { readRecord } from '../../src/services/sheet/reader';
@@ -42,6 +41,8 @@ const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 const OTHER_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('a pasted pictur!')]);
 
 const keeper = (session: string, fields: Partial<FakeMember> = {}): FakeMember => ({ session, alias: `seat-${session.slice(-2)}`, project: 'work', lane: 'A', state: 'idle', owners: [SIGNER_OWNER], ...fields });
+/** Owners past the store's bound, the signer among them: a session they own is not carried (QS16), and the signer still stands on it. */
+const UNCARRIED = [SIGNER_OWNER, ...Array.from({ length: 64 }, (_, i) => (i + 1).toString(16).padStart(32, '0'))];
 const receipt = (fate: PressFate | undefined) => (fate !== undefined && 'receipt' in fate ? fate.receipt : undefined);
 const verdicts = (fate: PressFate | undefined) => (fate !== undefined && 'verdicts' in fate ? fate.verdicts : undefined);
 const refusal = (fate: PressFate | undefined) => (fate !== undefined && 'refusal' in fate ? { refusal: fate.refusal, ...(fate.detail === undefined ? {} : { detail: fate.detail }) } : fate);
@@ -118,13 +119,11 @@ async function world() {
 
   /** One daemon over the state: the kind over the stand-ins, the engine and its press check, sminos linked, the hub's link welcomed. */
   const start = (options: { on?: boolean; daemon?: DaemonOptions; connect?: boolean } = {}) => {
-    let d: ReturnType<typeof daemon> | null = null;
     const kind = new QuestionKind({
       source,
       on: options.on ?? true,
       records,
       machineOwners: () => ({ owners: Promise.resolve(m.owners), stands: () => true }),
-      secret: secretIn(() => d?.state.current ?? null, log),
       bindings,
       deviceClass: (member, device) => head.state.members.find((x) => x.id === member)?.devices.find((x) => x.id === device)?.class ?? null,
       hubReads: () => true,
@@ -141,8 +140,8 @@ async function world() {
       now,
       log,
     });
-    d = daemon(stateDir, hub, [kind.kind], { check, now, readOnly, ...options.daemon });
-    const stop = async () => d!.stop();
+    const d = daemon(stateDir, hub, [kind.kind], { check, now, readOnly, ...options.daemon });
+    const stop = async () => d.stop();
     cleanups.push(stop);
     if (options.connect !== false) {
       records.link();
@@ -444,7 +443,7 @@ describe('acceptance 12: a conversation that moved', () => {
   for (const [whose, successor, named] of [
     ['the pressing member owns', keeper(K2), true],
     ['another member owns', keeper(K2, { owners: [SIGNER_OTHER] }), false],
-    ['the pressing member owns, turned private', keeper(K2, { access: 'private' }), false],
+    ['the pressing member owns, a private one', keeper(K2, { access: 'private' }), true],
     ['the endpoint holds no record of', null, false],
   ] as const) {
     it(`answers a door’s exit 5 fell-back, naming the successor ${named ? 'where' : 'nowhere, where'} it is a session ${whose}`, async () => {
@@ -562,10 +561,26 @@ describe('acceptance 14: no standing, nothing written', () => {
     expect(w.source.puts()).toEqual([]);
   });
 
-  it('keeps a press for a session turned private, never appended, waiting with nothing staged or run, and applies it once public again', async () => {
+  it('applies its owner’s press for a private session’s sheet, its picture staged, and refuses another member’s not-theirs', async () => {
     const w = await world();
     const sha = w.hub.upload(PNG);
     w.records.put(keeper(R, { access: 'private' }));
+    const { key } = await w.press([await w.answer(1, { images: [pressUploadName(sha, 'image/png')] })], { bytes: [sha] });
+    const { d } = w.start();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toMatchObject({ sheet: 'appended', lines: 1 });
+    expect(uploadsOf(w.home)).toEqual([`store-${sha}.png`]);
+    const theirs = await w.press([await w.answer(2)], {}, 'other');
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await until(() => answered(w.fate(theirs.key)), 'the other member’s press answered');
+    expect(refusal(w.fate(theirs.key))).toEqual({ refusal: 'not-theirs', detail: 'sheet' });
+    expect(w.source.puts()).toHaveLength(1);
+  });
+
+  it('keeps a press for a sheet not carried, never appended, waiting with nothing staged or run, and applies it once carried again', async () => {
+    const w = await world();
+    const sha = w.hub.upload(PNG);
+    w.records.put(keeper(R, { owners: UNCARRIED }));
     const { key } = await w.press([await w.answer(1, { images: [pressUploadName(sha, 'image/png')] })], { bytes: [sha] });
     const { d } = w.start();
     await until(() => w.fate(key)?.state === 'handed', 'the press handed');
@@ -589,10 +604,9 @@ describe('acceptance 14: no standing, nothing written', () => {
     expect(w.source.puts()).toEqual([]);
   });
 
-  it('keeps waiting a press for a public keeper whose owners resolve past the store’s bound', async () => {
+  it('keeps waiting a press for a keeper whose owners resolve past the store’s bound', async () => {
     const w = await world();
-    const many = [SIGNER_OWNER, ...Array.from({ length: 64 }, (_, i) => (i + 1).toString(16).padStart(32, '0'))];
-    w.records.put(keeper(R, { owners: many }));
+    w.records.put(keeper(R, { owners: UNCARRIED }));
     const { key } = await w.press([await w.answer(1)]);
     w.start();
     await until(() => w.fate(key)?.state === 'handed', 'the press handed');
@@ -600,7 +614,7 @@ describe('acceptance 14: no standing, nothing written', () => {
     expect(w.source.puts()).toEqual([]);
   });
 
-  it('answers a press whose lines were appended before the daemon was killed appended, its session private since and the step not yet run, from the keys alone', async () => {
+  it('answers a press whose lines were appended before the daemon was killed appended, its sheet not carried since and the step not yet run, from the keys alone', async () => {
     const w = await world();
     const line = await w.answer(1);
     const sha = w.hub.upload(PNG);
@@ -610,13 +624,13 @@ describe('acceptance 14: no standing, nothing written', () => {
     await until(() => w.source.puts().length === 1, 'the door run');
     await first.d.idle();
     await first.stop();
-    w.records.put(keeper(R, { access: 'private' }));
+    w.records.put(keeper(R, { owners: UNCARRIED }));
     const callsBefore = w.source.calls.length;
     w.start();
     await until(() => answered(w.fate(key)), 'the press answered');
     expect(receipt(w.fate(key))).toEqual({ sheet: 'appended', lines: 2 });
     expect(w.source.calls.slice(callsBefore).filter((c) => c === 'stage' || c === 'put')).toEqual([]);
-    // the step applies them later: each verdict is sent, the session private or not
+    // the step applies them later: each verdict is sent, the sheet carried or not
     const applied = { [line.key]: { at: AT, id: 'q1', kind: 'answer', verdict: 'applied' }, [withPicture.key]: { at: AT, id: 'q2', kind: 'answer', verdict: 'applied' } };
     w.step(applied);
     await until(() => Object.keys(verdicts(w.fate(key)) ?? {}).length === 2, 'both verdicts');
@@ -633,7 +647,7 @@ describe('acceptance 14: no standing, nothing written', () => {
     await first.stop();
     const applied = { [line.key]: { at: AT, id: 'q1', kind: 'answer', verdict: 'applied' } };
     w.step(applied);
-    w.records.put(keeper(R, { access: 'private' }));
+    w.records.put(keeper(R, { owners: UNCARRIED }));
     w.start();
     await until(() => answered(w.fate(key)), 'the press answered');
     expect(receipt(w.fate(key))).toEqual({ sheet: 'appended', lines: 1 });
@@ -677,9 +691,9 @@ describe('M4: what else a press meets', () => {
   });
 
   for (const [what, change] of [
-    ['its session turned private', (w: World) => w.records.put(keeper(R, { access: 'private' }))],
-    ['the record moved to a private keeper the signer also owns', (w: World) => {
-      w.records.put(keeper(K, { access: 'private' }));
+    ['its sheet is no longer carried', (w: World) => w.records.put(keeper(R, { owners: UNCARRIED }))],
+    ['the record moved to a keeper the signer also owns that is not carried', (w: World) => {
+      w.records.put(keeper(K, { owners: UNCARRIED }));
       w.sheets.set(R, { storage: R, keeper: K, keeperGen: 1 });
     }],
   ] as const) {
@@ -713,7 +727,7 @@ describe('M4: what else a press meets', () => {
     expect(w.source.calls).not.toContain('put');
   });
 
-  it('keeps waiting, its hub fate handed, a press handed again with nothing appended to a session turned private', async () => {
+  it('keeps waiting, its hub fate handed, a press handed again with nothing appended to a sheet no longer carried', async () => {
     const w = await world();
     const { key } = await w.press([await w.answer(1)]);
     w.source.knobs({ put: { exit: 75 } });
@@ -721,18 +735,18 @@ describe('M4: what else a press meets', () => {
     await until(() => w.source.puts().length === 1, 'a busy door');
     await first.stop();
     w.source.knobs({});
-    w.records.put(keeper(R, { access: 'private' }));
+    w.records.put(keeper(R, { owners: UNCARRIED }));
     w.start();
     await stillHanded(w, key, 500);
     expect(w.source.puts()).toHaveLength(1);
     expect(pressFile(w.home)).toEqual([]);
   });
 
-  it('answers a door that ran while the session turned private by its outcome, with no evidence of the session’s step', async () => {
+  it('answers a door that ran while the sheet stopped being carried by its outcome, with no evidence of the session’s step', async () => {
     const w = await world();
     const { key } = await w.press([await w.answer(1)]);
     w.source.afterPut = async (run) => {
-      w.records.put(keeper(R, { access: 'private' }));
+      w.records.put(keeper(R, { owners: UNCARRIED }));
       return run;
     };
     w.start();
@@ -880,7 +894,7 @@ describe('M4: what else a press meets', () => {
     expect(uploadsOf(w.home, S)).toEqual([]);
   });
 
-  it('judges each file’s write again: a keeper turned private while the first is written stages no second, and the press waits', async () => {
+  it('judges each file’s write again: a keeper no longer carried while the first is written stages no second, and the press waits', async () => {
     const w = await world();
     const first = w.hub.upload(PNG);
     const second = w.hub.upload(OTHER_PNG);
@@ -889,7 +903,7 @@ describe('M4: what else a press meets', () => {
     let held = 0;
     w.source.beforeStage = async () => {
       held += 1;
-      if (held === 1) w.records.put(keeper(R, { access: 'private' })); // while the first file is held
+      if (held === 1) w.records.put(keeper(R, { owners: UNCARRIED })); // while the first file is held
     };
     w.start();
     await until(() => held >= 1, 'the first file staged');
@@ -899,7 +913,7 @@ describe('M4: what else a press meets', () => {
     expect(w.source.puts()).toEqual([]);
   });
 
-  it('writes no picture into a record that moved on the disk to a private keeper while the inventory still names the one judged', async () => {
+  it('writes no picture into a record that moved on the disk to a keeper not carried while the inventory still names the one judged', async () => {
     const w = await world();
     const sha = w.hub.upload(PNG);
     const { key } = await w.press([await w.answer(1, { images: [pressUploadName(sha, 'image/png')] })], { bytes: [sha] });
@@ -908,7 +922,7 @@ describe('M4: what else a press meets', () => {
       held += 1;
       // the record moves on the disk; the endpoint's binding, the service's last inventory, still names R at 0
       rewriteState(w.home, R, (state) => ({ ...state, keeper: K, keeperGen: 1, formerKeepers: [R] }));
-      w.records.put(keeper(K, { access: 'private' }));
+      w.records.put(keeper(K, { owners: UNCARRIED }));
     };
     w.start();
     await until(() => held >= 1, 'the stage begun');
@@ -927,7 +941,7 @@ describe('M4: what else a press meets', () => {
     let held = 0;
     w.source.beforeStage = async () => {
       held += 1;
-      if (held === 1) w.records.put(keeper(R, { owners: [SIGNER_OTHER] })); // still public, its owners in bound
+      if (held === 1) w.records.put(keeper(R, { owners: [SIGNER_OTHER] })); // its owners in bound
     };
     w.start();
     await until(() => held >= 1, 'the first file staged');
@@ -987,7 +1001,7 @@ describe('M4: what else a press meets', () => {
     });
   }
 
-  it('answers an exit 5 consumed after sminos’s link ended fell-back with its why and no successor, the successor last reported owned and public', async () => {
+  it('answers an exit 5 consumed after sminos’s link ended fell-back with its why and no successor, the successor last reported owned', async () => {
     const w = await world();
     rewriteState(w.home, R, (state) => ({ ...state, fallback: { successor: K2, at: AT, why: 'today' } }));
     w.records.put(keeper(K2));

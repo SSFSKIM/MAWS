@@ -5,7 +5,7 @@
 //
 // **Linked** is its own word, built from `rl10.members`' `onSeen` tellings alone: false from a link's end or a
 // restatement's opening, true from that restatement's `done`. Until then the endpoint's records are what the link left
-// behind and say nothing of which sessions are private, so no stamp is answered and no read is made. Nothing reads
+// behind and say nothing of whose a session is now, so no stamp is answered and no read is made. Nothing reads
 // `sminosView().restating` for it: that flag drops before the restatement's withdrawals are done.
 //
 // **N** rises whenever what must sync at once is seen to differ from what it was at the telling before (the digests U
@@ -143,7 +143,7 @@ export class FleetReader implements ThreadSource {
   /**
    * The enrollment changed: everything held in memory dropped, the timers among it; an awaiting read answers null. What
    * the records are seen as is taken again now, as at `start`, so N follows them from the change on: a stamp taken after
-   * it and a read made after the next telling must not be of one N where that telling moved what is private (MAWS #1070).
+   * it and a read made after the next telling must not be of one N where that telling moved whose a session is (MAWS #1070).
    */
   enrollmentChanged(): void {
     this.#epoch += 1;
@@ -266,7 +266,7 @@ export class FleetReader implements ThreadSource {
       this.#save();
       this.#tell('channel');
     } else this.#save();
-    return { form: 'whole', status: { on: true, set: null, private: sel.private }, records };
+    return { form: 'whole', status: { on: true, set: null }, records };
   }
 
   /** `channel`'s whole read (F5, F8), or null as `readSessions`. A channel that cannot be shown does not fail it. */
@@ -313,7 +313,7 @@ export class FleetReader implements ThreadSource {
     pace.basis = sel.basis;
     this.#retryShows(pace, missing);
     this.#save();
-    return { form: 'whole', status: { on: true, set: door.is === 'set' ? door.set : null, private: [] }, records };
+    return { form: 'whole', status: { on: true, set: door.is === 'set' ? door.set : null }, records };
   }
 
   // ---- the threads' source (M3's standing) ---------------------------------------------------------------------------
@@ -400,7 +400,6 @@ export class FleetReader implements ThreadSource {
       held.set(session, {
         session,
         lane: record.lane,
-        access: record.access,
         owners: record.owners,
         project: member.project,
         appSessionId: record.lane === 'B' ? records.appSessionId(session) : null,
@@ -422,9 +421,9 @@ export class FleetReader implements ThreadSource {
     this.#load(); // U resolves an unjoined lane B session's appSessionId from what is kept
     const held = [...this.#held().values()].sort((a, b) => (a.session < b.session ? -1 : 1));
     const kept = this.#pace?.sessions ?? {};
-    const u = held.map((s) => [s.session, s.lane, s.access ?? null, resolveOwners(s.owners, owners), [...s.channels].sort(), s.lane === 'B' ? (s.appSessionId ?? kept[s.session]?.appSessionId ?? null) : null]);
+    const u = held.map((s) => [s.session, s.lane, resolveOwners(s.owners, owners), [...s.channels].sort(), s.lane === 'B' ? (s.appSessionId ?? kept[s.session]?.appSessionId ?? null) : null]);
     const c = held.map((s) => [s.session, s.state, s.alias, s.project, s.title]);
-    const o = held.filter((s) => s.access !== 'private' && s.owners.includes(MACHINE)).map((s) => [s.session, [...s.channels].sort()]);
+    const o = held.filter((s) => s.owners.includes(MACHINE)).map((s) => [s.session, [...s.channels].sort()]);
     return { u: digest([u, owners]), c: digest(c), o: digest(o) };
   }
 
@@ -460,7 +459,7 @@ export class FleetReader implements ThreadSource {
   #observe(): void {
     const held = [...this.#held().values()].sort((a, b) => (a.session < b.session ? -1 : 1));
     const kept = this.#pace?.sessions ?? {};
-    const seen = digest(held.map((s) => [s.session, s.lane, s.access ?? null, [...s.owners].sort(), [...s.channels].sort(), s.lane === 'B' ? (s.appSessionId ?? kept[s.session]?.appSessionId ?? null) : null]));
+    const seen = digest(held.map((s) => [s.session, s.lane, [...s.owners].sort(), [...s.channels].sort(), s.lane === 'B' ? (s.appSessionId ?? kept[s.session]?.appSessionId ?? null) : null]));
     if (this.#seen !== null && this.#seen !== seen) this.#n += 1;
     this.#seen = seen;
   }

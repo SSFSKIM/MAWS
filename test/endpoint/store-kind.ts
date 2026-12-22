@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import type { Hex64, Press, StorePrivate, StoreRecord, StoreWhose } from 'org-protocol';
+import type { Hex64, Press, StoreRecord, StoreWaits, StoreWhose } from 'org-protocol';
 import { outcomeAsSeen } from '../../src/endpoint/sheet-handover';
 import type { DoorAnswer, DoorContext, KindAdmit, KindRead, StoreKind } from '../../src/endpoint/store/kind';
 import { watchStore } from '../../src/mawsd/store-watch';
@@ -72,8 +72,8 @@ export class TestKind implements StoreKind {
   /** Files (by name) `open` answers null for, as a file the kind cannot open now; and the hashes it was asked to open. */
   readonly unopenable = new Set<string>();
   readonly opened: Hex64[] = [];
-  /** The private counts a read's status carries (more than `STORE_PRIVATE_MAX` passes a list's bound). */
-  privates: StorePrivate[] = [];
+  /** What waits, as a read's status says it (more sets than `STORE_WAITS_MAX` passes a list's bound); undefined says none. */
+  waits: StoreWaits[] | undefined = undefined;
   /** Every press call made of it, in order: `admit`, `known`, `stage`, `door`, `verdict`. */
   readonly calls: string[] = [];
   /** The highest set its door knows; a line asking for more (`set`) is `old-door`. */
@@ -230,7 +230,7 @@ export class TestKind implements StoreKind {
 
   /** What a read would answer now, read without counting or loading anything: the test's own look at the machine. */
   peek(): KindRead {
-    const status = { on: !fs.existsSync(join(this.dir, 'off')), set: null, private: this.privates };
+    const status = { on: !fs.existsSync(join(this.dir, 'off')), set: null, ...(this.waits === undefined ? {} : { waits: this.waits }) };
     const records: StoreRecord[] = [];
     for (const name of fs.readdirSync(join(this.dir, 'records')).sort()) {
       const id = name.replace(/\.json$/, '');

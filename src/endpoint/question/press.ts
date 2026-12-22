@@ -5,7 +5,7 @@
 // press's shape (`questionPressError`), the door's version (QS12), and whether the store carries the sheet (QS16).
 //
 // **Carried** (QS16) is one test, read with no await: sminos's link to the endpoint is whole (`linked()`), and QS4 would
-// send the sheet: the endpoint's record of the keeper is there, is not `private`, and its owners resolve, the machine's
+// send the sheet: the endpoint's record of the keeper is there and its owners resolve, the machine's
 // owners by the head for `@machine`, to between one and `STORE_OWNERS_MAX` members. The machine's owners await
 // (`machineOwnerMembers`), so they are read before the step, at each admission, and asked whether their head still
 // stands in it: a head that moved since is not carried, and the press is judged again. Nothing is started for a press
@@ -84,7 +84,7 @@ export class QuestionPresses {
     const { records } = this.#deps;
     if (!records.linked()) return false;
     const record = records.recordOf(keeper);
-    if (record === null || record.access === 'private') return false;
+    if (record === null) return false;
     const machine = this.#owners;
     if (machine === null || !machine.stands()) return false;
     const owners = resolveOwners(record.owners, machine.owners);
@@ -240,9 +240,8 @@ export class QuestionPresses {
           this.#once(`${press.key}:5`, `endpoint: the store's question door printed no fallback of press ${press.key} (exit 5); it waits`);
           return wait('no-fallback');
         }
-        // the successor only where the pressing member owns it (the composite's section 4) and the store would carry its
-        // sheet's name: the endpoint's record of it is there and not `private` (owning a session is no test of its privacy)
-        // (`outcomeAsSeen` drops a successor the step does not admit, whatever the type says)
+        // the successor only where the pressing member owns it (the composite's section 4) and the endpoint's record of it
+        // is there (`outcomeAsSeen` drops a successor the step does not admit, whatever the type says)
         const seen: { why: 'asked' | 'today'; successor?: string } = ctx.standing === undefined ? { why: fallback.why } : outcomeAsSeen(ctx.standing, fallback, 'own');
         const named = seen.successor !== undefined && this.#named(seen.successor);
         return { is: 'receipt', receipt: { sheet: 'fell-back', fallback: named ? { why: seen.why, successor: seen.successor! } : { why: seen.why } } satisfies QuestionReceipt };
@@ -272,14 +271,12 @@ export class QuestionPresses {
   }
 
   /**
-   * Whether a session a receipt would name is one whose record the endpoint holds, not `private`, read while sminos's link
-   * is whole: the records of a link that ended are kept, and prove nothing of the session's privacy now (RL10).
+   * Whether a session a receipt would name is one whose record the endpoint holds, read while sminos's link is whole: the
+   * records of a link that ended are kept, and prove nothing of whose the session is now (RL10).
    */
   #named(session: string): boolean {
     const { records } = this.#deps;
-    if (!records.linked()) return false;
-    const record = records.recordOf(session);
-    return record !== null && record.access !== 'private';
+    return records.linked() && records.recordOf(session) !== null;
   }
 
   /**
