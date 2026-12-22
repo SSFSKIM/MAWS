@@ -38,7 +38,11 @@ beforeEach(() => {
   revision = 0;
   fake = fakeClient({
     // As src/services/triage/store.ts answers an act
-    'triage.act': (asked: Record<string, unknown>) => ({ entry: { ...asked, standing: undefined, at: new Date().toISOString(), revision: (revision += 1), undoable: true }, changed: true }),
+    'triage.act': (asked: Record<string, unknown>) => {
+      const entry: Record<string, unknown> = { ...asked, at: new Date().toISOString(), revision: (revision += 1), undoable: true };
+      delete entry.standing;
+      return { entry, changed: true };
+    },
     'session.archive': ({ appSessionId }: { appSessionId: AppSessionId }) => {
       const known = useSessions.getState().records.get(at(appSessionId))!;
       useSessions.getState().applyChanged({ record: { ...known, archived: true }, cause: 'update', revision: useSessions.getState().revision + 1 }, TEST_MACHINE);
@@ -236,7 +240,7 @@ describe('the acts by pointer', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: /^Snooze…/ }));
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Snooze Quota reset recovery' })).getByRole('button', { name: 'Until I wake it' }));
     await waitFor(() => expect(rows('snoozed')).toEqual(['Quota reset recovery']));
-    expect((await menuOf('Quota reset recovery')).filter((word) => acts.includes(word!))).toEqual(['Wake now', 'Complete⌃X', 'Archive⌃X ⌃X', 'Mark read']);
+    expect((await menuOf('Quota reset recovery')).filter((word) => acts.includes(word!))).toEqual(['Wake now', 'Snooze…⌃S', 'Complete⌃X', 'Archive⌃X ⌃X', 'Mark read']);
     await shut();
   });
 

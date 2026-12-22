@@ -146,14 +146,12 @@ function PlaceItems({ appSessionId }: { appSessionId: AppSessionId }) {
   const placed = useListing(appSessionId)?.placed;
   if (placed === undefined) return null;
   const { place, why } = placed;
-  const away = place === 'snoozed' || place === 'completed';
   return (
     <>
-      {away ? (
-        <Item onSelect={() => void wake(appSessionId)}>{place === 'snoozed' ? ACT_WORDS.wake : ACT_WORDS.reopen}</Item>
-      ) : (
-        <Item keys={ACT_KEYS.snooze} onSelect={() => (afterClose = () => snoozeFrom(appSessionId))}>{`${ACT_WORDS.snooze}…`}</Item>
-      )}
+      {place === 'snoozed' && <Item onSelect={() => void wake(appSessionId)}>{ACT_WORDS.wake}</Item>}
+      {place === 'completed' && <Item onSelect={() => void wake(appSessionId)}>{ACT_WORDS.reopen}</Item>}
+      {/* One already snoozed too: until another time; and a quiet one, which has none */}
+      {place !== 'completed' && <Item keys={ACT_KEYS.snooze} onSelect={() => (afterClose = () => snoozeFrom(appSessionId))}>{`${ACT_WORDS.snooze}…`}</Item>}
       {place !== 'completed' && <Item keys={ACT_KEYS.complete} onSelect={() => void complete(appSessionId)}>{ACT_WORDS.complete}</Item>}
       {why === 'addressed' && <Item onSelect={() => void moveToWorking(appSessionId)}>{ACT_WORDS.toWorking}</Item>}
     </>
