@@ -20,12 +20,14 @@ const pass = (ms = REST_AFTER_MS) => vi.advanceTimersByTimeAsync(ms);
 const tabsOf = (id: AppSessionId) => useLayout.getState().panelBySession.get(id)?.tabs.map((tab) => tab.id);
 
 // A tool as Terminal is: `busy` names the tabs something runs in, `ended` what was let go.
-function shells() {
+function shells(answer: () => Promise<void> = async () => {}) {
   const busy = new Set<string>();
   const ended: string[] = [];
   const { tool, probe } = probeTool('shell', {
     rest: async ({ id }, still) => {
-      if (busy.has(id) || !still()) return false;
+      const wasBusy = busy.has(id);
+      await answer();
+      if (wasBusy || !still()) return false;
       ended.push(id);
       return true;
     },
@@ -89,6 +91,19 @@ describe('what runs in an archived session', () => {
     records([]);
     useNotices.getState().dismiss('triage');
     await pass(REST_AFTER_MS * 2);
+    expect(ended).toEqual([]);
+  });
+
+  it('ends nothing on an answer from before the session was shown again, even when it has been left since', async () => {
+    let answer = () => {};
+    const { ended } = shells(() => new Promise((done) => { answer = done; }));
+    panelHost.addTool('shell', { appSessionId: A });
+    archive(A);
+    await pass();
+    useLayout.getState().goTo(A); // looked into, and a command started
+    useLayout.getState().goTo(B);
+    answer();
+    await pass(0);
     expect(ended).toEqual([]);
   });
 

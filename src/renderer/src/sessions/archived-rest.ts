@@ -21,6 +21,9 @@ const undoOffered = (): boolean => useNotices.getState().notices.some((notice) =
 
 export function connectArchivedRest(): () => void {
   const timers = new Map<AppSessionId, ReturnType<typeof setTimeout>>();
+  // A look at what runs that is still out. A session that came back ends it, also when it has left again since: what the
+  // look saw may have been typed into meanwhile.
+  const looking = new Map<AppSessionId, symbol>();
   const cancel = (id: AppSessionId) => {
     clearTimeout(timers.get(id));
     timers.delete(id);
@@ -31,13 +34,16 @@ export function connectArchivedRest(): () => void {
       timers.delete(id);
       if (!archived(id) || !kept(id)) return; // back, shown, or gone
       if (undoOffered()) return later(id);
-      void panelHost.rest(id, () => archived(id) && kept(id)).then((all) => !all && later(id));
+      const own = Symbol();
+      looking.set(id, own);
+      void panelHost.rest(id, () => looking.get(id) === own).then((all) => !all && later(id));
     }, REST_AFTER_MS));
   };
   // Only a session whose space is kept and was open in this run has anything running.
   const look = () => {
     for (const id of layout().spaces.keys()) if (archived(id as AppSessionId) && !timers.has(id as AppSessionId)) later(id as AppSessionId);
     for (const id of timers.keys()) if (!archived(id)) cancel(id);
+    for (const id of looking.keys()) if (!archived(id) || !kept(id)) looking.delete(id);
   };
   const offs = [
     useSessions.subscribe((state, before) => state.records !== before.records && look()),
@@ -47,5 +53,6 @@ export function connectArchivedRest(): () => void {
   return () => {
     offs.forEach((off) => off());
     for (const id of [...timers.keys()]) cancel(id);
+    looking.clear();
   };
 }
