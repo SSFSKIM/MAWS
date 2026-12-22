@@ -38,8 +38,9 @@ export function openRow(id: AppSessionId, { here = false }: { here?: boolean } =
     useLayout.getState().openSession(id, { here });
   }
   if (asked !== undefined && !here) useLayout.getState().goToChat(id);
-  const item = asked ?? waitingItem(pending)?.oldest;
-  const anchor = item === undefined ? null : ownerAnchorOf(item);
+  // Its oldest item comes first, as on its card: a must-read before the question
+  const oldest = waitingItem(pending.filter((item) => !isBoardItem(item.id)))?.oldest;
+  const anchor = [oldest, asked].map((item) => (item === undefined ? null : ownerAnchorOf(item))).find((at) => at !== null) ?? null;
   if (anchor !== null) {
     if (conversationsInView(useLayout.getState()).includes(id)) openAnchor(id, anchor, () => {});
   } else if (asked !== undefined) showWaiting(id, waitsOnAnswer(asked) ? asked.id : null);

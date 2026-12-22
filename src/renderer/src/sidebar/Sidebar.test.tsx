@@ -29,6 +29,7 @@ import { activeTab, currentSet } from '../stores/layout-model';
 import { SPACE_COPY } from '../shell/copy';
 import { useSessions, type ListedSession } from '../stores/sessions';
 import { usePeople } from '../stores/people'; // P5 O8 M5
+import { useTranscriptStore } from '../stores/transcript';
 import { connectRemoteReadMarks, resetRemoteReadMarks } from '../lane-b/read-marks'; // P5 O7 M2
 import { fillStores, openInSidebar, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { formatAge, type ProjectKey } from './derive';
@@ -1011,6 +1012,23 @@ describe('a press on a session’s row', () => {
     });
     act(() => void fireEvent.click(document.querySelector(`[data-testid="sidebar-tree"] [data-menu="session:${HERE()}"]`)!));
     expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${HERE()}`);
+  });
+
+  it('a click on one with a must-read before its question goes to the must-read, which its card shows, with the conversation uncovered', () => {
+    const before = useTranscriptStore.getState();
+    const reachMessage = vi.fn(async () => {});
+    const mark = (kind: 'essential_unread' | 'async_input', at: string, messageUuid: string) =>
+      attentionItem(HERE(), kind, at, { request: NO_REQUEST, anchor: { messageUuid, blockIndex: 0, start: 0, end: 4 } });
+    act(() => {
+      useLayout.getState().openTab({ kind: 'diagnostics' });
+      useLayout.getState().openSession(OTHER());
+      useTranscriptStore.setState({ entries: { [HERE()]: { phase: 'live' } } as never, attached: () => true, setView: () => {}, reachMessage: reachMessage as never });
+      useAttention.setState({ bySession: new Map([[HERE(), [mark('essential_unread', '2026-12-22T09:00:00.000Z', 'm-must'), mark('async_input', '2026-12-22T10:00:00.000Z', 'm-question')]]]) });
+    });
+    act(() => void fireEvent.click(document.querySelector(`[data-testid="sidebar-tree"] [data-menu="session:${HERE()}"]`)!));
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${HERE()}`);
+    expect(reachMessage).toHaveBeenCalledExactlyOnceWith(HERE(), expect.objectContaining({ messageUuid: 'm-must' }));
+    act(() => useTranscriptStore.setState(before, true));
   });
 });
 
