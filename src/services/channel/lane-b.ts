@@ -24,7 +24,7 @@
 //   answer, whoever gave it, since it never holds the session: the engine asks it only while the session is idle, and a
 //   turn waits at most 10 s for it and goes on (2.1.337's `aheadOfTurn`), so leaving it out hides no stuck session.
 // - the question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F25, §Z): each entry a
-//   live call of the sheet's form added (`isSheetCall`, `callEntries`: the result's first line, the grammar's sentences),
+//   live call the sheet answered added (`isSheetAnswered`, in either of the tool's forms; `callEntries`: the result's first line, the grammar's sentences),
 //   a subagent's too, is a `question` with its options' labels; a revise, a refused entry and a call whose first line is
 //   not the sentences are none. Its outcome is the record's (`SheetService`): an `answered`, the answer pending (its picks
 //   and its text), else the closed question's receipt, a dismissal or a withdrawal, handed as structure (`outcome`) for the
@@ -57,7 +57,8 @@ import { askQuestionId, type AskAnswer } from '@shared/maws/tools';
 import { answersOf } from '@shared/owner/answer';
 import type { OwnerChannelState } from '@shared/owner/state';
 import { finishedTextOf, messageOfCall, toHumanOfText } from '@shared/owner/to-human-items';
-import { callEntries, isSheetCall } from '@shared/sheet/call';
+import { callEntries } from '@shared/sheet/call';
+import { isSheetAnswered, maySheetAnswer } from '@shared/sheet/form';
 import { keeperOf, type SheetModel } from '@shared/sheet/model';
 import type { SheetListener, SheetResolved } from '../sheet/service';
 import { CHANNEL_BOUNDS } from './journal';
@@ -131,7 +132,7 @@ export class LaneBSource {
   private readonly unmatched = new Map<string, Map<string, Held>>(); // by its question's src: the answers waiting for it, by their src
   private readonly unmatchedOrder = new Map<string, string>(); // each waiting answer's src to its question's, oldest first
   private letGo = 0; // held entries let go past the bound since the last flush
-  private readonly sheetCalls = new Map<string, ToolUse>(); // `<appSessionId>/<toolUseId>`: a sheet call waiting for its result
+  private readonly sheetCalls = new Map<string, ToolUse>(); // `<appSessionId>/<toolUseId>`: a call the sheet may answer, waiting for its result
   private readonly offSheet: (() => void) | undefined;
   private stopped = false;
 
@@ -210,7 +211,7 @@ export class LaneBSource {
       if (event.kind === 'tool.use' && event.toolName === MAWS_ASK && !hasBlocking(event.input)) this.noteUnstated(appSessionId, event.toolUseId);
       if (event.kind === 'tool.result') this.settleFate(appSessionId, event.toolUseId, !event.isError);
       // a sheet call, a subagent's too: the person answers its questions on the same sheet
-      if (event.kind === 'tool.use' && isSheetCall(event.input)) this.noteSheetCall(appSessionId, event);
+      if (event.kind === 'tool.use' && maySheetAnswer(event.toolName, event.input)) this.noteSheetCall(appSessionId, event);
       if (event.kind === 'tool.result') this.sheetResult(appSessionId, event);
       if (event.parentToolUseId !== null) continue; // a subagent's words: drawn in its own transcript, not its parent's
       if (event.kind === 'tool.use') this.called(appSessionId, event);
@@ -305,8 +306,9 @@ export class LaneBSource {
     const use = this.sheetCalls.get(key);
     if (use === undefined) return;
     this.sheetCalls.delete(key);
-    if (result.isError) return;
-    const { result: read, entries } = callEntries(use.input, resultTextOf(result.content));
+    const text = resultTextOf(result.content);
+    if (result.isError || !isSheetAnswered(use.toolName, use.input, { text, isError: false })) return;
+    const { result: read, entries } = callEntries(use.input, text);
     if (read?.form !== 'sentences') return;
     for (const entry of entries) {
       if (entry.outcome !== 'added' || entry.id === null) continue;

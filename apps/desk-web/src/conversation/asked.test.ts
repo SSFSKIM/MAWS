@@ -3,6 +3,7 @@
 // engine's summary the answers are read back from.
 import { expect, it } from 'vitest';
 import type { JsonObject, LogEvent } from 'desk-hub/protocol';
+import { ASYNC_RESULT } from '@shared/sheet/form';
 import { askedQuestions } from './asked';
 
 const S = 'ac0d9312-d6f9-46c7-93d6-a137164c2e41';
@@ -58,4 +59,13 @@ it("prefers the log's answer to the transcript's, and reads no answer from a pro
   expect(askedQuestions(S, [question, answered], [call, idlePrompt(delivered(SUMMARY))]).get(CALL)).toMatchObject({ answeredText: logged });
   const typed: JsonObject = { type: 'user', uuid: 'u3', origin: { kind: 'human' }, message: { role: 'user', content: delivered(SUMMARY) } };
   expect(askedQuestions(S, [question], [call, typed]).get(CALL)).toMatchObject({ answers: null, answeredText: null });
+});
+
+it("reads the questions today's tool made of a call in the sheet's form, whose answer quotes them with their context", () => {
+  const ask = [{ question: 'Which port?', context: 'Two are free.', options: [{ label: '80' }, { label: '8080' }] }, { question: 'In words?' }];
+  const sheetForm: JsonObject = { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'tool_use', id: CALL, name: 'mcp__sminos__AskUserQuestion', input: { ask } }] } };
+  const result: JsonObject = { type: 'user', uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: CALL, content: [{ type: 'text', text: `${ASYNC_RESULT}\nThis session has no question sheet now.\nNot asked: entry 2, it has no options.` }] }] } };
+  const asked = 'Two are free.\n\nWhich port?';
+  const answered = ev('answered', { from: 'fakerec', src: CALL, text: `Your questions have been answered: "${asked}"="80". You can now continue with these answers in mind.` });
+  expect(askedQuestions(S, [question, answered], [sheetForm, result]).get(CALL)).toMatchObject({ questions: [{ question: asked, header: 'Which port?' }], answers: { [asked]: '80' } });
 });
