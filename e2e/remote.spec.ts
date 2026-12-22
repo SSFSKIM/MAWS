@@ -3738,12 +3738,12 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
     });
 
     await test.step('Archived again, the footer’s “Archived sessions…” lists it under B’s name, and Unarchive there brings its row back', async () => {
+      // the first Archive ended its process, so nothing of it is live: archived with no question, and a word with Undo
       await (await menuItemOfRow(page, row, 'Archive')).click();
-      const sheet = page.getByRole('dialog', { name: /^Archive “.*”\?$/ });
-      await sheet.getByRole('button', { name: 'Archive' }).click();
-      await expect(sheet).toBeHidden({ timeout: 60_000 });
-      await expect(row, 'the row leaves at once').toHaveCount(0, { timeout: 5_000 });
+      await expect(row, 'the row leaves').toHaveCount(0, { timeout: 30_000 });
       await expect.poll(async () => (await onB(app))?.archived ?? null, { timeout: 30_000, message: 'B’s record is archived again' }).toBe(true);
+      await expect(page.getByRole('dialog', { name: /^Archive “/ }), 'nothing was asked').toHaveCount(0);
+      await expect(page.locator('[data-toast-viewport] li').filter({ hasText: /” archived/ }).getByRole('button', { name: 'Undo' }), 'it says so, with Undo').toBeVisible();
       await page.getByRole('button', { name: 'Archived sessions…', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Archived sessions', exact: true });
       const listed = dialog.getByRole('region', { name: B_NAME }).getByRole('listitem', { name: (await onB(app))!.title.text });
