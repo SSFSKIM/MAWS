@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createPortal } from 'react-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -131,7 +132,7 @@ describe('the window in a look', () => {
 
 describe('what keeps MAWS’s own colours', () => {
   function Menu() {
-    return <div data-testid="menu" {...useOwnLook()} />;
+    return createPortal(<div data-testid="menu" {...useOwnLook()} />, document.body);
   }
   it.each(['light', 'dark'] as const)('has every one of them under a look, in %s, with what opens from it', (mode) => {
     act(() => useSettings.setState((s) => ({ state: { ...s.state!, resolvedTheme: mode } })));
@@ -144,10 +145,8 @@ describe('what keeps MAWS’s own colours', () => {
       </>,
     );
     wearing([A, paper]);
-    const menu = screen.getByTestId('menu');
-    document.body.append(menu); // as a portal has it
     const own = ownTokens(mode);
-    for (const element of [screen.getByTestId('card'), menu]) {
+    for (const element of [screen.getByTestId('card'), screen.getByTestId('menu')]) {
       const style = getComputedStyle(element);
       for (const [token, value] of Object.entries(own)) expect(style.getPropertyValue(`--${token}`).trim(), token).toBe(value);
     }
