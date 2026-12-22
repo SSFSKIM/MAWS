@@ -1043,8 +1043,8 @@ export const events = {
   ...c4Events, // C4
   ...c5Events, // C5
   ...c7Events, // C7
-  ...r2Events, // R2
   ...c10Events, // C10
   ...o3dEvents, // P5 O3-D
   ...o5Events, // P5 O5 M5
+  ...r2Events, // R2
 } as const satisfies Record<`session.${string}`, z.ZodType>;

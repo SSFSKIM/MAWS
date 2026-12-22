@@ -4,7 +4,7 @@
 // answered just inside the engine's 5 s; the X2 commands write the `ui_*` requests with the attach's address; the app's
 // replay answers the surface's reads from the fixture as of the cursor, in whatever order the renderer asks them.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RENDER_SITE_ONLY, SURFACE_SUPPORT } from '@shared/engine/surface';
+import { RENDER_SITE_ONLY } from '@shared/engine/surface';
 import type { RequestId } from '@shared/graph/ids';
 import type { ControlRequestFrame, StdinFrame } from '@shared/wire/frames';
 import type { JournalRow } from '@shared/wire/journal';

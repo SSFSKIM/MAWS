@@ -6,3 +6,29 @@ export const PANE_COPY = {
   notDrawn: (plugin: string) => `${plugin} has not drawn here yet`,
   closed: 'This pane has closed',
 } as const;
+
+// What a mod has said, or MAWS knows, of a place its mod drew nothing in (mod client repair, U3): each is the engine's or
+// the mod's own words under a plain name, and none is offered where nobody said one.
+export const REASON_COPY = {
+  failed: (why: string) => `MAWS could not get its drawing: ${why}`,
+  unreadable: 'What it drew is too large, or not a drawing MAWS can read',
+  loadIssue: (level: 'error' | 'warning', message: string) => `${level === 'error' ? 'It failed to load' : 'It warned while loading'}${message === '' ? '' : `: ${message}`}`,
+  log: (text: string) => `Its last log line: ${text}`,
+  band: (why: string) => `A mod’s drawing here failed: ${why}`,
+} as const;
+
+// An act on the drawing of a session at rest (U3; wake.ts)
+const DONE = { press: 'pressed', submit: 'sent', pick: 'picked', type: 'sent' } as const;
+export const WAKE_COPY = {
+  starting: 'Starting…',
+  notDone: (act: keyof typeof DONE, why: string) => `Nothing was ${DONE[act]}. ${why}`,
+  late: 'The session did not start in time',
+  stopped: 'The session stopped again',
+  unreached: 'The session could not be reached',
+  gone: 'The mod has drawn this differently since the session started',
+  paneGone: (plugin: string) => `${plugin} has not opened this pane again`,
+  first: 'What was typed before it did not arrive',
+  wentOn: 'You went on typing elsewhere',
+  retype: 'The field has changed since the session started, so type it again',
+  unknown: (act: keyof typeof DONE) => `It is not known whether that was ${DONE[act]}: the session did not answer`,
+} as const;

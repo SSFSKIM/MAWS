@@ -60,7 +60,8 @@ const schemas = {
   // UX wave U2b (the execution document, §E): a thought is drawn through the site with `isSummary`, as the engine draws one
   // (`cli.pretty.js` of 2.1.322, line 923794; check 1's C2 recorded the site taking it from a surface)
   AssistantMessage: z.strictObject({ text: z.string(), isFirstOfReply: z.boolean(), isSummary: z.boolean().optional(), ...viewport }),
-  // `isExpanded` on a call and its result, `isCallsOnly` on a group: absent where the surface does not say
+  // `isExpanded` on a call and its result, `isCallsOnly` on a group: absent where the surface does not say. A call's is
+  // not in `READ_ONLY`: the answer to the ask before the row was opened or closed still stands until the next, as a group's does
   ToolUse: CallSchema.extend({ tool_use_id: z.string(), isExpanded: z.boolean().optional(), ...viewport }),
   ToolResult: z.strictObject({ tool_use_id: z.string(), tool: z.string(), output: z.unknown(), isErrored: z.boolean(), isExpanded: z.boolean().optional(), ...viewport }),
   ToolGroup: z.strictObject({ calls: z.array(CallSchema), isActive: z.boolean(), isExpanded: z.boolean(), isCallsOnly: z.boolean().optional(), ...viewport }),
@@ -83,7 +84,7 @@ export interface TurnDurationProps { word: string; durationMs: number; isExpande
 const READ_ONLY: { [C in TranscriptSite]: readonly (keyof TranscriptProps[C])[] } = {
   UserMessage: ['origin', 'isExpanded', 'task', 'from', 'onScreen'],
   AssistantMessage: ['isSummary', 'onScreen'],
-  ToolUse: ['tool_use_id', 'isExpanded', 'onScreen'],
+  ToolUse: ['tool_use_id', 'onScreen'],
   ToolResult: ['tool_use_id', 'tool', 'isErrored', 'isExpanded', 'onScreen'],
   ToolGroup: ['isCallsOnly', 'onScreen'],
   CommandOutput: ['command', 'args', 'isErrored', 'onScreen'],

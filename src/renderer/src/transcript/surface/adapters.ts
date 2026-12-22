@@ -130,7 +130,9 @@ export function toolInputs(cell: Cell, turn: TurnState | undefined, revealed?: R
   const titles = artifactTitlesIn(state ?? null, turn); // UX wave U2
   return all.slice(at, at + count).map((rec) => {
     const native = count === 1 ? cell : cellOf(rec, context, cell.expanded, undefined, titles);
-    return { instanceId: rec.use.toolUseId, cell: native, record: rec, context, titles, props: callProps(rec, native) };
+    // a call of its own line says whether it is open, so a mod's short row may give way to MAWS's whole one; the calls of
+    // a merged read, and the lines that are no call's (`callInput`, `sentInput`), have no open state of theirs to give
+    return { instanceId: rec.use.toolUseId, cell: native, record: rec, context, titles, props: { ...callProps(rec, native), ...(count === 1 && { isExpanded: cell.expanded }) } };
   });
 }
 
@@ -159,7 +161,7 @@ function sameValue(left: unknown, right: unknown): boolean {
 }
 
 export function withToolProps(input: ToolInput, props: TranscriptProps['ToolUse']): Cell {
-  if (sameValue(props, input.props)) return input.cell;
+  if (sameValue({ ...props, isExpanded: undefined }, { ...input.props, isExpanded: undefined })) return input.cell;
   const { record, cell, context, titles } = input;
   const output = props.output;
   const replacedOutput = !sameValue(output, input.props.output);
@@ -218,7 +220,7 @@ export function groupInput(row: Pick<RowOf<'group'>, 'id' | 'cells' | 'expanded'
   const calls: TranscriptProps['ToolGroup']['calls'] = [];
   let nodes = 0; let chars = 0;
   for (const tool of tools.toReversed()) {
-    const { output, ...rest } = tool.props;
+    const { output, ...rest } = callProps(tool.record, tool.cell); // a call in a run says nothing of being open
     const candidates = output !== undefined && !rest.isRunning && !rest.isErrored ? [{ ...rest, output }, rest] : [rest];
     for (const candidate of candidates) {
       const sized = bounded(candidate);

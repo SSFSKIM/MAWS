@@ -36,7 +36,7 @@ import type { OwnerChannelState } from '@shared/owner/state'; // UX wave U2b
 import type { StoredRun } from '@shared/owner/folds'; // UX wave U2b (M7)
 import { ipc } from '../../ipc/client'; // UX wave U2b
 import { useOwnerChannel, useOwnerChannelStore } from '../../stores/owner-channel'; // P2-C; UX wave U2b (M5): the store, for who draws
-import { useSurfaceAttached } from '../../engine-surface/site'; // UX wave U2b (M5)
+import { useSurfaceLive } from '../../engine-surface/site'; // UX wave U2b (M5)
 import { useSettings } from '../../stores/settings'; // UX wave U2b
 import { attachQueue, EMPTY_QUEUE, useQueueStore } from '../../stores/queue';
 import { usePromptAuthor } from '../../sessions/share/reader'; // board 525
@@ -93,7 +93,7 @@ export function modDrawsOf(owner: Pick<OwnerChannelState, 'lane'> | null, elsewh
 
 export function useModDraws(appSessionId: AppSessionId | null): boolean {
   const owner = useOwnerChannelStore((s) => (appSessionId === null ? null : (s.bySession.get(appSessionId) ?? null)));
-  const attached = useSurfaceAttached(appSessionId);
+  const attached = useSurfaceLive(appSessionId); // mod client repair, U3: at rest the mirror draws the view, the kept marks on its rows
   const elsewhere = appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
   return appSessionId !== null && modDrawsOf(owner, elsewhere, attached);
 }

@@ -11,7 +11,7 @@
 // no window open.
 import { randomUUID } from 'node:crypto';
 import {
-  DEFAULT_SURFACE_VIEWPORT, EARLIER_SURFACE_ANSWERS, SURFACE_ANSWER_MS, SURFACE_CLIENT_ID, SURFACE_SUPPORT, surfaceOffer,
+  DEFAULT_SURFACE_VIEWPORT, EARLIER_SURFACE_ANSWERS, SURFACE_ANSWER_MS, SURFACE_CLIENT_ID, surfaceOffer,
   type PlacedRow, type SurfaceAnswer, type SurfaceNotification, type SurfaceReply, type SurfaceReplyAsk, type SurfaceSupport,
 } from '@shared/engine/surface';
 import type { RequestId } from '@shared/graph/ids';
@@ -124,7 +124,7 @@ export class SessionSurface {
   }
 
   // The engine's pushes no X1 event carries, as they arrive; while hidden (a prestart's row) nothing is kept or told.
-  observe(frame: { type: string; subtype?: unknown }): void {
+  observe(frame: { type?: unknown; subtype?: unknown }): void {
     if (frame.type !== 'system') return;
     if (frame.subtype === 'ui_placed') {
       const read = SystemUiPlacedFrameSchema.safeParse(frame);
