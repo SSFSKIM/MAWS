@@ -320,7 +320,7 @@ function Tab({ tab, group, selected, shape, maxWidth, canPin, bodyId, onSelect, 
           onClick={onSelect}
           onFocus={() => revealTab(outer.current)} // the F6 stop and the arrows focus without scrolling
           onDoubleClick={preview ? () => keep(tab.id) : undefined}
-          className={`flex h-full min-w-0 flex-1 items-center rounded-sm text-ui outline-accent focus-visible:outline-2 ${iconOnly ? 'justify-center' : 'gap-1.5 pr-1 pl-2'}`}
+          className={`flex h-full min-w-0 flex-1 items-center rounded-sm text-ui outline-accent focus-visible:outline-2 ${iconOnly ? 'justify-center' : own ? 'gap-1.5 px-2' : 'gap-1.5 pr-1 pl-2'}`}
         >
           {iconOnly && label.short !== undefined ? <span aria-hidden className="font-medium">{label.short}</span> : label.glyph || label.file || label.icon ? <TabMark label={label} className="text-inherit" /> : iconOnly && <span aria-hidden>{title.slice(0, 1).toUpperCase()}</span>}
           {!iconOnly && (
