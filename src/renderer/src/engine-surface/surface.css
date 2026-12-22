@@ -1,0 +1,19 @@
+/* A mod's drawing (SurfaceTree.tsx, U1 of the mod client repair): what its inline styles cannot say. */
+
+/* Containment: nothing a mod draws leaves its place, whatever it positions, blurs or oversizes. In a place that scrolls
+   the scroller is the bound. A focus ring is drawn inside, where the bound cannot cut it. */
+[data-surface-place] { display: flow-root; position: relative; isolation: isolate; min-width: 0; max-width: 100%; }
+[data-surface-place="cut"] { overflow: clip; }
+[data-surface-place] :focus-visible { outline-offset: -2px; }
+
+/* A row whose mod set no alignment centres what stands in its line, as a page does; Boxes stretch, as in the terminal.
+   In a column a control keeps its own width. */
+[data-flow="row"]:not([data-aligned]) > :is(span, a, button, label, img) { align-self: center; }
+[data-flow="column"]:not([data-aligned]) > :is(a, img, button:not([data-card]), label:not([data-tall])) { align-self: flex-start; }
+[data-flow]:not([data-gap]) > button + button { margin-left: var(--space); }
+[data-flow="column"]:not([data-gap]) > button + button { margin-left: 0; margin-top: var(--space); }
+
+/* A blur is decoration: none where the person asked for less of it, or on paper. */
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active), print {
+  [data-surface-place] { --surface-blur: none; }
+}

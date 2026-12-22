@@ -3,8 +3,11 @@
 // already (S287: "as the hooks engine validated it"); this is the surface's own guard, as Claude Desktop keeps one
 // (c95e4d2cf-BLkI1oZK.js:434-627): a node that fails its element's shape draws as a fragment of its children, never
 // failing its siblings, and a tree past Desktop's bounds (2000 nodes, depth 32, 256 KiB of text) draws nothing. Text is
-// plain text, drawn as text nodes; a Link keeps only an `https:` or `http:` href; a Svg's source is bounded.
+// plain text, drawn as text nodes; a Link keeps only an `https:` or `http:` href; a Svg's source and the pictures' bytes
+// are bounded. What it meets and MAWS does not draw (./interface.ts) is kept beside the tree (`undrawnIn`), to be said.
 import * as z from 'zod';
+import { isColor } from './color';
+import { HOVER, PROPS } from './interface';
 
 export interface Press {
   plugin: string;
@@ -15,21 +18,26 @@ export type StyleProps = Record<string, string | number | boolean>;
 export type SurfaceNode =
   | string
   | { type: 'fragment'; children: SurfaceNode[] }
-  | { type: 'Box' | 'Text' | 'div' | 'span' | 'b'; props: StyleProps; children: SurfaceNode[]; hover?: StyleProps }
+  | { type: 'Box' | 'Text' | 'div' | 'span' | 'b'; props: StyleProps; children: SurfaceNode[]; hover?: StyleProps; group?: { plugin: string } }
   | { type: 'Button'; props: { key: string; label: string; hotkey?: string; plain?: boolean; dimColor?: boolean; variant?: 'primary' | 'secondary'; role?: 'dismiss'; autoFocus?: boolean }; press: Press; children?: SurfaceNode[]; hover?: StyleProps }
-  | { type: 'Input'; props: { key: string; label?: string; placeholder?: string; value?: string; submitLabel?: string; autoFocus?: boolean }; press: Press }
+  | { type: 'Input'; props: { key: string; label?: string; placeholder?: string; value?: string; submitLabel?: string; rows?: number; autoFocus?: boolean }; press: Press }
   | { type: 'Select'; props: { key: string; label?: string; options: { value: string; label?: string }[]; value?: string; autoFocus?: boolean }; press: Press }
   | { type: 'Link'; props: { href: string; label?: string }; children: SurfaceNode[] }
   | { type: 'Code'; props: { source: string; language?: string; path?: string; startLine?: number; format?: 'source' | 'diff'; wrap?: 'wrap' | 'truncate-end' } }
   | { type: 'Markdown'; props: { text: string; key?: string; dimColor?: boolean; pressableLinks?: string[] }; press?: Press }
   | { type: 'Svg'; props: { source: string; alt: string; width?: number; height?: number; isInteractive: boolean } }
-  | { type: 'Client'; props: { key: string; module: string }; client: { plugin: string } }
+  | { type: 'Image'; props: { png: string; columns: number; rows: number; alt: string } } // an empty `png` draws the words
+  | { type: 'Client'; props: { key: string; module: string; props?: unknown; width?: number | string; height?: number | string; flexGrow?: number; autoFocus?: boolean }; client: { plugin: string } }
   | { type: 'engine'; ref: number };
 
 export const STYLED = ['Box', 'Text', 'div', 'span', 'b'] as const;
 const HREF_MAX = 2048;
 const SVG_MAX = 131_072;
 const PX_MAX = 4096;
+const CELLS_MAX = 255; // an Image's columns and rows
+const FIELD_ROWS_MAX = 200; // Desktop's
+const PIXELS_MAX = 40_000_000; // what a small file may unpack to
+const PICTURE_MAX = 2_807_128; // a tree's pictures together, in base64: the engine's 2 MiB of bytes, and its slack
 
 const str = z.string();
 const opt = str.optional();
@@ -41,10 +49,20 @@ const webHref = (href: string) => {
   return protocol === 'https:' || protocol === 'http:';
 };
 
+// A PNG by its signature, no larger unpacked than a window can hold: its header is the first 24 bytes.
+function isPicture(png: string): boolean {
+  if (!/^iVBORw0KGgo[A-Za-z0-9+/]{21}/.test(png)) return false;
+  const bytes = Uint8Array.from(atob(png.slice(0, 32)), (char) => char.charCodeAt(0));
+  const header = new DataView(bytes.buffer);
+  const [width, height] = [header.getUint32(16), header.getUint32(20)];
+  return width > 0 && height > 0 && width * height <= PIXELS_MAX;
+}
+
+const size = z.union([z.number().finite(), z.string().regex(/^\d+(\.\d+)?%$/)]);
 const styles = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
 const hover = styles.optional().catch(undefined);
 const SCHEMAS = {
-  styled: z.looseObject({ type: z.enum(STYLED), props: styles.optional(), hover }),
+  styled: z.looseObject({ type: z.enum(STYLED), props: styles.optional(), hover, group: z.looseObject({ plugin: str.max(256) }).optional().catch(undefined) }),
   engine: z.looseObject({ type: z.literal('engine'), ref: z.number().int() }),
   Button: z.looseObject({
     type: z.literal('Button'),
@@ -52,7 +70,7 @@ const SCHEMAS = {
     props: z.looseObject({ key: str, label: str, hotkey: opt, action: opt, plain: flag, dimColor: flag, autoFocus: flag, variant: z.enum(['primary', 'secondary']).optional().catch(undefined), role: z.enum(['dismiss']).optional().catch(undefined) }),
     press,
   }),
-  Input: z.looseObject({ type: z.literal('Input'), props: z.looseObject({ key: str, label: opt, placeholder: opt, value: opt, submitLabel: opt, autoFocus: flag }), press }),
+  Input: z.looseObject({ type: z.literal('Input'), props: z.looseObject({ key: str, label: opt, placeholder: opt, value: opt, submitLabel: opt, rows: z.number().int().min(1).optional().catch(undefined), autoFocus: flag }), press }),
   Select: z.looseObject({
     type: z.literal('Select'),
     props: z.looseObject({ key: str, label: opt, options: z.array(z.looseObject({ value: str, label: opt })).min(1).max(500), value: opt, autoFocus: flag }),
@@ -68,11 +86,36 @@ const SCHEMAS = {
     type: z.literal('Svg'),
     props: z.looseObject({ source: str.min(1).max(SVG_MAX), alt: str.trim().min(1), width: z.number().positive().max(PX_MAX).optional(), height: z.number().positive().max(PX_MAX).optional(), isInteractive: z.boolean().optional() }),
   }),
-  Client: z.looseObject({ type: z.literal('Client'), props: z.looseObject({ key: str.min(1).max(256), module: str.min(1).max(256) }), client: z.looseObject({ plugin: str.min(1).max(256) }) }),
+  Image: z.looseObject({
+    type: z.literal('Image'),
+    props: z.looseObject({ source: z.looseObject({ png: str.max(PICTURE_MAX).regex(/^[A-Za-z0-9+/]+=*$/).refine(isPicture) }).catch({ png: '' }), columns: z.number().positive().max(CELLS_MAX), rows: z.number().positive().max(CELLS_MAX), alt: str }),
+  }),
+  Progress: z.looseObject({ type: z.literal('Progress'), props: z.looseObject({ label: str.trim().min(1), value: z.number().optional().catch(undefined), max: z.number().optional().catch(undefined), valueText: opt, color: opt }) }),
+  Client: z.looseObject({
+    type: z.literal('Client'),
+    props: z.looseObject({ key: str.min(1).max(256), module: str.min(1).max(256), props: z.unknown(), width: size.optional().catch(undefined), height: size.optional().catch(undefined), flexGrow: z.number().finite().optional().catch(undefined), autoFocus: flag.catch(undefined) }),
+    client: z.looseObject({ plugin: str.min(1).max(256) }),
+  }),
 };
 
-// The engine's Button body admits only strings and Text (2.1.309 cli.pretty.js:106824-106846).
-const buttonText = (node: SurfaceNode): boolean => typeof node === 'string' || (node.type === 'Text' && node.children.every(buttonText));
+// What a Button holds in its label's place: strings and Text, or a card of those with Boxes, pictures and still drawings
+// that stay in it (the engine's own rule, d.ts ButtonProps `label`). Anything else in it is left out, alone.
+const STAYS = ['overflowX', 'blur', 'position', 'top', 'left', 'right', 'bottom'] as const;
+function inButton(node: SurfaceNode): SurfaceNode[] {
+  if (typeof node === 'string') return [node];
+  switch (node.type) {
+    case 'Image': return [node];
+    case 'Svg': return node.props.isInteractive ? [] : [node];
+    case 'Box': case 'div':
+      if (STAYS.some((name) => name in node.props) || leaves(node.props) || node.hover?.display !== undefined) return [];
+      return [{ ...node, children: node.children.flatMap(inButton) }];
+    case 'Text': case 'span': case 'b': case 'fragment': return [{ ...node, children: node.children.flatMap(inButton) }];
+    default: return [];
+  }
+}
+/** Whether a Button's children make it a card, a block of its own rather than a label. */
+export const isCard = (children: readonly SurfaceNode[]): boolean =>
+  children.some((node) => typeof node !== 'string' && (node.type === 'Box' || node.type === 'div' || node.type === 'Image' || node.type === 'Svg' || (node.type === 'fragment' && isCard(node.children))));
 
 const fragment = (children: SurfaceNode[]): SurfaceNode => ({ type: 'fragment', children });
 
@@ -82,6 +125,38 @@ const LIMITS = { nodes: 2000, depth: 32, chars: 262_144 };
 interface Budget {
   nodes: number;
   chars: number;
+  pictures: number; // base64 characters, apart from the text's
+  undrawn: Set<string>;
+}
+
+// Notes what of a node MAWS does not draw, by the table of ./interface.ts: an element, a property, a hover's property;
+// and a colour it has no name for.
+const AS: Readonly<Record<string, string>> = { div: 'Box', span: 'Text', b: 'Text' };
+function note(type: string, props: Record<string, unknown>, hovered: unknown, budget: Budget): void {
+  const element = AS[type] ?? type;
+  const known = Object.hasOwn(PROPS, element) ? PROPS[element]! : null;
+  if (known === null) {
+    budget.undrawn.add(element.slice(0, 64));
+    return;
+  }
+  const each = (values: object, table: Readonly<Record<string, string>>, of: string) => {
+    for (const [name, value] of Object.entries(values)) {
+      if (name !== 'key' && (!Object.hasOwn(table, name) || table[name] !== 'drawn')) budget.undrawn.add(`${of}.${name.slice(0, 64)}`);
+      else if (/color$/i.test(name) && typeof value === 'string' && !isColor(value)) budget.undrawn.add(`${of}.${name}="${value.slice(0, 64)}"`);
+    }
+  };
+  each(props, known, element);
+  if (typeof hovered === 'object' && hovered !== null) each(hovered, HOVER[element === 'Button' ? 'Text' : element] ?? {}, `${element} hover`);
+}
+
+// A progress as the engine lowers one for a desktop (2.1.337 cli.pretty.js:628270), for a client it sends the element to.
+function progress({ label, value, max = 1, valueText, color }: { label: string; value?: number; max?: number; valueText?: string; color?: string }): SurfaceNode {
+  const share = value !== undefined && Number.isFinite(value) && Number.isFinite(max) && max > 0 ? Math.min(1, Math.max(0, value / max)) : undefined;
+  const percent = share === undefined ? 0 : share > 0 && share < 1 ? Math.min(99, Math.max(1, Math.round(share * 100))) : share * 100;
+  const words: SurfaceNode = { type: 'Text', props: {}, children: [label, ' ', { type: 'Text', props: { dimColor: true }, children: [valueText ?? (share === undefined ? 'Running…' : `${percent}%`)] }] };
+  if (share === undefined) return words;
+  const bar = (width: string, backgroundColor: string, children: SurfaceNode[]): SurfaceNode => ({ type: 'Box', props: { width, height: 0.3, backgroundColor }, children });
+  return { type: 'Box', props: { flexDirection: 'column', width: '100%' }, children: [words, bar('100%', 'promptBorder', [bar(`${percent}%`, color ?? 'suggestion', [])])] };
 }
 
 function node(raw: unknown, depth: number, budget: Budget, above: Set<object>): SurfaceNode | null {
@@ -94,7 +169,10 @@ function node(raw: unknown, depth: number, budget: Budget, above: Set<object>): 
   if (typeof raw === 'number') return String(raw);
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || above.has(raw)) return fragment([]);
   const record = raw as Record<string, unknown>;
-  budget.chars += JSON.stringify(record.props ?? {}).length + (record.hover ? JSON.stringify(record.hover).length : 0);
+  const { type } = record;
+  const props = typeof record.props === 'object' && record.props !== null ? (record.props as Record<string, unknown>) : {};
+  if (typeof type === 'string' && type !== 'engine') note(type, props, record.hover, budget);
+  budget.chars += JSON.stringify(type === 'Image' ? { ...props, source: null } : props).length + (record.hover ? JSON.stringify(record.hover).length : 0);
   if (budget.chars >= LIMITS.chars) return null;
   const nested = new Set(above).add(raw);
   const kids = (): SurfaceNode[] | null => {
@@ -109,10 +187,10 @@ function node(raw: unknown, depth: number, budget: Budget, above: Set<object>): 
   };
   const children = kids();
   if (children === null) return null;
-  const type = record.type;
   if (typeof type === 'string' && (STYLED as readonly string[]).includes(type)) {
     const parsed = SCHEMAS.styled.safeParse(record);
-    return parsed.success ? { type: parsed.data.type, props: parsed.data.props ?? {}, children, ...defined({ hover: parsed.data.hover }) } : fragment(children);
+    if (!parsed.success || (type !== 'Box' && type !== 'div' && children.some(holdsNative))) return fragment(children); // MAWS's own drawing is no run of a mod's text
+    return { type: parsed.data.type, props: parsed.data.props ?? {}, children, ...defined({ hover: parsed.data.hover, group: parsed.data.group }) };
   }
   switch (type) {
     case 'engine': {
@@ -121,19 +199,20 @@ function node(raw: unknown, depth: number, budget: Budget, above: Set<object>): 
     }
     case 'Link': {
       const parsed = SCHEMAS.Link.safeParse(record);
+      if (!parsed.success && children.length === 0) return fragment([props.label, props.href].filter((text) => typeof text === 'string').slice(0, 1)); // an address MAWS opens none of: its words
       return parsed.success ? { type: 'Link', props: { href: parsed.data.props.href, ...(parsed.data.props.label !== undefined && { label: parsed.data.props.label }) }, children } : fragment(children);
     }
     case 'Button': {
       const parsed = SCHEMAS.Button.safeParse(record);
       if (!parsed.success) return fragment(children);
       const { key, label, hotkey, plain, dimColor, variant, role, autoFocus } = parsed.data.props;
-      return { type: 'Button', props: { key, label, ...defined({ hotkey, plain, dimColor, variant, role, autoFocus }) }, press: parsed.data.press, ...(children.length ? { children: children.filter(buttonText) } : {}), ...defined({ hover: parsed.data.hover }) };
+      return { type: 'Button', props: { key, label, ...defined({ hotkey, plain, dimColor, variant, role, autoFocus }) }, press: parsed.data.press, ...(children.length ? { children: children.flatMap(inButton) } : {}), ...defined({ hover: parsed.data.hover }) };
     }
     case 'Input': {
       const parsed = SCHEMAS.Input.safeParse(record);
       if (!parsed.success) return fragment(children);
-      const { key, label, placeholder, value, submitLabel, autoFocus } = parsed.data.props;
-      return { type: 'Input', props: { key, ...defined({ label, placeholder, value, submitLabel, autoFocus }) }, press: parsed.data.press };
+      const { key, label, placeholder, value, submitLabel, rows, autoFocus } = parsed.data.props;
+      return { type: 'Input', props: { key, ...defined({ label, placeholder, value, submitLabel, rows: rows && Math.min(rows, FIELD_ROWS_MAX), autoFocus }) }, press: parsed.data.press };
     }
     case 'Select': {
       const parsed = SCHEMAS.Select.safeParse(record);
@@ -159,13 +238,25 @@ function node(raw: unknown, depth: number, budget: Budget, above: Set<object>): 
       const { source, alt, width, height, isInteractive } = parsed.data.props;
       return { type: 'Svg', props: { source, alt, ...defined({ width, height }), isInteractive: isInteractive === true } };
     }
+    case 'Image': {
+      const parsed = SCHEMAS.Image.safeParse(record);
+      if (!parsed.success || children.length > 0) return fragment(children);
+      const { source, columns, rows, alt } = parsed.data.props;
+      budget.pictures += source.png.length;
+      return { type: 'Image', props: { png: budget.pictures <= PICTURE_MAX ? source.png : '', columns, rows, alt } };
+    }
+    case 'Progress': {
+      const parsed = SCHEMAS.Progress.safeParse(record);
+      return parsed.success && children.length === 0 ? progress(parsed.data.props) : fragment(children);
+    }
     case 'Client': {
       const parsed = SCHEMAS.Client.safeParse(record);
       if (!parsed.success || children.length > 0) return fragment(children);
-      return { type: 'Client', props: { key: parsed.data.props.key, module: parsed.data.props.module }, client: { plugin: parsed.data.client.plugin } };
+      const { key, module, props: data, width, height, flexGrow, autoFocus } = parsed.data.props;
+      return { type: 'Client', props: { key, module, ...defined({ props: data, width, height, flexGrow, autoFocus }) }, client: { plugin: parsed.data.client.plugin } };
     }
     default:
-      return fragment(children); // an element this surface does not draw (a terminal's Raster or Image): its children only
+      return fragment(children); // an element this surface does not draw (a terminal's Raster): its children only
   }
 }
 
@@ -175,8 +266,14 @@ function defined<T extends Record<string, unknown>>(record: T): Partial<T> {
 
 // The tree to draw, or null when it is past the bounds (the site then draws MAWS's own, as for an `engine` answer).
 export function parseTree(raw: unknown): SurfaceNode | null {
-  return node(raw, 1, { nodes: 0, chars: 0 }, new Set());
+  const undrawn = new Set<string>();
+  const tree = node(raw, 1, { nodes: 0, chars: 0, pictures: 0, undrawn }, new Set());
+  if (tree !== null && typeof tree !== 'string' && undrawn.size > 0) leftOut.set(tree, [...undrawn]);
+  return tree;
 }
+const leftOut = new WeakMap<object, readonly string[]>();
+/** What the tree held that MAWS does not draw: an element's name, or `Element.property`. */
+export const undrawnIn = (tree: SurfaceNode): readonly string[] => (typeof tree === 'string' ? [] : (leftOut.get(tree) ?? []));
 
 // Whether a drawn tree is MAWS's own drawing (the `engine` node at its root, or nothing drawn at all).
 export function drawsEngine(tree: SurfaceNode | null): boolean {
@@ -197,6 +294,7 @@ export function textOf(tree: SurfaceNode | null): string {
     case 'Code':
       return tree.props.source;
     case 'Svg':
+    case 'Image':
       return tree.props.alt;
     case 'Input':
     case 'Select':
@@ -230,7 +328,7 @@ export function hasInk(tree: SurfaceNode | null): boolean {
   if (typeof tree === 'string') return tree.trim() !== '';
   switch (tree.type) {
     case 'engine': return false;
-    case 'Button': case 'Input': case 'Select': case 'Svg': case 'Client': case 'Code': return true;
+    case 'Button': case 'Input': case 'Select': case 'Svg': case 'Image': case 'Client': case 'Code': return true;
     case 'Markdown': return tree.props.text.trim() !== '';
     case 'Link': return tree.children.length ? tree.children.some(hasInk) : (tree.props.label ?? tree.props.href).trim() !== '';
     case 'fragment': return tree.children.some(hasInk);
@@ -240,4 +338,45 @@ export function hasInk(tree: SurfaceNode | null): boolean {
         || ((tree.type === 'Text' || tree.type === 'span' || tree.type === 'b') && tree.props.inverse === true)
         || tree.children.some(hasInk);
   }
+}
+
+function holdsNative(node: SurfaceNode): boolean {
+  return typeof node !== 'string' && (node.type === 'engine' || ('children' in node && node.type !== 'Button' && node.children!.some(holdsNative)));
+}
+
+/** The value a field holds in a tree, by the field's plugin and key; undefined when it holds none, or is not there. */
+export function fieldValue(tree: SurfaceNode | null, plugin: string, key: string): string | undefined {
+  if (tree === null || typeof tree === 'string') return undefined;
+  if (tree.type === 'Input') return tree.press.plugin === plugin && tree.props.key === key ? tree.props.value : undefined;
+  if (!('children' in tree) || tree.type === 'Button') return undefined;
+  for (const child of tree.children!) {
+    const value = fieldValue(child, plugin, key);
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+// A negative margin draws a Box over what stands beside it.
+const leaves = (props: StyleProps): boolean => Object.entries(props).some(([name, value]) => name.startsWith('margin') && typeof value === 'number' && value < 0);
+/** Whether the tree lays Boxes out, so that something in it could paint outside its place. */
+export const holdsBox = (tree: SurfaceNode): boolean => typeof tree !== 'string' && (tree.type === 'Box' || tree.type === 'div' || (tree.type === 'fragment' && tree.children.some(holdsBox)));
+
+// Around the question card a mod's Boxes may order and colour what is theirs, and nothing that could hide, cut, squeeze,
+// move or cover the card: the engine refuses most of these there, and MAWS's card does not rest on its word.
+const AROUND_A_CARD: ReadonlySet<string> = new Set(['position', 'top', 'left', 'right', 'bottom', 'anchor', 'display', 'blur', 'mono', 'overflow', 'overflowX', 'overflowY', 'width', 'height', 'minWidth', 'minHeight', 'flexWrap', 'borderDimColor']);
+const plainBox = (props: StyleProps): StyleProps => Object.fromEntries(Object.entries(props).filter(([name, value]) => !AROUND_A_CARD.has(name) && !(typeof value === 'number' && value < 0)));
+export function aroundCard(tree: SurfaceNode): SurfaceNode {
+  if (typeof tree === 'string' || !('children' in tree) || tree.type === 'Button') return tree;
+  const children = tree.children!.map(aroundCard);
+  if (tree.type !== 'Box' && tree.type !== 'div') return { ...tree, children } as SurfaceNode;
+  const props = plainBox(tree.props);
+  if (children.some(holdsNative)) {
+    // the card takes its place's width: nothing stands beside it, and no deep padding narrows it
+    Object.assign(props, { flexDirection: 'column' });
+    for (const name of Object.keys(props)) {
+      if (name === 'alignItems' || name === 'alignSelf') delete props[name];
+      else if (/^(margin|padding)/.test(name) && typeof props[name] === 'number') props[name] = Math.min(props[name], 4);
+    }
+  }
+  return { ...tree, props, children, ...(tree.hover && { hover: plainBox(tree.hover) }) };
 }
