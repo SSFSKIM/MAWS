@@ -54,7 +54,7 @@ import { RefusedMenuItem } from '../ui/refused-menu-item'; // board ticket 815
 // P5 O8 M5: a project's or machine's `people` says whether its row offers the People toggle.
 export type MenuTarget =
   | { kind: 'machine'; machine: MachineRef; people: boolean }
-  | { kind: 'session'; appSessionId: AppSessionId }
+  | { kind: 'session'; appSessionId: AppSessionId; row: HTMLElement } // `row`: where the menu was opened, as a session can have a row in two lists
   | { kind: 'project'; projectId: ProjectId; people: boolean }
   | { kind: 'registry'; id: string; people: boolean }; // the project registry: a row with no location to act on
 
@@ -65,7 +65,7 @@ export function menuTargetOf(element: Element | null): MenuTarget | null {
   const value = row?.getAttribute('data-menu') ?? null;
   const people = row?.hasAttribute('data-people') ?? false;
   if (value?.startsWith('machine:')) return { kind: 'machine', machine: value.slice('machine:'.length) as MachineRef, people };
-  if (value?.startsWith('session:')) return { kind: 'session', appSessionId: value.slice('session:'.length) as AppSessionId };
+  if (value?.startsWith('session:')) return { kind: 'session', appSessionId: value.slice('session:'.length) as AppSessionId, row: row as HTMLElement };
   if (value?.startsWith('project:')) return { kind: 'project', projectId: value.slice('project:'.length) as ProjectId, people };
   if (value?.startsWith('registry:')) return { kind: 'registry', id: value.slice('registry:'.length), people };
   return null;
@@ -97,7 +97,7 @@ export function SidebarMenuContent({ target }: { target: MenuTarget | null }) {
             {target.people && <PeopleItem rowKey={machineKey(target.machine)} />}
           </>
         )}
-        {target?.kind === 'session' && <SessionItems appSessionId={target.appSessionId} />}
+        {target?.kind === 'session' && <SessionItems appSessionId={target.appSessionId} row={target.row} />}
         {target?.kind === 'project' && <ProjectItems projectId={target.projectId} people={target.people} />}
         {target?.kind === 'registry' && <RegistryItems id={target.id} people={target.people} />}
       </ContextMenu.Content>
@@ -107,7 +107,7 @@ export function SidebarMenuContent({ target }: { target: MenuTarget | null }) {
 
 const OPENING: readonly SessionActionId[] = ['open', 'openInNewTab', 'resume', 'openInSplit', 'attach'];
 
-function SessionItems({ appSessionId }: { appSessionId: AppSessionId }) {
+function SessionItems({ appSessionId, row }: { appSessionId: AppSessionId; row: HTMLElement }) {
   const record = useSessions((s) => s.records.get(appSessionId));
   const listing = useSessions((s) => s.listed.get(appSessionId)); // `mine`, and a listed row's lane
   const bridged = useLaneAState(appSessionId)?.bridge === 'live'; // P5 O9 M5
@@ -128,7 +128,7 @@ function SessionItems({ appSessionId }: { appSessionId: AppSessionId }) {
       {record === undefined ? <ListedOpenItems listed={listing!} /> : actions.filter((id) => OPENING.includes(id)).map(item)}
       <OpenInSubmenu appSessionId={appSessionId} menu="context" />
       <Rule />
-      <PlaceItems appSessionId={appSessionId} />
+      <PlaceItems appSessionId={appSessionId} row={row} />
       {actions.includes('archive') && <ArchiveItem appSessionId={appSessionId} />}
       <Rule />
       {rest.map(item)}
@@ -142,7 +142,7 @@ function SessionItems({ appSessionId }: { appSessionId: AppSessionId }) {
 
 // What the person does with the session's place, on this window's view alone, so it holds for any session and never waits
 // for a handler.
-function PlaceItems({ appSessionId }: { appSessionId: AppSessionId }) {
+function PlaceItems({ appSessionId, row }: { appSessionId: AppSessionId; row: HTMLElement }) {
   const placed = useListing(appSessionId)?.placed;
   if (placed === undefined) return null;
   const { place, why } = placed;
@@ -151,7 +151,7 @@ function PlaceItems({ appSessionId }: { appSessionId: AppSessionId }) {
       {place === 'snoozed' && <Item onSelect={() => void wake(appSessionId)}>{ACT_WORDS.wake}</Item>}
       {place === 'completed' && <Item onSelect={() => void wake(appSessionId)}>{ACT_WORDS.reopen}</Item>}
       {/* One already snoozed too: until another time; and a quiet one, which has none */}
-      {place !== 'completed' && <Item keys={ACT_KEYS.snooze} onSelect={() => (afterClose = () => snoozeFrom(appSessionId))}>{`${ACT_WORDS.snooze}…`}</Item>}
+      {place !== 'completed' && <Item keys={ACT_KEYS.snooze} onSelect={() => (afterClose = () => snoozeFrom(appSessionId, row))}>{`${ACT_WORDS.snooze}…`}</Item>}
       {place !== 'completed' && <Item keys={ACT_KEYS.complete} onSelect={() => void complete(appSessionId)}>{ACT_WORDS.complete}</Item>}
       {why === 'addressed' && <Item onSelect={() => void moveToWorking(appSessionId)}>{ACT_WORDS.toWorking}</Item>}
     </>
@@ -175,9 +175,11 @@ const closed = (event: Event) => {
   event.preventDefault();
   next();
 };
-function snoozeFrom(appSessionId: AppSessionId): void {
-  const row = document.querySelector<HTMLElement>(`[data-testid="sidebar-tree"] [data-menu="${CSS.escape(`session:${appSessionId}`)}"]`);
-  if (row !== null) openSnoozeMenu(appSessionId, row);
+// It hangs from the row the menu was opened on, and gives the keyboard back to it. A list that moved the row to another
+// place meanwhile drew it anew: that one then, a tree's or a grid's as the first was.
+function snoozeFrom(appSessionId: AppSessionId, row: HTMLElement): void {
+  const now = row.isConnected ? row : document.querySelector<HTMLElement>(`[role="${row.getAttribute('role')}"][data-menu="${CSS.escape(`session:${appSessionId}`)}"]`);
+  if (now !== null) openSnoozeMenu(appSessionId, now);
 }
 
 // A listing's two opens, each through its lane's opener, never the session actions' handlers, whose layout-store

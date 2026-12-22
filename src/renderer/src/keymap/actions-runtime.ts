@@ -127,6 +127,7 @@ export function registerEmptyChats(port: EmptyChats): () => void {
 export interface NewChatOptions {
   pane?: 0 | 1;
   row?: RowKey | null; // null: with no project; left out: the place in front's
+  carries?: true; // the caller has words for the chat, so it never shares another press's
 }
 
 // Where a chat for a row starts: in its folder on this Mac that is not hidden; else, for a registry project, on a
@@ -196,8 +197,9 @@ async function pressNewChat({ pane, row }: NewChatOptions): Promise<AppSessionId
 let pressing: Promise<AppSessionId | null> | null = null;
 
 /** A New chat, from any control: the chat brought forward or made, null when none could be made. A press while an
-    earlier one waits for its chat is that press. */
+    earlier one waits for its chat is that press, but for one that carries words: they are its own chat's. */
 export function newChat(opts: NewChatOptions = {}): Promise<AppSessionId | null> {
+  if (opts.carries) return pressNewChat(opts);
   if (pressing !== null) return pressing;
   const press = pressNewChat(opts).finally(() => {
     if (pressing === press) pressing = null;

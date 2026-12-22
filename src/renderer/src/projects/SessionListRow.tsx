@@ -1,8 +1,9 @@
 // A session's row in its project's list: its mark, its title, what it wants or does, and its age, over which its two
 // acts are drawn while the pointer or the keyboard is on it. It reads its own session, so one that streams draws its own
-// row and no other.
+// row and no other. It is dragged as a row of the sidebar is, to a heading here or there, or to a pane.
 import type { KeyboardEvent, MouseEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
+import { carrySession } from '../sidebar/drop';
 import type { Listing } from '../triage/places';
 import { PlaceMark, usePlaceWord } from '../triage/PlaceMark';
 import { RowActs } from '../triage/RowActs';
@@ -20,9 +21,10 @@ export interface SessionListRowProps {
   onPress(event: MouseEvent<HTMLElement>, id: AppSessionId): void;
   onOpen(id: AppSessionId): void;
   onKey(event: KeyboardEvent<HTMLElement>, id: AppSessionId): void;
+  onDrag(id: AppSessionId): void;
 }
 
-export function SessionListRow({ listing, place, selected, stop, onPress, onOpen, onKey }: SessionListRowProps) {
+export function SessionListRow({ listing, place, selected, stop, onPress, onOpen, onKey, onDrag }: SessionListRowProps) {
   const { id } = listing;
   const title = useTitle(id);
   const word = usePlaceWord(listing);
@@ -39,6 +41,11 @@ export function SessionListRow({ listing, place, selected, stop, onPress, onOpen
       aria-label={[title, word, word === place ? null : place, line, agents > 0 && LIST.agents(agents), when].filter(Boolean).join(', ')}
       data-session-row={id}
       data-menu={`session:${id}`}
+      draggable
+      onDragStart={(event) => {
+        carrySession(event, id);
+        onDrag(id);
+      }}
       onClick={(event) => onPress(event, id)}
       onDoubleClick={() => onOpen(id)}
       onKeyDown={(event) => event.target === event.currentTarget && onKey(event, id)}

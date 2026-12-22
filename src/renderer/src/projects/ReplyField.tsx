@@ -1,12 +1,25 @@
-// The reply under a session's status. Where nothing here can send to the session, it says who holds it instead.
+// The reply under a session's status, and the ones whose arrival its terminal has not confirmed. Where nothing here can
+// send to the session, it says who holds it instead.
 import type { AppSessionId } from '@shared/graph/ids';
+import { PendingSends } from '../composer/PendingSends';
 import { heldWords, useSessionControls } from '../session/controls/controls-for';
 import { NamedGlyph } from '../ui/glyph';
 import { STATUS } from './copy';
 import { SendIcon } from './icons';
 import { sendReply, useReply, writeReply } from './reply';
 
-export function ReplyField({ id, title, waits }: { id: AppSessionId; title: string; waits: boolean }) {
+const LOOK = { said: 'text-fg-muted', unsure: 'text-warning', failed: 'text-danger' } as const;
+
+export function ReplyField(props: { id: AppSessionId; title: string; waits: boolean }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <Field {...props} />
+      <PendingSends appSessionId={props.id} />
+    </div>
+  );
+}
+
+function Field({ id, title, waits }: { id: AppSessionId; title: string; waits: boolean }) {
   const { value, sending, told } = useReply(id);
   const controls = useSessionControls(id);
   const send = controls?.capability('send') ?? null;
@@ -35,7 +48,7 @@ export function ReplyField({ id, title, waits }: { id: AppSessionId; title: stri
         />
         <NamedGlyph label={STATUS.send} shortcut="↩" type="submit" unavailable={value.trim() === '' ? STATUS.nothing : null}><SendIcon /></NamedGlyph>
       </div>
-      {told !== null && <p role={told.failed ? 'alert' : 'status'} className={`m-0 pt-1 text-ui-sm ${told.failed ? 'text-danger' : 'text-fg-muted'}`}>{told.text}</p>}
+      {told !== null && <p role={told.as === 'said' ? 'status' : 'alert'} className={`m-0 pt-1 text-ui-sm ${LOOK[told.as]}`}>{told.text}</p>}
     </form>
   );
 }

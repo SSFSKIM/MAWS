@@ -46,12 +46,13 @@ import { isLaneAItem } from '@shared/attention/lane-a-item'; // P5 O9 M6; P5 O3-
 import { isSheetItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
+import type { SessionRecord } from '@shared/graph/session';
 import type { SpineView } from '@shared/spine/view';
 import type { EventPayload, NotificationKinds, Settings, SessionDigest } from '@shared/ipc/schema';
 import type { AttentionNavigate } from '@shared/ipc/schema/attention';
 import type { MachineRef } from '@shared/machine/ref';
 import { isActionable, waits } from '@shared/attention/kinds';
-import { isAway } from '@shared/triage/place';
+import { isAway, placeInputOf } from '@shared/triage/place';
 import { previewLine } from '@shared/owner/preview';
 import type { emit as emitEvent, emitFrom as emitEventFrom } from '../ipc/events';
 import type { RemoteAttention, RemoteAttentionChange, RemoteMachineAttention } from '../lane-b/remote-attention';
@@ -212,17 +213,46 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     }
     updateBadge();
   };
+  const now = () => (deps.now ?? Date.now)();
+  const away = (id: AppSessionId, record: SessionRecord) => isAway(view.triage(id), record.person, now(), view.attention(id), record.held);
+  const tellsTurns = (record: SessionRecord | null): record is SessionRecord => {
+    const policy = deps.settings().notifications;
+    return record !== null && !record.archived && record.holder.kind === 'self' && policy.enabled && policy.kinds.turnFinished;
+  };
+  // The ended turns of sessions put away. The digest tells the end; what the turn said to the person is read from the
+  // transcript, mostly a moment later, and takes the session back to them. It is told then, unless they acted meanwhile.
+  const unread = new Map<AppSessionId, { body: string; tellBefore: number; words: string; state: string | undefined; at: string | undefined }>();
+  // What was last said between the session and the person, as the placing rule reads it
+  const wordsOf = (record: SessionRecord): string => {
+    const { addressedAt, promptAt } = placeInputOf({ record, items: [], running: null, activeAt: null, triage: null });
+    return `${addressedAt}\n${promptAt}`;
+  };
+  const onRecord = (id: AppSessionId, record: SessionRecord | null) => {
+    updateBadge();
+    const turn = unread.get(id);
+    if (turn === undefined) return;
+    const triage = view.triage(id);
+    if (!tellsTurns(record) || now() > turn.tellBefore || triage?.state !== turn.state || triage?.at !== turn.at) return void unread.delete(id);
+    if (wordsOf(record) === turn.words || away(id, record)) return;
+    unread.delete(id);
+    post({ appSessionId: id, attentionId: null, body: turn.body });
+  };
   const onDigest = (digest: SessionDigest) => {
     const before = previous.get(digest.appSessionId);
     previous.set(digest.appSessionId, digest);
+    if (digest.phase !== 'idle') unread.delete(digest.appSessionId);
     // Only a turn observed running by this process, not a disk seed or replay.
     if (!before || !['working', 'waiting'].includes(before.phase) || digest.phase !== 'idle'
       || digest.lastTurnEndedAt === null || digest.lastTurnEndedAt === before.lastTurnEndedAt) return;
     const record = view.record(digest.appSessionId);
-    const policy = deps.settings().notifications;
-    if (!record || record.archived || record.holder.kind !== 'self' || !policy.enabled || !policy.kinds.turnFinished) return;
-    if (isAway(view.triage(digest.appSessionId), record.person, (deps.now ?? Date.now)(), view.attention(digest.appSessionId), record.held)) return; // snoozed or completed: only a wait is told
-    post({ appSessionId: digest.appSessionId, attentionId: null, body: digest.lastAssistantLine ?? 'Turn finished' });
+    if (!tellsTurns(record)) return;
+    const body = digest.lastAssistantLine ?? 'Turn finished';
+    if (away(digest.appSessionId, record)) { // snoozed or completed: only a wait is told
+      const triage = view.triage(digest.appSessionId);
+      unread.set(digest.appSessionId, { body, tellBefore: now() + TURN_READ_MS, words: wordsOf(record), state: triage?.state, at: triage?.at });
+      return;
+    }
+    post({ appSessionId: digest.appSessionId, attentionId: null, body });
   };
   const counts = (items: readonly AttentionItem[]) => items.some((i) => waits(i) && isActionable(i));
   const updateBadge = () => {
@@ -234,7 +264,6 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
   };
 
   // ---- P5 O7 M6: other machines' items ----------------------------------------------------------------------------------
-  const now = deps.now ?? Date.now;
   const startedAt = now();
   /** Each remote item met, by machine and id: raised at most once. */
   const remoteSeen = new Set<string>();
@@ -331,10 +360,12 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     for (const d of view.digests()) if (!previous.has(d.appSessionId)) previous.set(d.appSessionId, d);
     updateBadge();
   };
-  const offs = [view.on('attention', onAttention), view.on('digest', onDigest), view.on('record', () => updateBadge()), view.on('availability', onAvailability), deps.remote?.onChange(onRemote) ?? (() => {})];
+  const offs = [view.on('attention', onAttention), view.on('digest', onDigest), view.on('record', onRecord), view.on('availability', onAvailability), deps.remote?.onChange(onRemote) ?? (() => {})];
   updateBadge();
   return () => { offs.forEach((off) => off()); for (const n of live.keys()) n.close(); live.clear(); };
 }
 /** P5 O7 M6 fix wave 1: how long after the notifier's start a machine's first snapshot is taken as restored (silent, badged). */
 export const REMOTE_STARTUP_SILENCE_MS = 30_000;
+/** How long after a turn's end its transcript may still say that it was for the person; later, the notice would be about the past. */
+const TURN_READ_MS = 30_000;
 const unavailable = (reason: string) => `notifier: OS notifications unavailable (${reason}); using dock bounce and toasts`;

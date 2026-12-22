@@ -16,6 +16,7 @@ export const SIDEBAR = {
   attention: 'Attention',
   projects: 'Projects',
   nothing: 'Nothing needs you right now.',
+  listedSoon: 'Listed when the pointer leaves.', // as long as `nothing`, whose line it takes: no row moves
   reconnecting: 'Reconnecting to this Mac’s sessions…',
   running: (count: number) => `${count} running`,
   next: (when: string) => `next ${when}`,
