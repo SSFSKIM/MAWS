@@ -52,7 +52,7 @@ export function AttentionList({ lists, tally, unlisted, open, nameOf, reconnecti
       <>
         {groups(key, 2)}
         {more(key, 2)}
-        {key === 'snoozed' && tally.quiet > 0 && (
+        {key === 'snoozed' && lists.quiet.any && (
           <>
             <Heading id={listNodeId('quiet')} labelId="list-quiet" label={QUIET_WORDS} count={tally.quiet} open={open.has('quiet')} level={2} place="snoozed" onToggle={onToggle} />
             {groups('quiet', 3)}

@@ -62,30 +62,29 @@ export const LIST_MORE = 200;
 /** The same for the open project's sessions in work, which share the list with every other project. */
 export const PROJECT_FIRST = 20;
 
-function cut(groups: RowGroup[], limit: number): { groups: RowGroup[]; more: number } {
-  let left = limit;
-  let more = 0;
-  const drawn: RowGroup[] = [];
-  for (const group of groups) {
-    const rows = group.rows.slice(0, Math.max(0, left));
-    left -= rows.length;
-    more += group.rows.length - rows.length;
-    if (rows.length > 0) drawn.push({ ...group, rows });
-  }
-  return { groups: drawn, more };
+// A list held still loses none of the rows it drew to its limit, whatever comes in before them: the keyboard may be on
+// the last one.
+const idsOf = (rows: readonly RowAt[] = []): ReadonlySet<AppSessionId> => new Set(rows.map((row) => row.id));
+const cutRows = (rows: readonly RowAt[], limit: number, drawn: ReadonlySet<AppSessionId>): RowAt[] => rows.filter((row, at) => at < limit || drawn.has(row.id));
+
+function cut(groups: RowGroup[], limit: number, drawn: ReadonlySet<AppSessionId>): Omit<ListAt, 'any'> {
+  const all = groups.flatMap((group) => group.rows);
+  const kept = idsOf(cutRows(all, limit, drawn));
+  const left = groups.map((group) => ({ ...group, rows: group.rows.filter((row) => kept.has(row.id)) }));
+  return { groups: left.filter((group) => group.rows.length > 0), more: all.length - kept.size };
 }
 
-export interface ListAt { groups: RowGroup[]; more: number }
+export interface ListAt { groups: RowGroup[]; more: number; any: boolean } // `any`: it holds a session, drawn or not
 export type AttentionLists = Record<PlacementKey, ListAt>;
-const CLOSED: ListAt = { groups: [], more: 0 };
 
-/** The Attention view's five lists, by project; a closed one has no rows. What needs attention is never cut. */
-export function attentionLists(listings: Iterable<Listing>, { open, limits, ...arranging }: Arranging & { open: ReadonlySet<PlacementKey>; limits: ReadonlyMap<string, number> }): AttentionLists {
+/** The Attention view's five lists, by project; a closed one has no rows. What needs attention is never cut. `drawn`, the lists as they are held. */
+export function attentionLists(listings: Iterable<Listing>, { open, limits, drawn = null, ...arranging }: Arranging & { open: ReadonlySet<PlacementKey>; limits: ReadonlyMap<string, number>; drawn?: AttentionLists | null }): AttentionLists {
   const at = placements([...listings].filter((listing) => listing.inAttention));
   const list = (key: PlacementKey): ListAt => {
-    if (!open.has(key)) return CLOSED;
+    const any = at[key].length > 0;
+    if (!open.has(key)) return { groups: [], more: 0, any };
     const groups = byProject(at[key]).map((group) => ({ key: group.key, rows: nestRows(key === 'working' ? led(group.rows, arranging) : group.rows, arranging.records) }));
-    return key === 'attention' ? { groups, more: 0 } : cut(groups, limits.get(key) ?? LIST_FIRST);
+    return { any, ...(key === 'attention' ? { groups, more: 0 } : cut(groups, limits.get(key) ?? LIST_FIRST, idsOf(drawn?.[key].groups.flatMap((group) => group.rows)))) };
   };
   return { attention: list('attention'), working: list('working'), snoozed: list('snoozed'), quiet: list('quiet'), completed: list('completed') };
 }
@@ -93,20 +92,20 @@ export function attentionLists(listings: Iterable<Listing>, { open, limits, ...a
 export interface FoldAt { count: number; rows: RowAt[]; more: number }
 export interface ProjectLists { top: RowAt[]; more: number; folds: Record<ProjectFold, FoldAt> }
 
-/** The open project's lists: what needs attention and what is in work together, in that order, then its three folded ones. */
-export function projectLists(listings: readonly Listing[], { sort, open, limits, ...arranging }: Arranging & { sort: SidebarSort; open: ReadonlySet<ProjectFold>; limits: ReadonlyMap<string, number> }): ProjectLists {
+/** The open project's lists: what needs attention and what is in work together, in that order, then its three folded ones. `drawn`, the lists as they are held. */
+export function projectLists(listings: readonly Listing[], { sort, open, limits, drawn = null, ...arranging }: Arranging & { sort: SidebarSort; open: ReadonlySet<ProjectFold>; limits: ReadonlyMap<string, number>; drawn?: ProjectLists | null }): ProjectLists {
   const at = placements(listings);
   const sorted = (rows: Listing[]) => (sort === 'recency' ? [...rows].sort((a, b) => b.activeAt - a.activeAt) : rows);
   const waiting = nestRows(sorted(at.attention), arranging.records);
   const working = nestRows(led(sorted(at.working), arranging), arranging.records);
-  const first = Math.max(0, (limits.get('top') ?? PROJECT_FIRST) - waiting.length);
+  const first = cutRows(working, (limits.get('top') ?? PROJECT_FIRST) - waiting.length, idsOf(drawn?.top));
   const fold = (key: ProjectFold): FoldAt => {
     if (!open.has(key)) return { count: at[key].length, rows: [], more: 0 };
     const rows = nestRows(at[key], arranging.records);
-    const limit = limits.get(key) ?? LIST_FIRST;
-    return { count: rows.length, rows: rows.slice(0, limit), more: Math.max(0, rows.length - limit) };
+    const shown = cutRows(rows, limits.get(key) ?? LIST_FIRST, idsOf(drawn?.folds[key].rows));
+    return { count: rows.length, rows: shown, more: rows.length - shown.length };
   };
-  return { top: [...waiting, ...working.slice(0, first)], more: Math.max(0, working.length - first), folds: { snoozed: fold('snoozed'), quiet: fold('quiet'), completed: fold('completed') } };
+  return { top: [...waiting, ...first], more: working.length - first.length, folds: { snoozed: fold('snoozed'), quiet: fold('quiet'), completed: fold('completed') } };
 }
 
 /** What a search found in one project, in the order of the places and whole: a session is found wherever it is listed. */
@@ -125,4 +124,11 @@ export function keepSame<T>(): (value: T) => T {
     if (last === null || last.text !== text) last = { text, value };
     return last.value;
   };
+}
+
+/** The same for lists arranged from the ones drawn before them, which the arranging is given. */
+export function keepDrawn<T>(): (arrange: (drawn: T | null) => T) => T {
+  const keep = keepSame<T>();
+  let drawn: T | null = null;
+  return (arrange) => (drawn = keep(arrange(drawn)));
 }

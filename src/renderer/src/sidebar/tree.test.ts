@@ -24,6 +24,11 @@ describe('the keys', () => {
     expect(press('s:b', 'End')).toEqual({ kind: 'focus', id: 'list:completed' });
   });
 
+  it('stay on an open heading that holds nothing: what follows it is beside it', () => {
+    const empty: TreeNode[] = [{ id: 'list:attention', kind: 'head', expanded: true, parent: null }, { id: 'list:working', kind: 'head', expanded: false, parent: null }];
+    expect(treeCommand(empty, 'list:attention', 'ArrowRight')).toBeNull();
+  });
+
   it('open and close a heading, step into it and out of a row', () => {
     expect(press('list:completed', 'ArrowRight')).toEqual({ kind: 'toggle', id: 'list:completed' });
     expect(press('list:working', 'ArrowRight')).toEqual({ kind: 'focus', id: 's:c' });

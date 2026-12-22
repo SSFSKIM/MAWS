@@ -7,7 +7,7 @@ import type { PlacementKey } from '../triage/groups';
 import type { GroupKey, Listing } from '../triage/places';
 import type { TriageState } from '../triage/store';
 import { attentionLists, foundRows, keepSame, LIST_FIRST, nestRows, projectLists, type RowAt } from './arrange';
-import { heldPlaces, holdOrder } from './hold';
+import { heldPlaces, holdOrder, type Settled } from './hold';
 
 const id = (name: string) => name as AppSessionId;
 const listing = (name: string, place: Placed['place'] | 'quiet', over: Partial<Omit<Listing, 'placed'>> & Partial<Placed> = {}): Listing => {
@@ -37,7 +37,8 @@ describe('the Attention view’s lists', () => {
 
   it('has no rows for a closed list', () => {
     const lists = attentionLists([listing('one', 'completed'), listing('two', 'quiet')], { ...plain, open: new Set(['attention']) });
-    expect([lists.completed, lists.quiet]).toEqual([{ groups: [], more: 0 }, { groups: [], more: 0 }]);
+    expect([lists.completed, lists.quiet]).toEqual([{ groups: [], more: 0, any: true }, { groups: [], more: 0, any: true }]);
+    expect(lists.snoozed.any, 'which holds none').toBe(false);
   });
 
   it('draws a long list’s first rows and says how many are left, and never cuts what needs attention', () => {
@@ -109,37 +110,83 @@ it('answers the same value while it says the same', () => {
   expect(keep({ a: 2 })).not.toBe(first);
 });
 
+describe('a list held still', () => {
+  it('keeps every row it drew, whatever comes in before them, and cuts them again once it is not held', () => {
+    const work = (count: number) => Array.from({ length: count }, (_, at) => listing(`work-${at}`, 'working', { activeAt: -at }));
+    const arranging = { ...plain, sort: 'priority' as const, open: new Set(['completed'] as const) };
+    const first = projectLists(work(25), arranging);
+    expect(first).toMatchObject({ top: { length: 20 }, more: 5 });
+    const waits = [...work(24), listing('work-24', 'attention')];
+    const held = projectLists(waits, { ...arranging, drawn: first });
+    expect(held).toMatchObject({ top: { length: 21 }, more: 4 });
+    expect(held.top.map((row) => row.id)).toEqual(expect.arrayContaining(first.top.map((row) => row.id)));
+    expect(projectLists(waits, arranging)).toMatchObject({ top: { length: 20 }, more: 5 });
+
+    const many = (count: number) => Array.from({ length: count }, (_, at) => listing(`done-${at}`, 'completed', { activeAt: -at }));
+    const open = { ...plain, open: all };
+    const long = attentionLists(many(LIST_FIRST + 5), open);
+    const longer = attentionLists([listing('just-now', 'completed', { activeAt: 1 }), ...many(LIST_FIRST + 5)], { ...open, drawn: long });
+    expect(longer.completed).toMatchObject({ more: 5, groups: [{ rows: { length: LIST_FIRST + 1 } }] });
+  });
+});
+
 describe('holding still', () => {
   const none: Pick<TriageState, 'entries' | 'acting'> = { entries: new Map(), acting: new Map() };
   const of = (...rows: Listing[]) => new Map(rows.map((row) => [row.id, row]));
-  const was = { of: of(listing('one', 'working', { activeAt: 1 }), listing('two', 'working', { activeAt: 2 })), acts: none };
+  const was: Settled = { of: of(listing('one', 'working', { activeAt: 1 }), listing('two', 'working', { activeAt: 2 })), gone: new Map(), acts: none };
   const pointer = { pointer: true, focused: null, own: new Set<AppSessionId>() };
   const keyboard = { ...pointer, pointer: false };
+  const now = (...rows: Listing[]) => ({ of: of(...rows), acts: none });
+  const places = ({ settled }: { settled: Settled }) => Object.fromEntries([...settled.of.values()].map((row) => [row.id, row.placed.place]));
 
   it('keeps each session’s place and rank, drops one that is gone, and leaves a new one out under the pointer', () => {
-    const held = heldPlaces(was, { of: of(listing('one', 'completed', { activeAt: 9 }), listing('three', 'working')), acts: none }, pointer);
-    expect([...held.arranged.values()]).toEqual([was.of.get(id('one'))]);
+    const held = heldPlaces(was, now(listing('one', 'completed', { activeAt: 9 }), listing('three', 'working')), pointer);
+    expect([...held.settled.of.values()]).toEqual([was.of.get(id('one'))]);
     expect(held.unlisted).toBe(0);
   });
 
   it('counts a session that comes to need the person under the pointer, and lists it at once under the keyboard', () => {
-    const now = { of: of(listing('one', 'attention'), listing('two', 'working')), acts: none };
-    expect(heldPlaces(was, now, pointer)).toMatchObject({ unlisted: 1 });
-    expect(heldPlaces(was, now, pointer).arranged.get(id('one'))!.placed.place).toBe('working');
-    expect(heldPlaces(was, now, keyboard)).toMatchObject({ unlisted: 0 });
-    expect(heldPlaces(was, now, keyboard).arranged.get(id('one'))!.placed.place).toBe('attention');
+    const asks = now(listing('one', 'attention'), listing('two', 'working'));
+    expect(heldPlaces(was, asks, pointer).unlisted).toBe(1);
+    expect(places(heldPlaces(was, asks, pointer))).toEqual({ one: 'working', two: 'working' });
+    expect(heldPlaces(was, asks, keyboard).unlisted).toBe(0);
+    expect(places(heldPlaces(was, asks, keyboard))).toEqual({ one: 'attention', two: 'working' });
   });
 
   it('never moves the row the keyboard is on', () => {
-    const held = heldPlaces(was, { of: of(listing('one', 'attention'), listing('two', 'working')), acts: none }, { ...keyboard, focused: id('one') });
-    expect(held.arranged.get(id('one'))!.placed.place).toBe('working');
+    const held = heldPlaces(was, now(listing('one', 'attention'), listing('two', 'working')), { ...keyboard, focused: id('one') });
+    expect(places(held)).toEqual({ one: 'working', two: 'working' });
     expect(held.unlisted).toBe(1);
+  });
+
+  it('holds what it showed last: what came in under the keyboard stays for the pointer, and for the keyboard that goes to it', () => {
+    const { settled } = heldPlaces(was, now(listing('one', 'attention'), listing('two', 'working'), listing('new', 'working', { activeAt: 3 })), keyboard);
+    const later = now(listing('one', 'working', { activeAt: 7 }), listing('two', 'working'), listing('new', 'working', { activeAt: 9 }));
+    for (const by of [pointer, { ...keyboard, focused: id('one') }]) {
+      const held = heldPlaces(settled, later, by);
+      expect(held.settled, 'nothing moved').toBe(settled);
+      expect(held.unlisted).toBe(0);
+    }
+  });
+
+  it('puts a session that went and came back, an archive undone, where it was', () => {
+    const { settled } = heldPlaces(was, now(listing('two', 'working')), pointer);
+    expect(places({ settled })).toEqual({ two: 'working' });
+    expect(heldPlaces(settled, now(listing('one', 'working', { activeAt: 9 }), listing('two', 'working')), pointer).settled.of.get(id('one'))).toBe(was.of.get(id('one')));
+  });
+
+  it('knows a program’s session that comes to wait from the error it stood under, which the Attention view left out', () => {
+    const failed: Settled = { ...was, of: of(listing('job', 'attention', { why: 'error', inAttention: false })) };
+    const asks = now(listing('job', 'attention', { why: 'blocked' }));
+    expect(heldPlaces(failed, asks, pointer).unlisted).toBe(1);
+    expect(heldPlaces(failed, asks, pointer).settled).toBe(failed);
+    expect(heldPlaces(failed, asks, keyboard).settled.of.get(id('job'))!.inAttention).toBe(true);
   });
 
   it('moves what the person acted on, and lists what they started, at once', () => {
     const acts = { entries: new Map(), acting: new Map([[id('one'), { state: 'completed' } as never]]) };
     const held = heldPlaces(was, { of: of(listing('one', 'completed'), listing('two', 'working'), listing('mine', 'working')), acts }, { ...pointer, own: new Set([id('mine')]) });
-    expect([...held.arranged.values()].map((row) => [row.id, row.placed.place])).toEqual([['one', 'completed'], ['two', 'working'], ['mine', 'working']]);
+    expect(places(held)).toEqual({ one: 'completed', two: 'working', mine: 'working' });
   });
 
   it('keeps an order over new values, what is new after it', () => {

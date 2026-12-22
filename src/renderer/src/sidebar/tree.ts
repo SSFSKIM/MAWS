@@ -1,8 +1,8 @@
 // The keyboard over the sidebar's lists (§5.1; docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The
 // sidebar"): the headings and rows on screen in one order, and what a key does to them. One item is the tab stop;
 // ArrowUp and ArrowDown move over headings and rows alike, Home and End go to the ends; ArrowRight opens a heading or
-// steps into it, ArrowLeft closes it or steps out of a row to its parent; Enter and Space toggle a heading and press
-// "Show more". A session row answers Enter and Space, and its acts' keys, itself (`RowShell.tsx`).
+// steps into its first item, ArrowLeft closes it or steps out of a row to its parent; Enter and Space toggle a heading
+// and press "Show more". A session row answers Enter and Space, and its acts' keys, itself (`RowShell.tsx`).
 import { createContext, useContext } from 'react';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -40,7 +40,8 @@ export function treeCommand(nodes: readonly TreeNode[], id: string, key: string)
       return focus(nodes.length - 1);
     case 'ArrowRight':
       if (node.kind !== 'head') return null;
-      return node.expanded ? focus(index + 1) : { kind: 'toggle', id };
+      if (!node.expanded) return { kind: 'toggle', id };
+      return nodes[index + 1]?.parent === id ? focus(index + 1) : null; // an open one can hold nothing
     case 'ArrowLeft':
       if (node.kind === 'head' && node.expanded) return { kind: 'toggle', id };
       return node.parent === null ? null : { kind: 'focus', id: node.parent };
@@ -64,6 +65,12 @@ export function neighbourOf(before: readonly TreeNode[], now: readonly TreeNode[
   const [after, ahead] = [near(before.slice(at + 1)), near(before.slice(0, at)).reverse()];
   const beside = (list: TreeNode[]) => list.find((node) => node.kind === 'row' && node.parent === before[at].parent);
   return (beside(after) ?? beside(ahead) ?? after[0] ?? ahead[0] ?? null)?.id ?? null;
+}
+
+/** Whether an item is where it was: a row whose session gains its record is drawn anew, in the same place. */
+export function standsWhere(before: readonly TreeNode[], now: readonly TreeNode[], id: string): boolean {
+  const was = before.find((node) => node.id === id);
+  return was !== undefined && now.some((node) => node.id === id && node.parent === was.parent);
 }
 
 // What a row reads of the list it is in, each by its own selector: the keyboard moving renders the two rows it moves
