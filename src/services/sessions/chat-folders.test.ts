@@ -1,15 +1,17 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SetupIntent } from '@shared/sessions/intent';
+import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
+import { RELAY_URL } from '../../engine-host/relay-url';
 import { inChatFolder } from '@shared/machine/chat-folder';
 import { runGit } from '../../../test/support/git-fixture';
 import { sessionIdFor, summary } from '../../../test/support/index-fixture';
 import { DOWN_RELAY } from '../../../test/support/session-host';
 import { SessionHarness } from '../../../test/support/session-harness';
-import { chatFolderName, chatFoldersParent, makeChatFolder, mayTrustUnasked } from './chat-folders';
+import { chatFolderName, chatFoldersParent, makeChatFolder, mayTrustUnasked, type MadeFolder } from './chat-folders';
 
 const MESSAGE = { content: 'Reply OK', display: 'Reply OK' };
 
@@ -39,9 +41,9 @@ describe('a chat folder', () => {
     mkdirSync(join(parent, '2026-12-22-aaaa'), { recursive: true });
     writeFileSync(join(parent, '2026-12-22-aaaa', 'kept.txt'), 'kept');
     const names = ['2026-12-22-aaaa', '2026-12-22-bbbb'];
-    expect(await makeChatFolder(parent, () => names.shift()!)).toBe(join(parent, '2026-12-22-bbbb'));
+    expect(await makeChatFolder(parent, () => names.shift()!)).toMatchObject({ path: join(parent, '2026-12-22-bbbb') });
     expect(readdirSync(join(parent, '2026-12-22-aaaa'))).toEqual(['kept.txt']);
-    const made = await Promise.all(Array.from({ length: 20 }, () => makeChatFolder(parent)));
+    const made = await Promise.all(Array.from({ length: 20 }, async () => (await makeChatFolder(parent)).path));
     expect(new Set(made).size).toBe(20);
     expect(made.every(inChatFolder)).toBe(true);
   });
@@ -61,44 +63,57 @@ describe('a chat folder', () => {
   });
 
   describe('is trusted without asking only', () => {
-    let made: string;
+    let made: MadeFolder;
+    let path: string;
     beforeEach(async () => {
       made = await makeChatFolder(parent);
+      path = made.path;
     });
+    const may = (cwd = path, trust: Parameters<typeof mayTrustUnasked>[2] = own(cwd)) => mayTrustUnasked(made, cwd, trust);
 
-    it('while a real, empty folder directly under the real parent, under its own key', async () => {
-      expect(await mayTrustUnasked(made, parent, own(made))).toBe(true);
+    it('while the real, empty folder this start made, under its own key', async () => {
+      expect(await may()).toBe(true);
     });
     it('not once anything is in it', async () => {
-      writeFileSync(join(made, '.mcp.json'), '{}');
-      expect(await mayTrustUnasked(made, parent, own(made))).toBe(false);
+      writeFileSync(join(path, '.mcp.json'), '{}');
+      expect(await may()).toBe(false);
     });
-    it('not a link standing in its place, nor a file, nor nothing', async () => {
-      rmSync(made, { recursive: true });
-      expect(await mayTrustUnasked(made, parent, own(made))).toBe(false);
-      mkdirSync(join(root, 'elsewhere'));
-      symlinkSync(join(root, 'elsewhere'), made);
-      expect(await mayTrustUnasked(made, parent, own(made))).toBe(false);
-      rmSync(made);
-      writeFileSync(made, '');
-      expect(await mayTrustUnasked(made, parent, own(made))).toBe(false);
+    it('not another empty folder of its name in its place, nor a link, a file or nothing there', async () => {
+      renameSync(path, join(root, 'moved'));
+      expect(await may()).toBe(false);
+      mkdirSync(path);
+      expect(await may()).toBe(false);
+      rmSync(path, { recursive: true });
+      symlinkSync(join(root, 'moved'), path);
+      expect(await may()).toBe(false);
+      rmSync(path);
+      writeFileSync(path, '');
+      expect(await may()).toBe(false);
     });
-    it('not through a parent that became a link', async () => {
-      rmSync(made, { recursive: true });
+    it('not under another parent in the parent’s place, a link or a folder it was moved into', async () => {
+      const name = path.split('/').at(-1)!;
+      mkdirSync(join(root, 'real'));
+      renameSync(path, join(root, 'real', name));
       rmSync(parent, { recursive: true });
-      mkdirSync(join(root, 'real', made.split('/').at(-1)!), { recursive: true });
       symlinkSync(join(root, 'real'), parent);
-      expect(await mayTrustUnasked(made, parent, own(made))).toBe(false);
+      expect(await may()).toBe(false);
+      rmSync(parent);
+      renameSync(join(root, 'real'), parent);
+      expect(await may()).toBe(false); // the very folder, below a parent it was not made in
     });
-    it('not the parent, a folder above it, one deeper, or one elsewhere', async () => {
-      mkdirSync(join(made, 'deeper'));
-      mkdirSync(join(root, 'beside'));
-      for (const path of [parent, root, join(made, 'deeper'), join(root, 'beside'), `${made}/../${made.split('/').at(-1)!}`]) expect([path, await mayTrustUnasked(path, parent, own(path))]).toEqual([path, false]);
+    it('not the parent, a folder above it, one deeper, one elsewhere, or another chat’s', async () => {
+      mkdirSync(join(path, 'deeper'));
+      const other = (await makeChatFolder(parent)).path;
+      for (const at of [parent, root, join(path, 'deeper'), other]) expect([at, await may(at)]).toEqual([at, false]);
     });
     it('not under another key: a repository’s root (the parent kept in git), or the home’s', async () => {
-      expect(await mayTrustUnasked(made, parent, { ...own(parent), keyKind: 'repo' })).toBe(false);
-      expect(await mayTrustUnasked(made, parent, { ...own(made), keyKind: 'repo' })).toBe(false);
-      expect(await mayTrustUnasked(made, parent, { ...own(made), isHome: true })).toBe(false);
+      expect(await may(path, { ...own(parent), keyKind: 'repo' })).toBe(false);
+      expect(await may(path, { ...own(path), keyKind: 'repo' })).toBe(false);
+      expect(await may(path, { ...own(path), isHome: true })).toBe(false);
+    });
+    it('not where the folder could not be told when it was made', async () => {
+      made = { ...made, folder: null };
+      expect(await may()).toBe(false);
     });
   });
 });
@@ -124,7 +139,7 @@ describe('a chat in no project', () => {
     const project = h.index.projects.add(h.work);
     const id = await chat();
     await h.service.patch(id, { projectId: project.id });
-    await h.service.patch(id, { projectId: null, additionalDirectories: [h.home] }); // the home is not its folder, so it may be added
+    await h.service.patch(id, { projectId: null, additionalDirectories: [h.home] });
     await h.service.discard(id);
     expect(existsSync(parent)).toBe(false);
   });
@@ -153,7 +168,7 @@ describe('a chat in no project', () => {
     writeFileSync(parent, '');
     const id = await chat();
     expect(await h.service.startSession(id, { message: MESSAGE, options: {} })).toMatchObject({ status: 'invalid', field: 'location', message: expect.stringContaining('is a file, not a folder') });
-    expect(await intentOf(id)).toMatchObject({ message: null, projectId: null, location: { path: h.home } });
+    expect(await intentOf(id)).toMatchObject({ message: null, projectId: null, location: { path: join(parent, '.new-chat') } });
     expect(h.host.launches).toEqual([]);
     rmSync(parent);
     await h.service.startSession(id, { message: MESSAGE, options: {} });
@@ -185,6 +200,29 @@ describe('a chat in no project', () => {
     const id = await chat();
     expect(await h.service.startSession(id, { message: MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust', trust: { trustKey: parent, keyKind: 'repo' } });
     expect(h.host.launches).toEqual([]);
+  });
+
+  // the review of 2026-12-22: only the No project choice makes a folder, and only for a first message
+  it('makes none for a start that names the home itself, which is asked and runs as any folder, nor for one with no message', async () => {
+    const { appSessionId: named } = await h.service.create({ projectId: null, location: { kind: 'directory', path: h.home } });
+    expect(await h.service.startSession(named, { message: MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust', trust: { trustKey: h.home, isHome: true } });
+    await h.service.startSession(named, { message: null, options: { trust: 'accepted' } });
+    expect(await h.settled(named)).toMatchObject({ phase: 'ready' });
+    expect(h.host.launches.map((l) => l.cwd)).toEqual([h.home]);
+    expect(await h.service.startSession(await chat(), { message: null, options: { requireEmptyMessage: true } })).toMatchObject({ status: 'invalid', field: 'location', message: 'This chat starts with its first message' });
+    expect(folders()).toEqual([]);
+  });
+
+  // the review of 2026-12-22: a base URL the home's local settings name is no word on a launch in the chat's own folder
+  it('is judged on its own folder’s settings, not the home’s', async () => {
+    h.host.capabilities = PEER_CAPABILITIES.engineHost;
+    mkdirSync(join(h.home, '.claude'), { recursive: true });
+    writeFileSync(join(h.home, '.claude', 'settings.local.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://inference.example.invalid' } }));
+    writeFileSync(join(h.trust.configHome, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: RELAY_URL } }));
+    const id = await chat();
+    await h.service.patch(id, { model: 'claude/astra' }); // a gateway model, which the home's base URL would refuse
+    expect(await h.service.startSession(id, { message: MESSAGE, options: { route: 'machine' } })).toEqual({ status: 'starting', appSessionId: id });
+    expect(await h.settled(id)).toMatchObject({ phase: 'ready' });
   });
 
   it('launches untrusted a folder something was put in after it was made', async () => {

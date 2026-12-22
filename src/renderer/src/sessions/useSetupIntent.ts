@@ -16,7 +16,6 @@ import { defaultBranchName, type WorktreeInfo } from '@shared/sessions/worktree'
 import type { ModelInfo, ModelListOrigin, SetupIntentHook as ComposerSetupIntentHook, SetupProject } from '../composer/setup-intent';
 import { ipc } from '../ipc/client';
 import { useCommand } from '../ipc/query';
-import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { useSettings } from '../stores/settings'; // W3
 import { patchIntent, startIntent, type HookResult } from './setup-actions';
@@ -331,11 +330,10 @@ export function useSetupIntent(appSessionId: AppSessionId): SetupIntentHook | nu
   // P5 O7 M4: the machine the tab's machine menu chose, where Send spawns it (null: the intent's own)
   const target = useSpawnTarget(appSessionId, project?.org?.key ?? null);
   const { options, facts, trustError, recheck } = useSetupOptions(appSessionId, intent, target);
-  const home = useMachines((s) => s.machines.get(ipc.localMachine)?.home ?? null);
   return useMemo(() => {
     if (intent === null || started) return null;
     const described = projectFacts(intent, project, facts);
-    const ownFolder = home !== null && awaitsChatFolder(intent, home);
+    const ownFolder = awaitsChatFolder(intent.location);
     const shown = ownFolder ? { ...described, path: OWN_FOLDER, ownFolder } : described;
     return {
       intent,
@@ -359,5 +357,5 @@ export function useSetupIntent(appSessionId: AppSessionId): SetupIntentHook | nu
         },
       },
     };
-  }, [appSessionId, intent, started, event, project, options, facts, trustError, recheck, home]);
+  }, [appSessionId, intent, started, event, project, options, facts, trustError, recheck]);
 }

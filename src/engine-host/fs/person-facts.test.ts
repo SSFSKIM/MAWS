@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, open, readdir, rm, writeFile, appendFile, readFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -130,6 +131,26 @@ describe('local commands', () => {
     const echo = row({ type: 'system', subtype: 'local_command', content: '<command-name>/snooze</command-name>\n<command-message>snooze</command-message>\n<command-args></command-args>' });
     const answer = said('Done.');
     expect((await read([typed('Fix it'), calls('Bash', { command: 'make' }, 't1'), echo, result('t1'), answer])).addressed?.at).toBe(answer.timestamp);
+  });
+});
+
+describe('the terminal mod’s commands, as the engine recorded them (attention-triage-terminal-2.1.337.json)', () => {
+  type Step = { step: string; rows: Row[] };
+  const { steps } = JSON.parse(readFileSync(resolve(__dirname, '../../../spikes/protocol-probe/fixtures/uxwave/attention-triage-terminal-2.1.337.json'), 'utf8')) as { steps: Step[] };
+  const through = (last: string) => steps.slice(0, steps.findIndex(({ step }) => step === last) + 1).flatMap(({ rows }) => rows);
+
+  it('are no prompt, in a session that never had one', async () => {
+    expect(await read(through('idle, before any prompt: /snooze 2h'))).toMatchObject({ promptAt: null, addressed: null, error: null });
+  });
+
+  it('leave the prompt and the answer standing, run in the middle of the turn or after it', async () => {
+    for (const last of ['the turn ended', 'idle: /snooze', 'idle: /complete the report']) {
+      const rows = through(last);
+      expect(await read(rows), last).toMatchObject({
+        promptAt: rows.find(({ message }) => (message as { content?: unknown } | undefined)?.content === 'go')!.timestamp,
+        addressed: { at: rows.find(({ subtype }) => subtype === 'turn_duration')!.timestamp },
+      });
+    }
   });
 });
 

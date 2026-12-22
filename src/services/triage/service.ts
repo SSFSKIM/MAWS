@@ -11,6 +11,7 @@ import type { TriageEntry } from '@shared/ipc/schema/triage';
 import type { Index } from '../index/index';
 import { goneFolders } from './folders';
 import { Handovers, type Handover } from './handover';
+import type { TerminalMod } from './terminal-mod';
 
 export interface TriageDeps {
   index: Pick<Index, 'triage' | 'sessions' | 'projects' | 'unavailable'>;
@@ -18,6 +19,7 @@ export interface TriageDeps {
   register: ServicesBus['register'];
   emit: ServicesBus['emit'];
   directory: Promise<string>; // the hand-over folder
+  terminalMod: Pick<TerminalMod, 'status' | 'set'>;
   generation(): number;
   capable(): boolean;
   ready(): boolean;
@@ -79,6 +81,8 @@ export function startTriage(deps: TriageDeps): TriageService {
     return store.undo(session, revision, time());
   });
   deps.register('triage.folders', async () => ({ gone: await goneFolders(index.projects.list().filter((project) => !project.hidden)) }));
+  deps.register('triage.terminalMod', () => deps.terminalMod.status());
+  deps.register('triage.setTerminalMod', ({ on }) => deps.terminalMod.set(on));
   deps.register('triage.takeHidden', ({ sessions }) => {
     requireFacts();
     const at = time();

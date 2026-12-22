@@ -634,7 +634,9 @@
   "triage.act",
   "triage.folders",
   "triage.list",
+  "triage.setTerminalMod",
   "triage.takeHidden",
+  "triage.terminalMod",
   "triage.undo"
  ]
 }

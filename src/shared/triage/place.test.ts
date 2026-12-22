@@ -186,8 +186,8 @@ describe('the input of a session’s readers', () => {
 
   it('reads what it does not know as something to look at', () => {
     const maybe = { v: 2, promptAt: null, presentAt: null, addressed: null, error: null, unsure: null, script: false, errorUnsure: t(-100) } as PersonFacts;
-    expect(listed(sources({ person: maybe }, { activeAt: NOW - 100 * HOUR }))).toMatchObject({ place: 'attention', why: 'error' });
-    expect(listed(sources({ person: maybe, lastSeen: { messageUuid: null, at: t(-1) } }, { activeAt: NOW - 100 * HOUR })).quiet).toBe(true);
+    expect(listed(sources({ person: maybe, lastSeen: { at: null } }, { activeAt: NOW - 100 * HOUR }))).toMatchObject({ place: 'attention', why: 'error' });
+    expect(listed(sources({ person: maybe, lastSeen: { at: t(-1) } }, { activeAt: NOW - 100 * HOUR })).quiet).toBe(true);
     expect(listed(sources({ person: undefined, unread: true })).place).toBe('attention');
     expect(listed(sources({ person: undefined })).place).toBe('working');
     expect(listed(sources({ person: person({ promptAt: null, unsure: t(-2) }) })).place).toBe('attention');
