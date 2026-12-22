@@ -17,12 +17,12 @@ import { TestOrg } from '../../desk-hub/test/support/rl1';
 import { StoreMachine, wholeRecord } from '../../desk-hub/test/support/store-machine';
 import { StoreMember } from '../../desk-hub/test/support/store-member';
 import { FleetController, type FleetView } from '../src/fleet';
-import { boardPresses, storeBoardHost } from '../src/places/hosts/board';
-import { sheetPresses, storeSheetHost } from '../src/places/hosts/sheet';
+import { boardPresses } from '@shared/store-client/hosts/board';
+import { sheetPresses, storeBoardHost, storeSheetHost } from '../src/places/hosts/surface';
 import { memoryDeviceStore } from '../src/session/device';
 import { memorySessionStore } from '../src/session/sign-in';
-import { StoreClient } from '../src/store/client';
-import { pressing, type Pressing } from '../src/store/press';
+import { StoreClient } from '@shared/store-client/client';
+import { pressing, type Pressing } from '@shared/store-client/press';
 import { SuiteBrowser } from './support/browser';
 import { fleetSiblings, SITE_HOST, SITE_ORIGIN } from './support/site';
 

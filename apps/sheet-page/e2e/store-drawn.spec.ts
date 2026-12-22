@@ -211,13 +211,13 @@ for (const width of ['wide', 'narrow'] as const) {
   const wide = width === 'wide';
 
   test.describe(`${width}: the board of two machines`, () => {
-    /** 1: both machines' rows, studio's copy behind at the list's head, loft's private count and unread record at its foot. */
+    /** 1: both machines' rows, studio's copy behind at the list's head, loft's unread record at its foot. */
     const listDrawn = async (page: Page) => {
       await expect(row(page, 't1', STUDIO)).toContainText('Log in to the cloud console');
       await expect(row(page, 't1', LOFT)).toContainText('Renew the backup drive’s key');
       await expect(row(page, 't1', STUDIO).locator('[data-task-mac]')).toHaveText('studio · ');
       await expect(page.locator('[data-task-part="behind"]')).toHaveText(['studio · copy from 2h ago']);
-      await expect(page.locator('[data-task-part="private"], [data-task-part="unread"]')).toHaveText(['2 more on loft, from private sessions', '1 task on loft can’t be shown here. Open it on loft.']);
+      await expect(page.locator('[data-task-part="unread"]')).toHaveText(['1 task on loft can’t be shown here. Open it on loft.']);
       await expect(page.locator('[data-task-row] [data-task-behind]')).toHaveCount(0); // on no row
       await wholes(page);
       if (wide) {
@@ -227,11 +227,11 @@ for (const width of ['wide', 'narrow'] as const) {
       }
     };
 
-    test('1: the list of two machines, a part behind and a private count, in both themes', async ({ page }) => {
+    test('1: the list of two machines, a part behind and a record it cannot draw, in both themes', async ({ page }) => {
       for (const look of ['light', 'dark'] as const) {
         await open(page, width, 'list', { look, list: !wide });
         await listDrawn(page);
-        await shot(page, width, look, 1, 'two-macs-behind-private');
+        await shot(page, width, look, 1, 'two-macs-behind');
       }
     });
 
@@ -649,7 +649,6 @@ for (const width of ['wide', 'narrow'] as const) {
       await expect(page.locator('li[data-sheet-stub]')).not.toContainText('here.');
       await expect(page.locator('[data-sheet-overview-line="head"]')).toHaveText(['studio · copy from 2h ago']);
       await expect(page.locator(`li[data-sheet-machine="${STUDIO}"]:not([data-sheet-stub])`)).toContainText(['13d', '13d']); // asked Nov 23
-      await expect(page.locator('[data-sheet-overview-line="foot"]')).toHaveText(['2 more on studio, from private sessions']);
       await shot(page, width, 'light', 12, 'overview-two-macs');
     });
   });

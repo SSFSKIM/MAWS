@@ -7,10 +7,11 @@ import type { SheetLine } from '@shared/sheet/model';
 import { pressUploadName, questionBody, type QuestionPressLine } from '@shared/sheet/store';
 import type { SheetShown } from '@shared/sheet/store-host';
 import { pinModel } from '../../../../../src/renderer/src/sheet/test-support/pin';
-import { StoreRefused } from '../../store/client';
-import type { CopiedPress } from '../../store/copy';
-import type { PressAct } from '../../store/press';
-import { questionPress, referenceAt, sheetPresses, storeSheetHost } from './sheet';
+import { StoreRefused } from '@shared/store-client/client';
+import type { CopiedPress } from '@shared/store-client/copy';
+import type { PressAct } from '@shared/store-client/press';
+import { questionPress, referenceAt } from '@shared/store-client/hosts/sheet';
+import { sheetPresses, storeSheetHost } from './surface';
 
 const M = 'm-0123456789abcdef';
 const SHA = 'c'.repeat(64);

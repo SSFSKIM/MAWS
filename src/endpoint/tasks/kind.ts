@@ -1,31 +1,29 @@
 // The board's kind of the hosted store (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T1 to T8; M3):
-// `task`, one record for each task of this machine's board that the machine sends, whose it is the machine's owners'.
-// The board is read through the `TaskSource` mawsd gives (src/mawsd/task-store-seam.ts); privacy is read from the
-// endpoint's own records of sessions (`rl10.members`), the one place this machine's word on it is held (T1).
+// `task`, one record for each task of this machine's board, whose it is the machine's owners'. The board is read through
+// the `TaskSource` mawsd gives (src/mawsd/task-store-seam.ts).
 //
-// **Sent or private** (T4): a task is sent where the endpoint holds a record, not private, of every session it names as
-// an author (`StoreTask.authors`: its askers, the session its outcomes go to now, and each `by` of a comment, an outcome,
-// a reopen's undone closing, the closing and `closings`), and every `by` it prints reads; any other task is private: in no record, and, while open, counted for the
-// machine's owners, its notice id keyed (T5). Nothing is said while privacy cannot be read: not linked (linked.ts), the
-// owners unread or none, the board unread; the copy at the hub then stands as it was.
+// **Every task is sent** (T4): whatever sessions it names, private ones among them, and whether or not the endpoint holds
+// a record of them. A task is its machine's owners' alone, by the envelope here and by the hub's own rule, so nothing of
+// a session decides it. A task that does not read fails the whole read: a list is whole or nothing.
 //
 // **The stamp** (T6) is made with no spine and no command: the projection's revision, the source's own stamp (the
 // store's file, the local date, the wake switch), the store's file as `statNow()` words it, the machine's owners and the
-// sessions' part (each session's id, project, access, lane and whether a process holds it). While a restatement is open
-// it waits for it, up to `linkWaitMs`. In the step in which it answers, it captures what it digested (the store's file,
-// the sessions' part, linked's generation, the owners): **the bound**. The owners are the endpoint's guarded read
-// (`{ owners, stands }`, as Fleet View's reader has it): owners read under a head, certificates or org that has moved
-// since bind nothing, and a bound whose head moved holds no read, so a count is never made for owners no longer current.
+// sessions' part (each session's id, project, lane and whether a process holds it: what the reader prints of a task's
+// sessions). The sessions' part is sminos's present word only while the link is whole (linked.ts), so a stamp waits for a
+// restatement that is open, up to `linkWaitMs`, and is null while not linked: a daemon that started again would otherwise
+// stamp the few sessions restated so far, load the spine and read the board for nothing. In the step in which it answers,
+// it captures what it digested (the store's file, the sessions' part, the owners): **the bound**. The owners are the
+// endpoint's guarded read (`{ owners, stands }`, as Fleet View's reader has it): owners read under a head, certificates
+// or org that has moved since bind nothing, and a bound whose head moved holds no read.
 //
 // **A read is a projection of exactly its bound** (the M3 review's Critical 1). The engine keeps a read under the stamp
-// it asked just before and later asks only that the stamp is still that one, so a read made from anything else (a
-// session listed for a moment between two private ones, a board written after `sminos task list` ran) would go out under
-// a stamp it does not match. So a read answers null where no stamp bound it, where the store's file before the board is
-// read is not the bound's, and where, in its one synchronous step after every await, the store's file, the sessions'
-// part, linked's generation or the owners are not the bound's. A null is the engine's backoff and a fresh stamp. Only
-// the latest-begun `stamp()` writes the bound (one another began after answers null and binds nothing), and a read takes
-// the bound at its entry, before any await. A caller that must not bind (M4's `admit`) makes its own capture and hands it
-// to the same projection (`capture`, `project`).
+// it asked just before and later asks only that the stamp is still that one, so a read made from anything else (a board
+// written after `sminos task list` ran) would go out under a stamp it does not match. So a read answers null where no
+// stamp bound it, where the store's file before the board is read is not the bound's, and where, in its one synchronous
+// step after every await, the store's file, the sessions' part, the link or the owners are not the bound's. A null is the
+// engine's backoff and a fresh stamp. Only the latest-begun `stamp()` writes the bound (one another began after answers
+// null and binds nothing), and a read takes the bound at its entry, before any await. A caller that must not bind (M4's
+// `admit`) makes its own capture and hands it to the same projection (`capture`, `project`).
 //
 // **One `sminos task list` at a time** (the M3 re-review's Critical): a link's end leaves the old pass's read running.
 // The board's service hands a call that arrives while a command runs one begun after it, never the running one's
@@ -35,15 +33,15 @@
 // another of its reads' commands. It cannot stop a source that caches answers or shares one with another caller.
 //
 // **The held read** (Important 1): each read that answered holds the ids it sent, the files those records name and what
-// it was made under; dropped at a change of enrollment and at the stop. `open` is bound to it, and the door's step (M4)
-// reads it.
+// they were read under (the store's file, the enrollment); dropped at a change of enrollment and at the stop. `open` is
+// bound to it, and the door's step (M4) reads it. No session moves it: which tasks are sent, and to whom, turns on none.
 //
 // **open** (T8) copies one file the held read named through the source into a file of its own in the kind's scratch
 // directory, and answers its path only where, at its start and in the step it answers, the held read names the file and
-// the store's file, the sessions' part and linked's generation are what that read was made under. Each attempt has its
-// own name and removes only its own copy; only the latest-begun attempt answers a path (one superseded across a
-// reconnect removes its copy when it completes, and answers null); the copy answered before is removed at the next
-// `open`, and the directory is swept at the first `open`, at a change of enrollment and at the stop. The Task Board's B9
+// the store's file is what that read was made under. Each attempt has its own name and removes only its own copy; only
+// the latest-begun attempt answers a path (one superseded across a reconnect removes its copy when it completes, and
+// answers null); the copy answered before is removed at the next `open`, and the directory is swept at the first `open`,
+// at a change of enrollment and at the stop. The Task Board's B9
 // (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): a record's bytes name its task's linked
 // copies after its files, and the held read keeps, for each id it admitted, which of the source's two reads gives its
 // bytes, by where the id came from and never by the type an entry claims: `linked` for one a `links` record named, of a
@@ -58,9 +56,9 @@
 // under) are as it found them. **The door's
 // step** decides, with no await, in the step the member was judged an owner: a held read not of the present, a head
 // moved since its owners were read, or the machine turned read-only waits `board-moved` (admitted again and judged again,
-// then answered by the new read); a task not among its ids, or a closed one past its lapse
-// (the reader no longer lists it, and the door would still act on it), is refused `switched-off` (`no-record`), a private
-// session's and one never held alike; else the line goes to the door with that same look, the lapse among it and the
+// then answered by the new read); a task not among its ids (the board does not hold it), or a closed one past its lapse
+// (the reader no longer lists it, and the door would still act on it), is refused `switched-off` (`no-record`), the two
+// alike; else the line goes to the door with that same look, the lapse among it and the
 // engine's judgment last (`DoorContext.holds()`, MAWS #1074: the link's `sites`, the press's age), as `hand`'s `stands`,
 // asked once the command is found and before it is spawned. The lapse is not in `admit`'s `stands()`:
 // it does not come back, so a step that said `moved` for it would be judged again to the same answer until the press
@@ -69,7 +67,7 @@
 // **What waits** (H5's M6, MS14): on a link whose hub said it reads a status's `waits` (`hubReads`, in the stamp and the
 // bound, the watch told by `hubMoved`), the status says one entry, for the machine's owners: the tasks open, blocking and
 // under no deferral that stands at the read (`StoreTask.deferred`, the reader's own judgment by the machine's date, whose
-// change of day moves the source's stamp), sent and private alike; `[]` where none. A board that does not read whole
+// change of day moves the source's stamp); `[]` where none. A board that does not read whole
 // gives no read at all, so the count is whole wherever one is made.
 //
 // What the run comes to is T9's table (`doorAnswer`). A line that names files is `old-door`
@@ -78,11 +76,10 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import type { Hex64, Press, PressLine, StorePrivate, StoreRecord } from 'org-protocol';
-import { STORE_PRIVATE_NOTICES_MAX } from 'org-protocol';
+import type { Hex64, Press, PressLine, StoreRecord } from 'org-protocol';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import { isAttachedKind } from '@shared/attached-files/linked';
-import { privateNoticeId, readStoreTask, TASK_KIND, TASK_PROJECTION, taskRecord, taskStub, type StoreTask } from '@shared/task-store/records';
+import { readStoreTask, TASK_KIND, TASK_PROJECTION, taskRecord, taskStub } from '@shared/task-store/records';
 import { readPressLine } from '@shared/task-store/acts';
 import { TASK_STORE_TIMING, type TaskHanded, type TaskStoreOptions, type TaskWhole } from '@shared/task-store/source';
 import type { Members } from '../rl10/members';
@@ -101,8 +98,6 @@ export type TaskKindDeps = TaskStoreOptions & {
   readOnly(): boolean;
   /** `EndpointState.subdirectory('store-task-files')`. */
   scratch(): string;
-  /** T5: made at first need, kept by the endpoint's state under its enrollment; null: no state directory is open, or it could not be kept. */
-  noticeKey(): Uint8Array | null;
   now(): number;
   log(line: string): void;
   /** H5 (MS1, MS14): whether the hub on the present link reads a status's `waits`, asked with no await; `hubMoved` tells of a change. */
@@ -110,10 +105,10 @@ export type TaskKindDeps = TaskStoreOptions & {
 };
 
 /**
- * What a read, or `open`, was made under: the synchronous inputs a stamp digests, and the kind's own count of enrollment
- * changes and stops (`enrollment`), which moves in the very call that tells of one, before the link's own teardown does.
+ * What the held read is of: the store's file, and the kind's own count of enrollment changes and stops (`enrollment`),
+ * which moves in the very call that tells of one, before the link's own teardown does.
  */
-type TaskUnder = { file: string | null; sessions: string; generation: number; enrollment: number };
+type TaskUnder = { file: string | null; enrollment: number };
 /** Which of the source's reads gives a held id's bytes (B9, J11): an attached kind's by `file`, any other by `linked`. */
 type TaskReader = 'file' | 'linked';
 /**
@@ -139,9 +134,9 @@ export type TaskKind = StoreKind & {
  * What the latest stamp answer digested (the bound), the owners among it, whether the head they were read under stands,
  * and whether the hub read `waits` (H5).
  */
-type Bound = TaskUnder & { owners: string; standing(): boolean; waits: boolean };
+type Bound = TaskUnder & { sessions: string; owners: string; standing(): boolean; waits: boolean };
 
-const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null, private: [] }, records: [] };
+const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null }, records: [] };
 /** The stamp of a kind that is off: a constant, so the engine reads once and sends the empty list that says so. */
 const OFF_STAMP = `${TASK_KIND}:off`;
 /** sminos's words for a session no process holds (T6); any other state reads as held. */
@@ -151,8 +146,6 @@ const UNHELD: ReadonlySet<string> = new Set(['stopped', 'gone', 'vacant', 'retir
 const PRESS_LOGGED_MAX = 1_000;
 
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const taskNumber = (id: string): number => Number(id.slice(1));
-const sameUnder = (a: TaskUnder, b: TaskUnder): boolean => a.file === b.file && a.sessions === b.sessions && a.generation === b.generation && a.enrollment === b.enrollment;
 
 /**
  * What the board's door is handed for a press's line (T7): the line as JSON, one line, its keys as they travelled (the
@@ -199,9 +192,9 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
   let held: TaskHeld | null = null;
   /** The copy `open` answered last, removed at the next `open`. */
   let answered: string | null = null;
-  /** The `open` attempts begun: only the latest-begun answers a path. */
   /** Whether the scratch directory was swept since the start or the last change of enrollment. */
   let swept = false;
+  /** The `open` attempts begun: only the latest-begun answers a path. */
   let attempts = 0;
   /** Moved by each change of enrollment and by the stop: a read, a copy or a hand-over begun before is not of the present. */
   let enrollment = 0;
@@ -250,7 +243,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     return on;
   };
 
-  /** T6's sessions' part: every session the endpoint holds, with what a task's being sent or private turns on. */
+  /** T6's sessions' part: every session the endpoint holds, with what the reader prints of it on a task that names it. */
   const sessionsPart = (): string => {
     const rows = records
       .sessions()
@@ -258,23 +251,14 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       .map((session) => {
         const member = records.get(session);
         const record = records.recordOf(session);
-        return [session, member?.project ?? null, record?.access ?? null, record?.lane ?? null, member !== null && !UNHELD.has(member.state)];
+        return [session, member?.project ?? null, record?.lane ?? null, member !== null && !UNHELD.has(member.state)];
       });
     return JSON.stringify(rows);
   };
-  const underNow = (): TaskUnder => ({ file: source.statNow(), sessions: sessionsPart(), generation: link.generation, enrollment });
-  /** T7's look, with no await: the kind on, linked, and the store's file and the sessions' part what `under` was made at. */
-  const present = (under: TaskUnder): boolean => !stopped && !off && link.linked && sameUnder(under, underNow());
-  /** Whether the held read names `sha256` and is of the present moment (linked, the store's file, the sessions). */
+  /** T7's look, with no await: the kind on, its enrollment and the store's file what `under` was made at. */
+  const present = (under: TaskUnder): boolean => !stopped && !off && enrollment === under.enrollment && source.statNow() === under.file;
+  /** Whether the held read names `sha256` and is of the present moment (the store's file, the enrollment). */
   const holds = (sha256: string): boolean => held !== null && held.files.has(sha256) && present(held.under);
-
-  /** T4: sent where the endpoint holds a record, not private, of every author, each of whom reads. */
-  const sends = (task: StoreTask): boolean =>
-    task.authors !== null &&
-    task.authors.every((session) => {
-      const record = records.recordOf(session);
-      return record !== null && record.access !== 'private';
-    });
 
   const remove = (path: string) => {
     try {
@@ -303,7 +287,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     tell();
   };
 
-  /** The machine's owners, sorted, and whether the head they were read under stands; owners null where they cannot be read or are none (T4). */
+  /** The machine's owners, sorted, and whether the head they were read under stands; owners null where they cannot be read or are none. */
   const ownersNow = async (): Promise<{ owners: string[] | null; standing(): boolean }> => {
     let read: ReturnType<TaskKindDeps['machineOwners']>;
     try {
@@ -320,14 +304,14 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     if (!(await link.settled(timing.linkWaitMs))) return null;
     const [own, read] = await Promise.all([source.stamp(), ownersNow()]);
     const { owners } = read;
-    // owners read under a head that has moved since bind nothing: a projection under them could count for removed owners
+    // owners read under a head that has moved since bind nothing: a projection under them could name removed owners
     if (stopped || own === null || owners === null || !read.standing() || !link.linked) return null;
-    const at: Bound = { ...underNow(), owners: owners.join(','), standing: read.standing, waits: deps.hubReads() };
+    const at: Bound = { file: source.statNow(), enrollment, sessions: sessionsPart(), owners: owners.join(','), standing: read.standing, waits: deps.hubReads() };
     return { digest: digest([TASK_KIND, TASK_PROJECTION, own, at.file, owners, at.sessions, at.waits]), bound: at };
   }
 
   /** Whether nothing a read looks at has moved from `at`, with no await. */
-  const stands = (at: Bound): boolean => !stopped && source.statNow() === at.file && link.linked && sameUnder(at, underNow()) && at.standing();
+  const stands = (at: Bound): boolean => present(at) && link.linked && sessionsPart() === at.sessions && at.standing();
 
   /** The board, by a `whole()` this call starts once none of the kind's is in flight, while `at` still stands; null otherwise. */
   async function wholeUnder(at: Bound): Promise<TaskWhole | null | 'moved'> {
@@ -364,16 +348,14 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     }
     const [read, wakes] = await Promise.all([ownersNow(), source.wakes().catch(() => false)]);
     const { owners } = read;
-    // the synchronous step (T4): nothing awaits from here to the answer, which is a projection of the bound alone
+    // the synchronous step: nothing awaits from here to the answer, which is a projection of the bound alone
     if (owners === null || owners.join(',') !== at.owners || !read.standing() || !stands(at) || deps.hubReads() !== at.waits) return null;
     const open: StoreRecord[] = [];
     const closed: Array<{ at: string; record: StoreRecord }> = [];
-    const blocking: StoreTask[] = []; // private, open and blocking
     const ids = new Set<string>();
     const lapses = new Map<string, number>();
     const files = new Map<string, TaskReader>();
-    let count = 0;
-    let waiting = 0; // MS14: open, blocking and under no deferral that stands, sent and private alike
+    let waiting = 0; // MS14: open, blocking and under no deferral that stands
     for (const printed of whole.tasks) {
       const task = readStoreTask(printed, whole.set);
       if (task === null) {
@@ -381,13 +363,6 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
         return null;
       }
       if (task.open && task.blocking && !task.deferred) waiting += 1;
-      if (!sends(task)) {
-        if (task.open) {
-          count += 1;
-          if (task.blocking) blocking.push(task);
-        }
-        continue;
-      }
       if (task.more > 0) once(`more:${task.id}`, `endpoint: the store's ${TASK_KIND} record ${task.id} names ${task.files.length + task.more} files; ${task.files.length} are sent`);
       const record = taskRecord(printed, task, wakes, whole.set);
       ids.add(task.id);
@@ -401,27 +376,10 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       if (task.closedAt === null) open.push(record);
       else closed.push({ at: task.closedAt, record });
     }
-    const counted: StorePrivate[] = [];
-    if (count > 0) {
-      let notices: string[] = [];
-      if (blocking.length > 0) {
-        // withdrawal before the notice: a count with no ids is sent where the key cannot be had, and the key is asked
-        // again at the next read
-        const key = deps.noticeKey();
-        if (key === null) once('key', `endpoint: the store's ${TASK_KIND} kind has no notice key; its private count is sent with no notice until it has one`);
-        else {
-          notices = blocking
-            .sort((a, b) => taskNumber(b.id) - taskNumber(a.id))
-            .slice(0, STORE_PRIVATE_NOTICES_MAX)
-            .map((task) => privateNoticeId(key, task.id, task.opening));
-        }
-      }
-      counted.push({ owners, count, notices });
-    }
-    held = { ids, lapses, files, under: { file: at.file, sessions: at.sessions, generation: at.generation, enrollment: at.enrollment }, standing: at.standing };
+    held = { ids, lapses, files, under: { file: at.file, enrollment: at.enrollment }, standing: at.standing };
     closed.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
     const waits = at.waits ? waitsOf([{ owners, count: waiting }]) : undefined;
-    return { form: 'whole', status: { on: true, set: whole.set, private: counted, ...(waits === undefined ? {} : { waits }) }, records: [...open, ...closed.map((entry) => entry.record)] };
+    return { form: 'whole', status: { on: true, set: whole.set, ...(waits === undefined ? {} : { waits }) }, records: [...open, ...closed.map((entry) => entry.record)] };
   }
 
   /** Writes all of `bytes` at `offset`: a write may take fewer bytes than it was given. */
@@ -570,11 +528,10 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       if (set < line.needs) return { ok: false, refusal: 'old-door', detail: `set-${line.needs}` };
       // prepared, not decided: the held read made again where the present is not what it was made under; whether it holds
       // the task is the door's step's, after the member's standing was judged
-      const made = await capture();
-      if (made === null) return { ok: false, wait: 'board-unread' };
       // a held read whose owners' head moved is made again too: the door's step would otherwise wait on it for ever
-      if (held === null || !sameUnder(held.under, made.bound) || !held.standing()) {
-        if ((await project(made.bound)) === null || held === null) return { ok: false, wait: 'board-unread' };
+      if (held === null || !present(held.under) || !held.standing()) {
+        const made = await capture();
+        if (made === null || (await project(made.bound)) === null || held === null) return { ok: false, wait: 'board-unread' };
       }
       const { under, standing } = held;
       return { ok: true, target: { of: 'machine' }, stands: () => held !== null && doorSeen === set && present(under) && standing() };

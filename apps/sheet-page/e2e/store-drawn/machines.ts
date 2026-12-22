@@ -8,7 +8,7 @@ export const LOFT: StoreMachine = { ref: 'loft-00000000000000b2', name: 'loft' }
 const MINUTE = 60_000;
 export const ago = (minutes: number): string => new Date(Date.now() - minutes * MINUTE).toISOString();
 
-/** A copy whose machine called a minute ago, on, not read-only, at `set`, nothing private: a part that says nothing of itself. */
-export const fresh = (set: number, changes: Partial<PartCopy> = {}): PartCopy => ({ listed: ago(1), heard: ago(1), gone: false, on: true, readOnly: false, set, private: 0, ...changes });
+/** A copy whose machine called a minute ago, on, not read-only, at `set`: a part that says nothing of itself. */
+export const fresh = (set: number, changes: Partial<PartCopy> = {}): PartCopy => ({ listed: ago(1), heard: ago(1), gone: false, on: true, readOnly: false, set, ...changes });
 /** A copy whose machine last called an hour ago, its list taken two hours ago: KS3's line. */
 export const behind = (set: number, changes: Partial<PartCopy> = {}): PartCopy => fresh(set, { heard: ago(60), listed: ago(120), ...changes });

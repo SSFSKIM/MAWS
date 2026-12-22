@@ -373,52 +373,35 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
     expect(streamsRead(browserRead.body as StoreIndex).get(writerOf(m, T))).toBe(3);
   });
 
-  it('8: nothing of a private session leaves, and a session that turns private and back takes its stream with it', async () => {
-    const P = session(0x801); // private from the start
-    const Z = session(0x802); // public, then private, then public
-    const m = await machine('message-private', [held(P, { access: 'private', alias: 'seat-private' }), held(Z)]);
-    // the kind syncs first, so the older road's frame for Z's report carries its cause
+  it('8: a private session’s message is sent to its owners as any other’s, its notice and push with it, and a member who is not one is served nothing of it', async () => {
+    const P = session(0x801); // private, the machine's owner's
+    const Z = session(0x802); // another member's, on the same machine
+    const m = await machine('message-private', [held(P, { access: 'private', alias: 'seat-private' }), held(Z, { owners: [other.id] })]);
     await copyWhen(m, (c) => c.kind !== undefined, 'the kind’s first list');
-    await listed(m, Z);
     const start = hub.pushes.length;
-    const shown = send(m, Z, 1, 'A report from a public session.');
-    const secret = send(m, P, 1, 'Merged locally. ***Shall I force the release through tonight?***');
-    // the kind's status counts it for the session's owners; the stream is not named
-    const counting = await copyWhen(m, (c) => recordsOf(c, m, Z).length === 1 && c.kind?.private === 1, 'the private count');
-    expect(counting.streams.has(writerOf(m, P))).toBe(false);
-    const status = (JSON.parse(m.proxy.bodies.filter((b) => b.path === '/machine/store/list').at(-1)!.body) as { status: { private: unknown } }).status;
-    expect(status.private).toEqual([{ owners: [owner.id], count: 1, notices: [] }]);
-    // no push
-    expect(await settledPushes(m, start)).toEqual([]);
-    expect(deliveries(start)).toEqual({ store: 0, phone: 0 });
-    // the bytes uploaded hold neither its text, its alias, its session nor its writer
-    const literals = [secret.text, 'Shall I force the release through tonight?', secret.from, P, writerOf(m, P)];
-    const before = m.proxy.uploaded();
-    for (const text of literals) expect(before, text).not.toContain(text);
-    expect(before).toContain(shown.text); // a public session's text is in what the search reads
+    const theirs = send(m, Z, 1, 'A report from another member’s session.');
+    const mine = send(m, P, 1, 'Merged locally. ***Shall I force the release through tonight?***');
+    const copy = await copyWhen(m, (c) => recordsOf(c, m, P).length === 1, 'the private session’s message on its owner’s copy');
+    const record = recordsOf(copy, m, P)[0]!;
+    expect(record.envelope.whose).toEqual({ of: 'session', session: P, project: PROJECT, owners: [owner.id] });
+    expect(record.envelope.notice).toEqual({ id: 'bold-italic', line: 'Shall I force the release through tonight?', alias: mine.from });
+    expect(record.body).toMatchObject({ text: mine.text, from: mine.from });
+    // the push goes on the store's road; the older road, which others in the org read by, still does not list the session
+    expect(await settledPushes(m, start)).toEqual([notice(m, mine, 'Shall I force the release through tonight?')]);
+    expect(deliveries(start)).toEqual({ store: 1, phone: 0 });
 
-    // the control, which is also the session made public again: its message returns, every literal is found in what was
-    // uploaded since, and the message journaled while it was private carries no notice and raises no push
-    const mark = m.proxy.bodies.length;
-    let from = hub.pushes.length;
-    m.fleet.put(held(P, { alias: 'seat-private' }));
-    const opened = await copyWhen(m, (c) => recordsOf(c, m, P).length === 1 && c.kind?.private === 0, 'the session public, its message on the copy');
-    const controlled = m.proxy.uploaded(mark);
-    for (const text of literals) expect(controlled, text).toContain(text);
-    expect(recordsOf(opened, m, P)[0]!.envelope.notice).toBeUndefined();
-    expect(recordsOf(opened, m, P)[0]!.body).toMatchObject({ text: secret.text, from: secret.from });
-    expect(await settledPushes(m, from)).toEqual([]);
-
-    // a session that turns private after its messages were sent: at the next sync the index names its stream no more
-    from = hub.pushes.length;
-    m.fleet.put(held(Z, { access: 'private' }));
-    const closed = await copyWhen(m, (c) => !c.streams.has(writerOf(m, Z)) && c.kind?.private === 1, 'the stream gone from the index');
-    expect([...closed.streams.keys()]).toEqual([writerOf(m, P)]);
-    // made public again, its messages return
-    m.fleet.put(held(Z));
-    const back = await copyWhen(m, (c) => recordsOf(c, m, Z).length === 1 && c.kind?.private === 0, 'the stream back');
-    expect(recordsOf(back, m, Z)[0]!.body).toMatchObject({ text: shown.text });
-    expect(await settledPushes(m, from)).toEqual([]);
+    // the other member reads their own session's message, and nothing of the private one: no stream in the index, and its
+    // stream asked by its writer is answered as one no session has
+    const read = await copyWhen(m, (c) => recordsOf(c, m, Z).length === 1, 'the other member’s copy', other);
+    expect([...read.streams.keys()]).toEqual([writerOf(m, Z)]);
+    expect(recordsOf(read, m, Z)[0]!.body).toMatchObject({ text: theirs.text });
+    for (const text of [mine.text, 'Shall I force the release through tonight?', mine.from, P]) expect(readOf(read), text).not.toContain(text);
+    const asked = async (writer: string) => (({ status, body }) => ({ status, body: body as unknown }))(await other.appFetch(storeStreamPath(m.ref, { kind: KIND, project: PROJECT, writer, after: 0 })));
+    const hidden = await asked(writerOf(m, P));
+    expect(hidden).toEqual(await asked(writerOf(m, session(0x899))));
+    expect(JSON.stringify(hidden)).not.toContain(mine.text);
+    // and the owner reads nothing of theirs
+    expect([...(await copyOf(m)).streams.keys()]).toEqual([writerOf(m, P)]);
   });
 
   it('9: the hub’s copy removed comes back whole and pushes nothing; the switch unset after it was on withdraws the copy and empties the journal', async () => {

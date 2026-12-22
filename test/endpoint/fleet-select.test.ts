@@ -1,8 +1,7 @@
 // What Fleet View's kinds send, decided in one look (src/endpoint/fleet/select.ts; docs/doperpowers/plans/
-// 2026-12-04-fleet-view-fv2-threads-kind.md, F3, F4, F5): which rows are sent, which sessions are open, what is counted
-// private, the store's rule for a spawner, the cut applied again to a kept copy, and the steadied ages.
+// 2026-12-04-fleet-view-fv2-threads-kind.md, F3, F4, F5): which rows are sent, which sessions are open, the
+// store's rule for a spawner, the cut applied again to a kept copy, and the steadied ages.
 import { describe, expect, it } from 'vitest';
-import { STORE_PRIVATE_MAX } from 'org-protocol';
 import { cutChannel, fleetRow } from '@shared/fleet/records';
 import { EVERY_THREAD, recut, resolveOwners, rowDigest, select, steady, type HeldSession } from '../../src/endpoint/fleet/select';
 import { cid, HERE, OTHER, OWNER, row, shown, sid, THIRD, tid } from './fleet-support';
@@ -10,23 +9,21 @@ import { cid, HERE, OTHER, OWNER, row, shown, sid, THIRD, tid } from './fleet-su
 const MACHINE_OWNERS = [OWNER, OTHER];
 
 const held = (n: number, fields: Partial<HeldSession> = {}): HeldSession => ({
-  session: sid(n), lane: 'A', access: undefined, owners: ['@machine'], project: 'work', appSessionId: null, channels: [], state: 'idle', alias: `seat-${n}`, title: null, ...fields,
+  session: sid(n), lane: 'A', owners: ['@machine'], project: 'work', appSessionId: null, channels: [], state: 'idle', alias: `seat-${n}`, title: null, ...fields,
 });
 const heldMap = (...sessions: HeldSession[]) => new Map(sessions.map((s) => [s.session, s]));
 
 describe('select (F4)', () => {
-  it('sends a local row of a held session that has not ended and is not private, and only that', () => {
+  it('sends a local row of a held session that has not ended, and only that', () => {
     const rows = [
       row(1),
       row(2, { local: false, machine: 'mac-b.test' }), // another machine's (acceptance 9)
       row(3, { state: 'retired' }),
       row(4, { state: 'gone' }),
-      row(5), // not held by the endpoint: its privacy cannot be read
-      row(6), // private
+      row(5), // not held by the endpoint: whose it is cannot be read
     ];
-    const sel = select(rows, heldMap(held(1), held(2), held(3), held(4), held(6, { access: 'private' })), MACHINE_OWNERS);
+    const sel = select(rows, heldMap(held(1), held(2), held(3), held(4)), MACHINE_OWNERS);
     expect(sel.sent.map((s) => s.row.session)).toEqual([sid(1)]);
-    expect(sel.private).toEqual([{ owners: [OWNER, OTHER].sort(), count: 1, notices: [] }]);
   });
 
   it('takes, of two local rows of one session, the first that has not ended', () => {
@@ -43,30 +40,15 @@ describe('select (F4)', () => {
   it('opens only a sent session whose own owners name @machine, and lists its channels alone', () => {
     const sel = select(
       [row(1, { channels: [cid(1)] }), row(2, { channels: [cid(2)] }), row(3, { channels: [cid(3)] })],
-      heldMap(held(1), held(2, { owners: [OWNER, OTHER] }), held(3, { access: 'private' })),
+      heldMap(held(1), held(2, { owners: [OWNER, OTHER] }), held(3, { owners: [THIRD] })),
       MACHINE_OWNERS,
     );
     expect([...sel.openThreads]).toEqual([tid(1)]);
     expect(sel.channels).toEqual([cid(1)]);
   });
 
-  it('counts private sessions by owner set, the largest first, at most STORE_PRIVATE_MAX sets', () => {
-    const sessions: HeldSession[] = [];
-    const rows: unknown[] = [];
-    for (let n = 1; n <= STORE_PRIVATE_MAX + 3; n++) {
-      const owner = n.toString(16).padStart(32, '0');
-      sessions.push(held(n, { access: 'private', owners: [owner] }));
-      rows.push(row(n));
-    }
-    sessions.push(held(100, { access: 'private', owners: [OWNER] }), held(101, { access: 'private', owners: [OWNER] }));
-    rows.push(row(100), row(101));
-    const sel = select(rows, heldMap(...sessions), MACHINE_OWNERS);
-    expect(sel.private).toHaveLength(STORE_PRIVATE_MAX);
-    expect(sel.private[0]).toEqual({ owners: [OWNER], count: 2, notices: [] });
-  });
-
   it('names a held session that would be sent and has no row, and a lane A row whose channels are not its record’s', () => {
-    const sel = select([row(1, { channels: [cid(1)] }), row(2, { channels: [cid(1)] })], heldMap(held(1, { channels: [cid(1)] }), held(2), held(3), held(4, { access: 'private' })), MACHINE_OWNERS);
+    const sel = select([row(1, { channels: [cid(1)] }), row(2, { channels: [cid(1)] })], heldMap(held(1, { channels: [cid(1)] }), held(2), held(3), held(4, { owners: ['nobody'] })), MACHINE_OWNERS);
     expect(sel.unrowed).toEqual([sid(3)]);
     expect(sel.drifted).toEqual([sid(2)]);
   });
@@ -88,8 +70,7 @@ describe('the spawner (F3)', () => {
     expect(spawnerOf(select([row(1), spawned(1)], heldMap(held(1), held(2, { owners: [OWNER] })), MACHINE_OWNERS))).toBe(sid(1));
   });
 
-  it('nulls one that is private, not listed here, or owned by another member than the spawned session’s', () => {
-    expect(spawnerOf(select([row(1), spawned(1)], heldMap(held(1, { access: 'private' }), held(2)), MACHINE_OWNERS))).toBeNull();
+  it('nulls one that is not listed here, or owned by another member than the spawned session’s', () => {
     expect(spawnerOf(select([spawned(1)], heldMap(held(2)), MACHINE_OWNERS))).toBeNull();
     expect(spawnerOf(select([row(1), spawned(1)], heldMap(held(1, { owners: [OTHER] }), held(2, { owners: [OWNER] })), MACHINE_OWNERS))).toBeNull();
     expect(spawnerOf(select([row(1), spawned(1)], heldMap(held(1, { owners: [OWNER] }), held(2)), MACHINE_OWNERS))).toBeNull();
@@ -157,10 +138,8 @@ describe('fields drawn from the thread’s other sessions (F3)', () => {
     expect(drawn(sent)).toEqual(drawn(DRAWN));
   });
 
-  it('withholds each where its writer is private, owned by another, not sent, null or not named', () => {
+  it('withholds each where its writer is owned by another, not sent, null or not named', () => {
     const none = [null, null, null, null, null];
-    // private
-    expect(drawn(sentOf([row(1), row(2, { ...DRAWN, ...by(sid(1)) })], held(1, { access: 'private' }), held(2)).get(sid(2))!)).toEqual(none);
     // its owners do not cover this record's
     expect(drawn(sentOf([row(1), row(2, { ...DRAWN, ...by(sid(1)) })], held(1, { owners: [OWNER] }), held(2)).get(sid(2))!)).toEqual(none);
     // not sent in this read (no row of its own here, or not held)
