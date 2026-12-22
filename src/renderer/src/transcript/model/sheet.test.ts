@@ -216,7 +216,7 @@ describe('a sheet call’s row, from the transcript alone', () => {
   });
 });
 
-// The tool answers a call in either of its forms, whichever of the two tools serves (doperpowers #967): the result says
+// The tool answers a call in either of its forms, whichever of the two tools serves (doperpowers PR 967): the result says
 // which one did, and the row is that one's.
 describe('a call in the form of the tool that did not answer it', () => {
   const TODAY = { questions: THREE.ask.map((asked) => ({ options: [], multiSelect: false, ...asked })) };

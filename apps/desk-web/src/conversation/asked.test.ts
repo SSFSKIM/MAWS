@@ -62,7 +62,7 @@ it("prefers the log's answer to the transcript's, and reads no answer from a pro
 });
 
 it("reads the questions today's tool made of a call in the sheet's form, whose answer quotes them with their context", () => {
-  const ask = [{ question: 'Which port?', context: 'Two are free.', options: [{ label: '80' }, { label: '8080' }] }, { question: 'In words?' }];
+  const ask: JsonObject[] = [{ question: 'Which port?', context: 'Two are free.', options: [{ label: '80' }, { label: '8080' }] }, { question: 'In words?' }];
   const sheetForm: JsonObject = { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'tool_use', id: CALL, name: 'mcp__sminos__AskUserQuestion', input: { ask } }] } };
   const result: JsonObject = { type: 'user', uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: CALL, content: [{ type: 'text', text: `${ASYNC_RESULT}\nThis session has no question sheet now.\nNot asked: entry 2, it has no options.` }] }] } };
   const asked = 'Two are free.\n\nWhich port?';
