@@ -30,7 +30,7 @@ export const PROJECTS = {
   temporary: 'Temporary folder',
 } as const;
 
-/** What a card's counts say, in words: for its name, and drawn at its foot. */
+/** What a card's counts say, in words: for its name, and drawn at its foot. Quiet is told where nothing is open. */
 export const needWords = (n: number): string => (n === 1 ? 'needs you' : 'need you');
 export const countWords = ({ attention, working, snoozed }: Counts, quiet: number): string[] =>
   [attention > 0 && `${attention} ${needWords(attention)}`, working > 0 && `${working} working`, snoozed > 0 && `${snoozed} snoozed`, quiet > 0 && `${quiet} quiet`].filter((part) => part !== false);

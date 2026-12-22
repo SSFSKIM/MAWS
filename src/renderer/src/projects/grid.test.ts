@@ -4,15 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord } from '@shared/ipc/schema';
+import type { OrgKey } from '@shared/machine/org-key';
 import { digest, item, project, record } from '../../../../test/support/builders';
 import { at } from '../../../../test/support/machine';
 import { useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
-import { countsOf, placements } from '../triage/groups';
+import { countsOf, groupName, placements } from '../triage/groups';
 import { CHATS, placesStore, selectFiling, type GroupKey, type Listing } from '../triage/places';
 import { useTriage } from '../triage/store';
-import { gridOf, heldGrid, leftOutOf, leftOutWords, listedIn, removedOf, steadyGrid, type Grid } from './grid';
+import { gridOf, heldGrid, isProject, leftOutOf, leftOutWords, listedIn, removedOf, steadyGrid, type Grid } from './grid';
 
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
 const HOUR = 3_600_000;
@@ -69,6 +70,17 @@ describe('the grid', () => {
     expect(card!.first.map((row) => row.id)).toEqual([sid('asks'), sid('busy'), sid('open')]);
     expect(card!.counts).toEqual(countsOf(placements([...placesStore.getState().of.values()] as Listing[])));
     expect(card!.counts).toMatchObject({ attention: 1, working: 3, completed: 1 });
+  });
+
+  // A plain folder's project is keyed `folder:<machine>:<id>`, which is not a folder that is no project
+  it('knows a plain folder’s project for one, by its name and to be removed', () => {
+    const key = `folder:${pid('notes')}`.replace('/', ':') as OrgKey;
+    hold([place('notes', { org: { key, name: 'notes', source: 'folder', smnsId: null } })], []);
+    expect(grid().rest.map((card) => card.key)).toEqual([key]);
+    expect(isProject(key)).toBe(true);
+    expect(groupName(key, { projectName: () => 'notes', machineName: () => 'here' })).toBe('notes');
+    expect(isProject('folder:/code/adrift')).toBe(false);
+    expect(groupName('folder:/code/adrift', { projectName: () => null, machineName: () => 'here' })).toBe('adrift');
   });
 
   it('counts the quiet sessions apart from the snoozed ones', () => {

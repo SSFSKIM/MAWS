@@ -3,7 +3,7 @@
 import type { ProjectId } from '@shared/graph/ids';
 import type { ProjectRecord } from '@shared/ipc/schema';
 import { countsOf, placements, type Counts, type Placement } from '../triage/groups';
-import { CHATS, type Filing, type GroupKey, type Listing } from '../triage/places';
+import { CHATS, isFolderGroup, type Filing, type GroupKey, type Listing } from '../triage/places';
 import { machineOfRow, type RowKey } from '../stores/org-projects';
 
 export const CARD_ROWS = 3;
@@ -97,7 +97,7 @@ export function heldGrid(next: Grid, was: Grid): Grid {
 }
 
 /** Whether the group is a project, which can be removed; the others stand for sessions of none. */
-export const isProject = (key: GroupKey): key is RowKey => key !== CHATS && machineOfRow(key) === null && !key.startsWith('folder:');
+export const isProject = (key: GroupKey): key is RowKey => key !== CHATS && machineOfRow(key) === null && !isFolderGroup(key);
 
 export interface LeftOut { key: RowKey; project: ProjectRecord; why: 'gone' | 'temporary' }
 

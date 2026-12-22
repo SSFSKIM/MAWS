@@ -4,7 +4,7 @@
 import type { MachineRef } from '@shared/machine/ref';
 import { machineOfRow } from '../stores/org-projects';
 import { NO_PROJECT_WORDS } from './copy';
-import { CHATS, type GroupKey, type Listing } from './places';
+import { CHATS, isFolderGroup, type GroupKey, type Listing } from './places';
 
 /** Its five lists, `quiet` apart from what the person snoozed; each in the order it is drawn. */
 export interface Placement { attention: Listing[]; working: Listing[]; snoozed: Listing[]; quiet: Listing[]; completed: Listing[] }
@@ -57,7 +57,7 @@ export const nextWake = (at: Placement): number | null => at.snoozed[0]?.placed.
 /** A group's name, given the projects' labels (`projectLabels`' rule) and the machines' names. */
 export function groupName(key: GroupKey, { projectName, machineName }: { projectName(key: GroupKey): string | null; machineName(machine: MachineRef): string }): string {
   if (key === CHATS) return NO_PROJECT_WORDS;
-  if (key.startsWith('folder:')) return key.split('/').filter(Boolean).at(-1) ?? key;
+  if (isFolderGroup(key)) return key.split('/').filter(Boolean).at(-1) ?? key;
   const machine = machineOfRow(key);
   return machine !== null ? machineName(machine) : (projectName(key) ?? NO_PROJECT_WORDS);
 }

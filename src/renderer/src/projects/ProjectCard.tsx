@@ -32,7 +32,7 @@ export function ProjectCard({ card, name, folder, menu, picked, pickable, stop, 
   const { key, counts, quiet: quietly, first, lastAt } = card;
   const ago = useAgo(first.length === 0 ? lastAt : null);
   const quiet = first.length > 0 ? null : ago === null ? PROJECTS.empty : PROJECTS.lastActive(ago);
-  const words = countWords(counts, quietly);
+  const words = countWords(counts, counts.attention + counts.working > 0 ? 0 : quietly);
   const selecting = picked !== null;
   return (
     <li
