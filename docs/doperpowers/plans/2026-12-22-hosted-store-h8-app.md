@@ -27,6 +27,7 @@ Terms: the **hub** is the owner's hosted service. A **copy** is what the hub hol
 - [x] (2026-12-22) Section 6 reviewed again on its own against the merged attention sidebar; its rule for which road is later, what counts as settled, the sheet's return to the link and Take back rewritten from the findings.
 - [ ] The owner has seen L1's pictures.
 - [ ] **L1, other Macs' tasks:** T1 to T6 (section 8), T7 when its sminos change exists.
+  - [x] (2026-12-22) T1: the link lists the kinds a daemon sends (RL2 minor 21), and the receipts are in the task kind's stamp. On branch `hosted-store-h8-t1`, not merged.
   - [x] (2026-12-22) T2: the store's client is `src/shared/store-client/`, and a failed read is made again. On branch `hosted-store-h8-l1`, not merged.
   - [x] (2026-12-22) T3: the app's one client is `src/main/store/`, with its file, its commands and its events (`org.store.*`). Acceptance 1 to 4 run against the hub's local runtime in `test/endpoint/store-app.local.test.ts`, 5 with a stand-in link in `src/main/store/store.test.ts`. On the same branch, not merged. T4 draws from `WindowCopy` (`src/shared/store-client/window.ts`).
 - [ ] The owner has seen L2's pictures.
@@ -128,7 +129,7 @@ These commands and events belong to the app's main process alone. They add nothi
 
 | the press | the row and the card | in the counts |
 |---|---|---|
-| waiting at the hub | "Sent · waiting for ‹Mac›", with Take back | out, for a Done or Decline |
+| waiting at the hub | card: "Sent · waiting for ‹Mac›", with Take back; row: "Sent · waiting", or the full words where one Mac is chosen in the filter | out, for a Done or Decline |
 | handed to its Mac | "Sent · ‹Mac› has it" | out |
 | applied, copy not yet updated | "Applied on ‹Mac› · updating" | out |
 | refused | "Not applied: …" with the reason; the note that was sent is kept | back in, where the task is still open |
@@ -136,21 +137,25 @@ These commands and events belong to the app's main process alone. They add nothi
 
 **While the hub cannot be reached, a press is not started.** It is answered at once as not sent, with "Not connected to the hub: nothing was sent.", and the note stays in its field.
 
+**The acts on other Macs' tasks are disabled meanwhile,** with a line on the card that nothing can be sent until the hub is back.
+
+**On the card** the waiting Done stands above the comment field, and Defer and Move to Open are absent until T7, though the shared board host would offer them by the set's version.
+
 **A refusal is told once, also across a restart.** A press can wait for hours, and the owner has moved on.
 
 - Main writes each act to the file of section 1 before it sends it: the press's key, the Mac, the task's id and title, the act, the note, the time. That is the owner's own act, not a record of the other Mac.
-- An entry goes when the press is applied or taken back, or when its refusal has been shown: as a toast with Open, or on the task's card if that is on screen. The toast's task opens with the note back in its field.
+- An entry goes when the press is applied or taken back, or when its refusal has been shown: as a toast with Open, or on the task's card if that is on screen. The toast stays until the owner dismisses it. Its task opens with the note back in its field.
 - An act the hub refuses as it comes in stays in the file too. Its answer names the press, and the window that shows the refusal says so (`org.store.told`); where none has within five seconds, since the window may have closed, it is told as one not applied.
 - At a start, main asks the hub for the fate of each entry's key. A refusal that came while the app was closed is told then.
 - The hub forgets an ended press after seven days, and never knew one the app failed to send before it quit. Where it knows no such key, the entry goes silently if the task is closed, and otherwise is told as not applied, with its note.
 
-**The delivery stamp.** The task kind's stamp takes a `stat` of sminos's file of delivery receipts beside the tasks' store, so "told the agent" reaches the copy when it happens (the composite's section 9 binds it). It loads no spine and opens no file, as the stamp's rule is.
+**The delivery stamp.** The task kind's stamp takes a `stat` of each of sminos's files of delivery receipts (one a session, `projects/<project>/delivered/<session>.notices.json`), so "told the agent" reaches the copy without another change of its task (the composite's section 9 binds it). Nothing watches those files, so it is the endpoint's own re-read that finds one: up to about a minute. The stamp loads no spine and opens no file, as its rule is.
 
 ### 5. Asleep, hub down, old [binding]
 
 | | what shows | acting |
 |---|---|---|
-| **The Mac is offline** (the app's link is down) | its tasks, with "‹Mac› is offline · copy from 2 h ago" at the head of its part and on its cards | works; the press waits |
+| **The Mac is offline** (the app's link is down) | its tasks, with "‹Mac› is offline · its tasks as of 2h ago" at the head of its part and on its cards; the time is when the link dropped | works; the press waits |
 | **The Mac is awake, nothing changed for hours** | nothing about age | works |
 | **The hub is down** | what was last received stays; one line, "The hub can't be reached · other Macs' tasks as of 14:02" | other Macs': not started. This Mac's: as ever |
 | **The hub is down at the app's start** | this Mac's tasks, and "The hub can't be reached, so tasks on your other Macs aren't shown." | this Mac's |
@@ -161,6 +166,8 @@ These commands and events belong to the app's main process alone. They add nothi
 **"Offline" is the app's own knowledge.** H7 can judge only by the Mac's last call to the hub, so it calls a Mac with nothing to say old after ten minutes. The app has a better witness, its link, and already has the word and the rule for it (`phaseOf`, one minute). So `PartCopy` gains one optional member saying whether the Mac is reachable, `copyBehind` reads it first, and the app fills it. A page that cannot fill it draws as before. "Asleep" is never said, since a closed lid and a lost network look alike.
 
 **A copy left behind is not shown.** A Mac put back to a build that sends nothing makes no call, so its last copy stands at the hub for thirty days, still "on". The owner does go back and forth between builds. So the daemon lists on the link which kinds its settings have it send, as it lists its other abilities. The name is `rl2.store-<kind>` (`rl2.store-task`, `rl2.store-question`), listed exactly while its settings have it send the kind. A kind it does not list reads as switched off there. The app keeps each Mac's last such word on disk and holds to it while the link is down, so an old copy does not come back when that Mac sleeps or the app restarts. A Mac never yet heard over the link is taken at its copy's word.
+
+**A row says less where it would repeat or guess.** With one Mac chosen in the filter the rows drop the Mac's name. A row has no word for whether its session runs while its Mac is offline, while the hub is down, or where it already says Sent or Not applied.
 
 **This Mac's own tasks and questions never pass through the hub to be shown here.** Sending them up, so that another Mac can show them, is that switch's matter and changes nothing on this Mac.
 
@@ -314,7 +321,7 @@ For questions (Q5), with one of a terminal session and one of a session MAWS run
 
 **Pictures needed**, on the redesign, both themes, from invented records:
 
-- *L1:* Tasks with two Macs: names on rows, the Mac filter, one waiting row; the head line for an offline Mac, and for a part still loading; the two hub-down lines; a card of an offline Mac's task with a press waiting, and one not applied; the not-applied toast, also as it reads after a restart. H7's states were approved on the old look, so these confirm them on the new one.
+- *L1:* Tasks with two Macs: names on rows, the Mac filter, one waiting row; the head line for an offline Mac, and for a part still loading; the two hub-down lines; a card of an offline Mac's task with a press waiting, and one not applied; the not-applied toast, also as it reads after a restart. H7's states were approved on the old look, so these confirm them on the new one. Drawn 2026-12-22; what the drawing changed is in sections 4 and 5, with two fixes of spacing and clipping that also change the page with one Mac.
 - *L2:* the attention sidebar with a question from an offline Mac beside a greyed permission request of the same Mac, and the same session under Working after its answer was sent; a session of an offline Mac opened, with its question under the offline line; the same after the answer.
 
 ## Acceptance & Verification
