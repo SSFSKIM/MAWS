@@ -14,12 +14,14 @@ const read = (id: string): StoreRead => ({ envelope: { v: 1, kind: 'task', id, w
 
 /** A hub of two machines, whose reads fail as `fail` says and are written down as they are asked. */
 function stand() {
-  const state = { asked: [] as string[], fail: (_what: string): Error | null => null, refs: [A, B], tasks: ['t1'], presses: [] as StorePressSummary[], fate: { key: 'press-0001', state: 'handed' } as PressFate };
+  const state = { hold: (_what: string): Promise<unknown> | null => null, asked: [] as string[], fail: (_what: string): Error | null => null, refs: [A, B], tasks: ['t1'], presses: [] as StorePressSummary[], fate: { key: 'press-0001', state: 'handed' } as PressFate };
   let hear: ((text: string) => void) | null = null;
-  const ask = <T,>(what: string, answer: T): Promise<T> => {
+  const ask = async <T,>(what: string, answer: T): Promise<T> => {
     state.asked.push(what);
     const failure = state.fail(what);
-    return failure === null ? Promise.resolve(answer) : Promise.reject(failure);
+    await state.hold(what);
+    if (failure !== null) throw failure;
+    return answer;
   };
   const view = (): StorePressView => ({ fate: state.fate, kind: 'task', record: 't1', recorded: AT });
   const index = (ref: string): StoreIndex => ({
@@ -165,6 +167,78 @@ describe('a read that failed', () => {
     const stopped = state.asked.length;
     await pass(READ_RETRY_MAX_MS);
     expect(state.asked).toHaveLength(stopped);
+  });
+
+  it('of a fate stands when a read of the machine that began before it succeeds, whose index knew less', async () => {
+    const { state, copy, times, hint } = stand();
+    state.refs = [A];
+    state.presses = [{ key: 'press-0001', kind: 'task', record: 't1', recorded: AT, state: 'handed', parts: 0 }];
+    copy.start();
+    await pass(0);
+    // A read under way: its index says `handed`, and its records are still coming when the answer is hinted.
+    state.tasks = ['t1', 't2'];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    state.hold = (what) => (what === `records ${A}` ? held : null);
+    const reading = copy.readMachine(A);
+    await pass(0);
+    const answered: PressFate = { key: 'press-0001', state: 'answered', at: AT, end: 'cancelled' };
+    state.fate = answered;
+    state.presses = [{ ...state.presses[0]!, state: 'answered', parts: 1 }];
+    state.fail = (what) => (what === `fate ${A}` ? down() : null);
+    hint({ t: 'press', machine: A, key: 'press-0001' });
+    await pass(0);
+    state.fail = () => null;
+    release();
+    await reading;
+    expect(copy.fate(A, 'press-0001')?.state).toBe('handed');
+    const before = times(`index ${A}`);
+    await pass(READ_RETRY_MS);
+    expect(copy.fate(A, 'press-0001')).toEqual(answered);
+    await pass(READ_RETRY_MAX_MS);
+    expect(times(`index ${A}`)).toBe(before + 1);
+    copy.stop();
+  });
+
+  it('that comes back after its machine left the org is not made again', async () => {
+    const { state, copy, times } = stand();
+    copy.start();
+    await pass(0);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    state.hold = (what) => (what === `index ${B}` ? held : null);
+    state.fail = (what) => (what === `index ${B}` ? down() : null);
+    const reading = copy.readMachine(B);
+    state.refs = [A];
+    await copy.refresh();
+    release();
+    await reading;
+    const before = times(`index ${B}`);
+    await pass(READ_RETRY_MAX_MS);
+    expect(times(`index ${B}`)).toBe(before);
+    copy.stop();
+  });
+
+  it('queued behind a read still out goes with the session: nothing is asked for it after a stop, nor beside a new start’s own read', async () => {
+    const { state, copy, times } = stand();
+    state.refs = [A];
+    copy.start();
+    await pass(0);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    state.hold = (what) => (what === `index ${A}` ? held : null);
+    const reading = copy.readMachine(A);
+    void copy.readMachine(A); // to be made once more after it
+    copy.stop();
+    state.hold = () => null;
+    copy.start();
+    await pass(0);
+    const before = times(`index ${A}`);
+    release();
+    await reading;
+    await pass(0);
+    expect(times(`index ${A}`)).toBe(before);
+    copy.stop();
   });
 
   it('that says the session is lost is not made again: whoever shows the store was told, and stops the copy', async () => {

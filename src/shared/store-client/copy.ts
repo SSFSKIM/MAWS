@@ -136,8 +136,9 @@ export class LiveCopy implements StoreCopy {
   /** One read a machine at a time; a request made meanwhile runs once more after it. */
   #reading = new Map<string, { again: boolean; done: Promise<void> }>();
   /** What is to be read again after a failure, by machine, or `ROSTER` for the machines themselves: the wait last taken,
-   * and its timer while it runs. */
-  #failures = new Map<string | typeof ROSTER, { ms: number; timer: ReturnType<typeof setTimeout> | null }>();
+   * its timer while it runs, and when it failed last (`#failedAt`): a read that began before then does not settle it. */
+  #failures = new Map<string | typeof ROSTER, { ms: number; timer: ReturnType<typeof setTimeout> | null; at: number }>();
+  #failedAt = 0;
   /** Counts each fate noted, so an index read before a fate was noted does not drop it. */
   #tick = 0;
   /** The feed dropped, or did not open, and waits to be opened again: the page says it is not connected. */
@@ -267,6 +268,7 @@ export class LiveCopy implements StoreCopy {
   async refresh(): Promise<void> {
     this.options.heard?.();
     const generation = this.#generation;
+    const began = this.#failedAt;
     let answer;
     try {
       answer = await this.client.machines();
@@ -275,7 +277,7 @@ export class LiveCopy implements StoreCopy {
       return;
     }
     if (generation !== this.#generation) return;
-    this.#settled(ROSTER);
+    this.#settled(ROSTER, began);
     const named = new Set(answer.machines.map((m) => m.ref));
     for (const ref of [...this.#held.keys()]) if (!named.has(ref)) this.#held.delete(ref);
     for (const ref of [...this.#failures.keys()]) if (ref !== ROSTER && !named.has(ref)) this.#settled(ref);
@@ -302,13 +304,15 @@ export class LiveCopy implements StoreCopy {
     entry.done = (async () => {
       try {
         let failed: boolean;
+        let began: number;
         do {
           entry.again = false;
+          began = this.#failedAt;
           failed = await this.#readMachine(ref);
+          if (this.#reading.get(ref) !== entry) return; // stopped meanwhile, and perhaps started again
         } while (entry.again);
-        if (this.#reading.get(ref) !== entry) return; // stopped meanwhile
         if (failed) this.#readLater(ref);
-        else this.#settled(ref);
+        else this.#settled(ref, began);
       } finally {
         if (this.#reading.get(ref) === entry) this.#reading.delete(ref);
       }
@@ -511,23 +515,27 @@ export class LiveCopy implements StoreCopy {
   }
 
   /** Reads again what failed (a machine, or the machines), once its wait has passed: twice the last one's, from
-   * `READ_RETRY_MS` to `READ_RETRY_MAX_MS`. A wait already running stands. */
+   * `READ_RETRY_MS` to `READ_RETRY_MAX_MS`. A wait already running stands; a machine no longer held is not read. */
   #readLater(what: string | typeof ROSTER): void {
-    if (!this.#running) return;
+    if (!this.#running || (what !== ROSTER && !this.#held.has(what))) return;
+    const at = ++this.#failedAt;
     const before = this.#failures.get(what);
-    if (before !== undefined && before.timer !== null) return;
+    if (before !== undefined && before.timer !== null) return void (before.at = at);
     const ms = before === undefined ? READ_RETRY_MS : Math.min(before.ms * 2, READ_RETRY_MAX_MS);
     const timer = setTimeout(() => {
-      this.#failures.set(what, { ms, timer: null });
+      const failure = this.#failures.get(what);
+      if (failure !== undefined) failure.timer = null;
       void (what === ROSTER ? this.refresh() : this.readMachine(what));
     }, ms);
-    this.#failures.set(what, { ms, timer });
+    this.#failures.set(what, { ms, timer, at });
   }
 
-  /** A read of it succeeded, or it is no longer to be read: no failure of it is left. */
-  #settled(what: string | typeof ROSTER): void {
+  /** A read of it that began at `began` succeeded, or it is no longer to be read (none given): no failure of it from
+   * before then is left. */
+  #settled(what: string | typeof ROSTER, began = Infinity): void {
     const failure = this.#failures.get(what);
-    if (failure?.timer != null) clearTimeout(failure.timer);
+    if (failure === undefined || failure.at > began) return;
+    if (failure.timer !== null) clearTimeout(failure.timer);
     this.#failures.delete(what);
   }
 
