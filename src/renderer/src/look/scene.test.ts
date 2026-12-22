@@ -39,6 +39,9 @@ describe('a scene', () => {
   it('keeps the picture a drawing in code holds, and says a part was left out', () => {
     expect(sceneOf(worn({ scene: { tree: { type: 'Shader', props: {}, children: [svg(MOVING)] }, glass: {} } }))).toMatchObject({ svg: filling(MOVING), leftOut: true });
     expect(sceneOf(worn({ scene: { tree: { type: 'Client', props: { key: 'k', module: './m' }, client: { plugin: 'paper' }, children: [] }, glass: {} } }))).toEqual({ leftOut: true });
+    const beside = sceneOf(worn({ scene: { tree: { type: 'Box', props: {}, children: [svg(MOVING), { type: 'Client', props: { key: 'k', module: './m' }, client: { plugin: 'paper' } }] }, glass: {} } }))!;
+    expect(beside.leftOut).toBe(true);
+    expect(JSON.stringify(stillTree(beside.tree!, false))).not.toContain('Client');
     expect(sceneOf(worn({ scene: { tree: { type: 'engine', ref: 0 }, glass: {} } }))).toBeNull();
   });
 });

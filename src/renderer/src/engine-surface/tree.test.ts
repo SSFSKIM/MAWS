@@ -120,9 +120,9 @@ describe('the elements of the mod client repair (U1)', () => {
     expect(isPlain(parseTree({ type: 'Text', children: ['x'] })!)).toBe(true);
   });
   it('around the question card leaves no Box, Text or hover that narrows, cuts or moves it', () => {
-    const client = { type: 'Client', props: { key: 'c', module: './c.tsx' }, client: { plugin: 'p' } };
+    const own = { type: 'engine', ref: 0 };
     const wrap = (inner: unknown, props = {}) => ({ type: 'Box', props: { paddingX: 'xl', marginLeft: 3, borderStyle: 'round', ...props }, hover: { flexDirection: 'row', paddingX: 40, backgroundColor: 'claude' }, children: ['beside', inner] });
-    const card = aroundCard(parseTree(wrap(wrap({ type: 'Text', props: { maxLines: 1 }, children: [client] })))!) as { props: object; hover: object; children: { props: object; children: { type: string }[] }[] };
+    const card = aroundCard(parseTree(wrap(wrap({ type: 'Text', props: { maxLines: 1 }, children: [own] })))!) as { props: object; hover: object; children: { props: object; children: { type: string }[] }[] };
     expect(card.props).toEqual({ borderStyle: 'round', flexDirection: 'column', padding: 'sm' });
     expect(card.hover).toEqual({ backgroundColor: 'claude' });
     expect(card.children[1]!.props).toEqual({ borderStyle: 'round', flexDirection: 'column', padding: 0 });
