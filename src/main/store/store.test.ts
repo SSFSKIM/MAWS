@@ -61,6 +61,8 @@ function standInHub() {
     proofs: [] as Array<{ method: string; path: string; body: string | null }>,
     /** What each request is answered instead, by its method and path; null for the hub's own answer. */
     instead: (() => null) as (what: string) => Response | Error | null,
+    /** What the next requests are answered, once it is there. */
+    late: null as Promise<Response> | null,
     machines: [
       { ref: LOCAL, name: 'this', store: true },
       { ref: STUDIO, name: 'studio', store: true },
@@ -95,6 +97,7 @@ function standInHub() {
     const what = `${init?.method ?? 'GET'} ${pathname.replace('/api/store/', '').replace('machines/', '')}`;
     hub.asked.push(what);
     hub.proofs.push(decodeStoreRequest((init!.headers as Record<string, string>)[STORE_REQUEST_HEADER]!) as (typeof hub.proofs)[number]);
+    if (hub.late !== null) return hub.late;
     const other = hub.instead(what);
     if (other instanceof Error) throw other;
     if (other !== null) return other;
@@ -365,6 +368,57 @@ describe('its life', () => {
     expect(file()!.acts).toHaveLength(1);
   }, 15_000);
 
+  it('once the hub took it out, keeps nothing while the hub’s sign-in is ended, whatever a link says', async () => {
+    const rig = start(standInHub(), { says: ['task'] });
+    await ready(rig);
+    await done(rig);
+    rig.hub.sockets[0]!.close(4403);
+    await until(() => file() === null, 'the file erased');
+    rig.session.set(signedIn({}, null));
+    rig.says.kinds = [];
+    rig.says.tell();
+    await beat();
+    expect(onDisk()).toBe('');
+  });
+
+  it('erases the file at a removal the hub answers after its sign-in ended, and never the next member’s', async () => {
+    for (const next of ['same', 'another'] as const) {
+      const rig = start();
+      await ready(rig);
+      await done(rig);
+      let answer!: () => void;
+      const slow = new Promise<void>((resolve) => void (answer = resolve));
+      rig.hub.late = slow.then(() => new Response(JSON.stringify({ error: 'not-a-member' }), { status: 403, headers: { 'x-desk-build': 't' } }));
+      const asked = rig.hub.asked.length;
+      rig.hub.sockets[0]!.hint({ t: 'store', machine: STUDIO, kinds: ['task'] });
+      await until(() => rig.hub.asked.length > asked, 'the request on its way');
+      rig.hub.late = null;
+      if (next === 'same') rig.session.set(signedIn({}, null));
+      else {
+        rig.session.set(signedIn({ device: 'mac-2' }));
+        await ready(rig);
+        await done(rig);
+      }
+      answer();
+      if (next === 'same') await until(() => file() === null, 'the file erased');
+      else {
+        await beat();
+        expect(file()!.acts).toHaveLength(1);
+        expect(rig.store.held().connection).toEqual({ state: 'up' });
+      }
+      await rig.store.close();
+    }
+  });
+
+  it('closed in the middle of a sign-out the session has not told of yet, erases the file', async () => {
+    const rig = start();
+    await ready(rig);
+    await done(rig);
+    rig.standing.is = 'out';
+    await rig.store.close();
+    expect(onDisk()).toBe('');
+  });
+
   it('ends when the hub no longer takes this device, by the feed’s close or a refusal, and begins again only once the session changes', async () => {
     for (const refuse of ['feed', 'not-listed', 'not-a-member'] as const) {
       const rig = start();
@@ -505,6 +559,17 @@ describe('an act', () => {
     await beat();
     expect(rig.hub.asked.filter((a) => a.endsWith('/presses'))).toEqual([]);
     expect(onDisk()).toBe('');
+  });
+
+  it('waiting still is not forgotten at a window’s word that it told it', async () => {
+    const rig = start();
+    await ready(rig);
+    const pressed = await done(rig);
+    rig.store.told([...rig.hub.presses.keys()][0]!);
+    await beat();
+    expect(file()!.acts).toHaveLength(1);
+    rig.verdict('t1', stale, pressed);
+    await until(() => rig.store.held().untold.length === 1, 'the refusal told');
   });
 
   it('is not sent where it cannot be written down', async () => {
@@ -688,6 +753,10 @@ it('keeps what a link said while no client ran: the hub’s sign-in ended, and t
   await until(() => file()!.kinds[STUDIO]!.length === 0, 'its newer word kept');
   await rig.store.close();
 
+  // The disk says it sends tasks, and a link says otherwise before the file has read.
+  const again = start(over, { says: ['task'] });
+  await until(() => file()!.kinds[STUDIO]!.length === 1, 'its word kept');
+  await again.store.close();
   const files = orgFiles({ userData, log: () => {} });
   let fails = 1;
   const next = start(over, { says: ['task'], more: { files: { ...files, text: async (name) => (fails-- > 0 ? Promise.reject(new Error('EIO')) : files.text(name)) } } });
@@ -698,7 +767,26 @@ it('keeps what a link said while no client ran: the hub’s sign-in ended, and t
   next.says.tell();
   await ready(next);
   expect(next.store.held()).toMatchObject({ machines: [{ kinds: [{ status: { on: false } }] }], records: [{ records: [] }] });
+  await next.store.close();
+  expect(file()!.kinds[STUDIO]).toEqual([]);
 }, 15_000);
+
+it('closed while its file is being read, still keeps what a link said meanwhile', async () => {
+  const over = standInHub();
+  const first = start(over, { says: ['task'] });
+  await until(() => file()?.kinds[STUDIO]?.length === 1, 'the link’s word kept');
+  await first.store.close();
+  const files = orgFiles({ userData, log: () => {} });
+  let read!: () => void;
+  const next = start(over, { more: { files: { ...files, text: (name) => new Promise((resolve) => void (read = () => resolve(files.text(name)))) } } });
+  await until(() => read !== undefined, 'the file being read');
+  next.says.kinds = [];
+  next.says.tell();
+  const closed = next.store.close();
+  read();
+  await closed;
+  expect(file()!.kinds[STUDIO]).toEqual([]);
+});
 
 it('writes no record of another Mac to the disk', async () => {
   const over = standInHub();

@@ -149,7 +149,9 @@ class Run {
     signedIn: SignedIn,
     readonly file: ActsFile,
     private readonly deps: StoreDeps,
-    private readonly on: { changed(): void; removed(): void },
+    /** `offered`: this act is given to a window as one not applied, which alone it may say it told. `removed` is told also
+     * by an answer that comes after the run's end. */
+    private readonly on: { changed(): void; removed(): void; offered(press: string): void },
   ) {
     const { identity } = signedIn;
     const transport = signedTransport({
@@ -223,7 +225,7 @@ class Run {
   }
 
   #removed(): void {
-    if (!this.#over) this.on.removed();
+    this.on.removed();
   }
 
   // ---- Acting --------------------------------------------------------------------------------------------------------
@@ -269,6 +271,7 @@ class Run {
   /** An act the hub refused as it came in is the pressing window's to show, which says so (`told`). One that has not, as a
    * window closed meanwhile cannot, leaves it to be told as any other. */
   #refuse(press: string): void {
+    this.on.offered(press);
     if (this.#over) return; // it stays in the file, if that stays
     this.#refused.add(press);
     this.#after(REFUSAL_SHOWN_MS, () => {
@@ -317,6 +320,7 @@ class Run {
   #tell(act: KeptAct, fate: StoreUntold['fate']): void {
     if (!this.file.acts().some((a) => a.press === act.press)) return; // told meanwhile
     this.untold.set(act.press, { ...act, fate });
+    this.on.offered(act.press);
     this.on.changed();
   }
 
@@ -436,17 +440,21 @@ export function createStore(deps: StoreDeps): Store {
   let run: Run | null = null;
   /** What the run in place, or being made, was made for. */
   let made: string | null = null;
-  /** The hub said this device is gone: nothing begins before the session changes. */
+  /** The hub said this device is gone: nothing begins, and nothing is kept, before the session changes and has a hub to ask
+   * again. */
   let parked = false;
+  /** Whether the session has been read from the disk: before, that there is none says nothing. */
+  let loaded = false;
   let closed = false;
   /** The session `made` was made for. */
   let making: SignedIn | null = null;
   /**
    * What is kept for the signed-in device, over every run it has: the file belongs to the member's device and not to a way
    * to the hub, so a sign-in at the hub that ends, or a file that does not read yet, loses nothing said meanwhile. Until
-   * the file is open, what the links say and what the windows told wait here.
+   * the file is open, what the links say waits here. `offered`: the acts a window was given as not applied, by any run, and
+   * so may say it told; no other leaves the file at a window's word.
    */
-  let keeping: { owner: string; file: ActsFile | null; heard: Map<string, readonly string[]>; told: Set<string> } | null = null;
+  let keeping: { owner: string; file: ActsFile | null; heard: Map<string, readonly string[]>; offered: Set<string> } | null = null;
   /** The file's work, one step at a time: opened, erased, opened again. */
   let filing: Promise<void> = Promise.resolve();
   /** The next try at a file that did not read, and its wait. */
@@ -563,19 +571,18 @@ export function createStore(deps: StoreDeps): Store {
     const owner = JSON.stringify([org, member, device]);
     if (keeping?.owner === owner) return;
     leave();
-    const held: NonNullable<typeof keeping> = { owner, file: null, heard: new Map(), told: new Set() };
+    const held: NonNullable<typeof keeping> = { owner, file: null, heard: new Map(), offered: new Set() };
     keeping = held;
     hear();
     reopenMs = READ_RETRY_MS;
     const openFile = () => {
       filing = filing
         .then(async () => {
-          if (closed || keeping !== held) return;
+          if (keeping !== held) return;
           const file = await ActsFile.open(deps.files, { org, member, device }, log);
-          if (closed || keeping !== held) return;
+          if (keeping !== held) return;
           held.file = file;
           for (const [machine, kinds] of held.heard) file.heard(machine, kinds);
-          for (const press of held.told) file.drop(press);
           begin();
         })
         .catch((error: unknown) => {
@@ -592,7 +599,13 @@ export function createStore(deps: StoreDeps): Store {
   /** Begins the run that is to be, once its file is open. */
   function begin(): void {
     if (closed || run !== null || made === null || making === null || keeping === null || keeping.file === null) return;
-    run = new Run(made, making, keeping.file, inner, { changed, removed });
+    const held = keeping;
+    run = new Run(made, making, keeping.file, inner, {
+      changed,
+      // An answer to an ended run counts while the device it was given to still holds the file, and never for the next.
+      removed: () => void (keeping === held && removed()),
+      offered: (press) => void held.offered.add(press),
+    });
     run.start();
     changed();
   }
@@ -606,7 +619,7 @@ export function createStore(deps: StoreDeps): Store {
 
   /** Brings the file and the run in line with the session. */
   function reconcile(): void {
-    if (closed) return;
+    if (closed || !loaded) return;
     const signedIn = deps.session.current();
     // Signed out, removed by a verified state, or admitted by the hub no more (which the session may hear before this
     // client's own feed does): nothing of it stays.
@@ -614,7 +627,8 @@ export function createStore(deps: StoreDeps): Store {
       end();
       return erase();
     }
-    if (parked) return;
+    if (parked && !signedIn?.hub) return;
+    parked = false;
     if (signedIn !== null) keep(signedIn.identity);
     // With only the hub's sign-in ended the run ends, and what is kept stays.
     if (signedIn === null || signedIn.hub === null) return end();
@@ -627,10 +641,7 @@ export function createStore(deps: StoreDeps): Store {
     begin();
   }
 
-  const offSession = deps.session.onChanged(() => {
-    parked = false;
-    reconcile();
-  });
+  const offSession = deps.session.onChanged(reconcile);
   const offLinks = deps.links.onChanged(() => {
     hear();
     changed();
@@ -639,7 +650,11 @@ export function createStore(deps: StoreDeps): Store {
     if (sleptMs >= WAKE_DROP_MS) run?.copy.woke();
     else void run?.copy.refresh();
   });
-  void deps.loaded.then(reconcile, reconcile);
+  const read = () => {
+    loaded = true;
+    reconcile();
+  };
+  void deps.loaded.then(read, read);
 
   return {
     held() {
@@ -671,9 +686,9 @@ export function createStore(deps: StoreDeps): Store {
       }
     },
     told(press) {
+      if (!keeping?.offered.delete(press)) return;
       run?.told(press);
-      if (keeping?.file) keeping.file.drop(press);
-      else keeping?.told.add(press);
+      keeping.file?.drop(press);
     },
     async close() {
       if (closed) return;
@@ -682,6 +697,11 @@ export function createStore(deps: StoreDeps): Store {
       offLinks();
       offWake?.();
       end();
+      if (reopen !== null) clearTimeout(reopen);
+      // A sign-out under way is known before the session tells of it.
+      if (loaded && deps.standing() === 'out') erase();
+      // A file being opened takes what the links said meanwhile, and is then let go.
+      await filing;
       leave();
       await filing;
     },
