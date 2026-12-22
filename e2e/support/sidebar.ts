@@ -150,7 +150,8 @@ export async function closeProject(page: Page, name: string): Promise<void> {
 
 // The "+" on a project's row, revealed on hover: New chat in that project. The click makes the session first (a round
 // trip to main) and only then opens its tab, selected, so this returns once that tab is the selected one: a step taken
-// before it would lose its own tab to it (the library's, presentations-comments.spec.ts:248 on 2026-10-30).
+// before it would lose its own tab to it (the library's, presentations-comments.spec.ts:248 on 2026-10-30). The pointer
+// leaves the list, which under it holds back a session it did not start itself, as one started over the raw bridge.
 export async function newChatIn(page: Page, name: string): Promise<void> {
   await selectDiscoveredProject(page, name);
   await showProjectList(page);
@@ -163,6 +164,7 @@ export async function newChatIn(page: Page, name: string): Promise<void> {
       return id !== null && id.startsWith('session:') && !before.has(id);
     }, { message: `the new chat in ${name} is the selected tab` })
     .toBe(true);
+  await page.mouse.move(700, 400);
 }
 
 export type SessionMatch = string | { appSessionId: string };

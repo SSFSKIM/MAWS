@@ -819,7 +819,7 @@ test.describe('sessions', () => {
     await expect(notice.getByRole('button', { name: 'Attach in a terminal tab' })).toHaveCount(0);
     await expect(notice.getByRole('button', { name: 'Fork a copy' })).toBeVisible();
     await (await sidebarRow(page, { appSessionId: id })).click({ button: 'right' });
-    await expect(page.getByRole('menuitem')).toHaveText(['Open', 'Open in new tab', 'Open in', 'Snooze…⌃S', 'Complete⌃X', 'Mark unread']); // U6b-4a: Open in with the opens
+    await expect(page.getByRole('menuitem')).toHaveText(['Open', 'Open in new tab', 'Open in', 'Wake now', 'Snooze…⌃S', 'Complete⌃X', 'Mark unread']); // U6b-4a: Open in with the opens; Wake now, for a session quiet for weeks
     await page.keyboard.press('Escape');
     await store.removeRegistryRecord(pid);
     expect(launched.maws.consoleErrors()).toEqual([]);
@@ -1135,6 +1135,7 @@ test.describe('sessions', () => {
     const repo = trustedRepos[0]!;
     expect(value(await invoke(page, 'layout.pickFiles', { kind: 'directory', directory: null, multiple: false })), 'unset: answered as cancelled').toEqual({ files: [] });
     const addDialog = page.getByRole('dialog', { name: 'Add project', exact: true });
+    await showProjectList(page); // the button is in the Projects view's heading
     await page.getByRole('button', { name: 'Add project', exact: true }).first().click();
     await expect(addDialog).toBeVisible();
     await addDialog.getByRole('button', { name: 'Choose folder…', exact: true }).click();
@@ -1147,7 +1148,6 @@ test.describe('sessions', () => {
     await expect(addDialog).toHaveCount(0);
     await expect.poll(async () => value(await invoke(page, 'session.projects.list', undefined)).projects.map((p) => p.directory)).toEqual([repo.root]);
     const [added] = value(await invoke(page, 'session.projects.list', undefined)).projects;
-    await showProjectList(page);
     await expect(projectRow(page, added!.name)).toBeVisible();
     expect(maws.consoleErrors()).toEqual([]);
   });
