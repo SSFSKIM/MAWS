@@ -7,7 +7,7 @@
 // window with, which yields to a layer opened over it; it keeps `data-sheet-scrim`, which e2e/share.spec.ts reads.
 import { useDialogFocus } from '../app/dialog-focus';
 import { Dialog } from 'radix-ui';
-import { createContext, useContext, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useState, type FormEvent, type ReactNode } from 'react';
 import { closeDialog } from './dialogs';
 import { Backdrop } from './scrim';
 import { WaitingWords } from '../ui/spinner';
@@ -15,6 +15,9 @@ import { SECONDARY } from './ui';
 
 // What the sheet's Cancel calls: the sheet's own close.
 const SheetClose = createContext<() => void>(closeDialog);
+// Whether the sheet took the keyboard as it opened. Its button gets it from the dialog then, which keeps only a focus it
+// saw: one taken by `autoFocus` before that is lost to a menu that closes a moment later and hands it back to its row.
+const SheetOpened = createContext(true);
 
 export function Sheet({
   title,
@@ -25,6 +28,15 @@ export function Sheet({
   ...data
 }: { title: string; width?: string; onClose?: () => void; onEscapeKeyDown?: (event: KeyboardEvent) => void; children: ReactNode } & Record<`data-${string}`, string>) {
   const focus = useDialogFocus();
+  const [opened, setOpened] = useState(false);
+  const openWith = (event: Event) => {
+    focus.onOpenAutoFocus();
+    setOpened(true);
+    const button = (event.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('button[data-sheet-default]');
+    if (button === null || button.disabled) return;
+    event.preventDefault();
+    button.focus({ preventScroll: true });
+  };
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
@@ -33,13 +45,16 @@ export function Sheet({
         </Dialog.Overlay>
         <Dialog.Content
           {...focus}
+          onOpenAutoFocus={openWith}
           {...data}
           onEscapeKeyDown={onEscapeKeyDown} // board 934: the picker's Esc clears its search before it closes
           aria-describedby={undefined}
           className={`fixed top-[18%] left-1/2 z-50 ${width} -translate-x-1/2 rounded-lg border border-border-strong bg-bg-overlay p-4 text-ui text-fg [overflow-wrap:anywhere]`}
         >
           <Dialog.Title className="m-0 mb-3 text-ui font-medium text-fg">{title}</Dialog.Title>
-          <SheetClose.Provider value={onClose}>{children}</SheetClose.Provider>
+          <SheetOpened.Provider value={opened}>
+            <SheetClose.Provider value={onClose}>{children}</SheetClose.Provider>
+          </SheetOpened.Provider>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -74,6 +89,7 @@ export function SheetForm({
   after?: ReactNode; // board 934: a line under the buttons, about what they sent
 }) {
   const close = useContext(SheetClose);
+  const opened = useContext(SheetOpened);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (canSubmit && submitLabel !== undefined) onSubmit();
@@ -87,7 +103,7 @@ export function SheetForm({
           {cancelLabel}
         </button>
         {submitLabel !== undefined && (
-          <button type="submit" autoFocus={focusSubmit} disabled={!canSubmit} aria-busy={submitWait !== null || undefined} className={submitClass}>
+          <button type="submit" autoFocus={focusSubmit && opened} data-sheet-default={focusSubmit || undefined} disabled={!canSubmit} aria-busy={submitWait !== null || undefined} className={submitClass}>
             {submitWait === null ? submitLabel : <WaitingWords words={submitLabel} wait={submitWait} />}
           </button>
         )}

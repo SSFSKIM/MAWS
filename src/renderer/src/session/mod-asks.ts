@@ -13,6 +13,7 @@ import { ipc } from '../ipc/client';
 import { remoteUnavailableOf } from '../lane-b/remote-unavailable';
 import { panelHost } from '../panel/host';
 import { useLayout } from '../stores/layout';
+import { siteOf } from '../transcript/view/menu/target';
 import { AGENT_TOOL_IDS } from '../tools/agents/tool-ids';
 
 const TEXT_MAX = 1_000_000; // the wire's
@@ -36,7 +37,7 @@ function trackSelection(client: MawsBridge): { of(appSessionId: AppSessionId): S
     if (!within || !pane || within.closest(EDITABLE)) return;
     const text = selection.toString().slice(0, TEXT_MAX);
     if (text.trim() === '') return;
-    const instanceId = within.closest<HTMLElement>('[data-surface-instance]')?.dataset.surfaceInstance;
+    const instanceId = siteOf(within)?.requestId;
     held.set(pane.dataset.conversation!, { text, ...(instanceId !== undefined && { instanceId }), prompted: false });
   };
   // read as the hand lets go, and never while it drags: a long selection's text is not made at each move

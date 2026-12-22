@@ -1,8 +1,23 @@
 /* X7. Keep --bg in sync with THEME_BACKGROUND so the window opens on the paper, not a flash.
-   Permanent regions differ by ground. Save an edge and a lift for controls that float above them. */
+   Permanent regions differ by ground. Save an edge and a lift for controls that float above them.
+   A mod's look (src/renderer/src/look/) puts its colours over these on the root alone. An element under `data-own-look`
+   (a permission request, a plan, a question, the look's own line, and what opens from them) takes MAWS's colours again,
+   in the mode the window shows; `data-own-look="light"` or `"dark"` names a mode, for reading that mode's values. */
+
+/* Type, widths and shapes: one set, the person's own (their settings write some of them on the root) */
+:root {
+  --font-ui: -apple-system, "SF Pro Text", Inter, system-ui, sans-serif;
+  --font-prose: -apple-system, "SF Pro Text", Inter, system-ui, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", Menlo, monospace;
+  --text-ui: 13.5px; --text-ui-sm: 12.5px; --text-prose: 14.5px; --lh-prose: 1.55; --text-code: 12.5px;
+  /* The width preference sets --measure. Keep writing and reading edges aligned. */
+  --measure: 768px; --measure-pad: 16px; --measure-wide: calc(var(--measure) + 128px);
+  --radius-sm: 7px; --radius: 10px; --radius-lg: 14px; --radius-2xl: 16px; --space: 4px;
+  --row-h: 30px; --toolbar-h: 44px; --sidebar-w: 240px; --panel-w: 380px;
+}
 
 :root,
-[data-theme="light"] {
+[data-own-look] {
   color-scheme: light;
   --bg: #fdfcf9; --rail: #f2f1ed; --bg-raised: #ffffff; --bg-overlay: #ffffff;
   --bg-hover: rgba(38,35,25,0.055); --bg-active: rgba(38,35,25,0.095);
@@ -17,14 +32,6 @@
   --diff-add-bg: rgba(31,143,85,0.11); --diff-del-bg: rgba(201,59,59,0.10);
   --shimmer-highlight: rgba(255,255,255,0.75);
 
-  --font-ui: -apple-system, "SF Pro Text", Inter, system-ui, sans-serif;
-  --font-prose: -apple-system, "SF Pro Text", Inter, system-ui, sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono", Menlo, monospace;
-  --text-ui: 14px; --text-ui-sm: 13px; --text-prose: 15px; --lh-prose: 1.55; --text-code: 13px;
-  /* The width preference sets --measure. Keep writing and reading edges aligned. */
-  --measure: 768px; --measure-pad: 16px; --measure-wide: calc(var(--measure) + 128px);
-  --radius-sm: 7px; --radius: 10px; --radius-lg: 14px; --radius-2xl: 16px; --space: 4px;
-  --row-h: 32px; --toolbar-h: 44px; --sidebar-w: 240px; --panel-w: 380px;
   --shadow-composer: 0 0 0 1px rgba(38,35,25,0.15), 0 2px 5px rgba(38,35,25,0.035), 0 8px 24px rgba(38,35,25,0.05);
   --shadow-float: 0 2px 6px rgba(38,35,25,0.06), 0 12px 36px rgba(38,35,25,0.12);
   /* The browser's comment strip clips at its 8px margin. */
@@ -59,7 +66,9 @@
   /* P3-B end */
 }
 
-[data-theme="dark"] {
+[data-theme="dark"] [data-own-look]:not([data-own-look="light"]),
+[data-own-look="dark"],
+:root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #20201f; --rail: #191918; --bg-raised: #292927; --bg-overlay: #30302e;
   --bg-hover: rgba(255,255,250,0.06); --bg-active: rgba(255,255,250,0.105);

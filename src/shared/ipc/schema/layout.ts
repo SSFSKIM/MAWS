@@ -623,12 +623,15 @@ export const LayoutKeySchema = z.union([
   // C10 end
   z.literal('sidebar.people'), // P5 O8 M5: SidebarPeopleSchema
   z.literal('sidebar.hidden'), // UX wave U7 (O-16): SidebarHiddenSchema
+  z.literal('sidebar.view'), // the attention sidebar: SidebarViewSchema
   z.literal('cards.open'), z.literal('panelTools.widths'), z.literal('panelTools.groups'), // UX wave U8b: the three above
   z.literal('library.exportFolder'), // UX wave U5: ExportFolderSchema, main's own key
   z.literal('destination'), // UX wave U7b (O-40): StoredDestinationSchema
   z.literal('files.tree'), // UX wave U6b-1 (M3): FilesTreeSchema
   z.literal('window.zoom'), // UX wave U6b-5b: WindowZoomSchema, main's own key
+  z.literal('mods.looks'), // mod client repair, U6: ModLooksSchema
   z.literal('btw.size'), // the owner, 2026-12-01: BtwSizeSchema
+  z.literal('projects.open'), // OpenProjectSchema; an older build never asks for it
   z.literal('taskBoard.view'), // the Task Board's B6 M4: BoardViewSchema (src/shared/task-board/view.ts), the board's list's filters and sort; an older build never asks for it
 ]);
 // P5 O8 M5 (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, "The People toggle"): the sidebar rows (org projects'
@@ -636,10 +639,33 @@ export const LayoutKeySchema = z.union([
 // A key of its own rather than a field of `SidebarRegionSchema`, which an older build would fail to parse.
 export const SidebarPeopleSchema = z.strictObject({ version: z.literal(1), on: z.array(z.string()) });   // key `sidebar.people`
 export type SidebarPeople = z.infer<typeof SidebarPeopleSchema>;
-// UX wave U7, O-16 (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, Interfaces §E): the
-// sessions hidden from the sidebar, written by `stores/hidden.ts`: session address → when it was hidden, and since when
-// its entry is armed (ISO-8601; null: not armed). An absent key means nothing hidden. A key of its own, which build F
-// never asks for and its main keeps whole through its own writes.
+// Mod client repair, U6 (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md): the mods whose look the person
+// turned off, by plugin name, and what they chose of a look's sound; written by `look/choices.ts`. Absent: every look
+// draws, and none is heard.
+export const LOOK_VOLUMES = ['low', 'medium', 'high'] as const;
+export type LookVolume = (typeof LOOK_VOLUMES)[number];
+export const ModLooksSchema = z.strictObject({   // key `mods.looks`
+  version: z.literal(1),
+  off: z.array(z.string()),
+  sound: z.strictObject({ on: z.boolean(), ambience: z.boolean(), volume: z.enum(LOOK_VOLUMES) }),
+});
+export type ModLooks = z.infer<typeof ModLooksSchema>;
+// The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar"): which of its two
+// views shows, the Attention view's open lists, the project open in the Projects view (a row's key) and that project's
+// open lists. Written by `sidebar/view.ts`; an absent or unreadable value is the default. A key of its own, so the build
+// before this one goes on reading and writing `regions.sidebar` as it does.
+export const SidebarViewSchema = z.strictObject({
+  version: z.literal(1),
+  view: z.enum(['attention', 'projects']),
+  open: z.array(z.enum(['attention', 'working', 'snoozed', 'quiet', 'completed'])),
+  project: z.string().min(1).nullable(),
+  inProject: z.array(z.enum(['snoozed', 'quiet', 'completed'])),
+});   // key `sidebar.view`
+export type SidebarView = z.infer<typeof SidebarViewSchema>;
+export const SIDEBAR_VIEW_DEFAULT: SidebarView = { version: 1, view: 'attention', open: ['attention'], project: null, inProject: [] };
+// The sessions an earlier build hid from its sidebar until their next turn: session address → when, and since when its
+// entry was armed. This build writes no entry and leaves the key as it is for that build; it reads it once a start and
+// hands it over as snoozed sessions (`sidebar/take-hidden.ts`).
 export const SidebarHiddenSchema = z.strictObject({
   version: z.literal(1),
   hidden: z.record(z.string().min(1), z.strictObject({ at: z.string(), armedAt: z.string().nullable() })),
@@ -668,7 +694,9 @@ export type ZoomTo = z.infer<typeof ZoomToSchema>;
 export const DestinationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('customize'), view: z.enum(['mine', 'discover']), show: z.enum(['all', 'plugins', 'skills', 'connectors']) }),
   z.strictObject({ kind: z.literal('library') }),
-  z.strictObject({ kind: z.literal('projects') }),
+  // `project`: the group (a project's row key, or the chats with no project) whose list of sessions the page shows; absent,
+  // the grid. It is kept under a key of its own (`projects.open`), since the build before it reads this one strictly.
+  z.strictObject({ kind: z.literal('projects'), project: z.string().min(1).optional() }),
   // The Task Board's B3 M2 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18, Q1): the board, with the
   // task whose card it shows (null: the list), as Customize carries its view. A stored value of this kind is read by a
   // build before it as no page (this union is strict), and hydration falls back to the tabs.
@@ -676,6 +704,7 @@ export const DestinationSchema = z.discriminatedUnion('kind', [
 ]);
 export type Destination = z.infer<typeof DestinationSchema>;
 export const StoredDestinationSchema = z.strictObject({ version: z.literal(1), destination: DestinationSchema });   // key `destination`; absent: the tabs show
+export const OpenProjectSchema = z.strictObject({ version: z.literal(1), project: z.string().min(1) });   // key `projects.open`; absent: the Projects page shows its grid
 
 // UX wave U7b (M6, decision 3; Interfaces §F, "At hydration", and §G): a stored `main.tabs` read before its retired tabs
 // are dropped. The set that was showing (version 1's value is its own), that set's focused pane, and the tab its
@@ -889,6 +918,9 @@ const u6b4aCommands = {
 // Main's own, outside the wire's manifest
 const u6b5bCommands = {
   'layout.zoom': { input: z.strictObject({ to: ZoomToSchema }), output: z.strictObject({ factor: z.number() }), owner: 'main' },
+  // Mod client repair, U6: the page colour of the look the window wears, behind the page while it draws; null: MAWS's own.
+  // Kept by nobody: a window opens in MAWS's own and is told again.
+  'layout.ground': { input: z.strictObject({ color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable() }), output: z.strictObject({}), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 // UX wave U6b-5b end
 

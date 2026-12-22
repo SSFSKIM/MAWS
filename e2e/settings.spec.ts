@@ -503,7 +503,7 @@ test('settings: the dialog keeps its columns at the default window, and at the s
 // through a split; no window reaches it in the dialog, and `SettingsView.test.tsx` keeps it. O-47: Usage after Gateway.
 const SECTION_ORDER = ['Appearance', 'Notifications', 'Keyboard', 'Voice', 'Browser', 'Artifacts', 'Sessions', 'Gateway', 'Usage', 'Engine', 'Supervisor', 'Org'];
 // Rows whose line stands at rest on a fresh profile (the word cut keeps them: a consent, the sign-in command and Copy)
-const LINED_ROWS = ['browser.chromeProfile', 'sessions.hooks', 'gateway.directLogin', 'supervisor.stopAll', 'supervisor.stateful'];
+const LINED_ROWS = ['browser.chromeProfile', 'sessions.terminalActs', 'sessions.hooks', 'gateway.directLogin', 'supervisor.stopAll', 'supervisor.stateful'];
 
 // How far the body scrolls sideways, and each element that reaches past its content box unclipped (by tag, test id and
 // class, with its width and how far it reaches, in px): what a failure names. No text and no other attribute is read, as a row may
@@ -550,7 +550,9 @@ const stackingOf = (column: Locator): Promise<Stacking[]> =>
 
 test('settings: the regrouped page; each note one line where the body has its 760 px; rows stack in a 550 px view', async () => {
   test.setTimeout(150_000);
-  const maws = await launchMaws();
+  // An engine config home about as long as a person's own (/Users/<name>/.claude): a line at rest names a folder in it
+  const configHome = mkdtempSync('/tmp/maws-line-');
+  const maws = await launchMaws({ env: { CLAUDE_CONFIG_DIR: configHome } });
   try {
     const { app, page } = maws;
     const resize = async (width: number, height = 900) => {
@@ -576,6 +578,7 @@ test('settings: the regrouped page; each note one line where the body has its 76
     // note waiting, none drawn
     expect((await column.boundingBox())!.width, 'the body has its full 760 px').toBe(760);
     await page.screenshot({ path: test.info().outputPath('settings-760.png') });
+    await expect(column.locator('[data-settings-row="sessions.terminalActs"]'), 'drawn once the spine has answered').toBeVisible();
     const notes = await column.locator('[data-settings-row] [data-settings-note="line"]').evaluateAll((nodes) =>
       nodes.map((node) => ({
         row: node.closest('[data-settings-row]')!.getAttribute('data-settings-row')!,
@@ -633,6 +636,7 @@ test('settings: the regrouped page; each note one line where the body has its 76
     expect(maws.consoleErrors()).toEqual([]);
   } finally {
     await maws.cleanup();
+    rmSync(configHome, { recursive: true, force: true });
   }
 });
 

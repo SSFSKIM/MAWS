@@ -8,6 +8,7 @@ import * as z from 'zod';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import type { TranscriptSummary } from '@shared/wire/store';
 import type { StorePaths } from './paths';
+import { PersonFactsReader } from './person-facts';
 import { isMissing, noteReadable, noteUnreadable, readJsonWithRetry } from './sidecars';
 import { HEAD_TAIL_BYTES, headCwd, headRoot, lineCwd, lineRoot, summarize } from './summarize';
 import { SESSION_ID } from './watcher';
@@ -63,6 +64,7 @@ export class Discovery {
   // The scan past the head window, by transcript path: a transcript only grows, so an unchanged one is not read again and
   // a grown one only past where the scan stopped.
   private readonly launchScans = new Map<string, LaunchScan>();
+  private readonly personFacts = new PersonFactsReader();
 
   constructor(
     private readonly paths: StorePaths,
@@ -159,6 +161,8 @@ export class Discovery {
     let head: Buffer, tail: Buffer, info;
     let past: { cwd: string | null; root: MessageUuid | null } = { cwd: null, root: null };
     let tailStartsLine: boolean;
+    let summary: TranscriptSummary;
+    const sessionId = basename(path, '.jsonl');
     try {
       info = await file.stat();
       head = await readWhole(file, 0, Math.min(HEAD_TAIL_BYTES, info.size), path);
@@ -168,12 +172,13 @@ export class Discovery {
       tailStartsLine = before !== null && before[0] === 0x0a;
       const want = info.size > head.length ? { cwd: headCwd(head, info.size) === null, root: headRoot(head, info.size) === null } : null;
       if (want !== null && (want.cwd || want.root)) past = await this.pastHead(file, path, info, want);
+      const sidecarTitle = await this.readSidecarTitle(join(dirname(path), sessionId, 'custom-title.json'));
+      summary = summarize(head, tail, { size: info.size, mtimeMs: info.mtimeMs, birthtimeMs: info.birthtimeMs }, path, basename(dirname(path)), sidecarTitle, { launchCwd: past.cwd, launchRoot: past.root, tailStartsLine });
+      summary.person = await this.personFacts.read(file, { path, size: info.size, mtimeMs: info.mtimeMs, dev: info.dev, ino: info.ino, entrypoint: summary.entrypoint, root: summary.rootUuid }, head, tail);
     } finally {
       await file.close();
     }
-    const sessionId = basename(path, '.jsonl');
-    const sidecarTitle = await this.readSidecarTitle(join(dirname(path), sessionId, 'custom-title.json'));
-    return summarize(head, tail, { size: info.size, mtimeMs: info.mtimeMs, birthtimeMs: info.birthtimeMs }, path, basename(dirname(path)), sidecarTitle, { launchCwd: past.cwd, launchRoot: past.root, tailStartsLine });
+    return summary;
   }
 
   // The first folder and the root row of a transcript whose head window lacks either (`want`: what it lacks, the same for

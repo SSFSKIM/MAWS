@@ -1,4 +1,5 @@
-// Acceptance defects 5/9 and D7's compact row: physical geometry and portalled-menu hit targets need Electron.
+// The sidebar's compact row: physical geometry and portalled-menu hit targets need Electron
+// (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar").
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { expect, type TestInfo } from '@playwright/test';
 import { project, record } from '../test/support/builders';
 import { ScenarioFileSchema } from '../test/support/scenario';
 import { launchMaws, test, type MawsLaunch } from './support/launch';
-import { openProject, projectRow, sidebarOf } from './support/sidebar';
+import { projectRow, sidebarOf, sidebarRow } from './support/sidebar';
 
 const TITLE = 'Greet.py docstring UI test';
 const SIZES = [{ width: 1280, height: 820 }, { width: 1512, height: 982 }, { width: 900, height: 820 }, { width: 620, height: 820 }] as const;
@@ -55,7 +56,7 @@ test('UX1: titles keep their width on hover and conversation search stays reacha
   const sessions = Array.from({ length: 785 }, (_, index) => record(`sidebar-${index}`, {
     projectId: chosen.id, directory,
     title: { text: index === 0 ? TITLE : `test conversation ${index}`, source: 'user' },
-    updatedAt: index === 0 ? '2026-10-24T10:00:00Z' : '2026-10-24T09:00:00Z',
+    updatedAt: index === 0 ? new Date(Date.now() - 3_600_000).toISOString() : '2026-10-24T09:00:00Z', // one of today's, over what has gone quiet
     unread: index === 0,
     worktree: index === 0 ? { path: join(root, 'worktree'), branch: 'acceptance' } : null,
   }));
@@ -72,58 +73,46 @@ test('UX1: titles keep their width on hover and conversation search stays reacha
   try {
     const { page } = maws;
     await size(maws, 1280, 820);
-    await openProject(page, 'chosen');
-    const row = sidebarOf(page).getByRole('treeitem', { name: TITLE, exact: true });
+    const row = await sidebarRow(page, TITLE);
     await page.mouse.move(700, 400);
     const title = row.locator('[data-session-title]');
-    const rest = await title.boundingBox();
-    const rowBox = await row.boundingBox();
-    const worktreeBox = await row.getByRole('img', { name: 'Worktree', exact: true }).boundingBox();
-    expect(rest).not.toBeNull();
-    expect(rowBox).not.toBeNull();
-    expect(worktreeBox).not.toBeNull();
-    // The title gets the remaining row, not an arbitrary fraction of the outer sidebar. The worktree
-    // character's width depends on the font. Keep the original 88px ceiling across the status,
-    // age/menu, unread target and all spacing; larger glyphs must not steal title space.
-    const fixedChromeBudget = 88;
-    const titleBudget = rowBox!.width - worktreeBox!.width - fixedChromeBudget;
-    expect(rest!.width, 'the title uses the remaining width after its required marks and action slots').toBeGreaterThanOrEqual(titleBudget);
-    const unread = row.getByRole('button', { name: 'Mark read', exact: true });
-    const age = row.locator('[data-session-age]').locator('..'); // the age's slot, which the three dots share
-    const [unreadRest, ageRest] = [await unread.boundingBox(), await age.boundingBox()];
+    const age = row.locator('[data-session-age]');
+    const [rest, rowBox, worktreeBox, ageRest] = [await title.boundingBox(), await row.boundingBox(), await row.getByRole('img', { name: 'Worktree', exact: true }).boundingBox(), await age.boundingBox()];
+    for (const box of [rest, rowBox, worktreeBox, ageRest]) expect(box).not.toBeNull();
+    // At rest the title has the row but for its mark, its worktree mark, its age and the spacing between them
+    expect(rest!.width, 'the title uses the remaining width after its marks and its age').toBeGreaterThanOrEqual(rowBox!.width - worktreeBox!.width - ageRest!.width - 56);
     await row.hover();
-    const actions = row.getByRole('button', { name: `Actions for ${TITLE}`, exact: true });
-    await expect(actions).toBeVisible();
-    const hide = row.getByRole('button', { name: 'Hide', exact: true }); // UX wave U7, O-16: the row's own Hide, left of the three dots
-    await expect(hide).toBeVisible();
-    const hovered = await title.boundingBox();
-    // Age and overflow share one slot; the Hide button takes its 24 px and one 3 px gap from the title, and nothing else moves.
-    expect(hovered!.width, 'hover takes the Hide button’s 27 px from the title and no more').toBeCloseTo(rest!.width - 27, 1);
-    const actionBox = await actions.boundingBox();
-    const hideBox = await hide.boundingBox();
-    const unreadBox = await unread.boundingBox();
-    expect(unreadBox, 'the unread target stands where it stood').toEqual(unreadRest);
-    expect(await age.boundingBox(), 'the age slot stands where it stood').toEqual(ageRest);
-    expect(hideBox!.x + hideBox!.width, 'Hide and overflow remain separate hit targets').toBeLessThanOrEqual(actionBox!.x);
-    expect(actionBox!.x + actionBox!.width, 'unread and overflow remain separate hit targets').toBeLessThanOrEqual(unreadBox!.x);
-    // UX wave U7a, the owner's look at the row: the state and worktree mark at the left, the branch on the
-    // hover card (the card opens after its delay, so it is awaited without being asserted); then the three-dot menu.
+    const snooze = row.getByRole('button', { name: 'Snooze', exact: true });
+    const complete = row.getByRole('button', { name: 'Complete', exact: true });
+    await expect(snooze).toBeVisible();
+    await expect(age, 'the acts take the age’s place').toHaveCount(0);
+    const [hovered, over, snoozeBox, completeBox] = [await title.boundingBox(), await row.boundingBox(), await snooze.boundingBox(), await complete.boundingBox()];
+    expect({ x: hovered!.x, y: hovered!.y, row: over }, 'nothing moves but the title’s end').toEqual({ x: rest!.x, y: rest!.y, row: rowBox });
+    for (const box of [snoozeBox!, completeBox!]) {
+      expect(Math.min(box.width, box.height), 'a target of 24px').toBeGreaterThanOrEqual(24);
+      expect(box.y >= rowBox!.y && box.y + box.height <= rowBox!.y + rowBox!.height, 'inside its row').toBe(true);
+    }
+    expect(hovered!.x + hovered!.width, 'the title ends before the acts').toBeLessThanOrEqual(snoozeBox!.x);
+    expect(snoozeBox!.x + snoozeBox!.width, 'Snooze and Complete are separate targets').toBeLessThanOrEqual(completeBox!.x);
+    // For the owner's look at the row: the hover card, which opens after its delay, then the row's menu
     const shoot = async (name: string) => info.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
     await page.locator('[data-hover-card]').first().waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
-    await shoot('u7a-row-hover-card');
-    await actions.click();
+    await shoot('attention-row-hover-card');
+    await row.click({ button: 'right' });
     const rowMenu = page.getByRole('menu');
-    await rowMenu.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
-    await shoot('u7a-row-menu');
+    await expect(rowMenu).toBeVisible();
+    await shoot('attention-row-menu');
+    await rowMenu.getByRole('menuitem', { name: 'Mark read', exact: true }).click();
+    await expect(rowMenu).toHaveCount(0);
+    await row.click({ button: 'right' });
+    await expect(rowMenu.getByRole('menuitem', { name: 'Mark unread', exact: true }), 'read, by its menu alone').toBeVisible();
     await page.keyboard.press('Escape');
-    await rowMenu.waitFor({ state: 'detached', timeout: 3_000 }).catch(() => undefined);
-    // the menu hands focus back to its trigger; the scene before the pictures held none in the sidebar, so it holds none after
+    await expect(rowMenu).toHaveCount(0);
+    await expect(row, 'and never opened').toHaveAttribute('aria-selected', 'false');
+    // the menu hands the focus back to its row; the pictures hold none in the sidebar
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.mouse.move(700, 400);
     await attachSidebarStates(maws, info, 'rows');
-    await unread.click();
-    await expect(row.getByRole('img', { name: 'Unread', exact: true })).toHaveCount(0);
-    await expect(row).toHaveAttribute('aria-selected', 'false');
 
     // A portal may be outside the sidebar's DOM box, but it is still the person's current sidebar action.
     await row.click({ button: 'right' });
@@ -192,8 +181,7 @@ test('UX1: ordering resumes after Escape removes a hovered portal and after the 
   try {
     const { page } = maws;
     await size(maws, 1280, 820);
-    await openProject(page, 'beta');
-    await openProject(page, 'alpha');
+    await sidebarRow(page, 'first'); // alpha open, and the folded list that holds it
     const sidebar = sidebarOf(page);
     const projects = sidebar.locator('[data-kind="project"]');
     await page.locator('[data-region="main"]').getByRole('button', { name: /Overview/ }).focus();
@@ -202,7 +190,7 @@ test('UX1: ordering resumes after Escape removes a hovered portal and after the 
     await expect(card).toBeVisible();
     await card.hover();
     await advance(maws, 1000);
-    await expect(sidebar.getByRole('treeitem', { name: 'Elsewhere after hover', exact: true })).toBeVisible();
+    // beta has the latest movement now; the pointer on the card holds the order
     await expect(projects.first()).toHaveAttribute('aria-label', 'alpha');
     await page.keyboard.press('Escape');
     await expect(card).toHaveCount(0);
@@ -217,7 +205,10 @@ test('UX1: ordering resumes after Escape removes a hovered portal and after the 
     await expect(focused).toBeFocused();
     await advance(maws, 3000);
     await expect(focused).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    // The keyboard goes to what stood beside the row that went, and holds the order there until it leaves
+    await expect(sidebar.locator('[data-tree-id="fold:snoozed"]')).toBeFocused();
+    await expect(projects.first()).toHaveAttribute('aria-label', 'alpha');
+    await page.locator('[data-region="main"]').getByRole('button', { name: /Overview/ }).focus();
     await expect(projects.first()).toHaveAttribute('aria-label', 'beta');
 
     await advance(maws, 4000);

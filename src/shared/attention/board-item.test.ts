@@ -30,6 +30,17 @@ const snapshot = (...tasks: BoardTask[]): BoardSnapshot => ({ v: 1, seq: 9, task
 const sessions = (known: Record<string, AppSessionId>) => (engine: string) => known[engine] ?? null;
 
 describe('a deferred task (the Task Board’s B8: L17, K51)', () => {
+  it('dates a returning task from the local day it came due, or a later reopen', () => {
+    const outcome = LIST.tasks.find((candidate) => candidate.id === 't4')!.outcomes[0]!;
+    const reopen = LIST.tasks.find((candidate) => candidate.id === 't3')!.reopens![0]!;
+    const outcomes = [{ ...outcome, at: '2026-11-27T11:00:00.000Z', deferred: { until: '2026-11-28' } }];
+    const opened = (changes: Partial<BoardTask>) => boardItemsOf(snapshot(task({ outcomes, ...changes })), sessions({ [ASKER]: APP })).get(APP)![0]!.stateChangedAt;
+    expect(opened({})).toBe(new Date(2026, 10, 28).toISOString());
+    const at = '2026-11-29T10:00:00.000Z';
+    expect(opened({ reopens: [{ ...reopen, seq: 10, at }] })).toBe(at);
+    expect(Date.parse(opened({ outcomes: [{ ...outcome, deferred: { until: null } }] }))).toBeNaN();
+  });
+
   it('marks no session: a deferred blocking task waits on nobody until its day, and marks its session again once it does not stand', () => {
     const deferral = { seq: 7, at: '2026-11-27T16:20:00.000Z', until: '2099-12-10', text: 'after the release', outcome: 't1.1' };
     const known = sessions({ [ASKER]: APP });

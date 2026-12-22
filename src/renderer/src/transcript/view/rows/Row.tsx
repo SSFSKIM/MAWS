@@ -25,6 +25,7 @@ import { DrawnAnswerActions, FoldedAssistantProbes, SurfaceAgentMessageRow /* UX
 import { SurfaceFollower } from '../../surface/follow'; // UX wave U2b
 import { CutTextRow } from './AssistantText'; // P5 O9
 import { ActivityRow } from './Activity'; // UX wave U3b (M4)
+import { ModRow } from '../../surface/ModRow'; // mod client repair, U4
 import { BashRow } from './Bash';
 import { BoundaryRow } from './Boundary';
 import { GapRow } from './GapRow'; // P5 O7 M2
@@ -78,6 +79,7 @@ export function body(row: Row) {
     case 'record_fold': return <RecordFold row={row} />; // UX wave U2b: placed by the mirror
     case 'to_human': return <TaskMentions><SurfaceCallRow row={row}><ToHumanMessageRow row={row} /></SurfaceCallRow></TaskMentions>; // P4-R7: a message tool's message; UX wave U2b (§E): asks ToolUse
     case 'activity': return <ActivityRow row={row} />; // UX wave U3b (M4): placed by the view at the drawn list's end
+    case 'mod_row': return <ModRow row={row} />; // mod client repair, U4: a row a mod placed
   }
 }
 

@@ -4,6 +4,7 @@ import type { NotifyEvent, NotifyRequest } from '@shared/client/port';
 import type { SurfaceNotification } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
+import { COVERS_NOTHING } from '@shared/triage/state';
 import { record } from '../../../test/support/builders';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { startModNotices } from './mod-notices';
@@ -86,7 +87,7 @@ describe('a mod’s notification', () => {
     expect(banners).toHaveLength(0);
   });
 
-  it('follows the settings, and is not told of an archived session or one another has raised', async () => {
+  it('follows the settings, and is not told of a session archived or put away, nor one another has raised', async () => {
     const off = rig();
     off.state.settings = { ...SETTINGS_DEFAULTS_V21, notifications: { ...SETTINGS_DEFAULTS_V21.notifications, enabled: false } };
     await off.say(note());
@@ -96,6 +97,10 @@ describe('a mod’s notification', () => {
     off.view.putRecord({ ...record(A), archived: true });
     await off.say(note());
     expect(off.banners).toHaveLength(1);
+    const away = rig();
+    away.view.putTriage(A, { state: 'snoozed', until: null, at: inMs(0), covers: COVERS_NOTHING });
+    await away.say(note());
+    expect(away.banners).toHaveLength(0);
     const other = rig({ claims: () => false });
     await other.say(note());
     expect(other.banners).toHaveLength(0);

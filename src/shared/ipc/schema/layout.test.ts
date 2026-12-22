@@ -563,6 +563,7 @@ describe('layout value shapes', () => {
       'layout.sealedFrame': 'main', // the Task Board's B7: a sealed frame's token, for a document the page hands
       'layout.openInApps': 'main', // UX wave U6b-4a: the apps Open in lists
       'layout.openIn': 'main', // UX wave U6b-4a: the hand-off, after main's files.admit
+      'layout.ground': 'main', // mod client repair, U6: the page colour of a mod's look
       'layout.zoom': 'main', // UX wave U6b-5b: the window's zoom, stepped, returned to 100 % or read
     });
   });

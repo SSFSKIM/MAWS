@@ -54,7 +54,7 @@ export const windowFactors = (app: ElectronApplication): Promise<{ url: string; 
 export const zoomLines = (page: Page): Locator => page.getByRole('region', { name: /^Notifications/ }).locator('li').filter({ hasText: /Zoom \d+ %/ });
 export const zoomLineOf = (factor: number): string => `Zoom ${Math.round(factor * 100)} %`;
 
-// The pointer moved off the toast host's corner (bottom right), since Radix pauses its toasts while the pointer moves
+// The pointer moved off the toast host's place (under the toolbar, in the middle), since Radix pauses its toasts while the pointer moves
 // over their viewport: to the window's top-left corner, the title bar's inset under the traffic lights, where nothing
 // draws a tooltip. A move of Playwright's mouse is dispatched to the page and does not activate the window.
 export const pointerOffToasts = (page: Page): Promise<void> => page.mouse.move(2, 2);

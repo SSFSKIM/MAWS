@@ -690,7 +690,7 @@ async function startOnScratch(code: CodeScratch): Promise<Page> {
   const { page, app } = launch;
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => !win.isDestroyed())!.setContentSize(1440, 860));
   await page.waitForFunction(() => window.innerWidth === 1440 && window.innerHeight === 860);
-  await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
   await (await sidebarRow(page, CHARTER)).click();
   await expect(mainTabById(page, `session:${await addressed(page, code.appSessionId)}`)).toHaveAttribute('aria-selected', 'true');
   return page;

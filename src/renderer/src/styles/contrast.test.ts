@@ -15,7 +15,7 @@ it.each(['light', 'dark'])('keeps secondary text readable over its working surfa
   const sheet = document.createElement('style');
   sheet.textContent = [read('tokens.css'), ...DIFF_SHEETS].join('\n');
   const host = document.createElement('div');
-  host.dataset.theme = theme;
+  host.dataset.ownLook = theme;
   const probe = document.createElement('span');
   host.append(probe);
   document.head.append(sheet);
@@ -97,7 +97,7 @@ it.each(['light', 'dark'])('keeps secondary text readable over its working surfa
 
 // A page behind a dialog recedes: its scrim is darker than the page in either theme (a tint of the ink lightens a dark one).
 it.each(['light', 'dark'])('the scrim darkens the page in %s', (theme) => {
-  const block = read('tokens.css').split(`[data-theme="${theme}"] {`)[1]!.split('\n}')[0]!;
+  const block = read('tokens.css').split(theme === 'light' ? '\n[data-own-look] {' : ':root[data-theme="dark"] {')[1]!.split('\n}')[0]!;
   const luminance = (value: string) => value.match(/[\d.]+/g)!.slice(0, 3).reduce((sum, part) => sum + Number(part), 0) / 3;
   const [, scrim, alpha] = /--scrim: (rgba\([^)]*,([\d.]+)\));/.exec(block)!;
   const page = colorFromHex(/--rail: (#[0-9a-f]{6});/.exec(block)![1]!)!;

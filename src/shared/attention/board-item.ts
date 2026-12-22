@@ -44,6 +44,17 @@ export function localTaskOf(id: string, local: MachineRef): string | null {
 /** A board item's line wherever an item's kind would give one (`headingOf`): the task's mark in the warning tone. */
 export const BOARD_HEADING: { readonly char: string; readonly tone: AttentionTone; readonly text: string } = { char: TASK_MARK, tone: 'warning', text: 'Task for you' } as const;
 
+// When the task last began to wait: its own time, or the deferral or the reopen after which it asks again under the same id.
+function askedAgainAt(task: BoardSnapshot['tasks'][number]): string {
+  const reopen = task.reopens?.at(-1);
+  const last = task.outcomes.findLast((outcome) => outcome.deferred != null);
+  if (!last?.deferred || (reopen && reopen.seq > last.seq)) return reopen?.at ?? task.createdAt;
+  // The board judges the day in local time. An indefinite deferral lifted by hand leaves no opening time:
+  // keep its occurrence distinct, but give a terminal command no date by which to cover it.
+  const due = new Date(`${last.deferred.until}T00:00:00`);
+  return Number.isFinite(due.getTime()) ? due.toISOString() : `after(${last.at})`;
+}
+
 /**
  * The board items of a snapshot, by the app session each marks (Q9): one for each task that is open, blocking, not
  * deferred (the Task Board's B8, K51: a deferred task waits on nobody until its day), and whose target has not ended,
@@ -66,7 +77,7 @@ export function boardItemsOf(snapshot: BoardSnapshot, appSessionOf: (engineSessi
       summary: task.title, // an agent's words, shown to the person as text, as a row of the board shows them
       createdAt: task.createdAt,
       state: 'pending',
-      stateChangedAt: task.createdAt,
+      stateChangedAt: askedAgainAt(task),
       expiresAt: null,
     };
     bySession.set(appSessionId, [...(bySession.get(appSessionId) ?? []), item]);

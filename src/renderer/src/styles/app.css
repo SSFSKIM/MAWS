@@ -58,10 +58,11 @@
   --font-prose: var(--font-prose);
   --font-mono: var(--font-mono);
 
+  /* The half-pixel sizes on whole-pixel lines: 20px and 18px. */
   --text-ui: var(--text-ui);
-  --text-ui--line-height: 1.43;
+  --text-ui--line-height: calc(20 / 13.5);
   --text-ui-sm: var(--text-ui-sm);
-  --text-ui-sm--line-height: 1.4;
+  --text-ui-sm--line-height: calc(18 / 12.5);
   --text-prose: var(--text-prose);
   --text-code: var(--text-code);
 

@@ -12,12 +12,13 @@ import type { EventPayload, Settings } from '@shared/ipc/schema';
 import type { AttentionNavigate } from '@shared/ipc/schema/attention';
 import { isNoClient, type ClientPort, type NotificationHandle, type NotifyEvent } from '@shared/client/port';
 import type { SpineView } from '@shared/spine/view';
+import { isAway } from '@shared/triage/place';
 import type { HostSupervisor } from '../hosts/supervisor';
 
 export type ModNoticeHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent'>;
 export interface ModNoticeDeps {
   hosts: ModNoticeHosts;
-  view: Pick<SpineView, 'record' | 'engineStatuses' | 'on'>;
+  view: Pick<SpineView, 'record' | 'engineStatuses' | 'triage' | 'attention' | 'on'>;
   port: Pick<ClientPort, 'notify' | 'focus'>;
   isFocused(): boolean;
   isViewing(appSessionId: AppSessionId): boolean;
@@ -82,6 +83,8 @@ export function startModNotices(deps: ModNoticeDeps): ModNotices {
     const policy = deps.settings().notifications;
     const record = view.record(appSessionId);
     if (!policy.enabled || record === null || record.archived) return;
+    // snoozed or completed: only a wait is told of it, as the notifier has it
+    if (isAway(view.triage(appSessionId), record.person, Date.now(), view.attention(appSessionId), record.held)) return;
     const tell = (delivery: EventPayload<'attention.notified'>['delivery']) =>
       deps.emit('attention.notified', { appSessionId, attentionId: null, delivery, at: new Date().toISOString(), mod: notification });
     const { source, key } = notification;

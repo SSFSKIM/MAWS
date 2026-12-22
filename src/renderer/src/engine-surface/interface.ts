@@ -20,8 +20,7 @@ const { draws, answers, notifications } = SURFACE_SUPPORT;
 const claimed = (claim: boolean, unit: string, names: string): Table => (claim ? drawn(names) : out(LATER(unit), names));
 
 export const PLACES: Table = {
-  ...drawn('AbovePrompt AbovePromptList AskUserQuestion AssistantMessage BesidePrompt BesidePromptList CommandOutput CommandRow Pane PromptHint SessionMode Spinner ToolGroup ToolResult ToolUse TurnDuration UserMessage'),
-  ...out(LATER('U4'), 'AgentRow ContextMenu'),
+  ...drawn('AbovePrompt AbovePromptList AgentRow AskUserQuestion AssistantMessage BesidePrompt BesidePromptList CommandOutput CommandRow ContextMenu Pane PromptHint SessionMode Spinner ToolGroup ToolResult ToolUse TurnDuration UserMessage'),
   ...claimed(draws.Placed, 'U4', 'Placed'),
   ...claimed(draws.Theme, 'U6', 'Backdrop'),
   ...out(TERMINAL, 'CodeBlock Placeholder StatusLine Underlay UnderlayList Welcome'),

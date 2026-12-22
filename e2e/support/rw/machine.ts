@@ -84,6 +84,7 @@ async function verifiedLink(n: Native, witness: Host, host: Native['host'], targ
 // Open the actual owner-only FolderField. Neither a name on the roster
 // nor an RPC alone proves a person can enter the intended machine's home.
 async function chooseMachine(page: Page, target: Target) {
+  await showProjectList(page);
   await page.getByRole('button', { name: 'Add project', exact: true }).first().click();
   await page.getByRole('dialog', { name: 'Add project', exact: true })
     .getByRole('button', { name: 'Choose folder…', exact: true }).click();
@@ -331,6 +332,7 @@ async function launch(n: Native, witness: Host, silent: boolean) {
   const client = await n.restart(() => observe.start());
   const { page } = client;
   await painted(page.locator('[data-region="main"]'));
+  await showProjectList(page);
   const add = sidebarOf(page).getByRole('button', { name: 'Add project', exact: true }).first();
   await painted(add);
   await expect(add).toBeEnabled();

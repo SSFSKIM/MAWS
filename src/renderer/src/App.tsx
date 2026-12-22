@@ -35,8 +35,13 @@ import { connectVisibility } from './session/visibility';
 import { connectWindowFocus } from './app/window-active'; // ticket 979
 import { persistLayout } from './stores/layout';
 import { useSettings } from './stores/settings';
+import { LookHost } from './look/LookHost'; // mod client repair, U6
 import { usePeople } from './stores/people'; // P5 O8 M5
-import { connectHidden } from './stores/hidden'; // UX wave U7, O-16
+import { connectTriageUndo } from './triage/acts';
+import { SnoozeMenuHost } from './triage/SnoozeMenu';
+import { connectTriage } from './triage/store';
+import { connectTakeHidden } from './sidebar/take-hidden';
+import { useSidebarView } from './sidebar/view';
 import { connectTranscript } from './transcript/shell'; // C6
 // C8a start
 import { registerSlot } from './app/slots';
@@ -192,8 +197,6 @@ turnFileLinks(true); // UX wave U6b-4b (decision 17): the window draws a `file:`
 linkBoardTasks(windowBoardTasks); // a task's number in the assistant's words opens the task; the desk, which has no board of this machine, links none
 
 export function App() {
-  const resolvedTheme = useSettings((s) => s.state?.resolvedTheme);
-
   useEffect(() => useSettings.getState().connect(), []);
   useEffect(() => connectShell(), []); // C5: sessions, attention and layout, app-wide
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
@@ -237,7 +240,10 @@ export function App() {
   }, []);
   useEffect(() => connectPanelEvents(), []); // the summary's git.changed and fs.workflowChanged
   useEffect(() => void usePeople.getState().load(), []); // P5 O8 M5: the sidebar's People toggles, read once
-  useEffect(() => connectHidden(), []); // UX wave U7, O-16: the sidebar's hidden sessions, read once and looked at as sessions change
+  useEffect(() => connectTriage(ipc), []); // the attention sidebar: what the person did with each session
+  useEffect(() => connectTriageUndo(), []);
+  useEffect(() => connectTakeHidden(ipc), []); // what an earlier build hid from its sidebar, once, as snoozed
+  useEffect(() => void useSidebarView.getState().load(), []); // how the person left the sidebar
   // Tool registration is the panel host's line (ruling O2). Never unregistered: a registration's disposer closes the
   // tool's tabs, which StrictMode's effect replay would do on every mount.
   useEffect(() => {
@@ -319,7 +325,7 @@ export function App() {
   }, []);
   useEffect(() => connectAsks(), []);
   // The question sheet's C3 M4: the side sheet beside it, registered once and never unregistered (C8a's rule above), and
-  // the one way a person's act shows it (a row's Open, a line of the "Waiting for you" card, a notice, Needs you)
+  // the one way a person's act shows it (a row's Open, a line of the "Waiting for you" card, a notice, a sidebar row that waits)
   useEffect(() => {
     registerPanelTool(sheetTool);
   }, []);
@@ -411,16 +417,13 @@ export function App() {
   useEffect(() => connectDelivery(), []); // P4-B5: main's Send to receipts, for the headers and the library's rows
   useEffect(() => connectRemoteSurfaces(), []); // P5 O7 M5c: what each other machine doesn't offer, for O4's surfaces there
 
-  // index.html ships data-theme="light" for the first paint; from then on main's resolved theme decides.
-  useEffect(() => {
-    if (resolvedTheme) document.documentElement.dataset.theme = resolvedTheme;
-  }, [resolvedTheme]);
-
   return (
     <QueryClientProvider client={queryClient}>
       {/* P3-D start: every design-system consumer reaches the store through the window's ArtifactHost */}
       <DesignSystemHostProvider>
       {/* P3-D end */}
+      {/* mod client repair, U6: the window's theme, and the look of the session in front over it; before what it colours */}
+      <LookHost />
       <Shell />
       {/* C7 start: the one app-level ⌘. and ⌘L, resolving the focused pane's session */}
       <ComposerAppKeys />
@@ -429,6 +432,7 @@ export function App() {
       {/* C7 end */}
       {/* C10 start: the small sheets (rename, fork, archive, delete, cleanup, archived sessions) */}
       <SessionDialogs />
+      <SnoozeMenuHost />{/* the attention sidebar */}
       {/* C10 end */}
       {/* C11 start: the route switch's confirm and pickDirectModel's dialog */}
       <GatewayDialogs />

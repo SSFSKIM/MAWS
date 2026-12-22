@@ -3,6 +3,7 @@
 // hsl, ansi256) is the mod's own. Ink is kept readable against what it stands on, which is why a colour here carries its
 // value beside its CSS: the tokens' values are read once per theme, and an ink is worked out once per colour and ground.
 import { useSyncExternalStore } from 'react';
+import { useOwnLook } from '../ui/own-look';
 import { colorFromHex, contrastRatio, flatten, rgbToHex, toSrgb, type Rgb } from '@artifacts/design-system/color';
 
 export interface Paint {
@@ -171,6 +172,8 @@ export function rgbOf(text: string): Rgb | null {
 // The document's look, read again when its theme moves (C1's signal is `data-theme` on <html>; a class or a style there
 // moves tokens too): one reading for every drawing of the window.
 let look: Look | null = null;
+let ownLook: Look | null = null; // MAWS's own colours, in a part that keeps them under a mod's look (U6): a question's card
+let ownPart: HTMLElement | null = null;
 let observer: MutationObserver | null = null;
 const listeners = new Set<() => void>();
 const current = (): Look => (look ??= new Look((token) => getComputedStyle(document.documentElement).getPropertyValue(token)));
@@ -178,7 +181,7 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (observer === null) {
     observer = new MutationObserver(() => {
-      look = null;
+      look = ownLook = null;
       for (const each of listeners) each();
     });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
@@ -188,7 +191,17 @@ function subscribe(listener: () => void): () => void {
     if (listeners.size > 0) return;
     observer?.disconnect();
     observer = null;
-    look = null;
+    look = ownLook = null;
   };
 }
-export const useLook = (): Look => useSyncExternalStore(subscribe, current);
+const currentOwn = (): Look =>
+  (ownLook ??= new Look((token) => {
+    ownPart ??= Object.assign(document.createElement('span'), { hidden: true });
+    ownPart.dataset.ownLook = '';
+    if (!ownPart.isConnected) document.body.append(ownPart);
+    return getComputedStyle(ownPart).getPropertyValue(token);
+  }));
+export function useLook(): Look {
+  const own = 'data-own-look' in useOwnLook();
+  return useSyncExternalStore(subscribe, own ? currentOwn : current);
+}

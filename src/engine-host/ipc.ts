@@ -696,13 +696,13 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     if (agent !== null) return { ...page, events: agentSlice(page.events, agent, null) };
     return afterSeq === null ? withEarlier(id, page, maxBytes ?? null, stream, transcript) : page;
   });
-  handle('session.stop', async ({ appSessionId, reason, ifIdle }) => {
+  handle('session.stop', async ({ appSessionId, reason, ifIdle, unlessWorking }) => {
     if (reason === 'archive') assertSafeAppSessionId(appSessionId); // archive deletes a directory named after it (M5 review)
-    if (reason === 'archive') table.retired(appSessionId as AppSessionId); // MAWS #974: a mark in flight is ended once it lands
     await prestarts.endFor(appSessionId as AppSessionId, `session.stop (${reason ?? 'stop'})`); // ticket 851, M2: then as for no row
     const session = sessionOf(appSessionId);
     // W7: the yield's stop, decided against the process as it is now, with no await between the check and the stop
-    if (ifIdle === true && !canYield(session.status())) return { exited: false, code: null, signal: null, skipped: true as const };
+    if ((ifIdle === true && !canYield(session.status())) || (unlessWorking === true && !table.onlyWaits(session))) return { exited: false, code: null, signal: null, skipped: true as const };
+    if (reason === 'archive') table.retired(appSessionId as AppSessionId); // MAWS #974: a mark in flight is ended once it lands
     readings.delete(appSessionId as AppSessionId); // board 951, Landing 3's xhigh review: a stop loses its still-reading cursors
     const result = await session.stop(reason);
     if (reason === 'archive') {

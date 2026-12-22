@@ -88,6 +88,10 @@ export function homePathsChange(cwd, { head = 'HEAD', baseRef = 'refs/remotes/or
     changes.push({ path: tokens[i + 1], old: side(meta[1], meta[3]), new: side(meta[2], meta[4]) });
   }
 
+  // A sparse checkout is a clone without its blobs, and `cat-file` fetches each missing one over a connection of its own:
+  // hundreds of changed files ran past the job's five minutes. A diff's statistics fetch all it needs in one go.
+  git(['diff', '--numstat', '--no-renames', '--no-ext-diff', base, tested]);
+
   // The occurrence lines of each distinct blob, read through one `git cat-file --batch` at a time; null for a binary one.
   const blobs = new Map();
   const wanted = [...new Set(changes.flatMap((change) => [change.old, change.new]).filter(Boolean))];

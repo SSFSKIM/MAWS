@@ -14,6 +14,7 @@ import { StoreFixture } from '../test/support/store-fixture';
 import { addressed } from './support/address';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, type MawsLaunch } from './support/launch';
+import { showProjectList } from './support/sidebar';
 
 test.skip(process.env.MAWS_C12_E2E !== '1', 'the Worktrees… e2e runs under pnpm e2e:c12 (MAWS_C12_E2E=1)');
 
@@ -32,6 +33,7 @@ test.afterEach(async () => {
 });
 
 async function openWorktrees(page: Page, projectId: string, name: string): Promise<Locator> {
+  await showProjectList(page);
   await page.locator(`[data-menu="project:${await addressed(page, projectId)}"]`).first().click({ button: 'right' }); // W5: the project list's row is the menu target itself
   await page.getByRole('menuitem', { name: 'Worktrees…', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: `Worktrees · ${name}` });

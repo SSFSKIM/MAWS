@@ -93,7 +93,7 @@ export function SurfaceRow<C extends TranscriptSite>({ appSessionId, component, 
   const showDrawing = active && accepted !== null && !nativeOnly && (!drawingOnly || ink);
   // A drawing-only ToolGroup has its native group beside this mount. Engine slots in that drawing stay empty.
   return (
-    <div data-surface-row={component} data-surface-instance={instanceId} style={{ display: 'contents' }} onPointerDownCapture={onPointerDownCapture}>
+    <div data-surface-row={component} data-request-id={enabled && appSessionId !== null ? instanceId : undefined} style={{ display: 'contents' }} onPointerDownCapture={onPointerDownCapture}>
       <SurfaceBoundary key={`${appSessionId}:${component}:${instanceId}`} answer={drawn.answer} name={`${component} ${instanceId}`} onError={setFailed}>
       {showDrawing && appSessionId !== null && <div data-plugin-drawn={component} style={{ display: 'contents' }}>
         <SurfaceTree tree={tree!} site={{ appSessionId, component, instanceId, client }} engine={drawingOnly ? null : own} />

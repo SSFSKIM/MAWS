@@ -346,6 +346,7 @@ export function sceneMain(root: string): SceneMain {
     'layout.setEnabledActions': () => undefined,
     'layout.quitWait': () => ({ waiting: null }),
     'layout.zoom': () => ({ factor: 1 }),
+    'layout.ground': () => ({}),
     'session.setVisible': () => undefined,
     'attention.viewing': () => undefined,
     'attention.onScreen': () => undefined, // perf-under-load M12
@@ -356,6 +357,8 @@ export function sceneMain(root: string): SceneMain {
     'browser.tabs.list': () => ({ tabs: [], selected: {} }),
     'browser.import.list': () => ({ profiles: [], fileBroken: false, running: null }),
     'laneA.list': () => ({ states: [] }),
+    'triage.list': () => ({ entries: [] }),
+    'triage.folders': () => ({ gone: [] }),
     'ssh.add.status': () => null,
     'ssh.links': () => ({ links: [] }),
     // the scene's sessions

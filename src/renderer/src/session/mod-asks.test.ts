@@ -21,7 +21,7 @@ let off = () => {};
 beforeEach(() => {
   shown.ids = new Set([ID, OTHER]);
   document.body.innerHTML = `
-    <div data-conversation="${ID}"><div data-surface-instance="row-1"><p id="one">the kettle</p><button id="go">Go</button></div><div data-surface-instance="row-2"><p id="two">has boiled</p></div>
+    <div data-conversation="${ID}"><div data-surface-row="UserMessage" data-request-id="row-1"><p id="one">the kettle</p><button id="go">Go</button></div><div data-surface-row="UserMessage" data-request-id="row-2"><p id="two">has boiled</p></div>
       <div contenteditable="true"><p id="box">typed</p></div></div>
     <div data-conversation="${OTHER}"><p id="far">elsewhere</p></div>`;
   fake = fakeClient({ 'session.ui.reply': { outcome: 'delivered' } });

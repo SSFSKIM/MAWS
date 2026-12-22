@@ -29,6 +29,8 @@ import { useRef, type ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { SurfaceViewportProvider } from '../engine-surface/viewport';
+import { LookBackdrop } from '../look/LookBackdrop'; // mod client repair, U6
+import { LookLine } from '../look/LookLine';
 import { useSlot } from '../app/slots';
 import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { useSessions } from '../stores/sessions';
@@ -73,9 +75,10 @@ export function SessionPane({ appSessionId, paneIndex, compact = false }: { appS
   useReaderPane(appSessionId); // board 525
   const cantRead = useCantRead(appSessionId); // board 525
   const envelope = useRef<HTMLDivElement>(null);
-  return <div ref={envelope} data-conversation={appSessionId} className="h-full min-h-0 min-w-0"><SurfaceViewportProvider element={envelope}>
+  // Mod client repair, U6: a mod's scene lies under the pane's content, inside the pane's own layer; whose look it is, under it
+  return <div ref={envelope} data-conversation={appSessionId} className="relative flex h-full min-h-0 min-w-0 flex-col has-[>[data-look-backdrop]]:isolate"><LookBackdrop appSessionId={appSessionId} /><div className="min-h-0 flex-1"><SurfaceViewportProvider element={envelope}>
     {cantRead ? <CantReadPane appSessionId={appSessionId} /> : record || remote ? <StartedPane appSessionId={appSessionId} record={record ?? null} paneIndex={paneIndex} compact={compact} /> : remoteB ? <OpeningRemotePane appSessionId={appSessionId} /> : <UnstartedPane appSessionId={appSessionId} paneIndex={paneIndex} compact={compact} />}
-  </SurfaceViewportProvider></div>;
+  </SurfaceViewportProvider></div><LookLine appSessionId={appSessionId} /></div>;
 }
 
 // P5 O7 M2: another machine's lane B session whose record main hasn't read there yet, or couldn't: main's reason (opening,

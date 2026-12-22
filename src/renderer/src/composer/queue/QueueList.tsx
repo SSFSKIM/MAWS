@@ -49,7 +49,7 @@ const ITEM = 'flex cursor-default flex-col rounded-sm px-2 py-1 outline-none sel
 const NO_KEYS: ReadonlySet<string> = new Set();
 
 const BinGlyph = () => (
-  <Mark className="size-4.5">
+  <Mark className="size-4">
     <path d="M2.5 5.5h15M7 5.5V4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 13 4v1.5" />
     <path d="m4.2 5.5.85 10a2 2 0 0 0 2 1.9h5.9a2 2 0 0 0 2-1.9l.85-10" fill="currentColor" fillOpacity=".09" />
     <path d="m8 9 .25 5m3.75-5-.25 5" />
@@ -276,7 +276,7 @@ function RowControls({ row, busy, acts, refusals, inFlight, nextKeys, run, onTak
       {/* board ticket 815: the glyphs' tooltips, which keyboard focus opens; greyed by a refusal, a glyph keeps Tab and says why */}
       <Tip content={sendTitle} description={sendTitle} {...unavailableClickProps(sendRefused)}>
         <button type="button" aria-label="Send now" className={`${ICON_BUTTON} ${UNAVAILABLE_LOOK}`} disabled={sendRefused === null && inFlight} onClick={() => void run(row.key, () => acts.sendNow(row, nextKeys))}>
-          <SendGlyph className="size-4.5" />
+          <SendGlyph className="size-4" />
         </button>
       </Tip>
       {row.answer === null && (
@@ -289,7 +289,7 @@ function RowControls({ row, busy, acts, refusals, inFlight, nextKeys, run, onTak
           {row.grant === null && ( // UX wave U1c (Interfaces §G; card 2): a grant's row is not edited or moved: an edited grant is no grant
             <DropdownMenu.Root modal={false}>
               <DropdownMenu.Trigger aria-label="More" className={ICON_BUTTON} disabled={inFlight}>
-                <MoreIcon className="size-4.5" />
+                <MoreIcon className="size-4" />
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content align="end" sideOffset={4} className="z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg">

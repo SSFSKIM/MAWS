@@ -14,6 +14,7 @@ import { PLAN, planBadge, QUESTION } from '../../model/copy';
 import { useDisclosure, useRowSession } from '../context';
 import { Markdown } from '../markdown/Markdown';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+import { OwnPart } from '../../../ui/own-look'; // mod client repair, U6
 const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // A receipt's words for a plan: a settlement's own, or "Dismissed" for one its terminal dismissed (decision 10's word);
@@ -44,7 +45,7 @@ export function PlanRow({ row }: { row: Extract<Row, { kind: 'plan' }> }) {
   }, [open, row.plan, body]);
 
   return (
-    <section className="transcript-plan" aria-label={PLAN.heading}>
+    <OwnPart as="section" className="transcript-plan" aria-label={PLAN.heading}>
       <div className="transcript-plan-header">
         <span>{PLAN.heading}</span>
         <span className="transcript-badge" data-outcome={row.outcome ?? 'pending'}>
@@ -61,6 +62,6 @@ export function PlanRow({ row }: { row: Extract<Row, { kind: 'plan' }> }) {
           {open ? PLAN.showLess : PLAN.showMore}
         </button>
       )}
-    </section>
+    </OwnPart>
   );
 }

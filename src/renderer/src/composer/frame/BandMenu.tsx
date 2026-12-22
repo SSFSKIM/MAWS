@@ -7,7 +7,7 @@ import { MoreIcon, PanelIcon } from '../../ui/icons';
 import { BAND_MENU } from '../copy';
 import { bandRows, hideRows, useHiddenRows } from './band-rows';
 
-const ITEM = 'flex min-h-8 cursor-default items-center gap-2.5 rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-bg-hover';
+const ITEM = 'flex min-h-(--row-h) cursor-default items-center gap-2.5 rounded-sm px-2 py-1.25 outline-none select-none data-highlighted:bg-bg-hover';
 
 function hide(mods: readonly string[]): void {
   hideRows(mods, true);
