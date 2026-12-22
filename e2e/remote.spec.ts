@@ -1773,8 +1773,8 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       const stoppedAt = Date.now();
       await b.stop();
       // The UX wave, U9 (the architect's ruling of 2026-11-13): main greys a machine's items by its phase, the window's
-      // one rule (src/shared/machine/link-phase.ts): for the minute B's link reconnects the item stays live, in the count
-      // and the dock badge; past it, greyed and out of both
+      // one rule (src/shared/machine/link-phase.ts): for the minute B's link reconnects the item stays live, in the
+      // dock badge; past it, greyed and out of the badge. The heading counts the rows it lists, a greyed one too
       await expect.poll(async () => (await machineOf(again, b.ref))?.state, { timeout: 60_000, message: `B's link is down\n${mainSaid(again)}` }).toBe('down');
       await expect(row, 'not greyed while B reconnects: its name says nothing of it').toHaveAccessibleName(/^[^,]+$/);
       await expect(row).not.toHaveAttribute('data-offline', 'true');
@@ -1787,8 +1787,9 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await expect(row, 'past the minute, offline').toHaveAccessibleName(/, machine offline$/);
       await expect.poll(() => dockBadge(againApp), { timeout: 30_000, message: 'a greyed item leaves the dock badge' }).toBe('');
       console.log(`[e2e:remote] M6: B's item counted while B reconnected, greyed and out of the badge ${Date.now() - stoppedAt} ms after B's daemon was told to stop`);
-      await needsAttentionCounts(again, 0, 'still out of the count');
-      expect(await dockBadge(againApp), 'and of the badge').toBe('');
+      await expect(row, 'greyed, it is still listed under Needs attention').toBeVisible();
+      await needsAttentionCounts(again, 1, 'and counted by the heading, which counts the rows it lists');
+      expect(await dockBadge(againApp), 'still out of the badge').toBe('');
     });
   } finally {
     await a?.cleanup();
