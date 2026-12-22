@@ -14,7 +14,7 @@ import { SHELL } from '../../shell/copy';
 import { PageLink } from '../../shell/link';
 import { NoMacs } from '../NoMacs';
 import { Note } from '../Note';
-import { partCopyOf } from '../parts';
+import { partCopyOf } from '@shared/store-client/parts';
 import { CutLine, Unsynced, useChannelCut } from '../cut';
 import { copiedSheets, otherSheets, sheetAt, sheetParts } from './sheets';
 

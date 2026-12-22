@@ -3,7 +3,7 @@
 // serves the store, its copy as the index says it for the kind, and its presses in the unit's line.
 import { describe, expect, it } from 'vitest';
 import type { StoreIndexKind } from 'org-protocol';
-import type { CopiedPress, MachineCopy } from '../store/copy';
+import type { CopiedPress, MachineCopy } from './copy';
 import { partsOf, unitPresses } from './parts';
 
 const kind = (name: string, status: StoreIndexKind['status'], extra: Partial<StoreIndexKind> = {}): StoreIndexKind =>
