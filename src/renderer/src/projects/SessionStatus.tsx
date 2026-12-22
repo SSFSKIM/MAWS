@@ -73,7 +73,7 @@ export function SessionStatus({ listing, onClose }: { listing: Listing; onClose(
         <Words listing={listing} />
       </div>
       <div className="flex shrink-0 flex-col gap-4 px-5 pt-4 pb-5">
-        <ReplyField id={id} title={title} />
+        <ReplyField id={id} title={title} waits={placed.why === 'blocked'} />
         <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-[5px] text-ui">
           <dt className="text-fg-faint">{STATUS.subagents}</dt>
           <dd className="m-0 text-fg">{agents > 0 ? STATUS.running(agents) : STATUS.noSubagents}</dd>
@@ -133,7 +133,6 @@ function Waits({ listing, title }: { listing: Listing; title: string }) {
         </article>
       )}
       {known && chosen !== null ? <SheetInPlace appSessionId={id} chosen={chosen} className={FRAME} fallback={said} /> : !pending.some((item) => isBoardItem(item.id)) && said}
-      {waits && placed.why === 'blocked' && !controlled && <p className="m-0 text-ui-sm text-fg-muted">{STATUS.waitsThere}</p>}
     </>
   );
 }

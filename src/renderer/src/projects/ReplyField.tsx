@@ -6,11 +6,11 @@ import { STATUS } from './copy';
 import { SendIcon } from './icons';
 import { sendReply, useReply, writeReply } from './reply';
 
-export function ReplyField({ id, title }: { id: AppSessionId; title: string }) {
+export function ReplyField({ id, title, waits }: { id: AppSessionId; title: string; waits: boolean }) {
   const { value, sending, told } = useReply(id);
   const controls = useSessionControls(id);
   const send = controls?.capability('send') ?? null;
-  if (send === null || !send.available) return <p className="m-0 text-ui-sm text-fg-muted">{send === null ? STATUS.noReply(heldWords(id)) : send.reason}</p>;
+  if (send === null || !send.available) return <p className="m-0 text-ui-sm text-fg-muted">{send === null ? STATUS.noReply(heldWords(id), waits) : send.reason}</p>;
   return (
     <form
       onSubmit={(event) => {
