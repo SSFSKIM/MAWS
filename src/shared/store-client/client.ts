@@ -1,6 +1,8 @@
-// Every call of the store's member routes (Z4: apps/org-protocol/src/store-member.ts and store-session.ts), as the
-// page makes them (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M4). Each asks the site's own origin,
-// which hands it to the hub's Worker untouched; the session's cookie is the hub's, which the page never sees.
+// Every call of the store's member routes (Z4: apps/org-protocol/src/store-member.ts and store-session.ts), as a member's
+// surface makes them: Fleet Web's page, for which this was written (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-
+// fleet-web.md, M4), and the app's main process (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 1).
+// How a call reaches the hub is the surface's `StoreTransport`. The page asks its site's own origin, which hands the
+// call to the hub's Worker untouched; its session's cookie is the hub's, which the page never sees.
 //
 // What comes back is held to Z4's guards: an answer out of its shape is the hub's fault and is no answer. A refusal is
 // read by its `error`, and a `401 no-session` by its `detail` (the hub gives one always): `not-yours` says Access signed
@@ -55,34 +57,12 @@ export type FeedSocket = {
   listen(on: { message(text: string): void; closed(code: number): void }): void;
 };
 
-/** How the page reaches its own origin: a fetch, and the feed's socket once it is open. */
+/** How a surface reaches the store: a fetch, and the feed's socket once it is open. */
 export type StoreTransport = {
   fetch(path: string, init: RequestInit): Promise<Response>;
-  /** Opens a WebSocket at `path` of the site's `wss://` origin; rejects when it closes before it opened. */
+  /** Opens a WebSocket at `path`; rejects when it closes before it opened. */
   connect(path: string): Promise<FeedSocket>;
 };
-
-/** The browser's own: same-origin, never redirected, never cached. */
-export function browserTransport(): StoreTransport {
-  return {
-    fetch: (path, init) => fetch(path, { credentials: 'same-origin', redirect: 'manual', cache: 'no-store', ...init }),
-    connect: (path) =>
-      new Promise((resolve, reject) => {
-        const socket = new WebSocket(`wss://${location.host}${path}`);
-        let open = false;
-        let on: Parameters<FeedSocket['listen']>[0] | null = null;
-        socket.addEventListener('open', () => {
-          open = true;
-          resolve({ send: (text) => socket.send(text), close: () => socket.close(), listen: (listener) => void (on = listener) });
-        });
-        socket.addEventListener('message', (event) => on?.message(String(event.data)));
-        socket.addEventListener('close', (event) => {
-          if (open) on?.closed(event.code);
-          else reject(new StoreUnreachable(`${path}: the feed closed before it opened (${event.code})`));
-        });
-      }),
-  };
-}
 
 /** A refusal the hub (or the site's Worker) answered: its status and its body's `error`, with what else it said. */
 export class StoreRefused extends Error {
@@ -204,12 +184,15 @@ export class StoreClient {
   }
 
   /** The bytes a record names, read whole from the store's bytes route for that record: for the page to decode itself
-   * (a sheet's reference), never to draw as a document. A picture or a video is drawn from the route's address. */
-  async fileBytes(ref: string, sha256: Hex64, at: { kind: string; record: string }): Promise<Uint8Array> {
+   * (a sheet's reference), never to draw as a document. A picture or a video is drawn from the route's address. `page`:
+   * these bytes of the file alone (the app's main process reads a file for its windows in pages). */
+  async fileBytes(ref: string, sha256: Hex64, at: { kind: string; record: string }, page?: { offset: number; length: number }): Promise<Uint8Array> {
     const path = storeFilePath(ref, sha256, at);
-    const response = await this.#answer(path, {}, {});
+    const response = await this.#answer(path, page === undefined ? {} : { headers: { range: `bytes=${page.offset}-${page.offset + page.length - 1}` } }, {});
     if (!response.ok) throw await this.#refused(path, response, {});
-    return new Uint8Array(await response.arrayBuffer());
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (page !== undefined && (response.status !== 206 || bytes.length !== page.length)) throw new StoreUnreachable(`${path}: not the page asked for`);
+    return bytes;
   }
 
   cancel(ref: string, key: string): Promise<StorePressView> {
