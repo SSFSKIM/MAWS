@@ -92,8 +92,10 @@ export interface SessionsState {
   // machines.md): a listed row follows the hub's listing, which arrives seconds after an act made here on another
   // machine's session. What this window did to an address (archived it; gave it a title) is kept for this run and applied
   // where `applyRows` builds the listings, until a listing newer than the one held at the act replaces it, or an unarchive
-  // made here clears the archive. A record of another machine's held at the address is written the same at the act, with
-  // no revision, so what that machine says next still replaces it (a kept record's feed may have closed with its tab).
+  // made here clears the archive. A newer listing shows an archived session again and keeps the archive's note: it may only
+  // have been on its way at the act, and once it is withdrawn the archived list files the session by it. A record of
+  // another machine's held at the address is written the same at the act, with no revision, so what that machine says next
+  // still replaces it (a kept record's feed may have closed with its tab).
   acted: ReadonlyMap<AppSessionId, ActedHere>;
   noteArchived(appSessionId: AppSessionId): void;
   noteRenamed(appSessionId: AppSessionId, title: string): void;
@@ -116,7 +118,7 @@ export interface ActedHere {
   archived: boolean;
   title: string | null;
   listedAt: number;
-  hidden: ListedSession | null; // the listing an archive took out, given back at an unarchive made here
+  hidden: ListedSession | null; // the listing an archive took out, or the last one after it: given back at an unarchive made here
 }
 
 // P5 O8 M2: a listed session is a `RemoteRow` with its address, never a `SessionRecord`: a listing has no directory, model,
@@ -313,8 +315,10 @@ export function createSessionsStore() {
             const appId = addressOf(row.machine, row.session as AppSessionId);
             const entry: ListedSession = { ...row, appId };
             const note = acted.get(appId); // the UX wave, U9: what this window did, until a newer listing says otherwise
-            if (note !== undefined && row.revision > note.listedAt) acted.delete(appId);
-            else if (note?.archived === true) {
+            if (note !== undefined && row.revision > note.listedAt) {
+              if (note.archived) acted.set(appId, { ...note, title: null, hidden: entry });
+              else acted.delete(appId);
+            } else if (note?.archived === true) {
               acted.set(appId, { ...note, hidden: entry });
               continue;
             } else if (note?.title != null) entry.title = note.title;
@@ -335,7 +339,8 @@ export function createSessionsStore() {
           const { listed, acted, records } = get();
           const listing = listed.get(appSessionId);
           const prior = acted.get(appSessionId);
-          const note: ActedHere = { archived: prior?.archived ?? false, title, listedAt: listing?.revision ?? prior?.listedAt ?? -1, hidden: prior?.hidden ?? null };
+          const away = prior?.archived === true && listing === undefined; // one listed again is archived no more
+          const note: ActedHere = { archived: away, title, listedAt: listing?.revision ?? prior?.listedAt ?? -1, hidden: away ? prior.hidden : null };
           set({
             acted: new Map(acted).set(appSessionId, note),
             ...(listing === undefined ? {} : { listed: new Map(listed).set(appSessionId, { ...listing, title }) }),
