@@ -63,6 +63,8 @@ function standInHub() {
     instead: (() => null) as (what: string) => Response | Error | null,
     /** What the next requests are answered, once it is there. */
     late: null as Promise<Response> | null,
+    /** What the answer to a request, taken already, waits for. */
+    holding: (() => null) as (what: string) => Promise<void> | null,
     machines: [
       { ref: LOCAL, name: 'this', store: true },
       { ref: STUDIO, name: 'studio', store: true },
@@ -112,7 +114,9 @@ function standInHub() {
       const { press } = JSON.parse(new TextDecoder().decode(init!.body as Uint8Array)) as { press: { key: string; record: string } };
       hub.arriving();
       hub.presses.set(press.key, { fate: { key: press.key, state: 'waiting' }, record: press.record, parts: 0 });
-      return answer(view(press.key), 201);
+      const taken = answer(view(press.key), 201);
+      await hub.holding(what);
+      return taken;
     }
     if (rest.startsWith('bytes/')) return new Response(new Uint8Array([1, 2, 3]), { status: 206, headers: { 'x-desk-build': 't' } });
     const [, press, cancel] = /^presses\/([^/?]+)(\/cancel)?/.exec(rest) ?? [];
@@ -410,6 +414,27 @@ describe('its life', () => {
     }
   });
 
+  it('closed before the session has been read, judges it once it has', async () => {
+    const first = start();
+    await ready(first);
+    await done(first);
+    await first.store.close();
+    for (const out of [false, true]) {
+      let read!: () => void;
+      const next = start(standInHub(), { session: null, more: { loaded: new Promise<void>((resolve) => void (read = resolve)) } });
+      next.standing.is = 'out'; // as a session not read yet says
+      next.session.changed();
+      const closed = next.store.close();
+      await beat();
+      expect(file()!.acts).toHaveLength(1);
+      next.standing.is = out ? 'out' : 'in';
+      read();
+      await closed;
+      expect(file()?.acts.length ?? 0).toBe(out ? 0 : 1);
+    }
+    expect(onDisk()).toBe('');
+  });
+
   it('closed in the middle of a sign-out the session has not told of yet, erases the file', async () => {
     const rig = start();
     await ready(rig);
@@ -559,6 +584,26 @@ describe('an act', () => {
     await beat();
     expect(rig.hub.asked.filter((a) => a.endsWith('/presses'))).toEqual([]);
     expect(onDisk()).toBe('');
+  });
+
+  it('refused by its Mac before the hub’s answer to the sending is here, is told once', async () => {
+    const rig = start();
+    await ready(rig);
+    const pressed = line();
+    let answer!: () => void;
+    rig.hub.holding = (what) => (what.endsWith('/presses') ? new Promise((resolve) => void (answer = resolve)) : null);
+    const sent = rig.store.press(act(pressed));
+    await until(() => rig.hub.presses.size === 1, 'the press taken');
+    rig.verdict('t1', stale, pressed);
+    const [told] = await until(() => rig.store.held().untold.length > 0 && rig.store.held().untold, 'the refusal told');
+    rig.store.told(told!.press);
+    rig.hub.holding = () => null;
+    answer();
+    expect((await sent).sent).toBe('recorded');
+    rig.hub.sockets[0]!.hint({ t: 'press', machine: STUDIO, key: told!.press });
+    await beat();
+    expect(rig.store.held().untold).toEqual([]);
+    expect(file()!.acts).toEqual([]);
   });
 
   it('waiting still is not forgotten at a window’s word that it told it', async () => {

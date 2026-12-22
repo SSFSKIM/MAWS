@@ -306,10 +306,11 @@ class Run {
   judge(): void {
     if (this.#over || !this.copy.rostered()) return;
     for (const act of this.file.acts()) {
-      if (this.untold.has(act.press) || this.#sending.has(act.press) || this.#refused.has(act.press)) continue;
+      if (this.untold.has(act.press) || this.#refused.has(act.press)) continue;
       const fate = this.copy.fate(act.machine, act.press);
+      // Its Mac may have answered before the hub's own answer to the sending of it is here.
       if (fate?.state === 'answered') this.#end(act, fate);
-      else if (fate === null && !this.#unknown.has(act.press)) this.#ask(act);
+      else if (fate === null && !this.#sending.has(act.press) && !this.#unknown.has(act.press)) this.#ask(act);
     }
   }
 
@@ -699,11 +700,15 @@ export function createStore(deps: StoreDeps): Store {
       offWake?.();
       end();
       if (reopen !== null) clearTimeout(reopen);
-      // A sign-out under way is known before the session tells of it.
-      if (loaded && deps.standing() === 'out') erase();
-      // A file being opened takes what the links said meanwhile, and is then let go.
+      // Signed out, or a sign-out under way, which is known before the session tells of it; and never judged before the
+      // session has been read, which its own close waits for too.
+      await deps.loaded.catch(() => {});
+      if (deps.standing() === 'out') erase();
+      // A file being opened takes what the links said meanwhile. It is let go once its writes have ended, so a removal the
+      // hub answers until then still erases it.
       await filing;
-      leave();
+      await keeping?.file?.close();
+      release();
       await filing;
     },
   };
