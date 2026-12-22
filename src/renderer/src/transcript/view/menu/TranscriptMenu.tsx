@@ -179,7 +179,7 @@ function MenuAt({ opened, onClose }: { opened: Opened; onClose: () => void }) {
           collisionPadding={8}
           aria-label={COPY.name}
           aria-labelledby={undefined}
-          className={`relative z-50 w-64 ${BOX}`}
+          className={`relative z-50 w-64 ${BOX} has-data-[mod-rows=over]:rounded-t-none has-data-[mod-rows=under]:rounded-b-none`}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             const here = document.activeElement;
@@ -232,7 +232,8 @@ function Added({ box, children }: { box: RefObject<HTMLDivElement | null>; child
       role="group"
       data-mod-rows={place?.over ? 'over' : 'under'}
       style={place === null ? { visibility: 'hidden' } : { maxHeight: place.room }}
-      className={`absolute -inset-x-px overflow-y-auto ${place?.over ? 'bottom-full -mb-px' : 'top-full -mt-px'} ${BOX}`}
+      // joined to the box along one line: its shadow falls everywhere but on the box
+      className={`absolute -inset-x-px overflow-y-auto ${BOX} ${place?.over ? 'bottom-full rounded-b-none [clip-path:inset(-3rem_-3rem_0_-3rem)]' : 'top-full rounded-t-none [clip-path:inset(0_-3rem_-3rem_-3rem)]'}`}
     >
       {children}
     </div>
