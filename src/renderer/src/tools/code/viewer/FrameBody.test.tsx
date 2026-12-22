@@ -18,6 +18,7 @@ import { useFiles } from '../files/store';
 import { openFile } from '../open-file';
 import { FileViewer } from './FileViewer';
 import { useViewer } from './viewer-store';
+import { showing } from '../../../test-support/spaces';
 
 // What the HTML frame is given, prop by prop (decision 13: no bridge): the real frame, drawn through a recorder.
 const htmlProps = vi.hoisted(() => [] as Record<string, unknown>[]);
@@ -58,7 +59,7 @@ beforeEach(() => {
   installResizeObserver();
   useViewer.getState().reset();
   useFiles.getState().reset();
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
   htmlProps.splice(0);
 });
 afterEach(() => {
@@ -137,17 +138,17 @@ describe('what a framed file’s body draws', () => {
     expect(body().querySelector('iframe')).not.toBe(first);
   });
 
-  it('a PDF’s URL ends in the side tab’s fragment beside the chat and in the main tab’s in the main area, and a move makes a new element with the other', async () => {
+  // Session tabs (2026-12-22, Binding 1): it does not go by the place, so a move keeps the frame (`files/tabs.test.tsx`)
+  it('a PDF’s URL ends in one fragment in a tab of Files and in another in a tab of its own, from the same token', async () => {
     const main = disk();
-    const view = show(PDF, 'side');
+    show(PDF, 'side');
     await drawn();
     const url = frameUrl(main.issued[0]!, 'ledger.pdf');
     const beside = body().querySelector('iframe')!;
     expect(beside.getAttribute('src')).toBe(`${url}#toolbar=0&navpanes=0`);
-    view.rerender(<FileViewer tab={fileTab(PDF)} host="main" />);
-    const inMain = body().querySelector('iframe')!;
-    expect(inMain.getAttribute('src')).toBe(`${url}#navpanes=0`);
-    expect(inMain).not.toBe(beside);
+    cleanup();
+    show(PDF, 'main');
+    await waitFor(() => expect(body().querySelector('iframe')?.getAttribute('src')).toBe(`${url}#navpanes=0`));
     await settle();
     expect(main.callsOf('layout.frameFile')).toHaveLength(1);
     expect(main.released()).toEqual([]);

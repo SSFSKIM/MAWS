@@ -1,0 +1,47 @@
+// The chats not started yet that hold something of the person's (session tabs, 2026-12-22, "The rest of the behavior"): one
+// with a draft, a first message held back, or a tab beside it has a row among the working sessions, titled by its draft,
+// until it is sent or discarded, so it is always reachable, whether or not its space is shown. A chat with nothing in it
+// and nothing beside it has none; it goes by itself.
+import { useMemo } from 'react';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { SetupIntent } from '@shared/sessions/intent';
+import { plainTextOf } from '../composer/editor/serialize';
+import type { ComposerDoc } from '../composer/editor/doc';
+import { readable, useWhileShown } from '../app/shown';
+import { sessionRow, useUnstartedRevision, workOf } from '../keymap/actions-runtime';
+import { isEmptyDraft } from '../sessions/setup-actions';
+import { NEW_CHAT } from '../sessions/title';
+import { useSetup } from '../sessions/store';
+import { useLayout } from '../stores/layout';
+import { selectListRecords, useSessions } from '../stores/sessions';
+import { CHATS, type GroupKey } from '../triage/places';
+
+const sessionsStore = readable(useSessions);
+
+export interface DraftAt { id: AppSessionId; title: string; group: GroupKey; at: number }
+
+const firstLine = (text: string): string => text.split('\n').map((line) => line.trim()).find((line) => line !== '')?.slice(0, 200) ?? '';
+
+export function draftTitle({ draft, message }: Pick<SetupIntent, 'draft' | 'message'>): string {
+  const typed = draft === null ? '' : firstLine(plainTextOf(draft.doc as ComposerDoc));
+  return typed || firstLine(message?.display ?? '') || NEW_CHAT;
+}
+
+// A side thread's and another machine's request are no chats the person left.
+const own = (intent: SetupIntent): boolean => intent.kind === 'create' && intent.lineage === undefined && intent.launchedBy === undefined;
+
+/** Every such chat, the one touched last first. */
+export function useDrafts(): readonly DraftAt[] {
+  const intents = useSetup((s) => s.intents);
+  const records = useWhileShown(sessionsStore, (s) => selectListRecords(s).records); // the list's records, which no append moves
+  const beside = useLayout((s) => [...intents.values()].flatMap((intent) => (own(intent) && workOf(intent.appSessionId, s).length > 0 ? [intent.appSessionId] : [])).join('\n'));
+  const revision = useUnstartedRevision();
+  return useMemo(() => {
+    void revision; // a project chosen in a chat files it anew
+    const kept = new Set(beside.split('\n'));
+    return [...intents.values()]
+      .filter((intent) => own(intent) && !records.has(intent.appSessionId) && (!isEmptyDraft(intent.draft) || intent.message !== null || kept.has(intent.appSessionId)))
+      .map((intent) => ({ id: intent.appSessionId, title: draftTitle(intent), group: (sessionRow(intent.appSessionId) ?? CHATS) as GroupKey, at: Date.parse(intent.updatedAt) }))
+      .sort((a, b) => b.at - a.at);
+  }, [intents, records, beside, revision]);
+}

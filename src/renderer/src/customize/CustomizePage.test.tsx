@@ -30,6 +30,7 @@ import { NO_CHOICES, useDiscoverStore } from './discover/store';
 import { item } from './discover/test-items';
 import { openCustomize, openDiscover, openMine, useCustomizeProject } from './open';
 import { useCustomizePage } from './page';
+import { showing } from '../test-support/spaces';
 
 const A = at('project-quay' as ProjectId);
 const B = at('project-dock' as ProjectId);
@@ -162,7 +163,7 @@ beforeEach(() => {
   window.maws = bridge;
   useSessions.setState({ projects: new Map([[A, project(A, 0, { name: 'Quay', directory: QUAY })], [B, project(B, 1, { name: 'Dock', directory: DOCK })]]), records: new Map(), engine: new Map() });
   useCustomizeProject.setState({ projectId: A }, true);
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
 });
 afterEach(() => {
   cleanup();
@@ -171,7 +172,7 @@ afterEach(() => {
   resetCatalogStore();
   useSessions.setState({ projects: new Map(), records: new Map(), engine: new Map() });
   useCustomizeProject.setState({ projectId: undefined }, true);
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   useLibraryStore.setState(useLibraryStore.getInitialState());
   useDiscoverStore.setState({ plugins: NO_CHOICES, skills: NO_CHOICES, connectors: NO_CHOICES });
   useCustomizePage.setState(useCustomizePage.getInitialState(), true);

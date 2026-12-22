@@ -130,6 +130,7 @@
 "commands.pty.attach.output":[".info.appSessionId AppSessionId",".info.ptyId PtyId"],
 "commands.pty.checkpoint.input":[".ptyId PtyId"],
 "commands.pty.foreground.input":[".ptyId PtyId"],
+"commands.pty.idle.input":[".ptyId PtyId"],
 "commands.pty.kill.input":[".ptyId PtyId"],
 "commands.pty.list.output":[".ptys[].appSessionId AppSessionId",".ptys[].ptyId PtyId"],
 "commands.pty.listFor.input":[".appSessionId AppSessionId"],

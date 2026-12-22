@@ -48,7 +48,7 @@ export function BlockedCard({ appSessionId }: { appSessionId: AppSessionId }) {
 
 function BlockedLine({ appSessionId, block }: { appSessionId: AppSessionId; block: BlockedEntry }) {
   const show = () => {
-    if (!sessionsInFront().includes(appSessionId)) useLayout.getState().openSession(appSessionId); // its tab, or the focused pane's place
+    if (!sessionsInFront().includes(appSessionId)) useLayout.getState().goToChat(appSessionId); // its conversation in view, whatever its space showed last
     useTranscriptStore.getState().jumpTo(appSessionId, block.cell, { align: 'center', ...(block.turnId !== null && { turnId: block.turnId }) });
   };
   return (

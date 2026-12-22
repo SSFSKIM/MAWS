@@ -1077,8 +1077,8 @@ test('(h) G4, inverted: after a keep-quit the restored terminal is the same live
     await expect.poll(async () => (shell = (await alive(first.page))[0]) !== undefined, { timeout: 15_000, message: 'a shell for the session' }).toBe(true);
     const { label, ptyId, pid: shellPid } = shell!;
     await expect.poll(async () => {
-      const layout = value(await invoke(first.page, 'layout.get', { key: `panel.${await addressed(first.page, id)}` })).value as { tabs: { id: string }[] } | null;
-      return layout?.tabs.map((t) => t.id) ?? [];
+      const space = value(await invoke(first.page, 'layout.get', { key: `space.${await addressed(first.page, id)}` })).value as { side: { tabs: { id: string }[] } } | null;
+      return space?.side.tabs.map((t) => t.id) ?? [];
     }, { message: 'the tab reaches layout.json' }).toContain(label);
     value(await invoke(first.page, 'pty.write', { ptyId, data: `${held}; echo m7-closed-$((40+2)); : > ${shellQuoted(ended[0])}\n` }));
     const writer = value(await invoke(first.page, 'pty.spawn', { appSessionId: id, label: 'm7-writer', cwd: s.repo, cols: 80, rows: 24, shell: '/bin/sh', args: [], command: `${held}; head -c ${WRITTEN} /dev/zero | tr '\\0' x; echo; echo m7-end-$((40+2)); : > ${shellQuoted(ended[1])}` }));
@@ -1567,7 +1567,7 @@ test('(n) perf-under-load M14: the session on screen stays live; idle in a backg
     const { pid } = await statusOf(page, id);
     expect(pid, 'a live engine has a pid').not.toBeNull();
 
-    // a New chat in front: the session's tab is in the strip, not on screen, and it is released as idle
+    // a New chat in front: the session's tab is in its own space, not on screen, and it is released as idle
     await newChatTab(page, s.repo);
     await expect.poll(() => exits(s, id).at(-1)?.frame.reason, { timeout: IDLE_MS + 20_000, message: 'the session in a background tab is released as idle' }).toBe('idle');
     const row = await rowOf(page, id);

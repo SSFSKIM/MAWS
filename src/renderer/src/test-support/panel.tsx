@@ -3,7 +3,6 @@
 // the two writers spied, and a reset of every store the host reads. Imported only by happy-dom suites.
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act } from '@testing-library/react';
-import { useMemo } from 'react';
 import { vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, MawsBridge, PreloadBridge } from '@shared/ipc/schema';
@@ -22,6 +21,7 @@ import type { PanelTool, PanelToolInit } from '../panel/tool';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { useShellView } from '../app/shell-view';
+import { TabBodies } from '../shell/tab-bodies';
 
 // P5 O6 M2: the page's ids, addresses on the test machine (test/support/machine.ts)
 export const A = at('app-a' as AppSessionId);
@@ -91,8 +91,7 @@ export const mainShowing = (...ids: AppSessionId[]): Strip => {
 // The host as C5's region hands it its props, with `onChange` recorded per call.
 export const onChangeCalls: { appSessionId: AppSessionId | null; next: PanelSessionState }[] = [];
 export function TestHost() {
-  const main = useLayout((s) => s.main);
-  const appSessionId = useMemo(() => shownSession(main), [main]);
+  const appSessionId = useLayout((s) => shownSession(s));
   const pinned = useLayout((s) => s.panelPinned);
   const own = useLayout((s) => (appSessionId ? s.panelBySession.get(appSessionId) : undefined));
   const activeNoSession = useLayout((s) => s.panelActiveNoSession);
@@ -111,10 +110,13 @@ export function TestHost() {
     },
     onToggleMaximize() {},
   };
+  // The bodies are the shell's (`TabBodies`), so a tool hears whether its place is on screen, as in the app.
   // The summary's Background work reads through TanStack Query, as under App.tsx's provider.
   return (
     <QueryClientProvider client={queryClient}>
-      <PanelHost {...props} />
+      <TabBodies>
+        <PanelHost {...props} />
+      </TabBodies>
     </QueryClientProvider>
   );
 }
@@ -157,7 +159,14 @@ export function resetPanelStores(opts: { hydrated?: boolean } = {}): void {
   useLayout.setState({
     ...ORIGINAL,
     regions: LAYOUT_DEFAULTS.regions,
+    shown: A,
     main: mainShowing(A),
+    spaces: new Map(),
+    recent: [A],
+    focusedPlace: 'main',
+    focusedGroup: 'upper',
+    mainPins: [],
+    panelHome: [],
     panelPinned: [],
     panelBySession: new Map(),
     panelActiveNoSession: null,
@@ -205,6 +214,10 @@ export function heldBridge(values: Record<string, unknown>) {
       }
       if (name === 'layout.set') {
         sets.push({ key: input.key, value: input.value });
+        return { ok: true, value: undefined };
+      }
+      if (name === 'layout.commit') { // one write of the file: each of its keys as a write of its own
+        sets.push(...(input as unknown as { entries: { key: string; value: unknown }[] }).entries);
         return { ok: true, value: undefined };
       }
       throw new Error(`unexpected ${name}`);

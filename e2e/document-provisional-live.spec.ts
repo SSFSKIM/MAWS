@@ -4,7 +4,7 @@
 // patched, D-1) under a scratch CLAUDE_CONFIG_DIR under /tmp (as e2e/document-live.spec.ts runs it, whose session
 // helpers this file repeats), through ClaudeUsage's relay, in default permission mode, every permission given through
 // the request card. The document is S7's 200-page seed (e2e/support/document-seed.ts) written through the host's perf
-// seam (MAWS_DOCUMENT_PERF=1), open in the panel's Artifacts tool beside the session. One session, asked in its composer:
+// seam (MAWS_DOCUMENT_PERF=1), open in the right sidebar beside the session. One session, asked in its composer:
 //   1. reads the document once and makes a small warm-up edit of its first block (the card's "Allow for this session");
 //   2. in ONE `artifact_edit` call replaces that block's sentence with a long one, while the test composes Korean in
 //      another paragraph from the prompt's send until the call's answer is in the journal;
@@ -321,7 +321,6 @@ test('the live run: the agent’s edit on a 200-page document is seen as it is w
       }, { timeout: 30_000 })
       .toBe(true);
     const pane = page.locator('[data-region="main"] [data-pane="0"]');
-    const panel = page.locator('[data-region="panel"]');
     await (await sidebarRow(page, { appSessionId: id })).click();
     await page.mouse.move(700, 20);
     await expect(pane.locator(`[data-composer="${await addressed(page, id)}"]`)).toBeVisible();
@@ -334,9 +333,8 @@ test('the live run: the agent’s edit on a 200-page document is seen as it is w
     const seeded = await seam.seed(artifact.id, seed.state);
     note(`the document: ${artifact.id} "${TITLE}", seeded with ${seed.stats.topBlocks} top blocks (${seed.stats.words} words, ${seed.stats.sections} sections) at revision ${seeded.revision}`);
 
-    // the document in the panel's Artifacts tool beside the composer
-    await openArtifactInPanel(page, artifact.id);
-    const record = panel.locator(`[data-artifact-record="${artifact.id}"]`);
+    // the document in a tab of the right sidebar, beside the composer
+    const record = await openArtifactInPanel(page, artifact.id);
     const editor = record.locator('.ds-doc .ProseMirror[data-editor="live"]');
     await expect(editor).toBeVisible({ timeout: 30_000 });
     await expect(editor.locator(`[data-id="${BLOCK}"]`)).toContainText('Start.', { timeout: 30_000 });
@@ -344,7 +342,7 @@ test('the live run: the agent’s edit on a 200-page document is seen as it is w
     const PROMPTS = promptsFor(artifact.id, start);
     note(`the first block ${BLOCK} reads ${JSON.stringify(start)} as seeded`);
     // the two blocks the run reads (each sample of all 1,455 would weigh about 0.7 MB)
-    const seen = await recordDrawing(page, `[data-region="panel"] [data-artifact-record="${artifact.id}"] .ds-doc .ProseMirror[data-editor="live"]`, { blocks: [BLOCK, OTHER] });
+    const seen = await recordDrawing(page, `[data-region="panel"] [data-artifact-tab="${artifact.id}"] .ds-doc .ProseMirror[data-editor="live"]`, { blocks: [BLOCK, OTHER] });
 
     const spec = { ...launchDefaults(id as AppSessionId, sc.repo), model: MODEL, permissionMode: 'default' as const, subagentModel: 'haiku', maxBudgetUsd: CAP_USD };
     expect(value(await invoke(page, 'session.launch', { spec }))).toMatchObject({ status: 'launching' });

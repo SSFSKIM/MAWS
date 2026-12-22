@@ -36,6 +36,9 @@ import { persistLayout } from './stores/layout';
 import { useSettings } from './stores/settings';
 import { usePeople } from './stores/people'; // P5 O8 M5
 import { connectTriageUndo } from './triage/acts';
+import { connectArchivedRest } from './sessions/archived-rest';
+import { connectElsewhere } from './shell/elsewhere';
+import { registerArtifactRemoval } from './shell/unsaved';
 import { SnoozeMenuHost } from './triage/SnoozeMenu';
 import { connectTriage } from './triage/store';
 import { connectTakeHidden } from './sidebar/take-hidden';
@@ -149,7 +152,6 @@ import { connectBrowserAgent } from './tools/browser/agent/connect';
 import { registerTranscriptActions as registerBrowserAgentTranscriptActions } from './transcript';
 // E4c end
 // P3-L start
-import { registerArtifactTabs } from './library/ArtifactTab';
 import { openArtifactTab, showOpenArtifactTab, undeleteSessionArtifact } from './library/actions'; // P3-F wave S (F14); UX wave U6d: showOpenArtifactTab; UX wave U10b: undeleteSessionArtifact
 import { artifactsTool, openArtifactInPanel } from './tools/artifacts/ArtifactsTool';
 import { registerByteViewers } from './tools/artifacts/viewers/register';
@@ -241,6 +243,9 @@ export function App() {
   useEffect(() => void usePeople.getState().load(), []); // P5 O8 M5: the sidebar's People toggles, read once
   useEffect(() => connectTriage(ipc), []); // the attention sidebar: what the person did with each session
   useEffect(() => connectTriageUndo(), []);
+  useEffect(() => connectArchivedRest(), []); // session tabs, 2026-12-22
+  useEffect(() => connectElsewhere(), []);
+  useEffect(() => registerArtifactRemoval(), []);
   useEffect(() => connectTakeHidden(ipc), []); // what an earlier build hid from its sidebar, once, as snoozed
   useEffect(() => void useSidebarView.getState().load(), []); // how the person left the sidebar
   // Tool registration is the panel host's line (ruling O2). Never unregistered: a registration's disposer closes the
@@ -391,7 +396,6 @@ export function App() {
   // P3-L start: the library store reads main's index again at every committed change (`library.changed`), and the
   // `artifact` tab kind's handlers
   useEffect(() => connectLibrary(), []);
-  useEffect(() => registerArtifactTabs(), []); // an `artifact` tab with unsaved changes is not replaced by a session
   useEffect(() => registerSlot('artifactsLibrary', Library), []); // the Artifacts tab's library, in P3-G's slot
   useEffect(() => registerByteViewers(), []); // M5b: the html and file viewers on maws-artifact:, and their frames' console
   // P3-L end

@@ -90,12 +90,12 @@ import { ipc } from '../../../ipc/client';
 import { remoteStandingOf } from '../../../lane-b/remote-standing';
 import { useLayout } from '../../../stores/layout';
 import { useMachines } from '../../../stores/machines';
-import { allTabs } from '../../../stores/layout-model';
+import { toast } from '../../../stores/notices';
 import type { MachineRef } from '@shared/machine/ref';
 import { machineOf } from '@shared/machine/address';
 import { openedThere, outsideUnavailable, ownersOnly, takesRemoteRoute } from '../files/elsewhere'; // UX wave U6f
 import { useFiles, type WatchHold } from '../files/store';
-import { sideFileKeys } from '../files/tabs'; // UX wave U6b-1
+import { changingHolders, heldFiles } from '../files/tabs';
 import { dirname, sameFile } from '../files/tree';
 import { EDITOR_COPY, REFUSAL, VIEWER_COPY } from '../copy';
 import { CODE_CAP, kindOf, type ViewerKind } from './kinds';
@@ -103,6 +103,7 @@ import { failureOf, type FileFailure } from './notice'; // UX wave U6b-4b
 import { following, linkedCount } from '../follow'; // UX wave U6b-4c
 
 export const VIEWER_ENTRIES_MAX = 20;
+const NO_WATCH = -1; // no watch's number (`WatchHold.generation`): a file whose folder nobody watches for it yet
 
 // P3-L (M6b fix wave 2, Decision Log 36i): a File artifact's file read by the artifact alone (`library.read`, main
 // resolving its path), for an artifact no session made: no session, so no watch and no write.
@@ -114,7 +115,7 @@ export interface ArtifactRead {
 
 export interface ViewerEntry {
   tabId: string;
-  appSessionId: AppSessionId | null; // null: read by `artifact` alone (P3-L M6b fix wave 2)
+  appSessionId: AppSessionId | null; // null: read by `artifact` alone (P3-L M6b fix wave 2), or its session was removed (`sessionless`)
   artifact: ArtifactRead | null; // P3-L (M6b fix wave 2)
   path: string;
   status: 'loading' | 'ready' | 'error';
@@ -170,6 +171,9 @@ export interface ViewerEntry {
 export function matchesWorkingFile(entry: ViewerEntry): boolean {
   return !entry.dirty && !entry.saving && !entry.removed && entry.theirs === null && entry.diskUnusable === null;
 }
+
+/** A file whose session was removed with edits in it: nothing reads or writes its path any more, so a save is a new file the person chooses, until another session opens the file and takes it over. */
+export const sessionless = (entry: Pick<ViewerEntry, 'appSessionId' | 'artifact'>): boolean => entry.appSessionId === null && entry.artifact === null;
 
 // UX wave U6b-2 (Interfaces §E): what a framed file's tab draws.
 export interface ReadyFrame {
@@ -238,6 +242,9 @@ export interface ViewerStore {
   keepMine(tabId: string): void; // adopt theirs as the baseline, the document standing
   compare(tabId: string): void; // the notice becomes the merge view
   setDirty(tabId: string, dirty: boolean): void; // the code view's report
+  // The session the file is read and saved under is removed: `to`, whose space shows the file too, takes it, read again when
+  // shown; with none it is `sessionless`. Its document, undo and scroll stay.
+  leaveSession(tabId: string, from: AppSessionId, to: AppSessionId | null): void;
   setSaveError(tabId: string, message: string | null): void;
   saveAll(): Promise<UnsavedFailure[]>; // M5: every dirty tab saved at once; the ones not clean afterwards
   // E5 end
@@ -256,9 +263,6 @@ export interface ViewerStore {
   readAdmission(appSessionId: AppSessionId, real: string): void;
   // UX wave U6b-1 (sequence 6): the prune, run by the side tabs' one subscriber (`files/tabs.ts`) when they change
   prune(): void;
-  // UX wave U6b-1 (Decision 20b): a key on its way between two views (a move) is kept out of the ownership prune and the
-  // cap until its next mount, or until no tab holds it
-  holdKey(key: string): void;
   // UX wave U6b-2 (Interfaces §E)
   frameFailed(token: string): void;
   frameUnplayable(tabId: string): void;
@@ -385,7 +389,7 @@ export function readOnlyWords(entry: ViewerEntry, standing?: RemoteStanding | nu
   return reason === null ? null : EDITOR_COPY.readOnly[reason];
 }
 
-async function settled<N extends 'files.read' | 'files.write' | 'files.writeOutside' | 'library.read' | 'layout.frameFile' | 'layout.releaseFrame'>(call: Promise<CommandResult<N>>): Promise<CommandResult<N>> {
+async function settled<N extends 'files.read' | 'files.write' | 'files.writeOutside' | 'layout.saveTextFile' | 'library.read' | 'layout.frameFile' | 'layout.releaseFrame'>(call: Promise<CommandResult<N>>): Promise<CommandResult<N>> {
   try {
     return await call;
   } catch (error) {
@@ -498,7 +502,6 @@ export function createViewerStore(client: MawsBridge) {
   const admittedAt = new Map<string, number>(); // U6e (decision 6): the number of the read whose answer last set the tab's admission
   let lastAsk = 0; // the numbers reads that can set an admission draw when they are sent, rising
   const used = new Map<string, number>();
-  const held = new Set<string>(); // UX wave U6b-1 (Decision 20b): keys on their way between two views
   // UX wave U6b-2: each living entry's ask in flight, from a counter that only grows; whether a read landed while it was
   // out (one more ask after its answer); and whether the entry has given its frame up (`obsolete`: the answer is released
   // on arrival). Through a kind change or a refusal of the same entry the slot is held until the answer comes, so an entry
@@ -544,6 +547,7 @@ export function createViewerStore(client: MawsBridge) {
         return settled(client.invoke('library.read', { ...artifact, ...chunk }, { machine }));
       }
       const { appSessionId } = entry;
+      if (appSessionId === null) return Promise.resolve({ ok: false, error: { code: 'internal', message: EDITOR_COPY.sessionGone } }); // no one reads it: `sessionless`
       const local = appSessionId !== null && machineOf(appSessionId) === client.localMachine;
       const remote = appSessionId !== null && !local && takesRemoteRoute(appSessionId);
       const asking = local || remote ? { named: true as const, ...(entry.agent ? { agent: true as const } : {}), ...(remote ? opens({ appSessionId, path: entry.path }) : {}) } : {};
@@ -581,7 +585,6 @@ export function createViewerStore(client: MawsBridge) {
       incarnations.delete(tabId);
       stale.delete(tabId);
       used.delete(tabId);
-      held.delete(tabId);
       pressedOpen.delete(tabId);
       guards.delete(tabId); // UX wave U6b-4c
       owed.delete(tabId);
@@ -595,19 +598,16 @@ export function createViewerStore(client: MawsBridge) {
       });
     };
 
-    // Entries of tabs the layout no longer holds go; past the bound, the least recently used unmounted ones go. E5: the
-    // bound passes over an entry with unsaved edits or a save in flight; a closed tab's goes (its close guard asked). A
-    // file tab leaves the layout only by a guarded close: a session's removal and hydration keep file tabs (E11 W-D).
-    // UX wave U6b-1 (Decision 20a): a file a side tab holds is open too, whether its tab is in view or not. (20b) A key held
-    // for a move is passed over by both until its next mount; a hold whose key no tab holds any more ends here.
+    // Entries of files no space holds a tab of go, whether the space is shown or not; past the bound, the least recently
+    // used unmounted ones go. E5: the bound passes over an entry with unsaved edits or a save in flight; a closed tab's goes
+    // (its close guard asked).
     const prune = () => {
       const layout = useLayout.getState();
-      const open = new Set([...allTabs(layout.main).map((tab) => tab.id), ...sideFileKeys(layout)]); // W12: every project's tab set
-      for (const key of held) if (!open.has(key)) held.delete(key);
-      for (const tabId of get().entries.keys()) if (!open.has(tabId) && !mounted.get(tabId) && !held.has(tabId)) remove(tabId);
+      const open = new Set(heldFiles(layout).map((file) => file.key));
+      for (const tabId of get().entries.keys()) if (!open.has(tabId) && !mounted.get(tabId)) remove(tabId);
       for (const tabId of views.keys()) if (!get().entries.has(tabId)) views.delete(tabId);
       const idle = [...get().entries.values()]
-        .filter((entry) => !mounted.get(entry.tabId) && !entry.dirty && !entry.saving && !held.has(entry.tabId))
+        .filter((entry) => !mounted.get(entry.tabId) && !entry.dirty && !entry.saving)
         .map((entry) => entry.tabId)
         .sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0));
       while (get().entries.size > VIEWER_ENTRIES_MAX && idle.length > 0) remove(idle.shift()!);
@@ -932,7 +932,7 @@ export function createViewerStore(client: MawsBridge) {
     const load = async (tabId: string, reason: 'open' | 'change', cause: LoadCause = 'event') => {
       const incarnation = incarnations.get(tabId);
       const issued = get().entries.get(tabId);
-      if (!issued) return;
+      if (!issued || sessionless(issued)) return;
       patch(tabId, { pending: issued.pending + 1 });
       const running = loadOnce(tabId, reason, cause);
       const generation = generations.get(tabId)!; // drawn by the load as it began
@@ -1102,7 +1102,7 @@ export function createViewerStore(client: MawsBridge) {
 
     // E5: the tab now believes `text` is on disk while its document stands (a save, Keep mine): `baseline` tells the
     // view to keep its document and compare against the new text; `dirty` is settled here too, for a view not mounted.
-    const moveBaseline = (tabId: string, next: { text: string; hash: string } & Partial<ViewerEntry>) => {
+    const moveBaseline = (tabId: string, next: { text: string; hash: string | null } & Partial<ViewerEntry>) => {
       const entry = get().entries.get(tabId);
       if (!entry) return;
       const bytes = utf8Length(next.text);
@@ -1164,13 +1164,33 @@ export function createViewerStore(client: MawsBridge) {
       return true;
     };
 
+    // A sessionless file's save: the system's save dialog, and the document as a new file where the person says. The document
+    // stands, with nothing unsaved; no hash, since what is on the disk at its own path is not known to be this.
+    const saveAs = async (tabId: string, entry: ViewerEntry): Promise<SaveResult> => {
+      const text = documentOf(tabId);
+      if (text === undefined) return 'noop';
+      const incarnation = incarnations.get(tabId);
+      patch(tabId, { saving: true, saveError: null });
+      const answer = await settled(client.invoke('layout.saveTextFile', { defaultName: entry.path.split('/').at(-1)!, text }));
+      if (incarnations.get(tabId) !== incarnation) return 'noop';
+      if (!answer.ok || !answer.value.saved) {
+        patch(tabId, { saving: false, ...(answer.ok ? {} : saveFailureOf(answer.error, false)) });
+        return answer.ok ? 'noop' : 'error';
+      }
+      toast({ level: 'info', text: EDITOR_COPY.savedTo(answer.value.path), actions: [], dismissible: true });
+      // taken over by a session while the dialog was open: its own path is still to be saved
+      if (sessionless(get().entries.get(tabId)!)) moveBaseline(tabId, { text, hash: null, saving: false });
+      else patch(tabId, { saving: false });
+      return 'ok';
+    };
+
     return {
       entries: new Map(),
       wrap: false,
 
       mount(tabId, { appSessionId, path, line, readOnly = false, artifact, agent = false }) {
         used.set(tabId, ++clock);
-        if (!unsubscribe) unsubscribe = useLayout.subscribe((state, prev) => state.main !== prev.main && prune());
+        if (!unsubscribe) unsubscribe = useLayout.subscribe((state, prev) => !changingHolders() && (state.main !== prev.main || state.spaces !== prev.spaces) && prune());
         if (!unfollowStanding) unfollowStanding = useMachines.subscribe(followStanding);
         const entry = get().entries.get(tabId);
         const source = artifact ?? null;
@@ -1191,9 +1211,12 @@ export function createViewerStore(client: MawsBridge) {
             if (onWatch(tabId, hold, incarnation)) void load(tabId, reason);
           });
         };
-        if (entry && entry.path === path && entry.appSessionId !== appSessionId && (unsaved(entry) || entry.saving)) {
-          // E5: unsaved edits survive the tab's move to another session: the old session's hold goes, and the file is
-          // watched and re-read under the new one, the read committing as any change load does.
+        // the text of a file read inside its session's folder, shown now by another session's tab of it
+        const handedOver = entry?.status === 'ready' && entry.frame === null && !entry.named && entry.pin === null && entry.readOnly === readOnly && sameSource(entry.artifact, source);
+        if (entry && entry.path === path && entry.appSessionId !== appSessionId && (unsaved(entry) || entry.saving || handedOver)) {
+          // E5; session tabs, 2026-12-22: the file is one document whichever session's tab shows it, so its unsaved edits,
+          // its undo and its scroll stay: the old session's hold goes, and the file is watched and re-read under the new
+          // one, the read committing as any change load does.
           holds.get(tabId)?.release();
           stale.delete(tabId);
           supersede(tabId);
@@ -1260,7 +1283,6 @@ export function createViewerStore(client: MawsBridge) {
         }
         mounted.set(tabId, (mounted.get(tabId) ?? 0) + 1);
         if (!showing(tabId)) follow(tabId); // group C fix: mounted while hidden, it holds no watch (a new entry's read still lands)
-        held.delete(tabId); // the move's destination has mounted: the hold has done its work
         prune();
         let done = false;
         return () => {
@@ -1349,6 +1371,7 @@ export function createViewerStore(client: MawsBridge) {
       // alone, and the save answers 'noop', the entry it was for being gone.
       async save(tabId) {
         const entry = get().entries.get(tabId);
+        if (entry && sessionless(entry)) return entry.saving || !unsaved(entry) ? 'noop' : saveAs(tabId, entry);
         const expectedHash = entry?.theirs?.view === 'merge' ? entry.theirs.hash : (entry?.hash ?? null);
         // U6c: a file named with no pin is never written (U6e: a daemon of the parent pin's answer, W6); U6e: nor a locked one
         if (!entry || entry.locked !== null || (entry.named && entry.pin === null) || entry.saving || !unsaved(entry) || expectedHash === null) return 'noop';
@@ -1419,6 +1442,23 @@ export function createViewerStore(client: MawsBridge) {
         if (get().entries.get(tabId)?.dirty === !dirty) patch(tabId, { dirty });
       },
 
+      leaveSession(tabId, from, to) {
+        const entry = get().entries.get(tabId);
+        if (entry?.appSessionId !== from) return;
+        holds.get(tabId)?.release();
+        for (const map of [holds, readsAfter, givenBack, stale, owed]) map.delete(tabId);
+        rewatched.delete(tabId);
+        supersede(tabId);
+        const standing = { agent: false, retrying: false, loadingMore: false };
+        if (to !== null) {
+          givenBack.set(tabId, NO_WATCH); // its folder is watched and the file read as it is next shown
+          return patch(tabId, { ...standing, appSessionId: to });
+        }
+        // what a refusal said, and what the session might save, were the session's
+        const free = { appSessionId: null, named: false, locked: null, pin: null };
+        patch(tabId, { ...standing, ...free, status: 'ready', error: null, failure: null, said: false, needsOpen: false, offersOpenFile: false, saveError: null, editable: entry.textEditable && !entry.readOnly });
+      },
+
       setSaveError(tabId, message) {
         const entry = get().entries.get(tabId);
         if (entry && entry.saveError !== message) patch(tabId, { saveError: message, saveSaid: false });
@@ -1433,7 +1473,8 @@ export function createViewerStore(client: MawsBridge) {
       async saveAll() {
         const dirty = [...get().entries.values()].filter((entry) => entry.dirty);
         const merging = new Set(dirty.filter((entry) => entry.theirs?.view === 'merge').map((entry) => entry.tabId));
-        await Promise.all(dirty.filter((entry) => !merging.has(entry.tabId)).map((entry) => get().save(entry.tabId)));
+        // a sessionless file asks where to save it, which the person does from its tab
+        await Promise.all(dirty.filter((entry) => !merging.has(entry.tabId) && !sessionless(entry)).map((entry) => get().save(entry.tabId)));
         return dirty.flatMap(({ tabId }) => {
           const entry = get().entries.get(tabId);
           if (!entry?.dirty) return [];
@@ -1445,7 +1486,9 @@ export function createViewerStore(client: MawsBridge) {
                 ? EDITOR_COPY.conflictOnSave
                 : entry.saving
                   ? EDITOR_COPY.saving
-                  : EDITOR_COPY.unsaved;
+                  : sessionless(entry)
+                    ? EDITOR_COPY.sessionGone
+                    : EDITOR_COPY.unsaved;
           return [{ path: entry.path, message }];
         });
       },
@@ -1505,10 +1548,6 @@ export function createViewerStore(client: MawsBridge) {
       },
 
       prune,
-
-      holdKey(key) {
-        held.add(key);
-      },
 
       // UX wave U6b-2 (event F): main says a read for this token failed. Only the entry that holds it, or whose row came
       // from it, hears it; the token is released, and nothing reads again by itself.
@@ -1579,7 +1618,6 @@ export function createViewerStore(client: MawsBridge) {
         stale.clear();
         loading.clear(); // UX wave U6b-4c
         used.clear();
-        held.clear();
         views.clear();
         pressedOpen.clear();
         guards.clear(); // UX wave U6b-4c

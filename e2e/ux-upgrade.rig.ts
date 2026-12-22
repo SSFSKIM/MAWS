@@ -1,8 +1,9 @@
 // UX replacement continuity, an on-demand rehearsal (docs/doperpowers/specs/2026-12-21-file-to-draft-design.md: references
 // "after ordinary draft restoration and serialization"). Cold case: one scratch profile, three launches, no send:
 //   1. the existing packaged build opens two synthetic sessions as tabs and leaves an unsent draft in one;
-//   2. the renewal candidate restores the tabs and the draft, takes an edit at the caret, and quotes a file line into the
-//      same draft as a named reference;
+//   2. the renewal candidate has each session in a space of its own (docs/doperpowers/specs/2026-12-22-session-tabs-design.md,
+//      Binding 8), the drafted one shown with its draft, takes an edit at the caret, and quotes a file line into the same
+//      draft as a named reference;
 //   3. the existing packaged build again restores the tabs, the draft and the reference as an ordinary text chip, and
 //      Backspace removes the chip alone, leaving the typed text whole and the transcripts as seeded.
 // A second scratch profile keeps one stub process across both changes of build, waiting on the same permission.
@@ -126,7 +127,20 @@ async function caretAtEnd(editor: Locator) {
   });
 }
 
-// The workspace each later build must restore: both sessions as tabs, the drafted one in front, its draft in its box.
+// What the candidate makes of the base's one strip: the drafted session's space shown, its draft in its box, and the other
+// session in a space of its own, a click away; the drafted one is shown again after, for the base to restore.
+async function expectDivided(page: Page, [drafted, other]: AppSessionId[], text: string) {
+  await expect(activeMainTab(page)).toHaveAttribute('data-tab-id', await tabId(page, drafted!));
+  await expect(await composer(page, drafted!)).toContainText(text);
+  for (const id of [other!, drafted!]) {
+    await (await sidebarRow(page, { appSessionId: id })).click();
+    await page.mouse.move(2, 2);
+    await expect(activeMainTab(page)).toHaveAttribute('data-tab-id', await tabId(page, id));
+  }
+  await expect(mainTabById(page, await tabId(page, other!)), 'the other session is not a tab of this one’s space').toHaveCount(0);
+}
+
+// The workspace the base build must restore: both sessions as tabs, the drafted one in front, its draft in its box.
 async function expectRestored(page: Page, [drafted, other]: AppSessionId[], text: string) {
   await expect(activeMainTab(page)).toHaveAttribute('data-tab-id', await tabId(page, drafted!));
   await expect(mainTabById(page, await tabId(page, other!))).toHaveCount(1);
@@ -174,7 +188,7 @@ test('ux upgrade: an existing build’s workspace and draft survive the renewal 
     });
 
     await phase('candidate', candidate, s, async ({ app, page }) => {
-      await expectRestored(page, ids, DRAFT);
+      await expectDivided(page, ids, DRAFT);
       const editor = await composer(page, ids[0]!);
       await expect(editor).toHaveText(DRAFT);
       await caretAtEnd(editor);

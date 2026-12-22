@@ -1,5 +1,5 @@
 // P3-F1 (fix 1, docs/doperpowers/ledgers/2026-10-17-P3-F1.md; `pnpm e2e:document-app`, the product build,
-// MAWS_HARNESS=0): B's document shell in a narrow artifact panel. In the panel's Artifacts tool at 600 px, a document with
+// MAWS_HARNESS=0): B's document shell in a narrow artifact panel. In the right sidebar at 600 px, a document with
 // an image and a table: Insert's menu opens whole under its button from the toolbar's scrolling strip; with the comments
 // rail open the rail is a drawer over the page's right side, under the toolbar, the page and its table keep their width,
 // the toolbar stays one row with its controls uncovered, the thread in the rail takes its clicks and Escape closes the
@@ -8,7 +8,7 @@
 // never shown (the e2e quiet mode).
 // P3-F wave S F3: a document's and a dashboard's toolbar (the dashboard's is the document's, DashboardPanel.tsx) in the
 // panel at its 280 px minimum: still one scrolling row, no control squeezed. Capture: `panel-280-toolbars`.
-import { openArtifactInPanel, pinSurfaceForSessions } from './support/shell';
+import { openArtifactInPanel } from './support/shell';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { launchMaws, type MawsLaunch } from './support/launch';
@@ -55,16 +55,14 @@ async function start(): Promise<Page> {
   return page;
 }
 
-// Select Harness A so the record's panel surface has a session for comments.
+// Harness A shown: the document's tab stands in its space, and its comments have a session.
 async function selectPanelSession(page: Page): Promise<void> {
   await (await sidebarRow(page, 'Harness A')).click();
 }
 
+// The document as a tab of the right sidebar.
 async function openInPanel(page: Page, artifactId: string): Promise<Locator> {
-  const panel = page.locator('[data-region="panel"]');
-  await openArtifactInPanel(page, artifactId);
-  await pinSurfaceForSessions(page, 'Artifacts');
-  const record = panel.locator(`[data-artifact-record="${artifactId}"]`);
+  const record = await openArtifactInPanel(page, artifactId);
   await expect(record.locator('.ds-doc .ProseMirror')).toBeVisible({ timeout: 15_000 });
   return record;
 }
@@ -324,9 +322,7 @@ test('at the panel’s 280 px minimum a document’s and a dashboard’s toolbar
   for (const kind of ['document', 'dashboard'] as const) {
     const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind, title: `Narrowest ${kind}` });
     // openInPanel's steps, with a dashboard's several editors allowed (its views' captions)
-    await openArtifactInPanel(page, artifact.id);
-    await pinSurfaceForSessions(page, 'Artifacts');
-    const record = panel.locator(`[data-artifact-record="${artifact.id}"]`);
+    const record = await openArtifactInPanel(page, artifact.id);
     await expect(record.locator('.ds-doc .ProseMirror').first()).toBeVisible({ timeout: 15_000 });
     if (kind === 'document') await resizePanel(page, 280); // opened at the panel's width, as the case above; the dashboard at 280
     const toolbar = record.getByRole('toolbar', { name: 'Formatting' });
@@ -336,7 +332,6 @@ test('at the panel’s 280 px minimum a document’s and a dashboard’s toolbar
     expect((await box(toolbar)).height, `${kind}: one row's height`).toBeLessThan(44);
     expect(await wrappedLabels(toolbar), `${kind}: every label one line inside its button`).toEqual([]);
     expect(await squeezedControls(toolbar), `${kind}: no control squeezed`).toEqual([]);
-    await record.getByRole('button', { name: 'Back to list', exact: true }).click();
   }
   for (const body of shots) await test.info().attach('panel-280-toolbars', { body, contentType: 'image/png' });
 });
@@ -363,10 +358,7 @@ test('UX wave U5a: in a body under 720 px, a comment’s card that became its si
   try {
     const { page, maws, parent } = c;
     const { artifact } = value(await invoke(page, 'artifacts.create', { kind: 'document', title: 'Fold review' }));
-    await openArtifactInPanel(page, artifact.id);
-    await pinSurfaceForSessions(page, 'Artifacts');
-    await (await sidebarRow(page, { appSessionId: parent as never })).click(); // the main area on the parent, the document beside it
-    const record = page.locator('[data-region="panel"]').locator(`[data-artifact-record="${artifact.id}"]`);
+    const record = await openArtifactInPanel(page, artifact.id); // the main area on the parent, the document beside it
     const text = record.locator('.ds-doc .ProseMirror');
     await expect(text).toBeVisible({ timeout: 15_000 });
     await resizePanel(page, PANEL_PX);

@@ -43,6 +43,9 @@ import { filesTool } from '../files/FilesTool';
 import { currentSet } from '../../../stores/layout-model';
 import { accessibleDescription } from '../../../test-support/accessible-text';
 import { keyboardFocus } from '../../../test-support/keyboard-focus';
+import { showing } from '../../../test-support/spaces';
+import { mainShowing } from '../../../test-support/panel';
+import { stripOfSpace } from '../../../stores/spaces';
 
 // UX wave U6b-2: happy-dom knows no `maws-artifact:` scheme, so a file's frame only takes its URL (child-frame navigation off)
 beforeAll(() => void ((window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation.disableChildFrameNavigation = true));
@@ -190,7 +193,7 @@ describe('viewer', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(mainShowing(A)), hydrated: true });
   });
   afterEach(() => {
     cleanup();
@@ -288,7 +291,9 @@ describe('viewer', () => {
     expect((await screen.findByRole('heading', { name: 'Title' })).tagName).toBe('H1');
   });
 
-  // UX wave U6b-1: the file's own session's, beside its chat (B's chat shown), and in the main area on ⌘-click
+  // UX wave U6b-1: the file's own session's, beside its chat, and in the main area on ⌘-click. Session tabs (2026-12-22,
+  // Bindings 2 and 6): in that session's space with B's shown, which nothing changes in; on ⌘-click of a file already beside
+  // the chat, that tab goes to the main area (Binding 1).
   it('opens links and path chips from standalone file Markdown', async () => {
     const off = registerPanelTool(filesTool);
     try {
@@ -298,14 +303,17 @@ describe('viewer', () => {
       render(<FileViewer tab={fileTab('/r/README.md')} />);
       fireEvent.click(await screen.findByRole('link', { name: 'Website' }));
       expect(main.callsOf('layout.openExternal')).toEqual([{ url: 'https://example.com/' }]);
-      const mainFiles = () => currentSet(useLayout.getState().main).panes.flatMap((pane) => pane.tabs).filter((tab) => tab.kind === 'file' && tab.path === '/r/app.ts');
+      const ofA = () => stripOfSpace(useLayout.getState(), A)!.panes.flatMap((pane) => pane.tabs).filter((tab) => tab.kind === 'tool').map((tab) => tab.id);
+      const ofB = useLayout.getState().main;
       act(() => void fireEvent.click(screen.getByRole('button', { description: '/r/app.ts' })));
       const beside = (useLayout.getState().panelBySession.get(A)?.tabs ?? []).filter((tab) => tab.toolId === 'files');
       expect(beside.map((tab) => useLayout.getState().panelParams[tab.id])).toEqual([{ file: '/r/app.ts', line: 7, preview: true }]);
-      expect(mainFiles()).toEqual([]);
+      expect(ofA()).toEqual([]);
       act(() => void fireEvent.click(screen.getByRole('button', { description: '/r/app.ts' }), { metaKey: true }));
-      expect(mainFiles()).toEqual([expect.objectContaining({ line: 7, appSessionId: A })]);
+      expect(ofA()).toEqual(beside.map((tab) => tab.id));
+      expect(useLayout.getState().panelParams[beside[0]!.id]).toMatchObject({ file: '/r/app.ts', line: 7 });
       expect(useLayout.getState().panelBySession.get(A)?.tabs.filter((tab) => tab.toolId === 'files')).toEqual([]);
+      expect(useLayout.getState()).toMatchObject({ shown: B, main: ofB });
     } finally {
       off();
     }
@@ -651,7 +659,7 @@ describe('a read-only mount (E2)', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(mainShowing(A)), hydrated: true });
   });
   afterEach(() => cleanup());
 
@@ -686,7 +694,7 @@ describe('a file the transcript names (U6c), from a daemon of the parent pin', (
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(mainShowing(A)), hydrated: true });
   });
   afterEach(() => cleanup());
 
@@ -923,7 +931,8 @@ describe('a file the transcript names (U6c), from a daemon of the parent pin', (
     const gate = main.hold('files.read');
     const { rerender } = show();
     await waitFor(() => expect(main.callsOf('files.read')).toHaveLength(1));
-    act(() => void openFile(B, OUT)); // the tab is one per machine and path: it takes session B
+    act(() => void openFile(B, OUT, null, { main: true })); // a tab of B's space; what is read of a path is one per machine, and B's from now on
+    act(() => useLayout.getState().goTo(B));
     rerender(<FileViewer tab={fileTab(OUT, null, B)} />);
     expect((await screen.findByRole('alert')).textContent).toContain('This file is outside the folders this session works in.'); // the word cut (N11): the headline, no command's words
     gate.release(); // session A's answer, the file's text
@@ -966,7 +975,7 @@ describe('a file from outside the folders edits and saves (U6e)', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(mainShowing(A)), hydrated: true });
   });
   afterEach(() => {
     cleanup();
@@ -1753,7 +1762,7 @@ describe('a framed file (UX wave U6b-2)', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(mainShowing(A)), hydrated: true });
   });
   afterEach(() => {
     cleanup();
@@ -2130,7 +2139,7 @@ describe('a framed file (UX wave U6b-2)', () => {
 });
 
 describe('open file', () => {
-  beforeEach(() => useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true }));
+  beforeEach(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true }));
 
   it('normalises a path lexically before opening its tab', () => {
     expect(normalizeLexically('/r/src/../README.md')).toBe('/r/README.md');
@@ -2180,7 +2189,7 @@ describe('a file outside the folders on another machine (U6f)', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     resetRemoteLaneBStore();
     forgetOpenedThere();
     forgetStarts();
@@ -2565,7 +2574,7 @@ describe('a file outside the folders on another machine (U6f)', () => {
       fireEvent.click(within(body()!).getByRole('button', { name: 'Open it' }));
       await waitFor(() => expect(reads(main).at(-1)).toMatchObject({ open: true }));
       cleanup();
-      act(() => useLayout.setState({ main: LAYOUT_DEFAULTS.main })); // the tab closed
+      act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) })); // the tab closed
       act(() => useViewer.getState().prune());
       gate.release();
       await settle();
@@ -2624,7 +2633,7 @@ describe('a link in a shown Markdown file, and in a subagent’s transcript (U6b
     useViewer.getState().reset();
     useFiles.getState().reset();
     resetFollows(); // UX wave U6b-4c
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(mainShowing(A)), hydrated: true });
     offs.push(registerPanelTool(filesTool));
   });
   afterEach(() => {
@@ -2688,6 +2697,8 @@ describe('a link in a shown Markdown file, and in a subagent’s transcript (U6b
       );
       const chip = await screen.findByRole('button', { description: '../../outside/secret.md' }); // ticket 815: a path link's path is its tip
       act(() => void fireEvent.click(chip, { metaKey: true }));
+      expect(mainFile('/outside/secret.md'), 'nothing in the space shown').toBeUndefined();
+      act(() => useLayout.getState().goTo(A));
       const tab = mainFile('/outside/secret.md')!;
       expect(tab).toMatchObject({ appSessionId: A });
       render(<FileViewer tab={tab} />);
@@ -2753,7 +2764,7 @@ describe('a link followed from a shown Markdown file, or from a subagent’s tra
     useViewer.getState().reset();
     useFiles.getState().reset();
     resetFollows();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(mainShowing(A)), hydrated: true });
     offs.push(registerPanelTool(filesTool));
   });
   afterEach(() => {
@@ -3456,7 +3467,7 @@ describe('the notice of a file that cannot be read (U6b-4b)', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(mainShowing(A)), hydrated: true });
   });
   afterEach(() => {
     cleanup();
@@ -3626,7 +3637,8 @@ describe('the notice of a file that cannot be read (U6b-4b)', () => {
     fireEvent.click(retry()!);
     await waitFor(() => expect(reads(main, CODE)).toHaveLength(2));
     main.files[CODE] = 'session b’s\n';
-    act(() => void openFile(B, CODE)); // the tab is one per machine and path: it takes session B
+    act(() => void openFile(B, CODE, null, { main: true })); // a tab of B's space; what is read of a path is one per machine, and B's from now on
+    act(() => useLayout.getState().goTo(B));
     rerender(<FileViewer tab={tabOf(CODE, B)} />);
     await waitFor(() => expect(shown(CODE, B)).toMatchObject({ appSessionId: B, status: 'ready', text: 'session b’s\n' }));
     read.release();
@@ -3948,7 +3960,7 @@ describe('the file tab’s bar, cut', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(mainShowing(A)), hydrated: true });
   });
   afterEach(() => cleanup());
   const bar = () => document.querySelector<HTMLElement>('[data-bar-controls]')!.parentElement!;

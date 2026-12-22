@@ -31,6 +31,8 @@ import { ipc } from '../../ipc/client';
 import { markThread } from '../../sessions/thread-standing'; // M3
 import { PEERS_COPY } from './copy';
 
+export const PEERS_TOOL_ID = 'peers';
+
 export interface PeersAnswers {
   answers: ReadonlyMap<AppSessionId, PeersRead>;
 }

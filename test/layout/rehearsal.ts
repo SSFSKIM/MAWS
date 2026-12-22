@@ -225,10 +225,11 @@ function rehearseFile(path: string, converters: Converters, printed: () => numbe
     elsewhere.after += sizeOf(elsewhereAfter);
   }
 
-  // The stored form: F's schema takes it whole and unchanged, and it reads back as the same strip, canonical, unmerged.
+  // The stored form: F's schema takes it whole and unchanged, and it reads back as the same strip, canonical, unmerged. The
+  // closed history is no part of it since session tabs (2026-12-22): a space keeps its own, under its own key.
   const fRead = LayoutMainSchema.safeParse(written);
   const readBack = converters.stripOf(written);
-  if (!fRead.success || !isDeepStrictEqual(fRead.data, written) || !readBack.canonical || readBack.merged || !isDeepStrictEqual(readBack.strip, strip)) {
+  if (!fRead.success || !isDeepStrictEqual(fRead.data, written) || !readBack.canonical || readBack.merged || !isDeepStrictEqual(readBack.strip, { ...strip, closedTabs: [] })) {
     throw new Refused('not-stored-form');
   }
 

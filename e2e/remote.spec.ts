@@ -668,12 +668,13 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await expect(row, `B's row in A's sidebar\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
     await hoverMachineLine(page, row, B_NAME); // W70: the name alone; the relay carrier is machines.list's, read above
     // UX wave U7a (O-38 with #559, O-16; docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md,
-    // M4; A2, A3): the row, only listed here, opens as a local row does. Its menu begins Open, Open in new tab, then the
-    // person's own acts, Snooze and Complete (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md), which need no
-    // record of A's and ask B nothing; ⌘-click opens it through lane B's opener in a tab of its own, which comes to the
-    // front as a local row's ⌘-click does; Complete puts it under its project's Completed and the tab stays. Reopen brings
-    // the row back for the steps below.
-    await test.step('UX wave U7: the listed row’s menu, ⌘-click to a tab of its own, Complete and Reopen', async () => {
+    // M4; A2, A3), as session tabs left it (2026-12-22, Binding 5): the row, only listed here, opens as a local row does.
+    // Its menu begins with its two opens and Open in, then the person's own acts, Snooze and Complete
+    // (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md), which need no record of A's and ask B nothing;
+    // ⌘-click opens it through lane B's opener as a tab of the space shown, the home space here, which keeps every tab it
+    // had; Complete puts it under its project's Completed and the tab stays. Reopen brings the row back for the steps
+    // below, and a plain click goes to a space of its own.
+    await test.step('UX wave U7: the listed row’s menu, ⌘-click to a tab of the space shown, Complete and Reopen', async () => {
       await expect(row, 'only listed: A holds no record of it yet').toHaveAttribute('data-kind', 'listed');
       const completed = sidebarOf(page).locator('[data-kind="project"][aria-expanded="true"] [data-tree-id="fold:completed"]');
       await row.click({ button: 'right' });
@@ -685,37 +686,28 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       // them, then the rest in their order, then Share and Add owner
       const acts = remoteSessionActions({ lane: 'B', record: false, mine: true, remoteReading: true });
       expect(acts, 'Archive is one of them').toContain('archive');
-      expect(items.slice(0, 6), 'a listed row’s menu: its two opens, Open in, then what the person does with it').toEqual(['Open', 'Open in new tab', elsewhere, 'Snooze…⌃S', 'Complete⌃X', 'Archive⌃X ⌃X']);
+      expect(items.slice(0, 6), 'a listed row’s menu: its two opens, Open in, then what the person does with it').toEqual(['Go to session', 'Open here, in the main space', elsewhere, 'Snooze…⌃S', 'Complete⌃X', 'Archive⌃X ⌃X']);
       expect(items.slice(6).filter((item) => item !== 'Share…' && item !== 'Add owner…'), 'then the other acts over the link (U9) and nothing else but Share and Add owner').toEqual(acts.filter((id) => id !== 'archive').map((id) => SESSION_ACTIONS[id]));
       await expect(page.getByRole('menuitem', { name: elsewhere, exact: true }), 'drawn disabled').toHaveAttribute('aria-disabled', 'true');
       await page.keyboard.press('Escape');
       await expect(page.getByRole('menu')).toHaveCount(0);
 
-      // First a tab a plain open would replace: Diagnostics, unpinned and in front of the one strip (U13a). A plain open
-      // (`replaceActive`) would give its place to the session; only a tab of its own keeps both. On this fresh profile the
-      // strip is otherwise empty, where the two opens could not be told apart.
-      type StoredMain = { current: string; sets: Record<string, { panes: { tabs: { id: string }[] }[] }> };
-      const storedTabs = async () => {
-        const stored = (await invoke<{ value: StoredMain | null }>(page, 'layout.get', { key: 'main.tabs' })).value;
-        return Object.values(stored?.sets ?? {}).flatMap((set) => set.panes.flatMap((pane) => pane.tabs.map((tab) => tab.id))).sort();
-      };
+      // First a tab for the session to stand beside: Diagnostics, in the home space of this fresh profile
       await menu(applicationOf(page), 'diagnostics.open');
-      await expect(activeMainTab(page), 'a replaceable tab in front: Diagnostics').toHaveAttribute('data-tab-id', 'diagnostics');
-      await expect(mainTabById(page, 'diagnostics').getByRole('img', { name: 'Pinned' }), 'unpinned').toHaveCount(0);
-      await expect.poll(storedTabs, { message: 'Diagnostics stored in the strip' }).toContain('diagnostics');
+      await expect(activeMainTab(page), 'Diagnostics in front, no session shown').toHaveAttribute('data-tab-id', 'diagnostics');
       await expect(row, 'still only listed').toHaveAttribute('data-kind', 'listed');
 
       const tabIds = () => mainTabs(page).locator('[role="tab"]').evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')));
       const before = await tabIds();
       await row.click({ modifiers: ['Meta'] });
       const added = async () => (await tabIds()).filter((id) => !before.includes(id));
-      await expect.poll(added, { timeout: 60_000, message: `⌘-click adds a tab of its own\n${mainSaid(page)}` }).toEqual([`session:${address}`]);
+      await expect.poll(added, { timeout: 60_000, message: `⌘-click adds a tab here\n${mainSaid(page)}` }).toEqual([`session:${address}`]);
       expect(await tabIds(), 'and keeps every tab it found, Diagnostics among them').toEqual(expect.arrayContaining(before));
-      const opened = await tabIds();
       await expect(activeMainTab(page), 'the new tab is in front').toHaveAttribute('data-tab-id', `session:${address}`);
-      await expect.poll(storedTabs, { message: 'both tabs stored in the strip' }).toEqual(expect.arrayContaining(['diagnostics', `session:${address}`]));
+      await expect(main(page).locator(`[data-guest-header="${address}"]`), 'a guest: its header names it').toBeVisible();
       await expect(main(page).getByText(FIRST_REPLY).first(), `B's history in the new tab\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
 
+      const opened = await tabIds();
       await row.click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Complete', exact: true }).click();
       await expect(row, 'completed: out of its project’s open sessions').toHaveCount(0);
@@ -731,8 +723,10 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await expect(completed).toHaveCount(0);
       await expect(row).toBeVisible();
       await expect(row).not.toHaveAttribute('data-place', 'completed');
-      await mainTabById(page, 'diagnostics').click({ button: 'middle' }); // the steps below meet the strip as before: B's session alone
-      await expect(mainTabById(page, 'diagnostics')).toHaveCount(0);
+      // the steps below are in the session's own space, which holds its chat alone
+      await row.click();
+      await expect.poll(tabIds, { message: 'a plain click goes to its own space' }).toEqual([`session:${address}`]);
+      await expect(main(page).locator('[data-guest-header]')).toHaveCount(0);
     });
     await row.click();
     await expect(main(page).getByText(FIRST_REPLY).first(), `B's history in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
@@ -861,7 +855,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       // the lower group's, and Files, the tab it left, is in view above it
       await moveSideTab(page, 'Source control', 'below');
       await expect(sideGroup(page, 'lower')).toHaveAttribute('aria-label', 'Source control');
-      await expect(sideGroup(page, 'upper')).toHaveAttribute('aria-label', 'Files');
+      await expect(sideGroup(page, 'upper'), 'the Files tab, named by the file beside its tree').toHaveAttribute('aria-label', NOTES);
       await expect(scm.locator('[data-scm-where-branch]'), `B's repository in A's Source control page\n${mainSaid(page)}`).toHaveText('⎇ main', { timeout: 60_000 });
       await expect(scm.locator('[data-scm-where]'), 'the page names B').toContainText(B_NAME);
       await expect(uncommittedCount, 'the saved file is a change in B’s status').toHaveText('1', { timeout: 60_000 });
@@ -987,9 +981,9 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
         });
 
       // A reload of A's window: the tab comes back from the layout and re-attaches to the shell under its label.
-      type Panel = { tabs: { id: string; toolId: string }[] } | null;
+      type Space = { side: { tabs: { id: string; toolId: string }[] } } | null;
       await expect
-        .poll(async () => ((await invoke<{ value: Panel }>(page, 'layout.get', { key: `panel.${address}` })).value?.tabs ?? []).map((tab) => [tab.id, tab.toolId]), {
+        .poll(async () => ((await invoke<{ value: Space }>(page, 'layout.get', { key: `space.${address}` })).value?.side.tabs ?? []).map((tab) => [tab.id, tab.toolId]), {
           timeout: 30_000,
           message: 'the Terminal tab reaches the layout under the shell’s label',
         })
@@ -1226,8 +1220,8 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
         aArtifactFiles: existsSync(join(aUserData, 'artifacts')) ? readdirSync(join(aUserData, 'artifacts'), { recursive: true }).map(String).sort() : [],
       });
       const createdBefore = await createdNow();
-      // UX wave U7b (O-40): Open library opened the library as a page beside the sidebar; its Back shows the session's tab
-      // again (the strip is inert under a page, so the tab is not clicked)
+      // UX wave U7b (O-40): Open library opened the library as a page beside the sidebar; its Back shows the session's space
+      // again (its tabs are inert under a page, so the tab is not clicked)
       await backToTabs(again);
       await expect(sessionTab).toHaveAttribute('aria-selected', 'true');
       await openSurface(again, 'Files');
@@ -1690,7 +1684,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     });
 
     // M6: B's own session, started on B as B's owner starts one (its journal the last on B's replay list), which A has
-    // no tab of and no record of; sminos lists it, sharing it with A's member, and the endpoint's attention feed then
+    // never shown and has no record of; sminos lists it, sharing it with A's member, and the endpoint's attention feed then
     // says what waits on it.
     let waitingApp = '';
     let waitingAddress = '';
@@ -1727,9 +1721,10 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await expect(row, 'answered: nothing in it waits any more').toHaveCount(0, { timeout: 30_000 });
       await expect.poll(() => dockBadge(againApp), { timeout: 30_000, message: 'answered: gone from the dock badge' }).toBe('');
       await expect.poll(waitingTurnOver, { timeout: 30_000 }).toBe(true);
-      // its tab closed again, for its second ask
+      // left again, for its second ask: ⌘W on its own chat, which never closes, goes back to the session shown before
+      // (session tabs, Binding 3)
       await menu(againApp, 'tab.close');
-      await expect(waitingComposer(), 'B’s session’s tab closed').toHaveCount(0, { timeout: 30_000 });
+      await expect(waitingComposer(), 'B’s session left').toHaveCount(0, { timeout: 30_000 });
       console.log(`[e2e:remote] M6: B's permission (${waitingAddress}) under Needs attention and in the badge, opened by ⌘⇧J, answered in A's pane, both cleared`);
     });
 
@@ -1763,7 +1758,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await field.fill('');
     });
 
-    await test.step('M6: B’s daemon stopped keeps what its session asks with its tab closed counted while B reconnects, then greys it and the dock badge drops', async () => {
+    await test.step('M6: B’s daemon stopped keeps what its session, not shown, asks counted while B reconnects, then greys it and the dock badge drops', async () => {
       await b.request('session.send', { appSessionId: waitingApp, content: WAITING_AGAIN });
       const row = await waitingRowOnA(again, waitingAddress, 'Needs approval');
       await again.mouse.move(700, 400);
@@ -2075,8 +2070,8 @@ test('O17 M10: the agent’s tab on B, which runs no app, seen and driven from A
 // of its own. Then, in order:
 //   - "+ Session" on B from A, in that project: its row leads A's group's rows while its first turn runs, above two of
 //     A's own sessions in work; the turn ends on screen, as the owner watched it at M10's sitting, so the session is read
-//     (lane-b/read-marks.ts marks only a turn ending off screen) and needs nobody; its tab closes, and past the stream's
-//     linger the row stays first, by its activity, above the two and the nine stale unread ones, which are quiet (an
+//     (lane-b/read-marks.ts marks only a turn ending off screen) and needs nobody; the person leaves it (⌘W), and past the
+//     stream's linger the row stays first, by its activity, above the two and the nine stale unread ones, which are quiet (an
 //     unread message three days old needs nobody: docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md. Live, the
 //     read row had fallen behind eight or more stale unread rows); and Resume… in the project opens it again;
 //   - A2, which has no mark, has it as a listed row and opens it through Resume…, the row naming `@B`;
@@ -2301,25 +2296,25 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
       await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
       await expect(main(page).getByText(M8_REPLY).first(), 'the turn’s end on screen').toBeVisible({ timeout: 60_000 });
       // A's own status has the turn over (the reply's text arrives before it): the composer's Stop, which reads the status
-      // the read marks watch (lane-b/read-marks.ts), is Send again, so no turn end can reach A after the tab closes
+      // the read marks watch (lane-b/read-marks.ts), is Send again, so no turn end can reach A once the session is left
       await expect(main(page).locator('[data-submit-state]'), 'A has the turn over, on screen').toHaveAttribute('data-submit-state', 'send', { timeout: 30_000 });
       await expect(mainTabById(page, `session:${address}`), 'the session’s tab selected').toHaveAttribute('aria-selected', 'true');
       await expect(spawnedRowOf(page), 'read: its turn ended on screen, so it needs nobody').toHaveAttribute('data-place', 'working');
-      // its tab closed, which reads nothing more
+      // left, which reads nothing more: ⌘W on its own chat, with no session shown before it, goes to the home space (session
+      // tabs, Binding 3)
       await menu(aApp, 'tab.close');
-      await expect(mainTabById(page, `session:${address}`), 'the session’s tab closed').toHaveCount(0, { timeout: 30_000 });
+      await expect(mainTabById(page, `session:${address}`), 'the session left').toHaveCount(0, { timeout: 30_000 });
       await page.mouse.move(700, 400);
-      // past the stream's linger (REMOTE_LANE_B_TIMING.unsubscribeLingerMs, 10 s, src/main/lane-b/remote.ts) main has let
-      // the session go, which it tells the page nothing of: A's record of it stays as last received, and its listing and
-      // the turns A saw on its stream stand for its activity from then on
+      // the wait a stream lingers past its last reader (REMOTE_LANE_B_TIMING.unsubscribeLingerMs, 10 s,
+      // src/main/lane-b/remote.ts). The session is one of the eight shown last, which main goes on following (Binding 9)
       await page.waitForTimeout(12_000);
-      await quoting(expect(spawnedRowOf(page), 'its first turn over and its tab closed, the row still among the group’s rows').toBeVisible({ timeout: 30_000 }), async () => `the group's rows: ${(await shownRowsOf(page).allTextContents()).join(' | ')}\n${mainSaid(page)}`);
+      await quoting(expect(spawnedRowOf(page), 'its first turn over and the session left, the row still among the group’s rows').toBeVisible({ timeout: 30_000 }), async () => `the group's rows: ${(await shownRowsOf(page).allTextContents()).join(' | ')}\n${mainSaid(page)}`);
       await expect(spawnedRowOf(page), 'still read').toHaveAttribute('data-place', 'working');
       await expect(shownRowsOf(page).first(), 'first: the group’s latest activity, the rows in work and the stale unread ones behind it').toHaveAttribute('data-tree-id', `s:${address}`);
       await expect(inPlace(page, 'snoozed'), 'the nine stale ones quiet still').toHaveCount(M8_IDLE);
       await expect(shownRowsOf(page)).toHaveCount(1 + M8_IN_WORK + M8_IDLE);
-      // A still holds the record main read for the tab, which Resume… lists in the listing's place, by the record's title:
-      // B's owner's, or the brief's if the rename hadn't reached the record when the tab let it go
+      // A still holds the record main read as it was shown, which Resume… lists in the listing's place, by the record's
+      // title: B's owner's, or the brief's if the rename hadn't reached the record
       await resumeOn(page, new RegExp(`${escaped(M8_TITLE)}|${escaped(M8_BRIEF)}`), 'its record’s row naming its machine');
     });
 
@@ -3634,9 +3629,9 @@ test('U9 A11, a Stop pressed once the line says B reconnects: it reads “Stoppi
 
 // The UX wave, U9 (docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, M4; A8, A9, A10): the session acts on
 // B's session from A's window, over RL2, under the harness's accepting confirmation. Rename… on its listed row (A holds no
-// record of it) renames it on B and the row says the new title; Fork from its row's menu, its tab open, opens the fork in
-// a new tab on B's address, a session B's index holds as the source's fork; Archive from its menu closes its tab and its
-// row leaves A's sidebar; "Archived sessions…" on B's machine row lists it, and Unarchive brings its row back; archived
+// record of it) renames it on B and the row says the new title; Fork from its row's menu, the session shown, goes to the
+// fork's own space on B's address, a session B's index holds as the source's fork; Archive from the source's menu leaves the
+// fork's space as it is and its row leaves A's sidebar; "Archived sessions…" on B's machine row lists it, and Unarchive brings its row back; archived
 // again, the sidebar footer's "Archived sessions…" lists it in B's section (M5, the architect's ruling (A)), and Unarchive
 // there brings it back too.
 const ACTS_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d7';
@@ -3645,12 +3640,12 @@ const ACTS_TITLE = 'B’s session to act on';
 const ACTS_REPLY = 'B is ready to be acted on.';
 const RENAMED_ON_A = 'Renamed from A';
 
-// The session tabs of A's strip, by address, as main last saved the layout (a renderer change reaches it a moment later).
-async function sessionTabsOf(page: Page): Promise<string[]> {
-  type Pane = { tabs: { kind: string; appSessionId?: string }[] };
-  const main = await invoke<{ value: { current: string; sets: Record<string, { panes: Pane[] }> } | null }>(page, 'layout.get', { key: 'main.tabs' });
-  const set = main.value === null ? undefined : main.value.sets[main.value.current];
-  return (set?.panes ?? []).flatMap((pane) => pane.tabs.flatMap((tab) => (tab.kind === 'session' && tab.appSessionId !== undefined ? [tab.appSessionId] : [])));
+// The session whose space A shows, by its address: the one chat of its main row that is no guest's (session tabs,
+// 2026-12-22, Binding 3: always there, once), or null with none shown.
+async function shownSessionOf(page: Page): Promise<string | null> {
+  const tabs = await mainTabs(page).locator('[role="tab"][data-tab-id^="session:"]').evaluateAll((all) => all.map((tab) => tab.getAttribute('data-tab-id')!));
+  expect(tabs.length, 'no guest is opened in this scene: one chat in the row at most').toBeLessThanOrEqual(1);
+  return tabs[0]?.slice('session:'.length) ?? null;
 }
 async function menuItemOfRow(page: Page, row: ReturnType<typeof sessionRow>, name: string) {
   await row.click({ button: 'right' });
@@ -3661,7 +3656,7 @@ async function menuItemOfRow(page: Page, row: ReturnType<typeof sessionRow>, nam
   return item;
 }
 
-test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; Fork from its row opens a fork there in a new tab; Archive closes its tab and row; Unarchive brings it back, from B’s machine row and from the footer', async () => {
+test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; Fork from its row goes to the fork’s own space there; Archive takes its row and leaves what is shown; Unarchive brings it back, from B’s machine row and from the footer', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-acts-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-acts-'));
   const held: TerminalHeld = { scene: null, a: null };
@@ -3691,36 +3686,39 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
       await quoting(expect(row, 'A’s row says the new title').toHaveAttribute('aria-label', RENAMED_ON_A, { timeout: 10_000 }), () => mainSaid(page));
     });
 
-    await test.step('Fork from the row’s menu, its tab open: the fork opens in a new tab on B’s address, a fork of the session on B', async () => {
+    await test.step('Fork from the row’s menu, the session shown: A goes to the fork’s own space, on B’s address, a fork of the session on B', async () => {
       await row.click();
       await quoting(expect(main(page).getByText(ACTS_REPLY).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
-      const before = await sessionTabsOf(page);
+      expect(await shownSessionOf(page)).toBe(address);
       await (await menuItemOfRow(page, row, 'Fork')).click();
-      let forked: string | undefined;
-      await quoting(
-        expect.poll(async () => (forked = (await sessionTabsOf(page)).find((id) => !before.includes(id))), { timeout: 60_000, message: 'a new session tab opens' }).toBeDefined(),
-        () => mainSaid(page),
-      );
-      expect(forked!.startsWith(`${b.ref}/`), `the fork's tab is on B's address (${forked})`).toBe(true);
+      await quoting(expect.poll(async () => ![null, address].includes(await shownSessionOf(page)), { timeout: 60_000, message: 'another session’s space is shown' }).toBe(true), () => mainSaid(page));
+      const forked = await shownSessionOf(page);
+      expect(forked!.startsWith(`${b.ref}/`), `the fork is on B's address (${forked})`).toBe(true);
       const bare = bareOf(forked!);
       await expect.poll(async () => (await onB(bare))?.lineage?.parentAppSessionId ?? null, { timeout: 30_000, message: 'B holds the fork, of the session' }).toBe(app);
-      expect(await sessionTabsOf(page), 'the source’s tab stays').toContain(address);
+      // the source's space is as it was, and the fork's is come back to for the archive below
+      await row.click();
+      await expect.poll(() => shownSessionOf(page)).toBe(address);
+      await quoting(expect(main(page).getByText(ACTS_REPLY).first(), 'the source’s history again').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
       // sminos lists the fork as it lists every session of B's: B's machine row keeps a row once the source is archived
       await scene.sminos.list({ engine: ACTS_FORK, app: bare, owners: [scene.member], project: bProject, title: 'B’s fork', cwd: join(root, 'b-checkout') });
       await quoting(arrivedRow(page, b.ref, forked!), () => `the fork’s row in A’s sidebar\n${mainSaid(page)}`);
+      await sessionRow(page, forked!).click();
+      await expect.poll(() => shownSessionOf(page)).toBe(forked);
     });
 
-    await test.step('Archive from the row’s menu while its turn runs: the sheet asks; its tab closes, its row leaves A’s sidebar, and B’s record is archived', async () => {
+    await test.step('Archive from the row’s menu while its turn runs: the sheet asks; its row leaves A’s sidebar, what is shown stays, and B’s record is archived', async () => {
+      const shown = await shownSessionOf(page);
       await b.request('session.send', { appSessionId: app, content: 'Count slowly.' });
       await expect.poll(async () => (await b.request<{ turn: unknown }>('session.status', { appSessionId: app })).turn !== null, { timeout: 30_000, message: 'B’s turn runs' }).toBe(true);
       await (await menuItemOfRow(page, row, 'Archive')).click();
-      // its tab open, A holds B's record, whose title the sheet says (B's own: the replay above keeps its first one)
+      // shown before, A holds B's record, whose title the sheet says (B's own: the replay above keeps its first one)
       const sheet = page.getByRole('dialog', { name: `Archive “${(await onB(app))!.title.text}”?` });
       await expect(sheet, 'W146: what archiving does, on the machine that stops it').toContainText(`Stops it on ${B_NAME} and hides it. Find it again under Archived sessions.`);
       await sheet.getByRole('button', { name: 'Archive' }).click();
       await expect(sheet).toBeHidden({ timeout: 60_000 });
       await expect(row, 'the row leaves at once').toHaveCount(0, { timeout: 5_000 });
-      await expect.poll(() => sessionTabsOf(page), { timeout: 10_000, message: 'the session’s tab is closed (the layout as main last saved it)' }).not.toContain(address);
+      expect(await shownSessionOf(page), 'the fork’s space, shown, stays').toBe(shown);
       await expect.poll(async () => (await onB(app))?.archived ?? null, { timeout: 30_000, message: 'B’s record is archived' }).toBe(true);
       // the hub's listing withdrawn as main holds the org's rows: the row stays gone once the hub has said so
       await expect.poll(async () => (await rowsOf(page)).some((r) => r.machine === b.ref && r.session === app), { timeout: 30_000, message: 'the hub withdrew the session’s listing' }).toBe(false);
@@ -4376,7 +4374,7 @@ async function runningOnB(opts: { root: string; aUserData: string; journals: (di
   for (const s of sessions) await scene.sminos.list({ engine: s.engine, app: s.app, owners: [scene.member], project: bProject, title: s.title, cwd: checkout });
   for (const s of sessions) await expect.poll(async () => (await rowsOf(page)).some((row) => row.machine === b.ref && row.session === s.app), { timeout: 60_000, message: `B's session ${s.title} is a row of A's\n${mainSaid(page)}` }).toBe(true);
   await expandMachine(page, b.ref);
-  /** The session's row clicked in A: its tab in front, its first prompt drawn, its turn running there (the composer offers Stop). */
+  /** The session's row clicked in A: its space shown, its first prompt drawn, its turn running there (the composer offers Stop). */
   const openOnA = async (s: (typeof sessions)[number]) => {
     const row = sessionRow(page, addressOf(b.ref, s.app));
     await expect(row, `B's row in A's sidebar\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
@@ -4389,7 +4387,7 @@ async function runningOnB(opts: { root: string; aUserData: string; journals: (di
 }
 
 const stackOnA = (page: Page) => main(page).getByRole('region', { name: 'Queued messages' });
-// The composer's round button in the tab in front (the other sessions' tabs keep their panes mounted, hidden).
+// The composer's round button in the tab in front (a tab behind it draws nothing).
 const shownPrimary = (page: Page) => main(page).locator('[data-submit-state]:visible');
 const stackNoticeOnA = (page: Page) => main(page).getByRole('status', { name: 'Stack notice' });
 /** A types `text` into the session's empty box while B's turn runs and presses Enter: a "Next step" row, written on B. */
@@ -4503,20 +4501,21 @@ test('U4b, Send now, a take-back and a Delete on B: each acts on B’s engine th
       await expect(composerOf(page), 'a Delete loads nothing into the box').toHaveText('');
     });
 
-    await test.step('once the first session is idle on B, /fork picked in A’s palette opens the fork’s tab on B', async () => {
+    await test.step('once the first session is idle on B, /fork picked in A’s palette goes to the fork’s space, on B', async () => {
       await expect.poll(async () => { const s = await status(now.app); return s === null ? 'unavailable' : s.turn; }, { timeout: 60_000, message: 'B’s first session ends its turns' }).toBeNull();
       const row = sessionRow(page, addressOf(b.ref, now.app));
       await row.click();
       await expect(shownPrimary(page), 'A reads the session idle').not.toHaveText(/^Stop/, { timeout: 30_000 });
-      const before = await sessionTabsOf(page);
+      const source = addressOf(b.ref, now.app);
+      expect(await shownSessionOf(page)).toBe(source);
       await composerOf(page).click();
       await page.keyboard.type('/fork');
       const fork = page.getByRole('listbox', { name: 'Commands' }).getByRole('option').filter({ hasText: '/fork' });
       await expect(fork).not.toHaveAttribute('aria-disabled', 'true');
       await fork.click();
-      let forked: string | undefined;
-      await quoting(expect.poll(async () => (forked = (await sessionTabsOf(page)).find((id) => !before.includes(id))), { timeout: 60_000, message: 'the fork’s tab opens' }).toBeDefined(), () => mainSaid(page));
-      expect(forked!.startsWith(`${b.ref}/`), `the fork's tab is on B's address (${forked})`).toBe(true);
+      await quoting(expect.poll(async () => ![null, source].includes(await shownSessionOf(page)), { timeout: 60_000, message: 'the fork’s space is shown' }).toBe(true), () => mainSaid(page));
+      const forked = await shownSessionOf(page);
+      expect(forked!.startsWith(`${b.ref}/`), `the fork is on B's address (${forked})`).toBe(true);
       type Lineage = { lineage: { parentAppSessionId: string } | null } | null;
       await expect.poll(async () => (await b.request<Lineage>('session.get', { appSessionId: bareOf(forked!) }).catch(() => null))?.lineage?.parentAppSessionId ?? null, { timeout: 30_000, message: 'B holds the fork, of the session' }).toBe(now.app);
     });

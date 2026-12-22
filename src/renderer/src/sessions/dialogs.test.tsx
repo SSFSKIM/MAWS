@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TabRef } from '@shared/ipc/schema/layout';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { WorktreeStatus } from '@shared/sessions/worktree';
@@ -20,6 +21,8 @@ import { undoLast } from '../triage/acts';
 import type { OrgProjects } from '../stores/registry';
 import { REPO, resetSetupStore } from '../test-support/setup-intents';
 import { resetShellStores } from '../test-support/shell-stores';
+import { letGo, registerRemovalAsk, type RemovalAnswer } from '../shell/removal';
+import { CLEANUP_WORDS } from './copy';
 import { closeDialog, openDialog, useDialogs } from './dialogs';
 import { Sheet, SheetForm } from './Sheet';
 import { cleanupTargetOf, confirmLabel } from './CleanupDialog';
@@ -27,6 +30,9 @@ import { SessionDialogs, DeletionNotice } from './SessionDialogs';
 import { useSetup } from './store';
 import { useMachines } from '../stores/machines';
 import { currentSet } from '../stores/layout-model';
+
+const { askFilesUnder } = vi.hoisted(() => ({ askFilesUnder: vi.fn(async (): Promise<'stay' | 'go' | 'saved'> => 'go') }));
+vi.mock('../tools/code/editor/register', async (original) => ({ ...(await original<object>()), askFilesUnder }));
 
 const WT = `${REPO}/.claude/worktrees/accept-one`;
 const HEAD = 'a'.repeat(40);
@@ -62,6 +68,7 @@ const listed = { repoRoot: REPO, commonDir: `${REPO}/.git`, worktrees: [{ repoRo
 const branchStatus = (over = {}) => ({ repoRoot: REPO, branch: 'worktree-accept-one', head: HEAD, checkedOutAt: WT, base: 'main', ahead: 0, merged: true, ...over });
 
 beforeEach(() => {
+  askFilesUnder.mockClear();
   resetShellStores();
   resetSetupStore();
   useSessions.setState({
@@ -112,6 +119,21 @@ describe('cleanup dialog archives idle only', () => {
     await waitFor(() =>
       expect(within(within(dialog).getByRole('list', { name: 'Not archived' })).getAllByRole('listitem').map((li) => li.textContent)).toContain('Idle two · terminal · 5151'),
     );
+    expect(fake.invoked('git.worktree.remove')).toEqual([]);
+  });
+
+  it.each(['stay', 'saved', 'go'] as const)('asks about files open in the checkout before it removes it: %s', async (answer) => {
+    askFilesUnder.mockResolvedValueOnce(answer);
+    withMain({ 'git.worktree.list': () => listed, 'git.worktree.status': () => worktreeStatus(), 'git.worktree.branch': () => branchStatus(), 'git.worktree.remove': () => ({ removed: true, prunedOnly: false }) });
+    render(<SessionDialogs />);
+    act(() => openDialog({ kind: 'cleanup', target: { machine: TEST_MACHINE, repoRoot: REPO, path: WT, branch: 'worktree-accept-one' } }));
+    const dialog = await screen.findByRole('dialog', { name: 'Clean up worktree accept-one' });
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Remove checkout' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(askFilesUnder).toHaveBeenCalledWith(TEST_MACHINE, [WT, WT]));
+    if (answer === 'go') return void (await waitFor(() => expect(fake.invoked('git.worktree.remove')).toHaveLength(1)));
+    if (answer === 'stay') await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    else expect(await within(dialog).findByText(CLEANUP_WORDS.savedFirst)).toBeTruthy();
     expect(fake.invoked('git.worktree.remove')).toEqual([]);
   });
 
@@ -344,6 +366,56 @@ describe('dialogs', () => {
     expect(within(dialog).getByText(/b\.json could not be moved/)).toBeTruthy();
   });
 
+  // session tabs, 2026-12-22, Binding 2: what is unsaved in its space is asked about while its files can still be written
+  describe('with unsaved work in the session’s space', () => {
+    const openDelete = async (id: AppSessionId, name: string) => {
+      render(<SessionDialogs />);
+      act(() => openDialog({ kind: 'delete', appSessionId: id }));
+      const dialog = await screen.findByRole('dialog', { name });
+      await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Move the transcript to the Trash' }));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    };
+    const asking = (answer: RemovalAnswer, before = () => {}) => {
+      const ask = vi.fn((tab: TabRef) => (tab.kind === 'session' ? Promise.resolve().then(() => (before(), answer)) : null));
+      offs.push(registerRemovalAsk(ask));
+      return ask;
+    };
+    const offs: (() => void)[] = [];
+    beforeEach(() => useLayout.getState().openTab({ kind: 'session', appSessionId: IDLE1 }));
+    afterEach(() => offs.splice(0).forEach((off) => off()));
+
+    it('kept, nothing is deleted and the sheet goes', async () => {
+      withMain({ 'session.deletions.preview': () => ({ transcript: null, subagents: 0, recordings: 0, paths: 0, store: '~/.claude' }) });
+      const ask = asking('stay');
+      await openDelete(IDLE1, 'Delete “Idle one”?');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(ask).toHaveBeenCalled();
+      expect(fake.invoked('session.delete')).toEqual([]);
+    });
+
+    it('let go, it stays let go until main has answered, and no longer', async () => {
+      withMain({ 'session.deletions.preview': () => ({ transcript: null, subagents: 0, recordings: 0, paths: 0, store: '~/.claude' }) });
+      asking('drop');
+      await openDelete(IDLE1, 'Delete “Idle one”?');
+      await waitFor(() => expect(fake.invoked('session.delete')).toHaveLength(1));
+      expect(letGo(IDLE1, `session:${IDLE1}`)).toBe(true);
+      await act(() => fake.reply('session.delete', { status: 'held', holder: { kind: 'terminal', pid: 1 } }));
+      expect(letGo(IDLE1, `session:${IDLE1}`)).toBe(false);
+      expect(await screen.findByText(/cannot be deleted while it runs there/)).toBeTruthy();
+    });
+
+    it('a question that took the sheet’s place: what the delete came to is said in a notice', async () => {
+      withMain({ 'session.deletions.preview': () => ({ transcript: null, subagents: 0, recordings: 0, paths: 0, store: '~/.claude' }), 'session.delete': () => ({ status: 'stop_unconfirmed', detail: 'still exiting' }) });
+      useNotices.setState({ notices: [] });
+      asking('go', () => {
+        openDialog({ kind: 'confirm', title: 'Close?', body: '', confirmLabel: 'Close', destructive: true, answer: () => {} });
+        closeDialog();
+      });
+      await openDelete(IDLE1, 'Delete “Idle one”?');
+      await waitFor(() => expect(useNotices.getState().notices.map((notice) => notice.text)).toEqual(['The session has not exited yet; try again in a moment']));
+    });
+  });
+
   it('a live session is stopped and deleted', async () => {
     withMain({ 'session.deletions.preview': () => ({ transcript: null, subagents: 0, recordings: 0, paths: 0, store: '~/.claude' }), 'session.delete': () => ({ status: 'deleted', trashed: [] }) });
     useLayout.getState().openTab({ kind: 'session', appSessionId: LIVE });
@@ -373,6 +445,17 @@ describe('dialogs', () => {
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(fake.invoked('session.archive')).toEqual([{ appSessionId: BARE_LIVE }]));
     expect(await screen.findByRole('dialog', { name: 'Clean up worktree accept-one' })).toBeTruthy();
+  });
+
+  it('keeps the keyboard on its default button when a menu that closes behind it hands it to a row', async () => {
+    withMain({ 'session.archive': () => ({ archived: true }) });
+    useSessions.setState({ records: new Map([[LIVE, record(LIVE, { title: { text: 'Working here', source: 'user' }, holder: { kind: 'self' } })]]) });
+    render(<><button>Its row</button><SessionDialogs /></>);
+    act(() => openDialog({ kind: 'archive', appSessionId: LIVE }));
+    const button = within(await screen.findByRole('dialog', { name: 'Archive “Working here”?' })).getByRole('button', { name: 'Archive' });
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    act(() => screen.getByRole('button', { name: 'Its row', hidden: true }).focus());
+    expect(document.activeElement).toBe(button);
   });
 
   it('offers the way back from an archive it asked about, which starts nothing again', async () => {

@@ -17,14 +17,15 @@ import { useLayoutEffect, type RefObject } from 'react';
 import { create } from 'zustand';
 import type { AttentionKind } from '@shared/graph/enums';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { FloatingCardSize, LayoutRegions, Strip } from '@shared/ipc/schema/layout';
+import type { FloatingCardSize, LayoutRegions, Strip, TabRef } from '@shared/ipc/schema/layout';
 import { panelInMain } from '../app/regions';
-import { editorHostOf, useEditorHostRegistration } from '../panel/editor-host'; // UX wave U10b, M6
+import { editorHostOf, scopeOfTab, useEditorHostRegistration } from '../panel/editor-host'; // UX wave U10b, M6
 import { surfaceSession, surfaceTabs } from '../panel/surface-model';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { markFocusOnMount, useComposerStore } from '../stores/composer';
 import { mainCardKey, SUMMARY_CARD_KEY, useLayout, type LayoutState } from '../stores/layout';
 import { activeTab, currentSet, floatingPane, floatSplit as floatedMain, paneShowsSession, sessionOfTab } from '../stores/layout-model';
+import { shownKey, sideInView } from '../stores/spaces';
 import { toast } from '../stores/notices'; // P3-F wave S (F6)
 import { markTranscriptCarry } from '../transcript/view/scroll-carry'; // P4-B3 M2
 
@@ -119,7 +120,14 @@ export const useFloatingCard = create<FloatingCardState>()((set, get) => {
   };
 });
 
-type Layout = Pick<LayoutState, 'main' | 'regions' | 'panelPinned' | 'panelBySession' | 'panelActiveNoSession' | 'panelSurfaces' | 'knownSession'>;
+type Layout = LayoutState;
+// The conversation a card over the side column draws: the one of the tab in front in the main area, none for a tab with none
+// (an artifact, a tool), which the column would hide with nothing over it; none while that conversation stands in the
+// column itself, which draws it already.
+export function chatFor(state: Layout): AppSessionId | null {
+  const session = sessionOfTab(activeTab(state.main));
+  return session === null || sideInView(state).some((tab) => tab.kind === 'session' && tab.appSessionId === session) ? null : session;
+}
 const hasPanelSurface = (state: Layout) => surfaceTabs(state, surfaceSession(state)).length > 0;
 const isFloating = (regions: LayoutRegions) => regions.panel.floating && !regions.panel.collapsed;
 const otherPane = (pane: 0 | 1): 0 | 1 => (pane === 0 ? 1 : 0);
@@ -137,7 +145,7 @@ export function splitFloat(main: Strip): { pane: 0 | 1; appSessionId: AppSession
 // the split's card hides with it, its float kept); else none.
 export function cardHost(state: Layout): CardHost | null {
   const { main, regions } = state;
-  if (isFloating(regions) && hasPanelSurface(state)) return sessionOfTab(activeTab(main)) === null ? null : 'panel';
+  if (isFloating(regions) && hasPanelSurface(state)) return chatFor(state) === null ? null : 'panel';
   if (panelInMain(regions) && hasPanelSurface(state)) return null;
   return splitFloat(main) === null ? null : 'split';
 }
@@ -147,7 +155,7 @@ export function cardHost(state: Layout): CardHost | null {
 // focus may be in A); null otherwise, and with no shown session (no card and no pill then, §D1.4).
 export function cardSession(layout: Layout): AppSessionId | null {
   const host = cardHost(layout);
-  if (host === 'panel') return sessionOfTab(activeTab(layout.main));
+  if (host === 'panel') return chatFor(layout);
   return host === 'split' ? (splitFloat(layout.main)?.appSessionId ?? null) : null;
 }
 
@@ -164,7 +172,7 @@ export const openCardSession = (layout: Layout, closed: boolean = useFloatingCar
 export function cardSizeKey(state: Layout): string {
   const split = cardHost(state) === 'split' ? splitFloat(state.main) : null;
   if (split !== null) return mainCardKey(besideSplitCard(state.main, split.pane) ?? '');
-  const shown = sessionOfTab(activeTab(state.main));
+  const { shown } = state;
   return (shown === null ? null : state.panelBySession.get(shown)?.activeTabId) ?? SUMMARY_CARD_KEY;
 }
 
@@ -225,8 +233,8 @@ export function focusCompactCard(): void {
   }
 }
 
-// P4-B3 (its Decision Log 7): the split's card stands for S. While it is a pill, the focused pane moving to S (a sidebar
-// click on S's session, attention navigation, ⌘⇧\) opens it, and its composer takes the keyboard. UX wave U10b (§F.1):
+// P4-B3 (its Decision Log 7): the split's card stands for S. While it is a pill, the focused pane moving to S (its tab,
+// attention navigation, ⌘⇧\) opens it, and its composer takes the keyboard. UX wave U10b (§F.1):
 // the same from hidden, whose Hide chat left the focused pane on A.
 useLayout.subscribe((state, before) => {
   if (focusingCompact || !useFloatingCard.getState().closed || cardHost(state) !== 'split') return;
@@ -276,7 +284,7 @@ export const FLOAT_COPY = { noSession: 'Select a session’s tab to float it', n
 // The dock runs in a microtask, still before a paint: written inside this listener, it would reach the later listeners
 // before the change that caused it, and persistence would take a restored float's dock for the hydrated baseline and
 // never write it. Before hydration nothing docks, since a dock queued then replays over the stored regions.
-const floatsWithNoSession = (state: Pick<LayoutState, 'main' | 'regions' | 'hydrated'>) => state.hydrated && isFloating(state.regions) && sessionOfTab(activeTab(state.main)) === null;
+const floatsWithNoSession = (state: LayoutState) => state.hydrated && isFloating(state.regions) && chatFor(state) === null;
 let docking = false;
 useLayout.subscribe((state) => {
   if (docking || !floatsWithNoSession(state)) return;
@@ -372,7 +380,7 @@ export function useBarRoom(surface: 'panel' | 'main'): number {
 // ---- transitions (§D1.2) ----------------------------------------------------------------------------------------------
 
 const layout = () => useLayout.getState();
-const shown = () => sessionOfTab(activeTab(layout().main));
+const shown = () => chatFor(layout());
 
 
 // Floats the panel from any state; the card's composer takes the keyboard when it mounts. `width` is the divider drag's
@@ -514,9 +522,10 @@ export function focusSplitCard(): void {
 // ---- Hide chat and Show chat (UX wave U10b, §F.1, §F.2) -----------------------------------------------------------------
 
 // The main tab whose header would hold Show chat for the split's float: the one in front of the other pane.
-function splitHeaderTab(state: Layout): string | null {
+function splitHeaderTab(state: Layout): TabRef | null {
   const split = cardHost(state) === 'split' ? splitFloat(state.main) : null;
-  return split === null ? null : besideSplitCard(state.main, split.pane);
+  const pane = split === null ? undefined : currentSet(state.main).panes[otherPane(split.pane)];
+  return pane?.tabs.find((tab) => tab.id === pane.activeTabId) ?? null;
 }
 // Show chat has a place: the panel's float always (the side column's controls are drawn); the split's while that tab
 // registers a header (the editor host's registration for it).
@@ -526,8 +535,9 @@ const holdsShowChat = (host: CardHost | null, headerRegistered: boolean): boolea
 // `showChatHeaderGone` when it turns false (once `showChatHeaderHeld` agrees).
 export function useShowChatHeader(): boolean {
   const host = useLayout(cardHost);
+  const space = useLayout(shownKey);
   const tab = useLayout(splitHeaderTab);
-  return holdsShowChat(host, useEditorHostRegistration(tab === null ? null : { surface: 'main', tabId: tab }) !== null);
+  return holdsShowChat(host, useEditorHostRegistration(tab === null ? null : scopeOfTab(space, tab)) !== null);
 }
 
 // The same rule read now. A tab that has just come in front registers its header in a layout effect, after the render
@@ -536,7 +546,7 @@ export function useShowChatHeader(): boolean {
 export function showChatHeaderHeld(): boolean {
   const state = layout();
   const tab = splitHeaderTab(state);
-  return holdsShowChat(cardHost(state), tab !== null && editorHostOf({ surface: 'main', tabId: tab }) !== null);
+  return holdsShowChat(cardHost(state), tab !== null && editorHostOf(scopeOfTab(shownKey(state), tab)) !== null);
 }
 
 // The bar's Hide chat: bar → hidden, Show chat in the header taking the keyboard. Only from the bar, and only where a

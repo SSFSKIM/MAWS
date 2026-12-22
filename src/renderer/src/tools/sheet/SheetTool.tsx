@@ -33,6 +33,7 @@ import { panelHost, setTitle, usePanelHost } from '../../panel/host';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../panel/tool';
 import { sideGroups, surfaceSession } from '../../panel/surface-model';
 import { useLayout } from '../../stores/layout';
+import { mainInView } from '../../stores/spaces';
 import { countsOf, listed, SessionSheet, SHEET_WORDS } from '../../sheet';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
@@ -103,11 +104,12 @@ function Centered({ words }: { words: string }) {
   return <p className="m-0 flex flex-1 items-center justify-center p-6 text-center text-fg-muted">{words}</p>;
 }
 
-// Whether the tab is in view now: the side column shows this session (the scope the panel region draws, which another
-// session's in front changes while this one's groups stay saved) and the tab is the shown tab of one of its groups.
+// Whether the tab is in view now: its session's space is shown, and the tab is in front where it stands there, in the main
+// area or in a group of the side column (whose groups stay saved while another session is shown).
 function tabInView(appSessionId: AppSessionId, tabId: string): boolean {
   const layout = useLayout.getState();
   if (surfaceSession(layout) !== appSessionId) return false;
+  if (mainInView(layout).some((tab) => tab.id === tabId)) return true;
   const groups = sideGroups(layout, appSessionId);
   return !groups.hidden && (groups.upper.shown?.id === tabId || groups.lower?.shown?.id === tabId);
 }

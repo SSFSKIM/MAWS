@@ -26,7 +26,7 @@ import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { slashPaletteMovesNothing } from './support/palette-geometry';
 import { startBrowserServer } from './support/browser-server'; // UX wave U6b-4b: the loopback page a link opens
 import { clickRevealed } from './support/hover';
-import { activeMainTab, backToTabs, mainTabById, mainTabs, mountedTabs, openAppDestination, openSurface, sideColumn, sideTab, surface } from './support/shell'; // UX wave U6e: the side column, its tabs and the pages
+import { activeMainTab, backToTabs, mainTab, mainTabById, mainTabs, mountedTabs, openAppDestination, openSurface, sideColumn, sideTab, surface } from './support/shell'; // UX wave U6e: the side column, its tabs and the pages
 import { markPixels, minimalPdf } from './support/media-fixtures'; // UX wave U6b-2: the linked PDF, drawn
 import { created } from './support/nothing-created'; // UX wave U6b-2: B8
 import { processesNaming } from './support/processes'; // the UX wave, U9: A6's scene signals only its own engine host
@@ -403,7 +403,7 @@ test.describe('sessions', () => {
     expect(maws.consoleErrors()).toEqual([]);
   });
 
-  test('fork in place with distinct ids: a second tab, a pinned id, two records', async () => {
+  test('fork in place with distinct ids: a space of its own, a pinned id, two records', async () => {
     const { page, maws, trustedRepos } = await begin({ fixtures: [FORK_START, FORK_FORK] });
     const project = await addProject(page, trustedRepos[0]!.root);
     const source = await plus(page, project.name);
@@ -433,7 +433,10 @@ test.describe('sessions', () => {
     const records = value(await invoke(page, 'session.list', {})).sessions;
     expect(records.map((r) => r.engineSessionId).sort()).toEqual([sourceId, forkId].sort());
     expect(records.map((r) => r.gateway.routed)).toEqual([false, false]);
-    await expect(mainTabs(page).getByRole('tab')).toHaveCount(2); // the source, the fork (W5: the Overview is no tab)
+    // session tabs (2026-12-22, Binding 5): the fork's own space is shown, and the source's keeps its chat
+    await expect.poll(async () => tabIdsOf(page)).toEqual([`session:${await addressed(page, fork)}`]);
+    await (await sidebarRow(page, { appSessionId: source })).click();
+    await expect.poll(async () => tabIdsOf(page)).toEqual([`session:${await addressed(page, source)}`]);
   });
 
   // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, D1 and D8; its M3): a new chat whose intent holds a
@@ -483,7 +486,7 @@ test.describe('sessions', () => {
     expect(resumed, 'the resume is a launch of its own').not.toBe(firstLaunch);
     expectServed(spawnRowOf(maws, source, resumed), 'the resume');
     // M5 (A4): Session info reads the set the running session keeps, from its record, whatever the machine's default
-    await mainTabById(page, `session:${await addressed(page, source)}`).click();
+    await (await sidebarRow(page, { appSessionId: source })).click();
     await openSurface(page, 'Session info');
     const info = page.locator(`[data-session-info="${await addressed(page, source)}"]`);
     const engine = await unfoldInfoGroup(info, 'Engine'); // the word cut: the Engine group starts folded
@@ -799,8 +802,12 @@ test.describe('sessions', () => {
     expect(value(await invoke(page, 'session.start', { appSessionId: id, message: null, options: {} })), 'the fresh read, whatever the sidebar shows yet').toEqual({ status: 'held', appSessionId: id, holder: job, attach: { jobId: 'e6dcd828', command } });
     await expect.poll(async () => value(await invoke(page, 'session.get', { appSessionId: id }))!.holder, { timeout: 2_000, message: 'foreign-live in the sidebar within two seconds' }).toEqual(job);
 
+    // its own space, a tab here in either place (session tabs, 2026-12-22, Binding 5), Open in with the opens (U6b-4a), then
+    // what moves it between the sidebar's lists (the attention sidebar), and no act on its record
+    const HERE = ['Go to session', 'Open here, in the main space', 'Open here, in the right sidebar'];
+    const REST = ['Snooze…⌃S', 'Complete⌃X', 'Mark unread'];
     await (await sidebarRow(page, { appSessionId: id })).click({ button: 'right' }); // W11: in its expanded project
-    await expect(page.getByRole('menuitem')).toHaveText(['Open', 'Open in new tab', 'Attach in a terminal tab', 'Open in', 'Snooze…⌃S', 'Complete⌃X', 'Mark unread']); // W12 I2: Open in new tab beside Open; U6b-4a: Open in with the opens; then what is the person's own to do with it, whoever runs it
+    await expect(page.getByRole('menuitem')).toHaveText([...HERE, 'Attach in a terminal tab', 'Open in', ...REST]);
     await page.keyboard.press('Escape');
     await (await row(page, id)).click();
     const notice = page.locator('[data-region="main"]').getByRole('note');
@@ -836,7 +843,7 @@ test.describe('sessions', () => {
     await expect(notice.getByRole('button', { name: 'Attach in a terminal tab' })).toHaveCount(0);
     await expect(notice.getByRole('button', { name: 'Fork a copy' })).toBeVisible();
     await (await sidebarRow(page, { appSessionId: id })).click({ button: 'right' });
-    await expect(page.getByRole('menuitem')).toHaveText(['Open', 'Open in new tab', 'Open in', 'Wake now', 'Snooze…⌃S', 'Complete⌃X', 'Mark unread']); // U6b-4a: Open in with the opens; Wake now, for a session quiet for weeks
+    await expect(page.getByRole('menuitem')).toHaveText([...HERE, 'Open in', 'Wake now', ...REST]); // Wake now, for a session quiet for weeks
     await page.keyboard.press('Escape');
     await store.removeRegistryRecord(pid);
     expect(launched.maws.consoleErrors()).toEqual([]);
@@ -988,13 +995,14 @@ test.describe('sessions', () => {
     expect(maws.consoleErrors()).toEqual([]);
   });
 
-  // U13a (O-01, A3): with an empty New chat in the strip, New chat from any control brings that same chat to the front
-  // with the keyboard in its composer and makes nothing; once the chat holds a draft, the same control opens one more
-  // chat right after it and the first keeps its draft. Spaces typed into either open no tab. The title bar's chip starts
-  // no chat any more (O-31: it reveals its row), so it is not one of the controls. A project row's "+" that reuses the
-  // chat is pressed directly: `newChatIn` waits for a tab the strip did not hold.
-  for (const entry of ['tab strip', 'project plus', 'sidebar New chat', 'File menu (⌘N)'] as const) {
-    test(`new chat from ${entry} reuses an empty chat and adds one beside a draft, without Space opening more tabs`, async () => {
+  // U13a (O-01, A3), as session tabs (2026-12-22, "The rest of the behavior") has it: a new chat is a space of its own. With
+  // an empty New chat, New chat from any control brings that same chat to the front with the keyboard in its composer and
+  // makes nothing; once the chat holds a draft, the same control shows one more chat in a space of its own, and the first
+  // keeps its draft and is reached by its row in the sidebar, titled by the draft. Spaces typed into either open no tab.
+  // The row of tabs has no New chat: its "+" adds a tool or another session (Binding 5). A project row's "+" that reuses
+  // the chat is pressed directly: `newChatIn` waits for a tab the row did not hold.
+  for (const entry of ['project plus', 'sidebar New chat', 'File menu (⌘N)'] as const) {
+    test(`new chat from ${entry} reuses an empty chat and shows another in its own space once that one holds a draft, without Space opening more tabs`, async () => {
       const { page, maws, trustedRepos } = await begin({ fixtures: [] });
       const project = await addProject(page, trustedRepos[0].root);
       const first = await plus(page, project.name);
@@ -1002,8 +1010,7 @@ test.describe('sessions', () => {
       await expect(editor(page)).toBeFocused();
       const intents = async () => value(await invoke(page, 'session.intent.list', undefined)).intents.map((i) => i.appSessionId);
       const press = async (draft: boolean) => {
-        if (entry === 'tab strip') await mainTabs(page).getByRole('button', { name: 'New chat', exact: true }).click();
-        else if (entry === 'project plus' && draft) await newChatIn(page, project.name);
+        if (entry === 'project plus' && draft) await newChatIn(page, project.name);
         else if (entry === 'project plus') {
           await showProjectList(page);
           const row = projectRow(page, project.name);
@@ -1026,27 +1033,32 @@ test.describe('sessions', () => {
       expect(await tabIdsOf(page)).toEqual([firstTab]);
       await expect.poll(async () => JSON.stringify(value(await invoke(page, 'session.intent.get', { appSessionId: first }))!.draft), { message: 'the draft is kept in its intent' }).toContain('A prompt with several spaces');
 
-      // a draft keeps its chat: one more chat, right after it, with the keyboard, and the first keeps its draft
+      // a draft keeps its chat: one more chat, in a space of its own, with the keyboard, and the first keeps its draft
       await press(true);
-      await expect.poll(async () => (await tabIdsOf(page)).length, { message: 'one more tab' }).toBe(2);
-      const [kept, added] = await tabIdsOf(page);
-      expect(kept, 'the new chat comes right after the one with the draft').toBe(firstTab);
+      await expect.poll(() => tabIdsOf(page), { message: 'another chat, alone in its space' }).not.toEqual([firstTab]);
+      const [added, ...others] = await tabIdsOf(page);
+      expect(others, 'no other chat’s tab beside it').toEqual([]);
       await expect(activeMainTab(page)).toHaveAttribute('data-tab-id', added!);
       await expect(editor(page)).toBeFocused();
       await expect(editor(page)).toHaveText('');
       await page.keyboard.type('another thought');
-      expect(await tabIdsOf(page)).toHaveLength(2);
-      await mainTabById(page, firstTab).click();
+      expect(await tabIdsOf(page)).toEqual([added]);
+      await openProject(page, project.name);
+      const kept = await row(page, first);
+      await expect(kept, 'reached by its row, titled by its draft').toHaveAccessibleName('A prompt with several spaces, not sent yet');
+      await kept.click();
+      await expect.poll(() => tabIdsOf(page)).toEqual([firstTab]);
       await expect(editor(page), 'the first chat keeps its draft').toHaveText('A prompt with several spaces');
       expect(maws.consoleErrors()).toEqual([]);
     });
   }
 
-  // U13a (O-01, A2): with three sessions open, New chat from each control adds exactly one tab, right after the tab in
-  // front, and the three stay. Each new chat is closed again (an empty chat closes without a question) before the next
+  // U13a (O-01, A2), as session tabs (2026-12-22, Binding 2) has it: with three sessions open in one space, New chat from
+  // each control shows exactly one chat, in a space of its own, and the space left keeps its three tabs with the same one in
+  // front. Each new chat is closed again (an empty chat closes without a question, and its space goes) before the next
   // control, so every press meets the same three tabs and no empty chat to reuse (A3). The empty main area's New chat
   // has no three tabs beside it, and the Overview's shows on an empty board only; the unit tests hold those two.
-  test('New chat from each control, with three sessions open, adds one tab right after the tab in front and the three stay', async () => {
+  test('New chat from each control, with three sessions open, shows one chat in its own space and the three stay', async () => {
     const repo = await ScratchRepo.create();
     const store = await StoreFixture.create();
     const seeded = [1, 2, 3].map((n) => ({ sid: `5e551011-0000-4000-8000-0000000000b${n}`, first: `open session ${n}` }));
@@ -1062,7 +1074,6 @@ test.describe('sessions', () => {
     const project = value(await invoke(page, 'session.projects.list', undefined)).projects.find((p) => p.directory === repo.root)!;
     const palette = page.getByRole('dialog', { name: 'Command palette' });
     const controls: [string, () => Promise<unknown>][] = [
-      ['the strip’s "+"', () => mainTabs(page).getByRole('button', { name: 'New chat', exact: true }).click()],
       ['the sidebar’s New chat', () => page.locator('[data-region="sidebar"]').getByRole('button', { name: 'New chat', exact: true }).click()],
       ['the project row’s "+"', () => newChatIn(page, project.name)],
       ['File › New chat (⌘N)', () => appMenu(maws, 'session.new')],
@@ -1077,14 +1088,14 @@ test.describe('sessions', () => {
       await mainTabById(page, three[1]!).click(); // the middle tab in front
       await expect(activeMainTab(page)).toHaveAttribute('data-tab-id', three[1]!);
       await press();
-      await expect.poll(async () => (await tabIdsOf(page)).length, { message: `${control}: one tab more` }).toBe(4);
-      const now = await tabIdsOf(page);
-      const added = now.find((id) => !three.includes(id))!;
-      expect(now, `${control}: right after the tab in front, the three kept`).toEqual([three[0], three[1], added, three[2]]);
-      await expect(activeMainTab(page), `${control}: the new chat in front`).toHaveAttribute('data-tab-id', added);
+      await expect.poll(async () => (await tabIdsOf(page)).length, { message: `${control}: its own space, the chat alone in it` }).toBe(1);
+      const [added] = await tabIdsOf(page);
+      expect(three, `${control}: a chat of its own`).not.toContain(added);
+      await expect(activeMainTab(page), `${control}: the new chat in front`).toHaveAttribute('data-tab-id', added!);
       await expectNewChatInFront(page, project.name, { message: `${control}: in the project of the session in front` });
       await appMenu(maws, 'tab.close');
-      await expect.poll(() => tabIdsOf(page), { message: `${control}: the empty chat closed again` }).toEqual(three);
+      await expect.poll(() => tabIdsOf(page), { message: `${control}: the empty chat closed again, the space shown before it back with its three` }).toEqual(three);
+      await expect(activeMainTab(page), `${control}: the same tab in front`).toHaveAttribute('data-tab-id', three[1]!);
     }
     expect(maws.consoleErrors()).toEqual([]);
   });
@@ -1169,10 +1180,11 @@ test.describe('sessions', () => {
     expect(maws.consoleErrors()).toEqual([]);
   });
 
-  // A5 (O-01; l7-shell-12, kept but for one case the owner narrowed on 2026-11-12): a relaunch brings the strip back with
-  // its tabs in their order, the pin, the split and its ratio, and the same tab in front; a New chat with a draft comes
-  // back with it; a New chat with nothing in it does not (Q1, "No, only chats with content").
-  test('a relaunch brings the strip back: the order, a pin, the split and its ratio, the tab in front and a chat with its draft; an empty New chat does not come back', async () => {
+  // A5 (O-01; l7-shell-12, kept but for one case the owner narrowed on 2026-11-12), as session tabs (2026-12-22, Bindings 2
+  // and 5) has it: a relaunch brings the space shown back with its tabs in their order, the tool shown in every session, the
+  // split and its ratio, and the same tab in front; a New chat with a draft keeps its space and its row in the sidebar; a
+  // New chat with nothing in it does not come back (Q1, "No, only chats with content").
+  test('a relaunch brings the space back: the order, a tool shown in every session, the split and its ratio, the tab in front, and a chat with its draft; an empty New chat does not come back', async () => {
     const repo = await ScratchRepo.create();
     const store = await StoreFixture.create();
     const seeded = [1, 2].map((n) => ({ sid: `5e551011-0000-4000-8000-0000000000c${n}`, first: `kept session ${n}` }));
@@ -1181,23 +1193,36 @@ test.describe('sessions', () => {
     current = { ...first, repos: [repo] };
     const { page } = first;
     const [s1, s2] = await indexed(page, seeded.map((s) => s.sid));
-    // two sessions, the first pinned
+    // the first session's space: its chat, the second session beside it, and Files in the main space, shown in every session
     await (await sidebarRow(page, { appSessionId: s1! })).click();
     await (await sidebarRow(page, { appSessionId: s2! })).click({ modifiers: ['Meta'] });
     const [t1, t2] = [`session:${await addressed(page, s1!)}`, `session:${await addressed(page, s2!)}`];
     await expect.poll(() => tabIdsOf(page)).toEqual([t1, t2]);
-    await mainTabById(page, t1).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Pin tab', exact: true }).click();
-    await expect(mainTabById(page, t1).getByRole('img', { name: 'Pinned' })).toBeVisible();
-    // a New chat holding a draft, after the second session
+    const choose = async (tab: Locator, item: string) => {
+      await tab.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: item, exact: true }).click();
+    };
+    await openSurface(page, 'Files');
+    await choose(sideTab(sideColumn(page), 'Files'), 'Move to main space');
+    await expect.poll(async () => (await tabIdsOf(page)).length).toBe(3);
+    const files = (await tabIdsOf(page)).find((tab) => ![t1, t2].includes(tab))!;
+    await choose(mainTabById(page, files), 'Show in every session');
+    await expect(mainTabById(page, files).getByRole('img', { name: 'Pinned' })).toBeVisible();
+    // a New chat holding a draft, in a space of its own, and the tool there too
     const project = value(await invoke(page, 'session.projects.list', undefined)).projects.find((p) => p.directory === repo.root)!;
     const id = await plus(page, project.name);
     const chat = `session:${await addressed(page, id)}`;
     await expect(editor(page), 'W9 (H3): the project row\'s "+" hands the keyboard to the new tab').toBeFocused();
+    expect((await tabIdsOf(page)).sort()).toEqual([chat, files].sort());
     await page.keyboard.type('half a thought');
     // C7 keeps an unstarted session's draft through C10's hook (the intent), written a moment after the typing
     await expect.poll(async () => JSON.stringify(value(await invoke(page, 'session.intent.get', { appSessionId: id }))!.draft)).toContain('half a thought');
-    // the second session moved to the other pane (⌘\), and the split's ratio moved off its default
+    // an empty New chat (the draft keeps its chat, so a new one is made)
+    await appMenu(first.maws, 'session.new');
+    await expect.poll(async () => (await tabIdsOf(page)).includes(chat), { message: 'an empty New chat in its own space' }).toBe(false);
+    // back in the first session's space: the second session moved to the other pane (⌘\), the split's ratio moved off its
+    // default, and the first session's chat in front
+    await (await sidebarRow(page, { appSessionId: s1! })).click();
     await mainTabById(page, t2).click();
     await appMenu(first.maws, 'pane.split');
     await expect.poll(() => tabIdsOf(page, 'Right pane tabs'), { message: 'the split' }).toEqual([t2]);
@@ -1207,39 +1232,38 @@ test.describe('sessions', () => {
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 10 });
     await page.mouse.up();
-    // back in the left pane: an empty New chat (the draft keeps its chat, so a new one is made), then the draft's chat in front
-    await mainTabById(page, chat).click();
-    await appMenu(first.maws, 'session.new');
-    await expect.poll(async () => (await tabIdsOf(page, 'Left pane tabs')).length, { message: 'an empty New chat beside the one with a draft' }).toBe(3);
+    await mainTabById(page, t1).click();
+    await expect(activeMainTab(page)).toHaveAttribute('data-tab-id', t1);
     const left = await tabIdsOf(page, 'Left pane tabs');
-    const empty = left.find((tab) => ![t1, chat].includes(tab))!;
-    expect(left).toEqual([t1, chat, empty]);
-    await mainTabById(page, chat).click();
-    await expect(activeMainTab(page)).toHaveAttribute('data-tab-id', chat);
+    expect([...left].sort()).toEqual([files, t1].sort());
     expect(value(await invoke(page, 'session.intent.list', undefined)).intents, 'two New chats at the quit, one of them empty').toHaveLength(2);
-    type Stored = { sets: Record<string, { panes: { tabs: { id: string; pinned: boolean }[]; activeTabId: string }[]; focusedPane: number; splitRatio: number }> };
-    const stored = async (p: Page) => (value(await invoke(p, 'layout.get', { key: 'main.tabs' })).value as Stored).sets.none!;
+    type Stored = { main: { panes: { tabs: { id: string }[]; activeTabId: string }[]; focusedPane: number; splitRatio: number } } | null;
+    const key = `space.${await addressed(page, s1!)}`;
     await expect
       .poll(async () => {
-        const set = await stored(page);
-        return [set.panes.map((pane) => pane.tabs.map((tab) => tab.id)), set.panes[0]!.activeTabId, set.focusedPane, set.splitRatio !== 0.5];
-      }, { message: 'the strip is written, the empty chat in it' })
-      .toEqual([[[t1, chat, empty], [t2]], chat, 0, true]);
+        const main = (value(await invoke(page, 'layout.get', { key: key as never })).value as Stored)?.main;
+        return main && [main.panes.map((pane) => pane.tabs.map((tab) => tab.id)), main.panes[0]!.activeTabId, main.focusedPane, main.splitRatio !== 0.5];
+      }, { message: 'the space is written' })
+      .toEqual([[left, [t2]], t1, 0, true]);
     const divider = await resizer.getAttribute('aria-valuenow');
     await first.maws.app.close();
 
     const second = await launchCase({ fixtures: [], trusted: [repo.root], store, userData: first.maws.userData });
     current = { ...second, repos: [repo], dispose: async () => (await second.maws.cleanup(), await first.maws.cleanup()) };
     const again = second.page;
-    await expectNewChatInFront(again, project.name, { message: 'hydration kept the chat with a draft' });
-    await expect.poll(() => tabIdsOf(again, 'Left pane tabs'), { message: 'the order and the split back, the empty chat gone' }).toEqual([t1, chat]);
+    await expect.poll(() => tabIdsOf(again, 'Left pane tabs'), { timeout: 20_000, message: 'the order and the split back' }).toEqual(left);
     expect(await tabIdsOf(again, 'Right pane tabs')).toEqual([t2]);
-    await expect(mainTabById(again, t1).getByRole('img', { name: 'Pinned' }), 'the pin is back').toBeVisible();
-    await expect(activeMainTab(again), 'the same tab in front').toHaveAttribute('data-tab-id', chat);
-    // two panes, two composers: the chat's is the one holding the draft
-    await expect(editor(again).filter({ hasText: 'half a thought' }), 'the draft is back in the chat’s editor').toBeVisible();
-    await expect(mainTabById(again, chat).getByRole('img', { name: 'Pinned' }), 'the chat unpinned').toHaveCount(0);
+    await expect(mainTabById(again, files).getByRole('img', { name: 'Pinned' }), 'the tool still shown in every session').toBeVisible();
+    await expect(activeMainTab(again), 'the same tab in front').toHaveAttribute('data-tab-id', t1);
     await expect(again.locator('[data-region="main"]').getByRole('separator', { name: 'Resize panes' }), 'the split’s ratio, as the divider draws it').toHaveAttribute('aria-valuenow', divider!);
+    // the chat with a draft: its row in the sidebar, its space with the tool in it, its draft
+    await openProject(again, project.name);
+    const draftRow = await row(again, id);
+    await expect(draftRow).toHaveAccessibleName('half a thought, not sent yet');
+    await draftRow.click();
+    await expectNewChatInFront(again, project.name, { message: 'hydration kept the chat with a draft' });
+    await expect(editor(again), 'the draft is back in the chat’s editor').toHaveText('half a thought');
+    expect((await tabIdsOf(again)).sort()).toEqual([chat, files].sort());
     const intents = value(await invoke(again, 'session.intent.list', undefined)).intents.map((i) => i.appSessionId);
     expect(intents, 'the chat with a draft keeps its intent; the empty chat’s was discarded at the start').toEqual([id]);
     expect(second.maws.consoleErrors()).toEqual([]);
@@ -2199,11 +2223,11 @@ test.describe('sessions', () => {
         await expectFailureLine(todo2, 'a side tab at a 320 px column', false);
 
         await todo2.locator('[data-move-to-main]').click();
-        const machine = await localRef(p2);
-        await expect(mainTabById(p2, `file:${machine}:${chosen}`), 'moved to the main area, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
+        const moved = mainTab(p2, 'todo.txt'); // the tab itself moved, named by its file in either place
+        await expect(moved, 'moved to the main area, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
         // its tooltip the full path, a Tip the keyboard reaches and the tab's description (the word cut's fix wave for M4)
-        await expect(mainTabById(p2, `file:${machine}:${chosen}`), 'its tooltip the full path').toHaveAccessibleDescription(chosen);
-        await expect(mainTabById(p2, `file:${machine}:${chosen}`), 'no system tooltip').not.toHaveAttribute('title');
+        await expect(moved, 'its tooltip the full path').toHaveAccessibleDescription(chosen);
+        await expect(moved, 'no system tooltip').not.toHaveAttribute('title');
         const inMain = p2.locator('[data-region="main"]').locator(`[data-file-viewer][data-path="${chosen}"]`);
         await expect(inMain).toHaveAttribute('data-dirty', 'true', { timeout: 20_000 });
         await saveButton(inMain).click();

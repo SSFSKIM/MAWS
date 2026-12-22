@@ -1,12 +1,12 @@
-// The viewer's hold on a key in transfer (UX wave U6b-1, docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-
-// chat.md, Decision 20b; sequence 11): a held key is out of the 20-entry cap until it is next mounted, or until no tab
-// holds it; after either, a prune treats it like any other key.
+// What keeps a file's entry (session tabs, 2026-12-22, Binding 1; UX wave U6b-1's sequence 11 before it): a tab of some
+// space, wherever it stands, and past the 20-entry cap its view, which a move between places never takes down.
 import { act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_MACHINE } from '../../../../../../test/support/machine';
 import { useLayout } from '../../../stores/layout';
 import { installDisk } from '../../../test-support/code-disk';
 import { A, resetPanelStores } from '../../../test-support/panel';
+import { placeOfTab } from '../../../stores/spaces';
 import { useFiles, WATCH_GRACE_MS } from '../files/store';
 import { useViewer, VIEWER_ENTRIES_MAX } from './viewer-store';
 
@@ -29,22 +29,35 @@ function shown(i: number): void {
   act(off);
 }
 
-describe('a held key', () => {
-  it('is passed over by the cap until its next mount, after which the cap takes it like any other', () => {
-    for (let i = 0; i < VIEWER_ENTRIES_MAX; i++) shown(i); // f0 the least recently used
-    act(() => useViewer.getState().holdKey(KEY(0)));
-    shown(VIEWER_ENTRIES_MAX); // one past the cap: the least recently used entry not held goes
-    expect([has(0), has(1)]).toEqual([true, false]);
-    shown(0); // its next mount ends the hold
-    for (let i = 2; i <= VIEWER_ENTRIES_MAX; i++) shown(i); // f0 the least recently used again
+describe('a file whose tab moves between the main area and the right sidebar', () => {
+  const place = (i: number) => placeOfTab(useLayout.getState(), A, KEY(i));
+
+  it('is passed over by the cap while it is in view, moves included, after which the cap takes it like any other', () => {
+    act(() => useLayout.getState().openTab({ kind: 'file', path: path(0), line: null, appSessionId: A, machine: TEST_MACHINE }));
+    const off = useViewer.getState().mount(KEY(0), { appSessionId: A, path: path(0), line: null });
+    const incarnation = useViewer.getState().entries.get(KEY(0))!.epoch;
+    for (let i = 1; i <= VIEWER_ENTRIES_MAX; i++) shown(i); // one past the cap, f0 the least recently used
+    act(() => void useLayout.getState().moveTo(KEY(0), { place: 'side' }));
+    expect(place(0)).toBe('side');
+    act(() => useViewer.getState().prune());
+    act(() => void useLayout.getState().moveTo(KEY(0), { place: 'main' }));
+    expect(place(0)).toBe('main');
     shown(VIEWER_ENTRIES_MAX + 1);
+    expect([has(0), has(1)]).toEqual([true, false]);
+    expect(useViewer.getState().entries.get(KEY(0))!.epoch, 'the same entry, read once').toBe(incarnation);
+    act(off); // out of view
+    for (let i = 2; i <= VIEWER_ENTRIES_MAX + 1; i++) shown(i); // f0 the least recently used
+    act(() => useViewer.getState().prune());
     expect(has(0)).toBe(false);
   });
 
-  it('whose destination never mounts ends its hold when no tab holds the key', () => {
+  it('keeps its entry on the right with no view of it drawn, and loses it when its tab closes there', () => {
     for (let i = 0; i < 3; i++) shown(i);
-    act(() => useViewer.getState().holdKey(KEY(0)));
+    act(() => void useLayout.getState().moveTo(KEY(0), { place: 'side' }));
+    act(() => useViewer.getState().prune());
+    expect([place(0), has(0)]).toEqual(['side', true]);
     act(() => useLayout.getState().closeTab(KEY(0), { remember: false }));
+    act(() => useViewer.getState().prune());
     expect(has(0)).toBe(false);
     expect([has(1), has(2)]).toEqual([true, true]);
   });

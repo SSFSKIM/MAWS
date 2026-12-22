@@ -47,7 +47,7 @@ describe('banner host', () => {
   it('sits once in the shell outside both panes of a split and survives panel maximization', () => {
     render(<Shell />);
     act(() => {
-      useLayout.getState().openSession(at(nine.sessions[0].appId), { split: true });
+      useLayout.getState().openSession(at(nine.sessions[0].appId), { here: { place: 'main', pane: 1 } });
       banner({ id: 'near-limit', level: 'warning', text: 'near the limit', actions: [], dismissible: true });
     });
     const main = document.querySelector<HTMLElement>('[data-region="main"]')!;

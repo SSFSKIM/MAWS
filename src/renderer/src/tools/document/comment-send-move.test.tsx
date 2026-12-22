@@ -1,23 +1,26 @@
 // P4-B3 M6's review (its Decision Log 37): a document's comment sent and, before the answer, the document moved: to the
-// other main pane (the body remounts over the same tab state, as `moveTab`, ⌘\ and Open in split do) or between the
-// panel and a main tab (the hold handed over). The card stays (its host id is the tab state's), so its composer is drawn
+// other main pane (the body remounts over the same tab state) or from the Artifacts tool to a tab of its own (the hold
+// handed over). The card stays (its host id is the tab state's), so its composer is drawn
 // again by a new form: it starts sending, a second Enter opens no second thread, and the answer reaches it.
-// P4-B3's whole-branch review (its Decision Log 39): a comment typed and not sent when its document moves onto a surface
-// already showing it (T5, T8), which keeps its own view and closes the source: the card goes to the kept view with its
-// text and its thread, and the source closes asking nothing. The real document editor over the memory host, with the
+// Session tabs (2026-12-22, Binding 1): a comment typed and not sent when its document moves. Its tab goes over as it is, so
+// the one card stays; a record opened in a tab the space has already leaves the card with the view it was typed in; neither
+// asks anything. The real document editor over the memory host, with the real layer of bodies, the
 // real card host and the real transfer; happy-dom lays nothing out, so the page has a box.
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryDocumentHost, memoryEditorHost, openMemoryHandle, whenSynced } from '@artifacts/document/editor/memory-host';
 import { createDocument } from '@artifacts/document/tabs';
 import { listThreads } from '@artifacts/document/threads';
 import type { ArtifactHost } from '@artifacts/host';
 import type { CommandName, MawsBridge, PreloadBridge } from '@shared/ipc/schema';
-import type { Strip, TabRef, TabSet } from '@shared/ipc/schema/layout';
+import type { TabRef, TabSet } from '@shared/ipc/schema/layout';
 import type { LibraryRow } from '@shared/ipc/schema/library';
+import { registerSlot, resetSlots } from '../../app/slots';
+import { queryClient } from '../../ipc/query';
 import { library, resetLibrary, rowKey } from '../../library/store';
 import { EMPTY_TAB_SET, LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { record, status } from '../../../../../test/support/builders';
@@ -27,11 +30,16 @@ import { adoptStagedArtifactEditorState, artifactEditorFor, holdArtifactEditorSt
 import { resetMarkupSurfaces } from '../../markup/surface';
 import { askEditorHostClose, EditorHostScopeContext, registerEditorHost, resetEditorHosts, type EditorHostScope } from '../../panel/editor-host';
 import { panelHost, registerPanelTool, resetPanelHost, usePanelHost } from '../../panel/host';
-import { moveArtifactToPanel, moveArtifactToTab } from '../../shell/transfer';
+import { MainArea } from '../../main/MainArea';
+import { PanelHost } from '../../panel/PanelHost';
+import { PanelRegion } from '../../panel/PanelRegion';
+import { TabBodies } from '../../shell/tab-bodies';
+import { moveTab, openRecordInTab } from '../../shell/transfer';
 import { useCommentCard } from '../../side/card/store';
 import { openComment } from '../../side/register';
 import { useLayout } from '../../stores/layout';
-import { allTabs } from '../../stores/layout-model';
+import { activeTab } from '../../stores/layout-model';
+import { placeOfTab } from '../../stores/spaces';
 import { useSessions } from '../../stores/sessions';
 import { A, sessionTab } from '../../test-support/panel';
 import { resetShellStores } from '../../test-support/shell-stores';
@@ -40,10 +48,11 @@ import { registerCommentComposer } from '../code/anchor/anchor';
 import { commentDraftOf } from './comment-drafts';
 import { registerDocumentEditor } from './index';
 import type { DocumentTabDeps, DocumentTabState } from './tab-state';
+import { showing } from '../../test-support/spaces';
 
 const DOC = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
 const panel: EditorHostScope = { surface: 'panel', tabId: 'panel-tab-1' };
-const main: EditorHostScope = { surface: 'main', tabId: `artifact:${TEST_MACHINE}:${DOC}` };
+const main: EditorHostScope = { surface: 'main', space: A, tabId: `artifact:${TEST_MACHINE}:${DOC}` };
 const HOST_BOX = { width: 900, height: 900 };
 
 let memory: MemoryDocumentHost;
@@ -74,8 +83,7 @@ beforeEach(() => {
   memory.write((doc) => createDocument(doc, { title: 'Launch plan' }));
   offs = [registerDocumentEditor(deps), registerCommentComposer(openComment)];
   // the main area shows session A, ready: the document's comments go to it
-  const main: Strip = { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [sessionTab(A)], activeTabId: sessionTab(A).id }] };
-  useLayout.setState({ main });
+  useLayout.setState(showing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [sessionTab(A)], activeTabId: sessionTab(A).id }] }));
   const s = useSessions.getState();
   useSessions.setState({ records: new Map([[A, record(A)]]), engine: new Map([[A, status(A, { process: 'ready' } as never)]]), recordsVersion: s.recordsVersion + 1 });
 });
@@ -166,7 +174,8 @@ describe('a comment being sent when its document moves', () => {
     await replacementFormSendsNothing(before);
   });
 
-  it('from the panel to a main tab, and back: the hold handed over', async () => {
+  // The way back is the tab's own move, which keeps the body and its form (the next describe): no hand-over into the tool
+  it('from the Artifacts tool to a tab of its own: the hold handed over', async () => {
     const source = mountIn(panel);
     await commentSent();
     const before = field();
@@ -175,28 +184,16 @@ describe('a comment being sent when its document moves', () => {
       source.view.unmount();
       adoptStagedArtifactEditorState(DOC, TEST_MACHINE, main);
     });
-    const target = mountIn(main);
+    mountIn(main);
     await replacementFormSendsNothing(before);
 
-    // the refused comment kept in the card; sent again, then moved back before its answer
+    // the refused comment kept in the card; sent again
     await userEvent.type(field(), '{Enter}');
     expect(fake.invoked('side.thread.open')).toHaveLength(2);
-    const again = field();
-    act(() => {
-      stageArtifactEditorState(main);
-      target.view.unmount();
-      adoptStagedArtifactEditorState(DOC, TEST_MACHINE, panel);
-    });
-    mountIn(panel);
-    await waitFor(() => expect(field()).not.toBe(again));
-    expect(field().disabled).toBe(true);
-    fireEvent.keyDown(field(), { key: 'Enter' });
-    await act(async () => {});
-    expect(fake.invoked('side.thread.open'), 'no third thread').toHaveLength(2);
   });
 });
 
-describe('an unsent comment when its document moves onto a view of it already open (T5, T8)', () => {
+describe('a comment not yet answered or not yet sent when its document moves', () => {
   const DOC_TAB: TabRef = { id: main.tabId, kind: 'artifact', artifactId: DOC, machine: TEST_MACHINE, pinned: false };
   const TEXT = 'Keep this unsent comment';
 
@@ -207,14 +204,20 @@ describe('an unsent comment when its document moves onto a view of it already op
     offs.push(registerPanelTool(artifactsTool));
   });
 
-  // The main area: `left` beside session A's tab (focused), so the panel shown is A's once the document's tab is gone.
+  // A's space: `left` in the main area beside A's chat, which has the focus.
   function mainWith(left: TabRef[]): void {
     const set: TabSet = { ...EMPTY_TAB_SET, focusedPane: 1, panes: [{ tabs: left, activeTabId: left.at(-1)!.id }, { tabs: [sessionTab(A)], activeTabId: sessionTab(A).id }] };
-    useLayout.setState({ hydrated: true, main: { ...LAYOUT_DEFAULTS.main, ...set } });
+    useLayout.setState({ hydrated: true, ...showing({ ...LAYOUT_DEFAULTS.main, ...set }) });
   }
   // A's Artifacts tab showing the document as a record.
   const recordInPanel = (): EditorHostScope => ({ surface: 'panel', tabId: panelHost.addTool(ARTIFACTS_TOOL_ID, { appSessionId: A, params: { target: DOC }, activate: false }) });
-  const mainTabOpen = () => allTabs(useLayout.getState().main).some((t) => t.id === main.tabId);
+  const placeOf = () => placeOfTab(useLayout.getState(), A, main.tabId);
+  // The shell's two areas over the one layer of bodies
+  function areas(): void {
+    registerSlot('panelHost', PanelHost);
+    offs.push(resetSlots);
+    render(<QueryClientProvider client={queryClient}><TabBodies><MainArea /><PanelRegion /></TabBodies></QueryClientProvider>);
+  }
 
   // A comment started on the first words and typed, not sent: its thread made, its text the artifact's draft.
   async function typedUnsent(): Promise<string> {
@@ -239,57 +242,61 @@ describe('an unsent comment when its document moves onto a view of it already op
     expect(asked, 'no guard asked about the comment').toEqual([]);
   }
 
-  it('main → panel (T5): the panel’s view takes the card and its text; the tab closes without asking', async () => {
+  it('its tab moved to the right sidebar and back: the same card with its text, nothing asked', async () => {
     mainWith([DOC_TAB]);
-    const kept = recordInPanel();
-    const source = mountIn(main);
+    areas();
     const threadId = await typedUnsent();
-    const target = mountIn(kept);
-    let moved = false;
-    await act(async () => void (moved = await moveArtifactToPanel(main.tabId)));
-    expect(moved).toBe(true);
-    expect(mainTabOpen()).toBe(false);
-    source.view.unmount(); // the closed tab's body goes
-    await act(async () => {});
-    keptIn(target.view.container, threadId);
+    const card = field();
+    for (const place of ['side', 'main'] as const) {
+      let moved = false;
+      act(() => void (moved = moveTab(main.tabId, { place })));
+      await act(async () => {});
+      expect([moved, placeOf()]).toEqual([true, place]);
+      expect(field(), 'the same form').toBe(card);
+      keptIn(document.body, threadId);
+    }
   });
 
-  it('panel → main (T8): main’s tab, its body never mounted, takes the card and its text as it shows; the record goes Back without asking', async () => {
-    mainWith([DOC_TAB]); // the document's tab, its body not mounted (no hold yet)
+  it('its tab moved while the comment is sent: the same form, still sending; the answer reaches it', async () => {
+    mainWith([DOC_TAB]);
+    areas();
+    await commentSent();
+    const form = field();
+    act(() => void moveTab(main.tabId, { place: 'side' }));
+    await act(async () => {});
+    expect(field()).toBe(form);
+    expect(form.disabled).toBe(true);
+    fireEvent.keyDown(form, { key: 'Enter' });
+    await act(() => fake.fail('side.thread.open', 'The session is gone'));
+    await waitFor(() => expect(form.disabled).toBe(false));
+    expect(fake.invoked('side.thread.open'), 'no second thread').toHaveLength(1);
+    expect(document.querySelector('[data-comment-card] [role="alert"]')?.textContent).toContain('The session is gone');
+  });
+
+  // The space has the document's tab already: it comes into view, and the tool keeps its record and what was typed there
+  it('the tool’s record opened in the tab the space has already: the card and its text stay with the record, nothing asked', async () => {
+    mainWith([DOC_TAB]);
     const source = recordInPanel();
     const record = mountIn(source);
     const threadId = await typedUnsent();
-    let moved = false;
-    await act(async () => void (moved = await moveArtifactToTab(source.tabId)));
-    expect(moved).toBe(true);
-    record.view.unmount(); // the record went Back to the list
+    let opened = false;
+    act(() => void (opened = openRecordInTab(source.tabId)));
     await act(async () => {});
-    expect(commentDraftOf(DOC, TEST_MACHINE)?.text, 'kept while no body draws it').toBe(TEXT);
-    // Comments go to the session in front; the library is not connected here, so with the document in front its own
-    // context stays unread and its comments wait. A's pane in front again gives the card its session.
-    act(() => useLayout.getState().focusPane(1));
-    const target = mountIn(main); // the tab main activated
-    await waitFor(() => expect(field()).toBeTruthy());
-    keptIn(target.view.container, threadId);
+    expect(opened).toBe(true);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(main.tabId);
+    keptIn(record.view.container, threadId);
   });
 
   // UX wave U5a (M3): the comment is the artifact's pass's, which outlives the source's close while the panel's view
   // still shows the document, so that close asks nothing and the comment stays
-  it('a move refused at the re-check after the source’s guard hands nothing over: the card stays the source’s; its close, with the panel’s view still open, loses nothing and asks nothing', async () => {
+  it('a record not opened in a tab while its tool closes keeps the card; the tab’s close, with the tool’s view still open, loses nothing and asks nothing', async () => {
     mainWith([DOC_TAB]);
     const kept = recordInPanel();
     const source = mountIn(main);
     const threadId = await typedUnsent();
     mountIn(kept);
-    let moved = true;
-    await act(async () => {
-      const move = moveArtifactToPanel(main.tabId);
-      usePanelHost.setState({ closing: new Set([kept.tabId]) }); // the panel's tab starts closing while the guard is asked
-      moved = await move;
-    });
-    expect(moved).toBe(false);
-    expect(mainTabOpen()).toBe(true);
-    await waitFor(() => expect(source.view.container.contains(field())).toBe(true));
+    usePanelHost.setState({ closing: new Set([kept.tabId]) });
+    expect(openRecordInTab(kept.tabId)).toBe(false);
     keptIn(source.view.container, threadId);
     let closes = false;
     await act(async () => void (closes = await askEditorHostClose(main)!));
@@ -298,16 +305,19 @@ describe('an unsent comment when its document moves onto a view of it already op
     expect(commentDraftOf(DOC, TEST_MACHINE)).toEqual({ threadId, text: TEXT });
   });
 
-  it('a move the source’s guard refuses leaves the destination’s own comment on the destination', async () => {
+  it('a record whose guard would refuse a close is not asked when it opens in a tab, and the comment typed there stays there', async () => {
     mainWith([DOC_TAB]);
     const source = recordInPanel();
     const kept = mountIn(main);
-    const threadId = await typedUnsent(); // typed in main's card: main's draft, not the panel's
+    const threadId = await typedUnsent(); // typed in the tab's card
     holdArtifactEditorState(source, DOC, TEST_MACHINE, 'document', artifactEditorFor('document') as never);
-    act(() => void registerEditorHost(source, { title: 'Launch plan', closeGuard: async () => false })); // the record keeps itself
-    let moved = true;
-    await act(async () => void (moved = await moveArtifactToTab(source.tabId)));
-    expect(moved).toBe(false);
+    const closeGuard = vi.fn(async () => false);
+    act(() => void registerEditorHost(source, { title: 'Launch plan', closeGuard }));
+    let opened = false;
+    act(() => void (opened = openRecordInTab(source.tabId)));
+    await act(async () => {});
+    expect(opened).toBe(true);
+    expect(closeGuard).not.toHaveBeenCalled();
     keptIn(kept.view.container, threadId);
   });
 });

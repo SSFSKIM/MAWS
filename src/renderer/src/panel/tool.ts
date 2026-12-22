@@ -26,7 +26,7 @@ export interface PanelToolContext {
   session: SessionRecord | null;
   status: EngineSessionStatus | null; // C3's status when the shown session is live in this app
   pinned: boolean;
-  visible: boolean; // this tab is selected and regions.panel.collapsed is false
+  visible: boolean; // this tab is in view in its place (the right sidebar or the main area) and that place is on screen
   // Increments on selection and on the collapsed → open transition while selected. One counter per tab that only grows
   // and lives as long as the tab's state (across unmounts), so a tool can remember the last value it acted on.
   focusRequest: number;
@@ -50,6 +50,13 @@ export interface PanelTool<S, P = void> {
   // session's own. Asked now and at the barrier, after hydration, never of a reservation.
   reuse?(refs: readonly PanelTabRef[], params: P): string | null;
   beforeClose(state: S): Promise<boolean>; // false vetoes; the tool shows its own inline confirmation and calls ctx.close() later, and its next beforeClose passes
+  // What `beforeClose` would ask the person, asked alone: nothing is ended. Asked before a close that waits on something else
+  // too (a draft's discard); a tool whose close asks nothing declares none.
+  mayClose?(state: S): Promise<boolean>;
+  // Ends what the instance keeps running that the person would not miss, its session out of sight for good (archived): true,
+  // and the host lets the instance go, making it again when its tab is shown, as after a restart; false: something runs in
+  // it or `still` (asked last, before anything ends) says it is no longer wanted. A tool with nothing running declares none.
+  rest?(state: S, still: () => boolean): Promise<boolean>;
   dispose(state: S): void; // releases everything the instance owns, a running process included: the host disposes without beforeClose when reconciliation finds the ref gone (a removed session; ruling O4, 2026-09-29)
   render: ComponentType<{ state: S; ctx: PanelToolContext }>;
   summary?: ComponentType<{ appSessionId: AppSessionId; open(params?: P): void }>;

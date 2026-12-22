@@ -77,6 +77,7 @@ type Ask = <T>(name: string, input: unknown) => Promise<T>;
 const pageAsks = (page: Page, machine?: MachineRef): Ask => (name, input) => invoke(page, name, input, machine);
 const daemonAsks = (daemon: ProfileDaemon): Ask => (name, input) => daemon.request(name, input);
 const machinesOf = (page: Page) => invoke<{ machines: MachineState[] }>(page, 'machines.list', undefined).then(({ machines }) => machines);
+const shownSpaceOf = async (page: Page) => (await invoke<{ value: { shown: string | null } | null }>(page, 'layout.get', { key: 'spaces' })).value?.shown;
 const stateOf = async (page: Page, ref: MachineRef) => (await machinesOf(page)).find((m) => m.ref === ref)?.state;
 type Listed = { appId: string; engineSessionId: string | null; projectId: string | null };
 const sessionsOn = (ask: Ask) => ask<{ sessions: Listed[] }>('session.list', {}).then(({ sessions }) => sessions);
@@ -264,8 +265,8 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
       await a.page.keyboard.type(DRAFT);
       await expect.poll(async () => draftText(await b.request('session.drafts.get', { appSessionId: bShared.appId })), { timeout: 10_000, message: 'the draft is in B’s index' }).toContain(DRAFT);
       await expect
-        .poll(async () => JSON.stringify(await invoke<{ value: unknown }>(a.page, 'layout.get', { key: 'main.tabs' })), { message: 'A’s layout holds the tab by its address' })
-        .toContain(`"session:${bSharedAt}"`);
+        .poll(() => shownSpaceOf(a.page), { message: 'A’s layout holds the shown space by its session’s address' })
+        .toBe(bSharedAt);
       await a.page.mouse.move(700, 400);
     });
 
@@ -353,7 +354,7 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
       await expect(tab.locator('span.text-fg-faint', { hasText: 'B’s shared session' })).toBeVisible();
       expect(await stateOf(a.page, bRef)).not.toBe('up');
       await a.page.waitForTimeout(1_000); // past the layout's write delay: a drop would have been written
-      expect(JSON.stringify(await invoke(a.page, 'layout.get', { key: 'main.tabs' })), 'nothing dropped').toContain(`"session:${bSharedAt}"`);
+      expect(await shownSpaceOf(a.page), 'nothing dropped').toBe(bSharedAt);
       await expect(tab).toBeVisible();
     });
   } finally {

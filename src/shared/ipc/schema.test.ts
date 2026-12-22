@@ -144,6 +144,7 @@ describe('ipc schema validates both directions', () => {
         'pty.attach': 'pty-host',
         'pty.list': 'pty-host',
         'pty.foreground': 'pty-host',
+        'pty.idle': 'pty-host',
         'pty.openLink': 'main',
       });
       expect(Object.keys(events)).toEqual(

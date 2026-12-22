@@ -5,9 +5,11 @@ import { olderEnd } from '../../../test/support/rw/observation';
 import { deadline, streamMarkers } from '../../../test/support/rw/scenarios';
 import { currentMatch, findBar, findField, pickTranscriptRow } from '../find';
 import { arm, card, create, delivered, hostOf, issue, main, message, primary, row, state, synchronized, tape, until, type Subject } from './app-session';
-import { activeMainTab, mainTabs } from '../shell';
+import { oneStrip } from '../chat';
+import { activeMainTab, mainTabById } from '../shell';
 import { painted, type Native } from './native';
 import { auditWindow, olderWindow } from './terminal';
+import { goAside, letGo } from './warm';
 
 const scroller = (page: Page) => main(page).locator('[data-transcript-scroller]:visible').first();
 
@@ -67,12 +69,8 @@ export async function openApp(n: Native) {
   return s.id;
 }
 
-const tab = (page: Page, s: Subject) => page.locator(`[role="tab"][data-tab-id="session:${s.address}"]`);
-
-export async function closeViewer(page: Page, s: Subject) {
-  await tab(page, s).click({button:'middle'});
-  await tab(page, s).waitFor({state:'detached'});
-}
+// What a person presses to go back to an open session: its tab in an older build's strip, else its row.
+const wayBack = async (n: Native, s: Subject) => await oneStrip(n.app.page) ? mainTabById(n.app.page,'session:'+s.address) : row(n, s);
 
 async function place(page:Page) {
   const panel = page.locator('[data-region="panel"]:visible [role="tab"][aria-selected="true"]').first();
@@ -170,14 +168,12 @@ export async function views(n: Native, kind: string, s: Subject) {
       await painted(main(page));
       o.mark('window');
     } else if (kind === 'switch') {
-      const tabs=mainTabs(page).locator('[role="tab"][data-tab-id^="session:"]');
-      await tabs.and(page.locator('[aria-selected=false]')).first().click();
-      if (await tabs.count()!==10) throw new Error('switch lost the warm tab roster');
-      const target = tab(page, s);
+      await goAside(n, s);
+      const target = await wayBack(n, s);
       await start();
       await target.click();
     } else if (kind === 'reattach') {
-      await closeViewer(page, s);
+      await letGo(n, s);
       const target = await row(n, s);
       await start();
       await target.click();
@@ -265,7 +261,7 @@ export async function views(n: Native, kind: string, s: Subject) {
         try { await outage(); } finally { await restore; }
       } else {
         if (n.scene) n.cut();
-        else await closeViewer(page,s);
+        else await letGo(n,s);
         await outage();
         const target = n.scene ? null : await row(n,s);
         o.start();
