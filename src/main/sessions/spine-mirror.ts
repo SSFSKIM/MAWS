@@ -253,7 +253,12 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
       member: 'triage',
       take: async (gen, race) => {
         const answer = await hosts.dispatch('machine', 'triage.list', undefined);
-        if (gen !== generation || !answer.ok) return;
+        if (gen !== generation) return;
+        if (!answer.ok) {
+          if (answer.error.code !== 'unknown_command') throw new Error(answer.error.message);
+          triage.clear();
+          return;
+        }
         settle(triage, (answer.value as CommandOutput<'triage.list'>).entries, (entry) => entry.session, race, true, () => {});
       },
     },

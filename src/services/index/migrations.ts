@@ -441,13 +441,14 @@ CREATE INDEX IF NOT EXISTS session_continuations_successor ON session_continuati
   // src/services/triage/store.ts): what the person did with each session last. `session` is this machine's bare app id or
   // another machine's address, so there is no foreign key; `covers` (JSON) is what the act does not come back for;
   // `previous` (JSON) the state, end, time and cover it replaced, which an undo restores; `written_at` when this row was
-  // written, which an undo moves and `at` does not. `triage_handovers` keeps the ids of the terminal's hand-over files
+  // written, which an undo moves and `at` does not. `engine_session_id` follows the local transcript across bindings.
+  // `triage_handovers` keeps the ids of the terminal's hand-over files
   // that were applied, so a crash before a file's removal applies it once.
   {
     table: 'session_triage',
     sql: `
 CREATE TABLE IF NOT EXISTS session_triage (session TEXT PRIMARY KEY, state TEXT NOT NULL, until TEXT, at TEXT NOT NULL, covers TEXT NOT NULL,
-  revision INTEGER NOT NULL, previous TEXT, written_at TEXT NOT NULL);
+  revision INTEGER NOT NULL, previous TEXT, written_at TEXT NOT NULL, engine_session_id TEXT);
 `,
   },
   {

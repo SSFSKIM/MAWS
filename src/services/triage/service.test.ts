@@ -1,13 +1,15 @@
 import { existsSync, mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PersonFacts } from '@shared/triage/facts';
+import { commands } from '@shared/ipc/schema/triage';
 import { COVERS_NOTHING } from '@shared/triage/state';
 import type { CommandInput, CommandOutput, EventPayload } from '@shared/ipc/schema';
-import { item } from '../../../test/support/builders';
+import { item, record } from '../../../test/support/builders';
 import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from '../index/index';
 import { startTriage, type TriageService } from './service';
@@ -24,6 +26,9 @@ let handlers: Map<string, (input: never) => unknown>;
 let changes: EventPayload<'triage.changed'>['entry'][];
 let items: Map<AppSessionId, AttentionItem[]>;
 let ready: boolean;
+let capable: boolean;
+let generation: number;
+let tellReady: () => void;
 let now: number;
 let logged: string[];
 let folder: string;
@@ -34,7 +39,8 @@ const start = () => {
     index, attention: (id) => items.get(id) ?? [], directory: Promise.resolve(folder), ready: () => ready, now: () => now, log: (line) => void logged.push(line),
     register: ((name: string, handler: (input: never) => unknown) => void handlers.set(name, handler)) as never,
     emit: ((_: string, { entry }: EventPayload<'triage.changed'>) => (changes.push(entry), true)) as never,
-    onReady: () => () => {},
+    generation: () => generation, capable: () => capable,
+    onReady: (listener) => { tellReady = listener; return () => {}; },
   });
 };
 const stop = async () => {
@@ -42,7 +48,7 @@ const stop = async () => {
   service = null;
 };
 const call = <N extends 'triage.list' | 'triage.act' | 'triage.undo' | 'triage.takeHidden'>(name: N, input?: CommandInput<N>) => handlers.get(name)!(input as never) as CommandOutput<N>;
-const act = (session: string, state: 'snoozed' | 'completed' | 'open', over: Partial<CommandInput<'triage.act'>> = {}) => call('triage.act', { session, state, until: null, covers: COVERS_NOTHING, ...over });
+const act = (session: string, state: 'snoozed' | 'completed' | 'open', over: Partial<CommandInput<'triage.act'>> = {}) => call('triage.act', { session, state, until: null, covers: COVERS_NOTHING, standing: null, ...over });
 const session = (person: PersonFacts = facts(), n = 1) => index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(n), person })).record.appId;
 const stored = (id: string) => call('triage.list').entries.find((entry) => entry.session === id) ?? null;
 
@@ -54,6 +60,8 @@ beforeEach(() => {
   changes = [];
   logged = [];
   ready = true;
+  capable = true;
+  generation = 1;
   now = START;
   start();
 });
@@ -61,6 +69,15 @@ afterEach(async () => {
   await stop();
   index.close();
   dir.dispose();
+});
+
+it('starts with an unavailable index and answers with its reason', async () => {
+  await stop();
+  index.close();
+  index = new Index(join(dir.path, 'index.sqlite'), { refused: 'another instance is running' });
+  expect(start).not.toThrow();
+  expect(() => call('triage.list')).toThrow(/another instance/);
+  expect(() => act(randomUUID(), 'completed')).toThrow(/another instance/);
 });
 
 describe('acts of a window', () => {
@@ -100,9 +117,28 @@ describe('acts of a window', () => {
   it('on another machine’s session are kept here by its address, with no record of it', () => {
     const remote = `${'r'.repeat(20)}/${randomUUID()}`;
     act(remote, 'completed', { covers: { waits: ['q1'], addressedAt: null, errorAt: null } });
-    expect(act(remote, 'completed', { covers: { waits: ['q1'], addressedAt: null, errorAt: null } }).changed).toBe(false);
+    expect(act(remote, 'completed', { standing: 1, covers: { waits: ['q1'], addressedAt: null, errorAt: null } }).changed).toBe(false);
     expect(act(remote, 'completed', { covers: { waits: ['q2'], addressedAt: null, errorAt: null } }).changed).toBe(true);
     expect(stored(remote)).toMatchObject({ state: 'completed', revision: 2 });
+  });
+
+  it('can complete a remote session again after a prompt even when the covers have not changed', () => {
+    const remote = `${'r'.repeat(20)}/${randomUUID()}`;
+    act(remote, 'completed');
+    expect(act(remote, 'completed', { standing: 1 }).changed).toBe(false);
+    now += HOUR;
+    expect(act(remote, 'completed', { standing: null })).toMatchObject({ changed: true, entry: { revision: 2, at: t(1) } });
+    expect(act(remote, 'completed', { standing: 1 }).changed).toBe(true);
+  });
+
+  it('takes only the standing revision or null on the wire, never a private storage key', () => {
+    const input = commands['triage.act'].input;
+    const request = { session: randomUUID(), state: 'completed', until: null, covers: COVERS_NOTHING };
+    expect(input.safeParse({ ...request, standing: null }).success).toBe(true);
+    expect(input.safeParse({ ...request, standing: 1 }).success).toBe(true);
+    expect(input.safeParse(request).success).toBe(true); // a previous window does not say
+    for (const standing of [0, -1, 1.5]) expect(input.safeParse({ ...request, standing }).success).toBe(false);
+    expect(input.safeParse({ ...request, standing: null, session: `unbound:${randomUUID()}` }).success).toBe(false);
   });
 
   it('are undone whole, and only while nothing was done since', () => {
@@ -124,6 +160,84 @@ describe('acts of a window', () => {
     const id = session();
     const { entry } = act(id, 'completed');
     expect(call('triage.undo', { session: id, revision: entry.revision }).entry).toMatchObject({ state: 'none', revision: 2 });
+  });
+});
+
+describe('an act belongs to its conversation', () => {
+  const first = sessionIdFor(1);
+  const next = sessionIdFor(2);
+  const launch = () => index.sessions.createForLaunch(record('launch')).record.appId;
+  const covers = { waits: ['q1'], addressedAt: t(-1), errorAt: null };
+
+  it('goes with the history after /clear, including what an undo restores', () => {
+    const id = session();
+    act(id, 'snoozed', { until: t(2), covers });
+    act(id, 'completed');
+    changes = [];
+    index.sessions.bindEngineId(id, next);
+    const history = index.sessions.getByEngineId(first)!.appId;
+    expect(stored(id)).toMatchObject({ state: 'none', undoable: false, revision: 3 });
+    expect(stored(history)).toMatchObject({ state: 'completed', undoable: true, revision: 3 });
+    expect(changes).toEqual(expect.arrayContaining([stored(id), stored(history)]));
+    expect(call('triage.undo', { session: id, revision: 2 }).undone).toBe(false);
+    expect(call('triage.undo', { session: history, revision: 3 }).entry).toMatchObject({ state: 'snoozed', until: t(2), covers });
+  });
+
+  it('follows a confirmed continuation but not a provisional one that splits', () => {
+    const id = index.sessions.upsertFromSummary(summary({ sessionId: first, rootUuid: 'one' as never })).record.appId;
+    act(id, 'completed', { covers });
+    index.sessions.continueSession(first, next, 'registry');
+    index.sessions.applySummary(summary({ sessionId: next, rootUuid: 'one' as never }));
+    expect(stored(id)).toMatchObject({ state: 'completed', covers, revision: 1 });
+    index.sessions.continueSession(next, sessionIdFor(3), 'registry');
+    index.sessions.applySummary(summary({ sessionId: sessionIdFor(3), rootUuid: 'other' as never }));
+    expect(stored(id)?.state).toBe('none');
+    const history = index.sessions.getByEngineId(next)!.appId;
+    expect(stored(history)).toMatchObject({ state: 'completed', covers });
+    expect(index.sessions.getByEngineId(first)?.appId).toBe(history); // a file from before the confirmed move
+  });
+
+  it('keeps both acts when a discovered row yields to a live row doing /clear', () => {
+    const live = session();
+    const discovered = session(facts(), 2);
+    act(live, 'completed');
+    act(live, 'open');
+    act(discovered, 'snoozed', { covers });
+    index.sessions.bindEngineId(live, next);
+    expect(stored(live)).toMatchObject({ state: 'snoozed', revision: 3, covers });
+    expect(stored(discovered)).toMatchObject({ state: 'none', revision: 2 });
+    expect(stored(index.sessions.getByEngineId(first)!.appId)).toMatchObject({ state: 'open', revision: 3 });
+  });
+
+  it('keeps an act made before the first binding, even when the old file is discovered after /clear', () => {
+    const id = launch();
+    act(id, 'snoozed');
+    index.sessions.bindEngineId(id, first);
+    expect(stored(id)?.state).toBe('snoozed');
+    index.sessions.bindEngineId(id, next);
+    expect(stored(id)?.state).toBe('none');
+    expect(call('triage.list').entries).toHaveLength(1);
+    act(id, 'completed');
+    expect(stored(session())?.state).toBe('snoozed');
+    expect(stored(id)?.state).toBe('completed');
+  });
+
+  it('repairs a rebind from a build that only writes sessions when the index opens', async () => {
+    const id = session();
+    act(id, 'snoozed', { covers });
+    const other = session(facts(), 2);
+    await stop();
+    index.close();
+    const path = join(dir.path, 'index.sqlite');
+    const previous = new DatabaseSync(path);
+    try {
+      previous.prepare('UPDATE sessions SET engine_session_id = NULL WHERE app_id = ?').run(id);
+      previous.prepare('UPDATE sessions SET engine_session_id = ? WHERE app_id = ?').run(first, other);
+      previous.prepare('UPDATE sessions SET engine_session_id = ? WHERE app_id = ?').run(next, id);
+    } finally { previous.close(); }
+    index = new Index(path);
+    expect(index.triage.get(id)?.state).toBe('none');
+    expect(index.triage.get(other)).toMatchObject({ state: 'snoozed', covers });
   });
 });
 
@@ -188,6 +302,49 @@ describe('acts a terminal hands over', () => {
     expect(stored(two)).toMatchObject({ state: 'completed' });
   });
 
+  it('leave files and migration pending and refuse acts until a capable host has supplied the facts', async () => {
+    const id = session();
+    await stop();
+    capable = false;
+    const { path } = hand();
+    start();
+    expect(() => act(id, 'snoozed')).toThrow(/older|update/i);
+    expect(() => call('triage.undo', { session: id, revision: 1 })).toThrow(/older|update/i);
+    expect(() => call('triage.takeHidden', { sessions: [id] })).toThrow(/older|update/i);
+    await stop();
+    expect(existsSync(path)).toBe(true);
+    ready = false;
+    capable = true;
+    generation++;
+    start();
+    expect(() => call('triage.takeHidden', { sessions: [id] })).toThrow(/still|moment/i);
+    ready = true;
+    tellReady();
+    await emptied();
+    expect(stored(id)?.state).toBe('completed');
+    expect(call('triage.takeHidden', { sessions: [id] })).toEqual({ taken: true });
+  });
+
+  it('lets the archive run only after each generation’s first hand-over pass', async () => {
+    const id = session();
+    await stop();
+    ready = false;
+    hand({ act: 'snooze' });
+    start();
+    const first = vi.fn(() => service!.keeps(id));
+    service!.onArchiveReady(first);
+    expect(service!.archiveReady()).toBe(false);
+    ready = true;
+    tellReady();
+    expect(service!.archiveReady()).toBe(false);
+    await vi.waitFor(() => expect(first).toHaveReturnedWith(true));
+    expect(service!.archiveReady()).toBe(true);
+    generation++;
+    expect(service!.archiveReady()).toBe(false);
+    tellReady();
+    await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2));
+  });
+
   it('wait until this run has read the store and the holders', async () => {
     const id = session();
     await stop();
@@ -202,6 +359,23 @@ describe('acts a terminal hands over', () => {
     expect(stored(id)).toMatchObject({ state: 'completed' });
   });
 
+  it('stay pending while a successor may still split off', async () => {
+    const id = session();
+    await stop();
+    const next = sessionIdFor(2);
+    index.sessions.continueSession(sessionIdFor(1), next, 'registry');
+    const { path } = hand({ sessionId: next, at: t(-1) });
+    session(facts(), 3);
+    const other = hand({ sessionId: sessionIdFor(3) });
+    start();
+    await vi.waitFor(() => expect(existsSync(other.path)).toBe(false));
+    expect(existsSync(path)).toBe(true);
+    expect(stored(id)).toBeNull();
+    index.sessions.applySummary(summary({ sessionId: next }));
+    await emptied();
+    expect(stored(id)?.state).toBe('completed');
+  });
+
   it('cover what had happened by then, and no later question or message', async () => {
     const id = session(facts({ addressed: { uuid: randomUUID() as never, at: t(-2) }, error: { uuid: randomUUID() as never, at: t(-0.5) } }));
     const before = item(id, 'question', t(-3));
@@ -211,6 +385,16 @@ describe('acts a terminal hands over', () => {
     start();
     await emptied();
     expect(stored(id)).toMatchObject({ at: t(-1), covers: { waits: [before.id], addressedAt: t(-2), errorAt: null } });
+  });
+
+  it('do not cover a task that only began waiting again after the command', async () => {
+    const id = session();
+    items.set(id, [item(id, 'async_input', t(-24), { id: 'board:t1' as never, stateChangedAt: t(-0.5) })]);
+    await stop();
+    hand({ at: t(-1) });
+    start();
+    await emptied();
+    expect(stored(id)?.covers.waits).toEqual([]);
   });
 
   it('take no time from the future, and lose to a later act', async () => {

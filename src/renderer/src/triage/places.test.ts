@@ -120,10 +120,10 @@ describe('where a session is grouped, and who shows it', () => {
     [REMOVED, project(REMOVED, 2, { name: 'removed', directory: '/code/removed', hidden: true })],
   ]);
 
-  it('leaves a scratch and a removed project out of the Attention view, except what waits', () => {
+  it('leaves a removed project out of the Attention view, except what waits, and shows a scratch or gone folder’s sessions as any', () => {
     hold([{ name: 'scratch', projectId: GONE }, { name: 'removed', projectId: REMOVED }, { name: 'adrift', projectId: null, directory: '/code/adrift' }], { projects });
     useTriage.setState({ gone: new Set([GONE]) });
-    expect(['scratch', 'removed', 'adrift'].map((name) => listing(name).inAttention)).toEqual([false, false, false]);
+    expect(['scratch', 'removed', 'adrift'].map((name) => listing(name).inAttention)).toEqual([true, false, true]);
     expect(['scratch', 'removed', 'adrift'].map((name) => listing(name).inProject)).toEqual([true, false, false]);
     useAttention.setState({ bySession: new Map(['scratch', 'removed', 'adrift'].map((name) => [id(name), [item(id(name), 'permission', iso(NOW))]])) });
     expect(['scratch', 'removed', 'adrift'].map((name) => listing(name).inAttention)).toEqual([true, true, true]);
@@ -132,14 +132,9 @@ describe('where a session is grouped, and who shows it', () => {
   });
 
   it('shows what the person put away wherever it is from', () => {
-    hold([{ name: 'scratch', projectId: GONE }], { projects });
-    useTriage.setState({ gone: new Set([GONE]), entries: new Map([[id('scratch'), kept({ state: 'snoozed' })]]) });
-    expect(listing('scratch')).toMatchObject({ inAttention: true, placed: { place: 'snoozed' } });
-  });
-
-  it('lists a discovered project whose folder is there, and one that comes back', () => {
-    hold([{ name: 'found', projectId: GONE }], { projects });
-    expect(listing('found').inAttention).toBe(true);
+    hold([{ name: 'removed', projectId: REMOVED }], { projects });
+    useTriage.setState({ entries: new Map([[id('removed'), kept({ state: 'snoozed' })]]) });
+    expect(listing('removed')).toMatchObject({ inAttention: true, placed: { place: 'snoozed' } });
   });
 
   it('gives the chats with no project a group of their own', () => {

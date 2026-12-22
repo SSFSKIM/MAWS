@@ -38,6 +38,15 @@
     { "text": "2d", "zone": "America/New_York", "now": "2027-03-13T14:00:00Z", "until": "2027-03-15T13:00:00.000Z" },
     { "text": "tomorrow", "zone": "America/New_York", "now": "2027-03-13T14:00:00Z", "until": "2027-03-14T13:00:00.000Z" },
     { "text": "1w", "zone": "America/New_York", "now": "2026-10-29T13:00:00Z", "until": "2026-11-05T14:00:00.000Z" },
-    { "text": "24h", "zone": "America/New_York", "now": "2027-03-13T14:00:00Z", "until": "2027-03-14T14:00:00.000Z" }
+    { "text": "24h", "zone": "America/New_York", "now": "2027-03-13T14:00:00Z", "until": "2027-03-14T14:00:00.000Z" },
+    { "text": "1:45", "zone": "America/New_York", "now": "2026-11-01T05:15:00Z", "until": "2026-11-01T05:45:00.000Z" },
+    { "text": "1:45", "zone": "America/New_York", "now": "2026-11-01T05:50:00Z", "until": "2026-11-01T06:45:00.000Z" },
+    { "text": "1:45", "zone": "America/New_York", "now": "2026-11-01T06:15:00Z", "until": "2026-11-01T06:45:00.000Z" },
+    { "text": "1:45", "zone": "America/New_York", "now": "2026-11-01T06:50:00Z", "until": "2026-11-02T06:45:00.000Z" },
+    { "text": "sunday 1:45", "zone": "America/New_York", "now": "2026-11-01T06:15:00Z", "until": "2026-11-01T06:45:00.000Z" },
+    { "text": "sunday 1:45", "zone": "America/New_York", "now": "2026-11-01T06:50:00Z", "until": "2026-11-08T06:45:00.000Z" },
+    { "text": "tomorrow 1:45", "zone": "America/New_York", "now": "2026-10-31T14:00:00Z", "until": "2026-11-01T05:45:00.000Z" },
+    { "text": "tomorrow 2:30", "zone": "America/New_York", "now": "2027-03-13T14:00:00Z", "until": "2027-03-14T07:30:00.000Z" },
+    { "text": "1:45", "zone": "Australia/Lord_Howe", "now": "2027-04-03T15:05:00Z", "until": "2027-04-03T15:15:00.000Z" }
   ]
 }

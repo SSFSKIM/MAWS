@@ -51,6 +51,7 @@ class FakeMachine implements MirrorHosts {
     this.answers.set('session.list', ok({ sessions: seed.records ?? [], revision: 1 }));
     this.answers.set('session.projects.list', ok({ projects: seed.projects ?? [], revision: 1, rows: seed.rows ?? seed.projects ?? [] }));
     this.answers.set('session.digests', ok({ digests: seed.digests ?? [] }));
+    this.answers.set('triage.list', ok({ entries: seed.triage ?? [] }));
     this.answers.set('attention.list', ok(seed.attention ?? []));
     this.answers.set('session.intent.list', ok({ intents: seed.intents ?? [] }));
     this.answers.set('session.visible', ok({ sessions: seed.visible ?? [] }));
@@ -125,6 +126,28 @@ function mirrorOver(host: FakeMachine, options: { refused?: () => string | null;
 const loaded = (view: { unavailable(): string | null }) => vi.waitFor(() => expect(view.unavailable()).toBeNull());
 
 describe('the spine mirror (Interfaces §F)', () => {
+  it('retries a failed triage read and clears those acts when an older daemon takes over', async () => {
+    const entry = { session: A, state: 'completed', until: null, at: T0, revision: 1, undoable: true, covers: { waits: [], addressedAt: null, errorAt: null } };
+    const host = new FakeMachine();
+    let failed = false;
+    host.answers.set('triage.list', () => {
+      if (failed) return { ok: true, value: { entries: [entry] } };
+      failed = true;
+      return { ok: false, error: { code: 'internal', message: 'try again' } };
+    });
+    const { view, mirror } = mirrorOver(host);
+    try {
+      host.stream();
+      await loaded(view);
+      expect(view.triage(A)).toEqual(entry);
+      host.lose();
+      host.answers.set('triage.list', () => ({ ok: false, error: { code: 'unknown_command', message: 'not here' } }));
+      host.stream();
+      await loaded(view);
+      expect(view.triage(A)).toBeNull();
+    } finally { mirror.stop(); }
+  });
+
   it('answers every member from its snapshot once the machine host streams, and is available only then', async () => {
     const rA = record({ appId: A, projectId: 'p1' as ProjectId });
     const hiddenRow = project({ id: 'p2' as ProjectId, hidden: true });
