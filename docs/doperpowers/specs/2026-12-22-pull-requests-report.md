@@ -101,9 +101,11 @@ Journey 5 is the last case of `e2e/pulls.spec.ts`.
 
 **Review.** One review (high) of `8c3b4dfe91..94b78f6eac` gave four findings: merged pull requests could take an open one's place among the marks; a link pressed in one session could turn the part another session's tab showed; the tab did not know the session on its branch as the page does; the mark's words could not be reached without a pointer. All four are fixed.
 
-G3_CHECKS
+**A `gh` that is missing at start** is looked for again at every read, at most a minute apart on the page, and no answer without it is kept (`pulls.test.ts` "looks for a missing gh again…"). One case was left: when the login shell itself failed, or stayed silent for a minute, its host kept its own short `PATH` for as long as it ran. Now that shell is asked again after a minute (`src/shared/host/shell-env.ts`), in every host that asks at each use. The engine's environment for main and the daemon is still read once per start.
 
-**Not verified.** Nothing of G3 ran against the real GitHub either. The keyboard and the names are asserted, not listened to with VoiceOver. A link in a session of another machine is held by its routing alone; two machines were not run.
+**Checks.** On `25176d9e95`, which has `ux-renewal` at `c290b37aa0` in it: types and lint, the unit suite, probes, docs and the two-build check are green in [run 51163432608](https://github.com/SSFSKIM/MAWS/actions/runs/51163432608). The five journeys of `e2e/pulls.spec.ts` pass on a GitHub Mac, and the picture journey with them, in [run 51163544190](https://github.com/SSFSKIM/MAWS/actions/runs/51163544190). That run tested the same commit with one script added to `package.json` to name the two files, which is not on the branch. The rest of `e2e:default`, `e2e:layout` and the other app groups were not run on this head. The `shell-env.ts` change came after the review and was not reviewed by another.
+
+**Not verified.** Nothing of G3 ran against the real GitHub either. `gh` recovering after a slow start is tested with stand-ins, not in a running app. The keyboard and the names are asserted, not listened to with VoiceOver. A link in a session of another machine is held by its routing alone; two machines were not run.
 
 ## Residue
 

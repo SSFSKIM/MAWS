@@ -15,7 +15,7 @@ The approved drawing is [the clickable mockup](../../../mockups/pull-requests.ht
 - [x] (2026-12-22) G1 — reading: one pull request, and the list.
 - [x] (2026-12-22) G2 — acting: the pinned acts, the menu, several at once, “Tell the session about changes”; tried in the app over an invented GitHub, and reviewed (xhigh, one round of fixes).
 - [x] (2026-12-23) G3 — in a session: the tab, links in messages, the row's mark, the side card's line; on top of `ux-session-tabs`.
-- [ ] Review, checks on GitHub, pictures: done for G1 and G2 ([the report](2026-12-22-pull-requests-report.md)); again after G3.
+- [x] (2026-12-23) Review, checks on GitHub, pictures, for all three ([the report](2026-12-22-pull-requests-report.md)). Left: a read-only try against real pull requests in the staging app.
 
 ## Binding
 
