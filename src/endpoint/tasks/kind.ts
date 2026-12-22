@@ -24,8 +24,9 @@
 // engine's backoff and a fresh stamp. Only the latest-begun `stamp()` writes the bound (one another began after answers
 // null and binds nothing), and a read takes the bound at its entry, before any await. The delivery receipts are in the
 // stamp and not in the bound: a receipt written during a read moves the next stamp, so what the read showed of it is read
-// again, and a press or a file's upload, which no delivery bears on, is not held up by one. A caller that must not bind (M4's
-// `admit`) makes its own capture and hands it to the same projection (`capture`, `project`).
+// again, and neither that read nor a press is refused for one. The engine compares the whole stamp around a file's upload,
+// so a receipt written just then costs that file one more pass. A caller that must not bind (M4's `admit`) makes its own
+// capture and hands it to the same projection (`capture`, `project`).
 //
 // **One `sminos task list` at a time** (the M3 re-review's Critical): a link's end leaves the old pass's read running.
 // The board's service hands a call that arrives while a command runs one begun after it, never the running one's
