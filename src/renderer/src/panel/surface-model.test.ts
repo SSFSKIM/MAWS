@@ -170,7 +170,7 @@ describe('surface context and restore', () => {
       'main.tabs': mainWith([session(A), doc], doc.id),
       [`panel.${A}`]: { tabs: [files], activeTabId: files.id },
       'panelTools.surfaces': saved,
-    }, (id) => id === A);
+    }, (id) => id === A || id === B);
     expect(surfaceSession(store.getState())).toBe(A);
     expect(surfaceTabs(store.getState(), A)).toEqual([files]);
     expect(surfaceTabs(store.getState(), null)).toEqual([]);
