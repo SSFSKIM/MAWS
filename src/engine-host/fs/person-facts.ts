@@ -15,6 +15,7 @@
 import { open } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
+import { sheetDeliveriesOf } from '@shared/engine/arrival-schema';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { marksOf } from '@shared/owner/marks';
@@ -260,7 +261,7 @@ const addsContext = ({ hookAdditionalContext: words }: TranscriptRecord): boolea
 // same. Questions they only dismissed were not answered, and a sheet may bring back nothing but such ones.
 function answersPerson(entry: NonNullable<Extract<SessionEvent, { kind: 'user.message' }>['arrival']>[number]): boolean {
   if (entry.class === 'answer') return !entry.dismissed;
-  return entry.class === 'sheet' && entry.deliveries.some(({ answered }) => answered.length > 0);
+  return sheetDeliveriesOf([entry]).some(({ answered }) => answered.length > 0);
 }
 
 // ---- the reader ------------------------------------------------------------------------------------------------------
