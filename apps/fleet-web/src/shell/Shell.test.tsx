@@ -10,7 +10,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PushController, PushState } from '../push/push';
-import type { LiveCopy, MachineCopy } from '../store/copy';
+import type { LiveCopy, MachineCopy } from '@shared/store-client/copy';
 import { OPEN_MESSAGE } from '../sw/handlers';
 import { PlacesState } from '../places/state';
 import { NOTIFY } from './copy';

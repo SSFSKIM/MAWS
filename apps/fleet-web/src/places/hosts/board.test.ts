@@ -6,9 +6,10 @@ import { describe, expect, it } from 'vitest';
 import type { Hex64, StoreIndexKind, StoreRead } from 'org-protocol';
 import type { BoardActLine } from '@shared/task-board/model';
 import { pinTask } from '../../../../../src/renderer/src/task-board/test-support/pin';
-import type { CopiedPress, MachineCopy } from '../../store/copy';
-import type { PressAct } from '../../store/press';
-import { boardPresses, copiedBoard, storeBoardHost } from './board';
+import type { CopiedPress, MachineCopy } from '@shared/store-client/copy';
+import type { PressAct } from '@shared/store-client/press';
+import { boardPresses, copiedBoard } from '@shared/store-client/hosts/board';
+import { storeBoardHost } from './surface';
 
 const M = 'm-0123456789abcdef';
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array<number>(56).fill(0)]);

@@ -14,8 +14,8 @@ import { StoreMember } from '../../desk-hub/test/support/store-member';
 import { FleetController, type FleetDeps, type FleetView, type LeaveNote } from '../src/fleet';
 import { memoryDeviceStore, type DeviceStore } from '../src/session/device';
 import { memorySessionStore, type SessionStore } from '../src/session/sign-in';
-import { StoreClient, type Lost, type StoreTransport } from '../src/store/client';
-import { pressing } from '../src/store/press';
+import { StoreClient, type Lost, type StoreTransport } from '@shared/store-client/client';
+import { pressing } from '@shared/store-client/press';
 import { SuiteBrowser } from './support/browser';
 import { fleetSiblings, SITE_HOST, SITE_ORIGIN } from './support/site';
 

@@ -21,8 +21,7 @@
 // `pressAct` (taken, unknown, refused) as the components read them, and never rejects; `again` sends a press of unknown
 // arrival again by its kept retry. Each press settled is told to the copy with its lines (`noteSent`).
 import type { Pressed } from '@shared/store-host/host';
-import { signPress, STORE_CLOCK_MS, type Hex64, type PressFate, type PressLine, type UnsignedPress } from 'org-protocol';
-import type { FleetSession } from '../session/sign-in';
+import { signPress, STORE_CLOCK_MS, type CertifiedKey, type Hex64, type MemberId, type PressFate, type PressLine, type SigningKey, type UnsignedPress } from 'org-protocol';
 import { AccessEnded, StoreRefused, StoreUnreachable, type StoreClient } from './client';
 import type { LiveCopy } from './copy';
 
@@ -42,11 +41,18 @@ export class PressUnknown extends Error {
 /** How long the page waits before sending a press again. */
 export const RESEND_MS = 5_000;
 
+/** Who presses, and the key that signs: a browser's, with the certificate its sign-in made for it, whose org is the
+ * press's (Fleet Web's `FleetSession`); or the app's, its device's own channel key, which carries none. */
+export type PressSession = { member: MemberId; device: string; key: SigningKey } & ({ certified: CertifiedKey } | { certified: null; org: string });
+
 export type PressDeps = {
   client: StoreClient;
-  session: FleetSession;
+  session: PressSession;
   /** Told each fate the page is answered, so it shows before the index is read again, and each press sent as it settled. */
   copy?: Partial<Pick<LiveCopy, 'noteFate' | 'noteSent' | 'live' | 'subscribe'>>;
+  /** Asked once a press is made and before anything of it is sent, and waited for; where it rejects nothing is sent, and
+   * that is the press's answer. The app writes the act down here. */
+  before?: (key: string, act: PressAct) => Promise<void>;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
 };
@@ -103,7 +109,7 @@ export function pressing(deps: PressDeps): Pressing {
       const unsigned: UnsignedPress = {
         v: 1,
         key: crypto.randomUUID(),
-        org: session.certified.certificate.org,
+        org: session.certified === null ? session.org : session.certified.certificate.org,
         machine: act.machine,
         member: session.member,
         device: session.device,
@@ -114,7 +120,8 @@ export function pressing(deps: PressDeps): Pressing {
         bytes: act.bytes,
         signed: new Date(now()).toISOString(),
       };
-      const press = await signPress(unsigned, session.key, session.certified);
+      const press = await signPress(unsigned, session.key, session.certified ?? undefined);
+      await deps.before?.(press.key, act);
       const text = JSON.stringify({ v: 1, press });
       const until = Date.parse(press.signed) + STORE_CLOCK_MS;
       const done = { key: press.key };

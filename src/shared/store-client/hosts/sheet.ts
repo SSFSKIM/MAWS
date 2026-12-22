@@ -3,25 +3,24 @@
 // h7-components.md). An adapter, and nothing more: each member does what that table says from the store layer and holds
 // no rule of its own. A Send is one press whose every bound is read from what the sheet drew (S16, `pressLinesOf`); a
 // reference's bytes are decoded by the reference's own kind (`bodyOfBytes`); an option's HTML preview runs on the frame
-// host (C9). Diagrams are off: Fleet's origin draws no
-// agent's text as HTML (S19, V6).
+// host (C9). What differs between surfaces (Fleet Web's page, the app) is handed in: whose lines they are, how a link
+// opens, and whether a diagram draws.
 import { STORE_KINDS, type StoreRead } from 'org-protocol';
 import { SheetLineSchema, type SheetLine, type SheetReference } from '@shared/sheet/model';
-import { bodyOfBytes, pressBy, pressLinesOf, pressUploadHash, pressUploadName, QuestionBodySchema, type QuestionPressBound, type QuestionPressLine } from '@shared/sheet/store';
+import { bodyOfBytes, type pressBy, pressLinesOf, pressUploadHash, pressUploadName, QuestionBodySchema, type QuestionPressBound, type QuestionPressLine } from '@shared/sheet/store';
 import type { SheetShown } from '@shared/sheet/store-host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { StorePress } from '@shared/store-host/host';
-import type { StoreSheetHost } from '../../../../../src/renderer/src/sheet';
-import { openTab } from '../../frames/host';
-import { StoreRefused, type StoreClient } from '../../store/client';
-import type { StoreCopy } from '../../store/copy';
-import { refusalWords, type PressAct, type Pressing } from '../../store/press';
+import type { StoreSheetHost } from '../../../renderer/src/sheet/host';
+import { StoreRefused, type StoreClient } from '../client';
+import type { StoreCopy } from '../copy';
+import { refusalWords, type PressAct, type Pressing } from '../press';
 import { unitPresses } from '../parts';
 
 const QUESTION = STORE_KINDS.question;
 
-/** What the machine stamps a line of this page's press with: the page is a `web-cards` device. */
-const BY = pressBy('web-cards');
+/** What the machine stamps a line of this surface's press with, by its device's class (`pressBy`). */
+export type SheetBy = ReturnType<typeof pressBy>;
 
 export type SheetHostDeps = {
   machine: string; // the machine's ref
@@ -29,20 +28,22 @@ export type SheetHostDeps = {
   acts: Pick<Pressing, 'press' | 'again' | 'cancelPress' | 'upload'>;
   client: Pick<StoreClient, 'fileBytes'>;
   frames: Pick<SealedFrameHost, 'frame'>; // C9: an option's HTML preview runs on the frame host, as a task's block does
-  openLink?: (url: string) => void;
-  log?: (line: string, error?: unknown) => void;
+  by: SheetBy;
+  openLink: (url: string) => void;
+  /** Whether a closed `mermaid` fence of an agent's text draws as a diagram on this surface (S19). */
+  diagrams: boolean;
+  log: (line: string, error?: unknown) => void;
 };
 
 /** A store's sheet host for one machine. */
 export function storeSheetHost(deps: SheetHostDeps): StoreSheetHost {
   const { machine, copy, acts } = deps;
-  const log = deps.log ?? ((line: string, error?: unknown) => console.warn(`fleet: ${line}`, error ?? ''));
   return {
-    by: BY,
+    by: deps.by,
     newKey: () => crypto.randomUUID(),
-    openLink: deps.openLink ?? openTab,
+    openLink: deps.openLink,
     sessionHeld: false,
-    markdown: { diagrams: false }, // S19: no diagram's markup from an agent's text on Fleet's origin (V6)
+    markdown: { diagrams: deps.diagrams },
     frame: (document) => deps.frames.frame(document),
     async body(session, of) {
       // An answer's pictures and a long answer's text are not copied up (H4's fifth proposal).
@@ -71,7 +72,7 @@ export function storeSheetHost(deps: SheetHostDeps): StoreSheetHost {
       return acts.press(questionPress(machine, session, signed, shown));
     },
     again: (press) => acts.again(press),
-    cancel: (press) => void acts.cancelPress(machine, press).catch((error: unknown) => log(`cancelling ${press}`, error)),
+    cancel: (press) => void acts.cancelPress(machine, press).catch((error: unknown) => deps.log(`cancelling ${press}`, error)),
   };
 }
 
@@ -99,20 +100,23 @@ export function referenceAt(records: readonly StoreRead[], session: string, sha2
 }
 
 /**
- * A press's lines as signed, read back into the sheet's own: each less its `bound`, stamped with `by`. Provisional: the
- * hub's read does not say which device pressed, so a press made in the MAWS app reads `desk` here until it is answered,
- * which feeds the drawing alone (no component decides by a line's `by`; the plan's M7, its Limits).
+ * A press's lines as signed, read back into the sheet's own: each less its `bound`, stamped with `by`, this surface's.
+ * Provisional: the hub's read does not say which device pressed, so a press made in the MAWS app reads `desk` on Fleet
+ * Web's page until it is answered, which feeds the drawing alone (no component decides by a line's `by`; the plan's M7,
+ * its Limits).
  */
-const sheetLines = unitPresses<SheetLine>((lines) => {
-  const read: SheetLine[] = [];
-  for (const line of lines) {
-    const parsed = SheetLineSchema.safeParse({ ...Object.fromEntries(Object.entries(line).filter(([field]) => field !== 'bound')), by: BY });
-    if (!parsed.success) return null;
-    read.push(parsed.data);
-  }
-  return read;
-});
+const linesBy = (by: SheetBy) =>
+  unitPresses<SheetLine>((lines) => {
+    const read: SheetLine[] = [];
+    for (const line of lines) {
+      const parsed = SheetLineSchema.safeParse({ ...Object.fromEntries(Object.entries(line).filter(([field]) => field !== 'bound')), by });
+      if (!parsed.success) return null;
+      read.push(parsed.data);
+    }
+    return read;
+  });
+const sheetLines: Record<SheetBy, ReturnType<typeof linesBy>> = { desk: linesBy('desk'), maws: linesBy('maws') };
 
 /** The sheet's `presses` for one machine (Z7: every press of the member's the copy shows for questions, and every one
  * this page sent from the moment its sending settled). */
-export const sheetPresses = (copy: Pick<StoreCopy, 'presses'>, machine: string): StorePress<SheetLine>[] => sheetLines(copy.presses(machine, QUESTION));
+export const sheetPresses = (copy: Pick<StoreCopy, 'presses'>, machine: string, by: SheetBy): StorePress<SheetLine>[] => sheetLines[by](copy.presses(machine, QUESTION));

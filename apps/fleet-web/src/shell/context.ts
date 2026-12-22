@@ -4,7 +4,7 @@
 import { createContext, useContext } from 'react';
 import type { Route } from '../addresses';
 import type { PlacesState } from '../places/state';
-import type { StoreCopy } from '../store/copy';
+import type { StoreCopy } from '@shared/store-client/copy';
 import type { CameFrom } from './router';
 
 export type ShellReads = {
