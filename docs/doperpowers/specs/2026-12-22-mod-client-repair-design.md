@@ -23,7 +23,7 @@ Desktop's behaviour is the baseline, and where the comparison showed Desktop its
 - **A mod never reaches the person's decisions.** Permission requests, plan and question cards of MAWS, their buttons, and the undo of a mod's look are drawn in MAWS's own colours, whatever a mod sets. A mod's drawing cannot cover them.
 - **A mod's code never runs in the renderer's own realm.** Trees are data, validated node by node; `Client` code runs in a sandboxed frame with no network, no storage and no MAWS bridge.
 - **What a person types into a mod's field, or into the message box before sending, is not kept in a log.** The journal records that a frame passed and how long its text was, never the text.
-- **An older peer keeps working.** Additive wire changes only (`src/shared/ipc/wire.ts`); an engine host or a daemon of an earlier build answers `unknown_command` and the place draws MAWS's own. All of this work shares **one** minor bump, so whoever merges second renumbers in one place.
+- **An older peer keeps working.** Additive wire changes only (`src/shared/ipc/wire.ts`); an engine host or a daemon of an earlier build answers `unknown_command`, or `invalid_input` for a place its `session.ui.renderSite` does not know, and the place draws MAWS's own. All of this work shares **one** minor bump, so whoever merges second renumbers in one place.
 - **An unhooked place costs nothing**: one question per place and engine process, no drawing, no layout shift.
 - **Pane tabs and placement belong to the session tabs work** (`ux-session-tabs`): do not edit `PaneTool.tsx` or `panes.ts` beyond what a unit below names.
 
@@ -33,9 +33,10 @@ Desktop's behaviour is the baseline, and where the comparison showed Desktop its
 
 **Fields keep every letter.** Desktop loses letters here as well (13 keys at 90 ms each kept `crect-horse`), because a drawing arrives that answers older text, and the protocol does not say which. MAWS can know, by keeping one round trip open per field at a time:
 
-- Typing changes the field at once. It is sent as `change` only while no round trip of that field is open; what is typed meanwhile waits and goes as one later `change`.
+- Typing changes the field at once. It is sent as `change` only while no round trip of that field is open; what is typed meanwhile waits and goes as one later `change` with the whole text, so a mod can see fewer changes than letters, as with a paste.
 - A round trip is: `ui_input` sent with text B, answered; then a render of the place asked *after* that answer; then that render answered. Its drawn value D is therefore the mod's answer to B.
-- When it closes: if D differs from B, the person's edit since B is carried over onto D (one contiguous edit: same position when the lengths match, kept at the end when it was at the end), with the caret after it. The result is what the field shows, and it is sent next if it differs from D.
+- `handled: false` ran no hook: it closes the round trip with no drawn value. A drawing without `value`, or with the same `value` as before this round trip, is not a rewrite (the mod does not steer the field), and the text stays.
+- When it closes with a new D: if D differs from B, the person's edit since B is carried over onto D (one contiguous edit: same position when the lengths match, kept at the end when it was at the end), with the caret after it. The result is what the field shows, and it is sent next if it differs from D.
 - A drawn value from any other render is not applied while a round trip is open or the field has unsent text. With none open, it replaces the text, as today.
 - Enter waits for the open round trip, with a ceiling of about a second, then submits the text as shown.
 - Nothing is sent and nothing replaces the text while an input method is composing (the owner types Korean). It resumes at the end of composition.
@@ -53,6 +54,7 @@ An element or a property MAWS does not draw is reported once per session in the 
 
 - Attach names what MAWS draws and answers: `draws` and the two further `answers` (`ui_read_selection`, `ui_view`), with a retry on the earlier list when an engine refuses the longer one. The list is one table that later units turn on, entry by entry, so MAWS never claims what it does not draw. A change of the list re-attaches or updates as the engine expects.
 - `ui_placed` becomes an event with its rows. `ui_invalidate` carries `instances` through, so only those are asked again. `drawn_by` of a render answer reaches the renderer.
+- Selection and view requests get an event and a command of their own: `plugin.ask` and `session.ui.answer` are closed unions.
 - `$.ui.notify`: `CLAUDE_CODE_NOTIFICATIONS_HOST` is set at launch, `ui_notify` and `ui_notify_cancel` become events. (Desktop answered `no-surface` when asked; MAWS does it.)
 - `session.ui.renderSite` also asks `ContextMenu`, `BesidePrompt`, `CommandRow`, `AgentRow`, `Placed`, `Theme` and `AbovePromptList`; new commands serve a `Client`'s code and its messages.
 - The journal withholds the text of `ui_input`, `ui_prompt_edit`, and of the answers to `ui_prompt_read` and `ui_read_selection`; replay does not need them.
@@ -62,7 +64,7 @@ An element or a property MAWS does not draw is reported once per session in the 
 ### U3. Rest, status and reasons (renderer: `registry.ts`, `site.ts`, `SurfaceSite.tsx`, the composer's foot)
 
 - A session's drawings outlive its engine. When the engine stops, the last answers stay as they were, marked resting: visible, pressable, and not asked again. They go when the session is closed or archived, when the woken engine answers for that place, or when it no longer hooks the place.
-- Pressing a Button, submitting a field or picking in a resting drawing wakes the session (`session.start` with no message), shows it as working, waits for the place to be drawn afresh, then sends the press to the element with the same plugin and key. If that element is gone or the wake fails within 90 s, nothing is pressed and one sentence says so. No model turn is started by waking.
+- Pressing a Button, submitting a field or picking in a resting drawing wakes the session (`session.start` with no message), shows it as working, waits for the place to be drawn afresh, then presses the one element of the same kind, plugin, key and visible label (a picked option must still be offered). If there is none, or more than one, or the wake takes over 90 s, nothing is pressed and one sentence says so. The held press belongs to that wake alone and is never replayed later. No model turn is started by waking.
 - Fields in a resting drawing take typing; it is sent once awake.
 - Transcript marks stay as well.
 - **Status line**: one quiet line in the foot under the message box, `<mod> <text>`, newest first, the rest behind `+N`, which opens a small list; at narrow widths only the count. It stays while the session rests. The places where status is drawn today keep it.
