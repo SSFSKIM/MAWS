@@ -11,7 +11,7 @@ import { chained, MAPPING_INPUTS, type MappingAnswers } from '../../../test/supp
 import { generated, PROBE_SAMPLE, RECORDED, SYNTHETIC } from '../../../test/support/index-transcripts';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { oracleFollow } from '../../../test/support/oracle-follow';
-import { Follow, messageOf, QuietFollow, type FollowOptions, type HistoryRequest } from './follow';
+import { Follow, messageOf, QuietFollow, type FollowOptions, type HistoryRequest, SEAM_READING } from './follow';
 import { decodeCheckpoint, type CheckpointResult, type FoldCheckpoint } from './fold-checkpoint';
 
 const transcripts: [string, () => Buffer][] = [
@@ -63,7 +63,8 @@ async function compareAnswers(subject: Follow, oracle: Follow, where: string) {
   for (const journal of [[], [seek], ['absent' as MessageUuid]]) {
     const seam = await oracle.seamCursor(journal);
     same(await subject.seamCursor(journal), seam, where);
-    if (seam !== null) requests.push({ before: seam });
+    // the journal fixtures hold no conversation record, so their seam is still being looked for: not a cursor of a page
+    if (seam !== null && seam !== SEAM_READING) requests.push({ before: seam });
   }
   for (const request of requests) same(await subject.snapshot(request), await oracle.snapshot(request), where);
   // A history may have more events than the limit read accepts: walk every ordinary page as well.
