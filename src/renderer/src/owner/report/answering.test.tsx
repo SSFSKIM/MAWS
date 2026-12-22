@@ -21,9 +21,10 @@ import { connectTranscript } from '../../transcript/shell';
 import { showing } from '../../test-support/spaces';
 
 // the page's `ipc` answers before a case sets its client: a module the transcript's shell imports reads `localMachine`
-// as it loads (the terminals store reads the registry's host; the shell reaches it since U3b), before any machine is known
+// as it loads (the terminals store reads the registry's host, the shell since U3b; the echo store, the panel's host since
+// its sidebar draws any tab)
 const hold = vi.hoisted(() => ({ client: null as ReturnType<typeof import('../../../../../test/support/fake-client').fakeClient>['client'] | null }));
-vi.mock('../../ipc/client', () => ({ ipc: { invoke: (...args: unknown[]) => (hold.client!.invoke as (...a: unknown[]) => unknown)(...args), on: (...args: unknown[]) => (hold.client!.on as (...a: unknown[]) => unknown)(...args), get localMachine() { return hold.client?.localMachine ?? null; } } }));
+vi.mock('../../ipc/client', () => ({ ipc: { invoke: (...args: unknown[]) => (hold.client!.invoke as (...a: unknown[]) => unknown)(...args), on: (...args: unknown[]) => (hold.client!.on as (...a: unknown[]) => unknown)(...args), get localMachine() { return hold.client?.localMachine ?? 'TestMachineRef00000000'; } } }));
 
 // P5 O6 M2: `ipc` is mocked at the page's level, so the session is its address; main's mark ids are built on the bare id
 const MAIN_APP = 'app-answer' as AppSessionId;
