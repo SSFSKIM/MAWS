@@ -38,7 +38,7 @@
 //
 // Nothing here logs content: a kind's name, a count, a fixed reason.
 import { createHash } from 'node:crypto';
-import { STORE_LIST_MAX_STREAMS, STORE_OWNERS_MAX, type StoreRecord, type StoreWhose } from 'org-protocol';
+import { STORE_LIST_MAX_STREAMS, type StoreRecord, type StoreWhose } from 'org-protocol';
 import { MESSAGE_KIND, MESSAGE_NOTICE_MS, MessageBodySchema, messageId, messageRecord, messageStub, ReplyBodySchema, replyRecord, type JournaledMessage } from '@shared/message-store/records';
 import { resolveOwners } from '../fleet/select';
 import type { SeenWhat } from '../rl10/members';

@@ -1,9 +1,8 @@
 // The board's kind syncing (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, M3; what a double can show of
 // clauses 2, 3, 8, 9 and 12, and M3's "What it proves"): the store's engine as the endpoint builds it, over a real state
 // directory, given the `task` kind over the scripted source (task-source.ts) and the endpoint's records as Fleet View's
-// suites script them (fleet-support.ts). "The hub holds" is read from H2's double; "the bytes uploaded" are every body
-// the machine sent it, records and files, searched for literal strings. What a member is served and what is pushed are
-// the real hub's, at M5.
+// suites script them (fleet-support.ts). "The hub holds" is read from H2's double. What a member is served and what is
+// pushed are the real hub's, at M5.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { STORE_OWNERS_MAX } from 'org-protocol';
@@ -62,9 +61,6 @@ type Machine = Awaited<ReturnType<typeof machine>>;
 
 const held = (hub: StoreHub) => hub.records(TASK_KIND).map((r) => r.record);
 const heldIds = (hub: StoreHub) => held(hub).map((r) => r.envelope.id);
-/** Every body the machine sent: lists, records, and each file's bytes. */
-const uploaded = (hub: StoreHub) => JSON.stringify(hub.seen.filter((s) => s.call === 'list' || s.call === 'records').map((s) => s.body)) + [...hub.files.values()].map((b) => b.toString('latin1')).join('');
-const putsOf = (hub: StoreHub) => hub.calls('bytes-put').length;
 /** The bodies of every call of `call` the machine sent, as text. */
 const sentAs = (hub: StoreHub, call: 'list' | 'records') => JSON.stringify(hub.calls(call).map((s) => s.body));
 

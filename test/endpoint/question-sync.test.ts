@@ -15,7 +15,7 @@ import { QUESTION_PROJECTION, type QuestionBody } from '@shared/sheet/store';
 import { Notifier } from '../../src/endpoint/notify';
 import { QuestionKind } from '../../src/endpoint/question/kind';
 import { readRecord } from '../../src/services/sheet/reader';
-import { asked, closedAnswered, fixtureSession, revised, rewriteState, seedRecord, withdrawn, type StoredState } from '../support/sheet-records';
+import { asked, closedAnswered, fixtureSession, revised, rewriteState, seedRecord, type StoredState } from '../support/sheet-records';
 import { OTHER, OWNER, type FakeMember } from './fleet-support';
 import { QuestionRecordsFake, SheetSourceFake } from './question-support';
 import { StoreHub } from './store-hub';

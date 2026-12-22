@@ -1,9 +1,8 @@
 // The hosted store's `message` kind syncing (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, M3;
-// acceptance 5's records, 6's notices, 8's bytes and count, and 9 but for its last sentence, on H2's double of the hub,
+// acceptance 5's records, 6's notices, 8's whose, and 9 but for its last sentence, on H2's double of the hub,
 // with M3's "What it proves"): the store's engine as the endpoint builds it, over a real state directory, given the kind
 // over the endpoint's records as a stand-in (question-support.ts) and the journal in that state directory, fed as RL10
-// feeds it. "The hub holds" is read from the double; "the bytes uploaded" are every list and records body the machine
-// sent it, searched for literal strings, each search shown first to find its strings in a control.
+// feeds it. "The hub holds" is read from the double.
 //
 // The kind's words door here fails any call, which no sync makes; that a stamp, a read, a reconnect and a slow pass load
 // no spine through the real seam is counted in M4's suite (message-press.test.ts).
@@ -122,8 +121,6 @@ const streamsOf = (hub: StoreHub) => {
   const list = hub.list(KIND);
   return list?.form === 'streams' ? list.streams.map((s) => s.writer) : [];
 };
-/** Every list and records body the machine sent, as one text. */
-const uploaded = (hub: StoreHub) => JSON.stringify(hub.seen.filter((s) => s.call === 'list' || s.call === 'records').map((s) => s.body));
 const lists = (hub: StoreHub) => hub.calls('list').filter((c) => (c.body as { kind?: string } | null)?.kind === KIND).length;
 
 /** A machine whose sminos restated, its daemon started and connected, and its first list taken. */
