@@ -490,6 +490,22 @@ describe('out of its place', () => {
     expect(frame().gone).toBe(false);
   });
 
+  it('shown again after a long time, it draws at once: the time away is no cost of its drawing', async () => {
+    const view = await shows(live());
+    await draws(text('count 3'));
+    await says({ type: 'schedule' }); // on its way as its pane goes
+    view.unmount();
+    await draws(text('count 4'));
+    await later(600_000);
+    render(<Pane />);
+    await later();
+    expect(region().textContent).toBe('count 4');
+    expect(sent('render')).toHaveLength(3);
+    await draws(text('count 5'));
+    await says({ type: 'schedule' });
+    expect(sent('render')).toHaveLength(4);
+  });
+
   it('ends when its mod draws the place without it, and when its session goes', async () => {
     await shows(live());
     await redraws(text('nothing live'));

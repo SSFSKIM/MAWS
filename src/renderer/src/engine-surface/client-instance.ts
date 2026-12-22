@@ -96,7 +96,7 @@ export class ClientInstance implements Within {
   private waits = false; // for its turn
   private due: number | undefined; // the frame it draws in
   private askedAt = 0;
-  private drawnAt = 0;
+  private drawnAt: number | null = null; // when what is not yet on screen came; none while no place shows it
   private loops = 0; // drawings it asked for itself since something last happened to it
   private sizes = 0; // changes of its own size since the person, or its mod, last did something to it
   private refused = { columns: -1, rows: -1 }; // the size of its own it was not told
@@ -122,7 +122,10 @@ export class ClientInstance implements Within {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0) this.drawnAt = null;
+    };
   };
   snapshot = (): ClientShown => this.shown;
 
@@ -210,7 +213,7 @@ export class ClientInstance implements Within {
     if (this.moving !== undefined) cancelAnimationFrame(this.moving);
     for (const timer of this.timers.values()) clearTimeout(timer.running);
     this.timers.clear();
-    Object.assign(this, { waits: false, due: undefined, asked: false, owed: false, loops: 0, sizes: 0, move: null, moving: undefined, moved: 0, post: null, posting: false, handles: [], retired: [], acts: 0, acted: 0 });
+    Object.assign(this, { drawnAt: null, waits: false, due: undefined, asked: false, owed: false, loops: 0, sizes: 0, move: null, moving: undefined, moved: 0, post: null, posting: false, handles: [], retired: [], acts: 0, acted: 0 });
     for (const go of this.idle.splice(0)) go();
   }
 
@@ -249,7 +252,7 @@ export class ClientInstance implements Within {
       case 'drawn': {
         if (!this.asked) return this.over('run', 'it drew what nobody asked for');
         this.asked = false;
-        this.drawnAt = performance.now();
+        this.drawnAt = this.listeners.size > 0 ? performance.now() : null;
         this.seat!.drawn();
         const drawn = parseClientTree(message.tree, this.plugin);
         if (drawn === null) return this.over('render', CLIENT_COPY.undrawable);
@@ -283,9 +286,11 @@ export class ClientInstance implements Within {
     }
   }
 
-  /** What it drew is on screen. */
+  /** What it drew is on screen; its cost counts once, not again as its place is shown again. */
   placed(): void {
+    if (this.drawnAt === null) return;
     this.seat?.placed(performance.now() - this.drawnAt);
+    this.drawnAt = null;
   }
 
   /** Its place holds this many cells. `own`: seen as its own drawing was put there, so perhaps its own doing. */
