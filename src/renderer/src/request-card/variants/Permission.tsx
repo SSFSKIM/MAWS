@@ -30,6 +30,7 @@ import { ownReason, toolClass } from '../tools';
 import { CARD_WORDS } from '../copy';
 import { RefusedMenuItem } from '../../ui/refused-menu-item';
 import { carried, gated, type VariantProps } from './types';
+import { useOwnLook } from '../../ui/own-look'; // mod client repair, U6
 
 const ALLOWED: Record<Scope, string> = { once: 'Allowed once', session: 'Allowed for this session', local_settings: 'Always allowed in this project' };
 // A prompt's keys answer nothing until it has been drawn this long (A3): a chord meant for what held focus before it
@@ -40,6 +41,7 @@ const MENU_ITEM = 'cursor-default rounded-sm px-2.5 py-1 outline-none data-[disa
 const STOP_WORDS = 'Deny and stop the turn';
 
 export function PermissionBody({ item, request, busy, submit, bindKeys, capability = carried, proposed = INPUT_ALONE, guarded = false }: VariantProps<'permission.requested'> & { proposed?: Proposed; guarded?: boolean }) {
+  const ownLook = useOwnLook();
   const project = useSessions((s) => {
     const record = s.records.get(item.appSessionId);
     return record?.projectId ? (s.projects.get(record.projectId) ?? null) : null;
@@ -130,7 +132,7 @@ export function PermissionBody({ item, request, busy, submit, bindKeys, capabili
               </CardButton>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
+              <DropdownMenu.Content align="end" sideOffset={4} className={MENU} {...ownLook}>
                 {stopGate.reason !== null ? (
                   <RefusedMenuItem kit={DropdownMenu} label={STOP_WORDS} reason={stopGate.reason} className={MENU_ITEM} />
                 ) : (
@@ -161,7 +163,7 @@ export function PermissionBody({ item, request, busy, submit, bindKeys, capabili
                     </CardButton>
                   </DropdownMenu.Trigger>
                   <DropdownMenu.Portal>
-                    <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
+                    <DropdownMenu.Content align="end" sideOffset={4} className={MENU} {...ownLook}>
                       {entryGate.reason !== null ? (
                         <RefusedMenuItem kit={DropdownMenu} label={entry.label} reason={entryGate.reason} className={MENU_ITEM} />
                       ) : (

@@ -17,7 +17,7 @@ import { RUNNING_MARKERS } from '../copy';
 
 const graphStore = readable(useTaskGraph);
 const KINDS = ['shell', 'monitor', 'workflow', 'other'] as const satisfies readonly TaskKind[];
-const MARKER = 'inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-sm text-fg-muted tabular-nums outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2';
+const MARKER = 'inline-flex h-7.5 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-sm text-fg-muted tabular-nums outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2';
 
 export function RunningMarkers({ appSessionId }: { appSessionId: AppSessionId }) {
   useHoldsWhileShown([appSessionId], () => useTaskGraph.getState().watch(appSessionId)); // the side cards may be off
@@ -34,9 +34,9 @@ export function RunningMarkers({ appSessionId }: { appSessionId: AppSessionId })
     </NamedGlyph>
   );
   return (
-    <div data-running-markers className="ml-auto flex h-8 min-w-0 shrink-[1000000] flex-wrap justify-end overflow-hidden" onBlur={(event) => { event.currentTarget.scrollTop = 0; }}>
+    <div data-running-markers className="ml-auto flex h-7.5 min-w-0 shrink-[1000000] flex-wrap justify-end overflow-hidden" onBlur={(event) => { event.currentTarget.scrollTop = 0; }}>
       {/* holds the first line, so a lone marker wraps out of sight too rather than being cut */}
-      <span aria-hidden className="h-8 w-0" />
+      <span aria-hidden className="h-7.5 w-0" />
       {agents > 0 && marker('agent', agents, <SubagentsIcon className="size-3.5" />, () => openSubagents(appSessionId))}
       {KINDS.map((kind) => {
         const running = tasks.filter((node) => node.kind === kind);

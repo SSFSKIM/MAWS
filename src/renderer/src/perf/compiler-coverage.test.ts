@@ -31,7 +31,6 @@ const REFUSING = [
   'library/Rows.tsx',
   'machines-add/RunSheet.tsx',
   'panel/summary/PushState.tsx',
-  'projects/ProjectsView.tsx',
   'request-card/WaitingCard.tsx',
   'request-card/preview/SandboxedPreview.tsx',
   'request-card/variants/Notice.tsx',

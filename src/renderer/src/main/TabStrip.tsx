@@ -14,7 +14,7 @@ import { ChevronDownIcon, FileIcon, PlusIcon } from '../app/IconButton';
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { NEW_CHAT, newChat, requestCloseTab, useSessionCreatorRegistered } from '../keymap/actions-runtime';
-import { SESSION_DRAG_TYPE } from '../sidebar/SessionRow';
+import { SESSION_DRAG_TYPE } from '../sidebar/drop';
 import { dragAccepted, dropPanelRecord, endDrag, moveMainTab, PANEL_TAB_DRAG_TYPE } from '../shell/transfer'; // P4-B3
 import { pageOpen, useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';

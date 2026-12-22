@@ -60,3 +60,7 @@ extraResources:
   # to every session it runs, found at Resources/mods/maws-tell (src/engine-host/launch.ts `tellModDir`).
   - from: mods/maws-tell
     to: mods/maws-tell
+  # /complete and /snooze for the person's own terminal sessions (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md,
+  # "Commands"): no session MAWS runs loads it from here; it is what gets copied into their Claude Code when they ask.
+  - from: mods/maws-triage
+    to: mods/maws-triage

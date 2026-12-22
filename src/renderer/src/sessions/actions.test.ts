@@ -16,8 +16,10 @@ import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { resetSetupStore, trustState } from '../test-support/setup-intents';
 import { useSetup } from './store';
-import { resetShellStores } from '../test-support/shell-stores';
-import { registerSessionActions } from './actions';
+import { openInSidebar, resetShellStores } from '../test-support/shell-stores';
+import { registerSessionActions, removeProjects } from './actions';
+import { connectTriageUndo, undoLast } from '../triage/acts';
+import { selectOrgIndex } from '../stores/org-projects';
 import { resubmitProvider } from './record-ops';
 import { closeDialog, useDialogs } from './dialogs';
 import { currentSet } from '../stores/layout-model';
@@ -37,6 +39,7 @@ beforeEach(() => {
   resetSetupStore();
   fake = fakeClient({ 'session.projects.remove': () => undefined });
   install(fake);
+  connectTriageUndo()(); // no act of an earlier case to undo
   offs = [registerSessionActions()];
 });
 afterEach(() => {
@@ -93,8 +96,8 @@ describe('the session and project entries', () => {
     });
     const front = (id: AppSessionId) => useLayout.getState().openTab({ kind: 'session', appSessionId: id });
     expect(focusedProject(), 'nothing open: no project').toBeNull();
-    useLayout.getState().setSidebar({ expandedProjects: [P1] });
-    expect(focusedProject(), 'an expanded project is not the current one').toBeNull();
+    openInSidebar(P1);
+    expect(focusedProject(), 'a project open in the sidebar is not the current one').toBeNull();
     front(B);
     expect(focusedProject(), 'the project of the session in front').toBe(P1);
     for (const id of [HIDDEN, GONE]) {
@@ -128,27 +131,90 @@ describe('the session and project entries', () => {
   });
 
   it('the per-session entries open their sheets', () => {
-    for (const [id, kind] of [['rename', 'rename'], ['forkToWorktree', 'fork'], ['archive', 'archive'], ['deleteConversation', 'delete']] as const) {
+    for (const [id, kind] of [['rename', 'rename'], ['forkToWorktree', 'fork'], ['deleteConversation', 'delete']] as const) {
       act(() => runSessionAction(id, A));
       expect(useDialogs.getState().open, id).toMatchObject({ kind, appSessionId: A });
     }
   });
 
-  it('Remove from sidebar asks first, naming the sessions that stay and where the project comes back from', async () => {
+  it('Archive opens its sheet only where the service finds work under way', async () => {
+    act(() => runSessionAction('archive', A));
+    await waitFor(() => expect(fake.pending('session.archive')).toBe(1));
+    expect(useDialogs.getState().open).toBeNull();
+    await act(() => fake.reply('session.archive', { status: 'skipped_live', holder: { kind: 'self' } }));
+    await waitFor(() => expect(useDialogs.getState().open).toEqual({ kind: 'archive', appSessionId: A }));
+  });
+
+  const answer = (yes: boolean) => act(() => (useDialogs.getState().open as { answer(yes: boolean): void }).answer(yes));
+  it('Remove asks once, with how many sessions leave the lists, and says that nothing on disk is deleted', async () => {
     useSessions.setState({ projects: new Map([[P1, project(P1, 0, { name: 'maws' })]]), records: new Map([[A, record(A, { projectId: P1 })]]) });
     act(() => runProjectAction('removeProject', P1));
     await waitFor(() =>
       expect(useDialogs.getState().open).toMatchObject({
         kind: 'confirm',
-        title: 'Remove maws from the sidebar?',
-        body: 'Its 1 session stays on disk and in the terminal. Show the project again from Hidden projects… at the end of the sidebar\'s list.',
-        confirmLabel: 'Remove from sidebar',
+        title: 'Remove maws from MAWS?',
+        body: 'Its 1 session leaves the lists too. Nothing on disk is deleted, and you can add the project again.',
+        confirmLabel: 'Remove',
       }),
     );
-    act(() => (useDialogs.getState().open as { answer(yes: boolean): void }).answer(true));
+    answer(true);
     await waitFor(() => expect(fake.invoked('session.projects.remove')).toEqual([{ id: 'p1' }]));
     act(() => runProjectAction('archivedSessions', P1));
     expect(useDialogs.getState().open).toEqual({ kind: 'archived', projectId: P1 });
+  });
+
+  describe('several projects at once', () => {
+    const P3 = at('p3' as ProjectId);
+    const C = at('c1111111-1111-4111-8111-111111111111' as AppSessionId);
+    const told = () => useNotices.getState().notices.at(-1)!;
+    const keys = () => [...selectOrgIndex(useSessions.getState(), TEST_MACHINE).projects.keys()];
+    beforeEach(() => {
+      fake = fakeClient({ 'session.projects.remove': () => undefined, 'session.projects.add': ({ directory }: { directory: string }) => project('p1', 0, { directory }) });
+      install(fake);
+      useSessions.setState({
+        projects: new Map([[P1, project(P1, 0, { name: 'maws', directory: '/code/maws' })], [P2, project(P2, 1, { name: 'notes', directory: '/code/notes', discovered: true })], [P3, project(P3, 2, { name: 'kept', directory: '/code/kept' })]]),
+        records: new Map([[A, record(A, { projectId: P1 })], [C, record(C, { projectId: P2 })]]),
+      });
+    });
+
+    it('asks once for all of them, removes each, and Undo brings them all back', async () => {
+      const removing = removeProjects(keys().slice(0, 2));
+      expect(useDialogs.getState().open).toMatchObject({ kind: 'confirm', title: 'Remove 2 projects from MAWS?', body: 'Their 2 sessions leave the lists too. Nothing on disk is deleted, and you can add a project again.' });
+      answer(true);
+      await expect(removing).resolves.toBe(true);
+      expect(fake.invoked('session.projects.remove')).toEqual([{ id: 'p1' }, { id: 'p2' }]);
+      expect(told().text).toBe('2 projects removed');
+      act(() => told().actions[0]!.run());
+      await waitFor(() => expect(fake.invoked('session.projects.add')).toEqual([{ directory: '/code/maws' }, { directory: '/code/notes' }]));
+      expect(fake.machines('session.projects.add')).toEqual([TEST_MACHINE, TEST_MACHINE]);
+    });
+
+    it('is undone by ⌘Z as any act on the lists', async () => {
+      const removing = removeProjects(keys().slice(0, 1));
+      answer(true);
+      await removing;
+      expect(undoLast()).toBe(true);
+      await waitFor(() => expect(fake.invoked('session.projects.add')).toEqual([{ directory: '/code/maws' }]));
+    });
+
+    it('removes nothing when declined', async () => {
+      const removing = removeProjects(keys());
+      answer(false);
+      await expect(removing).resolves.toBe(false);
+      expect(fake.calls).toEqual([]);
+    });
+
+    it('says which one could not be brought back', async () => {
+      const removing = removeProjects(keys().slice(0, 1));
+      answer(true);
+      await removing;
+      fake = fakeClient();
+      install(fake);
+      act(() => told().actions[0]!.run());
+      await waitFor(() => expect(fake.pending('session.projects.add')).toBe(1));
+      await act(() => fake.fail('session.projects.add', 'not a directory: /code/maws'));
+      expect(told()).toMatchObject({ level: 'danger', text: 'maws was not brought back: not a directory: /code/maws' });
+    });
   });
 
   it('Archive sessions asks first, and names no config home it cannot know (CLAUDE_CONFIG_DIR may move it)', async () => {
@@ -182,16 +248,32 @@ describe('the session and project entries', () => {
       act(() => (useDialogs.getState().open as { answer(yes: boolean): void }).answer(true));
     };
 
-    it('Remove from sidebar hides the checkout on every machine that is up, counting the row’s sessions from both', async () => {
+    it('Remove hides the checkout on every machine that is up, counting the row’s sessions from both', async () => {
       roster('up');
-      await removeAndConfirm('Its 2 sessions stay on disk and in the terminal. Show the project again from Hidden projects… at the end of the sidebar\'s list.');
+      await removeAndConfirm('Its 2 sessions leave the lists too. Nothing on disk is deleted, and you can add the project again.');
       await waitFor(() => expect(fake.invoked('session.projects.remove')).toEqual([{ id: 'p1' }, { id: 'p1' }]));
       expect(fake.machines('session.projects.remove')).toEqual([TEST_MACHINE, OTHER_MACHINE]);
     });
 
-    it('leaves an offline machine’s checkout as it is', async () => {
+    it('brings the other machine’s folder back through the act its link offers', async () => {
+      roster('up');
+      fake = fakeClient({
+        'session.projects.remove': () => undefined,
+        'session.projects.add': ({ directory }: { directory: string }) => project('p1', 0, { directory }),
+        'session.projects.addFolder': ({ directory }: { directory: string }) => ({ project: project('p1', 0, { directory }), location: { kind: 'directory', path: directory } }),
+      });
+      install(fake);
+      await removeAndConfirm('Its 2 sessions leave the lists too. Nothing on disk is deleted, and you can add the project again.');
+      await waitFor(() => expect(undoLast()).toBe(true));
+      const { directory } = useSessions.getState().projects.get(THERE)!;
+      await waitFor(() => expect(fake.invoked('session.projects.addFolder')).toEqual([{ directory }]));
+      expect(fake.machines('session.projects.addFolder')).toEqual([OTHER_MACHINE]);
+      expect(fake.machines('session.projects.add')).toEqual([TEST_MACHINE]);
+    });
+
+    it('leaves an offline machine’s checkout as it is, and says so first', async () => {
       roster('down');
-      await removeAndConfirm('Its 2 sessions stay on disk and in the terminal. Show the project again from Hidden projects… at the end of the sidebar\'s list.');
+      await removeAndConfirm('Its 2 sessions leave the lists too. Nothing on disk is deleted, and you can add the project again. Its folder on Studio stays listed while that machine is offline.');
       await waitFor(() => expect(fake.invoked('session.projects.remove')).toEqual([{ id: 'p1' }]));
       expect(fake.machines('session.projects.remove')).toEqual([TEST_MACHINE]);
     });

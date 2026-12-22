@@ -25,6 +25,7 @@ import { SandboxWidget } from './SandboxWidget';
 import { SkillsWidget } from './SkillsWidget';
 import { StatusWidget } from './StatusWidget';
 import { TYPED_APPLY } from './typed';
+import { CompleteWidget, SnoozeWidget } from './TriageWidgets'; // the attention sidebar
 import { UsageWidget } from './UsageWidget';
 
 export const WIDGETS: Record<WidgetCommandName, SlashWidget['component']> = {
@@ -44,6 +45,8 @@ export const WIDGETS: Record<WidgetCommandName, SlashWidget['component']> = {
   status: StatusWidget,
   compact: CompactWidget,
   context: ContextWidget,
+  complete: CompleteWidget,
+  snooze: SnoozeWidget,
   rename: RenameWidget,
   resume: ResumeWidget,
   export: ExportWidget,

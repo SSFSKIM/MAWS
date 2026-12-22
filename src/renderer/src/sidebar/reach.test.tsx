@@ -11,7 +11,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { accessibleDescription } from '../test-support/accessible-text';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -37,8 +37,7 @@ import { useMachines } from '../stores/machines';
 import { usePeople } from '../stores/people';
 import { usePolicies } from '../stores/policies';
 import { useSessions, type ListedSession } from '../stores/sessions';
-import { resetShellStores } from '../test-support/shell-stores';
-import type { ProjectKey } from './derive';
+import { openInSidebar, resetShellStores } from '../test-support/shell-stores';
 import { Sidebar } from './Sidebar';
 
 const ME = 'member-me';
@@ -64,12 +63,14 @@ const fill = (listed: ListedSession[], records: SessionRecord[] = []) =>
     members: new Map(),
     member: ME,
   });
-const menuOf = async (name: string) => {
+const menuOf = async (name: string, project: string = ORG) => {
+  act(() => openInSidebar(project));
   fireEvent.contextMenu(row(name));
   return screen.findByRole('menu');
 };
 
 beforeEach(() => {
+  vi.setSystemTime(Date.parse('2026-11-07T12:00:00Z')); // the listings' own day
   resetShellStores();
   useAttention.setState({ loaded: true });
   useHubAccess.setState({ access: 'connected', member: ME });
@@ -77,10 +78,11 @@ beforeEach(() => {
     { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-11-07T10:00:00Z', generation: 0 },
     { ref: OTHER_MACHINE, name: 'studio-mini', local: false, state: 'up', since: '2026-11-07T10:00:00Z', generation: 0 },
   ]);
-  act(() => useLayout.getState().setSidebar({ expandedProjects: [ORG, LOCAL_ONLY, machineKey(OTHER_MACHINE)] as ProjectKey[] }));
+  openInSidebar(ORG);
   window.maws = fakeClient({ 'org.view': null }).client as unknown as PreloadBridge;
 });
 afterEach(() => {
+  vi.useRealTimers();
   act(() => closeDialog());
   cleanup();
   usePolicies.setState({ reads: new Map() });
@@ -126,26 +128,26 @@ describe('the reach mark', () => {
   });
 });
 
-// The architect's ruling (2026-11-13, reversing the chain merge's order): U7's rule holds for a listed row too, Hide
-// following its opening items; then the acts over the link in `remoteSessionActions`' order (the UX wave, U9), then Share
-// and Add owner where the row offers them
+// Its opens, then what the person does with it, then the acts over the link (the UX wave, U9), then Share and Add owner
+// where the row offers them
+const PLACE_ITEMS = ['Snooze…⌃S', 'Complete⌃X'];
 describe('a listed lane B row’s menu order', () => {
   const actsOf = (mine: boolean) => remoteSessionActions({ lane: 'B', record: false, mine, remoteReading: true }).map((id) => SESSION_ACTIONS[id]);
 
-  it('is Open, Open in new tab, Hide, its acts, Share…, Add owner… for a row that is yours', async () => {
+  it('is its opens, Snooze… and Complete, its acts, Share…, Add owner… for a row that is yours', async () => {
     fill([mine('m', { title: 'Mine' })]);
     render(<Sidebar />);
     expect(actsOf(true)).toEqual(['Rename…', 'Fork', 'Archive']);
-    expect(within(await menuOf('Mine')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', 'Hide', ...actsOf(true), SHARE.menuItem, OWNER.menuItem]); // UX wave U6b-4a: Open in before Share
+    expect(within(await menuOf('Mine')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork', SHARE.menuItem, OWNER.menuItem]); // UX wave U6b-4a: Open in before Share
     await userEvent.keyboard('{Escape}');
   });
 
-  it('is Open, Open in new tab, Hide, Fork for another member’s row: no Rename…, no Archive, no Share', async () => {
+  it('is its opens, Snooze… and Complete, Fork for another member’s row: no Rename…, no Archive, no Share', async () => {
     fill([mine('t', { title: 'Theirs', owners: ['member-ana'], mine: false })]);
     act(() => usePeople.setState({ on: new Set([ORG]) }));
     render(<Sidebar />);
     expect(actsOf(false)).toEqual(['Fork']);
-    expect(within(await menuOf('Theirs')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', 'Hide', ...actsOf(false)]);
+    expect(within(await menuOf('Theirs')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, ...actsOf(false)]);
     await userEvent.keyboard('{Escape}');
   });
 });
@@ -153,7 +155,7 @@ describe('a listed lane B row’s menu order', () => {
 describe('Share on a row', () => {
   // UX wave U7 (O-38, O-16): every listed row's menu opens with its two opens and Hide; the UX wave, U9 (Interfaces §6): the
   // acts over the link follow, before Share and Add owner (the architect's ruling of 2026-11-13)
-  it('gives a listed row you own in a hub project Share after its opens, Hide and its acts, which opens the sheet; one in no hub project no Share', async () => {
+  it('gives a listed row you own in a hub project Share after its opens, Snooze… and Complete and its acts, which opens the sheet; one in no hub project no Share', async () => {
     fill([mine('m', { title: 'Mine' }), mine('n', { title: 'No project', project: null, orgKey: null })]);
     render(
       <>
@@ -162,11 +164,12 @@ describe('Share on a row', () => {
       </>,
     );
     expect(row('Mine').getAttribute('data-menu')).toBe(`session:${studio('m')}`);
+    act(() => openInSidebar(machineKey(OTHER_MACHINE)));
     expect(row('No project').getAttribute('data-menu')).toBe(`session:${studio('n')}`); // UX wave U7, O-38: every listed row's menu
-    expect(within(await menuOf('No project')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', 'Hide', 'Rename…', 'Fork', 'Archive']);
+    expect(within(await menuOf('No project', machineKey(OTHER_MACHINE))).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork']);
     await userEvent.keyboard('{Escape}');
     const menu = await menuOf('Mine');
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', 'Hide', 'Rename…', 'Fork', 'Archive', SHARE.menuItem, OWNER.menuItem]);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork', SHARE.menuItem, OWNER.menuItem]);
     fireEvent.click(within(menu).getByRole('menuitem', { name: SHARE.menuItem }));
     expect(await screen.findByRole('dialog', { name: SHARE.title })).toBeTruthy();
   });
@@ -179,14 +182,14 @@ describe('Share on a row', () => {
     reads(supported(TEST_MACHINE, entry('here', 'listed'), entry('local', 'listed')));
     act(() => useLocalOwner.setState({ owner: ME }));
     render(<Sidebar />);
-    const shareIn = async (name: string) => {
-      const items = within(await menuOf(name)).queryAllByRole('menuitem').map((item) => item.textContent);
+    const shareIn = async (name: string, project?: string) => {
+      const items = within(await menuOf(name, project)).queryAllByRole('menuitem').map((item) => item.textContent);
       await userEvent.keyboard('{Escape}');
       return items.includes(SHARE.menuItem);
     };
     expect(await shareIn('Here')).toBe(true);
     expect(await shareIn('Not named')).toBe(false);
-    expect(await shareIn('Local only')).toBe(false);
+    expect(await shareIn('Local only', LOCAL_ONLY)).toBe(false);
     act(() => reads({ ok: true, machine: TEST_MACHINE, supported: false }));
     expect(await shareIn('Not named')).toBe(true);
     act(() => useHubAccess.setState({ access: null, member: null }));
@@ -245,9 +248,8 @@ describe('Add owner beside Share', () => {
     render(<Sidebar />);
     expect(row('Theirs').getAttribute('data-menu')).toBe(`session:${studio('t')}`);
     expect(await itemsOf('Theirs')).toEqual([]);
-    // its menu holds the two opens (UX wave U7, O-38), Hide, then Fork, the one act over the link for a session another
-    // member owns (the UX wave, U9): the order ruled on 2026-11-13, with no Share or Add owner for a row not yours
-    expect(within(await menuOf('Theirs')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', 'Hide', 'Fork']);
+    // Fork is the one act over the link for a session another member owns, with no Share or Add owner
+    expect(within(await menuOf('Theirs')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Fork']);
     await userEvent.keyboard('{Escape}');
   });
 });

@@ -21,8 +21,8 @@ export interface SurfaceSupport {
 }
 export const SURFACE_SUPPORT: SurfaceSupport = {
   draws: {
-    Placed: false, // rows in the conversation (`session.ui.placed`)
-    Theme: false, // `$.theme.set`: the look and the scene behind the conversation
+    Placed: true, // rows in the conversation (`session.ui.placed`)
+    Theme: true, // `$.theme.set`: the look of the window and the scene behind the conversation (src/renderer/src/look/)
     Shader: false, // in that scene; without it the engine sends the Svg the Shader holds
     Audio: false, // `$.audio.play` through `ui_audio`, which the host does not carry; on macOS the engine plays the clip itself
     ClientFocus: true, // a `Client`'s `autoFocus`, and the focus ring stopping on one
@@ -142,8 +142,8 @@ export const SURFACE_VALUE_MAX = 16_384;
 // older peer drops an event it does not know.
 
 // A row a mod placed in the conversation (`$.ui.place`): it follows the message `afterUuid` (null: at the start), rows
-// sharing one in roster order, and is drawn by asking `Placed` under `requestId`. A row whose message is not held, or
-// that stands before a compaction, is not drawn; no push says so.
+// sharing one in roster order, and is drawn by asking `Placed` under `requestId`. A row whose message is not held is not
+// drawn; no push says so. A compaction keeps the roster, and may list a row twice under one `requestId`.
 export const PlacedRowSchema = z.strictObject({ plugin: z.string(), id: z.string(), requestId: z.string(), afterUuid: z.string().nullable() });
 export type PlacedRow = z.infer<typeof PlacedRowSchema>;
 

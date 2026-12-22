@@ -36,7 +36,7 @@ import { MAWS_TOOLS } from '../../settings-tab/copy'; // the group words and fac
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
-const ROW = 'flex min-h-8 cursor-default rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
+const ROW = 'flex min-h-(--row-h) cursor-default rounded-sm px-2 py-1.25 outline-none select-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
 const ITEM = `${ROW} flex-col justify-center`;
 const ACTION = `${ROW} items-center gap-2.5`;
 const SubmenuArrow = () => <ChevronLeftIcon className="ml-auto size-4 rotate-180 text-fg-muted" />;
@@ -89,7 +89,7 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
     <>
       <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
         <Tip content={addDirectory.wait ?? 'Add files, photos or commands'} description={addDirectory.wait}>
-          <DropdownMenu.Trigger aria-label="Add files, photos or commands" className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-border text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 data-[state=open]:bg-bg-active">
+          <DropdownMenu.Trigger aria-label="Add files, photos or commands" className="inline-flex size-7.5 shrink-0 items-center justify-center rounded-full border border-border text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 data-[state=open]:bg-bg-active">
             <PlusIcon />
           </DropdownMenu.Trigger>
         </Tip>
@@ -105,7 +105,7 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
             </DropdownMenu.Item>
             {directories && (
               <DropdownMenu.Item disabled={addDirectory.disabled !== null || addDirectory.busy} onSelect={() => void addDirectory.add()} className={ACTION}>
-                <FolderIcon className="size-4.5" />
+                <FolderIcon className="size-4" />
                 <span className="flex min-w-0 flex-col">
                   <span>{ADD_DIRECTORY}</span>
                   {addDirectory.disabled !== null && <span className="text-ui-sm">{addDirectory.disabled}</span>}

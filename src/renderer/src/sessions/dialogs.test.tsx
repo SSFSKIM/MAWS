@@ -14,7 +14,9 @@ import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { OrgKey } from '@shared/machine/org-key';
 import { useLayout } from '../stores/layout';
+import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
+import { undoLast } from '../triage/acts';
 import type { OrgProjects } from '../stores/registry';
 import { REPO, resetSetupStore } from '../test-support/setup-intents';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -371,6 +373,31 @@ describe('dialogs', () => {
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(fake.invoked('session.archive')).toEqual([{ appSessionId: BARE_LIVE }]));
     expect(await screen.findByRole('dialog', { name: 'Clean up worktree accept-one' })).toBeTruthy();
+  });
+
+  it('keeps the keyboard on its default button when a menu that closes behind it hands it to a row', async () => {
+    withMain({ 'session.archive': () => ({ archived: true }) });
+    useSessions.setState({ records: new Map([[LIVE, record(LIVE, { title: { text: 'Working here', source: 'user' }, holder: { kind: 'self' } })]]) });
+    render(<><button>Its row</button><SessionDialogs /></>);
+    act(() => openDialog({ kind: 'archive', appSessionId: LIVE }));
+    const button = within(await screen.findByRole('dialog', { name: 'Archive “Working here”?' })).getByRole('button', { name: 'Archive' });
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    act(() => screen.getByRole('button', { name: 'Its row', hidden: true }).focus());
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('offers the way back from an archive it asked about, which starts nothing again', async () => {
+    withMain({ 'session.archive': () => ({ archived: true }), 'session.update': () => record(BARE_LIVE) });
+    useNotices.setState({ notices: [] });
+    useSessions.setState({ records: new Map([[LIVE, record(LIVE, { title: { text: 'Working here', source: 'user' }, holder: { kind: 'self' } })]]) });
+    render(<SessionDialogs />);
+    act(() => openDialog({ kind: 'archive', appSessionId: LIVE }));
+    await screen.findByRole('dialog', { name: 'Archive “Working here”?' });
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(useNotices.getState().notices.at(-1)?.text).toBe('“Working here” archived'));
+    expect(undoLast()).toBe(true);
+    await waitFor(() => expect(fake.invoked('session.update')).toEqual([{ appSessionId: BARE_LIVE, patch: { archived: false } }]));
+    expect(fake.invoked('session.acquire')).toEqual([]);
   });
 
   it('the archived sessions list unarchives through session.update', async () => {

@@ -14,6 +14,7 @@ import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
 import type { AcquireReason } from '@shared/ipc/schema/session';
 import type { SetupIntent } from '@shared/sessions/intent';
 import type { AcquireOutcome } from '@shared/sessions/setup';
+import type { Triage } from '@shared/triage/state';
 
 // What `unavailable()` says in launch mode `scenario` (O3-C's D10), in process and in main's mirror alike (P5 O3-D M5b)
 export const SCENARIO_UNAVAILABLE = 'launch mode scenario: the sessions shown are a scenario’s';
@@ -31,6 +32,7 @@ export interface SpineView {
   allAttention(): ReadonlyMap<AppSessionId, readonly AttentionItem[]>;
   engineStatuses(): readonly EngineSessionStatus[];
   midTurnCount(): number;
+  triage(appSessionId: AppSessionId): Triage | null; // the attention sidebar: what the person did with it last
   intent(appSessionId: AppSessionId): SetupIntent | null;
   intents(): readonly SetupIntent[];
   known(appSessionId: AppSessionId): boolean; // a record or an intent

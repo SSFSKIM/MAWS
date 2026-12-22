@@ -15,6 +15,7 @@ import { useShellView } from '../app/shell-view';
 import { useSlot } from '../app/slots';
 import { CustomizeView } from '../customize/CustomizeView';
 import { focusPaneElement, paneDomId } from '../main/pane-dom';
+import { leavePage } from '../projects/open';
 import { ProjectsView } from '../projects/ProjectsView';
 import { TaskBoardPage } from '../task-board-app/TaskBoardPage'; // the Task Board's B3 M2
 import { useLayout } from '../stores/layout';
@@ -83,7 +84,7 @@ function Page({ destination }: { destination: Destination }) {
         return;
       }
       event.preventDefault();
-      state.closeDestination();
+      leavePage(); // from a project's list to the grid first
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
@@ -111,7 +112,7 @@ function PageBody({ destination }: { destination: Destination }) {
       // UX wave U11c: the page's two fields, its view and its Show value; a change of either keeps the page mounted
       return <CustomizeView view={destination.view} show={destination.show} />;
     case 'projects':
-      return <ProjectsView />;
+      return <ProjectsView project={destination.project} />;
     case 'library':
       // eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render
       return <Library />;

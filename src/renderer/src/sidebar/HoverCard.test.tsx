@@ -7,7 +7,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, ProjectId, RequestId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { PreloadBridge } from '@shared/ipc/schema';
-import { item, record, remoteRow, status, humanTurn } from '../../../../test/support/builders';
+import { digest, item, record, remoteRow, status, humanTurn } from '../../../../test/support/builders';
 import { addressOf } from '@shared/machine/address';
 import { machineKey } from '@shared/machine/org-key';
 import { ev } from '../../../../test/support/events';
@@ -17,11 +17,15 @@ import { useAttention } from '../stores/attention';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { noteCompacting, useCompacting } from '../stores/compacting'; // UX wave U3b (M4)
-import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
+import { fillStores, openInSidebar, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
+import type { PersonFacts } from '@shared/triage/facts';
+import { useTriage } from '../triage/store';
 import { projectList } from './derive';
+import { useSidebarView } from './view';
 import { RequestPreview } from './RequestPreview';
 import { useLayout } from '../stores/layout';
 import { Sidebar } from './Sidebar';
+import { registerRemoteOpener } from '../sessions/remote-openers';
 import { ListedHoverCard, SidebarHoverCard } from './HoverCard';
 import { useState } from 'react';
 import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
@@ -62,7 +66,7 @@ beforeEach(() => {
   resetShellStores();
   useCompacting.setState({ held: new Map() }); // UX wave U3b (M4)
   fillStores(nine);
-  useLayout.getState().setSidebar({ expandedProjects: [at('proj-maws' as ProjectId)] });
+  openInSidebar(at('proj-maws' as ProjectId));
   act(() => useAttention.getState().applyChanged({ appSessionId: readAttention.appSessionId, items: readAttention.items }, TEST_MACHINE));
 });
 afterEach(() => {
@@ -71,10 +75,8 @@ afterEach(() => {
   useMachines.setState({ roster: 'unread', machines: new Map() });
 });
 
-describe.each(['tree', 'Needs you'] as const)('%s hover card approves read-only only', (placement) => {
-  const needsRow = (title: string) => placement === 'tree'
-    ? screen.getByRole('treeitem', { name: title })
-    : within(screen.getByRole('list', { name: 'Needs you' })).getByRole('button', { name: new RegExp(title.replace('+', '\\+')) });
+describe.each(['Projects', 'Attention'] as const)('a row’s hover card in the %s view approves read-only only', (view) => {
+  beforeEach(() => act(() => useSidebarView.setState((s) => ({ state: { ...s.state, view: view === 'Projects' ? 'projects' : 'attention' } }))));
   it('previews the Bash request with its command and cwd, offers Open session and no Approve', async () => {
     withMain();
     const user = userEvent.setup();
@@ -157,6 +159,9 @@ describe.each(['tree', 'Needs you'] as const)('%s hover card approves read-only 
 
 // W5 (D2): what the one-line row leaves out, in the card: status, age and context, branch and worktree, the holder or
 // the activity, the last answer.
+const offs: (() => void)[] = [];
+afterEach(() => offs.splice(0).forEach((off) => off()));
+
 describe('a session row’s hover card', () => {
   const open = async (title: string) => {
     await hover(userEvent.setup(), needsRow(title));
@@ -167,7 +172,7 @@ describe('a session row’s hover card', () => {
   // name and tooltip (the pointer's: nothing in a hover card takes focus)
   it('a working session: its age, its context from 80 %, its state on the glyph, its activity and its last answer', async () => {
     withMain();
-    useLayout.getState().setSidebar({ expandedProjects: [at('proj-claude-usage-menubar' as ProjectId)] });
+    openInSidebar(at('proj-claude-usage-menubar' as ProjectId));
     const digest = useSessions.getState().digests.get(idOf('Usage reset countdown'))!;
     act(() => useSessions.getState().applyDigest({ ...digest, context: { percent: 41.4, totalTokens: 414_000, maxTokens: 1_000_000, autoCompactThreshold: null }, revision: digest.revision + 1 }, TEST_MACHINE));
     render(<Sidebar />);
@@ -215,7 +220,7 @@ describe('a session row’s hover card', () => {
   // it said
   it('a compacting session: its activity line reads “Compacting…” (the word cut, N117) for as long as it compacts', async () => {
     withMain();
-    useLayout.getState().setSidebar({ expandedProjects: [at('proj-claude-usage-menubar' as ProjectId)] });
+    openInSidebar(at('proj-claude-usage-menubar' as ProjectId));
     const id = idOf('Usage reset countdown');
     act(() => noteCompacting(id, { kind: 'engine' }, true));
     render(<Sidebar />);
@@ -235,10 +240,11 @@ describe('a session row’s hover card', () => {
     ]);
     const listing = (state: string) => new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { state }), appId: b1 }]]);
     useSessions.setState({ records: new Map([...useSessions.getState().records, [b1, record(b1, { title: { text: 'Studio build', source: 'user' } })]]), listed: listing('busy') });
-    useLayout.getState().setSidebar({ expandedProjects: [machineKey(OTHER_MACHINE)] });
+    openInSidebar(machineKey(OTHER_MACHINE));
     render(<Sidebar />);
     const card = await open('Studio build');
     expect(within(card).getByTestId('hover-meta').textContent).toBe(REL.now);
+    expect(within(card).getByTestId('hover-machine').textContent).toBe('Studio'); // named alone, whatever carries the link (W70)
     expect(within(card).getByRole('img', { name: 'Working' })).toBeTruthy();
     act(() => useSessions.setState({ listed: listing('failed') }));
     expect(within(card).getByRole('img', { name: 'Failed' })).toBeTruthy();
@@ -251,7 +257,7 @@ describe('a session row’s hover card', () => {
 
   it('a foreign-live session names its holder', async () => {
     withMain();
-    useLayout.getState().setSidebar({ expandedProjects: [at('proj-codex-somersault' as ProjectId)] });
+    openInSidebar(at('proj-codex-somersault' as ProjectId));
     render(<Sidebar />);
     const card = await open('Somersault terminal run');
     expect(within(card).getByTestId('hover-activity').textContent).toBe('Running in Terminal'); // the word cut (W75): no pid
@@ -436,14 +442,16 @@ describe('a session row’s hover card', () => {
     await screen.findByRole('dialog', { name: 'Charter + research' });
   });
 
-  // A Needs you row of another machine's session with no record here draws the listed card; its Enter or Space opens the
-  // session as a record's row does, so its card closes the same way
-  it('closes a listed Needs you row’s card on Enter and on Space', async () => {
+  // Another machine's session with no record here draws the listed card; its Enter or Space opens the session as a record's
+  // row does, so its card closes the same way
+  it('closes a listed row’s card on Enter and on Space, under what needs attention', async () => {
     const b1 = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
     useSessions.setState({ listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { state: 'idle', title: 'Studio build' }), appId: b1 }]]) });
     act(() => useAttention.getState().applyChanged({ appSessionId: b1, items: [item(b1, 'permission', '2026-09-01T00:00:00.000Z', { id: addressOf(OTHER_MACHINE, 'att-b1') as never })] }, OTHER_MACHINE));
     render(<Sidebar />);
-    const button = within(screen.getByRole('list', { name: 'Needs you' })).getAllByRole('button').find((b) => b.dataset.needsYou === b1)!;
+    offs.push(registerRemoteOpener('B', vi.fn()));
+    act(() => useSidebarView.setState((s) => ({ state: { ...s.state, view: 'attention' } })));
+    const button = screen.getByRole('treeitem', { name: /^Studio build/ });
     for (const key of ['Enter', ' ']) {
       act(() => button.blur());
       act(() => button.focus());
@@ -488,15 +496,17 @@ describe('a session row’s hover card', () => {
     }
   });
 
-  // P5 O6 M5: the card always names the session's machine; an offline one's also says when it was last seen
-  it('names the session’s machine, and an offline machine’s last sighting', async () => {
+  // P5 O6 M5; this Mac is named only where it cannot be reached (the attention sidebar's one line of project and age)
+  it('names the session’s project, and an offline machine with its last sighting', async () => {
     withMain();
     const since = new Date(Date.now() - 5 * 60_000).toISOString();
     const roster = (state: 'up' | 'down') =>
       useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'Studio', local: true, state, since, generation: 0 }]);
     act(() => roster('up'));
     render(<Sidebar />);
-    expect(within(await open('Fix sidebar drag')).getByTestId('hover-machine').textContent).toBe('Studio');
+    const up = await open('Fix sidebar drag');
+    expect(within(up).getByTestId('hover-project').textContent).toBe('MAWS');
+    expect(within(up).queryByTestId('hover-machine')).toBeNull();
     cleanup();
     act(() => roster('down'));
     render(<Sidebar />);
@@ -506,26 +516,19 @@ describe('a session row’s hover card', () => {
   });
 
   // The UX wave, U9 (O-39, A2): a machine reconnecting within the minute an act is held is not said to be offline
-  it('names a reconnecting machine without “offline”, its row not greyed', async () => {
+  it('says nothing of a machine that is only reconnecting, its row not greyed', async () => {
     withMain();
     act(() => useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'Studio', local: false, state: 'down', since: new Date().toISOString(), generation: 1 }]));
     render(<Sidebar />);
-    expect(within(await open('Fix sidebar drag')).getByTestId('hover-machine').textContent).toBe('Studio');
+    expect(within(await open('Fix sidebar drag')).queryByTestId('hover-machine')).toBeNull();
   });
 
-  // P5 O7 M2 (A2): a machine that removed this device greys its rows with that in place of "offline". The word cut
-  // (W70): the machine's line names it alone, whatever carries the link
-  it('names the machine without its carrier, and says that the machine removed this device', async () => {
+  // P5 O7 M2 (A2): a machine that removed this device greys its rows with that in place of "offline".
+  it('says that the machine removed this device', async () => {
     withMain();
     const since = new Date(Date.now() - 5 * 60_000).toISOString();
-    const roster = (over: { state?: 'up' | 'down'; carrier?: 'socket' | 'direct' | 'relay'; refusal?: string }) =>
+    const roster = (over: { state?: 'up' | 'down'; refusal?: string }) =>
       useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'Studio', local: false, state: 'up', since, generation: 0, ...over }]);
-    for (const [carrier, words] of [['direct', 'Studio'], ['relay', 'Studio'], ['socket', 'Studio']] as const) {
-      act(() => roster({ carrier }));
-      render(<Sidebar />);
-      expect(within(await open('Fix sidebar drag')).getByTestId('hover-machine').textContent, carrier).toBe(words);
-      cleanup();
-    }
     act(() => roster({ state: 'down', refusal: 'removed' }));
     render(<Sidebar />);
     await hover(userEvent.setup(), needsRow('Fix sidebar drag, This Mac is no longer allowed on Studio'));
@@ -549,7 +552,7 @@ describe('a project’s hover card', () => {
       },
     });
     window.maws = fake.client as unknown as PreloadBridge;
-    useLayout.getState().setSidebar({ expandedProjects: [] });
+    openInSidebar(null);
     render(<Sidebar />);
     expect(fake.invoked('git.worktree.list')).toEqual([]); // nothing read while closed
     await hover(userEvent.setup(), projectLine('MAWS'));
@@ -558,9 +561,9 @@ describe('a project’s hover card', () => {
     expect(within(card).getByRole('heading', { name: 'MAWS' })).toBeTruthy();
     expect(within(card).getByTestId('project-path').textContent).toBe(maws.directory.replace(/^\/Users\/[^/]+/, '~'));
     expect(within(card).getByTestId('project-path').getAttribute('title')).toBe(maws.directory);
-    expect(within(card).getByTestId('project-counts').textContent).toBe('4 sessions · 3 waiting · 1 working'); // the 3 s request included
+    expect(within(card).getByTestId('project-counts').textContent).toBe('4 sessions · 3 waiting'); // the 3 s request included, whose session runs and counts as waiting
     const s = useSessions.getState();
-    const last = projectList({ records: s.records, digests: s.digests, projects: s.projects, rows: [], local: TEST_MACHINE, machineName: () => 'This Mac' }).find((e) => e.key === at('proj-maws'))!.lastActivity!;
+    const last = projectList({ records: s.records, digests: s.digests, projects: s.projects, local: TEST_MACHINE, machineName: () => 'This Mac' }).find((e) => e.key === at('proj-maws'))!.lastActivity!;
     const elapsed = Date.now() - last;
     expect(within(card).getByTestId('project-activity').textContent).toBe(elapsed < 60_000 ? 'Active now' : formatAgo(elapsed, { narrow: true })); // the word cut (W79)
     const worktrees = await within(card).findByRole('list', { name: 'Worktrees' });
@@ -589,6 +592,7 @@ describe('a project’s hover card', () => {
   });
 
   it('opens on the project row’s keyboard focus, says nothing of worktrees outside a repository, and a machine’s own row has none', async () => {
+    fillStores({ ...nine, sessions: nine.sessions.map((r) => (r.projectId === null ? { ...r, directory: '/Users/me/MAWS/2026-09-28-ab2c' } : r)) });
     fake = fakeClient();
     window.maws = fake.client as unknown as PreloadBridge;
     render(<Sidebar />);
@@ -601,9 +605,55 @@ describe('a project’s hover card', () => {
     expect(within(card).queryByRole('list', { name: 'Worktrees' })).toBeNull();
     act(() => screen.getByRole('treeitem', { name: 'codex_somersault' }).blur());
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'codex_somersault' })).toBeNull());
-    act(() => screen.getByRole('treeitem', { name: 'This Mac' }).focus());
+    act(() => screen.getByRole('treeitem', { name: 'No project' }).focus());
     await new Promise((resolve) => setTimeout(resolve, 350));
-    expect(screen.queryByRole('dialog', { name: 'This Mac' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'No project' })).toBeNull();
+  });
+});
+
+// The card says what a session under Needs attention wants, where neither its request nor its last words do
+describe('what a session wants, on its card', () => {
+  const HOUR = 3_600_000;
+  const iso = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const person = (over: Partial<PersonFacts> = {}): PersonFacts => ({ v: 1, promptAt: iso(2 * HOUR), presentAt: null, addressed: null, error: null, unsure: null, script: false, ...over });
+  const wants = async (over: Partial<SessionRecord>) => {
+    fillStores({ projects: [], sessions: [record('one', { title: { text: 'One', source: 'user' }, updatedAt: iso(HOUR), ...over })], digests: [], engine: [], attention: [], timeline: [] });
+    act(() => useSidebarView.setState((s) => ({ state: { ...s.state, view: 'attention' } })));
+    render(<Sidebar />);
+    await hover(userEvent.setup(), needsRow('One'));
+    return within(await screen.findByRole('dialog', { name: 'One' })).queryByTestId('hover-wants')?.textContent ?? null;
+  };
+
+  it('says that it waits where it runs, with what for', async () => {
+    withMain();
+    expect(await wants({ held: { state: 'waiting', since: iso(HOUR), what: 'permission prompt' }, holder: { kind: 'terminal', pid: 1 } })).toBe('Asks for your permission, where it runs');
+  });
+  it('says what a background job needs in the job’s own words', async () => {
+    withMain();
+    expect(await wants({ held: { state: 'blocked', since: iso(HOUR), what: 'the release date' }, holder: { kind: 'background_job', pid: 1 } as never })).toBe('Waits for you where it runs: the release date');
+  });
+  it('has the row’s own mark where nothing runs: a tick is what the person completed', async () => {
+    withMain();
+    await wants({ person: person({ addressed: { uuid: 'a' as never, at: iso(HOUR) } }), unread: true });
+    const card = screen.getByRole('dialog', { name: 'One' });
+    expect(within(card).getByRole('img', { name: 'Wrote to you' })).toBeTruthy();
+    expect(within(card).queryByRole('img', { name: /^(Done|Idle)/ })).toBeNull();
+  });
+  it('says that its last turn stopped on an error', async () => {
+    withMain();
+    expect(await wants({ person: person({ error: { uuid: 'e' as never, at: iso(HOUR) } }) })).toBe('Its last turn stopped on an error');
+  });
+  it('says that it wrote, only while its words are not known', async () => {
+    withMain();
+    expect(await wants({ person: person({ addressed: { uuid: 'a' as never, at: iso(HOUR) } }) })).toBe('It wrote to you');
+    act(() => useSessions.getState().applyDigest(digest(at('one'), { lastAssistantLine: 'Ready to try.' }), TEST_MACHINE));
+    expect(screen.queryByTestId('hover-wants')).toBeNull();
+    expect(screen.getByTestId('hover-answer').textContent).toBe('Ready to try.');
+  });
+  it('says that a snooze has run out', async () => {
+    withMain();
+    act(() => useTriage.setState({ entries: new Map([[at('one' as AppSessionId), { state: 'snoozed', until: iso(HOUR), at: iso(HOUR + 60_000), covers: { waits: [], addressedAt: null, errorAt: null }, revision: 1, undoable: true }]]) }));
+    expect(await wants({ person: person() })).toBe('Your snooze has run out');
   });
 });
 
@@ -928,7 +978,7 @@ describe('a card the pointer crosses as it opens or closes', () => {
     expect(screen.queryByRole('dialog', { name: 'Row card' })).toBeNull();
   });
 
-  // Board 939's rule, on the cards: a row that comes under a pointer at rest (a Needs you row arriving above it moves the
+  // Board 939's rule, on the cards: a row that comes under a pointer at rest (a session that comes to need the person, listed above it, moves the
   // tree down) is entered with no movement and opens nothing, where its card would stand over the main area unasked; the
   // pointer's first movement on it arms the delay
   // Radix's blur dropped its own pending open; the movement's delay is dropped the same way. A row the pointer moved onto

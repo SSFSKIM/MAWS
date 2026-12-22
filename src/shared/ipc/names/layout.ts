@@ -14,6 +14,7 @@ export const commands = [
   'layout.codeFrame', // the mod client repair's U5: a mod's live drawing
   'layout.openInApps', 'layout.openIn', // UX wave U6b-4a: Open in
   'layout.zoom', // UX wave U6b-5b
+  'layout.ground', // mod client repair, U6
 ] as const;
 
 export const events = [

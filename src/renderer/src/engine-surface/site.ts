@@ -11,6 +11,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { connectModSaid, dropPast, forgetSaid, saidByPast } from './mod-said';
 import { dropClients } from './client-instance';
 import { usePaneRosters } from './pane-roster';
+import { connectPlacedRows } from './placed';
 import { dropWaiting } from './wake';
 import { useSurfaceViewport } from './viewport';
 import { assistantDrawingKey, useAssistantDrawings } from './assistant-drawings';
@@ -154,9 +155,11 @@ export function connectEngineSurface(client: MawsBridge = ipc): () => void {
   // U5: a pane closed ends its live drawings, on screen or not; one of a session at rest waits for the next engine to open it
   const offPanes = usePaneRosters.subscribe(({ rosters }) =>
     dropClients((site) => site.component === 'Pane' && observed.has(site.appSessionId) && !isResting(site) && rosters.get(site.appSessionId)?.panes.some((pane) => pane.id === site.instanceId) === false));
+  const offPlaced = connectPlacedRows(client);
   return () => {
     offPanes();
     offSaid();
+    offPlaced();
     offSessions();
     offRemoved();
     offEvents();

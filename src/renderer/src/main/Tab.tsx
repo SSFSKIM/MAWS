@@ -230,11 +230,11 @@ export function Tab({ tab, pane, domId, active, place = null, watchWaiting, stop
       }`}
     >
       {label.glyph && <GlyphMark ref={trackMark} glyph={label.glyph} className="w-3.5 shrink-0" />}
-      {label.file && <FileIcon className="size-4 shrink-0 text-fg-muted" /> /* W13: the extension is in the name beside it */}
+      {label.file && <FileIcon className="size-3.5 shrink-0 text-fg-muted" /> /* W13: the extension is in the name beside it */}
       {/* E11 F2b (plan 2.5): a pin you can see, saying what it does */}
       {tab.pinned && (
         <span ref={pinRegion} aria-label="Pinned" role="img" className="inline-flex shrink-0 text-fg-muted">
-          <PinIcon className="size-3.5" />
+          <PinIcon className="size-3" />
         </span>
       )}
       {dirty && <DirtyMark />}{/* E5 */}
