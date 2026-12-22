@@ -192,6 +192,9 @@ export const coveredNow = (id: AppSessionId): Covers => {
   return input === null ? { waits: [], addressedAt: null, errorAt: null } : coversOf(input);
 };
 
+/** Whether a program's session waits for the person: a request of its own, or the reminder they asked for by snoozing it. */
+const scriptWaits = ({ place, why }: Placed): boolean => place === 'attention' && (why === 'blocked' || why === 'reminder');
+
 const puts = (triage: Triage | null, { place, quiet }: Placed): boolean => !quiet && (place === 'snoozed' || place === 'completed') && triage !== null;
 /** Whether the session waits for the person, whatever its project: it is in the Attention view then. */
 const waitsForThem = ({ place, why }: Placed): boolean => place === 'attention' && why !== 'addressed';
@@ -204,7 +207,7 @@ function listingOf(input: PlaceInput, now: number, { group, kind, script, mine }
     id: '' as AppSessionId, placed, running: input.running === true, activeAt: input.activeAt ?? 0, group, mine,
     // A scratch or a gone folder's sessions are the person's work as any are: only a project they removed keeps quiet, save
     // for what waits. What they put away is shown whatever its project, and a program's session only for its own waits.
-    inAttention: known && mine && (put || (script ? placed.why === 'blocked' : waitsForThem(placed) || kind !== 'removed')),
+    inAttention: known && mine && (put || (script ? scriptWaits(placed) : waitsForThem(placed) || kind !== 'removed')),
     inProject: known && kind !== 'removed' && kind !== 'unknown',
   };
 }

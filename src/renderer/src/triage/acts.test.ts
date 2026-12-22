@@ -2,9 +2,10 @@
 // state"), against an index that answers as src/services/triage/store.ts does.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { bareOf } from '@shared/machine/address';
-import { digest, item, record } from '../../../../test/support/builders';
-import { at } from '../../../../test/support/machine';
+import { addressOf, bareOf } from '@shared/machine/address';
+import { digest, item, record, remoteRow } from '../../../../test/support/builders';
+import { at, OTHER_MACHINE } from '../../../../test/support/machine';
+import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { useAttention } from '../stores/attention';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
@@ -27,6 +28,7 @@ let kept: Record<string, unknown> | null;
 beforeEach(() => {
   connectTriageUndo()(); // no act of an earlier case to undo
   resetShellStores();
+  closeDialog();
   useNotices.setState({ notices: [] });
   kept = null;
   invoke.mockReset();
@@ -127,10 +129,16 @@ describe('taking it back', () => {
 });
 
 describe('completing twice', () => {
-  it('archives a completed session, and undo brings it back', async () => {
+  const archived = () => invoke.mock.calls.filter(([name]) => name === 'session.archive').map(([, input]) => input);
+  const answer = (name: string, value: () => unknown) => {
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation((asked: string, input: unknown) => (asked === name ? value() : usual(asked, input)));
+  };
+
+  it('archives a completed session where nothing of it is live, and undo brings it back', async () => {
     await completeOrArchive(ID);
     await completeOrArchive(ID);
-    expect(invoke).toHaveBeenCalledWith('session.archive', { appSessionId: ID });
+    expect(archived()).toEqual([{ appSessionId: ID, onlyIfIdle: true }]);
     expect(toastNow()).toBe(TOLD.archived('Orchard'));
     undoLast();
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('session.update', { appSessionId: ID, patch: { archived: false } }));
@@ -139,6 +147,51 @@ describe('completing twice', () => {
   it('asks first while the session runs', async () => {
     useSessions.setState({ digests: new Map([[ID, digest(ID, { phase: 'working', turnStartedAt: new Date().toISOString() })]]) });
     expect(await archive(ID)).toBe(false);
-    expect(invoke).not.toHaveBeenCalledWith('session.archive', expect.anything());
+    expect(archived()).toEqual([]);
+    expect(useDialogs.getState().open).toEqual({ kind: 'archive', appSessionId: ID });
+  });
+
+  it('asks first where the service finds a process this window saw at rest', async () => {
+    answer('session.archive', () => ok({ status: 'skipped_live', holder: { kind: 'self' } }));
+    await completeOrArchive(ID);
+    expect(await completeOrArchive(ID)).toBe(false);
+    expect(useDialogs.getState().open).toEqual({ kind: 'archive', appSessionId: ID });
+    expect(toastNow()).toBe(TOLD.completed('Orchard'));
+  });
+
+  it('asks first of another machine’s session too', async () => {
+    const there = addressOf(OTHER_MACHINE, 'far' as AppSessionId);
+    useSessions.setState({ listed: new Map([[there, { ...remoteRow(OTHER_MACHINE, 'far', { state: 'idle' }), appId: there }]]) });
+    answer('session.archive', () => ok({ status: 'skipped_live', holder: { kind: 'self' } }));
+    expect(await archive(there)).toBe(false);
+    expect(useDialogs.getState().open).toEqual({ kind: 'archive', appSessionId: there });
+  });
+
+  it('archives nothing when the completion still on its way is refused', async () => {
+    let refuse = (_: unknown) => {};
+    answer('triage.act', () => new Promise((resolve) => (refuse = resolve)));
+    const first = completeOrArchive(ID);
+    const second = completeOrArchive(ID);
+    await Promise.resolve();
+    expect(archived()).toEqual([]);
+    refuse({ ok: false, error: { code: 'internal', message: 'Sessions are still being read' } });
+    expect(await Promise.all([first, second])).toEqual([false, false]);
+    expect(archived()).toEqual([]);
+    expect(placeNow()).toBe('working');
+  });
+
+  it('archives once the completion on its way is made', async () => {
+    const first = completeOrArchive(ID);
+    const second = completeOrArchive(ID);
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(archived()).toHaveLength(1);
+  });
+
+  it('archives nothing when a question brought the session back meanwhile', async () => {
+    const first = completeOrArchive(ID);
+    const second = completeOrArchive(ID);
+    useAttention.setState({ bySession: new Map([[ID, [item(ID, 'question', new Date().toISOString())]]]) });
+    expect(await Promise.all([first, second])).toEqual([true, false]);
+    expect(archived()).toEqual([]);
   });
 });
