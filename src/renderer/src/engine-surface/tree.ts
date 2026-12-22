@@ -405,7 +405,7 @@ const INSET = /^(margin|padding)/;
 export function aroundCard(tree: SurfaceNode, outermost = true): SurfaceNode {
   if (typeof tree === 'string' || !('children' in tree) || tree.type === 'Button') return tree;
   const box = tree.type === 'Box' || tree.type === 'div';
-  const holds = box && holdsNative(tree);
+  const holds = box && firstEngineNode(tree) !== null;
   const children = tree.children!.map((child) => aroundCard(child, outermost && !holds));
   if (!box) return { ...tree, children } as SurfaceNode;
   const props = plainBox(tree.props);

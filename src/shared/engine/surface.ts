@@ -25,7 +25,7 @@ export const SURFACE_SUPPORT: SurfaceSupport = {
     Theme: false, // `$.theme.set`: the look and the scene behind the conversation
     Shader: false, // in that scene; without it the engine sends the Svg the Shader holds
     Audio: false, // `$.audio.play` through `ui_audio`, which the host does not carry; on macOS the engine plays the clip itself
-    ClientFocus: false, // a `Client`'s `autoFocus`, and the focus ring stopping on one
+    ClientFocus: true, // a `Client`'s `autoFocus`, and the focus ring stopping on one
     PartCell: true, // a Box offset by part of a cell; without it the engine rounds each
   },
   answers: { ui_copy: true, ui_prompt_read: true, ui_prompt_fill: true, ui_prompt_suggest: true, ui_read_selection: false, ui_view: false },

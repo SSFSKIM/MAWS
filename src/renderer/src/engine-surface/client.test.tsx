@@ -111,7 +111,7 @@ beforeEach(() => {
     'session.ui.clientMessage': { handled: true },
     'session.ui.clientFault': { handled: true },
     'session.ui.scroll': { moved: true, offset: 0, deny: null, followEnd: false },
-    'session.ui.focus': { moved: true, element: null, deny: null },
+    'session.ui.focus': (input: { element: unknown }) => ({ moved: true, element: input.element, deny: null }),
     'session.acquire': { status: 'ready' },
   });
   disconnect = connectEngineSurface(fake.client);
@@ -255,6 +255,46 @@ describe('acting on it', () => {
     [{ key: 'a', isComposing: true }, null],
   ])('names the key %o as %o', (event, named) => {
     expect(keyOf({ code: '', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, isComposing: false, ...event })).toEqual(named);
+  });
+});
+
+describe('the keyboard’s stop', () => {
+  const autoFocused = async () => {
+    next = drawn(live('board', null, { autoFocus: true }));
+    attach(true);
+    render(<div data-plugin-pane="pane" tabIndex={-1}><Pane /></div>);
+    await later();
+    return document.querySelector<HTMLElement>('[data-plugin-pane]')!;
+  };
+  const asked = () => fake.invoked('session.ui.focus').map((input) => (input as { element: unknown }).element);
+
+  it('is the drawing its mod chose, once it listens for keys, where the pane has the keyboard already', async () => {
+    const pane = await autoFocused();
+    act(() => pane.focus());
+    await draws(text('a game'));
+    expect(document.activeElement).toBe(pane);
+    await says({ type: 'schedule' });
+    await draws(text('a game'), { key: true });
+    expect(document.activeElement).toBe(region());
+    expect(asked().at(-1)).toEqual({ plugin: PLUGIN, key: 'board' });
+  });
+
+  it('is not taken from a person who is elsewhere', async () => {
+    await autoFocused();
+    const other = document.body.appendChild(document.createElement('button'));
+    other.focus();
+    await draws(text('a game'), { key: true });
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+
+  it('is the drawing for a button of its own, which keeps the keyboard', async () => {
+    await autoFocused();
+    await draws(button(7), { key: true });
+    act(() => screen.getByRole('button', { name: 'Add one' }).focus());
+    await later();
+    expect(asked()).toEqual([{ plugin: PLUGIN, key: 'board' }]);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add one' }));
   });
 });
 

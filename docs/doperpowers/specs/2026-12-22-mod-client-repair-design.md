@@ -80,6 +80,12 @@ Right-click rows on messages and tool rows, with the mod's second line; rows pla
 
 A mod's live drawing runs in a frame with `sandbox="allow-scripts"`, an opaque origin and a policy that allows no network. The code comes from the engine (`ui_client_module`); its tree comes back as data through a stricter validator (the `Client` element table: no engine slot, no handlers of the engine, no nested `Client`), and MAWS, not the frame, says which mod it is; presses, messages and faults go to the engine. Before it is switched on, two things are shown by a test in the built app: no request leaves the frame (WebRTC and navigation included, see the limits in `src/render/policies.ts`), and a frame that never yields can be ended without freezing the window. One that throws or stops answering is replaced by one sentence and does not affect its pane.
 
+As built (2026-12-22):
+
+- The mod's code runs in a worker inside that frame, not in the frame's document: a worker has no document to navigate, open windows or make images with, and no WebRTC, and it can be ended in the middle of a loop whichever process Chromium gave the frame. One frame serves all of a mod's drawings in a session, as the engine tells mod authors.
+- Its clock stops while it cannot be seen (a hidden window, off screen, a covered pane) and while the session rests. For a person who asked for less motion it runs only while they are at it (they pressed in it, or it has the keyboard), so a game still plays. The engine's types say timers run on; MAWS departs from that here on purpose, and a tick missed is not made up for.
+- Leaving a pane does not end its drawings: the last eight stay as they were, still, for when it is shown again.
+
 ### U6. Themes, backdrop and sound (last)
 
 - The look of the session in front applies to the whole window, as in Desktop; the backdrop is behind the conversation only. Switching sessions switches the look; a session with none shows MAWS's own.

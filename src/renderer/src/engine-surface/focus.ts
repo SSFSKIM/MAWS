@@ -48,7 +48,8 @@ export function useSiteFocus(ref: RefObject<HTMLDivElement | null>, site: Site &
           return;
         }
         // A null identity covers native stops too; only a redirect off a keyed stop means the host.
-        accepted = held ? (answer.element ? holder : element ? host : target) : null;
+        // A stop inside a live drawing is that drawing's: it stays where the person put it.
+        accepted = held ? (answer.element ? (holder?.contains(target) ? target : holder) : element ? host : target) : null;
         if (held) place(accepted);
       });
     };
