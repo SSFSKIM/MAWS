@@ -130,6 +130,5 @@ export function partCopyOf(index: Pick<StoreIndex, 'heard' | 'silent'>, kind: St
     on: kind?.status.on ?? false,
     readOnly: kind?.status.readOnly ?? false,
     set: kind?.status.set ?? null,
-    private: kind?.private ?? 0,
   };
 }

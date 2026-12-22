@@ -161,6 +161,29 @@ describe('a replacement connection while the replaced one’s handler waits', ()
     expect(e.rl10.sminosView()?.restating).toBe(false);
   });
 
+  it('`linked()` is false from the replacement until its own restatement is done, whatever the replaced handler finishes (MAWS #1098)', async () => {
+    const e = await endpoint();
+    const first = await e.connect(['channels']);
+    await first.next((f) => f.t === 'welcome', 'the first welcome');
+    first.send(memberFrame(S1, 'A'));
+    first.send({ t: 'restated' });
+    await until(() => e.rl10.members.linked(), 'the first restatement done');
+    const open = e.gate();
+    first.send(memberFrame(S1, 'B')); // its lane change waits at the withdrawal, holding the link's turn
+    await until(() => e.withdrawing() === 1, 'the lane change’s withdrawal begun');
+    expect(e.rl10.members.linked()).toBe(true);
+    const second = await e.connect(['channels']);
+    await until(() => first.closed, 'the replaced connection closed by the replacement’s hello');
+    expect(e.rl10.connected).toBe(false);
+    expect(e.rl10.members.linked(), 'the replacement not yet welcomed').toBe(false);
+    open();
+    await second.next((f) => f.t === 'welcome', 'the replacement’s welcome');
+    expect(e.rl10.members.linked(), 'welcomed, not yet restated').toBe(false);
+    second.send(memberFrame(S1, 'B'));
+    second.send({ t: 'restated' });
+    await until(() => e.rl10.members.linked(), 'the replacement’s restatement done');
+  });
+
   it('a replacement that closed while it waited is not welcomed: the link stays down, with no restatement open', async () => {
     const { e, open, first, links } = await paused();
     const second = await e.connect(['channels']);

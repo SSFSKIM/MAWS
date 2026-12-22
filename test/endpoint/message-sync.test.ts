@@ -1,9 +1,8 @@
 // The hosted store's `message` kind syncing (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, M3;
-// acceptance 5's records, 6's notices, 8's bytes and count, and 9 but for its last sentence, on H2's double of the hub,
+// acceptance 5's records, 6's notices, 8's whose, and 9 but for its last sentence, on H2's double of the hub,
 // with M3's "What it proves"): the store's engine as the endpoint builds it, over a real state directory, given the kind
 // over the endpoint's records as a stand-in (question-support.ts) and the journal in that state directory, fed as RL10
-// feeds it. "The hub holds" is read from the double; "the bytes uploaded" are every list and records body the machine
-// sent it, searched for literal strings, each search shown first to find its strings in a control.
+// feeds it. "The hub holds" is read from the double.
 //
 // The kind's words door here fails any call, which no sync makes; that a stamp, a read, a reconnect and a slow pass load
 // no spine through the real seam is counted in M4's suite (message-press.test.ts).
@@ -38,7 +37,7 @@ const DAY = 24 * HOUR;
 const PROJECT = '7a1d2c3b-2222-4222-8222-222222222222';
 const TERMINAL = '5e0c1f2a-1111-4111-8111-111111111111'; // a terminal session (lane A)
 const RUN = '6f1d2e3b-4444-4444-8444-444444444444'; // a session MAWS runs (lane B)
-const SECRET = '8a2b3c4d-5555-4555-8555-555555555555'; // a session that is private
+const SECRET = '8a2b3c4d-5555-4555-8555-555555555555'; // a session whose access is private
 const writer = (session: string) => `mini/${session}`;
 const ASK = 'Tests pass. ***Can I push to main?*** The diff is small.';
 
@@ -104,8 +103,8 @@ async function machine(options: { hub?: StoreHub; stateDir?: string } = {}) {
     };
     return { d, kind, stop, connect, drop, reads: () => reads };
   };
-  /** A `host` message as RL10 hands it over, with MS6's two tests as the link reads them (news unless said, private by the record held). */
-  const take = (kind: MessageKind, message: HostMessage, news = true) => kind.take(message, { news, private: records.recordOf(String(message.session))?.access === 'private' });
+  /** A `host` message as RL10 hands it over, with MS6's test as the link reads it (news unless said). */
+  const take = (kind: MessageKind, message: HostMessage, news = true) => kind.take(message, news);
   return { stateDir, hub, records, owners, clock, welcome, lines, start, take };
 }
 type Machine = Awaited<ReturnType<typeof machine>>;
@@ -122,8 +121,6 @@ const streamsOf = (hub: StoreHub) => {
   const list = hub.list(KIND);
   return list?.form === 'streams' ? list.streams.map((s) => s.writer) : [];
 };
-/** Every list and records body the machine sent, as one text. */
-const uploaded = (hub: StoreHub) => JSON.stringify(hub.seen.filter((s) => s.call === 'list' || s.call === 'records').map((s) => s.body));
 const lists = (hub: StoreHub) => hub.calls('list').filter((c) => (c.body as { kind?: string } | null)?.kind === KIND).length;
 
 /** A machine whose sminos restated, its daemon started and connected, and its first list taken. */
@@ -208,57 +205,28 @@ describe('acceptance 6, on the double: a notice for an ask, none for a report', 
   });
 });
 
-describe('acceptance 8, on the double: nothing of a private session leaves', () => {
-  it('sends neither the text, the alias, the session nor the writer of a private session’s ask, counts it for its owners, and carries no notice', async () => {
+describe('acceptance 8, on the double: every session’s messages go to its session’s owners', () => {
+  it('sends a private session’s message to its owners as any other’s, its notice with it, and moves nothing where a session turns private', async () => {
     const m = await machine();
     m.records.put(seat(TERMINAL));
-    m.records.put(seat(SECRET, { access: 'private', owners: [OWNER, OTHER] }));
+    m.records.put(seat(SECRET, { access: 'private', owners: [OTHER] }));
     const { kind, d } = await synced(m);
     const at = m.clock.value;
-    const secret = { text: 'The key is ***under the mat*** today.', from: 'hidden-alias' };
-    m.take(kind, host(at, SECRET, 1, secret));
-    // the control: the same words under a session that is not private
-    m.take(kind, host(at, TERMINAL, 1, { ...secret, from: 'open-alias' }));
-    await until(() => held(m.hub).length === 1 && m.hub.list(KIND)!.status.private.length === 1, 'the count and the control');
-    await d.idle();
-    const text = uploaded(m.hub);
-    for (const literal of [secret.text, 'open-alias', TERMINAL, writer(TERMINAL)]) expect(text).toContain(literal);
-    for (const literal of ['hidden-alias', SECRET, writer(SECRET)]) expect(text).not.toContain(literal);
-    expect(text.split(secret.text).length - 1).toBe(1); // the control's text, once
-    expect(m.hub.list(KIND)!.status.private).toEqual([{ owners: [OWNER, OTHER].sort(), count: 1, notices: [] }]);
-  });
-
-  it('leaves a stream out once its session turns private, brings it back made public, and a message journaled while private carries no notice', async () => {
-    const m = await machine();
-    m.records.put(seat(TERMINAL));
-    const { kind, d } = await synced(m);
-    const at = m.clock.value;
+    m.take(kind, host(at, SECRET, 1, { text: ASK }));
     m.take(kind, host(at, TERMINAL, 1));
-    await until(() => streamsOf(m.hub).length === 1, 'the stream');
-    m.records.put(seat(TERMINAL, { access: 'private' }));
-    await until(() => streamsOf(m.hub).length === 0, 'the stream left out');
-    expect(held(m.hub)).toEqual([]);
-    expect(m.hub.list(KIND)!.status.private).toEqual([{ owners: [OWNER], count: 1, notices: [] }]);
-    m.take(kind, host(at, TERMINAL, 2, { text: ASK }));
-    await until(() => m.hub.list(KIND)!.status.private[0]?.count === 2, 'the second counted');
-    m.records.put(seat(TERMINAL));
-    await until(() => held(m.hub).length === 2, 'both back');
+    await until(() => held(m.hub).length === 2, 'both messages');
     await d.idle();
-    expect(heldOf(m.hub, idOf(TERMINAL, 2))!.envelope.notice).toBeUndefined();
+    const sent = heldOf(m.hub, idOf(SECRET, 1))!;
+    expect(sent.envelope.whose).toMatchObject({ of: 'session', session: SECRET, owners: [OTHER] });
+    expect(sent.body).toMatchObject({ text: ASK });
+    expect(sent.envelope.notice?.id).toBe('bold-italic');
+    expect(heldOf(m.hub, idOf(TERMINAL, 1))!.envelope.whose).toMatchObject({ session: TERMINAL, owners: [OWNER] });
     expect(m.hub.list(KIND)!.status.private).toEqual([]);
-  });
-
-  it('counts the messages of a set’s private sessions: two sessions of one owner set, one private with three messages, count three', async () => {
-    const m = await machine();
-    m.records.put(seat(TERMINAL));
-    m.records.put(seat(SECRET, { access: 'private' }));
-    const { kind, d } = await synced(m);
-    const at = m.clock.value;
-    for (const seq of [1, 2, 3]) m.take(kind, host(at, SECRET, seq));
-    m.take(kind, host(at, TERMINAL, 1));
-    await until(() => m.hub.list(KIND)!.status.private[0]?.count === 3 && held(m.hub).length === 1, 'the count');
+    const stamp = await kind.kind.stamp();
+    m.records.put(seat(TERMINAL, { access: 'private' }));
+    expect(await kind.kind.stamp()).toBe(stamp);
     await d.idle();
-    expect(m.hub.list(KIND)!.status.private).toEqual([{ owners: [OWNER], count: 3, notices: [] }]);
+    expect(streamsOf(m.hub)).toHaveLength(2);
   });
 });
 
@@ -417,7 +385,7 @@ describe('the stamp and the read (MS8)', () => {
     expect(started.d.engine.syncs(KIND)).toBe(false);
   });
 
-  it('makes the read null where the session turned private between its stamp call and its step', async () => {
+  it('makes the read null where the session’s owners moved between its stamp call and its step', async () => {
     const m = await machine();
     m.records.put(seat(TERMINAL));
     const { kind, d } = await synced(m);
@@ -428,7 +396,7 @@ describe('the stamp and the read (MS8)', () => {
     let release!: () => void;
     m.owners.gate = new Promise<void>((resolve) => (release = resolve));
     const read = kind.kind.read();
-    m.records.members.set(TERMINAL, seat(TERMINAL, { access: 'private' })); // no telling: the step must see it itself
+    m.records.members.set(TERMINAL, seat(TERMINAL, { owners: [OTHER] })); // no telling: the step must see it itself
     release();
     expect(await read).toBeNull();
   });

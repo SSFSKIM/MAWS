@@ -78,8 +78,8 @@ describe('fixturePresses', () => {
   });
 
   it('reads a part’s copy from the index', () => {
-    const kind = { kind: 'task', listed: AT, status: { on: true, readOnly: false, set: 7 }, private: 2, form: 'whole' as const, records: [] };
-    expect(partCopyOf({ heard: AT, silent: false }, kind)).toEqual({ listed: AT, heard: AT, gone: false, on: true, readOnly: false, set: 7, private: 2 });
-    expect(partCopyOf({ heard: null, silent: true }, null)).toEqual({ listed: null, heard: null, gone: true, on: false, readOnly: false, set: null, private: 0 });
+    const kind = { kind: 'task', listed: AT, status: { on: true, readOnly: false, set: 7 }, private: 0, form: 'whole' as const, records: [] };
+    expect(partCopyOf({ heard: AT, silent: false }, kind)).toEqual({ listed: AT, heard: AT, gone: false, on: true, readOnly: false, set: 7 });
+    expect(partCopyOf({ heard: null, silent: true }, null)).toEqual({ listed: null, heard: null, gone: true, on: false, readOnly: false, set: null });
   });
 });

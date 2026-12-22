@@ -5,7 +5,7 @@ import type { PartCopy } from '@shared/store-host/host';
 import { QUESTION_DOOR_SET as EXPORTED_ON } from './store';
 import { QUESTION_DOOR_SET, sheetTakes } from './store-host';
 
-const copy = (extra: Partial<PartCopy> = {}): PartCopy => ({ listed: null, heard: null, gone: false, on: true, readOnly: false, set: 4, private: 0, ...extra });
+const copy = (extra: Partial<PartCopy> = {}): PartCopy => ({ listed: null, heard: null, gone: false, on: true, readOnly: false, set: 4, ...extra });
 
 describe('sheetTakes (S14)', () => {
   it('takes a press from a door of set 4, and from one whose set is not known', () => {

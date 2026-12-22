@@ -18,8 +18,8 @@
 // members a session's envelope names. Every step notes what it changed for whom (`takeChanges`), by the rule the index
 // follows (store-feed.ts), which the object hands the Registry so a feed tells only those whose index it changed.
 //
-// A copy that becomes shown with a notice, and a list's private ids, go to the notices' ledger (store-notices.ts),
-// which announces what is new once a kind has its baseline; every step that can change whether a kind's copy matches
+// A copy that becomes shown with a notice goes to the notices' ledger (store-notices.ts), which announces what is new
+// once a kind has its baseline; every step that can change whether a kind's copy matches
 // its list (`matches`) settles each kind it touched at its end (`settle`).
 import {
   canonicalize,
@@ -55,7 +55,6 @@ import {
   STORE_CALL_MAX_BYTES,
   STORE_RECORDS_MAX,
 } from 'org-protocol';
-import type { FeedAudience } from './store-feed';
 import { StoreNotices } from './store-notices';
 import { DAY_MS, SILENCE_MS } from './store-times';
 
@@ -69,7 +68,7 @@ export const storeBytesKey = (org: string, ref: string, sha256: Hex64) => `${org
 /** Who reads a record: its machine's owners, or the members a session's envelope names. */
 export type StoreAudience = 'machine' | MemberId[];
 
-/** Whether every record of `kind`, and its private count, is the machine's owners' alone: a task's. */
+/** Whether every record of `kind` is the machine's owners' alone: a task's. */
 export const ownersOnly = (kind: string) => kind === 'task';
 
 /**
@@ -151,7 +150,7 @@ export type CopyView = {
 
 export class StoreCopy {
   /** What the steps since the last `takeChanges` changed, for whom: a kind and an audience, each pair once. */
-  private changes = new Map<string, { kind: string; whose: FeedAudience }>();
+  private changes = new Map<string, { kind: string; whose: StoreAudience }>();
   /** The kinds the step under way touched, which its end settles (`settle`). */
   private touched = new Set<string>();
   /** The notices' ledger and each kind's baseline (store-notices.ts). */
@@ -163,12 +162,12 @@ export class StoreCopy {
   }
 
   /** Notes that what `whose` reads of `kind` changed. */
-  private changed(kind: string, whose: FeedAudience): void {
+  private changed(kind: string, whose: StoreAudience): void {
     this.changes.set(`${kind}\n${JSON.stringify(whose)}`, { kind, whose });
   }
 
   /** What changed since the last call, each kind and audience once; the record is never named. */
-  takeChanges(): Array<{ kind: string; whose: FeedAudience }> {
+  takeChanges(): Array<{ kind: string; whose: StoreAudience }> {
     const taken = [...this.changes.values()];
     this.changes = new Map();
     return taken;
@@ -310,32 +309,23 @@ export class StoreCopy {
 
   /**
    * Notes what a kind's status says to whom, where it changes from what is held to `status` (null: the kind is gone):
-   * whether it is on, read-only and its set's version to everyone the kind is shown to (`seers`); a private count to the
-   * owner set it is for, and a task's only to those of them who own the machine. A status that says the same says
-   * nothing.
+   * whether it is on, read-only and its set's version to everyone the kind is shown to (`seers`). A status that says the
+   * same says nothing. The private counts a machine of before may send are shown to no one, so they tell no one.
    */
   private kindChanged(kind: string, status: StoreStatus | null): void {
     const row = this.listRow(kind);
     const held = row ? (JSON.parse(row.status) as StoreStatus) : null;
     const face = (s: StoreStatus | null) => (s === null ? null : JSON.stringify([s.on, s.readOnly, s.set]));
-    if (face(held) !== face(status)) for (const whose of this.seers(kind, status)) this.changed(kind, whose);
-    const counts = (s: StoreStatus | null) => new Map((s?.private ?? []).map((p) => [JSON.stringify(p.owners), p.count]));
-    const before = counts(held);
-    const after = counts(status);
-    for (const owners of new Set([...before.keys(), ...after.keys()])) {
-      if (before.get(owners) === after.get(owners)) continue;
-      const named = JSON.parse(owners) as MemberId[];
-      this.changed(kind, ownersOnly(kind) ? { owning: named } : named);
-    }
+    if (face(held) !== face(status)) for (const whose of this.seers(kind)) this.changed(kind, whose);
   }
 
   /**
-   * Who is shown `kind` in their index under `status`, as `index` decides it: the machine's owners, and, but for a kind
-   * that is the owners' alone, every member who may read a shown record of it or whom a private count names.
+   * Who is shown `kind` in their index, as `index` decides it: the machine's owners, and, but for a kind that is the
+   * owners' alone, every member who may read a shown record of it.
    */
-  private seers(kind: string, status: StoreStatus | null): FeedAudience[] {
+  private seers(kind: string): StoreAudience[] {
     if (ownersOnly(kind)) return ['machine'];
-    const members = new Set<MemberId>((status?.private ?? []).flatMap((p) => p.owners));
+    const members = new Set<MemberId>();
     for (const { audience } of this.sql.exec<{ audience: string }>('SELECT DISTINCT audience FROM records WHERE kind = ? AND slot = ? AND erased = 0', kind, HELD).toArray()) {
       const whose = JSON.parse(audience) as StoreAudience;
       if (whose !== 'machine') for (const member of whose) members.add(member);
@@ -400,7 +390,6 @@ export class StoreCopy {
       }
     }
     this.kindChanged(kind, list.status);
-    this.notices.listed(kind, list.status);
     this.touched.add(kind);
     this.sql.exec(
       'INSERT OR REPLACE INTO lists (kind, link, list, digest, form, status, listed) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -726,26 +715,22 @@ export class StoreCopy {
   }
 
   /**
-   * The member's index of the machine: the kinds in which they may read a record or are named by a private count's
-   * owner set, or every kind the machine listed when they own it; within a kind, the records and streams they may read,
-   * by digest; and the private count summed over the owner sets that name them (a task's only for an owner of the
-   * machine, since a machine's tasks are its owners' alone). The member's presses are the inbox's, which the object
-   * adds (store-inbox.ts, `summaries`).
+   * The member's index of the machine: the kinds in which they may read a record, or every kind the machine listed when
+   * they own it; within a kind, the records and streams they may read, by digest. The member's presses are the inbox's,
+   * which the object adds (store-inbox.ts, `summaries`).
    */
   index(caller: StoreCaller, machine: string): StoreIndex {
     const kinds: StoreIndexKind[] = [];
     for (const list of this.sql.exec<ListRow>('SELECT kind, link, list, digest, form, status, listed FROM lists ORDER BY kind').toArray()) {
       const status = JSON.parse(list.status) as StoreStatus;
-      const counted = !ownersOnly(list.kind) || caller.owns;
-      const named = counted ? status.private.filter((p) => p.owners.includes(caller.member)) : [];
       const head = {
         kind: list.kind,
         listed: iso(list.listed),
         status: { on: status.on, readOnly: status.readOnly, set: status.set },
-        private: named.reduce((sum, p) => sum + p.count, 0),
+        private: 0, // no private count is shown; a page of before refuses an entry without the member (`isStoreIndexKind`)
       };
       const shown = this.shownOf(list.kind).filter((row) => this.readable(row, caller));
-      if (!caller.owns && shown.length === 0 && named.length === 0) continue;
+      if (!caller.owns && shown.length === 0) continue;
       if (list.form === 'whole') {
         const records = shown.filter((r) => r.seq === null).map((r) => ({ id: r.id, digest: r.digest })).sort((a, b) => (a.id < b.id ? -1 : 1));
         kinds.push({ ...head, form: 'whole', records });

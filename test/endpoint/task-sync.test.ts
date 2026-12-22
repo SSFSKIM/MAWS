@@ -1,15 +1,17 @@
 // The board's kind syncing (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, M3; what a double can show of
 // clauses 2, 3, 8, 9 and 12, and M3's "What it proves"): the store's engine as the endpoint builds it, over a real state
 // directory, given the `task` kind over the scripted source (task-source.ts) and the endpoint's records as Fleet View's
-// suites script them (fleet-support.ts). "The hub holds" is read from H2's double; "the bytes uploaded" are every body
-// the machine sent it, records and files, searched for literal strings. What a member is served and what is pushed are
-// the real hub's, at M5.
+// suites script them (fleet-support.ts). "The hub holds" is read from H2's double. What a member is served and what is
+// pushed are the real hub's, at M5.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { STORE_OWNERS_MAX } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { privateNoticeId, taskNoticeId, TASK_KIND, type TaskBody } from '@shared/task-store/records';
+import { taskNoticeId, TASK_KIND, type TaskBody } from '@shared/task-store/records';
+import type { TaskSource } from '@shared/task-store/source';
 import { taskKind } from '../../src/endpoint/tasks/kind';
+import type { SpineRoot } from '../../src/services/spine-root';
+import { taskSource } from '../../src/mawsd/task-store-seam';
 import { StoreHub } from './store-hub';
 import { daemon, ENROLLED, enrolledState, scratch, sleep, until } from './store-rig';
 import { FakeRecords, member, OWNER, sid } from './fleet-support';
@@ -32,22 +34,17 @@ async function machine() {
   const hubReads = { waits: false };
   /** The machine's owners as the head gives them. */
   const owners = { value: [OWNER] };
-  /** `now`: the engine's clock and the kind's; `pollMs`: the engine's slow pass (an hour, unless a test sets it). */
-  const start = (on = true, options: { now?: () => number; pollMs?: number } = {}) => {
+  /** `now`: the engine's clock and the kind's; `pollMs`: the engine's slow pass (an hour, unless a test sets it); `source`: another than the scripted one. */
+  const start = (on = true, options: { now?: () => number; pollMs?: number; source?: TaskSource } = {}) => {
     let d: ReturnType<typeof daemon> | null = null;
     const kind = taskKind({
-      source,
+      source: options.source ?? source,
       on,
       timing: { linkWaitMs: 100 },
       records,
       machineOwners: () => ({ owners: Promise.resolve(owners.value), stands: () => true }),
       readOnly: () => false,
       scratch: () => d!.state.current.subdirectory('store-task-files'),
-      noticeKey: () => {
-        const state = d?.state.current;
-        const of = state?.storeOf() ?? null;
-        return state === undefined || of === null ? null : state.taskNoticeKey(of);
-      },
       now: options.now ?? Date.now,
       log: (line) => void lines.push(line),
       hubReads: () => hubReads.waits,
@@ -67,9 +64,6 @@ type Machine = Awaited<ReturnType<typeof machine>>;
 
 const held = (hub: StoreHub) => hub.records(TASK_KIND).map((r) => r.record);
 const heldIds = (hub: StoreHub) => held(hub).map((r) => r.envelope.id);
-/** Every body the machine sent: lists, records, and each file's bytes. */
-const uploaded = (hub: StoreHub) => JSON.stringify(hub.seen.filter((s) => s.call === 'list' || s.call === 'records').map((s) => s.body)) + [...hub.files.values()].map((b) => b.toString('latin1')).join('');
-const putsOf = (hub: StoreHub) => hub.calls('bytes-put').length;
 /** The bodies of every call of `call` the machine sent, as text. */
 const sentAs = (hub: StoreHub, call: 'list' | 'records') => JSON.stringify(hub.calls(call).map((s) => s.body));
 
@@ -122,114 +116,36 @@ describe('clauses 3 and 9: what stands, what lapses, and what leaves', () => {
   });
 });
 
-describe('clause 8: private, and whose', () => {
-  it('sends none of a private or unheld session’s tasks, nor their files, and counts the open ones; a session turning private takes its task at the next list', async () => {
+describe('clause 8: every session’s tasks, for the machine’s owners alone', () => {
+  it('sends a private session’s and an unrecorded session’s tasks like any other, with their files and their notices, each the machine’s owners’; a session turning private takes nothing away', async () => {
     const m = await machine();
     sessions(m);
-    m.records.put(member(3, { state: 'stopped' })); // a listed successor
-    const secret = m.source.hold(named('secret.png', 'a private picture'));
+    const secret = m.source.hold(named('secret.png', 'a private session’s picture'));
     m.source.tasks = [
-      printed(1, { asker: sid(1), title: 'Sent title' }),
+      printed(1, { asker: sid(1), title: 'Listed asker title' }),
       printed(2, { asker: sid(2), title: 'Private asker title', files: [secret] }),
       printed(3, { asker: sid(9), title: 'Unheld asker title' }),
       printed(4, { asker: sid(1), target: sid(2), title: 'Private target title' }),
-      printed(5, { asker: sid(2), target: sid(3), title: 'Private asker, listed successor', class: 'needed' }),
-      printed(6, { asker: sid(2), title: 'Deferred private title', deferred: { until: '2027-01-05', at: '2026-12-01T10:00:00.000Z', seq: 3 } }),
     ];
     const { d } = m.start();
     m.records.link();
     d.connect();
-    await until(() => m.hub.list(TASK_KIND) !== null && heldIds(m.hub).length === 1, 'the list');
-    expect(heldIds(m.hub)).toEqual(['t1']);
-    const bytes = uploaded(m.hub);
-    expect(bytes).toContain('Sent title'); // the search finds what is sent
-    for (const words of ['Private asker title', 'Unheld asker title', 'Private target title', 'Private asker, listed successor', 'Deferred private title', 'a private picture', 'The body of task 2']) expect(bytes).not.toContain(words);
-    expect(m.hub.files.has(secret.id as never)).toBe(false);
-    const key = d.state.current.taskNoticeKey(d.state.current.storeOf()!);
-    expect(m.hub.list(TASK_KIND)!.status.private).toEqual([{ owners: [OWNER], count: 5, notices: [6, 4, 3, 2].map((n) => privateNoticeId(key, `t${n}`, 1)) }]);
-
-    m.records.put(member(1, { state: 'idle', access: 'private' }));
-    await until(() => heldIds(m.hub).length === 0, 'the task of the session turned private gone');
-    expect(m.hub.list(TASK_KIND)!.status.private[0]!.count).toBe(6);
-  });
-
-  it('keeps a private count’s keyed ids across a restart, and never as the ids its records would carry', async () => {
-    const m = await machine();
-    sessions(m);
-    m.source.tasks = [printed(2, { asker: sid(2) })];
-    const first = m.start();
-    m.records.link();
-    first.d.connect();
-    await until(() => m.hub.list(TASK_KIND) !== null, 'the list');
-    const notices = m.hub.list(TASK_KIND)!.status.private[0]!.notices;
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).not.toBe(taskNoticeId('t2', 1));
-    await first.d.idle();
-    await first.stop();
-    m.hub.wipe(); // the hub lost its copy: the second daemon's read is made again
-    m.source.replace();
-    const second = m.start();
-    m.records.link();
-    second.d.connect();
-    await until(() => m.hub.list(TASK_KIND) !== null, 'the list again');
-    expect(m.hub.list(TASK_KIND)!.status.private[0]!.notices).toEqual(notices);
-  });
-
-  it('sends nothing of a task whose session turns private while its video is copied for the hub', async () => {
-    const m = await machine();
-    sessions(m);
-    const video = m.source.hold(named('where.mov', Buffer.alloc(2.5 * 1024 * 1024, 4), 'video/quicktime'));
-    m.source.tasks = [printed(1, { asker: sid(1), files: [video] })];
-    const copying = gate();
-    let held = false;
-    m.source.onFile = (_id, offset) => {
-      if (offset > 0 && !held) {
-        held = true;
-        m.source.fileGate = copying.promise;
-      }
-    };
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => held, 'the copy under way');
-    m.records.put(member(1, { state: 'idle', access: 'private' }));
-    copying.open();
-    await until(() => heldIds(m.hub).length === 0 && m.hub.list(TASK_KIND)!.status.private.length === 1, 'the record gone');
+    await until(() => m.hub.records(TASK_KIND).filter((r) => r.whole).length === 4, 'the four held whole');
+    expect(held(m.hub).map((r) => r.envelope.whose)).toEqual(Array.from({ length: 4 }, () => ({ of: 'machine' })));
+    expect(held(m.hub).find((r) => r.envelope.id === 't2')!.envelope.notice).toEqual({ id: taskNoticeId('t2', 1), line: 'Private asker title' });
+    expect(m.hub.files.get(secret.id as never)!.toString()).toBe('a private session’s picture');
+    expect(m.hub.list(TASK_KIND)!.status.private).toEqual([]);
     await d.idle();
-    expect(putsOf(m.hub)).toBe(0);
-    expect(m.hub.files.has(video.id as never)).toBe(false);
+    const reads = m.source.calls.whole;
+    m.records.put(member(1, { state: 'idle', access: 'private' }));
+    await d.idle();
+    expect(m.source.calls.whole).toBe(reads); // whose a task is turns on no session
+    expect(heldIds(m.hub).sort()).toEqual(['t1', 't2', 't3', 't4']);
   });
 });
 
 // The M3 review's Critical 1, through the engine: what the hub is sent is a projection of the stamp it is sent under
 describe('a read bound to its stamp, through the engine', () => {
-  it('sends no record of a task whose session was listed for a moment across a read made under a stamp that found it private', async () => {
-    const m = await machine();
-    m.records.put(member(1, { state: 'idle', access: 'private' }));
-    m.records.put(member(2, { state: 'idle', access: 'private' }));
-    m.source.tasks = [printed(1, { asker: sid(1), title: 'Momentary title' })];
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => m.hub.list(TASK_KIND)?.status.private[0]?.count === 1, 'the count');
-    await d.idle();
-    const list = m.hub.hold('list', TASK_KIND);
-    let armed = true;
-    m.source.onWhole = () => {
-      if (!armed) return;
-      armed = false;
-      m.records.put(member(1, { state: 'idle' })); // listed while sminos task list runs
-    };
-    m.source.replace(); // a write of the board: a stamp, private, and a read made under it
-    await list.reached;
-    m.records.put(member(1, { state: 'idle', access: 'private' })); // private again before anything more is sent
-    list.release();
-    await until(() => m.hub.list(TASK_KIND)?.status.private[0]?.count === 1 && heldIds(m.hub).length === 0, 'the count again');
-    await d.idle();
-    expect(sentAs(m.hub, 'records')).not.toContain('Momentary title');
-    expect(heldIds(m.hub)).toEqual([]);
-  });
-
   it('sends nothing of a board written while sminos task list ran: the next list is read from the board as written', async () => {
     const m = await machine();
     sessions(m);
@@ -244,13 +160,13 @@ describe('a read bound to its stamp, through the engine', () => {
     m.source.onWhole = () => reached.open();
     m.source.tasks = [printed(1, { asker: sid(1), title: 'Written over title' })];
     m.source.replace();
-    await reached.promise; // the reader has read the board: t1, its outcomes going to a listed session
-    m.source.tasks = [printed(1, { asker: sid(1), target: sid(2), title: 'Written over title' })]; // written: they go to a private one now
+    await reached.promise; // the reader has read the board: t1
+    m.source.tasks = [printed(2, { asker: sid(1), title: 'Written title' })]; // written: t1 dropped, t2 assigned
     m.source.wholeGate = null;
     m.source.onWhole = null;
     m.source.replace();
     running.open();
-    await until(() => m.hub.list(TASK_KIND)?.status.private[0]?.count === 1, 'the count');
+    await until(() => heldIds(m.hub).includes('t2'), 'the board as written');
     await d.idle();
     expect(sentAs(m.hub, 'list')).not.toContain('"t1"');
     expect(sentAs(m.hub, 'records')).not.toContain('Written over title');
@@ -273,10 +189,10 @@ describe('a read bound to its stamp, through the engine', () => {
     m.source.onWhole = () => reached.open();
     m.source.tasks = [printed(1, { asker: sid(1), title: 'Answer of an older command' })];
     m.source.replace();
-    await reached.promise; // the old link's pass: its command has read t1, its outcomes going to a listed session
+    await reached.promise; // the old link's pass: its command has read t1
     m.source.onWhole = null;
     m.source.wholeGate = null;
-    m.source.tasks = [printed(1, { asker: sid(1), target: sid(2), title: 'Answer of an older command' })]; // written: to a private one
+    m.source.tasks = [printed(2, { asker: sid(1), title: 'The board as written' })]; // written: t1 dropped, t2 assigned
     m.source.replace();
     const stamps = m.source.calls.stamp;
     d.drop(); // the link ends; its pass is left running
@@ -289,7 +205,52 @@ describe('a read bound to its stamp, through the engine', () => {
     await d.idle();
     expect(sentAs(m.hub, 'list')).not.toContain('"t1"');
     expect(sentAs(m.hub, 'records')).not.toContain('Answer of an older command');
-    expect(m.hub.list(TASK_KIND)!.status.private[0]!.count).toBe(1);
+    expect(heldIds(m.hub)).toEqual(['t2']);
+  });
+});
+
+// The hosted store's H8 (T1; docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md; the composite's section 9): over
+// mawsd's own seam and a sminos home on the disk, whose board's service prints an outcome's `delivery` from the receipt
+describe('a delivery that writes nothing of the board', () => {
+  it('reaches the hub from sminos’s receipt alone, by one read more, and by none before or after it', async () => {
+    const m = await machine();
+    sessions(m);
+    const home = scratch(cleanups as Array<() => void>);
+    fs.mkdirSync(join(home, 'tasks'), { recursive: true });
+    fs.writeFileSync(join(home, 'tasks', 'state.json'), '{"v":1}');
+    const store = () => fs.statSync(join(home, 'tasks', 'state.json'), { bigint: true });
+    const before = store();
+    const delivered = join(home, 'projects', 'project-one', 'delivered');
+    fs.mkdirSync(delivered, { recursive: true });
+    const receipt = join(delivered, `${sid(1)}.notices.json`);
+    const AT = '2026-12-05T10:00:00.000Z';
+    const outcome = () => ({ key: 't1.1', kind: 'comment', seq: 1, files: [], delivery: fs.existsSync(receipt) ? { state: 'delivered', at: AT, answer: 'sent' } : { state: 'owed', at: null, answer: 'queued' } });
+    let reads = 0;
+    const taskBoard = {
+      whole: async () => {
+        reads += 1;
+        return { ok: true, seq: 1, set: 11, tasks: [printed(1, { asker: sid(1), outcomes: [outcome()] })] };
+      },
+    };
+    const spine = { ensure: async () => ({ taskBoard, taskBoardHome: async () => home }) as unknown as SpineRoot };
+    const source = taskSource(spine, { home: async () => home, boardOn: async () => true, wakeOn: async () => false, profile: home, today: () => '2026-12-05' });
+    const states = () => held(m.hub).map((r) => ((r.body as TaskBody).task as { outcomes: Array<{ delivery: { state: string } }> }).outcomes[0]!.delivery.state);
+    const { d } = m.start(true, { source, pollMs: 50 });
+    m.records.link();
+    d.connect();
+    await until(() => states()[0] === 'owed', 'the first sync, the outcome owed');
+    await d.idle();
+    await sleep(300); // slow passes over a quiet machine
+    expect(reads).toBe(1);
+    // sminos delivers: its delivery record and its receipt, each replaced whole; no byte of the board moves
+    fs.writeFileSync(join(delivered, `${sid(1)}.json`), '{}');
+    fs.writeFileSync(join(delivered, '.tmp-1'), JSON.stringify({ v: 1, notices: { w1: { '4': { outcome: 'sent', at: AT } } } }));
+    fs.renameSync(join(delivered, '.tmp-1'), receipt);
+    await until(() => states()[0] === 'delivered', 'the delivery on the hub');
+    await d.idle();
+    await sleep(300);
+    expect(reads).toBe(2);
+    expect(store()).toEqual(before);
   });
 });
 

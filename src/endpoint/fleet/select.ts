@@ -1,17 +1,15 @@
 // What Fleet View's two kinds send, decided in one synchronous look (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md,
-// F3, F4, F5): which listed rows are sent as `session` records, which sent sessions are open, what is counted private,
-// which channels the open sessions list, and the store's rule for a spawner. Pure: the reader (reader.ts) hands it the
+// F3, F4, F5): which listed rows are sent as `session` records, which sent sessions are open, which channels the
+// open sessions list, and the store's rule for a spawner. Pure: the reader (reader.ts) hands it the
 // rows it read and the endpoint's records as they are in its step, and nothing else decides any of it.
 import { createHash } from 'node:crypto';
-import { isMemberId, isStoreId, isStoreName, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, type StorePrivate } from 'org-protocol';
+import { isMemberId, isStoreId, isStoreName, STORE_OWNERS_MAX } from 'org-protocol';
 import { fleetRow, type ChannelBody, type FleetRow } from '@shared/fleet/records';
 
 /** What the endpoint holds of one session (`rl10.members`), as F4 reads it. */
 export type HeldSession = {
   session: string;
   lane: 'A' | 'B';
-  /** The record's access; undefined where the frame gave none. */
-  access: string | undefined;
   /** The record's own owners: member ids, and `@machine`. */
   owners: readonly string[];
   project: string;
@@ -36,7 +34,6 @@ export type Selection = {
   channels: string[];
   /** The digest of what the channel records are made from: each open session's thread id and channels. */
   basis: string;
-  private: StorePrivate[];
   /** Held sessions that would be sent and that no local row names yet. */
   unrowed: string[];
   /** Sent lane A sessions whose row lists other channels than the endpoint's record of them. */
@@ -48,9 +45,9 @@ export type Selection = {
  * stamps carry it, and `fleet-kept.json` names the revision its channel copies were kept under, so a daemon that synced
  * under another reads both kinds again at its first start, though no member, owner or head moved, and shows every kept
  * channel again (a copy keeps what its revision's cut kept). Raised with every such change. 2: the writer rule
- * (doperpowers #765).
+ * (doperpowers #765). 3: a session whose access is `private` is sent to its owners like any other.
  */
-export const FLEET_PROJECTION = 2;
+export const FLEET_PROJECTION = 3;
 export const MACHINE = '@machine';
 const ENDED: ReadonlySet<string> = new Set(['retired', 'gone']);
 
@@ -65,13 +62,16 @@ export function resolveOwners(owners: readonly string[], machine: readonly strin
   return [...out].sort();
 }
 
-/** Whether a session's record, as F4 reads it, would be sent: not private, and its owners resolve within the store's bound. */
-const sendable = (held: HeldSession, owners: readonly string[]) => held.access !== 'private' && owners.length >= 1 && owners.length <= STORE_OWNERS_MAX;
+/**
+ * Whether a session's record, as F4 reads it, would be sent: its owners resolve within the store's bound. Its `access`
+ * does not count: `private` hides a session from others in the org, and a record goes to its session's owners alone.
+ */
+const sendable = (owners: readonly string[]) => owners.length >= 1 && owners.length <= STORE_OWNERS_MAX;
 
 /**
  * F4 and F3, from the rows read and the endpoint's records in one step. A row is sent where it is marked local, has not
- * ended, its session is held and not private, and its owners resolve to between one and `STORE_OWNERS_MAX`; a session
- * two local rows name takes the first not ended. A private session that has such a row is counted, by its owners.
+ * ended, its session is held, and its owners resolve to between one and `STORE_OWNERS_MAX`; a session two local rows
+ * name takes the first not ended.
  */
 export function select(rows: readonly unknown[], held: ReadonlyMap<string, HeldSession>, machine: readonly string[]): Selection {
   const rowOf = new Map<string, FleetRow>();
@@ -87,20 +87,11 @@ export function select(rows: readonly unknown[], held: ReadonlyMap<string, HeldS
   }
 
   const sent: Sent[] = [];
-  const privates = new Map<string, StorePrivate>();
   for (const [session, row] of rowOf) {
     const record = held.get(session);
     if (record === undefined || !isStoreName(session, 128) || !isStoreId(session)) continue;
     const owners = resolveOwners(record.owners, machine);
-    if (record.access === 'private') {
-      if (owners.length < 1 || owners.length > STORE_OWNERS_MAX) continue;
-      const key = owners.join(',');
-      const counted = privates.get(key) ?? { owners, count: 0, notices: [] };
-      counted.count += 1;
-      privates.set(key, counted);
-      continue;
-    }
-    if (!sendable(record, owners)) continue;
+    if (!sendable(owners)) continue;
     sent.push({ row, held: record, owners });
   }
 
@@ -132,12 +123,11 @@ export function select(rows: readonly unknown[], held: ReadonlyMap<string, HeldS
   const unrowed: string[] = [];
   for (const record of held.values()) {
     if (named.has(record.session)) continue;
-    if (sendable(record, resolveOwners(record.owners, machine))) unrowed.push(record.session);
+    if (sendable(resolveOwners(record.owners, machine))) unrowed.push(record.session);
   }
   const drifted = sent.filter((s) => s.held.lane === 'A' && !sameSet(s.row.channels ?? [], s.held.channels)).map((s) => s.row.session);
 
-  const counted = [...privates.values()].sort((a, b) => b.count - a.count || (a.owners.join(',') < b.owners.join(',') ? -1 : 1)).slice(0, STORE_PRIVATE_MAX);
-  return { sent, openThreads, channels, basis: digest(basis), private: counted, unrowed, drifted };
+  return { sent, openThreads, channels, basis: digest(basis), unrowed, drifted };
 }
 
 /** The sessions sminos names as the writers of a row's drawn fields (1.89.0, doperpowers #765): whole ids, else null. */

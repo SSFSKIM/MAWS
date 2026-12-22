@@ -25,7 +25,7 @@ const LOFT: StoreMachine = { ref: 'loft-00000000000000b2', name: 'loft' };
 const SESSION = '5eed0000-0000-4000-8000-0000000000d1'; // on both machines
 const STUB = '5eed0000-0000-4000-8000-0000000000d2';
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
-const copy = (): PartCopy => ({ listed: minutesAgo(1), heard: minutesAgo(1), gone: false, on: true, readOnly: false, set: 4, private: 0 });
+const copy = (): PartCopy => ({ listed: minutesAgo(1), heard: minutesAgo(1), gone: false, on: true, readOnly: false, set: 4 });
 
 const envelope = (session: string): StoreEnvelope => ({ v: 1, kind: 'question', id: session, whose: { of: 'session', session, project: null, owners: [] }, lapses: null, bytes: [] });
 /** A machine's record of `model` under `session`, as H4's `questionBody` makes it. */

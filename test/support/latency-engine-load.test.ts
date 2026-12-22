@@ -417,6 +417,14 @@ describe('the latency stub in load mode', () => {
       expect(new Set(completed.map((e) => e.block.type))).toEqual(new Set(['thinking', 'text', 'tool_use']));
       expect(events.find((e) => e.kind === 'turn.ended')).toMatchObject({ result: 'success', isError: false });
 
+      // the turn's end starts reads the session does not wait for (its context sample); a stop before their answers logs
+      // them as failed, which the check on `logs` below would take for the stub's fault
+      const unanswered = () => {
+        const answers = new Set(journal.rows.filter((r) => r.direction === 'in' && (r.frame as Frame).type === 'control_response').map((r) => (r.frame as Frame).response.request_id as string));
+        return journal.rows.filter((r) => r.direction === 'out' && (r.frame as Frame).type === 'control_request' && !answers.has((r.frame as Frame).request_id as string)).map((r) => (r.frame as Frame).request.subtype as string);
+      };
+      await expect.poll(() => (outbound().includes('get_context_usage') ? unanswered() : ['get_context_usage']), { timeout: 5_000 }).toEqual([]);
+
       const stopped = await session.stop('stop');
       expect(stopped).toMatchObject({ exited: true });
       expect(session.status().exit).toMatchObject({ code: 0 });

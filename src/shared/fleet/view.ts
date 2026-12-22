@@ -3,8 +3,8 @@
 // `mergeFleet` (membership is each thread's own machine's word), and laid out as channels of threads, the sessions in no
 // channel by project, and each channel's machines. Pure: what the parts hold in, one reading out.
 //
-// A session that has ended (retired, gone) shows nowhere. A session a record does not carry (a private one, one whose
-// owners the reader is not among) is nowhere either: the page shows a thread only through a record the reader may read.
+// A session that has ended (retired, gone) shows nowhere. A session no record carries (one whose owners the reader
+// is not among) is nowhere either: the page shows a thread only through a record the reader may read.
 import type { MachineRef } from '@shared/machine/ref';
 import { peerStateOf, type PeerState } from '@shared/peers/model';
 import { copyBehind, type PartCopy, type StoreMachine } from '@shared/store-host/host';
@@ -66,8 +66,6 @@ export type FleetView = {
   channels: FleetChannelView[];
   /** The sessions in no channel, by project, a lane B session among them (D2). */
   unchanneled: Array<{ project: string | null; sessions: FleetSession[] }>;
-  /** Each store part's private sessions, as its `session` copy counts them for the member. */
-  privates: Array<{ machine: StoreMachine; count: number }>;
 };
 
 const parsed = <T>(read: { body: unknown }, schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }): T | null => {
@@ -154,8 +152,7 @@ export function readFleet(parts: readonly FleetPart[], now: number): FleetView {
     .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : ordered(a.toLowerCase(), b.toLowerCase())))
     .map(([project, list]) => ({ project, sessions: list.sort((a, b) => ordered(a.alias, b.alias)) }));
 
-  const privates = parts.flatMap((part) => (part.sort === 'store' && part.copy.session.private > 0 ? [{ machine: part.machine, count: part.copy.session.private }] : []));
-  return { sessions, channels, unchanneled, privates };
+  return { sessions, channels, unchanneled };
 }
 
 /** A channel's machines: the ones its threads run on, the ones pinned, and its devcloud hosts, each once by name. */

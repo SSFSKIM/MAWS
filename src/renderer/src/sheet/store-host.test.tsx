@@ -36,7 +36,7 @@ afterEach(() => {
 const W = SHEET_WORDS.store;
 const STUDIO = { ref: 'studio-0000000000a1', name: 'studio' };
 const AT = '2026-12-06T10:00:00.000Z';
-const fresh = (changes: Partial<PartCopy> = {}): PartCopy => ({ listed: new Date().toISOString(), heard: new Date().toISOString(), gone: false, on: true, readOnly: false, set: 4, private: 0, ...changes });
+const fresh = (changes: Partial<PartCopy> = {}): PartCopy => ({ listed: new Date().toISOString(), heard: new Date().toISOString(), gone: false, on: true, readOnly: false, set: 4, ...changes });
 const hex = (text: string) => Array.from(text, (c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
 /** A question's digest at a revision: distinct per question and revision, as the record's keyed digest is. */
 const digestOf = (id: string, revision: number) => hex(`${id}@${revision}`).padEnd(64, '0');

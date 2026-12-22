@@ -45,6 +45,8 @@ const MACHINE = 'mini'; // this machine's enrolled name, its sessions' writers' 
 const TERMINAL = '5e0c1f2a-1111-4111-8111-111111111111'; // a terminal session (lane A), the owner's by `@machine`
 const RUN = '6f1d2e3b-4444-4444-8444-444444444444'; // a session MAWS runs (lane B)
 const UNHELD = '9a9a9a9a-1111-4222-8333-444455556666'; // a session the endpoint holds no record of: a thread's earlier one
+/** Owners past the store's bound, the signer among them: a session they own is not carried (MS12), and the signer may still converse with it. */
+const UNCARRIED = [SIGNER_OWNER, ...Array.from({ length: 64 }, (_, i) => (i + 1).toString(16).padStart(32, '0'))];
 const GONE_ON = "session 5e0c1f2a: its thread has gone on in another session: reply again from the page, which shows the one it holds now; nothing was written";
 
 /** The endpoint's records (`rl10.members`), either lane, with shares, telling `onSeen` as Members does. */
@@ -331,12 +333,12 @@ describe('acceptance 12: a reply that cannot be applied says why', () => {
     expect(w.kept()[line.key]!.verdict).toEqual(receipt(w.fate(key)));
   });
 
-  it('sends nothing and runs no door for a private session, or one whose owners do not resolve, where the member still may converse; made public, it is applied', async () => {
+  it('sends nothing and runs no door for a session whose owners are past the store’s bound, or do not resolve, where the member still may converse; once its owners can be written, it is applied', async () => {
     const w = await world();
-    // its owner may converse with a private session; and with the machine's owners resolving `@machine` to none, a
+    // each of its owners may converse with a session of too many; and with the machine's owners resolving `@machine` to none, a
     // session's owners do not resolve, where a member with a share still may converse with it
     w.owners.value = [];
-    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: [SIGNER_OWNER], access: 'private' });
+    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: UNCARRIED });
     w.records.held.set(RUN, { session: RUN, lane: 'B', owners: ['@machine'], shares: [{ member: SIGNER_OTHER, grade: 'converse' }] });
     const own = await w.press(TERMINAL);
     const shared = await w.press(RUN, 'other');
@@ -356,6 +358,18 @@ describe('acceptance 12: a reply that cannot be applied says why', () => {
     await until(() => answered(w.fate(own.key)) && answered(w.fate(shared.key)), 'both applied');
     expect(receipt(w.fate(own.key))).toMatchObject({ verdict: 'applied' });
     expect(receipt(w.fate(shared.key))).toMatchObject({ verdict: 'applied' });
+  });
+
+  it('applies its owner’s reply to a private session, and refuses another member’s not-theirs', async () => {
+    const w = await world();
+    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
+    const own = await w.press(TERMINAL);
+    const theirs = await w.press(TERMINAL, 'other');
+    w.start();
+    await until(() => answered(w.fate(own.key)) && answered(w.fate(theirs.key)), 'both answered');
+    expect(receipt(w.fate(own.key))).toMatchObject({ verdict: 'applied' });
+    expect(refusal(w.fate(theirs.key))).toEqual({ refusal: 'not-theirs', detail: 'session' });
+    expect(w.acts()).toHaveLength(1);
   });
 
   it('refuses not-theirs a member whose only leave was the session’s `org-converse` access, once it turned private', async () => {
@@ -420,12 +434,12 @@ describe('acceptance 12: a reply that cannot be applied says why', () => {
 });
 
 describe('M4: a reply between its judgment and the door', () => {
-  it('launches nothing for a session made private between the judgment and the door’s start, and is applied once it is public again', async () => {
+  it('launches nothing for a session no longer carried between the judgment and the door’s start, and is applied once it is carried again', async () => {
     const w = await world();
     const { key } = await w.press();
     w.spine.beforeAct = () => {
       w.spine.beforeAct = null;
-      w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
+      w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: UNCARRIED });
     };
     const d = w.start();
     await until(() => w.logs.some((l) => l.includes('is not one the store may carry')), 'the wait said');
@@ -437,13 +451,13 @@ describe('M4: a reply between its judgment and the door', () => {
     expect(w.acts()).toHaveLength(1);
   });
 
-  it('sends no receipt for a session made private while the door ran: the press waits, and the door’s kept verdict is the receipt once it is public again', async () => {
+  it('sends no receipt for a session no longer carried once the door ran: the press waits, and the door’s kept verdict is the receipt once it is carried again', async () => {
     const w = await world();
     rmSync(w.files.barrier); // the run keeps the reply, then waits to print
     const { key, line } = await w.press();
     const d = w.start();
     await until(() => w.kept()[line.key] !== undefined, 'the reply kept');
-    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
+    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: UNCARRIED });
     writeFileSync(w.files.barrier, ''); // the run prints its verdict now, after the launch's look held
     await until(() => w.logs.some((l) => l.includes('is not one the store may carry')), 'the wait said');
     await sleep(200);
@@ -548,7 +562,7 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
     rmSync(w.files.barrier); // the run keeps the reply, then waits to print
     const { key, line, at } = await w.press();
     const first = w.start();
-    first.kind.take(host(w.now(), 1), { news: false, private: false });
+    first.kind.take(host(w.now(), 1), false);
     await until(() => w.kept()[line.key] !== undefined, 'the reply kept by the door');
     await first.stop();
     writeFileSync(w.files.die, ''); // the run ends with its daemon, having printed nothing
@@ -590,12 +604,12 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
   it('journals none for a refusal at the door, a press refused before the door, or one that waits', async () => {
     const w = await world();
     w.knobs({ wordsVerdict: { refused: GONE_ON } });
-    w.records.held.set(RUN, { session: RUN, lane: 'B', owners: [SIGNER_OWNER], access: 'private' });
+    w.records.held.set(RUN, { session: RUN, lane: 'B', owners: UNCARRIED });
     const refused = await w.press(TERMINAL);
     const before = await w.press(TERMINAL, 'other'); // not-theirs: the door is never run
-    const waits = await w.press(RUN); // its session private: not carried, it waits
+    const waits = await w.press(RUN); // its session not carried, it waits
     const { kind } = w.start();
-    kind.take(host(w.now(), 1), { news: false, private: false });
+    kind.take(host(w.now(), 1), false);
     await until(() => answered(w.fate(refused.key)) && answered(w.fate(before.key)), 'both answered');
     await until(() => w.logs.some((l) => l.includes(waits.key)), 'the wait said');
     await until(() => w.hub.records('message').length === 1, 'the message on the hub');
@@ -606,14 +620,13 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
     expect(listed(w)).toEqual([`${MACHINE}/${TERMINAL}`]);
   });
 
-  it('sends a private session’s reply stream in no list, and sends it again once the session is public', async () => {
+  it('sends the reply stream of a session it does not carry in no list, and sends it again once it is carried', async () => {
     const w = await world();
     const { key } = await w.press();
     w.start();
     await until(() => answered(w.fate(key)) && listed(w).includes(replyWriter(TERMINAL)), 'the reply listed');
-    w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
+    w.records.put({ session: TERMINAL, lane: 'A', owners: UNCARRIED });
     await until(() => !listed(w).includes(replyWriter(TERMINAL)), 'the reply’s stream left out');
-    expect(w.hub.list('message')!.status.private).toEqual([]); // counted in no private count
     w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'] });
     await until(() => listed(w).includes(replyWriter(TERMINAL)), 'the reply’s stream listed again');
     expect(replies(w)).toHaveLength(1);
@@ -642,7 +655,7 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
     const message = (seq: number) => JSON.stringify({ v: 1, project: PROJECT, writer: unheld, seq, session: UNHELD, from: '', text: `Report ${seq}.`, at: ts, src: null, journaled: ts, notice: null });
     appendFileSync(join(dir, journalFileName(PROJECT)), Array.from({ length: MESSAGE_KEPT_MAX }, (_, i) => `${message(i + 1)}\n`).join(''));
     const journal = new MessageJournal({ dir, log: () => {} });
-    expect(journal.take({ project: PROJECT, session: UNHELD, event: { kind: 'message', writer: unheld, seq: MESSAGE_KEPT_MAX + 1, text: 'Last.', from: '', ts, src: null } }, { news: false, private: false }, w.now())).toBe(true);
+    expect(journal.take({ project: PROJECT, session: UNHELD, event: { kind: 'message', writer: unheld, seq: MESSAGE_KEPT_MAX + 1, text: 'Last.', from: '', ts, src: null } }, false, w.now())).toBe(true);
     expect(journal.replyStreams()[0]!.replies.map((r) => r.key)).toEqual([x.key, y.key]);
     // a reply recorded at t - 1, the project full: taken, above both, and neither is dropped
     const z = await w.press(TERMINAL, 'owner', {}, t - 1);
@@ -692,7 +705,7 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
   it('waits, with no receipt, where the journal cannot keep the reply, and journals it at the next try', async () => {
     const w = await world();
     const { d, kind } = w.start();
-    kind.take(host(w.now(), 1), { news: false, private: false });
+    kind.take(host(w.now(), 1), false);
     await until(() => w.hub.records('message').length === 1, 'the message on the hub');
     const state = d.state.current;
     const file = join(state.messageJournalDir(state.storeOf()!), journalFileName(PROJECT));
@@ -710,17 +723,17 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
   });
 });
 
-// The branch review: a receipt queued while its session turns private leaves only once it is carried again.
+// The branch review: a receipt queued while its session stops being carried leaves only once it is carried again.
 describe('a receipt leaves only while its session is carried', () => {
   const sentAnswers = (w: Awaited<ReturnType<typeof world>>) => w.hub.calls('answers').length;
 
-  it('sends nothing at the retry of a receipt whose first send failed once its session turned private; public again, it is sent', async () => {
+  it('sends nothing at the retry of a receipt whose first send failed once its session is no longer carried; carried again, it is sent', async () => {
     const w = await world();
     w.hub.fault('answers', 'fail'); // the first send of the answer is answered 503
     const { key, line } = await w.press();
     const { d } = w.start();
     await until(() => w.kept()[line.key] !== undefined && sentAnswers(w) >= 1, 'the receipt sent once, and refused');
-    w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
+    w.records.put({ session: TERMINAL, lane: 'A', owners: UNCARRIED });
     const tried = sentAnswers(w);
     await until(() => d.lines.some((l) => l.includes(`answer to press ${key} is held`)), 'the hold said');
     await sleep(500); // several of the retry's rounds (40 to 200 ms)
@@ -728,19 +741,19 @@ describe('a receipt leaves only while its session is carried', () => {
     expect(w.fate(key)).toEqual({ key, state: 'handed' });
     w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'] });
     d.connect();
-    await until(() => answered(w.fate(key)), 'the receipt sent once the session is public');
+    await until(() => answered(w.fate(key)), 'the receipt sent once the session is carried');
     expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
     expect(w.acts()).toHaveLength(1); // its door ran once: the answer kept is what left
   });
 
-  it('holds it across a restart: the daemon started again with the session private sends nothing, and public again it is sent', async () => {
+  it('holds it across a restart: the daemon started again with the session not carried sends nothing, and carried again it is sent', async () => {
     const w = await world();
     w.hub.fault('answers', 'drop'); // the answer never reaches the hub
     const { key, line } = await w.press();
     const first = w.start();
     await until(() => w.kept()[line.key] !== undefined && sentAnswers(w) >= 1, 'the receipt sent once, and lost');
     await first.stop();
-    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
+    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: UNCARRIED });
     const tried = sentAnswers(w);
     const { d } = w.start();
     await until(() => d.lines.some((l) => l.includes(`answer to press ${key} is held`)), 'the hold said');
@@ -749,7 +762,7 @@ describe('a receipt leaves only while its session is carried', () => {
     expect(w.fate(key)).toEqual({ key, state: 'handed' });
     w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'] });
     d.connect();
-    await until(() => answered(w.fate(key)), 'the receipt sent once the session is public');
+    await until(() => answered(w.fate(key)), 'the receipt sent once the session is carried');
     expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
     expect(w.acts()).toHaveLength(1);
   });
@@ -797,8 +810,8 @@ describe('acceptance 5’s loads: only a press loads the spine', () => {
   it('a stamp, a read, a reconnect and slow passes over a journal that holds messages load no spine and run no command; a press loads it', async () => {
     const w = await world();
     const { d, kind, connect } = w.start({ pollMs: 40 });
-    kind.take(host(w.now(), 1), { news: true, private: false });
-    kind.take(host(w.now(), 2), { news: true, private: false });
+    kind.take(host(w.now(), 1), true);
+    kind.take(host(w.now(), 2), true);
     await until(() => w.hub.records('message').length === 2, 'both messages on the hub');
     d.drop();
     connect();
@@ -815,7 +828,7 @@ describe('acceptance 5’s loads: only a press loads the spine', () => {
   it('holds the door’s set as read in the stamp, and says it in the status', async () => {
     const w = await world();
     const { d, kind } = w.start();
-    kind.take(host(w.now(), 1), { news: true, private: false });
+    kind.take(host(w.now(), 1), true);
     await until(() => w.hub.list('message') !== null, 'the first list');
     expect(w.hub.list('message')!.status.set).toBeNull();
     const { key } = await w.press();
@@ -888,15 +901,15 @@ describe('the door’s run, as the kind reads it', () => {
   });
 
   it('sends no receipt where the session is no longer carried when the run ends, and waits', async () => {
-    let turnPrivate = () => {};
+    let drop = () => {};
     const a = await admitted({
       act: async (line) => {
-        turnPrivate(); // the session turned private while the door ran
+        drop(); // the session no longer carried once the door ran
         const { key } = JSON.parse(line) as { key: string };
         return { started: true, timedOut: false, code: 0, stdout: `${JSON.stringify({ v: 1, key, act: 'reply', verdict: 'applied', delivery: 'running', words: 'recorded' })}\n` };
       },
     });
-    turnPrivate = () => a.records.held.set(SESSION, { session: SESSION, lane: 'A', owners: ['@machine'], access: 'private' });
+    drop = () => a.records.held.set(SESSION, { session: SESSION, lane: 'A', owners: UNCARRIED });
     expect(await a.presses.run(a.signed, a.ctx)).toEqual({ is: 'wait', why: 'not-carried' });
     expect(a.lines).toEqual([`endpoint: the store's message press ${a.signed.key} waits: its session is not one the store may carry now`]);
   });
@@ -913,6 +926,6 @@ describe('the door’s run, as the kind reads it', () => {
     unlink = () => a.records.end(); // the records stay as the link left them: public
     expect(await a.presses.run(a.signed, a.ctx)).toEqual({ is: 'wait', why: 'not-linked' });
     expect(await a.presses.run(a.signed, a.ctx)).toEqual({ is: 'wait', why: 'not-linked' });
-    expect(a.lines).toEqual([`endpoint: the store's message press ${a.signed.key} waits: sminos's link is not whole, so its session's policy cannot be told`]);
+    expect(a.lines).toEqual([`endpoint: the store's message press ${a.signed.key} waits: sminos's link is not whole, so whose its session is cannot be told`]);
   });
 });

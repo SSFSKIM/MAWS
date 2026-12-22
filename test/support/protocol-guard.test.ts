@@ -2,8 +2,9 @@
 // "Constraints that bind every milestone": docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md). The
 // components are bundled into the local page, which does not depend on `org-protocol`, and into the hosted page, where
 // a change to what it bundles is reviewed as a security change; a value import here would put the package's code in
-// both. What a host runs to read a copy (`src/shared/task-board/copied.ts`, `src/shared/sheet/store.ts`) may import its
-// values, and is not scanned; a component imports those two, and `src/shared/task-store/records.ts`, but for a type. As
+// both. What a host runs to read a copy (`src/shared/task-board/copied.ts`, `src/shared/sheet/store.ts`, and the store's
+// client, `src/shared/store-client/`) may import its values, and is not scanned; a component imports those, and
+// `src/shared/task-store/records.ts`, but for a type. As
 // tokens-guard scans for a colour, this scans the sources for a value import of any of them.
 //
 // Nothing either kind reaches, through any chain of imports and by type alike, names Node's own (`node:*`): a
@@ -26,11 +27,11 @@ const COMPONENT_RUN = [
 ];
 const PROTOCOL = /^org-protocol(\/|$)/;
 /** What a host runs, which imports the package's values (or Node's): a component takes a type of them alone. */
-const HOST_RUN = ['src/shared/task-board/copied', 'src/shared/sheet/store', 'src/shared/task-store/records'];
+const HOST_RUN = ['src/shared/task-board/copied', 'src/shared/sheet/store', 'src/shared/task-store/records', ...['client', 'copy', 'press', 'parts', 'hosts/board', 'hosts/sheet'].map((name) => `src/shared/store-client/${name}`)];
 
 /** Where the browser's graph starts: what a component runs (its directories less their test support, which no
  *  component imports) and a host's readers of a copy, which reach a browser too. */
-const BROWSER_ROOTS = [...COMPONENT_RUN, 'src/shared/task-board/copied.ts', 'src/shared/sheet/store.ts'];
+const BROWSER_ROOTS = [...COMPONENT_RUN, 'src/shared/task-board/copied.ts', 'src/shared/sheet/store.ts', 'src/shared/store-client'];
 const NODE = /^node:/;
 const ALIASES: Record<string, string> = { '@shared/': 'src/shared/', '@artifacts/': 'src/artifacts/' };
 

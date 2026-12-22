@@ -131,7 +131,6 @@ import { QuestionKind } from './question/kind';
 import { MessageKind } from './message/kind';
 import type { HostMessage } from './message/journal';
 import type { WordsDoor } from '@shared/message-store/reply';
-import { secretIn } from './question/secret';
 import type { QuestionSource } from '@shared/sheet/store-source';
 import type { FleetSource } from '@shared/fleet/source';
 import type { TaskStoreOptions } from '@shared/task-store/source';
@@ -433,8 +432,8 @@ export class Endpoint implements EndpointModule {
             ...(fleet.timing === undefined ? {} : { timing: fleet.timing }),
           })
         : null;
-    // The board's kind (H3, T1), where mawsd gave its source: it reads privacy from the sessions as RL10 holds them, and
-    // the machine's owners as the head gives them
+    // The board's kind (H3, T1), where mawsd gave its source: its stamp reads the sessions as RL10 holds them, and whose
+    // its records are is the machine's owners as the head gives them
     const tasks = options.tasks;
     this.#tasks =
       tasks === undefined
@@ -453,16 +452,6 @@ export class Endpoint implements EndpointModule {
             scratch: () => {
               if (this.#state === null) throw new Error('the endpoint has not started');
               return this.#state.subdirectory('store-task-files');
-            },
-            noticeKey: () => {
-              const state = this.#state;
-              const of = state?.storeOf() ?? null;
-              if (state === null || of === null) return null;
-              try {
-                return state.taskNoticeKey(of);
-              } catch {
-                return null;
-              }
             },
             now: this.deps.now,
             log,
@@ -485,7 +474,6 @@ export class Endpoint implements EndpointModule {
               onSeen: (listener) => this.rl10.members.onSeen(listener),
             },
             machineOwners: () => this.#ownersRead(),
-            secret: secretIn(() => this.#state, log),
             // M4: `stage` reads the binding the standing check reads, and a press's lines are stamped by the device's class
             bindings: options.sheetBindings ?? NO_SHEET_BINDINGS,
             deviceClass: (member, device) => {
@@ -708,7 +696,7 @@ export class Endpoint implements EndpointModule {
       // P5 O8 M7b: lane A's to-human entries, to the project channel's journal in the spine
       channel: { record: (entry) => this.#services?.channel.record(entry) },
       // H5 (M3): each `host` message, to the message kind's journal, where mawsd gave the kind
-      ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, is: { news: boolean; private: boolean }) => this.#message?.take(m, is) } }),
+      ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, news: boolean) => this.#message?.take(m, news) } }),
       // H5 (MS13): `press?` answered, and `press` in the welcome, exactly where the message kind is built and on
       ...(message?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, heldCheck) } : {}),
       now: this.deps.now,
@@ -1566,7 +1554,15 @@ export class Endpoint implements EndpointModule {
   /** The machine as RL2's `h2` signs it, while it serves channels: it speaks for its ref, its state sound. */
   #identity(): MachineIdentity | null {
     if (this.#stopped || this.#services === null || this.#key === null || !this.#speaks || this.#state?.refusing !== null || this.#org?.ready !== true) return null;
-    return { ref: this.#services.machine.ref, key: this.#key, build: this.#options.build ?? 'unknown', capabilities: ENDPOINT_CAPABILITIES.filter((c) => !this.#withheld.has(c) && (c !== 'rl2.sheet-cards' || this.sheetCardsOffered())) };
+    return { ref: this.#services.machine.ref, key: this.#key, build: this.#options.build ?? 'unknown', capabilities: ENDPOINT_CAPABILITIES.filter((c) => !this.#withheld.has(c) && this.#lists(c)) };
+  }
+
+  /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
+  #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
+    if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends
+    if (capability === 'rl2.store-question') return this.#options.question?.on ?? false;
+    return true;
   }
 
   #listener(env: Record<string, string | undefined>): DirectListener {

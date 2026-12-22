@@ -20,8 +20,8 @@
 // is one part with no machine, drawn as before. Every part's tasks stand in one list under the class headings. With more
 // than one part each row names its Mac (S10) and the toolbar holds a Mac filter (S8), which narrows every tab and is
 // counted by the line that says what a view hides. A part says of itself, at the list's head, that its copy is behind
-// (S9), that its tasks are switched off or that nothing is kept of it; at its foot, how many records of private sessions
-// wait there and how many it could not read. A task the owner's done or decline waits on, or an applied one the copy does
+// (S9), that its tasks are switched off or that nothing is kept of it; at its foot, how many of its records
+// it could not read. A task the owner's done or decline waits on, or an applied one the copy does
 // not show yet, is drawn muted with its words in the place of its age and counts in no tab or heading (S6). A record too
 // large to send is a row of its title, under Blocking where it carries a notice (S13).
 import { DropdownMenu, Tabs } from 'radix-ui';
@@ -618,24 +618,26 @@ export function TaskList(props: TaskListProps) {
   const feet = parts.flatMap((part) => {
     if (part.machine === null) return [];
     const name = part.machine.name;
-    return [...(part.copy !== null && part.copy.private > 0 ? [{ ref: part.machine.ref, note: 'private', text: W.privateMore(part.copy.private, name) }] : []), ...(part.unread > 0 ? [{ ref: part.machine.ref, note: 'unread', text: W.unreadOn(part.unread, name) }] : [])];
+    return part.unread > 0 ? [{ ref: part.machine.ref, note: 'unread', text: W.unreadOn(part.unread, name) }] : [];
   });
 
   return (
     <Tabs.Root value={tab} onValueChange={(next) => onTab(next as BoardTab)} className="flex min-h-0 min-w-0 flex-1 flex-col text-ui text-fg" data-task-list="">
       <div className="flex h-10 flex-none items-center gap-0.5 px-2">
+        {/* `onClick`: Radix tells no change for a press of the tab already shown, and that press is the person's choice too:
+            it holds where the chosen card, read after it, would have shown its own tab (MAWS ticket 1069) */}
         <Tabs.List aria-label={W.tabs} className="flex items-center gap-0.5">
-          <Tabs.Trigger value="open" className={TAB}>
+          <Tabs.Trigger value="open" className={TAB} onClick={() => onTab('open')}>
             {W.open}
             {(shown.open.read || shown.open.total > 0) && <span className="text-fg-muted tabular-nums">{shown.open.count}</span>}
           </Tabs.Trigger>
           {later && (
-            <Tabs.Trigger value="later" className={TAB}>
+            <Tabs.Trigger value="later" className={TAB} onClick={() => onTab('later')}>
               {W.later}
               <span className="text-fg-muted tabular-nums">{shown.laterTab.count}</span>
             </Tabs.Trigger>
           )}
-          <Tabs.Trigger value="closed" className={TAB}>
+          <Tabs.Trigger value="closed" className={TAB} onClick={() => onTab('closed')}>
             {W.closed}
           </Tabs.Trigger>
         </Tabs.List>
