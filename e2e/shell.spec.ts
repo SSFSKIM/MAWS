@@ -1067,7 +1067,7 @@ async function assertToolbarPlacement(page: Page): Promise<void> {
   const destinations = page.getByRole('navigation', { name: 'App destinations' });
   const tasks = destinations.locator('[data-tasks-row]'); // the Task Board's row (B3's N1), on by default; its name may carry a count
   await expect(tasks).toBeVisible({ timeout: 30_000 });
-  const ordered = [search, newChat, tasks, ...['Projects', 'Artifacts', 'Customize'].map((name) => destinations.getByRole('button', { name, exact: true }))];
+  const ordered = [search, newChat, tasks, ...['Projects', 'Pull requests', 'Artifacts', 'Customize'].map((name) => destinations.getByRole('button', { name, exact: true }))];
   const boxes = await Promise.all(ordered.map((element) => element.boundingBox()));
   for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.y).toBeGreaterThanOrEqual(boxes[i - 1]!.y + boxes[i - 1]!.height);
   await expect(newChat.locator('svg')).toHaveCSS('color', await newChat.evaluate((el) => getComputedStyle(el).color));
@@ -1164,7 +1164,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     const destinations = sidebar.getByRole('navigation', { name: 'App destinations' });
     await expect(destinations.locator('[data-tasks-row]')).toBeVisible({ timeout: 30_000 });
     await sidebar.getByRole('searchbox').focus();
-    for (const destination of ['New chat', 'Tasks', 'Projects', 'Artifacts', 'Customize']) {
+    for (const destination of ['New chat', 'Tasks', 'Projects', 'Pull requests', 'Artifacts', 'Customize']) {
       await page.keyboard.press('Tab');
       await expect(destination === 'Tasks' ? destinations.locator('[data-tasks-row]') : destinations.getByRole('button', { name: destination, exact: true })).toBeFocused();
     }
