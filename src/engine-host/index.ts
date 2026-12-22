@@ -17,6 +17,8 @@ import { replayRowDelayMs } from './replay-transport'; // E10
 import { replayTranscriptProjects } from './replay-transcript'; // P3-F L242
 // C3 end
 // C4 start
+import { IndexStore, indexStoreDir } from './store/index-store';
+import { reportStore } from './fs/stored-index';
 import { registerFs } from './fs/register';
 // C4 end
 // E10 start
@@ -160,7 +162,17 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   // W7: a registry record of one of the process table's live pids is MAWS's own, never a holder; ticket 851 (R4-3): a
   // prestart's hidden row's among them (the table's internal view)
   let table: ProcessTable | null = null;
-  const fs = registerFs(on, emit, process.env, { activity: () => idle.activity(), ownPids: () => new Set(table?.all().flatMap((s) => (s.pid !== null && s.lifecycle !== 'exited' ? [s.pid] : [])) ?? []) });
+  // SB-6, SB-11: the same entry the supervisor identifies (bundle-guard.test.ts). If it cannot
+  // be named, do no checkpoint I/O except erases; never share a fallback identity across builds.
+  let buildId: string | null = null;
+  try {
+    buildId = buildIdOf(entryFile);
+  } catch {
+    console.error('[fs] transcript index: no build identity');
+  }
+  const indexStore = new IndexStore({ dir: indexStoreDir(userData), buildId, report: reportStore });
+  gauge('fs.store.bytes', () => indexStore.totalBytes);
+  const fs = registerFs(on, emit, process.env, { indexStore, activity: () => idle.activity(), ownPids: () => new Set(table?.all().flatMap((s) => (s.pid !== null && s.lifecycle !== 'exited' ? [s.pid] : [])) ?? []) });
   // C4 end
   // P3-A: the artifact store and its document service, closed at the end of engine.shutdown's body, which both modes run
   // on the way out (utility: main's quit; detached: the exit order and host.stopAll). M4: `artifacts.*`, `spaces.*` and
@@ -214,11 +226,12 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
     },
     duringShutdown: async () => {
       idle.stop(); // every exit runs this body (main's quit, a stop-all, the detached exit order): no collection after
-      await connectors?.closeDirect(); // P3-HD M2: route D's owned processes, ended beside the sessions
+      await Promise.all([indexStore.stop(), connectors?.closeDirect()]); // P3-HD M2: route D's owned processes, ended beside the sessions
     },
     userData, replayEnabled: process.env.MAWS_ENGINE_REPLAY === '1', appVersion: HOST_VERSION,
     replayRowMs: replayRowDelayMs(process.env), // E10: the e2e pacing seam
     replayTranscripts: replayTranscriptProjects(process.env), // P3-F L242: a replay's transcript, into the e2e scratch store only
+    purgeAppSession: (id) => fs.purgeAppSession(id),
     diskEvents: (id, request, quiet) => fs.eventsSnapshot(id, null, request, quiet) /* C4 */, diskSeam: (id, journal, page) => fs.historySeam(id, journal, page) /* UX wave, ticket 777; page: perf-under-load M12's probe */, diskTranscript: (id) => fs.transcriptOf(id) /* perf-under-load M12 */, heldElsewhere: (id, since) => fs.heldElsewhere(id, since) /* W7 */,
     onConnect: client.onConnect, hasClient: client.hasClient, // E10: the connect burst; a refused batch told from a client gone
     appAttached: client.presence.attached, // P5 O3-D M3: the bridges ask only an attached app
@@ -293,6 +306,7 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
     collector: idle,
     startup: designSystems.ready, // the register's gate: no collection lands mid-seed
     gate: { path: () => (gateFailed ? null : gatePath), counts: () => rows.gateCounts() }, // O16 M5
+    stopIndexStore: () => indexStore.stop(), // SB-17: the writer stops at the freeze, before detach
     handingOver: () => datasetRefresh.handOver(), // P5 O16 M3b fix wave 4: a refresh in flight fails, retryable
     e2eRace: E2E_HANDOVER_RACE?.race, // P5 O16 M3c fix wave 2: under MAWS_E2E alone
     idleRelease: idleReleaseAllowed, // MAWS #974

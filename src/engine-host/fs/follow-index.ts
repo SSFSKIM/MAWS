@@ -264,11 +264,11 @@ export class FollowIndex {
    * the cron history's rows alone). The same newest window asked meanwhile waits for it, so it takes the window from the
    * cache rather than reading its rows a second time. Nothing with no cache, or a follow not awake.
    */
-  prime(answer: (run: () => Promise<HistoryPage | NotReady>) => Promise<HistoryPage | NotReady>): void {
+  prime(answer: (run: () => Promise<HistoryPage | NotReady>) => Promise<HistoryPage | NotReady>, prefix?: ReadStats['prefix']): void {
     if (this.cache === null || this.follow.follower().rest !== 'awake') return;
     const at = { count: this.index.occurrences, epoch: this.follow.follower().epoch };
     this.primedAt = at;
-    const priming = answer(() => this.pagesOf().answer({}, at.count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete: true, backfilled: true }, { bytesRead: 0 })).then(
+    const priming = answer(() => this.pagesOf().answer({}, at.count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete: true, backfilled: true }, { bytesRead: 0, prefix })).then(
       () => undefined,
       () => undefined,
     );

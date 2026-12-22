@@ -66,6 +66,21 @@ export interface BackfillEntry {
   ms: number; // until it had read the transcript through
   bytesRead?: number; // the bytes that read took (the transcript index's spec, §10; absent on a host that predates it)
 }
+/**
+ * A load's own figures (the stored index's spec, §8; src/engine-host/fs/fold-checkpoint.ts `LoadReport`, listed by
+ * stored-index.ts `usable`): its cause, what its first usable result was (`window`, a sent window's commit; `answer`, a
+ * quiet follow's first complete answer; `prime`, its first prime when no page was asked), and the check's, the suffix's
+ * and the prefix row reads' parts, each apart.
+ */
+export interface LoadFigures {
+  cause: 'fast' | 'checked';
+  usable: 'window' | 'answer' | 'prime';
+  checkMs: number;
+  checkBytes: number;
+  suffixMs: number;
+  suffixBytes: number; // the bytes past the checkpoint's end folded forward
+  prefixRowBytes: number;
+}
 /** A dormant follow's wake, a reload outside one, or a read again (the transcript index's spec, §10; IX-18). */
 export interface WakeEntry {
   session: string;
@@ -73,10 +88,42 @@ export interface WakeEntry {
   // predates it, where every entry is a history follow's)
   role?: 'history' | 'events' | 'agent';
   at: number; // when it began
-  ms: number; // until it was through
-  kind: 'hit' | 'caught-up' | 'rebuild' | 'absent' | 'failed'; // `absent` and `failed` are not ready (readyAfter)
-  cause: 'replaced' | 'shrunk' | 'changed' | 'interrupted' | 'refold' | 'index-error' | null;
+  ms: number; // until it was through (a load's: until its first usable result)
+  // `absent` and `failed` are not ready (readyAfter); `load`, a first read from a stored checkpoint (the stored index's
+  // spec, §8), carries its LoadFigures beside these, its `cause` theirs
+  kind: 'hit' | 'caught-up' | 'rebuild' | 'absent' | 'failed' | 'load';
+  // `store`: a load that drifted or failed its check, read again from nothing (the stored index's SB-18)
+  cause: 'replaced' | 'shrunk' | 'changed' | 'interrupted' | 'refold' | 'index-error' | 'store' | LoadFigures['cause'] | null;
   bytesRead: number;
+}
+/** A load's `wakes` entry. */
+export type LoadEntry = WakeEntry & LoadFigures & { kind: 'load' };
+/** A checkpoint the store wrote (the stored index's spec, §8; stored-index.ts `checkpoint`). */
+export interface StoreWriteEntry {
+  session: string;
+  role: 'history' | 'events';
+  at: number; // when its rename was through
+  encodeMs: number; // on the follower's queue
+  writeMs: number; // off it
+  bytes: number;
+}
+/** The store's runtime seam acknowledged, once its queued writes settled (stored-index.ts `switch`). */
+export interface StoreSwitchEntry {
+  at: number;
+  enabled: boolean;
+}
+/**
+ * The per-open CPU hook (src/engine-host/fs/service.ts openCpuSeamOf): the engine host's CPU from the request that opened a
+ * session's own event follow to its first window's commit, and whether that follow was a load.
+ */
+export interface OpenCpuEntry {
+  session: string;
+  role: 'events';
+  at: number;
+  ms: number;
+  userMs: number;
+  systemMs: number;
+  load: boolean;
 }
 /** A dormant index the budget let go (the transcript index's spec, §8, §10). */
 export interface EvictionEntry {
@@ -96,11 +143,14 @@ export interface ReleaseLine {
   evictions?: EvictionEntry[];
   indexes?: IndexEntry[]; // every live index, on every line of a host that carries it (an empty list when none is alive)
   pinned?: number; // IX-30: the bytes the first windows' pins held at the line (absent on a host that predates it)
+  storeWrites?: StoreWriteEntry[]; // the stored index (its spec, §8; absent on a host that predates it)
+  storeSwitches?: StoreSwitchEntry[];
+  openCpu?: OpenCpuEntry[];
   counters?: Record<string, { n: number }>; // the probe's counters since it was armed
 }
 
 // The engine host's entries of one kind, oldest first, each with the pid of the host whose line carried it
-const hostEntries = <K extends 'reads' | 'releases' | 'backfills' | 'wakes' | 'evictions'>(lines: readonly ReleaseLine[], field: K): { entry: NonNullable<ReleaseLine[K]>[number]; pid: number }[] =>
+const hostEntries = <K extends 'reads' | 'releases' | 'backfills' | 'wakes' | 'evictions' | 'storeWrites' | 'storeSwitches' | 'openCpu'>(lines: readonly ReleaseLine[], field: K): { entry: NonNullable<ReleaseLine[K]>[number]; pid: number }[] =>
   lines
     .filter((l) => l.role === 'engine-host')
     .flatMap((l) => ((l[field] ?? []) as NonNullable<ReleaseLine[K]>[number][]).map((entry) => ({ entry, pid: l.pid })))
@@ -252,19 +302,25 @@ export function eventFollowFigures<O extends { transcriptBytes: number; clickToF
 
 /** How a history follow was ready after a moment (readyAfter). */
 export interface Ready {
-  how: 'hit' | 'caught-up' | 'rebuild';
+  // `load`: a fresh follow whose first read started from a stored checkpoint (the stored index's spec), never a rebuild
+  how: 'hit' | 'caught-up' | 'rebuild' | 'load';
   // a wake's or reload's cause; for a fresh follow's read-through, `eviction` or `release` (what let the one before go),
-  // or null when there was none before it
+  // or null when there was none before it; a load's, `fast` or `checked`
   cause: WakeEntry['cause'] | 'eviction' | 'release';
   at: number;
   ms: number;
   bytesRead: number | null; // null for a read-through on a host that predates the field
   pid: number;
+  load?: LoadFigures; // a load's own figures, present only for one
 }
+
+const loadFigures = ({ cause, usable, checkMs, checkBytes, suffixMs, suffixBytes, prefixRowBytes }: LoadEntry): LoadFigures => ({ cause, usable, checkMs, checkBytes, suffixMs, suffixBytes, prefixRowBytes });
 
 /**
  * The first moment `session`'s history follow was ready after `since` (the transcript index's spec, §10; K-13): a wake of
- * its dormant index or a reload, as the `wakes` entry names it, or a fresh follow's read-through (`backfills`), a rebuild
+ * its dormant index or a reload, as the `wakes` entry names it; a load of a stored checkpoint (the stored index's spec,
+ * §8: `how: 'load'`, its cause `fast` or `checked` and its figures, which writes no read-through, so it is never taken for
+ * a backfill); or a fresh follow's read-through (`backfills`), a rebuild
  * whose cause is what let the follow before it go: the budget's eviction, or a release that stopped it. Only the history
  * follow's entries: an event or agent follow's rebuild of the same session is not its readiness. A read again
  * after the index threw (IX-18) writes both, and the wake, which names the cause, is the one read. A wake that found no
@@ -278,7 +334,7 @@ export function readyAfter(lines: readonly ReleaseLine[], session: string, since
   const backfill = backfills[0];
   if (wake !== undefined && (backfill === undefined || wake.entry.at <= backfill.entry.at)) {
     const { kind, cause, at, ms, bytesRead } = wake.entry;
-    return { how: kind, cause, at, ms, bytesRead, pid: wake.pid };
+    return { how: kind, cause, at, ms, bytesRead, pid: wake.pid, ...(kind === 'load' && { load: loadFigures(wake.entry as LoadEntry) }) };
   }
   if (backfill === undefined) return null;
   const { at, ms, bytesRead } = backfill.entry;
@@ -477,4 +533,149 @@ export function writeRequest(dir: string, name: string, text: string): void {
 export function evictedAfter(lines: readonly ReleaseLine[], session: string, since: number): { at: number; bytes: number; pid: number } | null {
   const found = hostEntries(lines, 'evictions').find(({ entry: e }) => e.session === session && e.at >= since);
   return found === undefined ? null : { at: found.entry.at, bytes: found.entry.bytes, pid: found.pid };
+}
+
+// ---- the stored index (docs/doperpowers/specs/2026-12-19-stored-index-design.md, Acceptance 5; M4) -----------------------
+
+/**
+ * The store's runtime seam and the per-open CPU hook (src/engine-host/fs/register.ts, service.ts openCpuSeamOf), each read
+ * under MAWS_E2E=1 only: the launch environment that arms both, set only in e2e:load-diag's follow-release launch
+ * (load-scene.ts `storeReadings`); any other launch sets nothing. The seam's request file, whose text is `on` or `off`.
+ */
+export function storeReadingsEnv(on: boolean | undefined): Record<string, string> {
+  return on === true ? { MAWS_E2E_INDEX_STORE: '1', MAWS_E2E_OPEN_CPU: '1' } : {};
+}
+export const INDEX_STORE_REQUEST_FILE = 'index-store-request-engine-host';
+
+/** The first load of `session`'s follow in `role` at or after a moment, with its host's pid; null for none. */
+export function loadAfter(lines: readonly ReleaseLine[], session: string, role: 'history' | 'events', since: number): (LoadEntry & { pid: number }) | null {
+  const found = hostEntries(lines, 'wakes').find(({ entry: w }) => w.session === session && (w.role ?? 'history') === role && w.kind === 'load' && w.at >= since);
+  return found === undefined ? null : { ...(found.entry as LoadEntry), pid: found.pid };
+}
+
+/** Every checkpoint the store reported written at or after a moment, oldest first, each with its host's pid. */
+export function storeWritesOf(lines: readonly ReleaseLine[], since = -Infinity): (StoreWriteEntry & { pid: number })[] {
+  return hostEntries(lines, 'storeWrites').filter(({ entry }) => entry.at >= since).map(({ entry, pid }) => ({ ...entry, pid }));
+}
+
+/** The last checkpoint of `session` in `role` the store reported written at or before `until`: the one a load then reads. */
+export function storeWriteBefore(lines: readonly ReleaseLine[], session: string, role: 'history' | 'events', until: number): (StoreWriteEntry & { pid: number }) | null {
+  return storeWritesOf(lines).filter((w) => w.session === session && w.role === role && w.at <= until).at(-1) ?? null;
+}
+
+/** The first acknowledgement at or after a moment that the store was switched to `enabled`, with its host's pid. */
+export function storeSwitchedAfter(lines: readonly ReleaseLine[], enabled: boolean, since: number): (StoreSwitchEntry & { pid: number }) | null {
+  const found = hostEntries(lines, 'storeSwitches').find(({ entry }) => entry.enabled === enabled && entry.at >= since);
+  return found === undefined ? null : { ...found.entry, pid: found.pid };
+}
+
+/** The first open of `session` whose CPU the hook listed at or after a moment, with its host's pid. */
+export function openCpuAfter(lines: readonly ReleaseLine[], session: string, since: number): (OpenCpuEntry & { pid: number }) | null {
+  const found = hostEntries(lines, 'openCpu').find(({ entry }) => entry.session === session && entry.at >= since);
+  return found === undefined ? null : { ...found.entry, pid: found.pid };
+}
+
+/**
+ * How much the engine host's counter `name` moved from `from` to `to`: from its last line at or before `from` to its first
+ * at or after `to`, both of one host and both carrying counters (a counter never moved is absent from them, so zero).
+ * Null, never zero, when either side has no such line or the two are different hosts: what was counted is then unknown.
+ */
+export function counterBetween(lines: readonly ReleaseLine[], name: string, from: number, to: number): number | null {
+  return counterSpan(lines, name, from, to)?.moved ?? null;
+}
+
+/** counterBetween's move with the pid of the one host both its lines came from; null when unread. */
+export function counterSpan(lines: readonly ReleaseLine[], name: string, from: number, to: number): { moved: number; pid: number } | null {
+  const host = lines.filter((l) => l.role === 'engine-host' && l.counters !== undefined).sort((a, b) => a.at - b.at);
+  const before = host.filter((l) => l.at <= from).at(-1);
+  const after = host.find((l) => l.at >= to);
+  if (before === undefined || after === undefined || before.pid !== after.pid) return null;
+  return { moved: (after.counters![name]?.n ?? 0) - (before.counters![name]?.n ?? 0), pid: after.pid };
+}
+
+// What followRelease.json's `store` section holds (load-diag.ts, under `storeReadings`): each Acceptance 5 reading's
+// evidence, with no session id and no path, which scripts/index-reading.mjs judges and prints (a reading whose evidence
+// is absent or invalid is refused there). Built here from the engine host's lines, so the writer and the reader share one
+// shape (test/support/index-reading.test.ts builds its files through these).
+export const loadFigure = ({ at, ms, bytesRead, cause, usable, checkMs, checkBytes, suffixMs, suffixBytes, prefixRowBytes }: LoadEntry) => ({ at, ms, bytesRead, cause, usable, checkMs, checkBytes, suffixMs, suffixBytes, prefixRowBytes });
+export const writeFigure = ({ at, encodeMs, writeMs, bytes }: StoreWriteEntry) => ({ at, encodeMs, writeMs, bytes });
+export const cpuFigure = ({ at, ms, userMs, systemMs, load }: OpenCpuEntry) => ({ at, ms, userMs, systemMs, load });
+
+/** Every checkpoint written in the launch, its session named by the label the step gives it (`other` for the rest). */
+export function storeWritesFigure(lines: readonly ReleaseLine[], labels: ReadonlyMap<string, string>) {
+  return storeWritesOf(lines).map((w) => ({ session: labels.get(w.session) ?? 'other', role: w.role, ...writeFigure(w), pid: w.pid }));
+}
+
+/**
+ * The checked load's evidence (Acceptance 5's first reading): the session's last history checkpoint written by the
+ * append, the seam's `on` acknowledged after that write (its queued writes settled), the append, the eviction and its
+ * quiet, and the switch back as readyAfter read it, with the host that released.
+ */
+// Every entry an Acceptance 5 reading rests on keeps the pid of the host that wrote it, so the reader can refuse a
+// reading pieced together across a restart (the whole-branch review's fix wave)
+type Evicted = { at: number; bytes: number; quietMs: number; pid: number };
+
+export function checkedLoadEvidence(lines: readonly ReleaseLine[], session: string, o: { cycle: number; append: { at: number; bytes: number; sizeBefore: number; sizeAfter: number } | null; eviction: Evicted | null; clickAt: number | null; clickToLiveMs: number | null; back: Ready | null; releasedPid: number | null; invalid: string | null }) {
+  const until = o.append?.at ?? Infinity;
+  const write = storeWriteBefore(lines, session, 'history', until);
+  const settled = write === null ? null : storeSwitchedAfter(lines, true, write.at);
+  const back = o.back === null ? null : { how: o.back.how, cause: o.back.cause, at: o.back.at, ms: o.back.ms, bytesRead: o.back.bytesRead, pid: o.back.pid, ...(o.back.load && { load: o.back.load }) };
+  return { cycle: o.cycle, write: write === null ? null : { ...writeFigure(write), pid: write.pid }, settled: settled === null ? null : { at: settled.at, pid: settled.pid }, append: o.append, eviction: o.eviction, clickAt: o.clickAt, clickToLiveMs: o.clickToLiveMs, back, releasedPid: o.releasedPid, invalid: o.invalid };
+}
+
+/**
+ * One reopen of a session read from disk (Acceptance 5's fast load and CPU per open), from its page timing: its load
+ * entry (null when it loaded nothing), its event follow's read-through (a cold read's; a load writes none), how many
+ * tail-first reads the engine host began over it (`fs.store.tail`, null when unread) and its CPU entry, each within the
+ * open's span from its click (less `slackMs` for two processes' clocks) to its `following`.
+ */
+export function reopenEvidence(lines: readonly ReleaseLine[], session: string, open: { clickAt: number; followingAt: number; clickToFollowingMs: number; restarted: string[] | null } | null, slackMs = 50) {
+  if (open === null) return { open: null, wake: null, loads: 0, backfill: null, backfills: 0, tails: null, tailsPid: null, cpu: null, cpus: 0 };
+  // every entry of the session in the span, so a second attempt beside the first (a load and a cold read, two CPU
+  // entries) is counted, never hidden behind the first
+  const inSpan = ({ entry }: { entry: { session: string; at: number } }) => entry.session === session && entry.at >= open.clickAt - slackMs && entry.at <= open.followingAt;
+  const loads = hostEntries(lines, 'wakes').filter((found) => inSpan(found) && (found.entry.role ?? 'history') === 'events' && found.entry.kind === 'load');
+  const backfills = hostEntries(lines, 'backfills').filter((found) => inSpan(found) && !found.entry.quiet);
+  const cpus = hostEntries(lines, 'openCpu').filter(inSpan);
+  const wake = loads[0];
+  const backfill = backfills[0];
+  const cpu = cpus[0];
+  const tails = counterSpan(lines, 'fs.store.tail', open.clickAt, open.followingAt);
+  return {
+    open,
+    wake: wake === undefined ? null : { ...loadFigure(wake.entry as LoadEntry), pid: wake.pid },
+    loads: loads.length,
+    backfill: backfill === undefined ? null : { at: backfill.entry.at, ms: backfill.entry.ms, bytesRead: backfill.entry.bytesRead ?? null, pid: backfill.pid },
+    backfills: backfills.length,
+    tails: tails?.moved ?? null,
+    tailsPid: tails?.pid ?? null,
+    cpu: cpu === undefined ? null : { ...cpuFigure(cpu.entry), pid: cpu.pid },
+    cpus: cpus.length,
+  };
+}
+
+type Opened = { clickAt: number; followingAt: number; clickToFollowingMs: number; restarted: string[] | null };
+
+/**
+ * The reopens' evidence (Acceptance 5's fast load and CPU per open): the store-on reopen beside the session's last events
+ * checkpoint before it and the seam's `on` acknowledged after that write (writes settled first); the store-off reopen
+ * beside the seam's `off` acknowledged after it was asked (`offAskedAt`).
+ */
+export function reopensEvidence(lines: readonly ReleaseLine[], session: string, o: { on: Opened | null; off: Opened | null; offAskedAt: number | null }) {
+  const write = storeWriteBefore(lines, session, 'events', o.on?.clickAt ?? Infinity);
+  const settled = write === null ? null : storeSwitchedAfter(lines, true, write.at);
+  const switched = o.offAskedAt === null ? null : storeSwitchedAfter(lines, false, o.offAskedAt);
+  return {
+    fastLoad: { write: write === null ? null : { ...writeFigure(write), pid: write.pid }, settled: settled === null ? null : { at: settled.at, pid: settled.pid }, ...reopenEvidence(lines, session, o.on) },
+    storeOffOpen: { switched: switched === null ? null : { at: switched.at, pid: switched.pid }, ...reopenEvidence(lines, session, o.off) },
+  };
+}
+
+/**
+ * The store-off eviction cycle's evidence: the seam's `off` acknowledged after it was asked, the eviction, the switch
+ * back, the host that released, and the cycle's own invalid reason (load-diag.ts), each entry with its host.
+ */
+export function storeOffCycleEvidence(lines: readonly ReleaseLine[], o: { cycle: number; askedAt: number | null; eviction: Evicted | null; clickAt: number | null; back: Ready | null; releasedPid: number | null; invalid: string | null }) {
+  const switched = o.askedAt === null ? null : storeSwitchedAfter(lines, false, o.askedAt);
+  return { cycle: o.cycle, switched: switched === null ? null : { at: switched.at, pid: switched.pid }, eviction: o.eviction, clickAt: o.clickAt, back: o.back === null ? null : { how: o.back.how, cause: o.back.cause, ms: o.back.ms, bytesRead: o.back.bytesRead, pid: o.back.pid }, releasedPid: o.releasedPid, invalid: o.invalid };
 }

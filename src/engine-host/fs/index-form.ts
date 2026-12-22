@@ -11,6 +11,8 @@
 // line, short strings kept often), whose entries never change once written; the dictionaries grow with a transcript's
 // variety, not its length.
 import type { TranscriptRecord } from '@shared/wire/transcript';
+import { CheckpointFormatError, type CheckpointReader, type CheckpointWriter } from './checkpoint-bytes';
+import { expectState, inRange } from './row-columns';
 
 // Strings at least this long are looked up in the line; shorter ones are kept (a place costs a byte or two plus its
 // dictionary entry, so a short string gains nothing). Timestamps, uuids and every payload string are longer.
@@ -21,6 +23,7 @@ const SHORT_STRING = 40;
 // A string from this long is indexed by its length rather than hashed (`stringIn`)
 const LONG_STRING = 64;
 const SHORT_STRINGS = 4096;
+const CODEC_STATE = 0x46; // F: the first byte of a codec's state
 
 // Node tags. A leaf the form keeps is NULL to SHORT; the rest describe structure or a place in the line.
 const NULL = 0;
@@ -142,6 +145,19 @@ export class ByteWriter {
   // Drops everything written after `length`.
   truncate(length: number): void {
     this.length = length;
+  }
+
+  /** Its bytes to their used length (SB-3a: the buffer is allocated unsafe, so nothing past `length` is ever written out). */
+  writeState(w: CheckpointWriter): void {
+    w.bytes(this.buf, this.length);
+  }
+
+  /** A writer holding exactly the bytes `writeState` wrote, which grows from there as any does. */
+  static readState(r: CheckpointReader): ByteWriter {
+    const out = new ByteWriter(0);
+    out.buf = r.bytes();
+    out.length = out.buf.length;
+    return out;
   }
 }
 
@@ -375,6 +391,76 @@ export class FormCodec {
   /** The dictionaries' footprint inputs: entry counts and the characters they hold (footprint.ts prices them). */
   dictionaries(): { shapes: number; shapeKeys: string[][]; shapeNodes: number; places: number; placeKeys: Place[]; placeParents: number; shorts: string[] } {
     return { shapes: this.shapes.length, shapeKeys: this.shapes, shapeNodes: this.shapeNodes, places: this.places.length, placeKeys: this.places, placeParents: this.placeChildren.size, shorts: this.shorts };
+  }
+
+  /**
+   * The dictionaries as plain data (SB-3): the shapes' keys in order, each place as its parent's number and its last key,
+   * and the short strings. The tries and the maps over them are rebuilt from these; the indexed line is not state (it is
+   * let go at each delivery's end, and indexing a record again gives the same places).
+   */
+  writeState(w: CheckpointWriter): void {
+    w.u8(CODEC_STATE);
+    w.varint(this.shapes.length);
+    for (const keys of this.shapes) {
+      w.varint(keys.length);
+      for (const key of keys) w.str(key);
+    }
+    const parents = new Int32Array(this.places.length);
+    for (const [parent, children] of this.placeChildren) for (const id of children.values()) parents[id] = parent;
+    w.varint(this.places.length);
+    for (let id = 0; id < this.places.length; id++) {
+      const place = this.places[id]!;
+      w.varint(parents[id]! + 1);
+      if (place.length === 0) continue;
+      const key = place[place.length - 1]!;
+      w.bool(typeof key === 'number');
+      if (typeof key === 'number') w.varint(key);
+      else w.str(key);
+    }
+    w.varint(this.shorts.length);
+    for (const short of this.shorts) w.str(short);
+  }
+
+  /** A codec as `writeState` wrote it: every form it wrote reads back, and the next shape, place or short string takes the next number. `options` are this codec's, never the state's. */
+  static readState(r: CheckpointReader, options: FormCodecOptions = {}): FormCodec {
+    expectState(r, CODEC_STATE, 'a form codec');
+    const codec = new FormCodec(options);
+    const shapes = r.varint();
+    for (let id = 0; id < shapes; id++) {
+      const keys: string[] = [];
+      const count = r.varint();
+      let node = codec.shapeRoot;
+      for (let i = 0; i < count; i++) {
+        const key = r.str();
+        keys.push(key);
+        node = codec.shapeStep(node, key);
+      }
+      if (node.id !== -1) throw new CheckpointFormatError('a shape numbered twice');
+      node.id = id;
+      codec.shapes.push(keys);
+    }
+    const places = r.varint();
+    for (let id = 0; id < places; id++) {
+      // a place is numbered after its parent (placeIdOf numbers the parent first), and the root has no key
+      const parent = inRange(r.varint() - 1, -1, id, 'a place\'s parent');
+      let key: Key | null = null;
+      if (parent >= 0) key = r.bool() ? r.varint() : r.str();
+      let children = codec.placeChildren.get(parent);
+      if (children === undefined) codec.placeChildren.set(parent, (children = new Map()));
+      const slot = key ?? '';
+      if (children.has(slot)) throw new CheckpointFormatError('a place numbered twice');
+      children.set(slot, id);
+      codec.places.push(key === null ? [] : [...codec.places[parent]!, key]);
+    }
+    const shorts = r.varint();
+    if (shorts > SHORT_STRINGS) throw new CheckpointFormatError('more short strings than the dictionary holds');
+    for (let id = 0; id < shorts; id++) {
+      const short = r.str();
+      if (codec.shortIds.has(short)) throw new CheckpointFormatError('a short string numbered twice');
+      codec.shorts.push(short);
+      codec.shortIds.set(short, id);
+    }
+    return codec;
   }
 
   // Forgets the indexed line (its record and the maps over it), so no parse outlives the delivery that encoded it.

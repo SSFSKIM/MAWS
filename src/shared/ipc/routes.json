@@ -4,6 +4,7 @@
   "attention.onScreen",
   "attention.pendingNavigate",
   "attention.viewing",
+  "attention.windowFocus",
   "browser.agent.activities.list",
   "browser.agent.show",
   "browser.bookmarks.favicons",

@@ -79,6 +79,7 @@ import { createReach } from './net/reach'; // P5 O15 M2b: the window after a wak
 // C5 start (emit comes with C3's imports)
 import { notificationActions } from './attention/actions';
 import { startAttention } from './attention';
+import { tellWindowFocus } from './attention/window-focus'; // ticket 979
 import { openRemoteQuestions } from './attention/remote-questions'; // the question sheet's C6.2 (Z8)
 import { LayoutFileStore } from './layout/store';
 import { registerChatPanels } from './sessions/panel-lifetime';
@@ -110,7 +111,7 @@ import { captureChords } from './settings/capture-chords';
 import { captureRegion } from './layout/capture-region'; // P3-G
 import { createClaudeUsageApp, execRunner } from './gateway/claude-usage-app';
 import { appInterest, attendedKnownBy, shownKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; perf-under-load M12: shownKnownBy; M14: attendedKnownBy
-import { createOnScreen } from './sessions/on-screen'; // perf-under-load M12, M14
+import { createOnScreen, type WindowFocus } from './sessions/on-screen'; // perf-under-load M12, M14
 import { revealPath } from './settings/reveal';
 import { skillFile } from './customization/skill-file'; // UX wave U11: a skill's Open in
 import { CUSTOMIZATION_INVENTORY_COVERAGE } from '@shared/ipc/schema/customization';
@@ -898,7 +899,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // with what the pages draw (on-screen.ts), to a mawsd of its minor, for the engine host's release of a quiet follow;
   // M14: and what they attend, to a mawsd of its own minor, for the idle release. The M14 panel's scalpel-3#2:
   // attention is the native window's focus, which the browser view does not take
-  const onScreen = createOnScreen({
+  const windowFocus: WindowFocus = {
     focused: (page) => {
       const contents = pageOf(page);
       return contents !== null && BrowserWindow.fromWebContents(contents)?.isFocused() === true;
@@ -911,7 +912,14 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
         app.off('browser-window-blur', listener);
       };
     },
+  };
+  const onScreen = createOnScreen(windowFocus);
+  // Ticket 979: the same signal told to each page of its own window, for what it reports as seen and viewed
+  const askWindowFocus = tellWindowFocus(windowFocus, (client, focused) => {
+    const page = pageOf(client);
+    if (page) emitTo(page, 'attention.windowFocusChanged', { focused });
   });
+  registerMainHandler('attention.windowFocus', (_input, { client }) => askWindowFocus(client));
   registerMainHandler('attention.onScreen', (input, { client }) => onScreen.report(client, input));
   const stopInterest = startInterest({
     sessions: () => interest.set(),

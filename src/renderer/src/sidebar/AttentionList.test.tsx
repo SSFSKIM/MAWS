@@ -44,6 +44,7 @@ beforeEach(() => {
       return { entry, changed: true };
     },
     'session.archive': ({ appSessionId }: { appSessionId: AppSessionId }) => {
+      if (at(appSessionId) === idOf('Charter + research')) return { status: 'skipped_live', holder: { kind: 'self' } }; // the one that runs
       const known = useSessions.getState().records.get(at(appSessionId))!;
       useSessions.getState().applyChanged({ record: { ...known, archived: true }, cause: 'update', revision: useSessions.getState().revision + 1 }, TEST_MACHINE);
       return { archived: true };
@@ -249,8 +250,8 @@ describe('the acts by pointer', () => {
     view();
     await menuOf('Charter + research');
     await userEvent.click(screen.getByRole('menuitem', { name: /^Archive/ }));
-    expect(useDialogs.getState().open).toMatchObject({ kind: 'archive', appSessionId: idOf('Charter + research') });
-    expect(fake.invoked('session.archive')).toEqual([]);
+    await waitFor(() => expect(useDialogs.getState().open).toMatchObject({ kind: 'archive', appSessionId: idOf('Charter + research') }));
+    expect(rows('working')).toContain('Charter + research');
   });
 });
 

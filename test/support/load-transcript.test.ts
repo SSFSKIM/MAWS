@@ -1,14 +1,14 @@
 // The long transcript the pinned engine resumes (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M16) and M1's
 // scene's stub resumes: its size, the context its last compaction leaves, and a chain the engine can walk and the store
 // reads, proved on small files.
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { currentChain, TranscriptRecordSchema } from '@shared/wire/transcript';
 import { slugOf } from '../../src/engine-host/fs/paths';
 import { HEAD_TAIL_BYTES, summarize } from '../../src/engine-host/fs/summarize';
-import { loadTranscriptLines, writeLoadTranscript, type LoadTranscriptOptions } from './load-transcript';
+import { appendLoadTurns, loadTranscriptLines, writeLoadTranscript, type LoadTranscriptOptions } from './load-transcript';
 
 const SESSION = '0f0f0f0f-1111-4222-8333-444444444444';
 const CWD = '/work/release-cost';
@@ -113,6 +113,58 @@ describe('the long transcript the pinned engine resumes', () => {
 
   it('refuses a tail no smaller than the whole', () => {
     expect(() => loadTranscriptLines(options({ bytes: 100_000, tailBytes: 100_000 }))).toThrow(/tail/);
+  });
+});
+
+// the stored index's M4 (2026-12-19-stored-index-design.md, Acceptance 5): the controlled append before the eviction
+// cycle's quiet, whose size the checked load's suffix is held to exactly
+describe('a controlled append to a written transcript', () => {
+  it('appends whole turns of the size it says, chained onto the leaf, each a record the store reads, with no uuid the file had', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'load-transcript-'));
+    try {
+      const file = join(dir, `${SESSION}.jsonl`);
+      const written = writeLoadTranscript(file, options());
+      const before = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+      const appended = appendLoadTurns(file, 20_000);
+      expect(appended.sizeBefore).toBe(written.bytes);
+      expect(statSync(file).size).toBe(appended.sizeAfter);
+      expect(appended.sizeAfter - appended.sizeBefore).toBe(appended.bytes);
+      expect(appended.bytes).toBeGreaterThanOrEqual(20_000);
+      expect(appended.bytes).toBeLessThan(20_000 + 10_000); // by at most one turn more
+      const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+      expect(lines.slice(0, before.length)).toEqual(before);
+      const added = lines.slice(before.length);
+      expect(added).toHaveLength(appended.records);
+      expect(bytesOf(added)).toBe(appended.bytes);
+      const records = lines.map((line) => TranscriptRecordSchema.parse(JSON.parse(line)));
+      const rows = rowsOf(added);
+      expect(rows[0]!.parentUuid).toBe(rowsOf(before).at(-1)!.uuid);
+      expect(rows.every((r) => r.sessionId === SESSION && r.cwd === CWD)).toBe(true);
+      expect(new Set(rowsOf(lines).map((r) => r.uuid)).size).toBe(lines.length);
+      expect(currentChain(records).gap).toBeNull();
+      expect(records.at(-1)).toMatchObject({ type: 'assistant', message: { stop_reason: 'end_turn' } });
+      // a second append continues from the first's leaf
+      const again = appendLoadTurns(file, 5_000);
+      expect(again.sizeBefore).toBe(appended.sizeAfter);
+      const all = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+      expect(rowsOf(all.slice(lines.length))[0]!.parentUuid).toBe(rows.at(-1)!.uuid);
+      expect(new Set(rowsOf(all).map((r) => r.uuid)).size).toBe(all.length);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a file that does not end on a complete record, and a size that is not positive', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'load-transcript-'));
+    try {
+      const file = join(dir, `${SESSION}.jsonl`);
+      writeLoadTranscript(file, options());
+      expect(() => appendLoadTurns(file, 0)).toThrow(/positive/);
+      writeFileSync(file, `${readFileSync(file, 'utf8')}{"partial":`);
+      expect(() => appendLoadTurns(file, 1_000)).toThrow(/complete/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
