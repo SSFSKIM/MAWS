@@ -142,8 +142,10 @@ it.each(['pointer', 'keyboard'] as const)('routes compact %s interaction to its 
   // The keyboard says which conversation a key acts on (session tabs, Binding 4), so B's tab chosen takes A's keys only once
   // the keyboard has left A's editor.
   act(() => useLayout.getState().activateTab(b.id));
-  expect(focusedSession()).toBe(A);
-  act(() => (document.activeElement as HTMLElement).blur());
+  if (interaction === 'keyboard') {
+    expect(focusedSession()).toBe(A);
+    act(() => (document.activeElement as HTMLElement).blur());
+  }
   expect(focusedSession()).toBe(B);
   await stop();
   expect(fake.invoked('session.interrupt').at(-1)).toMatchObject({ appSessionId: BARE_B });

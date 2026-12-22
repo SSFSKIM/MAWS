@@ -83,9 +83,14 @@ describe('a main tab’s menu moves it to the right sidebar', () => {
     expect(useLayout.getState().regions.panel.collapsed).toBe(false);
   });
 
-  it('with no session shown, in the home space', async () => {
+  it('with no session shown, in the home space, while something stays in its main area', async () => {
     show(showing(ARTIFACT));
     render(<MainArea />);
+    const alone = await menuOf(ARTIFACT.id);
+    expect(reasonOf(itemOf(alone, SPACE_COPY.toSide))).toBe(SPACE_COPY.alone);
+    fireEvent.keyDown(alone, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
     fireEvent.click(itemOf(await menuOf(ARTIFACT.id), SPACE_COPY.toSide));
     expect(artifactTabOpen()).toBe(false);
     expect(useLayout.getState().panelHome.map((t) => t.id)).toEqual([ARTIFACT.id]);

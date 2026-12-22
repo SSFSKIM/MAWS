@@ -33,7 +33,7 @@ test.afterEach(async () => {
 });
 
 async function start(size: readonly [number, number] | null = [1440, 860], scenario: string | null = null): Promise<Page> {
-  const source = scenario === null ? { MAWS_SESSION_SOURCE: SESSIONS } : { MAWS_SESSION_SOURCE: `stub:${scenario}`, MAWS_SCENARIO_CLOCK: 'manual' };
+  const source: Record<string, string> = scenario === null ? { MAWS_SESSION_SOURCE: SESSIONS } : { MAWS_SESSION_SOURCE: `stub:${scenario}`, MAWS_SCENARIO_CLOCK: 'manual' };
   launch = await launchMaws({ userData: userData!, env: { MAWS_HARNESS: '0', ...source } });
   if (size !== null) await resize(size);
   return launch.page;
