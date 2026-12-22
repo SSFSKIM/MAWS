@@ -39,7 +39,7 @@ import {
   type Setup,
 } from './setup-steps';
 import { trustStateOf } from './trust';
-import { mayTrustUnasked } from './chat-folders';
+import { mayTrustUnasked, type MadeFolder } from './chat-folders';
 import { openedEvent, sideThreadTitle } from '../side/side-threads'; // E3
 import { inheritOwnerOverride, ownerChannelLaunch, ownerChannelLaunched } from '../owner/launch'; // P2-C (2026-10-09)
 import { launchScopeOf } from './artifact-scope'; // P2-E1
@@ -154,7 +154,7 @@ class IntentRun {
 export interface IntentAttempt {
   route: Route; // the intent's (P5 O7 M9: `route` before the legacy field), or `direct` for this attempt when the relay was down and settings say so
   directFallback: boolean;
-  madeFolder?: string; // the folder this start made for a chat in no project, which it may trust without asking (chat-folders.ts); never persisted
+  madeFolder?: MadeFolder; // the folder this start made for a chat in no project, which it may trust without asking (chat-folders.ts); never persisted
   adopt?: true; // ticket 851 (D4): this spine asked a prestart for the intent; the launch offers the host its engine
 }
 
@@ -215,7 +215,7 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
     // folder is empty, so nothing is there to be read before the trust is. Checked again now; one that no longer passes
     // launches untrusted, and a trust the engine could not record leaves the chat running: the next resume asks.
     const made = attempt.madeFolder;
-    const unasked = made !== undefined && !trust.trusted && (await mayTrustUnasked(made, s.chatFolders, trust));
+    const unasked = made !== undefined && !trust.trusted && (await mayTrustUnasked(made, cwd, trust));
     const mapping = unasked ? { attestation: { accepted: true as const, directory: trust.trustKey }, bootstrap: false } : trustMapping({ decision: intent.trust, decisionKey: intent.trustKey, trustRecorded: intent.progress.trustRecorded }, trust);
     if (mapping.bootstrap) {
       await runBootstrap(s, appSessionId, {
