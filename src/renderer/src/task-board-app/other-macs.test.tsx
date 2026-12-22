@@ -6,6 +6,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isPressFate, type PressFate, type StoreRead } from 'org-protocol';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { MachineRef } from '@shared/machine/ref';
@@ -334,6 +335,28 @@ describe('a refusal is told once (section 4)', () => {
     expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't7', machine: MINI });
     expect(card()!.querySelector('[data-task-press-note]')).not.toBeNull();
     expect(field().value).toBe('Reads well.');
+  });
+
+  it.each<[string, () => void]>([
+    ['a session’s space', () => useLayout.getState().goTo('s-elsewhere' as AppSessionId)],
+    ['the home space', () => useLayout.getState().goTo(null)],
+    ['another page', () => useLayout.getState().openDestination({ kind: 'library' })],
+    ['the Tasks page at a task of this Mac', () => openTaskBoard('t7')],
+    ['the card itself under Settings', () => useLayout.getState().openSettings()],
+    ['the card itself under the Overview', () => useLayout.getState().setOverviewOpen(true)],
+  ])('from %s: a notice, whose Open shows the card; the sidebar’s row goes to the list from there too', async (_from, go) => {
+    await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
+    act(go);
+    await changed({ machines: [mini({ presses: [pressAt(STALE)] })], untold: [untoldOf()] });
+    expect(toasts()).toHaveLength(1);
+    expect(told()).toEqual([{ press: PRESS }]);
+    act(() => useNotices.getState().notices[0]!.actions[0]!.run());
+    expect(useLayout.getState()).toMatchObject({ destination: { kind: 'taskBoard', task: 't7', machine: MINI }, settings: null, overviewOpen: false });
+    expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
+    act(go);
+    act(() => fireEvent.click(document.querySelector('[data-tasks-row]')!));
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: null });
+    expect(rows()).toContain('mini/t7');
   });
 
   it('after a restart: says which act of when, and gives the note back though the hub let go of its lines', async () => {

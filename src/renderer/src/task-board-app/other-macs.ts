@@ -137,7 +137,13 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
   });
 
   const told = (press: string) => void client.invoke('org.store.told', { press }).then((result) => result.ok || failed('telling main')(result.error), failed('telling main'));
-  const onScreen = (machine: string, task: string) => visible() && card?.machine === machine && card.task === task && useLayout.getState().settings === null;
+  /** Drawn, with neither Settings nor the Overview's window over it. */
+  const onScreen = (machine: string, task: string) => visible() && card?.machine === machine && card.task === task && useLayout.getState().settings === null && !useLayout.getState().overviewOpen;
+  /** A notice's Open: the task's card, from whatever the window shows; the Overview, which stays over a page, closes. */
+  const open = (act: StoreUntold) => {
+    useLayout.getState().setOverviewOpen(false);
+    openTaskBoard(act.record, act.machine);
+  };
 
   /** Tells each refusal main has, once the window can be seen: a hidden window has shown nobody anything. */
   function tell(): void {
@@ -150,7 +156,7 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
       if (line?.act !== 'seen' && !onScreen(act.machine, act.record)) {
         const id = `not-applied-${act.press}`;
         notices.add(id);
-        useNotices.getState().toast({ id, level: 'warning', text: notAppliedNotice(act, opened, now()), actions: [{ label: 'Open', run: () => openTaskBoard(act.record, act.machine) }], dismissible: true, durationMs: Infinity });
+        useNotices.getState().toast({ id, level: 'warning', text: notAppliedNotice(act, opened, now()), actions: [{ label: 'Open', run: () => open(act) }], dismissible: true, durationMs: Infinity });
       }
       told(act.press);
     }
