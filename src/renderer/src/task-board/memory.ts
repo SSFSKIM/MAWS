@@ -49,7 +49,7 @@ import { extensionOf, type AttachedKind } from '@shared/attached-files/kinds';
 import type { StorePress } from '@shared/store-host/host';
 import { receiptOf, refOfKey } from '@shared/task-board/presses';
 import { commentLine, declineLine, deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine, type LineFile } from '@shared/task-board/lines';
-import type { BoardActLine, BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardFile, BoardFileMissing, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import { deferralShown, type BoardActLine, type BoardActResult, type BoardDeferVerdict, type BoardDismissVerdict, type BoardFile, type BoardFileMissing, type BoardReopenVerdict, type BoardTask, type BoardUndeferStale, type BoardVerdict } from '@shared/task-board/model';
 
 /** Why a chosen file was not staged (K38): of no kind the board takes, past its bound, the store full, or anything else. */
 export type DraftRefusal = 'kind' | 'too-large' | 'full' | 'failed';
@@ -89,7 +89,7 @@ export interface TaskMemory {
   queued: QueuedAct | null; // B7: an act pressed while some of its files were checked or attaching
   // `held` (B7's Y35): a line with files the connection cannot take now, kept unsent under its key until one can
   pending: { key: string; line: BoardActLine; state: 'sending' | 'not-sent' | 'held' } | null;
-  verdict: BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | BoardFileMissing | null; // what the door answered the last act, to be read
+  verdict: BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardUndeferStale | BoardDismissVerdict | BoardFileMissing | null; // what the door answered the last act, to be read
   // the last act the door did not apply, as the card says it (`actTrouble`): kept with the draft, so a card mounted anew
   // after an act sent while the person was elsewhere says what a card left open would have
   trouble: ActTrouble | null;
@@ -160,17 +160,19 @@ export type PressedAct = FileAct | 'reopen' | 'defer' | 'undefer' | 'dismiss';
  * comment carry the draft's staged files, and a line with none is the line of before B7 byte for byte. A defer (B8)
  * carries the note, `until` (the day chosen, or null for no date) and `wake`, and no file; an undefer names the task
  * alone. A dismiss (B8's M6) carries the revision and the note alone: no wake, there being nobody to tell, and no file.
+ * `names` (the hosted store's H8, T7): a defer and an undefer name the deferral `task` shows, or null for none.
  */
-export function press(memory: BoardMemory, task: BoardTask, act: PressedAct, key: string, wake: boolean | null, until: string | null = null, at = task.id): { memory: BoardMemory; line: BoardActLine } {
+export function press(memory: BoardMemory, task: BoardTask, act: PressedAct, key: string, wake: boolean | null, until: string | null = null, at = task.id, names = false): { memory: BoardMemory; line: BoardActLine } {
   const kept = taskMemory(memory, at);
   if (kept.pending !== null) return { memory: withTask(memory, at, { pending: { ...kept.pending, state: 'sending' } }), line: kept.pending.line };
+  const shown = names ? { deferral: deferralShown(task) } : {};
   const line =
     act === 'reopen'
       ? reopenLine({ key, task: task.id, revision: task.revision, text: kept.note })
       : act === 'defer'
-        ? deferLine({ key, task: task.id, revision: task.revision, text: kept.note, until, wake })
+        ? deferLine({ key, task: task.id, revision: task.revision, text: kept.note, until, wake, ...shown })
         : act === 'undefer'
-          ? undeferLine({ key, task: task.id })
+          ? undeferLine({ key, task: task.id, ...shown })
           : act === 'dismiss'
             ? dismissLine({ key, task: task.id, revision: task.revision, text: kept.note })
             : actLine(act, key, task.id, task.revision, kept.note, wake, lineFiles(kept));
@@ -189,12 +191,12 @@ const pendingAt = (memory: BoardMemory, key: string, at: string | undefined): st
 
 /**
  * The door's verdict for a key in an answered call: among the verdicts, a reopen's in `reopened` (B6's W12), a defer's
- * or an undefer's in `deferred` (B8's L15), or a dismiss's in `dismissed` (B8's L36).
+ * or an undefer's in `deferred` (B8's L15), an undefer's `stale` in `undeferStale` (H8's T7), or a dismiss's in `dismissed` (B8's L36).
  */
-export function verdictFor(result: BoardActResult, key: string): BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | undefined {
+export function verdictFor(result: BoardActResult, key: string): BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardUndeferStale | BoardDismissVerdict | undefined {
   if (!result.ok) return undefined;
   const ofKey = (candidate: { key: string }) => candidate.key === key;
-  return result.verdicts.find(ofKey) ?? result.reopened?.find(ofKey) ?? result.deferred?.find(ofKey) ?? result.dismissed?.find(ofKey);
+  return result.verdicts.find(ofKey) ?? result.reopened?.find(ofKey) ?? result.deferred?.find(ofKey) ?? result.undeferStale?.find(ofKey) ?? result.dismissed?.find(ofKey);
 }
 
 /**

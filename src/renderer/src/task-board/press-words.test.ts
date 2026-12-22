@@ -122,8 +122,8 @@ describe('notAppliedWhy (KS7)', () => {
     expect(why(receipt({ act: 'undefer', verdict: 'open', task: 't7', revision: 4, state: 'open' }), undefer)).toBe('applied');
     // H8 (T7): a deferral made or undone since, at the revision the card showed
     const defer = deferLine({ key: KEY, task: 't7', revision: 3, text: '', until: null, wake: null, deferral: null });
-    expect(why(receipt({ act: 'defer', verdict: 'stale', task: 't7', revision: 3, state: 'open' }), defer)).toBe('Not applied: the task changed before your Defer arrived. Read the task again, then choose Defer.');
-    expect(why(receipt({ act: 'undefer', verdict: 'stale', task: 't7', revision: 3, state: 'open' }), undefer)).toBe('Not applied: the task changed before your Move to Open arrived. Read the task again, then choose Move to Open.');
+    expect(why(receipt({ act: 'defer', verdict: 'stale', task: 't7', revision: 3, state: 'open' }), defer)).toBe('Not applied: the task or its deferral changed before your Defer arrived. Look at it again, then choose Defer.');
+    expect(why(receipt({ act: 'undefer', verdict: 'stale', task: 't7', revision: 3, state: 'open' }), undefer)).toBe('Not applied: the task’s deferral changed before your Move to Open arrived. Look at it again, then choose Move to Open.');
   });
 
   it('names the day a refused deferral asked for, as the board writes a day, where its line is held', () => {

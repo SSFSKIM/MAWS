@@ -54,7 +54,7 @@ export const BOARD_WORDS = {
   unknown: (asker: string) => `This Mac cannot tell whether ${asker} is running. It reads what you did at its next start.`, // own: an `unknown` target
   // K12: a stale refusal, above the task's new text; the typed note stays
   // B6's K28: a Reopen's, which keeps its reason in the field
-  stale: { done: 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', decline: 'The task changed before your Decline arrived, so nothing was applied. Your reason is kept. Read it again, then choose Decline.', reopen: 'The task changed before your Reopen arrived, so nothing was applied. Read it again, then choose Reopen.', defer: 'The task changed before your Defer arrived, so nothing was applied. Read it again, then choose Defer.', undefer: 'The task changed before your Move to Open arrived, so nothing was applied. Read it again, then choose Move to Open.', dismiss: 'The task changed before your Dismiss arrived, so nothing was applied. Your note is kept. Read it again, then choose Dismiss.' }, // the decline's own; the Defer's B8's own (K50); the Move to Open's of the same form (H8); the Dismiss's B8's own (K57)
+  stale: { done: 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', decline: 'The task changed before your Decline arrived, so nothing was applied. Your reason is kept. Read it again, then choose Decline.', reopen: 'The task changed before your Reopen arrived, so nothing was applied. Read it again, then choose Reopen.', defer: 'The task or its deferral changed before your Defer arrived, so nothing was applied. Look at it again, then choose Defer.', undefer: 'The task’s deferral changed before your Move to Open arrived, so nothing was applied. Look at it again, then choose Move to Open.', dismiss: 'The task changed before your Dismiss arrived, so nothing was applied. Your note is kept. Read it again, then choose Dismiss.' }, // the decline's own; the Defer's B8's own (K50); the Defer's and the Move to Open's say the deferral, which moves no revision and no word of the task (H8's T7); the Dismiss's B8's own (K57)
   unknownTask: 'This task is no longer on this Mac’s board, so nothing was applied.', // own: a verdict `unknown`
   keyReused: 'Nothing was applied. Press it again to send it anew.', // own: a verdict `refused` (a key used before)
   // An act that did not reach the door, or that it never answered (P11): the same line is offered again
@@ -229,8 +229,8 @@ export const BOARD_WORDS = {
       done: 'Not applied: the task changed before your Done arrived. Your note is kept. Read the task again, then choose Done.',
       decline: 'Not applied: the task changed before your Decline arrived. Your reason is kept. Read the task again, then choose Decline.',
       reopen: 'Not applied: the task changed before your Reopen arrived. Read the task again, then choose Reopen.',
-      defer: 'Not applied: the task changed before your Defer arrived. Read the task again, then choose Defer.',
-      undefer: 'Not applied: the task changed before your Move to Open arrived. Read the task again, then choose Move to Open.',
+      defer: 'Not applied: the task or its deferral changed before your Defer arrived. Look at it again, then choose Defer.',
+      undefer: 'Not applied: the task’s deferral changed before your Move to Open arrived. Look at it again, then choose Move to Open.',
       dismiss: 'Not applied: the task changed before your Dismiss arrived. Your note is kept. Read the task again, then choose Dismiss.',
     }, // own, after the card's (ux-wave: "Read the task again")
     open: (id: string) => `Not applied: ${id} was already reopened.`, // own, after B6's K28

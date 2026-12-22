@@ -21,13 +21,15 @@
 // blocking tasks under no deferral that the `task` lists of the machines they own say; each case's machines leave the
 // org at its end, as an admin retires a machine, so a later case's count is its own machines' alone. One case keeps a hub
 // whose welcome lists no `store-waits`, and its push is the payload of before, byte for byte. H8's T1 has a case of a
-// delivery, which changes nothing of the board.
+// delivery, which changes nothing of the board, and its T7 one of a deferral set before a press on another arrived (H8's 9).
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeStoreRequest, isStorePush, keyId, storeFilePath, storeIndexPath, storeRecordsPath, type Hex64, type PressFate, type StoreIndex, type StoreIndexKind, type StoreRead } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
+import { deferLine, undeferLine } from '@shared/task-board/lines';
+import { deferralShown } from '@shared/task-board/model';
 import { TASK_KIND, taskNoticeId, type TaskBody } from '@shared/task-store/records';
 import type { LocalHub } from '../../apps/desk-hub/test/support/local';
 import { decrypt, userAgent, type UserAgent } from '../../apps/desk-hub/test/support/push';
@@ -154,7 +156,7 @@ async function unread(member: StoreMember, t: TaskMachine, ids: string[], what: 
 }
 
 /** What the suite reads of a task a body holds, as the reader printed it. */
-type PrintedTask = { id: string; state: string; revision: number; title: string; comments: Array<Record<string, unknown>>; outcomes: Array<Record<string, unknown>>; reopens: Array<Record<string, unknown>>; files: BoardFile[]; closed: { at: string } | null };
+type PrintedTask = { id: string; state: string; revision: number; title: string; comments: Array<Record<string, unknown>>; outcomes: Array<Record<string, unknown>>; deferred: { outcome: string } | null; reopens: Array<Record<string, unknown>>; files: BoardFile[]; closed: { at: string } | null };
 const bodyOf = (read: StoreRead | undefined) => read?.body as TaskBody | undefined;
 const taskOf = (copy: Copy, id: string) => bodyOf(copy.tasks.get(id))?.task as PrintedTask | undefined;
 /** `member`'s copy of `t` (the owner's unless said) once `check` takes it. */
@@ -474,6 +476,37 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     expect(taskOf(reopened, 't1')).toMatchObject({ revision: 3, reopens: [{ text: reopen.text }] });
     expect(await deliveredSince(t, mark)).toBe(0);
     expect(await pushesFor(t)).toEqual([assigned]);
+  });
+
+  it('H8’s 9: a Defer pressed on a card with no deferral and a Move to Open pressed on one, each arriving after another deferral was set, are both `stale`, and the newer one stands', async () => {
+    const t = await machine('tasks-deferral', [owner.id], [asker()], pinStore('undefer-none-shown', 'before')); // t2 open, not deferred
+    const deferredIn = (copy: Copy) => taskOf(copy, 't2')?.deferred;
+    let shown = await copyWhen(t, (c) => deferredIn(c) === null, 'the task read with no deferral');
+
+    // deferred on the Mac while its daemon is stopped, the owner's Defer pressed on the copy that shows none
+    await t.machine.stop();
+    t.write(pinStore('defer-over-none-shown', 'before'));
+    t.stage('defer-over-none-shown');
+    const defer = deferLine({ key: crypto.randomUUID(), task: 't2', revision: 1, text: '', until: '2099-12-10', wake: null, deferral: deferralShown(taskOf(shown, 't2') as never) });
+    expect(defer).toMatchObject({ deferral: null });
+    const deferKey = await press(owner, t, defer);
+    await t.machine.start();
+    expect(receipt(await answered(owner, t, deferKey))).toEqual({ v: 1, key: defer.key, act: 'defer', verdict: 'stale', task: 't2', revision: 1, state: 'open' });
+    expect(t.store().tasks).toEqual(pinStore('defer-over-none-shown', 'before').tasks);
+    shown = await copyWhen(t, (c) => deferredIn(c)?.outcome === 't2.1', 'the deferral set meanwhile read');
+
+    // deferred again while it is stopped, the owner's Move to Open pressed on the copy that shows the one before
+    await t.machine.stop();
+    t.write(pinStore('undefer-another-deferral', 'before'));
+    t.stage('undefer-another-deferral');
+    const undefer = undeferLine({ key: crypto.randomUUID(), task: 't2', deferral: deferralShown(taskOf(shown, 't2') as never) });
+    expect(undefer).toMatchObject({ deferral: 't2.1' });
+    const undeferKey = await press(owner, t, undefer);
+    await t.machine.start();
+    expect(receipt(await answered(owner, t, undeferKey))).toEqual({ v: 1, key: undefer.key, act: 'undefer', verdict: 'stale', task: 't2', revision: 1, state: 'open' });
+    expect(t.store().tasks).toEqual(pinStore('undefer-another-deferral', 'before').tasks);
+    await copyWhen(t, (c) => deferredIn(c)?.outcome === 't2.2', 'the newer deferral read');
+    expect(handedOf(t)).toEqual([handed(defer), handed(undefer)]);
   });
 
   it('5: killed after the door applied and before the hub confirmed, the press is handed again and answered the same, applied once', async () => {
