@@ -578,7 +578,7 @@ test('replays the output since an older checkpoint exactly after a reload, and a
     expect(host!.checkpoint, 'the host holds a checkpoint').not.toBeNull();
     expect(host!.end - host!.checkpoint!, 'older than what the terminal shows').toBeGreaterThan(1_000);
     const answers = typed();
-    expect(answers, 'each query was answered once').toMatch(/^\x1b\[\?1;2c\x1b\[\d+;\d+R\x1b\]11;rgb:[0-9a-f/]+\x1b\\$/);
+    expect(answers.replaceAll('\x1b', 'ESC'), 'each query was answered once').toMatch(/^ESC\[\?1;2cESC\[\d+;\d+RESC\]11;rgb:[0-9a-f/]+ESC\\$/);
     const before = { ...(await h.snap(id)), lines: (await h.lines(id)).join('\n') };
 
     const [again] = await reloadAndFind(h, [(await h.info(id))!.pid!]);

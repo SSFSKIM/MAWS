@@ -90,11 +90,12 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
     else if (data === FOCUS_IN || data === FOCUS_OUT) focusReport = data;
   });
   const replay = (data: Uint8Array | string, onParsed: () => void) => {
-    replays++;
+    replays += 1;
     terminal.write('', () => (replaying = true));
     terminal.write(data, () => {
       replaying = false;
-      if (--replays === 0) {
+      replays -= 1;
+      if (replays === 0) {
         if (focusReport !== null && terminal.modes.sendFocusMode) send(focusReport);
         focusReport = null;
       }

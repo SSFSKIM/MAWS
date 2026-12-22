@@ -33,7 +33,7 @@ vi.mock('@xterm/addon-webgl', () => ({
       contexts.push(context);
       for (const kind of ['2d', 'webgl2']) {
         const canvas = document.createElement('canvas');
-        const gl = { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext: () => context.losses++ } : null) };
+        const gl = { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext: () => void (context.losses += 1) } : null) };
         canvas.getContext = ((asked: string) => (asked === kind && kind === 'webgl2' ? gl : null)) as never;
         terminal.element!.append(canvas);
         this.drawn.push(canvas);
