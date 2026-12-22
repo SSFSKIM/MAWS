@@ -51,7 +51,7 @@ export function Inbox({ channel, open, wide }: { channel: string | null; open: {
 }
 
 function InboxList({ conversations, channel, current }: { conversations: Conversation[]; channel: string | null; current: { machine: string; session: string } | null }) {
-  const { data, host } = useFleet();
+  const { host } = useFleet();
   const { fleet } = useReadings();
   const [menu, setMenu] = useState(false);
   const name = channel === null ? null : (fleet.channels.find((c) => c.id === channel)?.name ?? null);
@@ -59,7 +59,6 @@ function InboxList({ conversations, channel, current }: { conversations: Convers
     setMenu(false);
     for (const mark of marksForAll(conversations)) void host.mark(mark.machine, { project: mark.project, writer: mark.writer }, mark.seq);
   };
-  const privates = data.parts.flatMap((part) => (part.sort === 'store' && part.copy.message.private > 0 ? [{ machine: part.machine, count: part.copy.message.private }] : []));
   return (
     <section data-fleet-inbox-list="" className="flex flex-col">
       <header className="relative flex items-center gap-2 border-b border-border px-4 py-2">
@@ -90,11 +89,6 @@ function InboxList({ conversations, channel, current }: { conversations: Convers
           <InboxRow key={c.key} conversation={c} current={current !== null && current.machine === c.machine.ref && current.session === c.session} />
         ))}
       </ul>
-      {privates.map(({ machine, count }) => (
-        <p key={machine.ref} className="m-0 px-4 pt-3 text-ui-sm text-fg-muted">
-          {FLEET.privateMessages(count, machine.name)}
-        </p>
-      ))}
     </section>
   );
 }

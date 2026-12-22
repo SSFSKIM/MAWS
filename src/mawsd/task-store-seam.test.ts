@@ -51,7 +51,7 @@ describe('taskSource, what it makes without the spine', () => {
     const spine = spineOf({});
     const source = taskSource(spine, own(home, { today: () => today }));
     const first = await source.stamp();
-    expect(first).toBe(`${await boardStamp(home)}|2026-12-05|wakes`);
+    expect(first).toBe(`${await boardStamp(home)}|-|2026-12-05|wakes`);
     expect(await source.stamp()).toBe(first); // nothing moved
     // The store's file replaced, as the door replaces it: a new inode
     writeFileSync(join(home, 'tasks', 'next.json'), '{"v":1}');
@@ -68,9 +68,26 @@ describe('taskSource, what it makes without the spine', () => {
     expect(spine.ensure).not.toHaveBeenCalled();
   });
 
+  // The hosted store's H8 (T1): a delivery writes nothing of the store, so without this a task's outcome reads owed on the hub
+  it('moves when sminos writes a receipt of a delivery, the store’s file untouched, and the synchronous look does not', async () => {
+    const home = homeWithStore();
+    const spine = spineOf({});
+    const source = taskSource(spine, own(home));
+    const first = await source.stamp();
+    const file = source.statNow();
+    const delivered = join(home, 'projects', 'project-one', 'delivered');
+    mkdirSync(delivered, { recursive: true });
+    writeFileSync(join(delivered, 'asker.notices.json'), '{"v":1,"notices":{}}');
+    const told = await source.stamp();
+    expect(told).not.toBe(first);
+    expect(await source.stamp()).toBe(told);
+    expect(source.statNow()).toBe(file); // a press's last look and a file's upload go by the store's file alone
+    expect(spine.ensure).not.toHaveBeenCalled();
+  });
+
   it('stamps a home with no store as a stamp, and no home as null', async () => {
     const empty = tempDir();
-    expect(await taskSource(spineOf({}), own(empty)).stamp()).toBe('-|2026-12-05|wakes');
+    expect(await taskSource(spineOf({}), own(empty)).stamp()).toBe('-|-|2026-12-05|wakes');
     expect(await taskSource(spineOf({}), own(null)).stamp()).toBeNull();
   });
 

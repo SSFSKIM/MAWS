@@ -20,8 +20,8 @@
 // is one part with no machine, drawn as before. Every part's tasks stand in one list under the class headings. With more
 // than one part each row names its Mac (S10) and the toolbar holds a Mac filter (S8), which narrows every tab and is
 // counted by the line that says what a view hides. A part says of itself, at the list's head, that its copy is behind
-// (S9), that its tasks are switched off or that nothing is kept of it; at its foot, how many records of private sessions
-// wait there and how many it could not read. A task the owner's done or decline waits on, or an applied one the copy does
+// (S9), that its tasks are switched off or that nothing is kept of it; at its foot, how many of its records
+// it could not read. A task the owner's done or decline waits on, or an applied one the copy does
 // not show yet, is drawn muted with its words in the place of its age and counts in no tab or heading (S6). A record too
 // large to send is a row of its title, under Blocking where it carries a notice (S13).
 import { DropdownMenu, Tabs } from 'radix-ui';
@@ -618,7 +618,7 @@ export function TaskList(props: TaskListProps) {
   const feet = parts.flatMap((part) => {
     if (part.machine === null) return [];
     const name = part.machine.name;
-    return [...(part.copy !== null && part.copy.private > 0 ? [{ ref: part.machine.ref, note: 'private', text: W.privateMore(part.copy.private, name) }] : []), ...(part.unread > 0 ? [{ ref: part.machine.ref, note: 'unread', text: W.unreadOn(part.unread, name) }] : [])];
+    return part.unread > 0 ? [{ ref: part.machine.ref, note: 'unread', text: W.unreadOn(part.unread, name) }] : [];
   });
 
   return (

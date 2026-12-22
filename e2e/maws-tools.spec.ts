@@ -18,6 +18,9 @@
 // once answered, described View answers: the word cut, T98).
 // P2-C3 (the P2 spec's Decision Log 34): a choice's previews beside its options and a note beside an answer, over the
 // same recordings with the ask's arguments rewritten (`askFixture`, which says why the replay still holds).
+// The question sheet's C7, the flip: no launch the spine builds is served `ask` (src/services/sessions/served-set.ts).
+// Every replay above is the host's own launch (`session.launch` with no set: the full set, as every launch before the
+// flip), so `ask`'s paths stay served and drawn here; the last case starts a new chat through the spine, served none.
 // Runs under `pnpm e2e:tools` (a harness build, MAWS_HARNESS=1 for playwright.config.ts's list). MAWS_E1_SHOTS=1 also
 // writes the replay's screenshots in both themes under docs/doperpowers/evidence/p1-e1/ (`e1-replay-<surface>-<theme>`).
 import { addressed, localRef } from './support/address';
@@ -28,6 +31,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AskAnswer } from '@shared/maws/tools';
 import { parseAskSteer } from '../src/shared/maws/ask';
 import { MAWS_TOOL_NAMES, TOOL_ERRORS } from '../src/shared/maws/tools';
+import { FULL_MAWS_TOOL_SET } from '../src/shared/maws/tool-set'; // the question sheet's C7
+import { fixtureIdentity } from '../test/support/fixture-session-id'; // the question sheet's C7: the recorded first prompt
 import { askWaitJournal, invoke, value } from './support/c7-replay';
 import { asDocumentReplay } from './support/document-replay'; // P3-B (M7)
 import { FIRST_CREATED_REVISION } from './support/design-systems'; // P3-D (the P3 spec's Decision Log 67)
@@ -35,6 +40,7 @@ import { REPO_ROOT } from './support/launch';
 import {
   allowNext, askFixture, askRefusedJournal /* board ticket 420 */, clearToasts, fixtureRows, idle, mcpCalls, mcpResultOf, metaEvents, ofKind, PASS3, recordedCwd, recordEvents, replay, resultText, scene as sharedScene, shootThemes, show,
   unfoldWork, type Frame, type McpResult, type Scene,
+  closeScene, launchScene, scratchProject, // the question sheet's C7
 } from './support/maws-tools';
 import { sidebarOf } from './support/sidebar';
 
@@ -1090,6 +1096,62 @@ test('the SDK MCP round trip: the app answers the engine’s handshake with the 
     const [init] = ofKind(await s.events(id), 'session.init');
     expect(init!.mcpServers).toContainEqual({ name: 'maws', status: 'connected', source: 'sdk' });
   });
+});
+
+// ---- the question sheet's C7, the flip: a new chat is served no ask ---------------------------------------------------
+// A new chat at the factory default, whose question tool is MAWS's `ask`, is served the engine's in its place (no seam:
+// MAWS_E2E_SERVE_ASK is unset), and on this build's host, which lists engine.questionSheet, with the run's sminos home
+// named, it is a sheet launch. Its one launch, the spine's, plays the round trip above through the replay seam
+// (MAWS_E2E_REPLAY_FIXTURES), so the host's own server answers the engine's handshake from the set served: every tool but
+// `ask`, and the probe's own tool refused naming those. Nothing stored is rewritten, so the record holds what was served.
+test('the flip: a new chat at the default set is served no ask: its spawn row, its line and its record say so, and the host’s tools/list and refusal name every tool but ask', async () => {
+  const scratch = scratchProject({ titles: [], label: 'c7-flip' });
+  // the folder trusted, so the start takes no bootstrap; the recording made no mode change
+  writeFileSync(join(scratch.config, '.claude.json'), `${JSON.stringify({ projects: { [scratch.repo]: { hasTrustDialogAccepted: true } } }, null, 2)}\n`);
+  writeFileSync(join(scratch.config, 'settings.json'), `${JSON.stringify({ permissions: { defaultMode: 'default' } })}\n`);
+  try {
+    const s = await launchScene(scratch, undefined, { MAWS_E2E_REPLAY_FIXTURES: ROUNDTRIP });
+    try {
+      const { page } = s;
+      value(await invoke(page, 'settings.set', { gateway: { defaultRoute: 'direct' } })); // no relay in the run
+      const id = value(await invoke(page, 'session.create', { projectId: null, location: { kind: 'directory', path: s.repo } })).appSessionId;
+      value(await invoke(page, 'session.intent.patch', { appSessionId: id, patch: { gateway: 'direct' } }));
+      const wanted = value(await invoke(page, 'session.intent.get', { appSessionId: id }))!.mawsTools ?? FULL_MAWS_TOOL_SET;
+      expect(wanted.question, 'the intent asks for MAWS’s ask, the factory default').toBe('maws');
+      const prompt = fixtureIdentity(ROUNDTRIP).firstPrompt!;
+      expect(value(await invoke(page, 'session.start', { appSessionId: id, message: { content: prompt.content as string, display: prompt.display }, options: {} }))).toMatchObject({ status: 'starting' });
+
+      const served = MAWS_TOOL_NAMES.filter((name) => name !== 'ask');
+      type Listed = { response: { response?: { mcp_response?: { result?: { tools?: { name: string }[] } } } } };
+      const listed = () =>
+        s.journal(id).flatMap((r) => (r.direction === 'out' && (r.frame as Frame).type === 'control_response' ? [(r.frame as Listed).response.response?.mcp_response?.result?.tools?.map((t) => t.name)] : [])).find((names) => names !== undefined) ?? null;
+      await expect.poll(listed, { timeout: 30_000, message: 'the host answers the engine’s tools/list' }).toEqual(served);
+      const spawn = s.journal(id).find((r) => r.direction === 'meta' && (r.frame as Frame).event === 'spawn')!.frame as { args: string[]; envKeys: string[]; mawsTools?: unknown };
+      const set = { ...FULL_MAWS_TOOL_SET, question: 'engine' as const };
+      expect(spawn.mawsTools, 'the spawn row: the default with the engine’s question tool').toEqual(set);
+      expect(spawn.args, 'no --disallowedTools AskUserQuestion: the engine’s own question tool stays').not.toContain('--disallowedTools');
+      expect(spawn.args, 'no --allowedTools mcp__maws__ask').not.toContain('--allowedTools');
+      expect(spawn.envKeys, 'a sheet launch').toContain('MAWS_QUESTION_SHEET');
+      expect(value(await invoke(page, 'session.get', { appSessionId: id }))!.mawsTools, 'the record holds the set served').toEqual(set);
+
+      // the probe's own tool (seq 63), allowed: the server refuses it naming the tools it lists
+      const requests = async () => ofKind(value(await invoke(page, 'session.events', { appSessionId: id, afterSeq: null, limit: null })).events, 'permission.requested');
+      await expect.poll(async () => (await requests()).length, { timeout: 30_000, message: 'the probe’s tool asks its permission' }).toBe(1);
+      const [request] = await requests();
+      value(await invoke(page, 'session.answer', { appSessionId: id, requestId: request!.requestId, answer: { kind: 'permission', decision: 'allow', scope: 'once' } }));
+      await idle(s, id);
+      const rows = s.journal(id);
+      const [echo] = mcpCalls(rows);
+      expect(mcpResultOf(rows, echo!.requestId)).toEqual({ content: [{ type: 'text', text: TOOL_ERRORS.unknownTool('echo_file', served) }], isError: true });
+      expect(metaEvents(rows), 'the replay followed its recording').not.toContain('replay_mismatch');
+    } catch (error) {
+      await s.maws.cleanup();
+      throw error;
+    }
+    await closeScene(s);
+  } finally {
+    rmSync(scratch.root, { recursive: true, force: true });
+  }
 });
 
 // ---- P3-B (M7): the document tools through the real server --------------------------------------------------------

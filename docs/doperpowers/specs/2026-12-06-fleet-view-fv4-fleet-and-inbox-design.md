@@ -47,7 +47,7 @@ A lead from a channel or a thread carries where it came from in the history entr
 
 ### G4. The shell
 
-- **Numbers (R36).** A place's number counts what that place lists (open questions, blocking tasks, unread conversations), since it must equal the rows the owner finds there. The icon's number is the hub's, which counts private sessions' items too, so the two can differ by those.
+- **Numbers (R36).** A place's number counts what that place lists (open questions, blocking tasks, unread conversations), since it must equal the rows the owner finds there. The icon's number is the hub's, summed from what each Mac's lists say waits.
 - **The icon.** The page sets the badge from the member's read of their count when it opens, at each feed frame and at each whole re-read, since a change of a kind's `waits` alone sends no frame. A null answer leaves the badge as it is. A read begun under one member publishes nothing once a retirement (a sign-out or another account, in any tab) has begun: the write follows FV1's ordering in `apps/fleet-web/src/push/push.ts`, under the draw lock and only while the retirement epoch it began in stands.
 - **What the count leaves out.** Where the copy lists a Mac that does not sync its tasks or its questions, the foot of that place's list names it: "‹Mac› does not sync its tasks to Fleet, so they are not here or in the icon's count."
 - Messages names `message` among its push kinds, so FV1's registration lists it at the next start with no new ask (R37 ruled which messages notify).
@@ -58,7 +58,7 @@ A lead from a channel or a thread carries where it came from in the history entr
 - Unread is the store's: a stream whose last number is past the member's mark. A stream of the owner's own replies (G8) is never unread and counts nowhere.
 - "Needs you" stands on a row while an unread message of it has an ask: by H5's own reader (`messageNotice`) over a body, the rule the push uses, never a second parser.
 - A message too large to send arrives as a stub, a title and a state with no text (H5's Bounds). It keeps its place in its stream, its body labelled as not available here, and takes "Needs you" only where its envelope carries the notice.
-- A private count is of messages, not of threads (H5's MS7): "‹n› messages on ‹Mac›, from private sessions".
+- A private session's messages are here like any other's (the hosted store's section 6, 2026-12-22); no line counts what is not sent, since nothing is held back.
 
 ### G6. What makes a message read
 

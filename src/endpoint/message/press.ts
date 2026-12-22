@@ -10,9 +10,8 @@
 //
 // The door is run once for a press; running it is the lookup (the door answers its kept verdict to the same line again,
 // whatever `press` holds), so the kind gives no `known` and no `stage`. **Nothing is started for a reply while the store
-// may not carry its session** (MS12): carried is MS5's first case, the endpoint holding the session's record, not
-// private, its owners resolving to between one and `STORE_OWNERS_MAX`; the door's verdict says more of a session than a
-// count, so a reply to a session that is not carried waits, and is applied if it is made public again. Carried is asked
+// may not carry its session** (MS12): carried is MS5's rule, the endpoint holding the session's record, its owners
+// resolving to between one and `STORE_OWNERS_MAX`; a reply to a session that is not carried waits. Carried is asked
 // once the machine's owners are read, again with the engine's judgment (`DoorContext.holds()`) in the step the command
 // starts, and once more in the step that makes a verdict the receipt, with sminos's link whole (`linked()`; before the
 // launch the engine's judgment asks it): a session no longer carried by then, or one whose records a link left behind,
@@ -33,7 +32,7 @@
 //
 // **A receipt leaves only while its session is carried**: it is given with its session as its `about`, which the road
 // keeps beside it, and `leaves(session)` (the kind's) asks "carried" and `linked()` again before each send of it, a
-// retry's and one after a restart's too, so a receipt queued before its session turned private waits, unsent.
+// retry's and one after a restart's too, so a receipt queued before its session's record left waits, unsent.
 //
 // **The hub's recorded time is its word, unsigned** (`DoorContext.recorded`): later than the machine's clock and
 // `STORE_CLOCK_MS`, the press waits before anything runs, said once by key, since that time becomes a kept reply's
@@ -48,7 +47,7 @@ export type MessagePressDeps = {
   /** MS2: the kind is on; off, every press is `switched-off`. */
   on: boolean;
   door: WordsDoor;
-  /** The endpoint's records; `linked()` false: they are what a link left behind, and prove nothing of a session's policy. */
+  /** The endpoint's records; `linked()` false: they are what a link left behind, and prove nothing of whose a session is. */
   records: { recordOf(session: string): SessionRecord | null; linked(): boolean };
   /** The machine's owners as member ids under the head held now, and whether that head still stands (no spine). */
   machineOwners(): { owners: Promise<readonly string[]>; stands(): boolean };
@@ -82,12 +81,12 @@ function verdictOf(stdout: string, key: string): WordsVerdict | null {
   return isWordsVerdict(parsed) && parsed.key === key ? parsed : null;
 }
 
-/** MS12's "carried" (MS5's first case): the endpoint holds `session`'s record, not private, its owners resolving under the machine's `owners` to between one and `STORE_OWNERS_MAX`. */
-export function carriedBy(records: { recordOf(session: string): SessionRecord | null }, session: string, owners: readonly string[]): boolean {
+/** MS5's rule, which is MS12's "carried": `session`'s owners, resolved under the machine's `owners`, where the endpoint holds its record and they are between one and `STORE_OWNERS_MAX`; else null. */
+export function carriedOwners(records: { recordOf(session: string): SessionRecord | null }, session: string, owners: readonly string[]): string[] | null {
   const record = records.recordOf(session);
-  if (record === null || record.access === 'private') return false;
+  if (record === null) return null;
   const resolved = resolveOwners(record.owners, owners);
-  return resolved.length >= 1 && resolved.length <= STORE_OWNERS_MAX;
+  return resolved.length >= 1 && resolved.length <= STORE_OWNERS_MAX ? resolved : null;
 }
 
 /** The `message` kind's `admit` and its door, over `deps.door`. */
@@ -133,8 +132,8 @@ export function messagePresses(deps: MessagePressDeps): { admit(press: Press): P
       const read = deps.machineOwners();
       const owners = await read.owners.catch(() => null);
       if (owners === null) return wait('owners-unread');
-      /** MS12: the store may carry things of the session now (MS5's first case), by the record and the owners as they are. */
-      const carried = (): boolean => read.stands() && carriedBy(deps.records, line.session, owners);
+      /** MS12: the store may carry things of the session now (MS5), by the record and the owners as they are. */
+      const carried = (): boolean => read.stands() && carriedOwners(deps.records, line.session, owners) !== null;
       const notCarried = (): DoorAnswer => {
         once(`${press.key}:carried`, `endpoint: the store's message press ${press.key} waits: its session is not one the store may carry now`);
         return wait('not-carried');
@@ -156,12 +155,11 @@ export function messagePresses(deps: MessagePressDeps): { admit(press: Press): P
         once(`${press.key}:0`, `endpoint: the store's words door printed no verdict of press ${press.key}'s line (exit 0); it waits`);
         return wait('no-verdict');
       }
-      // asked again in the step that makes the receipt, with no await between: a verdict says more of a session than a
-      // count, so none goes for a session that turned private (or was withdrawn) while the door ran; the door keeps it
-      // for the next try, should the session be carried again
+      // asked again in the step that makes the receipt, with no await between: none goes for a session that was withdrawn
+      // while the door ran; the door keeps its verdict for the next try, should the session be carried again
       if (!deps.records.linked()) {
-        // the records are what a link left behind: they cannot show the session has not turned private since
-        once(`${press.key}:linked`, `endpoint: the store's message press ${press.key} waits: sminos's link is not whole, so its session's policy cannot be told`);
+        // the records are what a link left behind: they cannot show whose the session is now
+        once(`${press.key}:linked`, `endpoint: the store's message press ${press.key} waits: sminos's link is not whole, so whose its session is cannot be told`);
         return wait('not-linked');
       }
       if (!carried()) return notCarried();

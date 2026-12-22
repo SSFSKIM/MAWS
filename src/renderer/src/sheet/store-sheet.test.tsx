@@ -22,7 +22,7 @@ const at = '2026-12-06T10:00:00.000Z';
 const MODEL = pinModel('answer-applied', 'before')!; // q1 queued under page-0201a001, q2 open
 const HIDING = pinModel('stopped-queue', 'before')!; // q1 queued, q2 hidden under page-1601d002, q3 open
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
-const copy = (extra: Partial<PartCopy> = {}): PartCopy => ({ listed: minutesAgo(1), heard: minutesAgo(1), gone: false, on: true, readOnly: false, set: 4, private: 0, ...extra });
+const copy = (extra: Partial<PartCopy> = {}): PartCopy => ({ listed: minutesAgo(1), heard: minutesAgo(1), gone: false, on: true, readOnly: false, set: 4, ...extra });
 const Q2: SheetLine = { v: 1, key: 'desk-0001', kind: 'answer', id: 'q2', revision: 1, picks: ['Yes'], text: '', by: 'desk' };
 const press = (standing: PressStanding, lines: SheetLine[] | null = [Q2], key = 'press-1'): StorePress<SheetLine> => ({ key, record: MODEL.session, recorded: at, lines, standing });
 

@@ -177,6 +177,8 @@ export function memoryFiles(store = new Map<string, string>()): OrgFiles & { sto
     read: async (name) => (store.has(name) ? (JSON.parse(store.get(name)!) as unknown) : null),
     write: async (name, value) => void store.set(name, JSON.stringify(value)),
     remove: async (name) => void store.delete(name),
+    text: async (name) => store.get(name) ?? null,
+    sweep: async () => {},
   };
 }
 
