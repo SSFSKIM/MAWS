@@ -1018,7 +1018,7 @@ describe('a press on a session’s row', () => {
     const before = useTranscriptStore.getState();
     const reachMessage = vi.fn(async () => {});
     const mark = (kind: 'essential_unread' | 'async_input', at: string, messageUuid: string) =>
-      attentionItem(HERE(), kind, at, { request: NO_REQUEST, anchor: { messageUuid: messageUuid as MessageUuid, blockIndex: 0, start: 0, end: 4 } });
+      attentionItem(HERE(), kind, at, { request: NO_REQUEST, anchor: { messageUuid: messageUuid as MessageUuid, blockIndex: 0, span: 0 } });
     act(() => {
       useLayout.getState().openTab({ kind: 'diagnostics' });
       useLayout.getState().openSession(OTHER());
