@@ -32,17 +32,6 @@ export function openRow(id: AppSessionId, { here = false }: { here?: boolean } =
     return true;
   };
   if (!waits) return open(id);
-  // Another machine's goes through its lane's opener whether its record is held or not: the opener also tries again for one
-  // whose stream has ended
-  const open = (session: AppSessionId): boolean => {
-    if (openListed(session, here ? { here } : undefined)) return true;
-    if (!heldHere(session)) return false;
-    useLayout.getState().openSession(session, here ? { here } : {});
-    return true;
-  };
-  if (here) return open(id);
-  const oldest = waitingItem(selectPendingOf(useAttention.getState(), id))?.oldest;
-  if (oldest === undefined || isBoardItem(oldest.id)) return open(id);
   const anchor = ownerAnchorOf(oldest);
   if (anchor !== null) {
     openAnchor(id, anchor, open);
