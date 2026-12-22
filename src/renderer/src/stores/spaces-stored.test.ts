@@ -93,6 +93,17 @@ describe('a layout this build wrote', () => {
     expect(state.panelParams).toMatchObject({ 'terminal:a1': { cwd: '/r' }, 'files:a2': { file: '/r/app.ts', line: 7 }, 'terminal:p1': { cwd: '/shared' } });
   });
 
+  // Acceptance 2, "and again after a restart": the home space was in front, though sessions had been shown before it.
+  it('opens the home space again when that was shown, the sessions shown before it still listed', async () => {
+    const store = lived();
+    store.getState().goTo(null);
+    const was = store.getState();
+    const { state, wrote } = await launch(saved(was));
+    expect([state.shown, state.recent, allTabs(state.main).map((tab) => tab.id)]).toEqual([null, [B, A], ['tasks:p2', 'diagnostics']]);
+    expect(drawn(state)).toEqual(drawn(was));
+    expect(wrote).toEqual([]);
+  });
+
   it('stores what its own schemas take, under keys the layout store takes', () => {
     const file = saved(lived().getState());
     for (const key of Object.keys(file)) expect(LayoutKeySchema.safeParse(key).success, key).toBe(true);
@@ -389,6 +400,19 @@ describe('taking turns with the build before spaces', () => {
     older.openSide(A, { id: 'files:again', toolId: 'files', pinned: false }, { file: '/r/notes.md', line: 1 });
     const { state } = await launch(older.leaves());
     expect(ids(state, A)).toEqual(ids(was, A));
+  });
+
+  it('nor one opened as a main tab there that a Files tab shows here, in either place', async () => {
+    for (const place of ['side', 'main'] as const) {
+      const store = lived();
+      store.getState().openSession(A);
+      if (place === 'main') store.getState().moveTo('files:a2', { place: 'main' });
+      const was = store.getState();
+      const older = olderLaunch(saved(was));
+      older.openMain(fileTab('/r/app.ts', A, 1) as OlderTab);
+      const { state } = await launch(older.leaves());
+      expect([state.shown, ids(state, A)], place).toEqual([A, ids(was, A)]);
+    }
   });
 
   it('a session removed while that build ran takes its space; a file it had opened goes to the space in front', async () => {
