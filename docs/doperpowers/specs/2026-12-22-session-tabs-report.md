@@ -95,11 +95,21 @@ Each line is a promise an older test held, and what holds now, under the binding
 
 ## Checks
 
-@@CHECKS@@
+On GitHub, 31 groups of app scenes were run on the branch after the review's fixes and the last large merge of `ux-renewal`:
+
+- [Run 51058242364](https://github.com/SSFSKIM/MAWS/actions/runs/51058242364) (`2a30b82fbf`): static, docs, probes and all four unit parts pass. Of 31 app groups 25 pass; six had a scene that failed.
+- Five of the six were scenes that still expected the older arrangement, or a test page or stand-in that did: `panel`, `cross-build`, `supervisor-daemon`, `remote`, `design`. They are repaired and pass: `panel` and `terminal` in [run 51069522958](https://github.com/SSFSKIM/MAWS/actions/runs/51069522958), `supervisor-daemon` and `cross-build` in [run 51106291713](https://github.com/SSFSKIM/MAWS/actions/runs/51106291713), which also passes static, unit and probes on `ccc467a325`, `design` and `remote` in [run 51126279403](https://github.com/SSFSKIM/MAWS/actions/runs/51126279403).
+- The sixth, `to-human`, had found a fault of this branch: a press on a waiting session's row went to its question and passed over a must-read left before it. It goes to the oldest again. It passes in [run 51133079756](https://github.com/SSFSKIM/MAWS/actions/runs/51133079756), with every unit part.
+
+Here, in the app, over throwaway profiles: [session-tabs.spec.ts](../../../e2e/session-tabs.spec.ts), ten scenes, all pass. The scenes that repaired a failure were each run here first.
 
 ## Not verified
 
-@@UNVERIFIED@@
+- **A first start over a copy of the owner's own profile.** The profile was out of bounds for this work. The first start is held by 60 random strips and by profiles the older build wrote.
+- **The older build from the time of stored splits** (the peer most of `cross-build`'s layout scenes ask for). GitHub runs the crossing with the build this branch starts from, so those scenes were rewritten and not run.
+- **The keyboard and VoiceOver, tried by a person.** The names and the roles are asserted; nothing was listened to.
+- **Two real machines.** The scenes with another machine run two apps on one Mac.
+- **The second run of each group on the small hosted Macs.** They were still in the queue when the rest was done, and were stopped.
 
 ## Review
 

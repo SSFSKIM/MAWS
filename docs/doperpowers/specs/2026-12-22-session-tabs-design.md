@@ -15,7 +15,7 @@ The approved drawing is [the clickable mockup](../../../mockups/session-tabs.htm
 - [x] (2026-12-22) M1 — the move, proved apart from the shell: a running terminal, a page with typed text and an editor moved three times with one mount and nothing lost but the scroll position, which the move now carries.
 - [x] (2026-12-22) M2 — a space per session, with the move in it.
 - [x] (2026-12-22) M3 — another session as a tab; moving between sessions.
-- [ ] Review (done, one wave of fixes: 42 findings, two logged), checks on GitHub, pictures (done).
+- [x] (2026-12-23) Review with one wave of fixes (42 findings, two logged), checks on GitHub, pictures.
 
 ## Words
 
