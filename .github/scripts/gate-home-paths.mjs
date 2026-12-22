@@ -31,10 +31,11 @@ export const PLACEHOLDERS = new Set([
 // `${…}` prefix, or a bracketed host, and is not a later segment of a relative path (`src//home/x`), so those are not it,
 // while `file:///Users/x` is. A local-file URI whose host is not empty (`file://localhost/Users/x`, `vscode://file/Users/x`)
 // is it too; an http(s) URL's path is not. A name starts with a letter, digit or underscore (so `/home/.claude` is not
-// one) and may carry dots and dashes inside.
+// one) and may carry dots and dashes inside. The lookahead comes first so that the lookbehinds, which read back to the last
+// slash or space, run only where a path can start: at every character of an inlined picture they took minutes.
 const WORD = String.raw`[\p{L}\p{N}_.~}\]-]`;
 const LOCAL_URI = String.raw`(?:file|vscode|vscode-insiders|cursor):\/\/[^\/\s]*`;
-const HOME_PATH = new RegExp(String.raw`(?:(?<!${WORD})(?<!${WORD}\/)|(?<=${LOCAL_URI}))\/(?:Users|home)\/([\p{L}\p{N}_][\p{L}\p{N}_-]*(?:\.[\p{L}\p{N}_-]+)*)`, 'gu');
+const HOME_PATH = new RegExp(String.raw`(?=\/(?:Users|home)\/)(?:(?<!${WORD})(?<!${WORD}\/)|(?<=${LOCAL_URI}))\/(?:Users|home)\/([\p{L}\p{N}_][\p{L}\p{N}_-]*(?:\.[\p{L}\p{N}_-]+)*)`, 'gu');
 
 // The dash-encoded form, which Claude Code gives a project's folder (`-Users-<name>-Developer-x`: each `/` and `.` of the path
 // becomes a dash) and recordings carry. The name cannot be told from the folders after it where it holds a dash, so the rest
