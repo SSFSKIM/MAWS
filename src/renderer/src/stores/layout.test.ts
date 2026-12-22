@@ -256,7 +256,7 @@ describe('layout store actions', () => {
     it('an open sidebar with nothing in it, which covers nothing, stays open', () => {
       const store = createLayoutStore();
       store.getState().goToChat(A);
-      expect(store.getState().regions).toBe(LAYOUT_DEFAULTS.regions);
+      expect(store.getState().regions).toEqual(LAYOUT_DEFAULTS.regions);
     });
   });
 

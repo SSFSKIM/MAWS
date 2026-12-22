@@ -62,7 +62,12 @@ const uncovered = (state: LayoutState) => conversationsDrawn(state).filter(({ co
  * session list, the toolbar), or in a place that shows no conversation, the only one in view, and none when two are. While
  * the Overview is open the keyboard is the Overview's, but where the right sidebar has it.
  */
-export function conversationWithKeyboard(state: LayoutState = useLayout.getState()): AppSessionId | null {
+export const conversationWithKeyboard = (state: LayoutState = useLayout.getState()): AppSessionId | null => holding(state, true);
+
+/** Whether a press that nothing on screen holds is for this conversation: only where it is in front in the place used last, however few are in view. */
+export const takesLoosePress = (session: AppSessionId): boolean => holding(useLayout.getState(), false) === session;
+
+function holding(state: LayoutState, onlyOne: boolean): AppSessionId | null {
   if (pageOpen(state)) return null;
   const active = document.activeElement;
   const holder = active === null || active === document.body || active.closest('[inert], [hidden], [aria-hidden="true"]') !== null ? null : active;
@@ -71,7 +76,7 @@ export function conversationWithKeyboard(state: LayoutState = useLayout.getState
   if (own !== undefined) return (own.composer ?? own.conversation) as AppSessionId;
   const inView = uncovered(state);
   const inPlace = holder === null || holder.closest(PLACES) !== null || holder.closest(OPEN_OVERLAY) !== null;
-  return (inPlace ? usedLast(state, inView) : null) ?? (inView.length === 1 ? inView[0]!.session : null);
+  return (inPlace ? usedLast(state, inView) : null) ?? (onlyOne && inView.length === 1 ? inView[0]!.session : null);
 }
 
 /** The conversation an act that stops and answers nothing is for (its message box, its menus, its find): the one with the keyboard, else the one in front in the place used last. */

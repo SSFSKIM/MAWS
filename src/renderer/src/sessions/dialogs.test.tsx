@@ -405,7 +405,7 @@ describe('dialogs', () => {
     });
 
     it('a question that took the sheet’s place: what the delete came to is said in a notice', async () => {
-      withMain({ 'session.deletions.preview': () => ({ transcript: null, subagents: 0, recordings: 0, paths: 0, store: '~/.claude' }), 'session.delete': () => ({ status: 'stop_unconfirmed' }) });
+      withMain({ 'session.deletions.preview': () => ({ transcript: null, subagents: 0, recordings: 0, paths: 0, store: '~/.claude' }), 'session.delete': () => ({ status: 'stop_unconfirmed', detail: 'still exiting' }) });
       useNotices.setState({ notices: [] });
       asking('go', () => {
         openDialog({ kind: 'confirm', title: 'Close?', body: '', confirmLabel: 'Close', destructive: true, answer: () => {} });

@@ -11,7 +11,7 @@ import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import { ARTIFACTS_TOOL_ID } from '@shared/maws/panes';
 import { ipc } from '../ipc/client';
 import { useLayout, type LayoutState } from '../stores/layout';
-import { activeTab, currentSet } from '../stores/layout-model';
+import { activeTab } from '../stores/layout-model';
 import { sessionOfSpace, spaceKeys, toolRefs } from '../stores/spaces';
 import { returnOverviewFocusTo } from '../overview/OverviewPanel';
 import { registerAction } from './actions-runtime';

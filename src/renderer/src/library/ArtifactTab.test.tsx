@@ -13,11 +13,11 @@ import type { LibraryRow } from '@shared/ipc/schema/library';
 import { registerShellActions } from '../app/shell-actions';
 import { Shell } from '../app/Shell';
 import { resetSlots } from '../app/slots';
-import { registerArtifactEditor, resetArtifactEditors, type ArtifactEditorProps } from '../artifacts/registry';
+import { artifactUnsaved, registerArtifactEditor, resetArtifactEditors, type ArtifactEditorProps } from '../artifacts/registry';
 import { requestCloseTab } from '../keymap/actions-runtime';
 import { editorHostOf, resetEditorHosts, useEditorHost } from '../panel/editor-host';
 import { registerUnsaved, useLayout } from '../stores/layout';
-import { artifactUnsaved, unsavedArtifactTab } from '../shell/unsaved';
+import { unsavedArtifactTab } from '../shell/unsaved';
 import { allTabs } from '../stores/layout-model';
 import { installFakeMain, ok } from '../test-support/code';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -189,6 +189,7 @@ describe('an artifact in a main tab', () => {
     const editor = testEditor();
     registerArtifactEditor('document', {
       ...editor,
+      unsaved: () => saved === 'unsaved',
       Main: function Edited({ scope, state }: ArtifactEditorProps<TestState>) {
         useEditorHost(scope, { title: 'Launch notes', saved });
         return <p>editing {state.artifactId}</p>;
@@ -398,8 +399,8 @@ describe('an artifact an agent deleted while it is open', () => {
   const DELETED_BY_AGENT = 'An agent deleted this artifact.'; // N152: the editor already shows it takes no edit
   const UNSENT = 'An agent deleted this artifact. Your last edit is not saved; restoring the artifact saves it.';
   afterEach(() => resetDeletedReplicas());
-  async function deletedWhileOpen() {
-    const editor = testEditor();
+  async function deletedWhileOpen(over: { unsaved?: () => boolean } = {}) {
+    const editor = { ...testEditor(), ...over };
     registerArtifactEditor('document', editor);
     render(<Shell />);
     act(() => openArtifactTab(A));
@@ -413,13 +414,14 @@ describe('an artifact an agent deleted while it is open', () => {
   const notice = () => document.querySelector<HTMLElement>('[data-artifact-deleted]');
 
   // Fix wave 4 (the panel's P1): the header says read-only, yet the replica keeps an edit the fence refused, so it counts as
-  // unsaved wherever the tab would go unasked (a removed session's: Binding 2)
+  // unsaved wherever the tab would go unasked (a removed session's: Binding 2): its state is asked, not its header
   it('counts as unsaved while the parked replica holds an edit the host never acknowledged', async () => {
-    await deletedWhileOpen();
+    let unsent = 0;
+    await deletedWhileOpen({ unsaved: () => unsent > 0 });
     const scope = { surface: 'main', space: HOME, tabId: TAB } as const;
-    expect(artifactUnsaved(scope, A, TEST_MACHINE)).toBe(false); // the header says nothing unsaved (a parked replica's says read-only)
-    act(() => noteDeletedReplica({}, A, TEST_MACHINE, 1));
-    expect(artifactUnsaved(scope, A, TEST_MACHINE)).toBe(true);
+    expect([editorHostOf(scope)!.saved, artifactUnsaved(scope)]).toEqual(['saved', false]);
+    unsent = 1;
+    expect([editorHostOf(scope)!.saved, artifactUnsaved(scope)]).toEqual(['saved', true]);
   });
 
   it('keeps the editor on screen under the notice; Undo restores it in place with the same state, and the notice goes', async () => {

@@ -174,7 +174,7 @@ describe('the close guard (F-I1)', () => {
   });
 
   it('waits for a live replica’s edits to be acknowledged, and asks once it loses the host instead', async () => {
-    const { set } = mount();
+    const { set, handle } = mount();
     act(() => set({ unsaved: 1 }));
     const acked = askEditorHostClose(SCOPE)!;
     act(() => set({ unsaved: 0 }));
@@ -182,7 +182,7 @@ describe('the close guard (F-I1)', () => {
     expect(useDialogs.getState().open).toBeNull();
     act(() => set({ unsaved: 1 }));
     const { unsaved } = createDesignSystemEditor({ host: () => host as unknown as ArtifactHost });
-    expect(unsaved!(opened), 'asked of the replica, not of the header').toBe(true);
+    expect(unsaved!({ handle: () => handle } as OpenedSystem), 'asked of the replica, not of the header').toBe(true);
 
     const lost = askEditorHostClose(SCOPE)!;
     act(() => set({ phase: 'off' }));

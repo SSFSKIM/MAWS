@@ -116,6 +116,8 @@ afterEach(() => {
 });
 
 const TAB = 'artifacts:test';
+// The Artifacts tab a session has, to ask of it what an open asked
+const useToolScope = (): EditorHostScope => ({ surface: 'panel', tabId: useLayout((s) => [...s.panelBySession.values()].flatMap(({ tabs }) => tabs).find((tab) => tab.toolId === ARTIFACTS_TOOL_ID)?.id ?? 'none') });
 const SCOPE: EditorHostScope = { surface: 'panel', tabId: TAB };
 
 const create = (params?: ArtifactsParams, appSessionId: AppSessionId | null = A) => {
@@ -503,7 +505,7 @@ describe('the record view', () => {
     const { handle } = await mount({ target: NOTES.id });
     await screen.findByText(`panel editor for ${NOTES.id} in panel:${TAB}`);
     function Asked() {
-      const request = useOpenRequest(OTHER.id, TEST_MACHINE, 'panel');
+      const request = useOpenRequest(OTHER.id, TEST_MACHINE, { surface: 'panel', tabId: TAB });
       return <p data-asked="">{request === null ? 'none' : JSON.stringify(request.at)}</p>;
     }
     render(<Asked />);
@@ -680,7 +682,7 @@ describe('openArtifactInPanel (M6b)', () => {
   beforeEach(() => resetOpenRequests()); // every open asks, the earlier cases' too
   afterEach(() => resetOpenRequests());
   function Request() {
-    const request = useOpenRequest(NOTES.id, TEST_MACHINE, 'panel');
+    const request = useOpenRequest(NOTES.id, TEST_MACHINE, useToolScope());
     return <p data-request="">{request === null ? 'none' : JSON.stringify(request.at)}</p>;
   }
   const asked = () => document.querySelector('[data-request]')!.textContent;
@@ -704,7 +706,7 @@ describe('openArtifactInPanel (M6b)', () => {
   // on it or already shows it; a later plain open supersedes it
   it('asks for the place a link names, beside the version, also of a tab already showing the artifact', () => {
     function Place() {
-      const request = useOpenRequest(NOTES.id, TEST_MACHINE, 'panel');
+      const request = useOpenRequest(NOTES.id, TEST_MACHINE, useToolScope());
       return <p data-place="">{request === null ? 'none' : JSON.stringify([request.at, request.location ?? null])}</p>;
     }
     const place = () => document.querySelector('[data-place]')!.textContent;

@@ -319,7 +319,7 @@ describe('shell renders the panel host in the region', () => {
       register(info.tool, probeTool('t').tool);
       renderShell();
       let id = '';
-      await hydrateHeld(bridge, () => void (id = panelHost.addTool('session-info', { appSessionId: A, params: 'p', activate: false })));
+      await hydrateHeld(bridge, () => void (id = panelHost.addTool('session-info', { appSessionId: null, pin: true, params: 'p', activate: false })));
       stopPersistence();
       expect(bridge.written('panel.pinned')).toEqual([ref(id, true), ref('t:pin00000', true)]);
       expect((bridge.written(`panel.${A}`) as PanelSessionState).activeTabId).toBe(id);

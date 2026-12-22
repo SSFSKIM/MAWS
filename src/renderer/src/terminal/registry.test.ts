@@ -770,7 +770,7 @@ describe('terminal registry lifecycle', () => {
     ipc.handlers['pty.idle'] = () => ({ idle: false });
     await expect(registry.idle(id)).resolves.toBe(false);
     expect(ipc.inputs('pty.idle')).toEqual([{ ptyId }]);
-    ipc.handlers['pty.idle'] = () => fail('unknown_command', 'unknown command pty.idle');
+    ipc.handlers['pty.idle'] = () => fail('internal', 'unknown command pty.idle');
     await expect(registry.idle(id)).rejects.toThrow('unknown command');
   });
 });

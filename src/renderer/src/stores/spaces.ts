@@ -563,7 +563,7 @@ export function handedOver<S extends Held>(state: S, from: AppSessionId, to: App
     );
     return withoutSession(joined.shown === from ? visit(joined, to) : joined, from);
   }
-  const renamed = <K extends string, V>(entries: Iterable<[K, V]>): [K, V][] => [...entries].map(([key, value]) => [key === from ? (to as string as K) : key, value]);
+  const renamed = <K extends string, V>(entries: Iterable<[K, V]>): [K, V][] => [...entries].map(([key, value]) => [(key as string) === from ? (to as string as K) : key, value]);
   const { stacks } = next.panelSurfaces;
   return settledAll({
     ...next,

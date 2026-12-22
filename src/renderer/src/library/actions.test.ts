@@ -194,7 +194,7 @@ describe('showing the main tab that already shows an artifact', () => {
     resetOpenRequests();
     openArtifactTab(A);
     const asked = renderHook(() => useOpenRequest(A, TEST_MACHINE, { surface: 'main', space: HOME, tabId: tabId({ kind: 'artifact', artifactId: A, machine: TEST_MACHINE }) }));
-    const other = renderHook(() => useOpenRequest(A, OTHER_MACHINE, 'main'));
+    const other = renderHook(() => useOpenRequest(A, OTHER_MACHINE, { surface: 'main', space: HOME, tabId: tabId({ kind: 'artifact', artifactId: A, machine: OTHER_MACHINE }) }));
     act(() => void showOpenArtifactTab(LOCAL_SESSION, A));
     expect(asked.result.current).toBeNull();
     act(() => void showOpenArtifactTab(LOCAL_SESSION, A, { block: 'b7' }));
