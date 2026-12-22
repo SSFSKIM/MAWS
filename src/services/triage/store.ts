@@ -15,6 +15,9 @@ interface Row { session: string; engine_session_id: SessionId | null; state: str
 const pending = (id: SessionId) => `unbound:${id}`;
 const HANDED_KEPT_MS = 30 * 86_400_000; // past the longest a hand-over file may wait
 const HIDDEN_KEY = 'triageHidden';
+// When a session taken as hidden counts as written: nobody knows when it was hidden, so any act of the person's is
+// later, one typed in a terminal before it was taken included, whichever of the two is read first.
+const HIDDEN_AT = new Date(0).toISOString();
 const UNTOUCHED: Omit<Triage, 'at'> = { state: 'none', until: null, covers: COVERS_NOTHING };
 
 const contentOf = (row: Row): Triage => {
@@ -127,7 +130,7 @@ export class TriageStore {
       if (act === null) return;
       const row = this.row(act.session);
       if (row !== null && Date.parse(act.at) < Date.parse(row.written_at)) return;
-      this.act(act, act.at, holds);
+      this.act(act, act.at, row?.written_at === HIDDEN_AT ? () => false : holds);
     });
   }
 
@@ -144,7 +147,7 @@ export class TriageStore {
     return this.db.transaction(() => {
       if (this.db.get('SELECT value FROM index_meta WHERE key = ?', HIDDEN_KEY) !== null) return false;
       this.db.run("INSERT INTO index_meta (key, value) VALUES (?, '1')", HIDDEN_KEY);
-      for (const { session, covers } of sessions) if (this.row(session) === null) this.write(session, { state: 'snoozed', until: null, at, covers }, null, at, null);
+      for (const { session, covers } of sessions) if (this.row(session) === null) this.write(session, { state: 'snoozed', until: null, at, covers }, null, HIDDEN_AT, null);
       return true;
     });
   }
