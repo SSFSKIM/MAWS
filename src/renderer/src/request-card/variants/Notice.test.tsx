@@ -14,6 +14,7 @@ import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { NoticeBody } from './Notice';
 import { connectWindowFocus } from '../../app/window-active'; // ticket 979
+import { ShownProvider } from '../../app/shown';
 import { REL } from '../../test-support/relative-time';
 import { accessibleDescription } from '../../test-support/accessible-text'; // board ticket 815
 
@@ -153,6 +154,22 @@ describe('an error notice', () => {
       await advance(3_000);
       expect(acknowledged(), 'nothing more once behind').toEqual(SEEN);
       off();
+    });
+
+    // The composer stays mounted under what covers the main area (the side column maximized, a sheet over it, a page)
+    it('covered at 1.5 s, the window still in front, the count stops; revealed, it starts afresh', async () => {
+      const notice = error();
+      const under = (shown: boolean) => <ShownProvider shown={shown}><NoticeBody item={notice} seenHere /></ShownProvider>;
+      const view = await act(async () => render(under(true)));
+      await advance(1_500);
+      await act(async () => void view.rerender(under(false)));
+      await advance(5_000);
+      expect(acknowledged(), 'nothing counts while covered').toEqual([]);
+      await act(async () => void view.rerender(under(true)));
+      await advance(1_900);
+      expect(acknowledged()).toEqual([]);
+      await advance(100);
+      expect(acknowledged()).toEqual(SEEN);
     });
 
     it('with the window behind at mount, it counts from when the window comes forward', async () => {

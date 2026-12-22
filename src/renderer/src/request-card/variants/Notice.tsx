@@ -12,6 +12,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import { waits } from '@shared/attention/kinds';
 import { PERMISSION_MODE_LABELS } from '@shared/sessions/permission-mode-labels';
 import { useNow } from '../../app/use-now';
+import { useShown } from '../../app/shown';
 import { isWindowActive, onWindowActivity } from '../../app/window-active'; // ticket 979
 import { ipc } from '../../ipc/client';
 import { useRemoteUnavailable } from '../../lane-b/remote-unavailable'; // P5 O7 M8
@@ -58,7 +59,8 @@ export function NoticeBody({ item, seenHere = false }: { item: AttentionItem; se
   // P5 O7 M8: an error of a session on another machine can't be acknowledged from here yet (lane-b/remote-unavailable.ts):
   // it isn't counted as seen, and Dismiss is greyed, saying why
   const unavailable = useRemoteUnavailable(item.appSessionId, 'attention.acknowledge');
-  useSeenWhileInFront(item, seenHere && isError && unavailable === null && waits(item));
+  const shown = useShown(); // the composer stays mounted under a side column or a page that covers it
+  useSeenWhileInFront(item, seenHere && shown && isError && unavailable === null && waits(item));
   return (
     <div className="flex flex-col gap-2">
       <p className="m-0 text-fg">{item.summary}</p>

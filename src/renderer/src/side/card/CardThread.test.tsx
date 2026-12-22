@@ -36,6 +36,7 @@ import { builder, request, tool, uuid } from '../../transcript/model/test-events
 import { SIDE_TOOL_ID } from '../actions';
 import { openComment, registerSidePane } from '../register';
 import { showSideChild, sidePaneOf, useSidePane } from '../store';
+import { ShownProvider } from '../../app/shown';
 import { CommentCardHost, type CardFrame } from './CardHost';
 import { useCommentCard } from './store';
 import { preloadOf } from '../../test-support/preload-of';
@@ -117,13 +118,12 @@ afterEach(() => {
 
 const FRAME: CardFrame = { scale: 1, offset: { x: 0, y: 0 }, key: 'k1', showVersion };
 
-function mount(frame: CardFrame = FRAME) {
-  return render(
-    <div className="relative">
-      <CommentCardHost subject="subject-1" hostId="h1" host="artifact-page" mode="panel" layout="anchored" accepts={() => true} frame={frame} visible />
-    </div>,
-  );
-}
+const hosted = (frame: CardFrame = FRAME) => (
+  <div className="relative">
+    <CommentCardHost subject="subject-1" hostId="h1" host="artifact-page" mode="panel" layout="anchored" accepts={() => true} frame={frame} visible />
+  </div>
+);
+const mount = (frame?: CardFrame) => render(hosted(frame));
 
 const card = () => document.querySelector<HTMLElement>('[data-comment-card]');
 const lineage = (): Lineage => ({ kind: 'side-thread', parentAppSessionId: PARENT, parentEngineSessionId: null, anchor: ANCHOR, openedBy: 'comment' });
@@ -134,6 +134,9 @@ const push = (events: SessionEvent[]) => act(() => fake.event('session.eventBatc
 // Pick, type the comment, Enter: the fork answers at once and the card turns into the thread.
 async function intoThread(frame?: CardFrame) {
   mount(frame);
+  await openThread();
+}
+async function openThread() {
   act(() => openCommentComposer(ANCHOR, { appSessionId: PARENT, placement: { kind: 'card', host: 'artifact-page', hostId: 'h1', rect: { x: 24, y: 0, width: 300, height: 90 } } }));
   await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), `${COMMENT}{Enter}`);
   await waitFor(() => expect(card()?.dataset.cardPhase).toBe('thread'));
@@ -573,6 +576,19 @@ describe('where the thread is drawn', () => {
     await intoThread();
     act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: child }));
     expect(useCommentCard.getState().open).toBeNull();
+  });
+
+  // A main tab's card stays mounted under a side column that covers the main area
+  it('withdraws its thread while its host is covered, and publishes it again once revealed', async () => {
+    const under = (shown: boolean) => <ShownProvider shown={shown}>{hosted()}</ShownProvider>;
+    const view = render(under(true));
+    await openThread();
+    expect(useCommentCard.getState().shownThread).toEqual({ parent: PARENT, child });
+    view.rerender(under(false));
+    expect(card()?.dataset.cardPhase, 'the card stays').toBe('thread');
+    expect(useCommentCard.getState().shownThread).toBeNull();
+    view.rerender(under(true));
+    expect(useCommentCard.getState().shownThread).toEqual({ parent: PARENT, child });
   });
 
   it('publishes its thread while on screen, and withdraws it when it closes', async () => {

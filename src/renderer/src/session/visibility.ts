@@ -1,5 +1,5 @@
 // Which sessions are on screen (residue *Unread*; §5.7): a session is visible while its tab is the active tab of a
-// pane, the main region is not covered by a maximized panel, the window has the focus (the in-app browser holding the
+// pane, the main region is not covered by a maximized panel or a sheet, the window has the focus (the in-app browser holding the
 // keys included: ../app/window-active.ts, ticket 979) and the page is visible. Every change
 // is reported to main as `session.setVisible`, which the source turns into the unread rule and `lastSeen`. A session
 // tab with no record yet (an unstarted session) is reported once its record arrives. E3: a side thread the Side pane
@@ -29,8 +29,8 @@ import { isRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { showRemote } from '../lane-b/remote-reading'; // P5 O8 M6a
 import { sideChildrenShown, useSidePane } from '../side/store'; // E3
 import { useCommentCard } from '../side/card/store'; // P2-E1
-import { panelInMain } from '../app/regions'; // P3-G
-import { openCardSession, useFloatingCard } from '../shell/floating'; // P3-G
+import { mainAreaOnScreen } from '../app/shell-view';
+import { cardHost, openCardSession, useFloatingCard } from '../shell/floating'; // P3-G
 
 export function visibleSessions(
   layout: LayoutState,
@@ -43,7 +43,8 @@ export function visibleSessions(
   const { main, regions } = layout;
   const context = surfaceSession(layout);
   const surfaces = surfaceTabs(layout, context);
-  if (surfaces.length === 0 || !panelInMain(regions)) {
+  const mainShown = mainAreaOnScreen(layout, window.innerWidth); // the shell's own reading: false under a sheet too
+  if (mainShown) {
     const set = currentSet(main); // W12: the strips show the current set
     const floated = floatingPane(set); // P4-B3: a pane that yielded into the split's card is not on screen; its card is
     set.panes.forEach((pane, i) => {
@@ -64,9 +65,9 @@ export function visibleSessions(
   // P2-E1 end
   // Peers M3: the peers whose conversation a Peers drill-in draws on screen (it publishes one only then)
   for (const peer of useCommentCard.getState().shownPeers.keys()) if (records.has(peer)) visible.add(peer);
-  // P3-G start: the session the open floating card draws (either card, P4-B3)
+  // P3-G start: the session the open floating card draws (either card, P4-B3); the split's is in the main area
   const floating = openCardSession(layout);
-  if (floating !== null && records.has(floating)) visible.add(floating);
+  if (floating !== null && (mainShown || cardHost(layout) !== 'split') && records.has(floating)) visible.add(floating);
   // P3-G end
   return visible;
 }
@@ -125,6 +126,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
   const offCard = useCommentCard.subscribe((state, before) => (state.shownThread !== before.shownThread || state.shownPeers !== before.shownPeers) && update()); // P2-E1; Peers M3: shownPeers
   const offFloating = useFloatingCard.subscribe((state, before) => state.closed !== before.closed && update()); // P3-G
   const offWindow = onWindowActivity(update);
+  window.addEventListener('resize', update); // a narrow window's side column is a sheet over main
   update();
   return () => {
     offLayout();
@@ -133,6 +135,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
     offCard(); // P2-E1
     offFloating(); // P3-G
     offWindow();
+    window.removeEventListener('resize', update);
     for (const id of reported) send(id, false);
     void client.invoke('attention.viewing', { appSessionId: null });
     tellOnScreen([]); // board 951

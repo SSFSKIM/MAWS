@@ -5,7 +5,7 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { useLayout } from '../stores/layout';
-import { surfaceTabs } from '../panel/surface-model';
+import { surfaceSession, surfaceTabs } from '../panel/surface-model';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
 import { connectVisibility } from './visibility';
@@ -170,6 +170,47 @@ describe('session visibility', () => {
       expect([sent().slice(1), viewing().slice(1)]).toEqual([[{ appSessionId: A, visible: false }], [{ appSessionId: null }]]);
       fake.event('attention.windowFocusChanged', { focused: true });
       expect([sent().slice(2), viewing().slice(2)]).toEqual([[{ appSessionId: A, visible: true }], [{ appSessionId: A }]]);
+    });
+
+    // Below 700 px the side column is a sheet over main, which is mounted, inert and covered (shell-view.ts,
+    // `mainAreaOnScreen`); the document's focus no longer says so while the sheet's own page holds the keys
+    describe('and the side column is a sheet over a narrow window', () => {
+      const width = window.innerWidth;
+      const resizeTo = (to: number) => {
+        window.innerWidth = to;
+        window.dispatchEvent(new Event('resize'));
+      };
+      afterEach(() => void (window.innerWidth = width));
+
+      it('the session it covers is neither visible, viewed nor on screen, and is all three again once the window is wide enough', () => {
+        const onScreen = () => fake.invoked('attention.onScreen').at(-1);
+        useLayout.getState().setPanel({ collapsed: false });
+        showSurface(A, 'browser');
+        keysTo('browser');
+        expect([sent().slice(1), onScreen()]).toEqual([[], { shown: [A] }]);
+        resizeTo(699);
+        expect([sent().slice(1), viewing().at(-1), onScreen()]).toEqual([[{ appSessionId: A, visible: false }], { appSessionId: null }, { shown: [] }]);
+        resizeTo(700);
+        expect([sent().slice(2), viewing().at(-1), onScreen()]).toEqual([[{ appSessionId: A, visible: true }], { appSessionId: A }, { shown: [A] }]);
+      });
+
+      it('covers the split’s open card with the panes, and not a thread the sheet itself draws', () => {
+        useLayout.getState().openSession(B, { split: true });
+        floatSplit(`session:${A}`);
+        const CHILD = at('app-child' as AppSessionId);
+        useSessions.setState({ records: new Map([[A, record(A)], [B, record(B)], [CHILD, record(CHILD)]]) });
+        useLayout.getState().setPanel({ collapsed: false });
+        const parent = surfaceSession(useLayout.getState())!; // the session the column follows
+        showSurface(parent, 'side');
+        showSideChild(parent, CHILD);
+        const visible = () => {
+          const last = new Map((sent() as { appSessionId: AppSessionId; visible: boolean }[]).map((entry) => [entry.appSessionId, entry.visible]));
+          return [...last].filter(([, shown]) => shown).map(([id]) => id).sort();
+        };
+        expect(visible()).toEqual([A, B, CHILD].sort());
+        resizeTo(699);
+        expect(visible()).toEqual([CHILD]);
+      });
     });
 
     it('is false while the page is hidden, whatever main says of the window', () => {
