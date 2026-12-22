@@ -269,6 +269,13 @@ const answered = (member: StoreMember, t: TaskMachine, key: string) => until(asy
 const receipt = (f: PressFate) => ('receipt' in f ? f.receipt : f);
 const refusal = (f: PressFate) => ('refusal' in f ? { refusal: f.refusal, ...(f.detail === undefined ? {} : { detail: f.detail }) } : f);
 const handed = (line: Record<string, unknown>) => `${JSON.stringify(line)}\n`;
+/** What the door was handed, each line less the time the hub recorded its press, which the machine adds (H8's T7). */
+const handedOf = (t: TaskMachine): string[] =>
+  t.acts().map((text) => {
+    const { press, ...line } = JSON.parse(text) as { press?: { at: string }; [field: string]: unknown };
+    expect(new Date(press!.at).toISOString()).toBe(press!.at);
+    return handed(line);
+  });
 
 
 // --- the clauses --------------------------------------------------------------------------------------------------
@@ -433,7 +440,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     const { [stale.key]: entry, ...earlier } = kept.applied as Record<string, { verdict: unknown }>;
     expect(earlier).toEqual(unpressed.applied);
     expect(entry?.verdict).toEqual(verdictOf('done-stale', stale.key));
-    expect(t.acts()).toEqual([handed(stale)]);
+    expect(handedOf(t)).toEqual([handed(stale)]);
     await copyWhen(t, (c) => taskOf(c, 't1')?.revision === 2 && taskOf(c, 't1')?.state === 'open', 'the revise read');
     expect(await deliveredSince(t, mark)).toBe(0);
 
@@ -450,9 +457,9 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     const applied = receipt(await answered(owner, t, doneKey));
     expect(applied).toEqual(verdictOf('done-current', done.key)); // word for word
     expect(applied).toMatchObject({ verdict: 'applied', told: 'next-start' });
-    expect(t.acts().slice(acts)).toEqual([handed(done)]);
+    expect(handedOf(t).slice(acts)).toEqual([handed(done)]);
     const closed = await copyWhen(t, (c) => taskOf(c, 't1')?.state === 'done', 'the task closed');
-    expect(taskOf(closed, 't1')!.outcomes).toMatchObject([{ kind: 'done', text: done.text }]);
+    expect(taskOf(closed, 't1')!.outcomes).toMatchObject([{ kind: 'done', text: done.text, press: { at: expect.any(String) } }]);
     expect(await deliveredSince(t, mark)).toBe(0);
 
     // 7 and 10: the owner reopens the closed task at the revision the copy shows: applied, open at the next revision,
@@ -484,7 +491,8 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     expect(isAnswered(await fate(owner, t, key))).toBe(false);
     await t.machine.start();
     expect(receipt(await answered(owner, t, key))).toEqual(verdictOf('done-current', done.key));
-    expect(t.acts()).toEqual([handed(done), handed(done)]); // handed again as the same text
+    expect(handedOf(t)).toEqual([handed(done), handed(done)]);
+    expect(t.acts()[1]).toBe(t.acts()[0]); // handed again as the same text, the time of the press in it
     expect(t.storeText()).toBe(firstApplied); // the task as the first application left it
     expect(t.store().tasks.t1).toMatchObject({ state: 'done', outcomes: [{ kind: 'done' }] });
   });
@@ -526,7 +534,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     t.stage('done-current');
     const done = pinLine('done-current');
     expect(receipt(await answered(owner, t, await press(owner, t, done)))).toEqual(verdictOf('done-current', done.key));
-    expect(t.acts()).toEqual([handed(done)]);
+    expect(handedOf(t)).toEqual([handed(done)]);
   });
 
   it('9: kept no longer than its Mac keeps it: a closed task lapses thirty days after it closed, a dropped one leaves at the next sync', async () => {
@@ -583,10 +591,10 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
       expect(app.welcomed()).toBe(true);
       app.ready();
       const open = await app.request('taskBoard.board', {}, 60_000);
-      expect(open.value).toEqual({ ok: true, board: t.printed('list'), files: true, defers: true, dismisses: true, links: true });
+      expect(open.value).toEqual({ ok: true, board: t.printed('list'), files: true, defers: true, dismisses: true, links: true, namesDeferral: true });
       expect((open.value as { board: { tasks: Array<{ id: string }> } }).board.tasks.map((task) => task.id)).toEqual(['t1', 't3']);
       const closed = await app.request('taskBoard.closed', {}, 60_000);
-      expect(closed.value).toEqual({ ok: true, board: t.printed('list', '--closed'), files: true, defers: true, dismisses: true, links: true });
+      expect(closed.value).toEqual({ ok: true, board: t.printed('list', '--closed'), files: true, defers: true, dismisses: true, links: true, namesDeferral: true });
       expect((closed.value as { board: { tasks: Array<{ id: string; state: string }> } }).board.tasks.map((task) => [task.id, task.state])).toEqual([['t2', 'declined']]);
     } finally {
       app.destroy();

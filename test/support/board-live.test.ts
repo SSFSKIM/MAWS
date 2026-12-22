@@ -839,7 +839,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     const pinned = pinnedSet(provenance);
     const own = JSON.parse(readFileSync(resolve(__dirname, '../fixtures/task-board/set/MANIFEST.json'), 'utf8')) as { version: number; digest: string };
     expect(pinned).toEqual({ set: own.version, digest: own.digest });
-    expect(pinned).toEqual({ set: 11, digest: 'a39d8ca5b04093714a0038407e6a338de11200299b820c0d28cdf4231ad6cd03' }); // B10's M2: the set B9's M1 published, after B10's M1's 10
+    expect(pinned).toEqual({ set: 12, digest: 'ced5bb212cb806b1c46115e67a35da1d8c39a155635385fac187b0b96b799c74' }); // the hosted store's H8, T7: the set its H6 published
     expect(() => pinnedSet('# nothing')).toThrow(/no version and digest/);
   });
 
@@ -857,7 +857,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     expect(releasedSetProblem(reader(7), '{', held)).toMatch(/MANIFEST\.json is not JSON/);
   });
 
-  it('takes a later set that keeps the pin’s acts under its own digest alone; none is named after set 11’s pin', () => {
+  it('takes a later set that keeps the pin’s acts under its own digest alone; none is named after set 12’s pin', () => {
     const later = { set: 8, digest: 'c'.repeat(64) };
     const held = [pin, later];
     expect(releasedSetProblem(reader(8), manifest(8, later.digest), held)).toBeNull();

@@ -1,7 +1,7 @@
 // A press's line (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T7; M2's "What it proves"): the kind
 // takes each act of its table and reads little more of a line, which the door reads all of. Lines are the pinned set's
-// examples (test/fixtures/task-board/set/examples/lines.json), and a `defer` and an `undefer` written as the set's
-// version 8 adds them.
+// examples (test/fixtures/task-board/set/examples/lines.json), and a `defer` and an `undefer` that name the deferral they
+// were drawn over, as a press of either must (the hosted store's H8, T7).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -15,8 +15,8 @@ const filesOf = (line: PressLine) => ((line.files as Array<{ id: string }> | und
 /** The press a page makes of one line: the task as its record, no bound, the files its line names. */
 const pressOf = (line: PressLine) => ({ record: line.task as string, bound: null, lines: [line], bytes: filesOf(line) });
 
-const DEFER = { v: 1, key: '0b0a0d00-0000-4000-8000-000000000001', act: 'defer', task: 't1', revision: 2, until: '2027-01-05' };
-const UNDEFER = { v: 1, key: '0b0a0d00-0000-4000-8000-000000000002', act: 'undefer', task: 't1', revision: 3 };
+const DEFER = { v: 1, key: '0b0a0d00-0000-4000-8000-000000000001', act: 'defer', task: 't1', revision: 2, until: '2027-01-05', deferral: null };
+const UNDEFER = { v: 1, key: '0b0a0d00-0000-4000-8000-000000000002', act: 'undefer', task: 't1', deferral: 't1.2' };
 
 describe('readPressLine (T7)', () => {
   it('takes each act of the table, with the door’s version it needs', () => {
@@ -25,7 +25,7 @@ describe('readPressLine (T7)', () => {
       const act = line.act as keyof typeof TASK_PRESS_ACTS;
       expect(readPressLine(pressOf(line))).toEqual({ key: line.key, act, task: line.task, files: [], needs: TASK_PRESS_ACTS[act] });
     }
-    expect(TASK_PRESS_ACTS).toMatchObject({ done: 1, reopen: 6, defer: 8, undefer: 8 });
+    expect(TASK_PRESS_ACTS).toMatchObject({ done: 1, reopen: 6, defer: 12, undefer: 12 });
   });
 
   it('takes a line that names files the press brings, in any order, and reads each as its id and name', () => {
@@ -39,6 +39,18 @@ describe('readPressLine (T7)', () => {
 
   it('leaves everything else of a line to the door: a member it does not know, a text past the pin’s bound', () => {
     expect(readPressLine(pressOf({ ...lineOf('done'), by: 'page', text: 'x'.repeat(20_000) }))).toMatchObject({ act: 'done' });
+  });
+
+  it('refuses a defer and an undefer that name no deferral, or none that reads, and any line that says when it was pressed (H8)', () => {
+    for (const line of [DEFER, UNDEFER]) {
+      const { deferral: _none, ...naming } = line;
+      expect(_none).toBe(line.deferral);
+      expect(readPressLine(pressOf(naming))).toBeNull();
+      for (const deferral of ['t1', 't1.0', '', 2, { outcome: 't1.2' }]) expect([deferral, readPressLine(pressOf({ ...line, deferral }))]).toEqual([deferral, null]);
+      for (const deferral of [null, 't1.2']) expect(readPressLine(pressOf({ ...line, deferral }))).toMatchObject({ act: line.act, needs: 12 });
+    }
+    // the time is the hub's to say and the machine's to give: a signed line that carries one could say any
+    for (const line of [lineOf('done'), DEFER]) expect(readPressLine(pressOf({ ...line, press: { at: '2026-12-05T10:00:00.000Z' } }))).toBeNull();
   });
 
   it('refuses a deliverer’s act, a line for another task, a key that is no UUID, and files that are not the press’s bytes', () => {

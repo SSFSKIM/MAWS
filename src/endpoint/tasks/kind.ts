@@ -83,6 +83,7 @@ import type { Hex64, Press, PressLine, StoreRecord } from 'org-protocol';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import { isAttachedKind } from '@shared/attached-files/linked';
 import { readStoreTask, TASK_KIND, TASK_PROJECTION, taskRecord, taskStub } from '@shared/task-store/records';
+import { SET_PRESSED } from '@shared/task-board/model';
 import { readPressLine } from '@shared/task-store/acts';
 import { TASK_STORE_TIMING, type TaskHanded, type TaskStoreOptions, type TaskWhole } from '@shared/task-store/source';
 import type { Members } from '../rl10/members';
@@ -157,13 +158,13 @@ const digest = (value: unknown): string => createHash('sha256').update(JSON.stri
 
 /**
  * What the board's door is handed for a press's line (T7): the line as JSON, one line, its keys as they travelled (the
- * door's digest sorts them). The only maker of the door's text. `recorded`, the hub's time of the press, and `set`, the
- * door's version, are for the pressed time, which H6's tasks gate brings at M7 (T8); neither is written before it.
+ * door's digest sorts them). The only maker of the door's text. From the set's version 12 the line says when it was
+ * pressed (T8, H8): `recorded`, the hub's clock at the press, last. An older door (`set`) refuses the whole call over a
+ * member it does not know, so it is handed the line alone. The time is outside the door's digest, so a press handed again
+ * after its sminos was updated is still the press the door answered.
  */
 export function doorText(line: PressLine, recorded: string, set: number): string {
-  void recorded;
-  void set;
-  return JSON.stringify(line);
+  return JSON.stringify(set >= SET_PRESSED ? { ...line, press: { at: recorded } } : line);
 }
 
 /** T9: what a run of the door comes to, for the line under `key`. */
