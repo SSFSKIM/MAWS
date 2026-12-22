@@ -9,7 +9,7 @@ import { askedAt, noteAsked } from '../../engine-surface/order';
 import { carryUndrawn, firstEngineNode, hasInk, type StyleProps } from '../../engine-surface/tree';
 import { bandRows } from './band-rows';
 
-type Box = Extract<SurfaceNode, { type: 'Box' }>;
+type Box = Extract<SurfaceNode, { type: 'Box' | 'Text' | 'div' | 'span' | 'b' }> & { type: 'Box' };
 type Button = Extract<SurfaceNode, { type: 'Button' }>;
 
 const MARGINS = ['margin', 'marginX', 'marginY', 'marginTop', 'marginBottom', 'marginLeft', 'marginRight'];

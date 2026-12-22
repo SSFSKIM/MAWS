@@ -50,7 +50,7 @@ describe('the main split drop edge beside session cards', () => {
     renderShell();
     const cards = screen.getByRole('complementary', { name: 'Session cards' });
     const regions = useLayout.getState().regions;
-    expect(content().style.paddingRight).toBe('304px');
+    expect(content().style.paddingRight).toBe('296px');
     const payload = transfer();
     drag('dragStart', sessionTab(), payload);
     expect(screen.getByTestId('drop-edge')).toBeTruthy();
@@ -60,7 +60,7 @@ describe('the main split drop edge beside session cards', () => {
     act(() => void window.dispatchEvent(new Event('dragend')));
     expect(screen.getByRole('complementary', { name: 'Session cards' })).toBe(cards);
     expect(cards.hidden).toBe(false);
-    expect(content().style.paddingRight).toBe('304px');
+    expect(content().style.paddingRight).toBe('296px');
     expect(currentSet(useLayout.getState().main).panes).toHaveLength(1);
 
     drag('dragStart', sessionTab(), payload);
@@ -70,7 +70,7 @@ describe('the main split drop edge beside session cards', () => {
     expect(currentSet(useLayout.getState().main).panes.map((pane) => pane.tabs.map((tab) => tab.id))).toEqual([[`session:${B}`], [`session:${A}`]]);
     expect(screen.queryByTestId('drop-edge')).toBeNull();
     expect(screen.getByRole('complementary', { name: 'Session cards' })).toBe(cards);
-    expect(content().style.paddingRight).toBe('304px');
+    expect(content().style.paddingRight).toBe('296px');
     expect(useLayout.getState().regions).toBe(regions);
   });
 
@@ -81,7 +81,7 @@ describe('the main split drop edge beside session cards', () => {
     drag('dragStart', sessionTab(), transfer());
     expect(screen.queryByTestId('drop-edge')).toBeNull();
     expect(cards.hidden).toBe(false);
-    expect(content().style.paddingRight).toBe('304px');
+    expect(content().style.paddingRight).toBe('296px');
   });
 });
 

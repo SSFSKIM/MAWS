@@ -159,7 +159,7 @@ it('says at the row’s own mount where a mod’s line ends it, and nothing wher
   const marked = { type: 'Box', props: { flexDirection: 'column' }, children: [native, { type: 'Text', children: ['mark'] }] };
   const fake = fakeClient({ 'session.ui.render': (ask: { component: string; props: { text?: string } }) => ({ hooked: true, rewritten: false, props: ask.props, tree: ask.props.text === 'Left alone.' || ask.props.text === 'Go on' ? native : marked }) });
   window.maws = fake.client as unknown as PreloadBridge;
-  useSessions.setState({ engine: new Map([[store.key, { ...status(store.key), uiSurface: { clientId: 'maws-main' } }]]) });
+  useSessions.setState({ engine: new Map([[store.key as AppSessionId, { ...status(store.key as AppSessionId), uiSurface: { clientId: 'maws-main' } }]]) });
   const drawn = async (find: (row: Row) => boolean) => {
     const row = store.rows().find(find)!;
     const answerActions = new AnswerActionsStore();

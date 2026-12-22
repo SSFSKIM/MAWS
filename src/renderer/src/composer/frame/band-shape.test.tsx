@@ -82,7 +82,7 @@ describe('a row of the band', () => {
 describe('several mods’ rows in one band', () => {
   const row = (name: string) => box({}, words(name), button(`${name} go`, {}, name));
   it('are each laid out alone, also with one hidden; a row with nothing in it holds its place', () => {
-    const band = (...rows: Kids) => shapedBand({ drawnBy: ['one', 'two', 'three'] }, box({ flexDirection: 'column' }, ...rows)) as Extract<SurfaceNode, { type: 'Box' }>;
+    const band = (...rows: Kids) => shapedBand({ drawnBy: ['one', 'two', 'three'] }, box({ flexDirection: 'column' }, ...rows)) as Extract<SurfaceNode, { type: 'fragment' }>;
     expect(band(row('one'), box({}), row('two')).children.map(parts)).toEqual([['one', 'one go'], [], ['two', 'two go']]);
     expect(band(row('one')).children.map(parts)).toEqual([['one', 'one go']]);
     // words of one mod are never drawn beside another's Buttons
