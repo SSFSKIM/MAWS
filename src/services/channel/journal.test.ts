@@ -4,6 +4,7 @@
 // (`record`). Each is recorded once (`UNIQUE(src)`), kept to the newest 2,000 per project and 30 days, and placed in its
 // project by sminos's id through the org-project join. A real index in a temporary directory; the engine host's events and
 // the services bus are stand-ins.
+import { ASYNC_RESULT } from '@shared/sheet/form';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -534,9 +535,13 @@ describe('the project channel journal', () => {
         toolResult(e, asked, 'toolu_sheet5', true, { content: [{ type: 'text', text: 'Added q9.' }] }),
         sheetCall(e, asked, 'toolu_sheet6', [sheetEntry('Denied?')]),
         sheetResult(e, asked, 'toolu_sheet6', 'The user doesn’t want to proceed with this tool use.'),
-        // today's form of the tool (`questions`) is no sheet call
+        // today's tool answered: in its own form, and given the sheet's; and another tool that holds `questions`
         toolUse(e, asked, 'toolu_today', SHEET_TOOL, { questions: [sheetEntry('Today’s form?')] }),
-        sheetResult(e, asked, 'toolu_today', 'Added q8.'),
+        sheetResult(e, asked, 'toolu_today', ASYNC_RESULT),
+        sheetCall(e, asked, 'toolu_today2', [sheetEntry('The sheet’s form?', ['a', 'b'])]),
+        sheetResult(e, asked, 'toolu_today2', `${ASYNC_RESULT}\nThis session has no question sheet now: its questions have no ids, and none can be revised or withdrawn.`),
+        toolUse(e, asked, 'toolu_other', 'mcp__other__quiz', { questions: [sheetEntry('Another tool’s?')] }),
+        sheetResult(e, asked, 'toolu_other', 'Added q8.'),
       ]);
       // a subagent's call, read the same way
       const sub = { parentToolUseId: 'toolu_task', agentId: 'agent-1' };
@@ -550,6 +555,30 @@ describe('the project channel journal', () => {
       expect(h.emitted).toHaveLength(3);
       await settled();
       expect(h.history({ project: 'proj-1' }).entries).toHaveLength(3); // the record holds no outcome
+    });
+
+    it('records a call of today’s form that the sheet answered as it records a sheet call: each added question once, under its sheet src, and its outcome once; a denied one records nothing', async () => {
+      const { appSessionId, engineSessionId: e } = h.session('proj-1');
+      const asked = iso(NOW - 60_000);
+      const change = 'This session\'s questions now go on the question sheet: this call returned at once; the answers reach you in a later message, so go on with what does not depend on them.';
+      const batch = [
+        toolUse(e, asked, 'toolu_crossed', SHEET_TOOL, { questions: [sheetEntry('Which backend?', ['Postgres', 'SQLite']), sheetEntry('Refused?', ['a', 'b']), sheetEntry('Which region?', ['eu', 'us'])], async: false }),
+        sheetResult(e, asked, 'toolu_crossed', `Added q1 (entry 1), q2 (entry 3).\nNot done: entry 2, the sheet holds 500 open questions.\n${change}`),
+        toolUse(e, asked, 'toolu_denied', SHEET_TOOL, { questions: [sheetEntry('Denied?', ['a', 'b'])] }),
+        toolResult(e, asked, 'toolu_denied', true, { content: [{ type: 'text', text: 'Added q9.' }] }),
+      ];
+      h.batch(appSessionId, batch);
+      h.batch(appSessionId, batch); // a replay
+      await settled();
+      const model = sheetModel(e, { closed: { q1: closed('answered', iso(NOW - 30_000), 'SQLite') } });
+      h.sheetChanged(e, appSessionId, model);
+      h.sheetChanged(e, appSessionId, model);
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.map(({ kind, text, choices, src }) => [kind, text, choices, src])).toEqual([
+        ['answered', 'SQLite', undefined, sheetSrc('proj-1', e, 'q1', 'answered')],
+        ['question', 'Which region?', ['eu', 'us'], sheetSrc('proj-1', e, 'q2', 'question')],
+        ['question', 'Which backend?', ['Postgres', 'SQLite'], sheetSrc('proj-1', e, 'q1', 'question')],
+      ]);
     });
 
     it('records each question’s outcome from the record, once: an answer pending as its picks and text, a dismissal; a closed one by its receipt, "Dismissed" or "Withdrawn"; at each change of the record', async () => {
