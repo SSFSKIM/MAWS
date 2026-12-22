@@ -3,6 +3,7 @@ import * as z from 'zod';
 import type { AgentId, AppSessionId } from '../../graph/ids';
 import type { MachineRef } from '../../machine/ref';
 import { BoardViewSchema, DEFAULT_BOARD_VIEW } from '../../task-board/view'; // the Task Board's B6 M4
+import { FRAME_FILES_MAX, FRAME_SOURCES_MAX } from '../../client-frame/protocol'; // the mod client repair's U5
 import { SEALED_DOCUMENT_MAX } from '../../sealed-frame/policy'; // the Task Board's B7
 import { fitsSealedDocument } from './layout'; // the Task Board's B7
 import { commands, DestinationSchema, StoredDestinationSchema, EMPTY_STRIP, events, ExportFolderSchema, LAYOUT_DEFAULTS, type LayoutMain, type LayoutMainV1, LayoutKeySchema, LayoutMainSchema, PanelActiveNoSessionSchema, PanelParamsSchema, PanelSurfacesSchema, LayoutRegionsSchema, PanelPinnedSchema, PanelSessionStateSchema, storedMain, storedMainSchema, storedPanelSurfacesSchema, storedRegionsSchema, type Strip, stripOf, type TabRef, TabRefSchema, type TabTarget, tabId, UsageBannersSchema, retiredFront, pageAtStart, type Destination, QuitWaitSchema, BtwSizeSchema, FILES_TREE_EXPANDED_MAX, FilesTreeSchema, WindowZoomSchema, ZOOM_MAX, ZOOM_MIN } from './layout'; // the Task Board's B3 M2: the destination's schemas; C7: UsageBannersSchema; C12: QuitWaitSchema; UX wave U13a: the strip
@@ -566,6 +567,15 @@ describe('layout value shapes', () => {
       'layout.openIn': 'main', // UX wave U6b-4a: the hand-off, after main's files.admit
       'layout.zoom': 'main', // UX wave U6b-5b: the window's zoom, stepped, returned to 100 % or read
     });
+  });
+
+  it('a code frame takes its modules by name, bounded together', () => {
+    const { input } = commands['layout.codeFrame'];
+    const file = (size: number) => ({ key: 'surface:///a.ts', source: 'a'.repeat(size) });
+    expect(input.safeParse({ files: [file(0)] }).success).toBe(true);
+    expect(input.safeParse({ files: [file(FRAME_SOURCES_MAX - 1), file(1)] }).success).toBe(true);
+    expect(input.safeParse({ files: [file(FRAME_SOURCES_MAX), file(1)] }).success).toBe(false);
+    for (const files of [[], Array.from({ length: FRAME_FILES_MAX + 1 }, () => file(0)), [{ key: '', source: '' }], [{ ...file(0), url: 'x' }]]) expect(input.safeParse({ files }).success).toBe(false);
   });
 
   // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, Interfaces §D): a file frame's issue,

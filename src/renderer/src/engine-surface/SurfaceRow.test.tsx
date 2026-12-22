@@ -240,7 +240,7 @@ describe('SurfaceRow outcomes', () => {
     expect(screen.getByText('native control').getAttribute('data-shortcuts')).toBe('off');
   });
 
-  it('a later Client fallback cannot steal the persistent native host from its engine slot', async () => {
+  it('a live drawing beside the engine slot leaves the persistent native host in it', async () => {
     render(<Row />);
     const client = { type: 'Client', props: { key: 'board', module: 'board.js' }, client: { plugin: 'probe' } };
     await reply(answer({ type: 'Box', children: [
@@ -250,10 +250,10 @@ describe('SurfaceRow outcomes', () => {
     expect(screen.getByRole('button', { name: 'native' }).closest('[data-surface="box"]')?.textContent).toBe('engine placementnative');
   });
 
-  it('Client falls back to native, not a feature-unavailable note', async () => {
+  it('a row drawn as a live drawing alone replaces the native one', async () => {
     render(<Row />);
     await reply(answer({ type: 'Client', props: { key: 'board', module: 'board.js' }, client: { plugin: 'probe' } }));
-    expect(screen.getByRole('button', { name: 'native' })).toBeTruthy();
-    expect(screen.queryByRole('note')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'native' })).toBeNull();
+    expect(document.querySelector('[data-surface="client"]')).toBeTruthy();
   });
 });

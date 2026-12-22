@@ -31,9 +31,9 @@ export function parseClientTree(text: string, plugin: string): ClientTree | null
   const handles: number[] = [];
   let nodes = 0;
   const clean = (node: unknown, depth: number): unknown => {
+    if (typeof node === 'string') return node;
     nodes += 1;
     if (nodes > CLIENT_LIMITS.nodes || depth > CLIENT_LIMITS.depth) throw new Refused();
-    if (typeof node === 'string') return node;
     if (!isRecord(node) || typeof node.type !== 'string' || !TABLE.has(node.type)) throw new Refused();
     const { type, props, hover, held, children } = node;
     const out: Raw = { type, ...(isRecord(props) && { props }) };
@@ -47,7 +47,7 @@ export function parseClientTree(text: string, plugin: string): ClientTree | null
     return out;
   };
   try {
-    const tree = parseTree(clean(raw, 1), LIMITS);
+    const tree = parseTree(clean(raw, 0), LIMITS);
     return tree === null ? null : { tree, handles };
   } catch (error) {
     if (error instanceof Refused) return null;
@@ -55,5 +55,5 @@ export function parseClientTree(text: string, plugin: string): ClientTree | null
   }
 }
 class Refused extends Error {}
-// ./tree.ts stops at its bounds, where these are what may still be drawn; it counts a fragment's worth more of characters
-const LIMITS = { nodes: CLIENT_LIMITS.nodes + 1, depth: CLIENT_LIMITS.depth + 1, chars: CLIENT_LIMITS.chars * 2 };
+// ./tree.ts counts a text as a node and a level, and a fragment's worth more of characters: past anything let through above.
+const LIMITS = { nodes: CLIENT_LIMITS.chars, depth: CLIENT_LIMITS.depth + 3, chars: CLIENT_LIMITS.chars * 2 };

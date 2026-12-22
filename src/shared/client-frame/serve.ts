@@ -23,9 +23,24 @@ const addressOf = (token: string): string => `${ARTIFACT_SCHEME}://${token}/`;
 
 /** The policy of every answer at the token's address: its own scripts, one worker, nothing else of any kind. */
 export const codeFramePolicy = (token: string): string =>
-  `sandbox allow-scripts; default-src 'none'; script-src ${addressOf(token)}; worker-src blob:; base-uri 'none'; form-action 'none'; webrtc 'block'`;
+  `sandbox allow-scripts; default-src 'none'; script-src ${addressOf(token)}; worker-src blob:; base-uri 'none'; form-action 'none'`;
 
-// The page's port is taken from the page alone. Whatever the worker says is passed on only as a string within the bounds,
+// The worker starts as a classic script that imports its own, and is sent nothing until that listens: Chromium refuses a
+// module worker from a blob of an opaque origin ("cross-origin redirects of the top-level worker script"). The page's
+// port is taken from the page alone. Whatever the worker says is passed on only as a string within the bounds, and one
+// that says too much is ended here, on this side of the page.
+const READY = 'ready';
+const SHELL_NAME = 'shell.js';
+const WORKER_NAME = 'worker.js';
+
+const addressOf = (token: string): string => `${ARTIFACT_SCHEME}://${token}/`;
+
+/** The policy of every answer at the token's address: its own scripts, one worker, nothing else of any kind. */
+export const codeFramePolicy = (token: string): string =>
+  `sandbox allow-scripts; default-src 'none'; script-src ${addressOf(token)}; worker-src blob:; base-uri 'none'; form-action 'none'`;
+
+// The worker starts as a classic script that imports its own: Chromium refuses a module worker from a blob of an opaque
+// origin ("cross-origin redirects of the top-level worker script"). The page's port is taken from the page alone. Whatever the worker says is passed on only as a string within the bounds,
 // and one that says too much is ended here, on this side of the page.
 const SHELL = String.raw`(() => {
   'use strict';
@@ -34,7 +49,8 @@ const SHELL = String.raw`(() => {
     if (event.source !== parent || event.data !== ${JSON.stringify(FRAME_HELLO)} || port !== null || !event.ports[0]) return;
     port = event.ports[0];
     const address = new URL(${JSON.stringify(WORKER_NAME)}, location.href).href;
-    const worker = new Worker(URL.createObjectURL(new Blob(['import ' + JSON.stringify(address)], { type: 'text/javascript' })), { type: 'module' });
+    const failed = '(error) => postMessage(JSON.stringify({ type: "failed", message: String(error) }))';
+    const worker = new Worker(URL.createObjectURL(new Blob(['import(' + JSON.stringify(address) + ').catch(' + failed + ')'], { type: 'text/javascript' })));
     let ended = false;
     const end = (type, message) => {
       if (ended) return;
@@ -42,12 +58,16 @@ const SHELL = String.raw`(() => {
       worker.terminate();
       port.postMessage(JSON.stringify({ type, message }));
     };
-    let heard = false;
+    let waiting = [];
     let since = 0;
     let count = 0;
     worker.onmessage = ({ data }) => {
       if (ended) return;
-      heard = true;
+      if (waiting !== null && data === ${JSON.stringify(READY)}) {
+        for (const held of waiting) worker.postMessage(held);
+        waiting = null;
+        return;
+      }
       const now = performance.now();
       if (now - since > 1000) { since = now; count = 0; }
       count += 1;
@@ -55,12 +75,16 @@ const SHELL = String.raw`(() => {
       else if (typeof data !== 'string' || data.length > ${MESSAGE_MAX}) end('over', 'it sent more at once than MAWS reads');
       else port.postMessage(data);
     };
-    // before its first word the worker did not start; after it, an error nobody caught is the module's own
+    // before it listens the worker did not start; after that, an error nobody caught is the module's own
     worker.onerror = (event) => {
       event.preventDefault();
-      if (!heard) end('failed', event.message || 'its code could not be started');
+      if (waiting !== null) end('failed', event.message || 'its code could not be started');
     };
-    port.onmessage = ({ data }) => { if (!ended) worker.postMessage(data); };
+    port.onmessage = ({ data }) => {
+      if (ended) return;
+      if (waiting !== null) waiting.push(data);
+      else worker.postMessage(data);
+    };
   });
 })();
 `;
@@ -105,7 +129,7 @@ const line = (...values) => {
   if (at - since > 1000) { since = at; lines = 0; }
   lines += 1;
   if (lines > ${LOGS_PER_SECOND}) return;
-  send({ type: 'log', text: values.map((value) => { try { return typeof value === 'string' ? value : stringify(value) ?? String(value); } catch { return '…'; } }).join(' ').slice(0, 500) });
+  send({ type: 'log', text: values.map((value) => { try { return typeof value === 'string' ? value : stringify(value) ?? String(value); } catch { return '[unreadable]'; } }).join(' ').slice(0, 500) });
 };
 
 const kept = new Set(${JSON.stringify([...KEPT, ...LANGUAGE])});
@@ -199,6 +223,7 @@ hear('message', (event) => {
     send({ type: 'fault', id: message.id, during: message.type, message: wordsOf(error) });
   }
 });
+tell(${JSON.stringify(READY)});
 `;
 
 const literal = (text: string): string => JSON.stringify(text);

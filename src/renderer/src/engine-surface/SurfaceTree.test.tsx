@@ -225,12 +225,6 @@ describe('SurfaceTree (R2)', () => {
     expect(frame.getAttribute('srcdoc')!.endsWith(svg)).toBe(true);
   });
 
-  it('a Client draws MAWS native rather than a deferred-feature note', () => {
-    setup({ type: 'Client', props: { key: 'board', module: 'hooks/board.tsx' }, client: { plugin: 'mods-probe' } });
-    expect(screen.queryByRole('note')).toBeNull();
-    expect(screen.getAllByText('MAWS own')).toHaveLength(1);
-  });
-
   it('a field keeps what was typed in it when the plugin draws another field before it', async () => {
     const fake = fakeClient({ 'session.ui.input': { handled: true, element: null, value: null } });
     const site: Site = { appSessionId: ID, component: 'AbovePrompt', instanceId: 'above-prompt', client: fake.client };
@@ -259,20 +253,15 @@ it('only the first engine node receives the native row, including duplicate refs
   expect(document.querySelector('[data-surface="box"]')?.textContent).toBe('MAWS ownmiddle');
 });
 
-it('native engine placement wins over Client fallbacks before or after it', () => {
+it('a live drawing takes no part in placing the native row', () => {
   const client = { type: 'Client', props: { key: 'board', module: 'board.js' }, client: { plugin: 'probe' } };
-  setup({ type: 'Box', children: [client, 'before slot', { type: 'engine', ref: 7 }, 'after slot', client] });
+  setup({ type: 'Box', children: [client, 'before slot', { type: 'engine', ref: 7 }, 'after slot'] });
   expect(screen.getAllByText('MAWS own')).toHaveLength(1);
-  expect(document.querySelector('[data-surface="box"]')?.textContent).toBe('before slotMAWS ownafter slot');
+  expect(screen.getByText('MAWS own').closest('[data-surface="client"]')).toBeNull();
+  cleanup();
+  setup({ type: 'Box', children: [client, 'alone'] });
+  expect(screen.queryByText('MAWS own')).toBeNull();
 });
-
-it('without an engine slot only the first Client draws native', () => {
-  const client = { type: 'Client', props: { key: 'board', module: 'board.js' }, client: { plugin: 'probe' } };
-  setup({ type: 'Box', children: [client, 'between clients', client] });
-  expect(screen.getAllByText('MAWS own')).toHaveLength(1);
-  expect(document.querySelector('[data-surface="box"]')?.textContent).toBe('MAWS ownbetween clients');
-});
-
 
 describe('accepted tree safety (FX1)', () => {
   it('fences a bounded source with many separate backtick runs without exhausting call arguments', () => {
