@@ -263,6 +263,84 @@ describe('the stored index through the service', () => {
     await expect.poll(() => loaded()).toMatchObject([{ kind: 'load', cause: 'fast', usable: 'prime' }]);
   });
 
+  // SI-5: what a drop costs the next show is what that show must parse, so the soft budget drops only what is cheap to show
+  describe('the soft budget (SI-5)', () => {
+    const SECOND = '33333333-3333-4333-8333-333333333333' as SessionId;
+    const suffix = row('u2', 'u1', 'x'.repeat(4096));
+    const budgets = () => service as unknown as { softBudget: number; softParse: number; indexBudget: number; releaseUnwanted(now: number): void; keepBudget(): void };
+    const history = (app: AppSessionId) => [...(service as unknown as { follows: Map<string, { follow: Follow; quiet: boolean }> }).follows.values()].find((e) => e.quiet && e.follow.appSessionId === app)?.follow;
+    const rest = (app: AppSessionId) => history(app)?.rest ?? 'dropped';
+    // Two history follows, OTHER's the least recently used, both dormant with every budget wide open
+    const dormantPair = async (before: () => Promise<void> = async () => {}) => {
+      await fixture.addTranscript('/work', SECOND, [first.replaceAll(ID, SECOND)]);
+      await service.scan([]);
+      await service.bind([{ appSessionId: OTHER, sessionId: SECOND }]);
+      const shown = new Set([APP, OTHER]);
+      let changed!: () => void;
+      service.watchInterest({ set: () => new Set([APP, OTHER]), shown: () => shown, onChange: (listener) => { changed = listener; return () => {}; } });
+      await service.eventsSnapshot(OTHER, null, {}, true);
+      await service.eventsSnapshot(APP, null, {}, true);
+      await store.settled();
+      await before();
+      budgets().softParse = 1024;
+      const hide = async (app: AppSessionId) => {
+        shown.delete(app);
+        changed();
+        budgets().releaseUnwanted(Date.now() + 1_000_000);
+        await expect.poll(() => rest(app)).toBe('dormant');
+      };
+      await hide(OTHER);
+      await new Promise((resolve) => setTimeout(resolve, 5)); // a later usedAt
+      await hide(APP);
+      return { show: (app: AppSessionId) => { shown.add(app); changed(); } };
+    };
+
+    it('drops the index whose checkpoint covers it, though a less recently used one would have to be read again; its next show loads', async () => {
+      const { show } = await dormantPair(async () => {
+        await store.remove({ path: join(dirname(real), `${SECOND}.jsonl`), sessionId: SECOND, role: 'history', agentId: null, parentToolUseId: null }, 'refusal');
+      });
+      budgets().softParse = 1; // OTHER has no checkpoint, so any of its bytes is too much to parse again
+      budgets().softBudget = 1;
+      budgets().keepBudget();
+      expect([rest(APP), rest(OTHER)]).toEqual(['dropped', 'dormant']);
+      readProbe();
+      show(APP);
+      await expect.poll(() => loaded()).toMatchObject([{ role: 'history', kind: 'load', cause: 'fast', suffixBytes: 0 }]);
+    });
+
+    it('keeps an index that has read far past its checkpoint, until the hard budget', async () => {
+      await dormantPair(async () => {
+        await fixture.appendLines(path, [suffix]);
+        await history(APP)!.poke();
+      });
+      expect(store.lookup(key(true))!.end).toBeLessThan((await stat(path)).size - 1024);
+      budgets().softBudget = 1;
+      budgets().keepBudget();
+      expect([rest(APP), rest(OTHER)]).toEqual(['dormant', 'dropped']);
+      budgets().indexBudget = 1;
+      budgets().keepBudget();
+      expect(rest(APP)).toBe('dropped');
+    });
+
+    it('counts no checkpoint while the store is off', async () => {
+      await dormantPair();
+      service.switchStore(false);
+      budgets().softParse = 1;
+      budgets().softBudget = 1;
+      budgets().keepBudget();
+      expect([rest(APP), rest(OTHER)]).toEqual(['dormant', 'dormant']);
+    });
+
+    it('drops nothing under the soft budget, and only the least recently used until it is met', async () => {
+      await dormantPair();
+      budgets().keepBudget();
+      expect([rest(APP), rest(OTHER)]).toEqual(['dormant', 'dormant']);
+      budgets().softBudget = Object.values(history(APP)!.indexReport()!.bytes).reduce((sum, bytes) => sum + bytes, 0);
+      budgets().keepBudget();
+      expect([rest(APP), rest(OTHER)]).toEqual(['dormant', 'dropped']);
+    });
+  });
+
   it('the runtime switch skips reads and writes until turned back on', async () => {
     await seed();
     service.switchStore(false);

@@ -89,6 +89,11 @@ export const FOLLOW_RELEASE_MS = 2 * 60_000;
 // (B-11), and the page cache's cap in charged bytes (§5; at least twice the hard window, 32 MiB). Planning values: the
 // spec's author sets them at the hold after M1c's measured reading, each one line here.
 export const INDEX_BUDGET_BYTES = 256 * 1024 * 1024;
+// The stored index's stage 2 (its spec, SI-5): past this, the dormant indexes whose next show has little to parse go
+// first, since a checkpoint covers them or their transcript is short. INDEX_BUDGET_BYTES then holds for the rest, whose
+// drop costs a whole read. And how much is little: 16 MiB parses in about 110 ms.
+export const INDEX_SOFT_BUDGET_BYTES = 64 * 1024 * 1024;
+export const INDEX_SOFT_PARSE_BYTES = 16 * 1024 * 1024;
 export const PAGE_CACHE_BYTES = 64 * 1024 * 1024;
 // IX-30: the bytes the first windows' pins hold together, outside the page cache's cap (follow-index.ts `PinBudget`)
 export const PIN_BUDGET_BYTES = 32 * 1024 * 1024;
@@ -320,6 +325,8 @@ export class FsService {
   private readonly pageCache: PageCache;
   private readonly pins: PinBudget; // IX-30
   private readonly indexBudget: number;
+  private readonly softBudget = INDEX_SOFT_BUDGET_BYTES; // SI-5
+  private readonly softParse = INDEX_SOFT_PARSE_BYTES;
   private overBudget = false; // the last budget pass ended over it with nothing dormant left to drop (counted once)
   // IX-18: the follows read again because their index threw, until that read is through (its rebuild, §10)
   private readonly indexErrors = new Set<string>();
@@ -996,12 +1003,14 @@ export class FsService {
   }
 
   /**
-   * The transcript index's budget (§8, B-11): with the dormant history indexes together over INDEX_BUDGET_BYTES by their
-   * own reports (B-16), they are dropped, least recently used first, until they are not; each drop counted, logged with
-   * its session's tag and the bytes it freed, and stopped as a release stops a follow, so the next show reads the
-   * transcript again. A follow that is reading, following, reloading or waking is never dropped. With every live history
-   * index together over the budget and nothing dormant left, nothing is dropped and the excess is counted, once until
-   * they are back under it (a diagnostic: what shown sessions hold is not the budget's to drop).
+   * The transcript index's budgets (§8, B-11; the stored index's SI-5). With the dormant history indexes together over
+   * INDEX_SOFT_BUDGET_BYTES by their own reports (B-16), those whose next show has little to parse (`toParse`) are
+   * dropped; with what is left over INDEX_BUDGET_BYTES, any of them. Each pass takes the least recently used first and
+   * stops once within its budget; each drop is counted, logged with its session's tag and the bytes it freed, and stopped
+   * as a release stops a follow, so the next show loads its checkpoint or reads the transcript again. A follow that is
+   * reading, following, reloading or waking is never dropped. With every live history index together over
+   * INDEX_BUDGET_BYTES and nothing dormant left, nothing is dropped and the excess is counted, once until they are back
+   * under it (a diagnostic: what shown sessions hold is not the budget's to drop).
    */
   private keepBudget(): void {
     const history = (entry: FollowEntry) => entry.quiet && entry.agentId === null;
@@ -1019,12 +1028,17 @@ export class FsService {
     }
     dormant.sort((a, b) => a.entry.usedAt - b.entry.usedAt);
     let left = dormant.length;
-    for (const { key, entry, bytes } of dormant) {
-      if (dormantTotal <= this.indexBudget) break;
-      dormantTotal -= bytes;
-      left -= 1;
-      this.evict(key, entry, bytes, 'for the budget');
-    }
+    const shrink = (budget: number, may: (entry: FollowEntry) => boolean) => {
+      for (const { key, entry, bytes } of dormant) {
+        if (dormantTotal <= budget) break;
+        if (this.follows.get(key) !== entry || !may(entry)) continue; // gone in the pass before, or not this pass's
+        dormantTotal -= bytes;
+        left -= 1;
+        this.evict(key, entry, bytes, 'for the budget');
+      }
+    };
+    shrink(this.softBudget, (entry) => this.toParse(entry) <= this.softParse);
+    shrink(this.indexBudget, () => true);
     // the diagnostic (every live history index together over the budget, none dormant left) is read only when no dormant
     // index is left, the only case it can be true in: the awake indexes' reports are taken then and not otherwise
     let total = 0;
@@ -1040,6 +1054,13 @@ export class FsService {
       this.log(`[fs] transcript indexes over the budget with none dormant: ${total - this.indexBudget} bytes past it`);
     }
     this.overBudget = over;
+  }
+
+  // SI-5: the bytes a drop would make the next show parse again: all this follow has read past the checkpoint a cold open
+  // could load. What was written since it slept is left out: a wake would read that too.
+  private toParse({ follow, producer, sessionId }: FollowEntry): number {
+    const stored = producer && this.storeRefusal(follow.appSessionId, sessionId) === null ? this.stored?.storedEnd(producer) : undefined;
+    return follow.readTo - (stored ?? 0);
   }
 
   // B-11: a dormant index dropped for the budget, its follow stopped as a release stops one

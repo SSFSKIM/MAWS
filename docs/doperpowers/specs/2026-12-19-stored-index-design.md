@@ -28,6 +28,7 @@ Since the parent landed, a follow holds an index of its transcript (about a tent
 - [x] (2026-12-21) M4: the measured readings, the author's bars, and the landing (review at high). Both `e2e:load-diag` runs (50747378561, 50756214182) meet every bar; whole-branch review at high; gated (class 1a, `unit:darwin`, `e2e:desk-web`, `e2e:load-counts`). The landing is the architect's.
 - [x] (2026-12-21) Stage 1 landed on master as `9939dfd50` (PR #1209).
 - [x] (2026-12-22) Stage 3's fold-input version read and dropped (SI-4).
+- [ ] (2026-12-22) Stage 2: the soft budget is built with unit tests (SI-5). Its measured reading (Acceptance 7) is owed.
 
 ## Terms
 
@@ -275,7 +276,7 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
 
 - **No wire change.** The store is internal to the engine host. `WIRE_MINOR`, `fs.*` and `session.*` keep their schemas, and what a follow sends is the parent's B-13.
 - **Not agents' transcripts, nor tail-first follows** (SB-2). An agent's follow is keyed by more than the path (SB-5), and is left for later.
-- **Stage 2, not built here:** lowering `INDEX_BUDGET_BYTES` on a measured reading, since an eviction then costs only a load. After that, if a measured switch back shows no loading state, dormant indexes can move from memory to disk.
+- **Stage 2:** a second, lower budget for the dormant indexes that are cheap to show again (SI-5 below). Moving every dormant index to disk is not built: SI-5 says why.
 - **Stage 3, not built here:**
   - loading a checkpoint in the other role, so that a resume's finished event-follow read serves the history follow after it (ticket 1176 item 2, the finished-read case);
   - ~~the fold-input version in place of the build identity (SB-6a)~~: dropped on its reading, SI-4 below.
@@ -290,6 +291,17 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
   | 3 days | 8 | 8 | 8 | 5 |
 
   *Why dropped:* even on the last column, which assumes the index work is over, most updates that drop the store today still would at two or three days apart. What a kept store saves is one first read of about a second for a very long session, once per update. In exchange, every later change to how transcripts are read would rest on the hash's list of inputs being complete, and a gap in that list shows old history silently. *Reconsider when* the mapping and the follower have gone several weeks without a change. If an update's first opens are ever a felt cost, the route that helps every update is to rebuild the recently used sessions' checkpoints while the host is idle; it needs no weaker version rule, and it costs one parse of each, which is why it is not built without evidence of the wait.
+- **SI-5. A soft budget for what is cheap to show again** (2026-12-22, stage 2; amends the parent's B-11, IX-21 and IX-22). Two budgets are weighed on the same sum, the dormant history indexes' reports:
+  - over `INDEX_SOFT_BUDGET_BYTES` (64 MiB), the least recently used dormant indexes go first among those whose next show would parse at most `INDEX_SOFT_PARSE_BYTES` (16 MiB);
+  - if the rest is still over `INDEX_BUDGET_BYTES` (256 MiB, unchanged), the least recently used of any kind go, as before.
+
+  *What a show would parse* is what the follow has read past the end of the checkpoint a cold open could load now, by the store's catalog. With no such checkpoint it is everything the follow has read. What was written after the follow slept is not counted, since a wake reads that too. The catalog is a hint: a load that then fails its check reads again from nothing, as any does (SB-18).
+
+  *Why not one lower number.* A checkpoint is taken only at a first read's end (SB-1), so an index in memory is often ahead of its stored copy, and may have none: its session was short when it was first read, its fold was disqualified (SB-16), or its write was refused. A lower number for all would turn those switch backs into whole reads (about 2.0 s for 300 MiB) that do not happen today. The two that matter most are a session that grew long while the engine host stayed up, and one that has worked for a long time since it was resumed.
+
+  *What it costs a person.* From stage 1's readings: a parse is about 6.6 ms per MiB, and a checked load of the 300 MiB session took 284 to 298 ms with 1 MiB to parse. With the full 16 MiB that is about 400 ms (an estimate), against about 41 ms from click to live from memory. It is paid by the least recently used sessions only, and only past 64 MiB. The rows drawn before stay on screen while the read runs, for the 16 transcripts last left (`DETACHED_KEPT`), and an empty pane shows its spinner after half a second (`QUIET_MS`). So the load itself shows no loading state up to about 400 MiB of transcript; past that, an empty pane may show the spinner briefly.
+
+  *What it saves.* At most 192 MiB, and only when the unshown tabs' indexes pass 64 MiB: about 650 MiB of transcript as dense as the scene's. Below that nothing changes. 64 MiB holds two of the scene's 300 MiB sessions, or six of its 100 MiB ones. *Lost:* a lower soft budget, or every dormant index on disk. The scene's own dormant indexes sum to 30 to 40 MiB, about the 30 MiB floor under which the load work builds nothing. In exchange every switch back after the grace would cost a load's CPU (about 250 ms), and a rewrite of the checkpoint (27.5 MiB for the longest) whenever the transcript had grown.
 - **Not the encoder's cost** (ticket 1176 item 3). That stays the cost of each transcript's one parse per build.
 - **U-6** (the parent) no longer bears on correctness here, since the check is exact. Its finding could only argue for relaxing SB-9, and that goes back to the owner.
 
@@ -400,6 +412,11 @@ As in the parent (B-17), a session is named only by its probe tag, never by an i
    - `unit:darwin` for the benches and the real exclusion mark.
 
    The other measured groups (`e2e:load`, `e2e:load-stress`, and the `e2e:load-ab*` groups, which need a peer build) are not required. M4's changes leave their paths unchanged.
+
+7. **The soft budget (SI-5), measured in `e2e:load-diag`.** Which index goes is held by unit tests (`service-store.test.ts`, *the soft budget*). The scene's dormant indexes are under 64 MiB, so the budget itself drops nothing there; the eviction seam drops an index through the same path, and gives the two sides of the trade. The bars are proposed before the run:
+   - *The delay.* `checkedLoad`'s click to live is at most 500 ms, the half second before a quiet spinner shows. Acceptance 5's bars hold again.
+   - *The memory.* `memory.json`'s engine host at `index-dropped` holds at least 20 MiB less physical footprint than at `index-dormant` (the `late` readings, each after a forced collection), where the dropped index's own report is about 30 MiB. Under that, the budget bounds a report and not the memory, and SI-5 goes back to its author.
+   - *Nothing else moved.* The five ordinary cycles are still hits, and the run's only evictions are the seam's.
 
 **Verification call (the one entry at authoring):**
 - `doperpowers:adversarial-reviewer` gives one independent spec review of the architecture, and one of the execution section's buildability, in the same round.

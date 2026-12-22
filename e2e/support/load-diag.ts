@@ -83,7 +83,9 @@
 //               around its last-resort collection), the regions again as that reading appears and 60 s later, with the
 //               idle collector's own collections around them from each one's log. Once after the settle, before the first
 //               replay (`fresh`); once after retention (`loaded`: the same processes, unless one was replaced, which the
-//               pid and process start on every step show); once at the end of the follow-release launch. Every step read
+//               pid and process start on every step show); once at the end of the follow-release launch, and there on each
+//               side of the seventh cycle's eviction (`index-dormant`, `index-dropped`: what a dropped index gives back,
+//               the stored index's SI-5). Every step read
 //               is kept, a failed one with a code, and nothing is asserted. memory.json holds numbers and codes alone
 //               (DL-12): footprint's rows summed into fixed buckets (v8, VM tag 255; partitionAlloc, 253; otherAppTags;
 //               malloc; images; other) and the probe's reply as its known numbers. footprint's text, the reply and the
@@ -439,7 +441,7 @@ const STORE_APPEND_BYTES = 1_048_576;
  * `beforeEviction` runs once the fifth cycle is through and before the sixth begins, and the step's counters are read
  * there too, so what was read after five cycles before the eviction cycle existed is still read after five.
  */
-async function followRelease(scene: Scene, write: (name: string, body: unknown) => void, beforeEviction: () => Promise<void>, o: { storeReadings?: boolean } = {}): Promise<void> {
+async function followRelease(scene: Scene, write: (name: string, body: unknown) => void, beforeEviction: () => Promise<void>, o: { storeReadings?: boolean; memoryAround?: (side: 'dormant' | 'dropped') => Promise<void> } = {}): Promise<void> {
   const longest = scene.sessions.find((s) => s.role === 'resumed' && s.transcriptMiB === 300);
   if (longest === undefined) throw new Error('followRelease: the scene has no session resumed from the 300 MiB transcript');
   const bundles = mainBundles();
@@ -548,6 +550,8 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
       // probe drops the session's dormant index as the budget drops one, and logs it; then the quiet before the click
       // probe drops the session's dormant index as the budget drops one, and logs it; then the quiet before the click. A
       // seam that drops nothing leaves `eviction` null, and the cycle is invalid for it rather than the step lost
+      // SI-5: the seventh cycle, whose switch back is timed by nothing, reads the host's memory on each side of the drop
+      if (cycle === 7) await o.memoryAround?.('dormant');
       const askedAt = Date.now();
       writeRequest(scene.probeDir, INDEX_EVICT_REQUEST_FILE, longest.id);
       const dropped = await until(() => evictedAfter(hostLines(), longest.id, askedAt - SEC), 30 * SEC, 'the dormant index was not dropped within 30 s of the eviction request').catch(() => null);
@@ -555,6 +559,7 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
         // the stored index's checked-load cycle: the controlled append once nothing follows the transcript, before the
         // quiet, which then runs from the append
         if (cycle === 8) appended = { at: Date.now(), ...appendLoadTurns(longTranscriptPath(scene, 300), STORE_APPEND_BYTES) };
+        if (cycle === 7) await o.memoryAround?.('dropped');
         await sleep(Math.max(dropped.at, appended?.at ?? 0) + EVICTION_QUIET_MS - Date.now());
         evicted = { ...dropped, quietMs: Date.now() - dropped.at };
       }
@@ -941,7 +946,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     await buildLoad(release, o);
     await sleep(60 * SEC); // a settle, as the main launch's
     // the memory point after the five ordinary cycles, before the eviction cycle, as it was read before that cycle existed
-    await followRelease(release, write, () => memoryAt(release, 'after-follow-release', 'diag-release'), { storeReadings: true });
+    await followRelease(release, write, () => memoryAt(release, 'after-follow-release', 'diag-release'), { storeReadings: true, memoryAround: (side) => memoryAt(release, `index-${side}`, 'diag-release') });
   } finally {
     leftover = await release.close();
   }

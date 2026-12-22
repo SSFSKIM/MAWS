@@ -100,6 +100,13 @@ export class StoredIndex {
     }
   }
 
+  // SI-5: where a cold open of this follow would start parsing, 0 with no checkpoint it could load. The catalog's word, so
+  // a hint: the open that follows checks the file itself.
+  storedEnd({ key, owner }: Producer): number {
+    const header = this.active ? this.store.lookup(key) : null;
+    return header?.appSessionId === owner ? header.end : 0;
+  }
+
   checkpoint(producer: Producer, result: CheckpointResult): void {
     if (result.kind === 'refused') {
       if (result.reasons.some((why) => ['reload', 'lost', 'short', 'interrupted', 'absent'].includes(why))) this.remove(producer, 'refusal');

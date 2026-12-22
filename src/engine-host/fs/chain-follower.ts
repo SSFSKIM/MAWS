@@ -1414,6 +1414,11 @@ export class ChainFollower {
     return this.bytesRead;
   }
 
+  // How far into the file this reading has come: what a wake reads on from, and what a cold open would read up to (SI-5)
+  get readTo(): number {
+    return this.core.offset;
+  }
+
   // A reload is reading the file again now (IX-17). Not the state: one abandoned leaves it `reloading` while the rows it
   // would have replaced stand, readable and checked (B-8), until the next sync.
   get reloading(): boolean {

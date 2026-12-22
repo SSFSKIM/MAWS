@@ -653,6 +653,11 @@ export class Follow {
     return this.follower.readSoFar;
   }
 
+  // How far into the file the follower has read (SI-5)
+  get readTo(): number {
+    return this.follower.readTo;
+  }
+
   get rest(): FollowRest {
     return this.follower.rest;
   }
