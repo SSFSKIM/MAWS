@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
-import { cardColumnShown, shellGeometry } from './shell-geometry';
+import { cardColumnShown, narrowAutomatic, shellGeometry } from './shell-geometry';
 import { shellGeometryOf } from './shell-view';
 import { useLayout } from '../stores/layout';
 import { A, mainShowing, ref, resetPanelStores } from '../test-support/panel';
@@ -72,6 +72,9 @@ describe('the optional surface geometry', () => {
     expect(shellGeometry(regions, 1440, true, false, { wide: null, narrow: 300 }).panel).toBe(300);
     expect(shellGeometry(regions, 1440, true, false, { wide: 500, narrow: null }).panel).toBe(360);
     expect(shellGeometry(regions, 1440, true, true, { wide: 500, narrow: null }).panel).toBe(500);
+    // a pull request in view asks for more, until the person sets the width
+    const pull = narrowAutomatic([{ id: 'pull-request:a', toolId: 'pull-request', pinned: false }]);
+    expect([shellGeometry(regions, 1440, true, false, AUTO, pull).panel, shellGeometry(regions, 1440, true, false, { wide: null, narrow: 300 }, pull).panel]).toEqual([520, 300]);
     expect(shellGeometry(regions, 1440, true, false, { wide: null, narrow: 380 }).panel).toBe(380); // 380 is no longer automatic
   });
   it('temporarily yields the sidebar at 900, restoring the same width when the surface closes', () => {

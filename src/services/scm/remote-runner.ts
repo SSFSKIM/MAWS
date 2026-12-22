@@ -18,7 +18,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { RemotePlan, ScmRemoteLast, ScmRemoteOutput, ScmRunStarted } from '@shared/ipc/schema/scm';
 import { execGit, GIT_TIMEOUT_MS, spawnGit, type ExecFileFn, type GitRun } from '../git/runner';
 import { Work } from '../work';
-import { childEnvironment } from './remote-env';
+import { childEnvironment } from '@shared/host/remote-env';
 import { refusal } from './validate';
 
 export const REMOTE_TIMEOUT_MS = 120_000;

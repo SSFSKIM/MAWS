@@ -18,6 +18,7 @@ import { answersOf } from '../owner/answer';
 import { COMMAND_NAME_OPENING, LOCAL_COMMAND_OUTPUT_OPENINGS, TYPED_COMMAND } from '../wire/local-command';
 import { quotesGrant } from './grant';
 import { BASH_INPUT_OPENING, PLAN_LEAD } from './host-prompts';
+import { PULL_TELL_CLOSING } from './pull-tell';
 
 /** A reader's work, as the save rule meters it: a constant's search one native pass over the text. */
 export type FormWork = { steps: number };
@@ -60,6 +61,7 @@ export const COMPOSED_FORMS: readonly ComposedForm[] = [
   { what: 'the echo of a `!` command and its output (engine-host/bash-mode.ts)', claims: holds(BASH_INPUT_OPENING), forSaves: true, forGrants: true },
   { what: 'a side question promoted to a thread, the model’s answers in it (anchor/message.ts `promotionMessage`)', claims: holds(PROMOTION_HEAD), forSaves: true, forGrants: true },
   { what: 'a relay to an agent or a peer (renderer tools/agents/model/relay.ts)', claims: holds(RELAY_CONTINUE), forSaves: true, forGrants: true },
+  { what: 'what happened to a pull request, told to a session (main/pulls/tell.ts)', claims: holds(PULL_TELL_CLOSING), forSaves: true, forGrants: true },
   { what: 'a slash command as the engine records it (ruling C)', claims: holds(COMMAND_NAME_OPENING), forSaves: true, forGrants: true },
   // UX wave U1c, the review round's R4: a command's output is the command's words, not the person's; for saves as the `!`
   // echo is, the same fail-closed direction (a text holding one names no path). One native pass for the four openings

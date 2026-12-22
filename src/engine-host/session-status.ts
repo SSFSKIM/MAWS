@@ -8,6 +8,7 @@
 // turn edges, the Stop callback and the durable crons' file, read at each Stop and at a resume's launch.
 import { PERMISSION_MODES, type AutoModeRefusalCode, type PermissionMode } from '@shared/graph/enums';
 import type { EventId, TaskId } from '@shared/graph/ids';
+import { pullOfUrl, withCreated, type CreatedPull } from '@shared/graph/pull-request';
 import type { LaunchSpec } from '@shared/engine/launch-spec';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { InitializeResponse, McpStatusResponse, ReloadPluginsResponse } from '@shared/wire/control';
@@ -34,7 +35,7 @@ type Gateway = Omit<EngineSessionStatus['gateway'], 'mode'>;
 export type TrackedStatus = Pick<
   EngineSessionStatus,
   'engineState' | 'activity' | 'permissionMode' | 'prePlanMode' | 'fastMode' | 'plugins' | 'pluginErrors' | 'pluginWarnings' | 'backgroundTasks' | 'mcpServers' | 'heldPeerMessages' | 'memory'
-  | 'pluginsObservedAt' /* P2-A */ | 'published' /* P5 E312 */ | 'tell' /* the direct tell */
+  | 'pluginsObservedAt' /* P2-A */ | 'published' /* P5 E312 */ | 'created' | 'tell' /* the direct tell */
 > & { gateway: Gateway; resolvedModel: string | null; engineVersion: string | null; work: NonNullable<EngineSessionStatus['work']> /* P5 O2 M2 */ };
 
 const FAST_MODE_STATES = ['off', 'cooldown', 'on'] as const;
@@ -94,6 +95,7 @@ export class SessionStatusTracker {
   backgroundTasks: EngineSessionStatus['backgroundTasks'] = [];
   heldPeerMessages: EngineSessionStatus['heldPeerMessages'] = [];
   published: EngineSessionStatus['published'] = undefined; // P5 E312: the last code_change_published
+  private created: readonly CreatedPull[] = []; // the pull requests it created, each on its own
   memory: EngineSessionStatus['memory'] = { rssKiB: null, treeRssKiB: null, sampledAt: null }; // the published sample (M10)
   sampledMemory: EngineSessionStatus['memory'] = { rssKiB: null, treeRssKiB: null, sampledAt: null }; // perf-under-load M10: the latest
   peakTreeRssKiB: number | null = null;
@@ -140,6 +142,7 @@ export class SessionStatusTracker {
       backgroundTasks: this.backgroundTasks.map((t) => ({ ...t })), mcpServers: this.mcpServers.map((s) => ({ ...s })), heldPeerMessages: this.heldPeerMessages.map((m) => ({ ...m })), memory: { ...this.memory },
       work: this.work.snapshot(), // P5 O2 M2
       ...(this.published && { published: { ...this.published } }), // P5 E312
+      ...(this.created.length > 0 && { created: this.created.map((pull) => ({ ...pull })) }),
       ...(this.tell && { tell: true as const }), // the direct tell
     };
   }
@@ -391,7 +394,11 @@ export class SessionStatusTracker {
         this.peerMessageHold(frame, at);
         return;
       case 'code_change_published': // P5 E312: a subagent's too, since the checkout is the session's
-        if (typeof frame.url === 'string') this.published = { url: frame.url, action: str(frame.action), at };
+        if (typeof frame.url === 'string') {
+          this.published = { url: frame.url, action: str(frame.action), at };
+          const pull = frame.action === 'created' ? pullOfUrl(frame.url) : null;
+          if (pull !== null) this.created = withCreated(this.created, [{ ...pull, at }]);
+        }
         return;
     }
   }

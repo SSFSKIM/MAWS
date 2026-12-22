@@ -223,7 +223,8 @@ function SheetLink({ href, children }: ComponentProps<'a'> & ExtraProps): ReactN
           href={action.url}
           onClick={(event) => {
             event.preventDefault();
-            scope?.host.openLink(action.url);
+            if (event.metaKey) scope?.host.openLink(action.url, { external: true });
+            else scope?.host.openLink(action.url);
           }}
         >
           {children}
