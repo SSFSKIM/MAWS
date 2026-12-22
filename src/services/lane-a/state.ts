@@ -43,7 +43,8 @@ export type MainTool = { tool: string; input: unknown; running: boolean };
 export class SessionFold {
   private mainTurns = new Set<string>();
   private unknown = false;
-  private model: string | null = null; // the session's as it started (the snapshot's `sessionInfo`, a session's start)
+  // The session's as it started (the snapshot's `sessionInfo`, a session's start), or as `read status` last said it.
+  private model: string | null = null;
   // What the main loop's latest request ran on (its `step start`, the bridge's override applied): the only word of a
   // `/model` or `/effort` typed in the terminal, which no event of its own reports. Kept across a fresh stream's
   // snapshot, whose `sessionInfo` the bridge read when it loaded.
@@ -75,6 +76,18 @@ export class SessionFold {
     for (const s of (snap.settled as Event[] | undefined) ?? []) if (typeof s.request === 'string') this.remember(settledOf(s, this.session));
     const moved = record(info?.moved);
     this.movedTo = moved === null ? null : movedOf(moved, null); // a snapshot without it: a process that holds the session
+  }
+
+  /** Whether the session's model is known only as its bridge read it when it loaded: no request has run since that this fold saw. */
+  get modelIsLoads(): boolean {
+    return this.ran === null;
+  }
+
+  /** The model `read status` answered (the engine's own word now); whether the state changed. A request seen meanwhile names its own. */
+  modelNow(model: string): boolean {
+    if (this.ran !== null || this.model === model) return false;
+    this.model = model;
+    return true;
   }
 
   // One event; whether the state changed. A main-loop tool call or result moves only `mainTool()`, which the state leaves

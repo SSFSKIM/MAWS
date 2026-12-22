@@ -1,8 +1,8 @@
 // A thinking block as a row (in a turn without tools, or beside work that is not a run) and as a thought line inside a
 // run: a disclosure reading the live thinking label while it streams (W8: the CLI's tier, effort and time, under Codex's
 // shimmer) and `Thought for {t}` after, its text bounded when open. A thought with no text has nothing to open: its
-// label starts where a line with a chevron starts its label (UX wave U2, decision 12). A completed block with neither
-// text nor a recorded second has no row outside a run (derive.ts, groups.ts).
+// label starts where every line of a run starts its text, and a chevron follows it, as a run line's does. A completed
+// block with neither text nor a recorded second has no row outside a run (derive.ts, groups.ts).
 import { liveBlockBuffer, useTranscriptStore } from '../../../stores/transcript';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 import { DisclosureBody } from '../../../ui/disclosure';
@@ -37,15 +37,15 @@ export function ThoughtLine({ id, turnId, live, text, fallback = '', ms, clock }
   if (shown.trim() === '') {
     return (
       <div className="transcript-thinking">
-        <span className="transcript-disclosure"><span className="transcript-chevron" aria-hidden="true" />{label}</span>
+        <span className="transcript-disclosure">{label}</span>
       </div>
     );
   }
   return (
     <div className="transcript-thinking">
       <button type="button" className="transcript-disclosure" aria-expanded={open} onClick={toggle}>
-        <Chevron />
         {label}
+        <Chevron />
       </button>
       <DisclosureBody open={open}>
         <div className="transcript-thinking-text">{shown}</div>
