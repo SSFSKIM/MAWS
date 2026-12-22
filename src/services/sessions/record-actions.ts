@@ -40,8 +40,13 @@ export async function archiveRecord(s: Setup, appSessionId: AppSessionId, opts: 
   if (opts.eligible && !(await opts.eligible())) return { status: 'skipped_ineligible' };
   if ((await reservationOf(s.dispatch, appSessionId)) !== null) {
     if (opts.onlyIfIdle) return { status: 'skipped_live', holder: { kind: 'self' } };
-    const stopped = await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive', ...(opts.unlessWorking && { ifIdle: true }) });
-    if (stopped.skipped) return { status: 'skipped_live', holder: { kind: 'self' } };
+    if (opts.unlessWorking) {
+      const ended = await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive', unlessWorking: true }).catch((error: unknown) => {
+        if (error instanceof HostError && error.code === 'invalid_input') return { exited: false }; // a host of the build before cannot say
+        throw error;
+      });
+      if (!ended.exited) return { status: 'skipped_live', holder: { kind: 'self' } };
+    } else await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive' });
   }
   // the session runs under another record's process, whose work this one cannot answer for
   else if (opts.unlessWorking && verdict.live === 'self') return { status: 'skipped_live', holder: verdict.holder };

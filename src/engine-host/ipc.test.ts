@@ -1408,7 +1408,7 @@ describe('session.stop { ifIdle } stops only a process that could end without lo
 });
 
 // The attention sidebar: a person's archive ends a process that only waits, and no work.
-describe('session.stop { reason: archive, ifIdle } ends only a process that waits for the next prompt', () => {
+describe('session.stop { unlessWorking } ends only a process that waits for the next prompt', () => {
   const CRON = { id: 'c1', schedule: '0 9 * * *', recurring: true, prompt: 'Report' };
   const live = async (id: AppSessionId) => {
     let transport!: ScriptedTransport;
@@ -1418,7 +1418,7 @@ describe('session.stop { reason: archive, ifIdle } ends only a process that wait
     });
     await host.call('session.launch', { spec: spec({ appSessionId: id }) });
     await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-    return { host, transport, archive: () => host.call('session.stop', { appSessionId: id, reason: 'archive', ifIdle: true }), now: () => host.statuses(id).at(-1)! };
+    return { host, transport, archive: () => host.call('session.stop', { appSessionId: id, reason: 'archive', unlessWorking: true }), now: () => host.statuses(id).at(-1)! };
   };
   const tasks = (list: { task_id: string; task_type: string; description: string; ambient?: boolean }[], uuid: string) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: list, uuid, session_id: 's' });
   const SKIPPED = { exited: false, code: null, signal: null, skipped: true };
@@ -1452,6 +1452,14 @@ describe('session.stop { reason: archive, ifIdle } ends only a process that wait
     expect(await archive()).toEqual(SKIPPED);
     expect(transport.requestsOf('end_session')).toHaveLength(0);
     expect(now().process).toBe('ready');
+  });
+
+  it('leaves one a person’s message is on its way to, though no turn is open yet', async () => {
+    const { host, transport, archive } = await live('app-steer' as AppSessionId);
+    const steering = host.call('session.steer', { appSessionId: 'app-steer' as AppSessionId, content: 'and the tests', priority: 'next' });
+    expect(await archive()).toEqual(SKIPPED);
+    await steering;
+    expect(transport.requestsOf('end_session')).toHaveLength(0);
   });
 
   it('leaves one with a schedule', async () => {
