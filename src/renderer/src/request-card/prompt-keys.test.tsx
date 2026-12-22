@@ -599,7 +599,9 @@ describe('the refusals that stand', () => {
     const { prompt } = scene();
     await mount([prompt]);
     arm();
-    const holding = (focusedPane: 0 | 1) => act(() => useLayout.setState((l) => ({ main: { ...l.main, focusedPane } }) as never));
+    // Diagnostics beside the chat, in a pane of its own
+    const other = { tabs: [{ id: 'diagnostics', kind: 'diagnostics' as const, pinned: false }], activeTabId: 'diagnostics' };
+    const holding = (focusedPane: 0 | 1) => act(() => useLayout.setState((l) => ({ main: { ...l.main, panes: [l.main.panes[0], other], focusedPane } }) as never));
     holding(1);
     focusNothing();
     await pressAll(document.body);
