@@ -2707,6 +2707,24 @@ describe('a turn-bound Stop refused part-way (RW1 delayed controls)', () => {
     expect(wrote.t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting', state: 'queued' }] });
   });
 
+  it('refused because the process crashed: the queue stays paused, as after any crash with messages waiting', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.send('waiting');
+    const b = binding();
+    const land = gateNextSave(t.store);
+    const stopping = t.queue.stop({ hold: true, stands: b.stands }, async () => {});
+    await flush();
+    b.ended();
+    t.h.turn = false;
+    const exited = t.queue.onProcessExited('crash');
+    land();
+    await expect(stopping).rejects.toThrow(STALE);
+    await exited;
+    expect(t.writes).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: true, entries: [{ content: 'waiting', state: 'queued' }] });
+  });
+
   // The hold's deadline can win against a cancel still out: whatever that cancel then answers settles the refused Stop
   const pastDeadline = async (cancelled: boolean) => {
     const t = await harness({ holdAllDeadlineMs: 1 });

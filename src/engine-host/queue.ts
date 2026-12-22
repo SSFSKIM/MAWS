@@ -902,6 +902,7 @@ export class MessageQueue {
       return Promise.resolve();
     }
     this.settleAfterExit();
+    if (reason === 'crash' || reason === 'unknown') this.provisional = false; // RW1: a bound Stop's pause is the exit's from here
     // only when something is left to hold back: a paused empty queue would silently hold the resumed session's next queue
     if ((reason === 'crash' || reason === 'unknown') && !this.paused && this.entries.length > 0) this.pauseFor('exit'); // C7: through pauseFor
     return this.persist();
