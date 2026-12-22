@@ -150,7 +150,7 @@ describe('queuedWords', () => {
 
 describe('behindLine (KS3, S9)', () => {
   const now = Date.parse('2026-12-06T12:00:00.000Z');
-  const copy = (extra: Partial<PartCopy>): PartCopy => ({ listed: null, heard: null, gone: false, on: true, readOnly: false, set: 4, private: 0, ...extra });
+  const copy = (extra: Partial<PartCopy>): PartCopy => ({ listed: null, heard: null, gone: false, on: true, readOnly: false, set: 4, ...extra });
   const ago = (ms: number) => new Date(now - ms).toISOString();
 
   it('says nothing of a copy whose machine called a minute ago, whatever the copy’s own time', () => {

@@ -7,11 +7,11 @@ import type { CopiedPress, MachineCopy } from '../store/copy';
 import { partsOf, unitPresses } from './parts';
 
 const kind = (name: string, status: StoreIndexKind['status'], extra: Partial<StoreIndexKind> = {}): StoreIndexKind =>
-  ({ kind: name, form: 'whole', records: [], listed: '2026-12-05T09:00:00.000Z', status, private: 2, ...extra }) as StoreIndexKind;
+  ({ kind: name, form: 'whole', records: [], listed: '2026-12-05T09:00:00.000Z', status, private: 0, ...extra }) as StoreIndexKind;
 const machine = (ref: string, changes: Partial<MachineCopy> = {}): MachineCopy => ({ ref, name: ref.slice(2), store: true, indexed: true, heard: '2026-12-05T10:00:00.000Z', silent: false, kinds: [], presses: [], ...changes });
 
 describe('the parts of a kind', () => {
-  it('are the machines that serve the store, each with its copy of the kind: its list’s time, its last call, gone, and its status and private count', () => {
+  it('are the machines that serve the store, each with its copy of the kind: its list’s time, its last call, gone, and its status', () => {
     const parts = partsOf(
       [
         machine('m-studio', { kinds: [kind('task', { on: true, readOnly: false, set: 9 }), kind('question', { on: true, readOnly: true, set: 4 })] }),
@@ -21,8 +21,8 @@ describe('the parts of a kind', () => {
       'task',
     );
     expect(parts).toEqual([
-      { machine: { ref: 'm-studio', name: 'studio' }, copy: { listed: '2026-12-05T09:00:00.000Z', heard: '2026-12-05T10:00:00.000Z', gone: false, on: true, readOnly: false, set: 9, private: 2 } },
-      { machine: { ref: 'm-attic', name: 'attic' }, copy: { listed: null, heard: null, gone: true, on: false, readOnly: false, set: null, private: 0 } },
+      { machine: { ref: 'm-studio', name: 'studio' }, copy: { listed: '2026-12-05T09:00:00.000Z', heard: '2026-12-05T10:00:00.000Z', gone: false, on: true, readOnly: false, set: 9 } },
+      { machine: { ref: 'm-attic', name: 'attic' }, copy: { listed: null, heard: null, gone: true, on: false, readOnly: false, set: null } },
     ]);
   });
 });
