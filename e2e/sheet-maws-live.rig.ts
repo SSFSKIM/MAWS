@@ -1766,7 +1766,7 @@ test('scene 18: a new chat set to MAWS’s ask is served the sheet and no ask: i
 test('scene page: [page-answer] a released session’s own question and its ended subagent’s, answered from the page in one Send: it starts, one ring carries each once, the page shows the outcomes, and both surfaces say who asked', async ({ w, browser }) => {
   await scene(w, 'page-answer', async (note) => {
     await w.relaunch({ MAWS_SHEET_PAGE: '1', MAWS_SHEET_PORT: '0' });
-    const y = await startSession(w, 'Y', 28, 'QSM-S21 Ask, and start a scout.');
+    const y = await startSession(w, 'Y', 28, 'QSM-S21 Ask, and start a scout.', { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } }); // "Default", whatever a launch does with MAWS's own tool
     await until('both asked', TURN_MS, () => (hasRecord(w, y) && state(w, y).questions.length === 2) || null);
     await until('the scout done and its turn ended', TURN_MS, () => mainRequestsOf(w, y).some((r) => r.raw.includes('SUB 21 DONE')) || null);
     await idle(w, y);
