@@ -1,8 +1,8 @@
 // The xterm.js adapter (C9 Interfaces *Terminal renderer adapter*, Residue *Renderer*, *WebGL policy*): xterm 6.0.0
 // with the fit, web-links, unicode-graphemes and serialize addons, and the WebGL addon held only while visible.
-// Nothing from xterm's proposed API beyond what the graphemes addon needs; one guarded internal call, the dated
-// exception of the M5 ruling (`scroll-up.ts`: `CSI S` rows into scrollback), and one guarded internal event (a person's
-// input told from a reply, during a replay).
+// Nothing from xterm's proposed API beyond what the graphemes addon needs. Its internals are touched in three guarded
+// places: the dated exception of the M5 ruling (`scroll-up.ts`: `CSI S` rows into scrollback), a hidden terminal's
+// selection (`paused-selection.ts`), and the event that tells a person's input from a reply, during a replay.
 import { FitAddon } from '@xterm/addon-fit';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes';
@@ -23,6 +23,7 @@ import {
   type TerminalTheme,
 } from './renderer';
 import { imeTraceRequested, installImeTrace } from './ime-trace'; // P2-F S ime-trace, temporary
+import { holdSelectionWhilePaused } from './paused-selection';
 import { installScrollUpIntoScrollback } from './scroll-up';
 
 const FOCUS_IN = '\x1b[I';
@@ -68,6 +69,7 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
   terminal.attachCustomKeyEventHandler((ev) => keyFilter(ev));
   installScrollUpIntoScrollback(terminal, { version: xtermVersion, refresh: () => terminal.refresh(0, terminal.rows - 1) });
   terminal.open(element);
+  holdSelectionWhilePaused(terminal, xtermVersion);
   installImeTrace(terminal.textarea!, (cb) => terminal.onData(cb), imeTraceRequested(location.search)); // P2-F S ime-trace, temporary
 
   // What the emulator sends the pty. In a replay it is asked again what the program's terminal has already answered, so

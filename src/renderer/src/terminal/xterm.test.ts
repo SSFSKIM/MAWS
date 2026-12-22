@@ -57,6 +57,8 @@ const sized = (el: HTMLElement, width: number, height: number) => {
   Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => height });
 };
 
+const write = (renderer: ReturnType<typeof createXtermRenderer>, data: string, replayed?: boolean) => new Promise<void>((resolve) => renderer.write(data, resolve, replayed));
+
 afterEach(() => {
   vi.restoreAllMocks();
   document.body.replaceChildren();
@@ -191,10 +193,46 @@ describe('xterm adapter', () => {
     expect(contexts).toEqual([{ losses: 1 }, { losses: 1 }]);
   });
 
+  // Against the shipped xterm, as the CSI S case: a bump that moves these internals fails here, not silently on a hidden tab.
+  it('draws no row of a terminal out of view as its output scrolls, and all of them, with the selection, once in view', async () => {
+    const renderer = createXtermRenderer(options);
+    const terminal = instances.at(-1)!;
+    interface Drawing {
+      renderRows(start: number, end: number): void;
+      handleSelectionChanged(start: unknown, end: unknown, columnSelectMode: boolean): void;
+    }
+    const service = (terminal as unknown as { _core: { _renderService: { _renderer: { value: Drawing }; _handleIntersectionChange(entry: { isIntersecting: boolean }): void } } })._core._renderService;
+    const frames = () => new Promise((resolve) => setTimeout(resolve, 60));
+    const rows = vi.spyOn(service._renderer.value, 'renderRows');
+    const selection = vi.spyOn(service._renderer.value, 'handleSelectionChanged');
+    const output = (from: number) => write(renderer, Array.from({ length: 40 }, (_, i) => `line ${from + i}\r\n`).join(''));
+
+    await output(0);
+    await frames();
+    expect(rows, 'in view it draws').toHaveBeenCalled();
+
+    service._handleIntersectionChange({ isIntersecting: false });
+    await frames();
+    rows.mockClear();
+    selection.mockClear();
+    await output(40);
+    terminal.select(0, terminal.buffer.active.baseY, 4);
+    await output(80);
+    await frames();
+    expect(rows).not.toHaveBeenCalled();
+    expect(selection).not.toHaveBeenCalled();
+
+    service._handleIntersectionChange({ isIntersecting: true });
+    await frames();
+    expect(rows).toHaveBeenCalledWith(0, terminal.rows - 1);
+    const { start, end } = terminal.getSelectionPosition()!;
+    expect(selection).toHaveBeenLastCalledWith([start.x, start.y], [end.x, end.y], false);
+    renderer.dispose();
+  });
+
   // Every query xterm 6.0.0 answers with what the pty would read as typing: device attributes, status and cursor
   // reports, mode and setting requests, colours.
   const QUERIES = ['\x1b[c', '\x1b[>c', '\x1b[5n', '\x1b[6n', '\x1b[?6n', '\x1b[?2004$p', '\x1b[4$p', '\x1bP$qm\x1b\\', '\x1b]4;1;?\x07', '\x1b]10;?\x07', '\x1b]11;?\x07', '\x1b]12;?\x07'];
-  const write = (renderer: ReturnType<typeof createXtermRenderer>, data: string, replayed?: boolean) => new Promise<void>((resolve) => renderer.write(data, resolve, replayed));
 
   it('answers a program’s queries, and none of them in a replay', async () => {
     const renderer = createXtermRenderer(options);
