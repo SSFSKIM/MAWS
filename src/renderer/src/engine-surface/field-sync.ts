@@ -21,6 +21,11 @@ interface Act {
 }
 const isEdit = (step: Step): step is Edit => step !== 'enter' && !('go' in step);
 
+export interface Selected {
+  start: number;
+  end: number;
+}
+
 export interface FieldPorts {
   /** Sends the text; true once a hook of the mod's has answered it, false when none ran or it was not sent. */
   send(kind: 'change' | 'submit', text: string): Promise<boolean>;
@@ -28,14 +33,14 @@ export interface FieldPorts {
   probe(): Promise<string | undefined>;
   /** Whether the session rests, so that a send waits for its engine to wake. */
   resting(): boolean;
-  /** Where the caret stands, or null while the field has no keyboard. */
-  caret(): number | null;
+  /** What is selected, a caret being nothing between two places; null while the field has no keyboard. */
+  caret(): Selected | null;
 }
 
 export interface FieldShown {
   text: string;
   refused: boolean; // past the wire's length: nothing is sent until an edit fits
-  caret: { at: number } | null; // where to put the caret after a drawing replaced the text; a new object each time
+  caret: Selected | null; // what to select after a drawing replaced the text; a new object each time
 }
 
 /** How long Enter, or a Button pressed, waits for the open round trip before it submits the text as shown. */
@@ -48,7 +53,7 @@ const applied = (base: string, steps: readonly Step[]): string => {
 };
 
 /** The edit between two texts: from the real selection before it and the caret after it, else from the texts alone. */
-export function editOf(before: string, after: string, selection: { start: number; end: number } | null, caret: number | null): Edit {
+export function editOf(before: string, after: string, selection: Selected | null, caret: number | null): Edit {
   if (selection !== null && caret !== null) {
     const start = Math.min(selection.start, caret);
     const end = before.length - (after.length - caret);
@@ -64,10 +69,10 @@ export function editOf(before: string, after: string, selection: { start: number
 
 // The steps and the caret as they stand on `base`, moved onto `drawn`: the same place when the lengths match, the end
 // when it was the end, else as far from the end; an edit that continues the one before it stays with it.
-function carried(base: string, drawn: string, steps: readonly Step[], caret: number | null): { steps: Step[]; caret: number | null } {
+function carried(base: string, drawn: string, steps: readonly Step[], caret: Selected | null): { steps: Step[]; caret: Selected | null } {
   let from = base.length;
   let to = drawn.length;
-  let last: { from: number; to: number } | null = null;
+  let last: { start: number; from: number; to: number } | null = null;
   const place = (at: number): number => {
     if (last !== null && at === last.from) return last.to;
     if (at >= from) return to;
@@ -77,13 +82,13 @@ function carried(base: string, drawn: string, steps: readonly Step[], caret: num
   const moved = steps.map((step): Step => {
     if (!isEdit(step)) return step;
     const end = place(step.end);
-    const start = last !== null && step.end === last.from ? Math.max(0, end - (step.end - step.start)) : Math.min(end, place(step.start));
+    const start = last !== null && step.end === last.from && step.start >= last.start ? Math.max(0, end - (step.end - step.start)) : Math.min(end, place(step.start));
     from += step.text.length - (step.end - step.start);
     to += step.text.length - (end - start);
-    last = { from: step.start + step.text.length, to: start + step.text.length };
+    last = { start: step.start, from: step.start + step.text.length, to: start + step.text.length };
     return { start, end, text: step.text };
   });
-  return { steps: moved, caret: caret === null ? null : place(caret) };
+  return { steps: moved, caret: caret && { start: place(caret.start), end: place(caret.end) } };
 }
 
 interface Trip {
@@ -132,7 +137,7 @@ export class FieldSync {
   }
 
   /** The person changed the text to `next`, from the selection before the change and with the caret now standing there. */
-  edit(next: string, selection: { start: number; end: number } | null = null, caret: number | null = null): void {
+  edit(next: string, selection: Selected | null = null, caret: number | null = null): void {
     const before = this.shown.text;
     if (next.length > SURFACE_VALUE_MAX) {
       this.refused = true;
@@ -167,11 +172,19 @@ export class FieldSync {
 
   /** Runs `go` once what was typed so far is on its way, so that a Save saves it; false when it is already. */
   after(go: () => void): boolean {
-    if (this.steps.length === 0 || this.refused || this.ports === null) return false;
+    const unheard = this.trip?.kind === 'submit' && this.trip.news && !this.trip.resting; // the mod may take no submit
+    if ((this.steps.length === 0 && !unheard) || this.refused || this.ports === null) return false;
     this.steps.push({ go });
     this.advance();
     this.arm();
     return true;
+  }
+
+  /** Sends what was typed now, over a round trip still open: another field of the place is being submitted. */
+  hurry(): void {
+    if (this.steps.length === 0 || this.composing || this.refused) return;
+    this.trip = null;
+    this.advance();
   }
 
   /** A drawing of the place holds `value`; `asked` is when its ask was sent (order.ts). */
@@ -197,7 +210,7 @@ export class FieldSync {
     if (long) this.drop();
     else this.steps = steps;
     this.refused = long;
-    this.show(long || caret === null ? null : { at: caret });
+    this.show(long ? null : caret);
   }
 
   // Sends the next text there is, one round trip at a time. While the session rests nothing runs that could be overtaken:
@@ -251,10 +264,14 @@ export class FieldSync {
     const trip: Trip = { ...next, resting: ports.resting() };
     this.trip = trip;
     const sent = ports.send(trip.kind, trip.text).catch(() => false);
-    // the engine runs a mod's handlers in the order they came, so an act right behind the text it needs may go now
-    this.goAhead();
+    // the engine runs a mod's handlers in the order they came, so an act right behind the text it needs may go now; but
+    // a submit may find no handler, and the letters it carried then go after it
+    const carries = trip.kind === 'submit' && trip.news && !trip.resting;
+    if (!carries) this.goAhead();
     if (this.timer !== null && this.steps.every(isEdit)) this.disarm();
     const answered = await sent;
+    if (carries && !answered && this.ports === null) return void ports.send('change', trip.text).catch(() => false);
+    if (carries && answered && this.trip === trip) this.goAhead();
     const value = answered ? await ports.probe().catch(() => undefined) : undefined;
     // text typed while the session rested, that its woken engine was not given: the mod no longer draws what it stood on
     this.close(trip, value, answered, !answered && trip.resting && !ports.resting());
@@ -321,7 +338,8 @@ export class FieldSync {
     while (ports !== null && this.steps.length > 0) {
       const next = this.next();
       if (next === null) break;
-      ports.send(next.kind, next.text).catch(() => false);
+      const sent = ports.send(next.kind, next.text).catch(() => false);
+      if (next.kind === 'submit' && next.news) void sent.then((ran) => ran || ports.resting() || ports.send('change', next.text).catch(() => false));
     }
   }
 

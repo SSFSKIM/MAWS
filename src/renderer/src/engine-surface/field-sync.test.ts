@@ -30,7 +30,7 @@ const mask = () => {
 function engine(mod: Mod, { input = 0, draw = 0 }: { input?: number; draw?: number } = {}) {
   const sent: [string, string][] = [];
   let queue = Promise.resolve();
-  const state = { resting: false, caret: null as number | null, input, stuck: null as Promise<boolean> | null };
+  const state = { resting: false, caret: null as number | { start: number; end: number } | null, input, stuck: null as Promise<boolean> | null };
   const ports: FieldPorts = {
     send(kind, text) {
       sent.push([kind, text]);
@@ -48,7 +48,7 @@ function engine(mod: Mod, { input = 0, draw = 0 }: { input?: number; draw?: numb
       return value;
     },
     resting: () => state.resting,
-    caret: () => state.caret,
+    caret: () => (state.caret === null ? null : typeof state.caret === 'number' ? { start: state.caret, end: state.caret } : state.caret),
   };
   return { ports, sent, state };
 }
@@ -137,9 +137,9 @@ describe('a field a mod rewrites', () => {
     field.edit('one!? two', { start: 4, end: 4 }, 5);
     state.caret = 5;
     await settle(30);
-    expect(field.snapshot()).toMatchObject({ text: 'ONE!? TWO', caret: { at: 5 } });
+    expect(field.snapshot()).toMatchObject({ text: 'ONE!? TWO', caret: { start: 5, end: 5 } });
     await settle();
-    expect(field.snapshot()).toMatchObject({ text: 'ONE!? TWO', caret: { at: 5 } });
+    expect(field.snapshot()).toMatchObject({ text: 'ONE!? TWO', caret: { start: 5, end: 5 } });
   });
 
   it('keeps the place by its distance from the end when the mod’s text has another length', async () => {
@@ -151,7 +151,7 @@ describe('a field a mod rewrites', () => {
     field.edit('129834', { start: 3, end: 3 }, 4);
     state.caret = 4;
     await settle(30);
-    expect(field.snapshot()).toMatchObject({ text: '12,9834', caret: { at: 5 } });
+    expect(field.snapshot()).toMatchObject({ text: '12,9834', caret: { start: 5, end: 5 } });
     await settle();
     expect(text(field)).toBe('129,834');
   });
@@ -379,9 +379,15 @@ it('typed at rest, each text goes at once in place of the last, and the one the 
   expect(sent.at(-1)).toEqual(['change', 'abc!d']);
 });
 
+// A mod that draws what it was given, by a change or whatever kind it answers.
+const plain = (answers?: string): Mod => {
+  let held = '';
+  return { value: () => held, on: (kind, text) => (answers !== undefined && kind !== answers ? false : ((held = text), true)) };
+};
+
 describe('an act behind what was typed', () => {
   it('goes right after the text typed before it, not before and not with what follows', async () => {
-    const { ports, sent } = engine({ value: () => 'ab', on: () => true }, { input: 50, draw: 50 });
+    const { ports, sent } = engine(plain(), { input: 50, draw: 50 });
     const field = new FieldSync('');
     field.connect(ports);
     type(field, 'a');
@@ -404,7 +410,7 @@ describe('an act behind what was typed', () => {
     type(field, 'b');
     const go = vi.fn();
     field.after(go);
-    await wait(ENTER_CEILING_MS);
+    await vi.advanceTimersByTimeAsync(ENTER_CEILING_MS);
     expect([sent.at(-1), go.mock.calls.length]).toEqual([['change', 'ab'], 1]);
     type(field, 'c');
     field.after(go);
@@ -414,7 +420,7 @@ describe('an act behind what was typed', () => {
 });
 
 it('letters that went with an Enter the mod takes no notice of are still sent as a change', async () => {
-  const { ports, sent } = engine({ value: () => 'x', on: (kind) => kind === 'change' }, { input: 20 });
+  const { ports, sent } = engine(plain('change'), { input: 20 });
   const field = new FieldSync('');
   field.connect(ports);
   type(field, 'a');
@@ -423,7 +429,7 @@ it('letters that went with an Enter the mod takes no notice of are still sent as
   type(field, 'c');
   await settle();
   expect(sent.slice(0, 3)).toEqual([['change', 'a'], ['submit', 'ab'], ['change', 'ab']]);
-  expect(sent.at(-1)![1]).toContain('c');
+  expect(sent.at(-1)).toEqual(['change', 'abc']);
 });
 
 it('two Enters behind a stuck round trip each have their ceiling', async () => {
@@ -436,6 +442,40 @@ it('two Enters behind a stuck round trip each have their ceiling', async () => {
   field.enter();
   type(field, 'c');
   field.enter();
-  await wait(2 * ENTER_CEILING_MS);
+  await vi.advanceTimersByTimeAsync(2 * ENTER_CEILING_MS);
   expect(sent).toEqual([['change', 'a'], ['submit', 'ab'], ['submit', 'abc']]);
+});
+
+it('a Save behind an Enter the mod takes no notice of waits for the letters that went with it', async () => {
+  for (const early of [true, false]) {
+    const { ports, sent } = engine(plain('change'), { input: 20 });
+    const field = new FieldSync('');
+    field.connect(ports);
+    type(field, 'a');
+    type(field, 'b');
+    field.enter();
+    if (!early) await vi.advanceTimersByTimeAsync(30); // the submit is on its way
+    expect(field.after(() => void sent.push(['press', '']))).toBe(true);
+    await settle();
+    expect(sent).toEqual([['change', 'a'], ['submit', 'ab'], ['change', 'ab'], ['press', '']]);
+  }
+});
+
+it('a whole text replaced, and one selected to be, stay whole over a longer rewrite', async () => {
+  const { ports, sent, state } = engine({ value: () => '1,234', on: () => true }, { input: 20 });
+  const field = new FieldSync('');
+  field.connect(ports);
+  field.edit('1234');
+  type(field, '5');
+  field.edit('9', { start: 0, end: 5 }, 1);
+  state.caret = { start: 0, end: 1 };
+  await vi.advanceTimersByTimeAsync(30);
+  expect(sent[1]).toEqual(['change', '9']);
+  const other = engine({ value: () => '1,234', on: () => true }, { input: 20 });
+  other.state.caret = { start: 0, end: 4 };
+  const second = new FieldSync('');
+  second.connect(other.ports);
+  second.edit('1234');
+  await settle();
+  expect(second.snapshot()).toMatchObject({ text: '1,234', caret: { start: 0, end: 5 } });
 });

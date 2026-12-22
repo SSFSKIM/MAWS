@@ -26,7 +26,7 @@ import { groupOf, useHoverGroup } from './hover';
 import { askedAt } from './order';
 import { boxStyle, hovered, PAGE, paperIn, paperUnder, textStyle, type Paper } from './style';
 import { codeLines, SurfaceCode } from './SurfaceCode';
-import { aroundCard, firstEngineNode, holdsBox, isCard, undrawnIn, type SurfaceNode } from './tree';
+import { aroundCard, firstEngineNode, isCard, isPlain, undrawnIn, type SurfaceNode } from './tree';
 import './surface.css';
 
 export const SURFACE_COPY = {
@@ -83,8 +83,8 @@ export function SurfaceTree({ tree, site, engine = null }: { tree: SurfaceNode; 
   const node = <Node key={identityOf(drawn) ?? 'root'} node={drawn} />;
   return (
     <SurfaceContext.Provider value={{ site, engine, look, asked: askedAt(tree), nativeNode: firstEngineNode(drawn) ?? firstClientNode(drawn) }}>
-      {/* a scrolling place is bounded by its scroller; around the question card nothing is left that could leave */}
-      {holdsBox(drawn) ? <div data-surface-place={aroundOne || component === 'Pane' || component === 'AbovePrompt' ? 'open' : 'cut'}>{node}</div> : node}
+      {/* a scrolling place is bounded by its scroller; around the question card each Box of the mod's own is (aroundCard) */}
+      {isPlain(drawn) ? node : <div data-surface-place={aroundOne || component === 'Pane' || component === 'AbovePrompt' ? 'open' : 'cut'}>{node}</div>}
     </SurfaceContext.Provider>
   );
 }
@@ -368,7 +368,7 @@ function InputNode({ node }: { node: Extract<SurfaceNode, { type: 'Input' }> }) 
   };
   return (
     <label data-surface="input" data-tall={tall ? '' : undefined} data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} style={{ color }} className={`inline-flex min-w-0 max-w-full gap-1.5 text-ui-sm ${tall ? 'items-start' : 'items-center'}`}>
-      {label && <span className={`shrink-0${tall ? ' pt-1' : ''}`}>{label}</span>}
+      {label && <span className={`min-w-0 truncate${tall ? ' pt-1' : ''}`}>{label}</span>}
       {tall ? (
         <textarea {...control} ref={ref as RefObject<HTMLTextAreaElement | null>} rows={rows} className={`${FIELD} flex-1 resize-y py-1`} />
       ) : (
@@ -394,7 +394,7 @@ function SelectNode({ node }: { node: Extract<SurfaceNode, { type: 'Select' }> }
   const color = useQuiet();
   return (
     <label data-surface="select" data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} style={{ color }} className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-ui-sm">
-      {label && <span className="shrink-0">{label}</span>}
+      {label && <span className="min-w-0 truncate">{label}</span>}
       <select
         value={field.value}
         aria-invalid={field.refused || undefined}
@@ -475,6 +475,8 @@ function CodeNode({ node }: { node: Extract<SurfaceNode, { type: 'Code' }> }) {
 function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' }> }) {
   const { site } = useSurface();
   const { text, dimColor, pressableLinks, key } = node.props;
+  const latest = useRef(node);
+  useLayoutEffect(() => void (latest.current = node));
   // links: the plugin's own when it answers them (a press carrying the href), else the app's link handling; the
   // transcript's link component is not mounted under a transcript here, so the click is taken before it. P3-F wave S
   // (F14): an artifact mention is MAWS's own, opened for this surface's session as the transcript opens it; P4-B4: at
@@ -497,7 +499,10 @@ function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' 
     event.preventDefault();
     event.stopPropagation();
     const href = anchor.getAttribute('href')!;
-    if (node.press && key !== undefined && (pressableLinks === undefined || pressableLinks.includes(href))) void sendPress(site, node.press, key, href);
+    if (node.press && key !== undefined && (pressableLinks === undefined || pressableLinks.includes(href))) {
+      const go = () => sendPress(site, latest.current.press ?? node.press!, key, href);
+      void behindFields(site, go);
+    }
     else if (/^https?:/.test(href)) openExternal(site, href);
   };
   return (

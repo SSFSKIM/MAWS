@@ -1,7 +1,7 @@
 // R2: the surface's own guard over a plugin's tree (tree.ts), over the trees 2.1.287 answered in pass3/mods-surface-*.
 import { describe, expect, it } from 'vitest';
 import { loadJournal } from '../../../../test/support/fixtures';
-import { aroundCard, drawsEngine, fieldValue, firstEngineRef, hasInk, holdsBox, parseTree, textOf, undrawnIn } from './tree';
+import { aroundCard, drawsEngine, fieldValue, firstEngineRef, hasInk, isPlain, parseTree, textOf, undrawnIn } from './tree';
 
 // Every tree a fixture's render answers carried, by component.
 function trees(name: string, component: string): unknown[] {
@@ -114,9 +114,10 @@ describe('the elements of the mod client repair (U1)', () => {
     expect((tree as { children: unknown[] }).children.at(-1)).toBe('kept');
     expect([...undrawnIn(tree)].sort()).toEqual(['Button.variant (value refused)', 'Select (refused)', 'constructor', 'toString']);
   });
-  it('finds a Box under a Text or a Link, whose place then needs its bound', () => {
-    expect(holdsBox(parseTree({ type: 'Text', children: [{ type: 'Box', props: { position: 'absolute' }, children: ['x'] }] })!)).toBe(true);
-    expect(holdsBox(parseTree({ type: 'Text', children: ['x'] })!)).toBe(false);
+  it('knows words in a line from what its place has to bound', () => {
+    expect(isPlain(parseTree({ type: 'Text', children: [{ type: 'Box', props: { position: 'absolute' }, children: ['x'] }] })!)).toBe(false);
+    expect(isPlain(parseTree({ type: 'Input', props: { key: 'f', label: 'long' }, press })!)).toBe(false);
+    expect(isPlain(parseTree({ type: 'Text', children: ['x'] })!)).toBe(true);
   });
   it('around the question card leaves no Box, Text or hover that narrows, cuts or moves it', () => {
     const client = { type: 'Client', props: { key: 'c', module: './c.tsx' }, client: { plugin: 'p' } };

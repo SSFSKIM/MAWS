@@ -101,16 +101,21 @@ const SCHEMAS = {
 // What a Button holds in its label's place: strings and Text, or a card of those with Boxes, pictures and still drawings
 // that stay in it (the engine's own rule, d.ts ButtonProps `label`). Anything else in it is left out, alone.
 const STAYS = ['overflowX', 'blur', 'position', 'top', 'left', 'right', 'bottom'] as const;
-function inButton(node: SurfaceNode): SurfaceNode[] {
+function inButton(node: SurfaceNode, refuse: (type: string) => void): SurfaceNode[] {
+  const within = (children: SurfaceNode[]) => children.flatMap((child) => inButton(child, refuse));
+  const refused = (type: string): SurfaceNode[] => {
+    refuse(type);
+    return [];
+  };
   if (typeof node === 'string') return [node];
   switch (node.type) {
     case 'Image': return [node];
-    case 'Svg': return node.props.isInteractive ? [] : [node];
+    case 'Svg': return node.props.isInteractive ? refused('Svg') : [node];
     case 'Box': case 'div':
-      if (STAYS.some((name) => name in node.props) || leaves(node.props) || node.hover?.display !== undefined) return [];
-      return [{ ...node, children: node.children.flatMap(inButton) }];
-    case 'Text': case 'span': case 'b': case 'fragment': return [{ ...node, children: node.children.flatMap(inButton) }];
-    default: return [];
+      if (STAYS.some((name) => name in node.props) || leaves(node.props) || node.hover?.display !== undefined) return refused('Box');
+      return [{ ...node, children: within(node.children) }];
+    case 'Text': case 'span': case 'b': case 'fragment': return [{ ...node, children: within(node.children) }];
+    default: return refused(node.type);
   }
 }
 /** Whether a Button's children make it a card, a block of its own rather than a label. */
@@ -230,7 +235,7 @@ function built(raw: unknown, depth: number, budget: Budget, above: Set<object>):
       const parsed = SCHEMAS.Button.safeParse(record);
       if (!parsed.success) return fragment(children);
       const { key, label, hotkey, plain, dimColor, variant, role, autoFocus } = parsed.data.props;
-      return { type: 'Button', props: { key, label, ...defined({ hotkey, plain, dimColor, variant, role, autoFocus }) }, press: parsed.data.press, ...(children.length ? { children: children.flatMap(inButton) } : {}), ...defined({ hover: hoverOf('Text', parsed.data.hover) }) };
+      return { type: 'Button', props: { key, label, ...defined({ hotkey, plain, dimColor, variant, role, autoFocus }) }, press: parsed.data.press, ...(children.length ? { children: children.flatMap((child) => inButton(child, (held) => budget.undrawn.add(`${held} in a Button (refused)`))) } : {}), ...defined({ hover: hoverOf('Text', parsed.data.hover) }) };
     }
     case 'Input': {
       const parsed = SCHEMAS.Input.safeParse(record);
@@ -385,8 +390,9 @@ export function fieldValue(tree: SurfaceNode | null, plugin: string, key: string
 
 // A negative margin draws a Box over what stands beside it.
 const leaves = (props: StyleProps): boolean => Object.entries(props).some(([name, value]) => name.startsWith('margin') && typeof value === 'number' && value < 0);
-/** Whether the tree lays Boxes out, so that something in it could paint outside its place. */
-export const holdsBox = (tree: SurfaceNode): boolean => typeof tree !== 'string' && (tree.type === 'Box' || tree.type === 'div' || ('children' in tree && tree.children!.some(holdsBox)));
+/** Whether the tree is words in a line and nothing that could paint outside its place. */
+export const isPlain = (tree: SurfaceNode): boolean =>
+  typeof tree === 'string' || tree.type === 'engine' || ((tree.type === 'fragment' || tree.type === 'Text' || tree.type === 'span' || tree.type === 'b' || tree.type === 'Link') && tree.children.every(isPlain));
 
 // Around the question card a mod's Boxes may order and colour what is theirs, and nothing that could hide, cut, squeeze,
 // move or cover the card: the engine refuses most of these there, and MAWS's card does not rest on its word.
@@ -406,6 +412,10 @@ export function aroundCard(tree: SurfaceNode, outermost = true): SurfaceNode {
     for (const name of Object.keys(props)) if (name === 'alignItems' || name === 'alignSelf' || INSET.test(name)) delete props[name];
     props.flexDirection = 'column';
     props.padding = outermost && Object.keys(tree.props).some((name) => INSET.test(name)) ? 'sm' : 0;
+  } else {
+    // one of the mod's own: bounded, with no more room about it than reads as a gap
+    props.overflow = 'hidden';
+    for (const name of Object.keys(props)) if (INSET.test(name) && typeof props[name] === 'number') props[name] = Math.min(props[name], 4);
   }
   return { ...tree, props, children, ...(tree.hover && { hover: plainBox(tree.hover) }) };
 }

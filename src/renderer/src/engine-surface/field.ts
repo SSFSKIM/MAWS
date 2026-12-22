@@ -62,7 +62,7 @@ export function useSyncedField(site: Site, node: Field, asked: number | undefine
         return fieldValue(await probeSite(site), node.press.plugin, node.props.key);
       },
       resting: () => isResting(address.current.site),
-      caret: () => (control && document.activeElement === control ? control.selectionStart : null),
+      caret: () => (control && document.activeElement === control ? { start: control.selectionStart ?? 0, end: control.selectionEnd ?? 0 } : null),
     });
     const place = siteKey(address.current.site);
     fields.set(place, (fields.get(place) ?? new Set()).add(sync));
@@ -78,14 +78,17 @@ export function useSyncedField(site: Site, node: Field, asked: number | undefine
 
   useLayoutEffect(() => {
     const control = ref.current;
-    if (shown.caret !== null && control && document.activeElement === control) control.setSelectionRange(shown.caret.at, shown.caret.at);
+    if (shown.caret !== null && control && document.activeElement === control) control.setSelectionRange(shown.caret.start, shown.caret.end, control.selectionDirection ?? undefined);
   }, [shown.caret, ref]);
 
   return {
     text: shown.text,
     refused: shown.refused,
     errorId,
-    submit: () => sync.enter(),
+    submit: () => {
+      for (const field of fields.get(siteKey(site)) ?? []) if (field !== sync) field.hurry();
+      sync.enter();
+    },
     bind: {
       onChange: (event) => {
         const before = selection.current;
