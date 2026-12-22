@@ -732,6 +732,21 @@ describe('dialogs', () => {
       await waitFor(() => expect(fake.machines('session.update')).toEqual([OTHER_MACHINE]));
     });
 
+    // archived right after an unarchive, or as its turn ends: the listing of that comes after the archive, before its own
+    it('keeps it in its machine’s section while a listing already on its way arrives and is then withdrawn', async () => {
+      useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: new Date().toISOString(), generation: 1, carrier: 'relay', capabilities: [SESSION_ACTS_CAPABILITY], owner: true }]);
+      stage(null);
+      const arrives = (...listed: ReturnType<typeof remoteRow>[]) => act(() => useSessions.getState().applyRows({ machines: [], rows: listed, complete: true, pending: [], members: [], member: null }));
+      act(() => useSessions.getState().noteArchived(b));
+      act(() => openDialog({ kind: 'archived', projectId: null }));
+      const dialog = await screen.findByRole('dialog', { name: 'Archived sessions' });
+      await waitFor(() => expect(shown(dialog)).toEqual(['Archived on B']));
+      arrives(remoteRow(OTHER_MACHINE, BARE_IDLE1, { orgKey: null, project: null, revision: 99 }));
+      expect(shown(dialog)).toEqual(['Archived on B']);
+      arrives();
+      expect(shown(dialog)).toEqual(['Archived on B']);
+    });
+
     it('lists it in its machine’s section of the footer’s sheet once this window archived it and its listing left, and Unarchive acts there', async () => {
       useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: new Date().toISOString(), generation: 1, carrier: 'relay', capabilities: [SESSION_ACTS_CAPABILITY], owner: true }]);
       stage(null);
