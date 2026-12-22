@@ -4,7 +4,7 @@
 // part may offer, how old its copy reads and how a press is drawn are the components'.
 import type { PressLine } from 'org-protocol';
 import type { PartCopy, StoreMachine, StorePress } from '@shared/store-host/host';
-import type { CopiedPress, MachineCopy } from '../store/copy';
+import type { CopiedPress, MachineCopy } from './copy';
 
 /** One machine's part of a kind: the machine, and its copy as Z7's `PartCopy`. */
 export type StorePart = { machine: StoreMachine; copy: PartCopy };

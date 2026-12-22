@@ -4,18 +4,20 @@
 // (`StoreCopy`, `pressing`) and holds no rule of its own. What a card offers is read from the part's status by the
 // model's own tests (S14); how a press is drawn, folded and counted is the components'. What the copy holds of a task
 // is H7's `boardOfCopy`'s reading of the machine's records, the one the part is drawn from (`copiedBoard`), so the card
-// and its host never read a record two ways. Diagrams are off: Fleet's origin draws no agent's text as HTML (S19, V6).
-import { STORE_KINDS, type PressLine, type StoreRead } from 'org-protocol';
+// and its host never read a record two ways. What differs between surfaces (Fleet Web's page, the app) is handed in: how
+// a link and a file open, and whether a diagram draws.
+import { STORE_KINDS, type Hex64, type PressLine, type StoreRead } from 'org-protocol';
 import { checkAttached, inTurn, STAGE_LET_GO } from '@shared/attached-files/stage';
+import type { AttachedFileLoad } from '@shared/attached-files/host';
+import type { AttachedKind } from '@shared/attached-files/kinds';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { boardOfCopy, type CopiedBoard } from '@shared/task-board/copied';
 import { BoardActLineSchema, setTakesDefer, setTakesDismiss, setTakesReopen, type BoardActLine } from '@shared/task-board/model';
 import type { PartCopy, StorePress } from '@shared/store-host/host';
 import { TASK_PRESS_ACTS } from '@shared/task-store/acts';
-import type { StoreBoardHost } from '../../../../../src/renderer/src/task-board';
-import { openTab } from '../../frames/host';
-import type { StoreCopy } from '../../store/copy';
-import { refusalWords, type Pressing } from '../../store/press';
+import type { StoreBoardHost } from '../../../renderer/src/task-board/host';
+import type { StoreCopy } from '../copy';
+import { refusalWords, type Pressing } from '../press';
 import { partCopyOf, unitPresses } from '../parts';
 
 const TASK = STORE_KINDS.task;
@@ -34,11 +36,15 @@ export function copiedBoard(records: readonly StoreRead[], status: Pick<PartCopy
 
 export type BoardHostDeps = {
   machine: string; // the machine's ref
-  copy: Pick<StoreCopy, 'machines' | 'records' | 'presses' | 'bytesUrl'>;
+  copy: Pick<StoreCopy, 'machines' | 'records' | 'presses'>;
   acts: Pick<Pressing, 'press' | 'again' | 'cancelPress' | 'upload'>;
   frames: SealedFrameHost;
-  openLink?: (url: string) => void;
-  log?: (line: string, error?: unknown) => void;
+  openLink: (url: string) => void;
+  /** Whether a closed `mermaid` fence of an agent's text draws as a diagram on this surface (S19). */
+  diagrams: boolean;
+  /** The bytes a record's envelope names, at an address of the surface's own making. */
+  file: (record: string, sha256: Hex64, kind: AttachedKind, signal: AbortSignal) => AttachedFileLoad | Promise<AttachedFileLoad>;
+  log: (line: string, error?: unknown) => void;
 };
 
 /** A store's board host for one machine. */
@@ -57,7 +63,6 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
   /** An act the set takes, the part takes acts, and H3's kind names (S14). */
   const takesAct = (act: string, bySet: (set: number | undefined) => boolean) => takes() && bySet(status()?.set ?? undefined) && Object.hasOwn(TASK_PRESS_ACTS, act);
   const copied = () => copiedBoard(records(), status() ?? { on: false, readOnly: false, set: null });
-  const log = deps.log ?? ((line: string, error?: unknown) => console.warn(`fleet: ${line}`, error ?? ''));
   const staging = inTurn(async (file, admitted) => {
     const check = await checkAttached(file);
     if (!check.ok) return { ok: false, why: check.why, message: check.why === 'kind' ? 'Not a picture or a video this page can attach.' : 'Too large to attach.' };
@@ -90,14 +95,13 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
       return takesAct('dismiss', setTakesDismiss);
     },
     takesFiles: false, // S14: until H3's M7 says from which version a press brings files
-    markdown: { diagrams: false }, // S19: no diagram's markup from an agent's text on Fleet's origin (V6)
-    openLink: deps.openLink ?? openTab,
-    async file(id, kind) {
+    markdown: { diagrams: deps.diagrams },
+    openLink: deps.openLink,
+    async file(id, kind, signal) {
       const record = records().find((r) => r.envelope.bytes.some((b) => b.sha256 === id));
       const named = record?.envelope.bytes.find((b) => b.sha256 === id);
       if (record === undefined || named === undefined || named.type !== kind) return { ok: false, why: 'gone' };
-      // The route's own address, under the session's cookie, so a video's ranges are the route's.
-      return { ok: true, url: copy.bytesUrl(machine, TASK, record.envelope.id, id), release: () => {} };
+      return deps.file(record.envelope.id, id, kind, signal);
     },
     admit: () => () => takes(),
     stage: (file, admitted) => staging(file, () => takes() && (admitted?.() ?? true)),
@@ -113,7 +117,7 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
         bytes: 'files' in line && line.files !== undefined ? line.files.map((f) => f.id) : [],
       }),
     again: (press) => acts.again(press),
-    cancel: (press) => void acts.cancelPress(machine, press).catch((error: unknown) => log(`cancelling ${press}`, error)),
+    cancel: (press) => void acts.cancelPress(machine, press).catch((error: unknown) => deps.log(`cancelling ${press}`, error)),
   };
 }
 

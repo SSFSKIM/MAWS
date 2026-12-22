@@ -21,7 +21,7 @@
 // and a registration a retirement overtook authorises nothing. Closing the page retires nothing: notifications are for
 // when it is closed.
 import { base64urlDecode, base64urlEncode, type StorePushCall } from 'org-protocol';
-import { StoreRefused, StoreUnreachable, type StoreClient } from '../store/client';
+import { StoreRefused, StoreUnreachable, type StoreClient } from '@shared/store-client/client';
 import { DRAW_LOCK, memoryGrants, type GrantStore } from '../sw/grant';
 import { KINDS_MESSAGE, type KindsAnswer } from '../sw/handlers';
 

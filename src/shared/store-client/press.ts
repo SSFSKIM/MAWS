@@ -21,8 +21,7 @@
 // `pressAct` (taken, unknown, refused) as the components read them, and never rejects; `again` sends a press of unknown
 // arrival again by its kept retry. Each press settled is told to the copy with its lines (`noteSent`).
 import type { Pressed } from '@shared/store-host/host';
-import { signPress, STORE_CLOCK_MS, type Hex64, type PressFate, type PressLine, type UnsignedPress } from 'org-protocol';
-import type { FleetSession } from '../session/sign-in';
+import { signPress, STORE_CLOCK_MS, type CertifiedKey, type Hex64, type MemberId, type PressFate, type PressLine, type SigningKey, type UnsignedPress } from 'org-protocol';
 import { AccessEnded, StoreRefused, StoreUnreachable, type StoreClient } from './client';
 import type { LiveCopy } from './copy';
 
@@ -42,9 +41,13 @@ export class PressUnknown extends Error {
 /** How long the page waits before sending a press again. */
 export const RESEND_MS = 5_000;
 
+/** Who presses, and the key that signs: a browser's, with the certificate its sign-in made for it, whose org is the
+ * press's (Fleet Web's `FleetSession`). */
+export type PressSession = { member: MemberId; device: string; key: SigningKey; certified: CertifiedKey };
+
 export type PressDeps = {
   client: StoreClient;
-  session: FleetSession;
+  session: PressSession;
   /** Told each fate the page is answered, so it shows before the index is read again, and each press sent as it settled. */
   copy?: Partial<Pick<LiveCopy, 'noteFate' | 'noteSent' | 'live' | 'subscribe'>>;
   now?: () => number;
