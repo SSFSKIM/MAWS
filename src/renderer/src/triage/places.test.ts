@@ -162,6 +162,15 @@ describe('where a session is grouped, and who shows it', () => {
     useSessions.setState({ listed: row({ state: 'waiting', issued: iso(NOW + 2 * MIN) }) });
     expect(coveredNow(far)).not.toEqual(covers);
   });
+
+  it('counts it so too once a tab here holds its record, which no digest tells of', () => {
+    const far = addressOf(OTHER_MACHINE, 'far' as AppSessionId);
+    const row = (state: string) => new Map([[far, { ...remoteRow(OTHER_MACHINE, 'far', { issued: iso(NOW), state }), appId: far }]]);
+    useSessions.setState({ records: new Map([[far, record(far, { updatedAt: iso(NOW) })]]), listed: row('waiting') });
+    expect(placesStore.getState().of.get(far)!.placed).toMatchObject({ place: 'attention', why: 'blocked' });
+    useSessions.setState({ listed: row('idle') });
+    expect(placesStore.getState().of.get(far)!.placed.place).toBe('working');
+  });
 });
 
 describe('whether a session runs', () => {

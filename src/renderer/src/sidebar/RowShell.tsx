@@ -1,7 +1,7 @@
 // What every session's row in the sidebar is, whoever keeps its record
 // (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar"): one line with its mark, its title and
 // what the caller adds, and its age or a snooze's end, which gives way to Snooze and Complete under the pointer and the
-// keyboard's focus. The row is the tree's stop: it answers Enter, ⌃S and ⌃X itself, it is dragged to a heading, and its
+// keyboard's focus. The row is the tree's stop: it answers Enter and Space, ⌃S and ⌃X itself, it is dragged to a heading, and its
 // name is the title alone; its mark, its list and its project are its description, read from what the list draws.
 import { useState, type ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -87,7 +87,7 @@ export function RowShell({ id, kind, level, nested, within, title, offline, drag
         tree.onLeave(id);
       }}
       onKeyDown={(event) => {
-        if (event.target !== event.currentTarget || rowActKey(event, id, tree.stay) || event.key !== 'Enter') return;
+        if (event.target !== event.currentTarget || rowActKey(event, id, tree.stay) || (event.key !== 'Enter' && event.key !== ' ')) return;
         event.preventDefault();
         onOpen({ newTab: event.metaKey });
       }}

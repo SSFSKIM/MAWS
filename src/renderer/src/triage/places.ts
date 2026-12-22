@@ -129,8 +129,8 @@ export function runs(state: Pick<SessionsState, 'digests' | 'listed' | 'engine'>
 
 // A listing that says it waits is one wait, from when this window first saw it say so until it says otherwise
 const waitingSince = new Map<AppSessionId, string>();
-const asItem = (listed: ListedSession): { id: string; at: string }[] => {
-  if (listed.state !== 'waiting') {
+const asItem = (listed: ListedSession, word: string | null = listed.state): { id: string; at: string }[] => {
+  if (word !== 'waiting') {
     waitingSince.delete(listed.appId);
     return [];
   }
@@ -151,7 +151,11 @@ function inputOfRecord({ sessions, attention, triage, shown }: Stores, record: S
     activeAt: finite(lastActivity(record, sessions.digests.get(id), seenAt(sessions.listed.get(id), sessions.turnsSeen.get(id)))),
     triage: triageOf(triage, id),
   };
-  const input = placeInputOf(sources);
+  const read = placeInputOf(sources);
+  // Another machine's session open in a tab here has a record and no digest: its listing goes on saying that it waits
+  const listed = sessions.listed.get(id);
+  const said = listed === undefined ? [] : asItem(listed, listedStateOf(sessions.digests.get(id), listed));
+  const input = read.waits.length > 0 || said.length === 0 ? read : { ...read, waits: said };
   const held = heldAs(hold, input.addressedAt);
   return held === undefined ? input : { ...input, shown: held };
 }

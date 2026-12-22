@@ -21,7 +21,7 @@
 // a session whose shown item is a task shows the mark, "Task for you" and the task's title in the request's place, and a
 // button that opens this machine's board at the task; another machine's task has no board here, and no button.
 // The hover's 300 ms are armed by the pointer's first movement on the row, as a tip's are (board 939, ui/tip.tsx): a row
-// that comes under a pointer at rest (a Needs you row arriving above it moves the tree down) gets the boundary events at
+// that comes under a pointer at rest (one listed above it moves the tree down) gets the boundary events at
 // the pointer's unchanged position and no pointermove, and a card opened then stood over the main area unasked, taking
 // the next click there (the hosted Macs' requests.spec Show all, 2026-12).
 import { HoverCard as Radix } from 'radix-ui';
@@ -99,7 +99,7 @@ export function SidebarHoverCard({ label, children, content, open, onOpenChange,
   const triggerRef = useRef<HTMLAnchorElement>(null); // the row (asChild), typed as Radix types its default element
   const dismissing = useRef(false); // Escape or a press outside: the owner's close, which a focused field does not hold off
   const restoring = useRef(false); // focus handed back to the trigger, which opens nothing
-  // A key activating the row (Enter; Space on a button, a Needs you row) sent the person to the main area: the card closes,
+  // A key activating the row (Enter, Space) sent the person to the main area: the card closes,
   // and an open its focus scheduled (Radix's delay) does not come after, so the card the keyboard holds does not stand
   // over the session just opened and take the next click there. A focus of the row, or the pointer onto it, opens again.
   const actedAway = useRef(false);
@@ -195,7 +195,7 @@ export function SidebarHoverCard({ label, children, content, open, onOpenChange,
         }}
         onKeyDown={(event) => {
           setKeyboardOnRow(true); // a key on a row the pointer focused: the keyboard holds it from now
-          const activates = event.key === 'Enter' || (event.key === ' ' && event.currentTarget instanceof HTMLButtonElement);
+          const activates = event.key === 'Enter' || event.key === ' ';
           if (!closesOnActivate || !activates || event.target !== event.currentTarget) return;
           actedAway.current = true;
           setByKeyboard(false);
@@ -376,7 +376,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
 }
 
 // P5 O8 M2: another machine's listed session. Controlled, so a click on its row with no opener for its lane shows it.
-// `closesOnActivate`: a Needs you row's, whose Enter or Space opens the session; a tree row's Enter opens its card itself.
+// `closesOnActivate`: with an opener, whose Enter or Space opens the session; without one, the row's Enter opens its card.
 export function ListedHoverCard({ appId, title, open, onOpenChange, closesOnActivate = false, children }: { appId: AppSessionId; title: string; open: boolean; onOpenChange(open: boolean): void; closesOnActivate?: boolean; children: ReactNode }) {
   return <SidebarHoverCard label={title} open={open} onOpenChange={onOpenChange} content={<ListedBody appId={appId} />} closesOnActivate={closesOnActivate}>{children}</SidebarHoverCard>;
 }

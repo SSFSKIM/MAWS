@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { MachineChip } from '../app/MachineChip';
 import { greyWords, useMachineMark } from '../app/machine-mark';
 import { readable, useWhileShown } from '../app/shown';
+import { remoteOpenerFor } from '../sessions/remote-openers';
 import { useSessions } from '../stores/sessions';
 import { useListing } from '../triage/use-places';
 import { formatAge, listedTitle } from './derive';
@@ -45,7 +46,7 @@ export function ListedRow({ id, ...row }: RowProps) {
         setCard(true);
       }}
       card={(drawn) => (
-        <ListedHoverCard appId={id} title={title} open={card} onOpenChange={setCard}>
+        <ListedHoverCard appId={id} title={title} open={card} onOpenChange={setCard} closesOnActivate={remoteOpenerFor(listed.lane) !== null}>
           {drawn}
         </ListedHoverCard>
       )}

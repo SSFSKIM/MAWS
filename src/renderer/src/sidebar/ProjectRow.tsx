@@ -54,7 +54,6 @@ export interface ProjectRowProps {
   onToggleFold(id: string): void;
   onMore(id: string): void;
 }
-const NO_FOUND: readonly RowAt[] = [];
 
 export function ProjectRow({ entry, rollup, open, lists, folds, dropping = false, found, onToggle, onToggleFold, onMore }: ProjectRowProps) {
   const { key, project, name } = entry;

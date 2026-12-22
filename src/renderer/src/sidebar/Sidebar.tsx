@@ -263,9 +263,18 @@ function SidebarBody() {
   }, [places, items, keepRollups]);
   const rollupOf = (entry: ProjectEntry): Rollup => rollups[groupOf(entry)] ?? NO_ROLLUP;
 
+  // A session of no project in a folder MAWS lists nothing of is in the Attention view alone, so this Mac's own row stands
+  // for the chats, and only while there is one
+  const chats = useMemo(() => [...places.values()].some((listing) => listing.inProject && listing.group === CHATS), [places]);
   const listable = useMemo(
-    () => entries.filter((entry) => entry.machine !== null || projectFilter?.has(entry.key) === true || (filing.classOf(entry.key) !== 'scratch' && (entry.project?.discovered !== true || entry.sessions.length + entry.listed.length + entry.others > 0))),
-    [entries, filing, projectFilter],
+    () =>
+      entries.filter((entry) => {
+        if (entry.machine !== null) return entry.machine !== local || chats || entry.others > 0;
+        if (projectFilter?.has(entry.key) === true) return true;
+        // One nobody added stands for its sessions alone
+        return filing.classOf(entry.key) !== 'scratch' && (entry.project?.discovered !== true || entry.sessions.length + entry.listed.length + entry.others > 0);
+      }),
+    [entries, filing, projectFilter, chats, local],
   );
   // The open project goes by its row's key, which a project gets once its machine has derived it
   const openKey = left.project === null ? null : entries.some((entry) => entry.key === left.project) ? left.project : (() => {

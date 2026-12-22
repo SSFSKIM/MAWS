@@ -76,6 +76,11 @@ export function fillStores(bare: Scenario, opts: { loaded?: boolean } = {}): voi
   useAttention.getState().forgetAnswersInFlight(); // UX wave U1b (M3): no answer left in flight by an earlier case
 }
 
+/** The sidebar's Projects view with one project open (its row's key; null, none), every list folded inside it open too, so its rows are drawn whatever their place. */
+export function openInSidebar(project: string | null): void {
+  useSidebarView.setState({ state: { version: 1, view: 'projects', open: ['attention'], project, inProject: ['snoozed', 'quiet', 'completed'] } });
+}
+
 export function resetShellStores(): void {
   useShellView.setState({ sidebarOverlay: false, cardsOverlay: false });
   projectReveal.setState({ pending: null });

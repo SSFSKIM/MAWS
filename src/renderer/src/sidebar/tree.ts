@@ -2,7 +2,7 @@
 // sidebar"): the headings and rows on screen in one order, and what a key does to them. One item is the tab stop;
 // ArrowUp and ArrowDown move over headings and rows alike, Home and End go to the ends; ArrowRight opens a heading or
 // steps into it, ArrowLeft closes it or steps out of a row to its parent; Enter and Space toggle a heading and press
-// "Show more". A session row answers its own Enter, and its acts' keys, itself (`RowShell.tsx`).
+// "Show more". A session row answers Enter and Space, and its acts' keys, itself (`RowShell.tsx`).
 import { createContext, useContext } from 'react';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';

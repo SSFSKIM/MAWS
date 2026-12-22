@@ -45,7 +45,7 @@ vi.mock('../sidebar/Sidebar', async (original) => {
 vi.mock('../sidebar/SessionRow', async (original) => {
   const { counted } = await import('../../../../test/support/render-count');
   const module = await original<typeof import('../sidebar/SessionRow')>();
-  return { ...module, SessionRow: counted(module.SessionRow, ({ record }) => `session row ${record.appId}`) };
+  return { ...module, SessionRow: counted(module.SessionRow, ({ id }) => `session row ${id}`) };
 });
 vi.mock('../sidebar/ProjectRow', async (original) => {
   const { counted } = await import('../../../../test/support/render-count');
@@ -53,9 +53,12 @@ vi.mock('../sidebar/ProjectRow', async (original) => {
   return {
     ...module,
     ProjectRow: counted(module.ProjectRow, ({ entry }) => `project row ${entry.key}`),
-    ShowMoreRow: counted(module.ShowMoreRow, ({ id }) => `show more ${id}`),
-    HiddenRow: counted(module.HiddenRow, ({ id }) => `hidden row ${id}`),
   };
+});
+vi.mock('../sidebar/RowList', async (original) => {
+  const { counted } = await import('../../../../test/support/render-count');
+  const module = await original<typeof import('../sidebar/RowList')>();
+  return { ...module, Heading: counted(module.Heading, ({ id }) => `list row ${id}`), WordRow: counted(module.WordRow, ({ id }) => `list row ${id}`) };
 });
 // perf-under-load M5a (board 951): each transcript row's commits by its kind and id, and the follow control's (the
 // transcript's "Jump to latest", drawn while the reader is away from the end), so case A's transcript can be held to its
@@ -327,9 +330,9 @@ function unmounted(passOf: Pass): string[] {
   return missing.flatMap(([present, surface]) => (present ? [] : [surface]));
 }
 
-// The sidebar's rows among the counted names (`session row`, `project row`, `show more`, `hidden row`); the transcript's
+// The sidebar's rows among the counted names (`session row`, `project row`, `list row`); the transcript's
 // rows are `row <kind> <row id>`, and the follow control is `follow control`.
-const SIDEBAR_ROW = /^(session row|project row|show more|hidden row) /;
+const SIDEBAR_ROW = /^(session row|project row|list row) /;
 const sidebarRows = (rows: Record<string, number>) => Object.fromEntries(Object.entries(rows).filter(([name]) => SIDEBAR_ROW.test(name)));
 // A's streamed answer's row: its block's text row (`text:<api message id>:<block index>`)
 const STREAMING_ROW_ID = streamingRowId(SESSIONS.a);

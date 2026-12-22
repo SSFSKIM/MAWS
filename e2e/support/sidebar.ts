@@ -1,15 +1,35 @@
-// The sidebar's flat tree for end-to-end tests (charter §5.1 as amended 2026-10-01, W11): five project rows and then the
-// list's own "Show more", each project expanding in place to at most eight sessions (five, then its "Show more"). A test
-// that reaches a session's row expands its project first; the project comes from the session's own record
-// (`session.list`), so a test names only the session.
+// The sidebar for end-to-end tests (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md): two views, Attention
+// first. A test that reaches a session's row does it in the Projects view, where every session of a project is: its
+// project opens (one at a time) and, inside it, whichever folded list holds the row. The project comes from the session's
+// own record (`session.list`), so a test names only the session. What needs the person is read in the Attention view
+// (`needsRow`).
 import { expect, type Locator, type Page } from '@playwright/test';
 import { addressOf } from '../../src/shared/machine/address';
 import type { MachineRef } from '../../src/shared/machine/ref';
-import { addressed, localRef } from './address';
+import { addressed } from './address';
 import { clickRevealed } from './hover';
 import { activeMainTab, mainTabs } from './shell';
 
 export const sidebarOf = (page: Page) => page.locator('[data-region="sidebar"]');
+
+/** Puts one of the sidebar's two views on screen; a search, which stands in place of both, is cleared first. */
+export async function showView(page: Page, view: 'Attention' | 'Projects'): Promise<void> {
+  const sidebar = sidebarOf(page);
+  const tab = sidebar.getByRole('tab', { name: view, exact: true });
+  if ((await tab.count()) === 0) {
+    const search = sidebar.getByRole('searchbox');
+    if ((await search.count()) > 0 && (await search.inputValue()) !== '') await search.fill('');
+  }
+  await expect(tab).toBeVisible();
+  if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
+/** The heading of one of the Attention view's lists; its name is the list's, its count and what it adds. */
+export const listHeading = (page: Page, list: 'Needs attention' | 'Working' | 'Snoozed' | 'Completed') => sidebarOf(page).getByRole('treeitem', { name: new RegExp(`^${list}, \\d`) });
+
+/** A session's row under Needs attention, by its address; the Attention view has to show. It stands for no session that needs nothing. */
+export const needsRow = (page: Page, address: string) => sidebarOf(page).locator(`[data-place="attention"][data-menu="session:${address}"]`);
 
 // The row of a project, by name (a machine's own row included, named after the machine: P5 O6 M5). The row holds its sessions once expanded.
 export const projectRow = (page: Page, name: string) => sidebarOf(page).locator(`[data-kind="project"][aria-label="${name}"]`);
@@ -26,15 +46,15 @@ async function settled(page: Page): Promise<void> {
   });
 }
 
-// Every project row on screen: the list's "Show more" (past the first five projects) is opened when it shows.
+// Every project row on screen: the Projects view, with the list's "Show more" pressed when it shows.
 export async function showProjectList(page: Page): Promise<void> {
+  await showView(page, 'Projects');
   const more = sidebarOf(page).locator('[data-tree-id="more-projects"]');
   if ((await more.count()) > 0) await more.click();
 }
 
 // A click opens or closes the row as the sidebar sees it at that moment (`Sidebar.tsx`, `toggleProject`). Right after a
-// launch the sidebar draws every project collapsed until the layout's saved expansions arrive (`layout.ts`, `hydrate`),
-// and those may open this very row between the read and the click, which then closes it again. So a click follows only
+// launch the sidebar draws every project closed until how it was left is read (`sidebar/view.ts`), and that may open this very row between the read and the click, which then closes it again. So a click follows only
 // a read that says collapsed, and the row is read back until it holds expanded; a click the restored state overtook is
 // made again from a fresh read (a click is a discrete event, whose toggle React renders before the event's dispatch
 // returns to Playwright, so the read-back does not race the click it follows).
@@ -65,7 +85,7 @@ export async function openProject(page: Page, name: string): Promise<void> {
   await expandRow(page, projectRow(page, name));
 }
 
-// Collapses a project by its name (its counts show only while collapsed), then leaves the pointer in the main region: on
+// Closes a project by its name, then leaves the pointer in the main region: on
 // the row's line the hover swaps the counts for the row's buttons.
 export async function closeProject(page: Page, name: string): Promise<void> {
   await showProjectList(page);
@@ -95,9 +115,13 @@ export async function newChatIn(page: Page, name: string): Promise<void> {
 
 export type SessionMatch = string | { appSessionId: string };
 
-// The row of a session, its project expanded first, and its project's "Show more" opened when the row is past the first
-// five. A session past the eighth is the Resume… picker's, not the tree's. P5 O6 M4: `machine` names another machine's
-// session, read through the raw bridge on that machine (a `{ appSessionId }` match is then that machine's bare id).
+// Inside an open project: what "Show more" holds back, and the folded lists in the order they are drawn
+const INSIDE = ['more:top', 'fold:snoozed', 'more:snoozed', 'fold:quiet', 'more:quiet', 'fold:completed', 'more:completed'];
+const ATTENTION = ['list:attention', 'list:working', 'more:working', 'list:snoozed', 'more:snoozed', 'list:quiet', 'more:quiet', 'list:completed', 'more:completed'];
+
+// The row of a session, its project opened first (which closes the one that was open) and the folded list that holds it. A
+// session of this machine's with no project is reached in the Attention view, which lists it whatever folder it ran in. P5 O6 M4: `machine` names another machine's session, read through the raw bridge on
+// that machine (a `{ appSessionId }` match is then that machine's bare id).
 export async function sidebarRow(page: Page, match: SessionMatch, machine?: MachineRef): Promise<Locator> {
   const read = () =>
     page.evaluate(async ([match, machine]) => {
@@ -115,7 +139,7 @@ export async function sidebarRow(page: Page, match: SessionMatch, machine?: Mach
     }, [match, machine ?? null] as const);
   // The page's tree ids hold addresses; the raw bridge answered bare ids. P5 O6 M5: a project's row is keyed by its org
   // project's key, or by its address until its machine has derived one, which lands just after the project is made (so
-  // the read is made again until the row it names shows); a session of no project sits in its machine's own row.
+  // the read is made again until the row it names shows); another machine's session of no project sits in that machine's own row.
   const address = async (id: string) => (machine === undefined ? addressed(page, id) : addressOf(machine, id));
   // P5 O3-B (terminal-take-over.ts:26, a flake of after-set 2 on 67ccfdd35, run 40807073983): a project just added
   // (above) is re-keyed from its address to its org project's key when its machine derives one, as a new row,
@@ -123,27 +147,39 @@ export async function sidebarRow(page: Page, match: SessionMatch, machine?: Mach
   // afresh from a new read at each try, and never by a key an earlier read gave.
   const locate = async () => {
     const bare = await read();
-    const keys = bare === null ? [`machine:${machine ?? (await localRef(page))}`] : [...(bare.org === null ? [] : [bare.org]), await address(bare.id)];
+    const keys = bare === null ? [`machine:${machine!}`] : [...(bare.org === null ? [] : [bare.org]), await address(bare.id)];
     await showProjectList(page);
     return sidebarOf(page).locator(keys.map((key) => `[data-kind="project"][data-tree-id="p:${key}"]`).join(', '));
   };
+  const rowIn = async (within: Locator) =>
+    typeof match === 'string' ? within.getByRole('treeitem', { name: match, exact: true }) : within.locator(`[role="treeitem"][data-menu="session:${await address(match.appSessionId)}"]`);
+  if (machine === undefined && (await read()) === null) {
+    await showView(page, 'Attention');
+    const lists = sidebarOf(page).getByRole('tree', { name: 'Attention', exact: true });
+    const row = await rowIn(lists);
+    await reveal(page, row, lists, ATTENTION);
+    return row;
+  }
   let project = sidebarOf(page).locator('[data-kind="project"]').first();
   await expect(async () => {
     project = await locate();
     await expect(project).toHaveCount(1, { timeout: 1_000 });
   }).toPass({ timeout: 10_000 });
   project = await expandRow(page, locate);
-  const key = (await project.getAttribute('data-tree-id'))!.slice('p:'.length);
-  const row =
-    typeof match === 'string'
-      ? project.getByRole('treeitem', { name: match, exact: true })
-      : project.locator(`[role="treeitem"][data-menu="session:${await address(match.appSessionId)}"]`);
-  const more = project.locator(`[data-tree-id="more:${key}"]`);
-  if ((await row.count()) === 0 && (await more.count()) > 0) {
-    await more.click();
+  const row = await rowIn(project);
+  await reveal(page, row, project, INSIDE);
+  return row;
+}
+
+// Opens the folded lists and presses the "Show more"s of `within`, in the order given, until the row is drawn
+async function reveal(page: Page, row: Locator, within: Locator, ids: readonly string[]): Promise<void> {
+  for (const id of ids) {
+    if ((await row.count()) > 0) return;
+    const item = within.locator(`[data-tree-id="${id}"]`);
+    if ((await item.count()) === 0 || (await item.getAttribute('aria-expanded')) === 'true') continue;
+    await item.click();
     await settled(page);
   }
-  return row;
 }
 
 // A test deliberately navigating a discovered folder makes the same selection as Add project. Pure-discovery

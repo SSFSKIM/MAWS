@@ -18,7 +18,7 @@ import { activeTab, currentSet } from '../stores/layout-model';
 import { accessibleDescription } from '../test-support/accessible-text';
 import { useSessions } from '../stores/sessions';
 import { installResizeObserver } from '../test-support/resize';
-import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
+import { fillStores, pageScenario, openInSidebar, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { PINNED_HINT } from './Tab';
 import { TAB_DRAG_TYPE } from './TabStrip';
 
@@ -39,7 +39,7 @@ const selected = (strip = strips()[0]) => within(strip).getAllByRole('tab').find
 // A session's row, in its project expanded in place (W11).
 const sidebarRow = (title: string) => {
   const projectId = page.sessions.find((r) => r.title.text === title)!.projectId ?? 'other';
-  act(() => useLayout.getState().setSidebar({ expandedProjects: [projectId as ProjectId] }));
+  act(() => openInSidebar(projectId));
   return within(document.querySelector<HTMLElement>('[data-region="sidebar"]')!).getByRole('treeitem', { name: title });
 };
 

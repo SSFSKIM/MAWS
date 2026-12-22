@@ -20,7 +20,7 @@ import { useMachines } from '../stores/machines';
 import { selectOrgIndex, type RowKey } from '../stores/org-projects';
 import type { OrgProjects } from '../stores/registry';
 import { useSessions } from '../stores/sessions';
-import { resetShellStores } from '../test-support/shell-stores';
+import { openInSidebar, resetShellStores } from '../test-support/shell-stores';
 import { Sidebar } from '../sidebar/Sidebar';
 import { CHANNEL } from './copy';
 import { channelOfRow, channelProjects } from './project';
@@ -56,6 +56,7 @@ const ELSEWHERE = addressOf(OTHER_MACHINE, 'loose' as AppSessionId); // a sessio
 
 beforeEach(() => {
   resetShellStores();
+  openInSidebar(null);
   useAttention.setState({ loaded: true });
   window.maws = fakeClient({ 'org.view': null }).client as unknown as PreloadBridge;
   useMachines.getState().applyRoster([
