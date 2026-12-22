@@ -306,7 +306,7 @@ describe('telling its mod', () => {
     fake.client.invoke = ((name: string, input: unknown, ...rest: unknown[]) => {
       if (name !== 'session.ui.clientMessage') return (invoke as (...all: unknown[]) => unknown)(name, input, ...rest);
       told.push((input as { data: unknown }).data);
-      return new Promise((resolve) => (answer = (value) => resolve({ ok: true, value })));
+      return new Promise((resolve) => (answer = (value) => resolve({ ok: true, value } as never)));
     }) as typeof invoke;
     await shows(live());
     act(() => {

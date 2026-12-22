@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 
 const RUNTIME = String.raw`
 const flat = (children) => children.flat(Infinity).filter((child) => child !== null && child !== undefined && typeof child !== 'boolean').map((child) => (typeof child === 'number' ? String(child) : child));
