@@ -72,7 +72,7 @@ import { described } from './project';
 import type { Principal, Result } from './registry';
 import { lacksMethod } from './retry';
 import { storeObjectName, type StoreAudience, type StoreCaller } from './store-copy';
-import { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, StoreFeeds, type FeedAttachment } from './store-feed';
+import { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, StoreFeeds, type FeedAttachment, type FeedAudience } from './store-feed';
 import { withWaiting, type StorePushes } from './store-push';
 import { DAY_MS } from './store-times';
 
@@ -95,10 +95,12 @@ export type StoreWay = { session: Hex64 } | { proof: unknown; method: string; pa
 
 /** What the Store tells the Registry once a step changed something: by audience, never the record. */
 export type StoreReport = {
-  changed: Array<{ kind: string; whose: StoreAudience }>;
+  changed: Array<{ kind: string; whose: FeedAudience }>;
   presses: Array<{ member: MemberId; key: string }>;
   /** `alias`: the notice's own (H5), handed on to the push and kept nowhere. */
   notices: Array<{ kind: string; record: string; notice: string; line: string; whose: StoreAudience; session: string | null; alias?: string }>;
+  /** Always empty and read by nothing here: a Registry on the code before throws without it (see `Store.tell`). */
+  privates?: never[];
 };
 
 /** A machine the store served, as one head reads it for a count: whether it has left (null: that could not be judged),
