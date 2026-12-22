@@ -29,6 +29,8 @@ export function keyOf(event: { key: string; code: string; ctrlKey: boolean; shif
   if (KEYS[event.key] === undefined && [...key].length !== 1) return null; // Escape and Tab leave it; the rest are no key of a module's
   return { key, ...(event.ctrlKey && { ctrl: true }), ...(event.shiftKey && { shift: true }), ...(event.altKey && { meta: true }) };
 }
+/** The height it keeps beside MAWS's question card: what its mod declared, within bounds. */
+export const rowsBesideCard = (declared: unknown): number => (typeof declared === 'number' ? Math.min(20, Math.max(1, declared)) : 6);
 const BUTTONS = ['left', 'middle', 'right'] as const;
 const heldButton = (buttons: number): PointerInput['button'] => (buttons & 1 ? 'left' : buttons & 4 ? 'middle' : buttons & 2 ? 'right' : undefined);
 
@@ -130,7 +132,8 @@ export function ClientRegion({ site, node, children }: { site: Site; node: Clien
   const style: CSSProperties = {
     display: 'flex', flexDirection: 'column', position: 'relative', boxSizing: 'border-box', minWidth: 0, minHeight: '1lh', maxWidth: '100%', overflow: 'clip',
     width: cells(width, 'ch'), height: cells(height, 'lh'), flexGrow, flexShrink: 1,
-    maxHeight: component === 'AskUserQuestion' ? '20lh' : undefined, // the card it stands around stays in reach
+    // beside MAWS's question card it has one height, whatever it draws, so that it cannot move the card
+    ...(component === 'AskUserQuestion' && { height: `${rowsBesideCard(height)}lh`, flexGrow: 0, flexShrink: 0 }),
   };
   return (
     <div

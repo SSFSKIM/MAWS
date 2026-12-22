@@ -9,12 +9,13 @@ import { status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import type { FrameEnd, FrameHandlers } from '../client-frame/host';
+import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
-import { keyOf } from './ClientRegion';
+import { keyOf, rowsBesideCard } from './ClientRegion';
 import { usePaneRosters } from './pane-roster';
 import { invalidateSession, resetSurfaceRegistry } from './registry';
 import { connectEngineSurface } from './site';
-import { SurfaceSite } from './SurfaceSite';
+import { closeRestingPane, SurfaceSite } from './SurfaceSite';
 
 const motion = vi.hoisted(() => {
   const query = { matches: false, listeners: new Set<() => void>(), addEventListener: (_: string, heard: () => void) => void query.listeners.add(heard), removeEventListener: (_: string, heard: () => void) => void query.listeners.delete(heard) };
@@ -98,6 +99,7 @@ beforeEach(() => {
   resetSurfaceRegistry();
   useSessions.setState({ engine: new Map() });
   usePaneRosters.setState({ rosters: new Map() });
+  useNotices.setState({ notices: [] });
   page.frames.splice(0);
   page.answers = true;
   motion.matches = false;
@@ -183,6 +185,10 @@ describe('drawing', () => {
     expect(screen.getByRole('note').textContent).toBe('counter’s live drawing stopped: the mod has no code loaded for it');
     expect(page.frames).toEqual([]);
   });
+});
+
+describe('beside MAWS’s question card', () => {
+  it.each([[undefined, 6], ['50%', 6], [90, 20], [0, 1], [3, 3]])('declared %o high it is %i lines, whatever it draws', (declared, rows) => expect(rowsBesideCard(declared)).toBe(rows));
 });
 
 describe('acting on it', () => {
@@ -314,7 +320,6 @@ describe('telling its mod', () => {
     });
     await later();
     await says({ type: 'post', data: '3' });
-    await says({ type: 'post', data: JSON.stringify('x'.repeat(100_001)) });
     expect(told).toEqual([2]);
     await act(async () => answer({ handled: true, props: { from: 5 } }));
     await later();
@@ -393,7 +398,76 @@ describe('its clock', () => {
   });
 });
 
+describe('acting on one at rest', () => {
+  const said = () => useNotices.getState().notices.map((notice) => notice.text);
+  const field = { type: 'Input', props: { key: 'name', label: 'Name', value: '' }, held: 8 };
+  async function atRest() {
+    await shows(live());
+    await draws({ type: 'Box', children: [button(7), button(9, 'Reset', 'reset'), field] });
+    attach(false);
+  }
+  const pressed = () => fake.invoked('session.ui.clientPress').map((input) => [(input as { element: string }).element, (input as { event: object }).event]);
+
+  it('pressed twice acts once, and one pressed after another takes its place', async () => {
+    await atRest();
+    fireEvent.click(screen.getByRole('button', { name: 'Add one' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add one' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    await later();
+    expect(fake.invoked('session.acquire')).not.toEqual([]);
+    attach(true);
+    await later();
+    expect(pressed()).toEqual([['reset', { type: 'press' }]]);
+    expect(sent('held')).toEqual([{ type: 'held', id: idOf(), handle: 9, event: { type: 'press' } }]);
+  });
+
+  it('typing starts nothing, and the last of it is sent once the session runs', async () => {
+    await atRest();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'a' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'ab' } });
+    await later();
+    expect(fake.invoked('session.acquire')).toEqual([]);
+    expect(pressed()).toEqual([]);
+    attach(true);
+    await later();
+    expect(pressed()).toEqual([['name', { type: 'input', kind: 'change', value: 'ab' }]]);
+  });
+
+  it('presses nothing, and says so, where the mod now runs other code', async () => {
+    await atRest();
+    fireEvent.click(screen.getByRole('button', { name: 'Add one' }));
+    hash = 'h3';
+    next = drawn(live());
+    attach(true);
+    await later(4_000);
+    expect(pressed()).toEqual([]);
+    expect(said()).toEqual([expect.stringContaining('Nothing was pressed')]);
+  });
+});
+
 describe('out of its place', () => {
+  it('moved within its pane by one drawing it is the same one, and one that ended is not left running', async () => {
+    await shows(live());
+    await draws(text('count 3'));
+    await redraws({ type: 'Box', children: [live()] });
+    expect(region().textContent).toBe('count 3');
+    expect(page.frames).toHaveLength(1);
+    await says({ type: 'fault', during: 'run', message: 'broken' });
+    await redraws(live());
+    expect(page.frames).toHaveLength(2);
+    await redraws(text('nothing live'));
+    expect(frame().gone).toBe(true);
+  });
+
+  it('closed at rest, it goes with its pane', async () => {
+    await shows(live());
+    await draws(text('count 3'));
+    attach(false);
+    act(() => closeRestingPane(ID, 'pane'));
+    expect(frame().gone).toBe(true);
+  });
+
   it('waits as it was while its pane is not shown, and is there again with it', async () => {
     const view = await shows(live());
     await draws(text('count 3'));
@@ -417,7 +491,70 @@ describe('out of its place', () => {
   });
 });
 
+describe('several at once', () => {
+  it('mods with the same code run in frames of their own', async () => {
+    const other = { ...live(), client: { plugin: 'copy' } };
+    next = { ...drawn(live(), other), clientModules: { [PLUGIN]: hash, copy: hash } };
+    attach(true);
+    render(<Pane />);
+    await later();
+    expect(page.frames).toHaveLength(2);
+  });
+
+  it('of one mod draw in turns, and wait while the last took the window’s time', async () => {
+    await shows(live('left'), live('right'));
+    expect(sent('render')).toEqual([{ type: 'render', id: idOf(0) }]);
+    await draws(text('L'), {}, 0);
+    expect(sent('render')).toEqual([{ type: 'render', id: idOf(0) }, { type: 'render', id: idOf(1) }]);
+  });
+
+  it('past what MAWS holds, one no longer shown makes room, and else it says so', async () => {
+    const of = (count: number) => Array.from({ length: count }, (_, n) => ({ ...live(), client: { plugin: `mod-${n}` } }));
+    const modules = Object.fromEntries(Array.from({ length: 18 }, (_, n) => [`mod-${n}`, hash]));
+    next = { ...drawn(...of(17)), clientModules: modules };
+    attach(true);
+    render(<Pane />);
+    await later();
+    expect(page.frames).toHaveLength(16);
+    expect(screen.getByRole('note').textContent).toBe('mod-16’s live drawing stopped: too many mods draw live in this window');
+    expect(fake.invoked('session.ui.clientFault')).toEqual([]);
+  });
+});
+
 describe('one that misbehaves', () => {
+  it('that grows by itself with each drawing is told so three times, however the page reports it', async () => {
+    let rows = 1;
+    const reports: (() => void)[] = [];
+    const observed = () => reports.forEach((report) => report());
+    vi.stubGlobal('ResizeObserver', class { constructor(report: () => void) { reports.push(report); } observe() {} disconnect() {} });
+    vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.tagName === 'SPAN' && this.getAttribute('aria-hidden') ? new DOMRect(0, 0, 640, 20) : new DOMRect(0, 0, 400, rows * 20);
+    });
+    await shows(live());
+    for (let n = 0; n < 6; n += 1) {
+      rows += 1;
+      await draws(text(String(n)));
+      act(() => observed());
+      await later();
+      if (sent('render').length < n + 2) break;
+    }
+    expect(sent('size').map((message) => (message as { rows: number }).rows)).toEqual([2, 3, 4]);
+    rows = 40;
+    act(() => observed());
+    await later();
+    expect(sent('size')).toHaveLength(4);
+    vi.unstubAllGlobals();
+  });
+
+  it('that asks for a clock past what the page can count gets the slowest there is', async () => {
+    await shows(live());
+    await draws(text('0'));
+    await says({ type: 'timer', timer: 1, ms: 2 ** 32 });
+    await later(5_000);
+    expect(sent('tick')).toEqual([]);
+  });
+
   const note = () => screen.getByRole('note').textContent;
   it('that throws is replaced by one sentence, its mod told, the rest of the pane as it was', async () => {
     await shows(text('above'), live());

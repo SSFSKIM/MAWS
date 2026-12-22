@@ -23,6 +23,7 @@ export const CLIENT_COPY = {
   asleep: (plugin: string) => `${plugin}’s live drawing runs again when the session starts`,
   noCode: 'the mod has no code loaded for it',
   undrawable: 'it drew what MAWS cannot draw',
+  tooMany: 'too many mods draw live in this window',
 } as const;
 
 // An act on the drawing of a session at rest (U3; wake.ts)

@@ -3,7 +3,7 @@
 // is what this side was told, never what the frame says. A frame that does not load in time, says what is off the
 // protocol, says too much, or leaves a message unhandled for TURN_MS is ended: its element and address go, and `onEnd`
 // says why, once. It knows nothing of a mod or of drawing.
-import { FRAME_HELLO, fileName, MESSAGES_PER_SECOND, readFromFrame, type FrameModules, type InstanceMessage, type ToFrame } from '@shared/client-frame/protocol';
+import { CHARS_PER_SECOND, FRAME_HELLO, fileName, MESSAGES_PER_SECOND, readFromFrame, type FrameModules, type InstanceMessage, type ToFrame } from '@shared/client-frame/protocol';
 import type { MawsBridge } from '@shared/ipc/schema';
 
 export const LOAD_MS = 10_000;
@@ -37,6 +37,7 @@ export class CodeFrame {
   private settles: { turn: number; go: () => void }[] = [];
   private second = 0;
   private count = 0;
+  private chars = 0;
 
   constructor(
     private readonly client: MawsBridge,
@@ -123,10 +124,12 @@ export class CodeFrame {
     if (now - this.second > 1000) {
       this.second = now;
       this.count = 0;
+      this.chars = 0;
     }
     this.count += 1;
+    this.chars += typeof data === 'string' ? data.length : 0;
     // the frame's own document counts first; its second may start at another moment
-    if (this.count > MESSAGES_PER_SECOND * 2) return this.end({ during: 'run', reason: 'it sent more than MAWS reads' });
+    if (this.count > MESSAGES_PER_SECOND * 2 || this.chars > CHARS_PER_SECOND * 2) return this.end({ during: 'run', reason: 'it sent more than MAWS reads' });
     const message = readFromFrame(data);
     if (message === null) return this.end({ during: 'run', reason: 'it sent what MAWS does not read' });
     switch (message.type) {

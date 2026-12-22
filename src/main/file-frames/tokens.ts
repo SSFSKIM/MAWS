@@ -14,8 +14,8 @@ import { FRAME_TOKEN, type FramedKind } from '@shared/files/framed';
 import type { ClientRef } from '@shared/ipc/client';
 import type { ByteSource } from './source';
 
-// Per page: the viewer keeps at most 20 entries that are not mounted and the mods' frames are at most 16
-// (src/renderer/src/engine-surface/client-frames.ts), so only a fault in the window reaches it.
+// Per page: the viewer keeps at most 20 entries that are not mounted, and the mods' live drawings run in at most 16 frames
+// (FRAMES_MAX, src/renderer/src/engine-surface/client-frames.ts), so only a fault in the window reaches it.
 export const FRAME_TOKENS_MAX = 48;
 
 // Fixed at issue: `name` is the file's base name, the one path the token answers (L3); `csp` is null for a PDF and the

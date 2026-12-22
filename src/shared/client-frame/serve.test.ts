@@ -2,7 +2,7 @@
 // addresses at the token. That the frame can reach nothing, and that its worker can be ended, the built app shows
 // (e2e/lane-a.spec.ts).
 import { describe, expect, it } from 'vitest';
-import { fileName, MESSAGE_MAX, readFromFrame } from './protocol';
+import { fileName, MESSAGE_MAX, POST_MAX, readFromFrame } from './protocol';
 import { CODE_FRAME_NAME, codeFrameFiles, codeFramePolicy } from './serve';
 
 const TOKEN = 'ab'.repeat(16);
@@ -45,6 +45,6 @@ describe('readFromFrame', () => {
   it('reads the protocol and nothing beside it', () => {
     expect(readFromFrame('{"type":"schedule","id":3}')).toEqual({ type: 'schedule', id: 3 });
     expect(readFromFrame(JSON.stringify({ type: 'failed', message: 'x'.repeat(2_000) }))).toEqual({ type: 'failed', message: 'x'.repeat(500) });
-    for (const data of [{ type: 'loaded' }, 'loaded', '{"type":"open","url":"https://example.com"}', '{"type":"schedule","id":-1}', '{"type":"schedule","id":3,"plugin":"other"}', `"${'x'.repeat(MESSAGE_MAX)}"`]) expect(readFromFrame(data)).toBeNull();
+    for (const data of [{ type: 'loaded' }, 'loaded', '{"type":"open","url":"https://example.com"}', '{"type":"schedule","id":-1}', '{"type":"schedule","id":3,"plugin":"other"}', `"${'x'.repeat(MESSAGE_MAX)}"`, JSON.stringify({ type: 'post', id: 1, data: 'x'.repeat(POST_MAX + 1) })]) expect(readFromFrame(data)).toBeNull();
   });
 });

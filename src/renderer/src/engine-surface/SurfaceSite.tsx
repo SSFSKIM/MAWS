@@ -11,6 +11,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
 import { scroll as sendScroll, type Site } from './actions';
+import { dropClients } from './client-instance';
 import { useSiteFocus } from './focus';
 import { WAKE_COPY } from './copy';
 import { forgetResting, setSiteGeometry, siteKey, useSurfaceAnswers, type SiteAddress, type SiteAnswer } from './registry';
@@ -87,6 +88,7 @@ export function RestingPane({ appSessionId, paneId, children = null, client = ip
 export function closeRestingPane(appSessionId: AppSessionId, paneId: string): void {
   const address = { appSessionId, component: 'Pane', instanceId: paneId } as const;
   dropWaiting((other) => siteKey(other) === siteKey(address));
+  dropClients((other) => siteKey(other) === siteKey(address));
   forgetResting(address);
 }
 

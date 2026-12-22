@@ -37,8 +37,10 @@ const warn = (what: string, result: { ok: boolean; error?: { message: string } }
 };
 // Refused before the engine's host had it; any other failure may have lost only the answer.
 const NOT_SENT: ReadonlySet<IpcErrorCode> = new Set(['invalid_input', 'unknown_command', 'forbidden_sender']);
-async function handled(what: string, asked: Promise<{ ok: true; value?: { handled: boolean } } | { ok: false; error: IpcError }>): Promise<Sent> {
-  const result = await asked;
+type Answered = { ok: true; value?: { handled: boolean } } | { ok: false; error: IpcError };
+const handled = async (what: string, asked: Promise<Answered>): Promise<Sent> => fateOf(what, await asked);
+/** What became of an act the engine was asked to run. */
+export function fateOf(what: string, result: Answered): Sent {
   warn(what, result);
   return result.ok ? (result.value?.handled ? 'ran' : 'none') : NOT_SENT.has(result.error.code) || isUnsent(result.error) ? 'unsent' : 'unknown';
 }

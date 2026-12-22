@@ -85,6 +85,7 @@ const tries = (props) => ({
   makeFunction: () => new Function('return 1')(),
   makeAsync: () => (async () => {}).constructor('return 1')(),
   evaluate: () => (0, eval)('1'),
+  ownClock: () => AbortSignal.timeout(1),
   objectUrl: () => URL.createObjectURL('x'),
 });
 export default (props, surface) => {

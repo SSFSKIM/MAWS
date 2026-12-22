@@ -91,6 +91,7 @@ test('runs in the band: it ticks, its button counts, and its mod hears of it', a
     const top = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().startsWith('file:'))!.webContents.mainFrame;
     return { page: top.osProcessId, frames: top.framesInSubtree.filter((frame) => frame.url.startsWith('maws-artifact:')).map((frame) => frame.osProcessId) };
   });
+  await page.screenshot({ path: test.info().outputPath('band.png') });
   expect(placed.frames).toHaveLength(5);
   expect(placed.frames, 'no drawing runs in the window’s process').not.toContain(placed.page);
 });

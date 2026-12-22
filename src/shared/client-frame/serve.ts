@@ -13,7 +13,7 @@
 //
 // Known limit: a worker that fills its memory takes its process with it, which is not the window's (e2e/mod-client.spec.ts).
 import { ARTIFACT_SCHEME } from '../artifacts/scheme';
-import { fileName, FRAME_HELLO, LOGS_PER_SECOND, MESSAGE_MAX, MESSAGES_PER_SECOND } from './protocol';
+import { CHARS_PER_SECOND, fileName, FRAME_HELLO, LOGS_PER_SECOND, MESSAGE_MAX, MESSAGES_PER_SECOND, POST_MAX } from './protocol';
 
 export const CODE_FRAME_NAME = 'frame.html';
 const SHELL_NAME = 'shell.js';
@@ -49,6 +49,7 @@ const SHELL = String.raw`(() => {
     let waiting = [];
     let since = 0;
     let count = 0;
+    let chars = 0;
     worker.onmessage = ({ data }) => {
       if (ended) return;
       if (waiting !== null && data === ${JSON.stringify(READY)}) {
@@ -57,9 +58,10 @@ const SHELL = String.raw`(() => {
         return;
       }
       const now = performance.now();
-      if (now - since > 1000) { since = now; count = 0; }
+      if (now - since > 1000) { since = now; count = 0; chars = 0; }
       count += 1;
-      if (count > ${MESSAGES_PER_SECOND}) end('over', 'it sent more than MAWS reads');
+      chars += String(data).length;
+      if (count > ${MESSAGES_PER_SECOND} || chars > ${CHARS_PER_SECOND}) end('over', 'it sent more than MAWS reads');
       else if (typeof data !== 'string' || data.length > ${MESSAGE_MAX}) end('over', 'it sent more at once than MAWS reads');
       else port.postMessage(data);
     };
@@ -129,6 +131,7 @@ for (let at = scope; at !== null && at !== Object.prototype; at = getPrototypeOf
   }
 }
 for (const name of ['createObjectURL', 'revokeObjectURL']) delete URL[name];
+delete AbortSignal.timeout; // a clock of its own
 defineProperty(scope, 'performance', { value: freeze({ now }), writable: false });
 defineProperty(scope, 'console', { value: freeze({ debug: line, error: line, info: line, log: line, warn: line }), writable: false });
 
@@ -144,7 +147,7 @@ let timers = 0;
 const loaded = new Map();
 const host = freeze({
   schedule: (id) => send({ type: 'schedule', id }),
-  post: (id, text) => send({ type: 'post', id, data: text }),
+  post: (id, text) => (text.length > ${POST_MAX} ? line('a message of ' + text.length + ' characters was not sent') : send({ type: 'post', id, data: text })),
   startTimer: (id, ms) => { timers += 1; send({ type: 'timer', id, timer: timers, ms }); return timers; },
   stopTimer: (id, timer) => send({ type: 'untimer', id, timer }),
   fault: (id, reason) => send({ type: 'fault', id, during: 'run', message: wordsOf(reason) }),

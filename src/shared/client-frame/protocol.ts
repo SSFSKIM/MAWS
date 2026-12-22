@@ -27,7 +27,9 @@ export const FRAME_HELLO = 'maws-code-frame';
 // makes six of a control character.
 export const MESSAGE_MAX = 700_000;
 export const MESSAGES_PER_SECOND = 600; // 60 redraws a second, each with its asks beside it; past it the frame is ended
+export const CHARS_PER_SECOND = 8_000_000; // some 10 ms of the page's time to read, and 80 of the largest drawings
 export const LOGS_PER_SECOND = 20;
+export const POST_MAX = 100_000; // the engine's: a longer message to the mod is not sent
 
 export interface PointerInput {
   type: 'down' | 'move' | 'up' | 'enter' | 'leave';
@@ -73,7 +75,7 @@ export const FromFrameSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('log'), text: words }),
   z.strictObject({ type: z.literal('drawn'), id, tree: z.string(), pointer: z.boolean(), key: z.boolean() }),
   z.strictObject({ type: z.literal('schedule'), id }),
-  z.strictObject({ type: z.literal('post'), id, data: z.string() }),
+  z.strictObject({ type: z.literal('post'), id, data: z.string().max(POST_MAX) }),
   z.strictObject({ type: z.literal('timer'), id, timer: id, ms: z.number() }),
   z.strictObject({ type: z.literal('untimer'), id, timer: id }),
   z.strictObject({ type: z.literal('fault'), id, during: z.string().max(16), message: words }),

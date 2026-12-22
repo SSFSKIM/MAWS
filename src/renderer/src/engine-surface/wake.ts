@@ -29,8 +29,15 @@ export type Act = { kind: 'press'; href?: string } | { kind: 'submit'; value: st
 export type Sent = 'ran' | 'none' | 'unsent' | 'unknown';
 type Send = (press: Press) => Promise<Sent>; // to the engine, with the handle its own drawing carries
 
+/** A mod's live drawing (U5; client-instance.ts), whose elements are its own and not its place's: it goes on through a wake, so what waits goes to the element acted on, once the place draws that drawing still. */
+export interface Own {
+  holds(): boolean;
+  write(node: PressNode, value: string): void;
+}
+
 interface Waiting {
   node: PressNode;
+  own?: Own;
   act: Act | { kind: 'type'; value: string };
   send: Send;
   done: (sent: boolean) => void;
@@ -56,6 +63,8 @@ const launchOf = ({ appSessionId }: SiteAddress): string | null => {
 const isLive = (address: SiteAddress): boolean => launchOf(address) !== null;
 const isAct = (waiting: Waiting): boolean => waiting.act.kind !== 'type';
 const sameElement = (a: PressNode, b: PressNode): boolean => a.type === b.type && a.press!.plugin === b.press!.plugin && a.props.key === b.props.key;
+
+const sameTarget = (a: Pick<Waiting, 'node' | 'own'>, b: Pick<Waiting, 'node' | 'own'>): boolean => a.own === b.own && sameElement(a.node, b.node);
 
 const linkWords = (text: string, href: string): string[] => [...text.matchAll(/\[([^\]]*)\]\(\s*<?([^\s)>]+)>?[^)]*\)/g)].filter((link) => link[2] === href).map((link) => link[1]!);
 // All a person can see inside a button drawn as a card: its words, and what its pictures are.
@@ -84,7 +93,8 @@ function wordsOf(node: PressNode, act: Waiting['act'], ours = false): string | n
 }
 
 // The one element of the place's drawing now that is still the one acted on.
-function again({ address }: Place, { node, act }: Waiting, ours = false): PressNode | null {
+function again({ address }: Place, { node, act, own }: Waiting, ours = false): PressNode | null {
+  if (own) return own.holds() ? node : null;
   const same = pressNodes(useSurfaceAnswers.getState().answers.get(siteKey(address))?.tree).filter((other) => sameElement(other, node));
   const words = wordsOf(node, act, ours);
   return same.length === 1 && words !== null && wordsOf(same[0]!, act, ours) === words ? same[0]! : null;
@@ -171,13 +181,13 @@ async function send(place: Place): Promise<void> {
   const actStays = act !== undefined && (field !== undefined || lost.includes(act));
   if (actStays || field) say(actStays ? act : field!, field ? WAKE_COPY.retype : WAKE_COPY.gone);
   leave(place, actStays ? [...lost, act] : lost);
-  const typed: PressNode[] = []; // the fields whose text is now what was sent here, or what the mod made of it
+  const typed: Waiting[] = []; // the fields whose text is now what was sent here, or what the mod made of it
   for (let waiting = place.waiting[0]; waiting !== undefined; waiting = place.waiting[0]) {
     if (launchOf(address) !== launch) {
       fail(place, WAKE_COPY.stopped); // what was typed waits for the next engine
       break;
     }
-    const ours = typed.some((node) => sameElement(node, waiting!.node));
+    const ours = typed.some((other) => sameTarget(other, waiting!));
     let node = again(place, waiting, ours);
     if (node === null) {
       say(waiting, waiting.node.type === 'Input' ? WAKE_COPY.retype : WAKE_COPY.gone);
@@ -196,7 +206,7 @@ async function send(place: Place): Promise<void> {
       if (node !== null && node.press!.handle !== handle) sent = await waiting.send(node.press!);
     }
     if (sent === 'ran') {
-      if (waiting.act.kind === 'type' || waiting.act.kind === 'submit') typed.push(waiting.node);
+      if (waiting.act.kind === 'type' || waiting.act.kind === 'submit') typed.push(waiting);
     } else {
       if (sent === 'unknown') tell(WAKE_COPY.unknown(waiting.act.kind));
       else say(waiting, launchOf(address) !== launch ? WAKE_COPY.stopped : sent === 'unsent' ? WAKE_COPY.unreached : waiting.node.type === 'Input' ? WAKE_COPY.retype : WAKE_COPY.gone);
@@ -234,11 +244,11 @@ function wait(client: MawsBridge, address: SiteAddress, waiting: Omit<Waiting, '
 }
 
 /** An act on an element of a resting drawing. Answers whether an engine took it. */
-export function actResting(client: MawsBridge, address: SiteAddress, node: PressNode, act: Act, send: Send): Promise<boolean> {
+export function actResting(client: MawsBridge, address: SiteAddress, node: PressNode, act: Act, send: Send, own?: Own): Promise<boolean> {
   const key = siteKey(address);
   const held = places.get(key)?.waiting.find(isAct);
-  if (held && sameElement(held.node, node) && JSON.stringify(held.act) === JSON.stringify(act)) return Promise.resolve(false); // pressed twice: once is on its way
-  const { place, sent } = wait(client, address, { node, act, send }, isAct);
+  if (held && sameTarget(held, { node, own }) && JSON.stringify(held.act) === JSON.stringify(act)) return Promise.resolve(false); // pressed twice: once is on its way
+  const { place, sent } = wait(client, address, { node, own, act, send }, isAct);
   const mine = place.waiting.at(-1)!;
   const failMine = (why: string) => { if (place.waiting.includes(mine)) fail(place, why); };
   clearTimer(place, 'wake');
@@ -260,48 +270,15 @@ async function start(client: MawsBridge, { appSessionId }: SiteAddress): Promise
   }
 }
 
-/** An act on a mod's live drawing (U5; client-instance.ts) in a resting place: the drawing is still the one pressed, so only its engine is waited for. Answers whether that one draws the place now; `wanted` says whether the act still stands. */
-export async function wakePlace(client: MawsBridge, address: SiteAddress, act: Act['kind'], wanted: () => boolean): Promise<boolean> {
-  const key = siteKey(address);
-  useWaking.setState((s) => new Set([...s, key]), true);
-  const give = (why: string | null): boolean => {
-    if (!places.get(key)?.waiting.some(isAct)) useWaking.setState((s) => new Set([...s].filter((other) => other !== key)), true);
-    if (why !== null && wanted()) tell(WAKE_COPY.notDone(act, why));
-    return why === null;
-  };
-  const why = isLive(address) ? null : await start(client, address);
-  if (why !== null) return give(why);
-  return give(await new Promise<string | null>((settle) => {
-    let seenLive = false;
-    const lookAgain = () => {
-      if (!wanted()) return end(WAKE_COPY.gone);
-      if (!isLive(address)) return seenLive ? end(WAKE_COPY.stopped) : undefined;
-      seenLive = true;
-      const { answers, hooked } = useSurfaceAnswers.getState();
-      if (hooked.get(hookKey(address.appSessionId, address.component)) === false) return end(WAKE_COPY.gone);
-      const answer = answers.get(key);
-      if (answer !== undefined) end(answer.failed ?? null);
-    };
-    const offs = [useSurfaceAnswers.subscribe(lookAgain), useSessions.subscribe(lookAgain)];
-    const late = setTimeout(() => end(WAKE_COPY.late), WAKE_MS);
-    const end = (reason: string | null) => {
-      clearTimeout(late);
-      for (const off of offs) off();
-      settle(reason);
-    };
-    lookAgain();
-  }));
-}
-
 /** Words typed into a field of a resting drawing: kept, the field's last text, until an engine draws the field again. */
-export function typeResting(client: MawsBridge, address: SiteAddress, node: PressNode, value: string, send: Send): Promise<boolean> {
+export function typeResting(client: MawsBridge, address: SiteAddress, node: PressNode, value: string, send: Send, own?: Own): Promise<boolean> {
   const held = places.get(siteKey(address));
   const act = held?.waiting.find(isAct);
-  const elsewhere = act !== undefined && !sameElement(act.node, node);
+  const elsewhere = act !== undefined && !sameTarget(act, { node, own });
   if (elsewhere) say(act, WAKE_COPY.wentOn);
   const after = act === undefined ? 0 : held!.waiting.indexOf(act) + 1;
-  const { place, sent } = wait(client, address, { node, act: { kind: 'type', value }, send }, (other) =>
-    isAct(other) ? elsewhere : sameElement(other.node, node) && (elsewhere || held === undefined || held.waiting.indexOf(other) >= after));
+  const { place, sent } = wait(client, address, { node, own, act: { kind: 'type', value }, send }, (other) =>
+    isAct(other) ? elsewhere : sameTarget(other, { node, own }) && (elsewhere || held === undefined || held.waiting.indexOf(other) >= after));
   if (isLive(address)) look(place);
   return sent;
 }
@@ -319,6 +296,7 @@ export function supersede(address: SiteAddress, into?: { plugin: string; key: st
 export function restTyped(address: SiteAddress): void {
   const typed = places.get(siteKey(address))?.waiting.filter((waiting) => waiting.act.kind === 'type') ?? [];
   if (typed.length > 0) writeTyped(address, typed.map(({ node, act }) => ({ node, value: (act as { value: string }).value })));
+  for (const { node, act, own } of typed) own?.write(node, (act as { value: string }).value);
 }
 
 /** The place was closed, or its session was: nothing waits for it any more. */

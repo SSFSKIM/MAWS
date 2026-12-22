@@ -21,7 +21,7 @@ import { SURFACE_VALUE_MAX } from '@shared/engine/surface';
 import { endsSelection, Markdown, openArtifactMention, registeredActions, useRegisteredActions } from '../transcript';
 import { NO_ACTIONS, TranscriptActionsProvider } from '../transcript/view/context';
 import { ClientRegion } from './ClientRegion';
-import { clientIn, keepClients } from './client-instance';
+import { clientsIn, keepClients } from './client-instance';
 import { press as sendPress, select as sendSelect, type Site } from './actions';
 import { useLook, type Look } from './color';
 import { behindFields, useSyncedField, type Control } from './field';
@@ -228,14 +228,6 @@ function TextNode({ node, inline }: { node: Styled; inline: boolean }) {
       </PaperContext.Provider>
     </span>
   );
-}
-
-// Every live drawing a tree holds, by its mod and key.
-function clientsIn(tree: SurfaceNode, found: string[] = []): string[] {
-  if (typeof tree === 'string') return found;
-  if (tree.type === 'Client') found.push(clientIn(tree.client.plugin, tree.props.key));
-  else if ('children' in tree) for (const child of tree.children ?? []) clientsIn(child, found);
-  return found;
 }
 
 // A mod's live drawing stands on what its region stands on; no hover of a row around it is its own.

@@ -128,6 +128,9 @@ describe('CodeFrame', () => {
     ['it says too much', (frame) => {
       for (let n = 0; n <= MESSAGES_PER_SECOND * 2; n += 1) frame.say({ type: 'schedule', id: 1 });
     }, { during: 'run', reason: 'it sent more than MAWS reads' }],
+    ['it says it at too great a length', (frame) => {
+      for (let n = 0; n < 40; n += 1) frame.say({ type: 'drawn', id: 1, tree: 'x'.repeat(500_000), pointer: false, key: false });
+    }, { during: 'run', reason: 'it sent more than MAWS reads' }],
     ['it loads another page', () => element().dispatchEvent(new Event('load')), { during: 'run', reason: 'it left the page it was given' }],
   ];
   it.each(failures)('is ended, once and for good, when %s', async (_name, fails, end) => {
