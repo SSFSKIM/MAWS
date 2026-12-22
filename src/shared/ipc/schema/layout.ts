@@ -628,6 +628,7 @@ export const LayoutKeySchema = z.union([
   z.literal('destination'), // UX wave U7b (O-40): StoredDestinationSchema
   z.literal('files.tree'), // UX wave U6b-1 (M3): FilesTreeSchema
   z.literal('window.zoom'), // UX wave U6b-5b: WindowZoomSchema, main's own key
+  z.literal('mods.looks'), // mod client repair, U6: ModLooksSchema
   z.literal('btw.size'), // the owner, 2026-12-01: BtwSizeSchema
   z.literal('taskBoard.view'), // the Task Board's B6 M4: BoardViewSchema (src/shared/task-board/view.ts), the board's list's filters and sort; an older build never asks for it
 ]);
@@ -636,6 +637,17 @@ export const LayoutKeySchema = z.union([
 // A key of its own rather than a field of `SidebarRegionSchema`, which an older build would fail to parse.
 export const SidebarPeopleSchema = z.strictObject({ version: z.literal(1), on: z.array(z.string()) });   // key `sidebar.people`
 export type SidebarPeople = z.infer<typeof SidebarPeopleSchema>;
+// Mod client repair, U6 (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md): the mods whose look the person
+// turned off, by plugin name, and what they chose of a look's sound; written by `look/choices.ts`. Absent: every look
+// draws, and none is heard.
+export const LOOK_VOLUMES = ['low', 'medium', 'high'] as const;
+export type LookVolume = (typeof LOOK_VOLUMES)[number];
+export const ModLooksSchema = z.strictObject({   // key `mods.looks`
+  version: z.literal(1),
+  off: z.array(z.string()),
+  sound: z.strictObject({ on: z.boolean(), ambience: z.boolean(), volume: z.enum(LOOK_VOLUMES) }),
+});
+export type ModLooks = z.infer<typeof ModLooksSchema>;
 // UX wave U7, O-16 (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, Interfaces §E): the
 // sessions hidden from the sidebar, written by `stores/hidden.ts`: session address → when it was hidden, and since when
 // its entry is armed (ISO-8601; null: not armed). An absent key means nothing hidden. A key of its own, which build F
@@ -888,6 +900,9 @@ const u6b4aCommands = {
 // window's zoom, its return to 100 % or its reading (`current`), answered with the factor; every app page hears a change.
 // Main's own, outside the wire's manifest
 const u6b5bCommands = {
+  // Mod client repair, U6: the page colour of the look the window wears, behind the page while it draws; null: MAWS's own.
+  // Kept by nobody: a window opens in MAWS's own and is told again.
+  'layout.ground': { input: z.strictObject({ color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable() }), output: z.strictObject({}), owner: 'main' },
   'layout.zoom': { input: z.strictObject({ to: ZoomToSchema }), output: z.strictObject({ factor: z.number() }), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 // UX wave U6b-5b end

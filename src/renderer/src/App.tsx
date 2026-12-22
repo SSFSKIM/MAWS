@@ -34,6 +34,7 @@ import { connectVisibility } from './session/visibility';
 import { connectWindowFocus } from './app/window-active'; // ticket 979
 import { persistLayout } from './stores/layout';
 import { useSettings } from './stores/settings';
+import { LookHost } from './look/LookHost'; // mod client repair, U6
 import { usePeople } from './stores/people'; // P5 O8 M5
 import { connectHidden } from './stores/hidden'; // UX wave U7, O-16
 import { connectTranscript } from './transcript/shell'; // C6
@@ -191,8 +192,6 @@ turnFileLinks(true); // UX wave U6b-4b (decision 17): the window draws a `file:`
 linkBoardTasks(windowBoardTasks); // a task's number in the assistant's words opens the task; the desk, which has no board of this machine, links none
 
 export function App() {
-  const resolvedTheme = useSettings((s) => s.state?.resolvedTheme);
-
   useEffect(() => useSettings.getState().connect(), []);
   useEffect(() => connectShell(), []); // C5: sessions, attention and layout, app-wide
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
@@ -409,16 +408,13 @@ export function App() {
   useEffect(() => connectDelivery(), []); // P4-B5: main's Send to receipts, for the headers and the library's rows
   useEffect(() => connectRemoteSurfaces(), []); // P5 O7 M5c: what each other machine doesn't offer, for O4's surfaces there
 
-  // index.html ships data-theme="light" for the first paint; from then on main's resolved theme decides.
-  useEffect(() => {
-    if (resolvedTheme) document.documentElement.dataset.theme = resolvedTheme;
-  }, [resolvedTheme]);
-
   return (
     <QueryClientProvider client={queryClient}>
       {/* P3-D start: every design-system consumer reaches the store through the window's ArtifactHost */}
       <DesignSystemHostProvider>
       {/* P3-D end */}
+      {/* mod client repair, U6: the window's theme, and the look of the session in front over it; before what it colours */}
+      <LookHost />
       <Shell />
       {/* C7 start: the one app-level ⌘. and ⌘L, resolving the focused pane's session */}
       <ComposerAppKeys />

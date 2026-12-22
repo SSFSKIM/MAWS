@@ -105,7 +105,7 @@ describe('settings tab writes one field per row', () => {
   it('each section holds the rows of the table, in its order; Engine holds Binary alone, and the Plugins paragraph is gone', async () => {
     renderView(SETTINGS_DEFAULTS_V21, null, ANSWERED);
     await within(row('Binary')).findByText('2.1.287'); // the version read; its path is the chip's tooltip and in the note
-    expect(labelsIn(region('Appearance'))).toEqual(['Theme', 'Transcript width', 'Monospace font']);
+    expect(labelsIn(region('Appearance'))).toEqual(['Theme', 'Looks by mods', 'Sound of a look', 'Transcript width', 'Monospace font']);
     expect(labelsIn(region('Notifications'))).toEqual(['Messages to you', 'Notify me', 'For', 'Sound']);
     expect(within(region('Keyboard')).getByRole('table', { name: 'Key bindings' })).toBeTruthy();
     expect(within(region('Keyboard')).queryByRole('button', { name: 'Reset to defaults' })).toBeNull(); // the word cut (G44): nothing to reset

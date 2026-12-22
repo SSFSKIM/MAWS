@@ -22,7 +22,7 @@ export interface SurfaceSupport {
 export const SURFACE_SUPPORT: SurfaceSupport = {
   draws: {
     Placed: false, // rows in the conversation (`session.ui.placed`)
-    Theme: false, // `$.theme.set`: the look and the scene behind the conversation
+    Theme: true, // `$.theme.set`: the look of the window and the scene behind the conversation (src/renderer/src/look/)
     Shader: false, // in that scene; without it the engine sends the Svg the Shader holds
     Audio: false, // `$.audio.play` through `ui_audio`, which the host does not carry; on macOS the engine plays the clip itself
     ClientFocus: false, // a `Client`'s `autoFocus`, and the focus ring stopping on one

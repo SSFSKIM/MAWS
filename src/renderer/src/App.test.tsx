@@ -162,6 +162,9 @@ function fakeMain(initial: SettingsState['settings']['theme'], { onAnnounce }: {
       // UX wave U6b-5b: the window's zoom read at connect (100 %)
       case 'layout.zoom':
         return { factor: 1 };
+      // mod client repair, U6: no look at connect
+      case 'layout.ground':
+        return {};
       // board ticket 934: the SSH add store's first reads at connect (no run, no machine added over SSH)
       case 'ssh.add.status':
         return null;

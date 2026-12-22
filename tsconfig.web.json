@@ -52,6 +52,7 @@
     "test/support/import-reports.ts",
     "test/support/machine.ts", // P5 O6 M2: the unit suites' local machine
     "test/support/memory-reader.ts",
+    "test/support/mod-look.ts", // mod client repair, U6: a mod's palette and scene, for the look's suites
     "test/support/optional-heap.ts",
     "test/support/panel-child-fixture.ts",
     "test/support/panel-child-tail.ts",

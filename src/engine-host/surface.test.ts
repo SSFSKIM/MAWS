@@ -50,7 +50,7 @@ describe('the session attaches as the desktop surface (R2)', () => {
     expect(session.status().process).toBe('ready');
     expect(writtenSubtypes(transport.writes).slice(0, 3)).toEqual(['initialize', 'ui_attach', 'ui_panes']);
     expect(transport.requestsOf('ui_attach')[0]!.request).toEqual({
-      subtype: 'ui_attach', surface: 'desktop', client_id: 'maws-main', viewport: { columns: 100, rows: 30, isFullscreen: true }, answers: ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_suggest'], draws: [],
+      subtype: 'ui_attach', surface: 'desktop', client_id: 'maws-main', viewport: { columns: 100, rows: 30, isFullscreen: true }, answers: ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_suggest'], draws: ['Theme'],
     });
     expect(transport.requestsOf('ui_panes')[0]!.request).toEqual({ subtype: 'ui_panes', client_id: 'maws-main' });
     expect(session.status().uiSurface).toEqual({ clientId: 'maws-main', places: [...RENDER_SITE_ONLY], textWithheld: true });

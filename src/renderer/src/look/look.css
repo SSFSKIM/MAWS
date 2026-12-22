@@ -1,0 +1,28 @@
+/* What a mod's look needs beside its token values (look.ts sets those on the root, with `data-look`). */
+
+/* A part that keeps MAWS's own colours stands on its own ground and writes in its own ink: they were chosen together. */
+@layer base {
+  :root[data-look] [data-own-look] { background-color: var(--bg-raised); color: var(--fg); }
+}
+/* A waiting request's form has no frame of its own in its row: its ground reaches a little past it, moving nothing. */
+:root[data-look] .transcript-waiting-form[data-own-look] { border-radius: var(--radius-sm); box-shadow: 0 0 0 8px var(--bg-raised); }
+
+/* Code in the transcript and in Review is coloured inline by Shiki's GitHub pair, which knows no token. Both halves of the
+   pair are in each word's style, so the light one names the word's part in either mode. */
+:root[data-look] :is([data-streamdown="code-block-body"], .diff-line-syntax-raw) {
+  & [style*="D73A49" i] { color: var(--code-keyword); }
+  & [style*="032F62" i] { color: var(--code-string); }
+  & [style*="6A737D" i] { color: var(--code-comment); }
+  & [style*="005CC5" i] { color: var(--code-number); }
+  & [style*="6F42C1" i] { color: var(--code-function); }
+  & [style*="E36209" i] { color: var(--code-type); }
+  & [style*="22863A" i] { color: var(--code-string); }
+  & [style*="B31D28" i] { color: var(--code-invalid); }
+  & [style*="24292E" i] { color: var(--code-variable); }
+}
+
+/* The frosted panel a scene's words stand on: the reading column and what may reach past it, its edges soft. */
+.look-veil {
+  width: min(100%, calc(var(--measure-wide) + 48px));
+  mask-image: linear-gradient(to right, transparent, black 16px, black calc(100% - 16px), transparent);
+}

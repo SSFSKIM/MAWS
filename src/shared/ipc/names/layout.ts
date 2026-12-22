@@ -13,6 +13,7 @@ export const commands = [
   'layout.sealedFrame', // the Task Board's B7: a sealed frame
   'layout.openInApps', 'layout.openIn', // UX wave U6b-4a: Open in
   'layout.zoom', // UX wave U6b-5b
+  'layout.ground', // mod client repair, U6
 ] as const;
 
 export const events = [
