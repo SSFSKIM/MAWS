@@ -806,6 +806,7 @@ async function discoveredShell(titles: string[], files: Record<string, string> =
   const open = async (id: string) => {
     await (await sidebarRow(page, { appSessionId: id })).click();
     await expect(left.locator(`[data-composer="${await addressed(page, id)}"]`)).toBeVisible();
+    await page.mouse.move(700, 20); // off the row: its hover card would stand over the pane's prompt
   };
   const dispose = async () => {
     await shell.cleanup();
