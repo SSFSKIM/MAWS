@@ -8,7 +8,9 @@ import { at } from '../../../../test/support/machine';
 import { registerShellActions } from '../app/shell-actions';
 import { frontOf, useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
+import { installFakeMain, ok } from '../test-support/code';
 import { resetShellStores } from '../test-support/shell-stores';
+import { coverPane, resetCovering } from '../tools/browser/covering';
 import { runAction } from './actions-runtime';
 import { connectKeys } from './dispatcher';
 import { RecentSwitcher } from './RecentSwitcher';
@@ -45,6 +47,7 @@ afterEach(() => {
   release(); // a list a test left open ends with it
   cleanup();
   offs.splice(0).forEach((off) => off());
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -62,10 +65,10 @@ describe('⌃Tab', () => {
     expect(layout().shown).toBe(B);
   });
 
-  it('held, lists the sessions shown, the last first, and marks the one before this one; each press goes on, round the end, and ⇧ the other way', () => {
+  it('held, lists the sessions shown, the last first, and marks the one before this one; each press goes on, round the end, and ⇧ the other way', async () => {
     show(A, B, C);
     tab();
-    act(() => vi.advanceTimersByTime(200));
+    await act(() => vi.advanceTimersByTimeAsync(200));
     expect(drawn()).toBe(true);
     expect(names()).toEqual(['Gamma', 'Beta', 'Alpha']);
     expect(marked()).toEqual(['Beta']);
@@ -96,6 +99,20 @@ describe('⌃Tab', () => {
     release();
     expect(layout().shown).toBe(A);
     expect(frontOf(layout())).toBe('diagnostics');
+  });
+
+  it('keeps the marked row in view, from its first draw on', () => {
+    const revealed: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      revealed.push(nameOf(this as HTMLElement));
+    });
+    show(A, B, C);
+    const holder = document.activeElement;
+    tab(true);
+    tab(true);
+    expect(revealed).toEqual(['Alpha', 'Beta']);
+    expect(list()!.classList.contains('overflow-y-auto')).toBe(true);
+    expect(document.activeElement).toBe(holder);
   });
 
   it('is cancelled by Escape, which nothing else hears, by a press elsewhere and by the window losing the keyboard', () => {
@@ -149,5 +166,44 @@ describe('⌃Tab', () => {
     act(() => runAction('tab.next'));
     expect(layout().shown).toBe(A);
     expect(list()).toBeNull();
+  });
+});
+
+// A web page is a native view over the whole window: nothing drawn here is seen over it until main has hidden it.
+describe('over a live browser page', () => {
+  let main: ReturnType<typeof installFakeMain>;
+  let answer: () => void;
+  let page: ReturnType<typeof coverPane>;
+  const covers = () => main.callsOf('browser.view.cover').map((input) => input.covered);
+  beforeEach(() => {
+    resetCovering();
+    main = installFakeMain((name) => (name === 'browser.view.cover' ? new Promise((resolve) => (answer = () => resolve(ok()))) : ok()));
+    page = coverPane(() => ({ x: 0, y: 0, width: 300, height: 200 }));
+  });
+  afterEach(() => {
+    page.release();
+    resetCovering();
+  });
+
+  it('asks for the window’s cover once the list is to be drawn, draws it when main has it, and gives it back at the release', async () => {
+    show(A, B);
+    tab();
+    expect(covers(), 'a quick press covers nothing').toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect([covers(), drawn()]).toEqual([[true], false]);
+    await act(async () => answer());
+    expect(drawn()).toBe(true);
+    release();
+    expect(covers()).toEqual([true, false]);
+    expect(layout().shown).toBe(A);
+  });
+
+  it('gives it back when cancelled before main answered, drawing nothing', async () => {
+    show(A, B);
+    tab();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    key('keydown', 'Escape', { ctrlKey: true });
+    await act(async () => answer());
+    expect([covers(), list()]).toEqual([[true, false], null]);
   });
 });

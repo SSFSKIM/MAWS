@@ -13,11 +13,9 @@ import { ipc } from '../ipc/client';
 import { useLayout, type LayoutState } from '../stores/layout';
 import { activeTab, currentSet } from '../stores/layout-model';
 import { sessionOfSpace, spaceKeys, toolRefs } from '../stores/spaces';
-import { focusPaneElement } from '../main/pane-dom';
 import { returnOverviewFocusTo } from '../overview/OverviewPanel';
 import { registerAction } from './actions-runtime';
-import { available } from './shell-navigation';
-import { shellGeometryOf } from '../app/shell-view';
+import { focusShownSpace } from './shell-navigation';
 import { EMPTY_RECORD, gone, PLACES_MAX, placeOf, projectionOf, seen, target, type PlaceRecord, type Projection } from './places';
 
 export type Opened = { kind: 'session'; appSessionId: AppSessionId } | { kind: 'artifact'; artifactId: string; machine: MachineRef };
@@ -86,9 +84,9 @@ function read(last: Projection, next: Projection): void {
 
 // A step, in one synchronous run: the position first, then the layout written whole through the store's own acts, so the
 // reader's next read finds the projection equal to the entry it stands at and records nothing. The Settings dialog closes;
-// the Overview is set both ways; a step to a space shows it as it was left, and below 700 px folds the side sheet that
-// covers its main area. The keyboard goes to the tab in front on the next frame, unless the person pressed something
-// meanwhile; an Overview the step opens or keeps gives it to that tab when it closes.
+// the Overview is set both ways; a step to a space shows it as it was left, its right sidebar over its main area too. The
+// keyboard goes to the tab in front there on the next frame, unless the person pressed something meanwhile; an Overview
+// the step opens or keeps gives it to that tab when it closes.
 let focusing: (() => void) | null = null;
 
 function step(delta: 1 | -1): void {
@@ -109,7 +107,6 @@ function step(delta: 1 | -1): void {
   if (under.kind === 'space') {
     if (layout().overviewOpen) returnOverviewFocusTo(null);
     layout().goTo(sessionOfSpace(under.key));
-    if (shellGeometryOf(layout(), window.innerWidth).sheet) layout().setPanel({ collapsed: true });
   }
   if (layout().overviewOpen && !keepsOverview) layout().setOverviewOpen(false);
   if (under.kind === 'page') layout().openDestination(under.destination);
@@ -126,8 +123,7 @@ function focusOnFrame(): void {
   };
   const frame = requestAnimationFrame(() => {
     cancel();
-    const region = document.getElementById('region-main');
-    if (region && available(region)) focusPaneElement(currentSet(useLayout.getState().main).focusedPane);
+    focusShownSpace();
   });
   window.addEventListener('keydown', cancel, true);
   window.addEventListener('pointerdown', cancel, true);

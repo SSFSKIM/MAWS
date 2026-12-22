@@ -476,7 +476,7 @@ describe('history after the branch panel', () => {
   });
 });
 
-// The delta review's fix wave (H5): below 700 px the side column is a sheet over the main area.
+// Below 700 px the side column is a sheet over the main area.
 describe('a step under the narrow window’s side sheet', () => {
   const windowSize = () => (window as unknown as { happyDOM: { setWindowSize(size: { width: number }): void } }).happyDOM;
   async function sheetOverTheChat(width: number) {
@@ -488,26 +488,20 @@ describe('a step under the narrow window’s side sheet', () => {
     await visit('b');
   }
 
-  it('collapses a sheet that covers the main area when a step brings back its space, and keeps its tabs; beside a wide window it stays', async () => {
+  it('shows the space as it was left, the sheet open over its main area, and puts the keyboard on the tab in view in it', async () => {
     const original = window.innerWidth;
     try {
-      await sheetOverTheChat(600);
-      runAction('go.back');
-      expect(layout().shown).toBe(S('a'));
-      expect(layout().regions.panel.collapsed).toBe(true);
-      expect(layout().effectivePanelTabs(S('a')).map((t) => t.id)).toEqual(['terminal:probe']); // nothing of the column closed
-      // the control, in this test: the same step at 1280 px, where the column stands beside the main area, leaves it open
-      off();
-      resetShellStores();
-      useVisits.setState({ record: EMPTY_RECORD, opened: [] });
-      off = connectVisits();
-      await sheetOverTheChat(1280);
+      await sheetOverTheChat(650);
+      document.body.innerHTML = `<section id="region-main" inert><div data-chrome-pane="0"><div role="tablist"><button role="tab" aria-selected="true">Chat</button></div></div></section>
+        <section id="region-panel"><section data-side-group="upper"><div role="tablist"><button role="tab" aria-selected="true">Terminal</button></div></section></section>`;
       runAction('go.back');
       expect(layout().shown).toBe(S('a'));
       expect(layout().regions.panel.collapsed).toBe(false);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(document.activeElement?.textContent).toBe('Terminal');
     } finally {
+      document.body.innerHTML = '';
       windowSize().setWindowSize({ width: original });
     }
   });
 });
-

@@ -3,16 +3,17 @@
 // is let go; Escape, a press elsewhere or the window losing the keyboard leaves things as they were. A quick press and
 // release goes to the session before without drawing the list. Run with nothing held (the menu, the palette, a chord of a
 // function key), it goes there at once.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { TabMark, tabName, useTabLabel } from '../main/tab-label';
 import { useSessionPlace } from '../main/session-place';
-import { focusPaneElement } from '../main/pane-dom';
 import { SPACE_COPY } from '../shell/copy';
 import { useLayout } from '../stores/layout';
-import { currentSet, toRef } from '../stores/layout-model';
+import { toRef } from '../stores/layout-model';
 import { useSessions } from '../stores/sessions';
+import { coverAcknowledged, holdCover } from '../tools/browser/covering';
+import { focusShownSpace } from './shell-navigation';
 import { useKeyChord } from './useKeyChord';
 
 const DRAWN_AFTER_MS = 140;
@@ -34,7 +35,7 @@ function moved(sessions: readonly AppSessionId[], from: number, delta: 1 | -1): 
 
 function go(to: AppSessionId): void {
   useLayout.getState().goTo(to);
-  requestAnimationFrame(() => focusPaneElement(currentSet(useLayout.getState().main).focusedPane));
+  requestAnimationFrame(focusShownSpace);
 }
 
 /** `held`: a modifier of the chord is down, so the list waits for its release. */
@@ -74,7 +75,13 @@ export function RecentSwitcher() {
   const [drawn, setDrawn] = useState(false);
   useEffect(() => {
     if (!open) return;
-    const timer = setTimeout(() => setDrawn(true), DRAWN_AFTER_MS);
+    // A web page is drawn over the whole window, so the list asks for the window's cover, and is drawn once main has it.
+    let ended = false;
+    let uncover: (() => void) | null = null;
+    const timer = setTimeout(() => {
+      uncover = holdCover();
+      void coverAcknowledged().then(() => !ended && setDrawn(true));
+    }, DRAWN_AFTER_MS);
     const up = (event: KeyboardEvent) => !modified(event) && commit();
     const down = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -87,7 +94,9 @@ export function RecentSwitcher() {
     window.addEventListener('pointerdown', cancel, true);
     window.addEventListener('blur', cancel);
     return () => {
+      ended = true;
       clearTimeout(timer);
+      uncover?.();
       setDrawn(false);
       window.removeEventListener('keyup', up, true);
       window.removeEventListener('keydown', down, true);
@@ -98,7 +107,7 @@ export function RecentSwitcher() {
   if (now === null) return null;
   return (
     <div className="pointer-events-none absolute inset-0 z-50 flex items-start justify-center pt-[18vh]">
-      <div role="listbox" aria-label={SPACE_COPY.recent} data-recent-switcher className={`flex max-h-[60vh] w-88 flex-col overflow-hidden rounded-lg border border-border-strong bg-bg-overlay p-1.5 text-ui text-fg shadow-float ${drawn ? '' : 'invisible'}`}>
+      <div role="listbox" aria-label={SPACE_COPY.recent} data-recent-switcher className={`flex max-h-[60vh] w-88 flex-col overflow-y-auto rounded-lg border border-border-strong bg-bg-overlay p-1.5 text-ui text-fg shadow-float ${drawn ? '' : 'invisible'}`}>
         {now.sessions.map((session, index) => <Row key={session} session={session} selected={index === now.at} />)}
       </div>
       {/* The keyboard stays where it was, so the marked session is said here. */}
@@ -112,8 +121,12 @@ const chatOf = (session: AppSessionId) => toRef({ kind: 'session', appSessionId:
 function Row({ session, selected }: { session: AppSessionId; selected: boolean }) {
   const place = useSessionPlace(session);
   const label = useTabLabel(chatOf(session));
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (selected) row.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected]);
   return (
-    <div role="option" aria-selected={selected} className={`flex h-8 shrink-0 items-center gap-2 rounded-sm px-2 ${selected ? 'bg-bg-active' : ''}`}>
+    <div ref={row} role="option" aria-selected={selected} className={`flex h-8 shrink-0 items-center gap-2 rounded-sm px-2 ${selected ? 'bg-bg-active' : ''}`}>
       <TabMark label={label} />
       <span className="min-w-0 truncate">{tabName(label)}</span>
       {place !== null && <span className="ml-auto shrink-0 truncate pl-3 text-ui-sm text-fg-muted">{place}</span>}

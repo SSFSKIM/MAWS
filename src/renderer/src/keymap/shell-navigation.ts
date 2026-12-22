@@ -146,6 +146,13 @@ export function focusSidebar(): void {
   if (!place()) requestAnimationFrame(place);
 }
 
+/** The keyboard on the tab in front of the space shown: the main area's, or the right sidebar's where that lies over it. */
+export function focusShownSpace(): void {
+  const main = document.getElementById('region-main');
+  if (main !== null && !available(main)) focusSideElement();
+  else focusPaneElement(currentSet(useLayout.getState().main).focusedPane);
+}
+
 /** ⌥⌘] and ⌥⌘[: the tabs of the place the keyboard was last in, which keeps the keyboard. */
 export function stepTab(delta: 1 | -1): void {
   const panel = document.getElementById('region-panel');
