@@ -11,7 +11,7 @@
 // The modules keep the import names the engine gave them, each written as the address the file is served at: a worker has
 // no import map, and an address, unlike a blob, lets two files import each other.
 //
-// Known limit: a worker that fills its memory takes its process with it, which is the frame's own (measured, e2e).
+// Known limit: a worker that fills its memory takes its process with it, which is not the window's (e2e/mod-client.spec.ts).
 import { ARTIFACT_SCHEME } from '../artifacts/scheme';
 import { fileName, FRAME_HELLO, LOGS_PER_SECOND, MESSAGE_MAX, MESSAGES_PER_SECOND } from './protocol';
 
@@ -30,18 +30,6 @@ export const codeFramePolicy = (token: string): string =>
 // port is taken from the page alone. Whatever the worker says is passed on only as a string within the bounds, and one
 // that says too much is ended here, on this side of the page.
 const READY = 'ready';
-const SHELL_NAME = 'shell.js';
-const WORKER_NAME = 'worker.js';
-
-const addressOf = (token: string): string => `${ARTIFACT_SCHEME}://${token}/`;
-
-/** The policy of every answer at the token's address: its own scripts, one worker, nothing else of any kind. */
-export const codeFramePolicy = (token: string): string =>
-  `sandbox allow-scripts; default-src 'none'; script-src ${addressOf(token)}; worker-src blob:; base-uri 'none'; form-action 'none'`;
-
-// The worker starts as a classic script that imports its own: Chromium refuses a module worker from a blob of an opaque
-// origin ("cross-origin redirects of the top-level worker script"). The page's port is taken from the page alone. Whatever the worker says is passed on only as a string within the bounds,
-// and one that says too much is ended here, on this side of the page.
 const SHELL = String.raw`(() => {
   'use strict';
   let port = null;
