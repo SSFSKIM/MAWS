@@ -13,7 +13,7 @@ import { applyLaneAState, noteLaneAAgents, resetLaneAStore, useLaneA } from '../
 import { createSessionsStore, useSessions } from '../../stores/sessions';
 import { preloadOf } from '../../test-support/preload-of';
 import { setAgentWorkClient } from './client';
-import { applyTaskEvents, emptyGraph } from './model/task-graph';
+import { applyTaskEvents, emptyGraph, rowSecondLine, runningAgents } from './model/task-graph';
 import { createTaskGraphStore, registerRemoteTaskFeed, STOP_SETTLE_MS } from './store';
 import { event, replayed, sidecarsOf, upTo } from '../../../../../test/support/agents-events';
 import { fakeAgentWorkClient, flush, type FakeAgentWorkClient } from './fake-work-client';
@@ -330,6 +330,72 @@ describe('task graph store', () => {
       expect(nodeOf(ONE)?.status).toBe('exited');
       expect(fake.calls.filter((c) => c.startsWith('events'))).toEqual(['events A null', 'events A null']);
       expect(entry()).toMatchObject({ launchId: 'second', lastSeq: null });
+    });
+  });
+
+  // The engine's events say that such an agent completed; the status goes on listing it, as waiting
+  describe('an agent that waits on work of its own', () => {
+    const agent = (over = {}) => ({ taskId: 'ag1' as TaskId, taskType: 'local_agent', description: 'Check the build', ambient: false, ...over });
+    const shell = { ...bgTask('sh1'), description: 'Run the suite', parentTaskId: 'ag1' as TaskId };
+    const waits = () => setStatus(live({ backgroundTasks: [shell, agent({ waiting: true })] }));
+    const start = (seq: number) => event('subagent.started', { taskId: 'ag1', description: 'Check the build' }, { seq });
+    const completed = (seq: number) => event('subagent.finished', { taskId: 'ag1', status: 'completed', summary: 'Started the suite.' }, { seq });
+    const watched = async () => {
+      setStatus(live({ backgroundTasks: [agent()] }));
+      store.getState().watch(A);
+      await snapshot([start(1), event('task.started', { taskId: 'sh1', taskType: 'local_bash', description: 'Run the suite', parentTaskId: 'ag1' }, { seq: 2 })]);
+    };
+
+    it('runs on, and says what it waits on; working and waiting again, and then really over', async () => {
+      await watched();
+      fake.batch('A', [completed(3)]);
+      waits();
+      expect(nodeOf('ag1')).toMatchObject({ status: 'running', endedAt: null, waitsOn: 'Run the suite' });
+      expect(rowSecondLine(nodeOf('ag1')!)).toBe('Waiting on background work · Run the suite');
+      expect(runningAgents(graph())).toBe(1);
+      fake.batch('A', [start(4)]);
+      setStatus(live({ backgroundTasks: [agent()] }));
+      expect(nodeOf('ag1')).toMatchObject({ status: 'running' });
+      expect(nodeOf('ag1')).not.toHaveProperty('waitsOn');
+      fake.batch('A', [completed(5)]);
+      waits();
+      expect(nodeOf('ag1')).toHaveProperty('waitsOn');
+      setStatus(live({ backgroundTasks: [] }));
+      expect(nodeOf('ag1')).toMatchObject({ status: 'completed' });
+      expect(nodeOf('ag1')).not.toHaveProperty('waitsOn');
+      expect(runningAgents(graph())).toBe(0);
+    });
+
+    it('is found by a window that opens late, and names the agent it waits on', async () => {
+      setStatus(live({ backgroundTasks: [agent({ taskId: 'ag2' as TaskId, description: 'Read the log', parentTaskId: 'ag1' as TaskId }), agent({ waiting: true })] }));
+      store.getState().watch(A);
+      await snapshot([start(1), event('tool.use', { toolUseId: 'toolu_2', toolName: 'Agent' }, { seq: 2, agentId: 'ag1' }), event('subagent.started', { taskId: 'ag2', toolUseId: 'toolu_2', description: 'Read the log' }, { seq: 3 }), completed(4)]);
+      expect(nodeOf('ag1')).toMatchObject({ status: 'running', waitsOn: 'Read the log' });
+      expect(runningAgents(graph())).toBe(2);
+    });
+
+    it('ends with the process, and when nothing says a status any more', async () => {
+      await watched();
+      fake.batch('A', [completed(3)]);
+      waits();
+      setStatus(live({ process: 'exited', exit: { code: 0, signal: null, reason: 'stop', at: '2026-12-22T10:00:00.000Z', release: null }, backgroundTasks: [shell, agent({ waiting: true })] }));
+      expect(nodeOf('ag1')).toMatchObject({ status: 'completed' });
+      expect(nodeOf('sh1')).toMatchObject({ status: 'exited' });
+    });
+
+    it('stopped by the person, it reads stopping until the engine says that it is', async () => {
+      await watched();
+      fake.batch('A', [completed(3)]);
+      waits();
+      const result = store.getState().stop(A, 'ag1' as TaskId);
+      fake.batch('A', [event('tasks.snapshot', { tasks: [] }, { seq: 4 })]);
+      expect(nodeOf('ag1')).toMatchObject({ status: 'running', stopping: true });
+      expect(entry().pendingStops.size).toBe(1);
+      fake.batch('A', [event('task.updated', { taskId: 'ag1', patch: { status: 'killed' } }, { seq: 5 })]); // before the status that drops it
+      expect(nodeOf('ag1')).toMatchObject({ status: 'stopped', stopping: false });
+      await fake.answer('stopTask');
+      expect(await result).toEqual({ ok: true });
+      expect(entry().pendingStops.size).toBe(0);
     });
   });
 

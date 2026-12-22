@@ -220,6 +220,71 @@ describe('SessionStatusTracker: a background task’s starter', () => {
   });
 });
 
+// An agent whose turn is over while work it started goes on (waiting-agents.ts). The frames are as the engine sent them
+// in a run of 2.1.356 against a stub model; ids and texts invented.
+describe('SessionStatusTracker: an agent that waits on work of its own', () => {
+  const AT = '2026-12-22T20:48:42.000Z';
+  const AGENT = { task_id: 'a1', task_type: 'local_agent', subagent_type: 'general-purpose', description: 'Check the build' };
+  const SHELL = { task_id: 'b1', task_type: 'local_bash', description: 'Run the suite', parent_task_id: 'a1' };
+  const NESTED = { task_id: 'a2', task_type: 'local_agent', subagent_type: 'general-purpose', description: 'Read the log', parent_task_id: 'a1' };
+  const system = (subtype: string, more: Record<string, unknown>) => ({ type: 'system', subtype, ...more });
+  const listing = (tasks: unknown[], waiting?: string[]) => system('background_tasks_changed', { tasks, ...(waiting && { waiting_task_ids: waiting }) });
+  const started = (task: { task_id: string }) => system('task_started', { ...task });
+  const updated = (id: string, status: string) => system('task_updated', { task_id: id, patch: { status } });
+  const told = (id: string, status: string, more = {}) => system('task_notification', { task_id: id, status, summary: '…', ...more });
+  const completes = (id: string, more = {}) => [updated(id, 'completed'), told(id, 'completed', more)];
+  const tracker = (...frames: Record<string, unknown>[]) => {
+    const t = new SessionStatusTracker(spec, () => {});
+    const feed = (...more: Record<string, unknown>[]) => {
+      for (const frame of more) t.observe(frame, AT);
+      return t.snapshot().backgroundTasks.map((task) => `${task.taskId}${task.waiting === true ? ' waits' : ''}`);
+    };
+    feed(...frames);
+    return { t, feed };
+  };
+  const launched = [started(AGENT), listing([AGENT])];
+
+  it('keeps it listed as waiting on its command, until it works again, waits again, and is over', () => {
+    const { t, feed } = tracker(...launched, started(SHELL), listing([AGENT, SHELL]));
+    expect(feed(...completes('a1'), listing([SHELL], ['a1']))).toEqual(['b1', 'a1 waits']);
+    expect(t.snapshot().backgroundTasks[1]).toEqual({ taskId: 'a1', taskType: 'local_agent', description: 'Check the build', ambient: false, waiting: true });
+    expect(feed(...completes('b1'), listing([], ['a1']))).toEqual(['a1 waits']); // its command ended: it is about to wake
+    expect(feed(listing([AGENT]), started(AGENT))).toEqual(['a1']);
+    expect(feed(listing([AGENT, { ...SHELL, task_id: 'b2' }]), ...completes('a1'), listing([{ ...SHELL, task_id: 'b2' }], ['a1']))).toEqual(['b2', 'a1 waits']);
+    expect(feed(listing([AGENT]), started(AGENT), ...completes('a1'), listing([]))).toEqual([]);
+  });
+
+  it('waits on agents it started, while one is alive', () => {
+    const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]));
+    expect(feed(...completes('a1', { waiting_on_agents: true }), listing([NESTED]))).toEqual(['a2', 'a1 waits']);
+    expect(feed(...completes('a2'), listing([]))).toEqual([]); // nothing left that could start it again
+  });
+
+  it('takes a plain end for an end, whatever agent of its goes on', () => {
+    const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]));
+    expect(feed(...completes('a1'), listing([NESTED]))).toEqual(['a2']);
+  });
+
+  it.each(['killed', 'failed'])('is over at once when it is %s', (status) => {
+    const { feed } = tracker(...launched, started(SHELL), listing([AGENT, SHELL]), ...completes('a1'), listing([SHELL], ['a1']));
+    expect(feed(updated('a1', status))).toEqual(['b1']);
+  });
+
+  it('stays through a Stop, whose list names no agent that waits', () => {
+    const { t } = tracker(...launched, started(SHELL), listing([AGENT, SHELL]), ...completes('a1'), listing([SHELL], ['a1']));
+    t.stopped({ hook_event_name: 'Stop', session_crons: [], background_tasks: [{ id: 'b1', type: 'shell', status: 'running', description: 'Run the suite' }] });
+    expect(t.snapshot().backgroundTasks.map((task) => [task.taskId, task.waiting])).toEqual([['b1', undefined], ['a1', true]]);
+  });
+
+  // The recording of 2.1.322 (findings-uxwave-U8-subagent-tasks.txt): the same life, the listing naming nobody
+  it('reads the wait of an engine that never says so from the command still listed as its own', () => {
+    const { feed } = tracker(...launched, started(SHELL), listing([AGENT, SHELL]));
+    expect(feed(...completes('a1'), listing([SHELL]))).toEqual(['b1', 'a1 waits']);
+    expect(feed(...completes('b1'), listing([]))).toEqual([]);
+    expect(feed(started(AGENT), listing([AGENT]))).toEqual(['a1']);
+  });
+});
+
 // Ticket 619: overlapping mcp_status reads. Each answer is the servers as of its own ask, so the later ask's answer stands
 // whichever lands first, and an init frame or a reload between an ask and its answer is the newer report.
 describe('SessionStatusTracker.applyMcpStatus', () => {

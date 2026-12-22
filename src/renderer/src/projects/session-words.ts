@@ -7,6 +7,7 @@ import { dateFormats } from '@shared/app/date-format';
 import { readable, useWhileShown } from '../app/shown';
 import { nowClock } from '../app/use-now';
 import { heldLine, waitingItem } from '../attention/derive';
+import { agentsOf } from '../overview/derive';
 import { displayTitle, listedTitle, NEW_CHAT } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
@@ -55,4 +56,4 @@ export const useWhen = ({ placed, activeAt }: Listing): string =>
     return at === 0 ? '' : dateFormats().age(Math.max(0, now - at));
   });
 
-export const useAgents = (id: AppSessionId): number => useWhileShown(sessionsStore, (s) => s.digests.get(id)?.childAgents.active ?? 0);
+export const useAgents = (id: AppSessionId): number => useWhileShown(sessionsStore, (s) => agentsOf(s.digests.get(id)));
