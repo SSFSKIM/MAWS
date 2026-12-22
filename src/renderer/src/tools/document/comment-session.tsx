@@ -55,7 +55,7 @@ export type ArtifactCommentTarget = { appSessionId: AppSessionId } | { context: 
  * so the card never says "no context" of an artifact it has not read yet).
  */
 export function useArtifactCommentTarget(artifactId: string, machine: MachineRef): ArtifactCommentTarget | null {
-  const shown = useLayout((s) => shownSession(s.main));
+  const shown = useLayout((s) => shownSession(s));
   const row = useLibraryRow(shown === null ? artifactId : null, machine);
   const spaces = useLibrarySpaces(machine);
   const artifact = shown === null ? (row.value ?? null) : null;

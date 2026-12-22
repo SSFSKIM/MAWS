@@ -137,7 +137,7 @@ function OpenBody(props: { artifactId: string; machine: MachineRef; handle: Docu
   const name = title ?? systemName ?? C.untitled;
   const isDefault = useSettings((s) => s.state?.settings.artifacts.defaultDesignSystem === artifactId);
   const deleting = useSyncExternalStore(state.subscribe, state.deleting);
-  const session = useLayout((s) => shownSession(s.main));
+  const session = useLayout((s) => shownSession(s));
   const askAdopt = {
     unavailable: session === null ? C.noSession : null,
     onAsk: () => {

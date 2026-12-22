@@ -17,8 +17,6 @@ import { SPACE_COPY } from '../shell/copy';
 import { AddTabMenu } from './AddTabMenu';
 import { Tab } from './Tab';
 import { TabMark, tabName, useTabLabel } from './tab-label';
-import { useKeyChord } from '../keymap/useKeyChord';
-import { focusPaneElement } from './pane-dom';
 import { GLYPH_BUTTON, NamedGlyph } from '../ui/glyph';
 
 type Pane = 0 | 1;

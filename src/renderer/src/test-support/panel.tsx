@@ -3,7 +3,6 @@
 // the two writers spied, and a reset of every store the host reads. Imported only by happy-dom suites.
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act } from '@testing-library/react';
-import { useMemo } from 'react';
 import { vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, MawsBridge, PreloadBridge } from '@shared/ipc/schema';
@@ -91,8 +90,7 @@ export const mainShowing = (...ids: AppSessionId[]): Strip => {
 // The host as C5's region hands it its props, with `onChange` recorded per call.
 export const onChangeCalls: { appSessionId: AppSessionId | null; next: PanelSessionState }[] = [];
 export function TestHost() {
-  const main = useLayout((s) => s.main);
-  const appSessionId = useMemo(() => shownSession(main), [main]);
+  const appSessionId = useLayout((s) => shownSession(s));
   const pinned = useLayout((s) => s.panelPinned);
   const own = useLayout((s) => (appSessionId ? s.panelBySession.get(appSessionId) : undefined));
   const activeNoSession = useLayout((s) => s.panelActiveNoSession);
@@ -157,7 +155,13 @@ export function resetPanelStores(opts: { hydrated?: boolean } = {}): void {
   useLayout.setState({
     ...ORIGINAL,
     regions: LAYOUT_DEFAULTS.regions,
+    shown: A,
     main: mainShowing(A),
+    spaces: new Map(),
+    recent: [A],
+    focusedPlace: 'main',
+    mainPins: [],
+    panelHome: [],
     panelPinned: [],
     panelBySession: new Map(),
     panelActiveNoSession: null,

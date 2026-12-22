@@ -564,6 +564,22 @@ export const panelHost = {
     setClosing(tabId, true);
     return closing;
   },
+  // Lets go of what a session's own tools keep running with nothing in it, their tabs staying (`PanelTool.rest`), while
+  // `still` says that is wanted. False while one of them runs something.
+  async rest(session: AppSessionId, still: () => boolean): Promise<boolean> {
+    const answers = await Promise.all(toolRefs(layout(), session).filter((ref) => !ref.pinned).map(async ({ id }) => {
+      const instance = instances.get(id);
+      if (instance?.tool.rest === undefined || instance.closing) return true;
+      const ended = await instance.tool.rest(instance.state, still);
+      if (!ended || instances.get(id) !== instance) return ended;
+      const params = layout().panelParams[id];
+      disposeInstance(id);
+      if (params !== undefined) layout().setPanelParams(id, params); // what its return starts from
+      if (layout().shown === session) ensureShownInstances(toolRefs(layout(), session).filter((ref) => ref.id === id), session); // shown as it ended
+      return true;
+    }));
+    return answers.every(Boolean);
+  },
   // Hides the side column for the shown scope (the cards show); its tabs and what each group shows are kept.
   showSummary(): void {
     const shown = surfaceSession(layout());

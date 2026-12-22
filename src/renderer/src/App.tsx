@@ -35,6 +35,7 @@ import { persistLayout } from './stores/layout';
 import { useSettings } from './stores/settings';
 import { usePeople } from './stores/people'; // P5 O8 M5
 import { connectTriageUndo } from './triage/acts';
+import { connectArchivedRest } from './sessions/archived-rest';
 import { SnoozeMenuHost } from './triage/SnoozeMenu';
 import { connectTriage } from './triage/store';
 import { connectTakeHidden } from './sidebar/take-hidden';
@@ -238,6 +239,7 @@ export function App() {
   useEffect(() => void usePeople.getState().load(), []); // P5 O8 M5: the sidebar's People toggles, read once
   useEffect(() => connectTriage(ipc), []); // the attention sidebar: what the person did with each session
   useEffect(() => connectTriageUndo(), []);
+  useEffect(() => connectArchivedRest(), []); // session tabs, 2026-12-22
   useEffect(() => connectTakeHidden(ipc), []); // what an earlier build hid from its sidebar, once, as snoozed
   useEffect(() => void useSidebarView.getState().load(), []); // how the person left the sidebar
   // Tool registration is the panel host's line (ruling O2). Never unregistered: a registration's disposer closes the

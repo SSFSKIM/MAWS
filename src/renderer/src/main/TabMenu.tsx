@@ -28,7 +28,7 @@ interface Props {
   place: 'main' | 'side';
   pane?: 0 | 1; // of the main area
   regroup?: { to: SideGroupName; run(): void } | null; // the sidebar's other group, when the tab can go there
-  children(trigger: (element: ReactElement) => ReactNode): ReactNode;
+  children(trigger: (element: ReactElement) => ReactElement): ReactNode;
 }
 
 export function TabMenu({ tab, place, pane = 0, regroup = null, children }: Props) {

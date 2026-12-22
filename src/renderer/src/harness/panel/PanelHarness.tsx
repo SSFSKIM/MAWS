@@ -11,7 +11,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import { EMPTY_STRIP } from '@shared/ipc/schema/layout';
 import { useWindowWidth } from '../../app/regions';
 import { useShellGeometry, useShellView } from '../../app/shell-view';
 import { SurfaceRow } from '../../panel/SurfaceRow';
@@ -26,7 +25,7 @@ import { connectPanelHost, instanceIds, instanceOf, isRestoredLog, panelHost, pe
 import { PanelHost } from '../../panel/PanelHost';
 import { PanelRegion } from '../../panel/PanelRegion';
 import { panelWidthClass, persistLayout, useLayout } from '../../stores/layout';
-import { activeTab, allTabs, sessionOfTab } from '../../stores/layout-model';
+import { activeTab, sessionOfTab } from '../../stores/layout-model';
 import { useSessions } from '../../stores/sessions';
 import { useSettings } from '../../stores/settings';
 import { useHarnessTheme } from '../terminal/useHarnessTheme';
@@ -262,7 +261,7 @@ const buttonClass = 'rounded-sm border border-border px-2 py-0.5 text-ui hover:b
 
 function Controls() {
   const geometry = useShellGeometry();
-  const shown = useLayout((s) => shownSession(s.main));
+  const shown = useLayout((s) => shownSession(s));
   const collapsed = useLayout((s) => s.regions.panel.collapsed);
   const { resolvedTheme, setTheme } = useHarnessTheme();
   return (

@@ -38,7 +38,7 @@ export function useDrafts(): readonly DraftAt[] {
     const kept = new Set(beside.split('\n'));
     return [...intents.values()]
       .filter((intent) => own(intent) && !records.has(intent.appSessionId) && (!isEmptyDraft(intent.draft) || intent.message !== null || kept.has(intent.appSessionId)))
-      .map((intent) => ({ id: intent.appSessionId, title: draftTitle(intent), group: sessionRow(intent.appSessionId) ?? CHATS, at: Date.parse(intent.updatedAt) }))
+      .map((intent) => ({ id: intent.appSessionId, title: draftTitle(intent), group: (sessionRow(intent.appSessionId) ?? CHATS) as GroupKey, at: Date.parse(intent.updatedAt) }))
       .sort((a, b) => b.at - a.at);
   }, [intents, records, beside, revision]);
 }

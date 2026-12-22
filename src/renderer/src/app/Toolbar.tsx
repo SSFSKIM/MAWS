@@ -65,7 +65,7 @@ const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? pat
 // E4a: `browserTitle` is a `browser` tab's page title (else host), when the browser store lists the tab. (E2's
 // `deliverable` tab and its title left with P3-L's cutover, M6b.)
 export function toolbarTitle(
-  tab: TabRef | null,
+  tab: Exclude<TabRef, { kind: 'tool' }> | null,
   records: ReadonlyMap<AppSessionId, SessionRecord>,
   browserTitle: string | null = null, // E4a
   artifactTitle: string | null = null, // P3-L: an `artifact` tab's row title, when the library store holds it

@@ -293,6 +293,33 @@ describe('terminal tool close', () => {
   });
 });
 
+// Session tabs, 2026-12-22: the space of an archived session keeps its tabs, not its idle shells.
+describe('a terminal of an archived session', () => {
+  const wanted = () => true;
+
+  it('ends its idle shell, and says so when its tab starts another', async () => {
+    const state = newState();
+    await expect(terminalTool.rest!(state, wanted)).resolves.toBe(true);
+    expect(registry.terminals.close).toHaveBeenCalledWith(state.terminalId);
+    terminalTool.dispose(state);
+    const back = restoredState('terminal:1');
+    expect(back.terminalId).toBe('t2');
+    render(<View state={back} ctx={context()} />);
+    expect(screen.getByText('Previous shell closed while the session was archived')).toBeTruthy();
+  });
+
+  it('is left running while a command runs, while the host cannot say, and once the archive was taken back', async () => {
+    const state = newState();
+    registry.terminals.foreground.mockResolvedValueOnce({ process: 'sleep', busy: true });
+    await expect(terminalTool.rest!(state, wanted)).resolves.toBe(false);
+    registry.terminals.foreground.mockRejectedValueOnce(new Error('pty.foreground failed: host_unavailable'));
+    await expect(terminalTool.rest!(state, wanted)).resolves.toBe(false);
+    await expect(terminalTool.rest!(state, () => false)).resolves.toBe(false);
+    expect(registry.terminals.close).not.toHaveBeenCalled();
+    expect(state.ui.getState().confirmClose).toBe(false);
+  });
+});
+
 // C8a's ruling (2026-09-29): a restored tab waits for the page's re-adoption, so it reattaches to its running pty; the
 // wait is per tab (only a label the host listed waits for its attach) and bounded by ADOPTION_TIMEOUT_MS.
 describe('re-adoption before a tab opens a shell', () => {

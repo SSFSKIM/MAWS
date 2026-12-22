@@ -236,7 +236,7 @@ export function dragAccepted(where: DropTarget, dragging: Dragging | null = layo
   if (where !== 'split') return true;
   const { panes } = currentSet(state.main);
   const at = from === 'main' ? locateTab(state.main, id) : null;
-  return at === null ? panes.some((pane) => pane.tabs.length > 0) : panes[at.pane].tabs.length > 1;
+  return at === null ? panes.some((pane) => pane.tabs.length > 0) : (panes[at.pane]?.tabs.length ?? 0) > 1;
 }
 export const useDragAccepted = (where: DropTarget): boolean => useSyncExternalStore(subscribeMoves, () => dragAccepted(where));
 

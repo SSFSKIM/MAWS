@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
-import { TabLabel, useTabLabel } from '../main/tab-label';
+import { TabMark, tabName, useTabLabel } from '../main/tab-label';
 import { useSessionPlace } from '../main/session-place';
 import { focusPaneElement } from '../main/pane-dom';
 import { SPACE_COPY } from '../shell/copy';
@@ -111,9 +111,11 @@ const chatOf = (session: AppSessionId) => toRef({ kind: 'session', appSessionId:
 
 function Row({ session, selected }: { session: AppSessionId; selected: boolean }) {
   const place = useSessionPlace(session);
+  const label = useTabLabel(chatOf(session));
   return (
     <div role="option" aria-selected={selected} className={`flex h-8 shrink-0 items-center gap-2 rounded-sm px-2 ${selected ? 'bg-bg-active' : ''}`}>
-      <TabLabel label={useTabLabel(chatOf(session))} />
+      <TabMark label={label} />
+      <span className="min-w-0 truncate">{tabName(label)}</span>
       {place !== null && <span className="ml-auto shrink-0 truncate pl-3 text-ui-sm text-fg-muted">{place}</span>}
     </div>
   );

@@ -49,9 +49,9 @@ const offsets = (host: HTMLElement): Scrolled =>
 /** Puts a body's element into another container as it is: running, focused, scrolled. */
 export function carry(host: HTMLElement, to: HTMLElement): void {
   if (host.parentElement === to) return;
-  const live = host.isConnected && to.isConnected && typeof to.moveBefore === 'function';
+  const live = host.isConnected && to.isConnected && 'moveBefore' in to;
   const scrolled = host.isConnected ? offsets(host) : [];
-  if (live) to.moveBefore(host, null);
+  if (live) (to as HTMLElement & { moveBefore(node: Node, child: Node | null): void }).moveBefore(host, null);
   else to.append(host);
   for (const [element, top, left] of scrolled) {
     element.scrollTop = top;

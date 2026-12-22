@@ -79,6 +79,8 @@ interface HandOver {
   watchers: (() => void)[]; // told once when it ends
 }
 
+let handOver: HandOver | null = null;
+
 function beginHandOver(tabId: string | null, endsOnPress: boolean): HandOver {
   handOver?.end();
   const focus = usePanelHost.getState().focus; // every later request writes a new map

@@ -39,7 +39,6 @@ import { machineOfRow, selectOrgIndex, setKeyOfProject, successorOf, type RowKey
 import { displayTitle } from '../sessions/title'; // P5 O6 M2: a session tab's last-known title
 import type { RekeyOf } from '../stores/layout-model';
 import { NO_PROJECT } from '@shared/ipc/schema/layout';
-import { toast } from '../stores/notices';
 import { ipc } from './client';
 import { askUntilAnswered } from './until-answered';
 // C8a start

@@ -50,6 +50,10 @@ export interface PanelTool<S, P = void> {
   // session's own. Asked now and at the barrier, after hydration, never of a reservation.
   reuse?(refs: readonly PanelTabRef[], params: P): string | null;
   beforeClose(state: S): Promise<boolean>; // false vetoes; the tool shows its own inline confirmation and calls ctx.close() later, and its next beforeClose passes
+  // Ends what the instance keeps running that the person would not miss, its session out of sight for good (archived): true,
+  // and the host lets the instance go, making it again when its tab is shown, as after a restart; false: something runs in
+  // it or `still` (asked last, before anything ends) says it is no longer wanted. A tool with nothing running declares none.
+  rest?(state: S, still: () => boolean): Promise<boolean>;
   dispose(state: S): void; // releases everything the instance owns, a running process included: the host disposes without beforeClose when reconciliation finds the ref gone (a removed session; ruling O4, 2026-09-29)
   render: ComponentType<{ state: S; ctx: PanelToolContext }>;
   summary?: ComponentType<{ appSessionId: AppSessionId; open(params?: P): void }>;

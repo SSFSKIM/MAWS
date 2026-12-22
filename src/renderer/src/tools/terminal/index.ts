@@ -33,6 +33,7 @@ export interface TerminalTabUi {
   closeError: string | null;
   terminalId: TerminalId | null; // null until the tab has a session and a directory to start in
   lostAtQuit: boolean; // E10: the tab's previous shell closed when MAWS quit; its line shows until dismissed
+  rested: boolean; // that shell was let go while its session was archived, not at a quit (`rest`)
   adopting: boolean; // P5 O7 M3: a restored tab of another machine's session is still looking for its shell there
 }
 
@@ -48,6 +49,8 @@ export interface TerminalTabState {
 
 // The states the host has disposed (`dispose` below); a pending tab's retry checks it.
 const disposed = new WeakSet<TerminalTabState>();
+// The tabs whose idle shell was let go while their session was archived (`rest`), until each is shown again.
+const rested = new Set<string>();
 
 // Re-adoption after a renderer reload (C8a's ruling, 2026-09-29): the page starts it once, before any tab could want a
 // shell, so a restored tab reattaches to the pty still running under its label (the checkpoint reattach) instead of
@@ -267,9 +270,9 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
     const { command } = state.params;
     terminalId = terminals.open({ appSessionId: owner, label: state.instanceId, cwd, ...(command ? { command } : {}) });
     // E10, §Design 5; P5 O7 M3: another machine's shell is gone when its machine listed none under the label
-    lostAtQuit = remote === undefined ? state.restored && listedLabels !== null && !listedLabels.has(state.instanceId) : remote !== null && remote.listed && !remote.listedOwn;
+    lostAtQuit = remote === undefined ? state.restored && (rested.has(state.instanceId) || (listedLabels !== null && !listedLabels.has(state.instanceId))) : remote !== null && remote.listed && !remote.listedOwn;
   }
-  if (terminalId) state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit } : { terminalId });
+  if (terminalId) state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit, rested: rested.delete(state.instanceId) } : { terminalId });
   return terminalId;
 }
 
@@ -281,7 +284,7 @@ export function takeFocusRequest(state: TerminalTabState, request: number): bool
 }
 
 function createState({ appSessionId, session, instanceId, params, restored }: PanelToolInit<TerminalParams>): TerminalTabState {
-  const ui = createStore<TerminalTabUi>()(() => ({ confirmClose: false, process: null, confirmed: false, closeError: null, terminalId: null, lostAtQuit: false, adopting: false }));
+  const ui = createStore<TerminalTabUi>()(() => ({ confirmClose: false, process: null, confirmed: false, closeError: null, terminalId: null, lostAtQuit: false, rested: false, adopting: false }));
   const state: TerminalTabState = {
     get terminalId() {
       return ui.getState().terminalId;
@@ -333,6 +336,24 @@ async function beforeClose(state: TerminalTabState): Promise<boolean> {
   return true;
 }
 
+// The session's space is out of sight for good (archived): a shell with nothing running in it ends, and its tab starts
+// another when it is shown again, as a restored one does. False, and nothing done, while a program runs or the host cannot
+// say. Another machine's shell is let go and lives on there.
+async function rest(state: TerminalTabState, still: () => boolean): Promise<boolean> {
+  const { terminalId } = state.ui.getState();
+  const info = terminalId === null ? undefined : terminals.get(terminalId)?.info;
+  if (terminalId === null || info?.status !== 'running') return true;
+  try {
+    if ((await terminals.foreground(terminalId)).busy || !still()) return false;
+    if (isRemote(info.appSessionId)) terminals.release(terminalId);
+    else await terminals.close(terminalId);
+  } catch {
+    return false;
+  }
+  if (!isRemote(info.appSessionId)) rested.add(state.instanceId);
+  return true;
+}
+
 // The backstop: a host may dispose a tab without asking (C8a removes a deleted session's tabs without `beforeClose`), so
 // a terminal still in the registry is ended here, fire-and-forget, the failure only logged since no tab is left to show
 // it. After a completed `beforeClose` the registry no longer has the terminal and nothing is killed; a second dispose
@@ -364,6 +385,7 @@ export const terminalTool: PanelTool<TerminalTabState, TerminalParams> = {
   createState,
   open,
   beforeClose,
+  rest,
   dispose,
   render: TerminalView,
 };

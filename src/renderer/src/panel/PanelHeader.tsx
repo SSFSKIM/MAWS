@@ -25,6 +25,7 @@ import { useMarkupSurface } from '../markup/surface'; // P3-G
 import { GLYPH_BUTTON, NamedGlyph } from '../ui/glyph'; // the word cut (M5's G558): an icon action's word, tipped on focus
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { Tip, UNAVAILABLE_LOOK, UnavailableButton } from '../ui/tip';
+import { shownKey } from '../stores/spaces';
 import { useEditorHeaderFocus, useEditorHostRegistration, type EditorHostAction, type EditorHostExport, type EditorHostRegistration, type EditorHostScope } from './editor-host';
 import { COPY } from './copy';
 import { SavedStatus } from './SavedStatus';
