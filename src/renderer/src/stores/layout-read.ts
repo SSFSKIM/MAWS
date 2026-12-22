@@ -26,10 +26,12 @@ import type { LayoutState, TitleOf } from './layout';
 export interface ReadOptions {
   settle?: () => void;
   /**
-   * Which of these sessions, none of them known, are gone. A list leaves out a session that is archived, whose space is
-   * kept, so nothing of a session goes because no list names it. Without it, one that is not known is gone.
+   * Whether a session that is not known may exist all the same. A list leaves out a session that is archived, whose space
+   * is kept, so such a one is read as existing, and `settleMachine` drops it once it is known to be gone: a start waits
+   * for no answer about it. Without it, one that is not known is gone.
    */
-  gone?: (sessions: AppSessionId[]) => Promise<ReadonlySet<AppSessionId>>;
+  mayExist?: (session: AppSessionId) => boolean;
+  archived?: (session: AppSessionId) => boolean; // not gone to when the space shown goes
   rekeyOf?: model.RekeyOf;
   titleOf?: TitleOf;
   multiInstance?: (toolId: string) => boolean | undefined;
@@ -38,6 +40,7 @@ export interface ReadOptions {
 export interface LayoutRead {
   held: Held;
   whole: boolean; // no value that holds tabs was one this build cannot read, so `held` has every tab the file has
+  divided: boolean; // `held` is the older build's one strip divided among the sessions (the first start)
   cardsOpen: CardId[];
   destination: Destination | null;
   /** Writes what the hydrated state holds and the file does not. `left` is told of what the file does not hold after it. */
@@ -61,10 +64,6 @@ function storedFold(stored: LayoutMain | LayoutMainV1): { sessionTabId: string }
   for (const set of Object.values(stored.sets)) if (set?.floating?.foldedPanel) return { sessionTabId: set.floating.sessionTabId };
   return null;
 }
-
-// Every session a stored value names in a tab.
-const namedIn = (value: unknown): string[] =>
-  value === null || typeof value !== 'object' ? [] : Object.entries(value).flatMap(([key, inner]) => (key === 'appSessionId' && typeof inner === 'string' ? [inner] : namedIn(inner)));
 
 // What main answers, asked again until it does.
 async function answered<T>(what: string, ask: () => Promise<{ ok: true; value: T } | { ok: false; error: unknown }>): Promise<T> {
@@ -132,15 +131,7 @@ export async function readLayout(client: MawsBridge, knows: (appSessionId: AppSe
     Promise.all(spaceKeys.map(async ({ key, space }): Promise<[SpaceKey, unknown]> => [space, await read(key, RAW, null)])),
   ]);
   opts.settle?.();
-  // Which sessions the file names exist: the known ones, and those that answer for themselves.
-  const named = new Set([
-    ...panelKeys.map(({ id }) => id), ...spaceKeys.flatMap(({ space }) => sessionOfSpace(space) ?? []), ...Object.keys(storedSurfaces.stacks),
-    ...namedIn(persistedMain), ...spaces.flatMap(([, value]) => namedIn(value)), ...(index === null ? [] : [index.shown ?? '', ...index.recent]),
-  ].filter((id): id is AppSessionId => isAddress(id)));
-  const unlisted = [...named].filter((id) => !knows(id));
-  const gone = opts.gone === undefined || unlisted.length === 0 ? null : await opts.gone(unlisted);
-  if (gone !== null) opts.settle?.(); // what was heard meanwhile
-  const known = (id: AppSessionId) => knows(id) || (gone !== null && !gone.has(id));
+  const known = (id: AppSessionId) => knows(id) || opts.mayExist?.(id) === true;
   const persistedRegions = opts.rekey(storedRegions);
   const panelBySession = new Map<AppSessionId, PanelSessionState>();
   // Keys that go: a session's list under its id alone, from before O6, read once; and all that a session which is gone
@@ -186,7 +177,7 @@ export async function readLayout(client: MawsBridge, knows: (appSessionId: AppSe
     const { main, panel } = reconcileFold(open ? repaired : folded, { main: repaired, panel: persistedRegions.panel });
     const base: Held = {
       ...BLANK, main, regions: { ...persistedRegions, panel }, panelPinned, panelActiveNoSession: heldSelection(panelPinned, storedNoSession.activeTabId), panelBySession,
-      panelSurfaces: { ...storedSurfaces, stacks: Object.fromEntries(Object.entries(storedSurfaces.stacks).filter(([scope]) => !gone?.has(scope as AppSessionId))), contexts: {} }, panelGroups: { version: 1, lower: liveGroups(storedGroups.lower, panelBySession) },
+      panelSurfaces: { ...storedSurfaces, contexts: {} }, panelGroups: { version: 1, lower: liveGroups(storedGroups.lower, panelBySession) },
       // F's one width is this build's wide width once; 380, F's automatic, is automatic here too (X-165).
       panelWidths: storedWidths ?? { version: 1, wide: persistedRegions.panel.width === F_AUTOMATIC_WIDTH ? null : persistedRegions.panel.width, narrow: null },
     };
@@ -204,7 +195,7 @@ export async function readLayout(client: MawsBridge, knows: (appSessionId: AppSe
   const stored = pageAtStart({ rawMain: readAs.get('main.tabs'), canonical: stripOf(persistedMain).canonical && readAs.has('main.tabs'), stored: storedPage?.destination ?? null });
   const destination: Destination | null = stored?.kind === 'projects' && storedProject !== null ? { kind: 'projects', project: storedProject.project } : stored;
   return {
-    held, whole: ![...unread.keys()].some((key) => HOLDS_TABS.test(key)), cardsOpen: storedCards.open, destination,
+    held, divided: !ours, whole: ![...unread.keys()].some((key) => HOLDS_TABS.test(key)), cardsOpen: storedCards.open, destination,
     write(state, left) {
       const values = storedLayout(state);
       // No default is written over a value this build cannot read, nor a space or the list of them: a later build's stays until the next change of it.

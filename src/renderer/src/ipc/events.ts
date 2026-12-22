@@ -292,7 +292,7 @@ export function connectShell(
 
   // Which of these sessions, in no list held here, are gone. A list leaves an archived session out, and its space is kept for
   // its return, so each is asked for by itself: gone is what its machine says it does not have (or, another machine, does
-  // not let this window read), and one nobody could answer for is not. A record answered is held, as that of a session
+  // not let this window read), and one nobody could answer for (its machine offline, or too slow) is not. A record answered is held, as that of a session
   // archived in this run is; not for a machine the rows cover, which says nothing here of a change to it.
   const unlisted = new Set<AppSessionId>();
   const goneOf = async (ids: AppSessionId[]): Promise<ReadonlySet<AppSessionId>> => {
@@ -300,7 +300,6 @@ export function connectShell(
     const answered = new Map<MachineRef, SessionRecord[]>();
     await Promise.all(ids.map(async (id) => {
       const machine = machineOf(id);
-      if (machine !== local && !stores.machines.getState().machines.has(machine)) return gone.add(id); // no longer configured
       const result = await client.invoke('session.get', { appSessionId: id });
       if (result.ok && result.value !== null) answered.set(machine, [...(answered.get(machine) ?? []), result.value]);
       else if (result.ok || (machine !== local && refusedForGood(result.error))) gone.add(id);
@@ -531,12 +530,10 @@ export function connectShell(
     // UX wave U8b (its M1, decision 1): the first read of a profile asks which tools take several tabs. Every built-in
     // tool registers in App's effects, which run in the same commit as this connection's, before any read answers.
     const multiInstance = (toolId: string) => usePanelHost.getState().tools.get(toolId)?.multiInstance;
-    // The window waits for this machine alone: what another that has loaded does not list is asked for once it is open.
-    const { machines, loaded } = stores.machines.getState();
-    const elsewhere = [...loaded].filter((m) => m !== local && machines.has(m));
-    const gone = (ids: AppSessionId[]) => goneOf(ids.filter((id) => !elsewhere.includes(machineOf(id))));
-    await stores.layout.getState().hydrate(client, knownTab, { settle: flushNow, gone, rekeyOf, titleOf, multiInstance });
-    if (connected) elsewhere.forEach(settle);
+    // The window waits for no answer about a session no list names: it opens with it, and each machine is asked then.
+    const mayExist = (id: AppSessionId) => machineOf(id) === local || stores.machines.getState().machines.has(machineOf(id));
+    await stores.layout.getState().hydrate(client, knownTab, { settle: flushNow, mayExist, archived: (id) => sessions().records.get(id)?.archived === true, rekeyOf, titleOf, multiInstance });
+    if (connected) stores.machines.getState().loaded.forEach(settle);
   });
 
   return () => {

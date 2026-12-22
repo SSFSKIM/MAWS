@@ -158,9 +158,10 @@ export interface LayoutState {
   // P5 O6 M4 ("The layout across machines"): run after the first snapshot of each of a machine's link generations. The
   // machine's tabs and panel states whose session `knownSession` (hydration's) no longer knows go, as hydration drops a
   // local one's: what that machine does not list, unless the registered retention keeps it. Before hydration, nothing:
-  // hydration judges every tab against what is known then. `gone` says which of them went, as at hydration
-  // (`ReadOptions.gone`): one its machine only leaves out of its list is archived, and stays.
-  settleMachine(machine: MachineRef, gone?: ReadOptions['gone']): Promise<void>;
+  // hydration judges every tab against what is known then. `gone` says which of them went: one its machine only leaves out
+  // of its list is archived, and stays. After a first start a file or page of one that went is kept, in the home space:
+  // the older build's strip held it whatever became of its session.
+  settleMachine(machine: MachineRef, gone?: (sessions: AppSessionId[]) => Promise<ReadonlySet<AppSessionId>>): Promise<void>;
   // A patch, or an updater for a change that depends on the sidebar it lands on (an early one is replayed over the
   // hydrated value, not the default it was made against).
   setSidebar(patch: Partial<LayoutRegions['sidebar']> | ((sidebar: LayoutRegions['sidebar']) => Partial<LayoutRegions['sidebar']>)): void;
@@ -374,6 +375,8 @@ export function createLayoutStore() {
     const earlyCards: ((open: CardId[]) => CardId[])[] = [];
     // P5 O6 M5: hydration's answer to what a pre-M5 project key becomes, and this machine (for `'other'`)
     let rekeyOf: model.RekeyOf = WAIT;
+    let archived: (session: AppSessionId) => boolean = () => false;
+    let divided = false; // this run began with a first start (`LayoutRead.divided`)
     let localMachine: MachineRef | null = null;
     const rekeyRegions = (r: LayoutRegions): LayoutRegions => {
       if (localMachine === null) return r;
@@ -421,8 +424,10 @@ export function createLayoutStore() {
         set({ knownSession: known });
         rekeyOf = opts.rekeyOf ?? WAIT;
         titleOf = opts.titleOf ?? titleOf;
+        archived = opts.archived ?? archived;
         localMachine = client.localMachine;
         const read = await readLayout(client, known, { ...opts, rekey: rekeyRegions });
+        divided = read.divided;
         const acts = early;
         early = [];
         const held = titled(acts.reduce((state, change) => change(state), read.held));
@@ -526,17 +531,18 @@ export function createLayoutStore() {
       },
       dockSplit: () => act(inMain(model.dockSplit)),
       dropSession(appSessionId) {
-        act((state) => space.withoutSession(state, appSessionId, (tab) => outliving(tab, appSessionId)));
+        act((state) => space.withoutSession(state, appSessionId, (tab) => outliving(tab, appSessionId), archived));
       },
       async settleMachine(machine, gone) {
         const state = get();
         if (!state.hydrated) return;
-        const sessions = new Set<AppSessionId>(space.spaceKeys(state).flatMap((key) => space.sessionOfSpace(key) ?? []));
+        const sessions = new Set<AppSessionId>([...space.spaceKeys(state).flatMap((key) => space.sessionOfSpace(key) ?? []), ...state.recent]);
         for (const { tab } of space.heldTabs(state)) if (tab.kind === 'session' || tab.kind === 'agent') sessions.add(tab.appSessionId);
         const unlisted = [...sessions].filter((id) => machineOf(id) === machine && !state.knownSession(id));
         if (unlisted.length === 0) return;
         const left = gone === undefined ? new Set(unlisted) : await gone(unlisted);
-        for (const id of unlisted) if (left.has(id) && !get().knownSession(id)) get().dropSession(id);
+        const keep = (tab: TabRef) => (divided && tab.kind !== 'session' && tab.kind !== 'agent' && tab.kind !== 'tool' ? tab : null);
+        for (const id of unlisted) if (left.has(id) && !get().knownSession(id)) act((s) => space.withoutSession(s, id, (tab) => outliving(tab, id) ?? keep(tab), archived));
       },
 
       setSidebar: (patch) => act((s) => withRegions(s, (r) => ({ ...r, sidebar: { ...r.sidebar, ...(typeof patch === 'function' ? patch(r.sidebar) : patch) } }))),

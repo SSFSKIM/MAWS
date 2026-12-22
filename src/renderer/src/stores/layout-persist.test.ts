@@ -1042,14 +1042,20 @@ describe('a column with no tabs left, at the first start', () => {
     expect(sideGroups(again.store.getState(), B).hidden).toBe(true);
   });
 
-  it('waits for a session not known yet, and goes with one that is gone', async () => {
+  it('waits for a session not known yet, and goes with one that is found gone', async () => {
     const known = (id: AppSessionId) => id === A;
-    const gone = vi.fn(async () => new Set([C]));
-    const file = await ours(left, known, { gone });
-    expect(gone).toHaveBeenCalledExactlyOnceWith([B, C]);
-    expect(file['panelTools.surfaces']).toMatchObject({ stacks: { [A]: ['files:1'], [B]: [] } });
-    expect(JSON.stringify(file)).not.toContain(C);
-    const again = over(file);
+    const file = older({ ...left, 'main.tabs': storedMain({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [
+      { id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }, { id: 'file:1', kind: 'file', path: '/w/notes.md', line: null, appSessionId: C, machine: TEST_MACHINE, pinned: false },
+    ], activeTabId: `session:${A}` }] }) });
+    const first = over(file);
+    await first.hydrate(known, { mayExist: () => true });
+    expect(first.after()['panelTools.surfaces']).toMatchObject({ stacks: left['panelTools.surfaces'].stacks });
+    await first.store.getState().settleMachine(TEST_MACHINE, async (ids) => new Set(ids.filter((id) => id === C)));
+    await vi.runAllTimersAsync();
+    expect(first.store.getState().panelSurfaces.stacks).toEqual({ [A]: ['files:1'], [B]: [] });
+    expect(allTabs(stripOfSpace(first.store.getState(), HOME)!).map(({ id }) => id)).toEqual(['file:1']); // no tab of the older strip is dropped
+    first.stop();
+    const again = over(first.after());
     await again.hydrate();
     expect(again.sets()).toEqual([]);
     expect(sideGroups(again.store.getState(), B).hidden).toBe(true);

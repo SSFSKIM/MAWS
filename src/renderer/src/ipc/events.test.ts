@@ -266,14 +266,16 @@ describe('shell event subscription', () => {
     expect(tabIds(stores)).toEqual([`session:${A}`]);
   });
 
-  it('keeps the space of a session nobody could answer for', async () => {
+  it.each(['host_unavailable', 'timeout', 'internal'] as const)('starts without waiting for a session’s answer, and keeps the space of one nobody could answer for (%s)', async (code) => {
     const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? SAVED_TABS : null }), 'machines.list': { machines: [LOCAL_ENTRY] } });
     const stores = newStores();
     connectShell(pageClient(fake), stores, { batchMs: 0 });
     await answerSnapshots(fake);
-    await fake.fail('session.get', 'machine is restarting', 'host_unavailable');
     await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
-    expect(tabIds(stores)).toEqual([`session:${A}`, `session:${at('gone' as AppSessionId)}`]);
+    const every = [`session:${A}`, `session:${at('gone' as AppSessionId)}`];
+    expect([fake.pending('session.get'), tabIds(stores)]).toEqual([1, every]);
+    await fake.fail('session.get', 'no answer', code);
+    expect(tabIds(stores)).toEqual(every);
   });
 
   describe('tab retention (C10’s seventh ask)', () => {
