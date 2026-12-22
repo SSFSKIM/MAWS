@@ -4,6 +4,7 @@
 // closed turn's work, a closed stretch of the to-human view) and gives some no row (a result), so a row goes after the
 // nearest drawn row at or before its message. It is a row of the list alone, of no turn and no fold: a mod's row stays in
 // sight when the work around it folds. One whose message is not loaded, or was rewound away, is not in the list.
+import { carriedOf } from '@shared/engine/arrival-schema';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid } from '@shared/graph/ids';
 import type { PlacedRow } from '@shared/engine/surface';
@@ -38,8 +39,11 @@ function lastEventsOf(turn: TurnState): ReadonlyMap<MessageUuid, number> {
 }
 
 // A message that carries arrivals draws a notice for each: a task's end under its run, any other under its place in the message
-const arrivalsOf = (event: SessionEvent): string[] =>
-  event.kind !== 'user.message' ? [] : (event.arrival ?? [null]).map((arrival, i) => rowId.notice(arrival !== null && arrival.class === 'task' ? arrival.runId : null, event.messageUuid ?? event.id, i));
+const arrivalsOf = (event: SessionEvent): string[] => {
+  if (event.kind !== 'user.message') return [];
+  const ends = event.arrival?.map((entry) => carriedOf([entry])[0]) ?? [undefined];
+  return ends.map((end, i) => rowId.notice(end?.class === 'task' ? end.runId : null, event.messageUuid ?? event.id, i));
+};
 
 // What the rows an event draws can be known by, here and in `placesOf`
 function keysOf(event: SessionEvent): string[] {
