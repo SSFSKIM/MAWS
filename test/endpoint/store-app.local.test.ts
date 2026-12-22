@@ -250,44 +250,50 @@ describe.skipIf(!existsSync(MAWSD))('the app’s store client on the hub’s loc
   });
 
   it('6: a Done waits, is handed, and is applied before the copy says so, out of the window’s count throughout; one refused is counted again; with the hub out of reach none is sent', async () => {
-    const t = await machine('app-stands', owner, pinStore('done-current', 'before')); // t1 open and blocking, at revision 2
+    // Each store: t1 open and blocking at revision 2, t2 open and needed.
+    const t = await machine('app-stands', owner, pinStore('done-current', 'before'));
     const app = start(owner, 'm-00000000000self', userDataOf());
     const window = windowOf(app, t);
-    const ONE = { open: 1, blocking: 1 };
-    const NONE = { open: 0, blocking: 0 };
-    expect(await window.until(null, 1)).toMatchObject({ counts: ONE });
+    const BOTH = { open: 2, blocking: 1 };
+    const OTHER = { open: 1, blocking: 0 };
+    expect(await window.until(null, 2)).toMatchObject({ counts: BOTH });
 
     await t.machine.stop();
     t.stage('done-current');
     expect((await app.store.press(actOf(t, pinLine('done-current')))).sent).toBe('recorded');
-    expect(await window.until('waiting', 1)).toMatchObject({ counts: NONE });
+    expect(await window.until('waiting', 2)).toMatchObject({ counts: OTHER });
+    let release = () => {};
+    app.knobs.records = new Promise((resolve) => (release = resolve)); // the copy's read is slower than the press's: the door writes before it answers
     t.hold();
     await t.machine.start();
     await t.at(); // the door has it and has not answered
-    expect(await window.until('handed', 1)).toMatchObject({ counts: NONE });
-    let release = () => {};
-    app.knobs.records = new Promise((resolve) => (release = resolve)); // the copy's read is slower than the press's
+    expect(await window.until('handed', 2)).toMatchObject({ counts: OTHER });
     t.release();
-    expect(await window.until('applied', 1)).toMatchObject({ counts: NONE });
+    expect(await window.until('applied', 2)).toMatchObject({ counts: OTHER });
     app.knobs.records = null;
     release();
-    expect(await window.until(null, 0)).toMatchObject({ counts: NONE });
+    expect(await window.until(null, 1)).toMatchObject({ counts: OTHER });
+    window.copy.stop();
 
-    t.write(pinStore('done-stale', 'before')); // its asker opens it again, at a revision this Mac's press does not name
-    expect(await window.until(null, 1)).toMatchObject({ counts: ONE });
-    t.stage('done-stale');
-    const sent = await app.store.press(actOf(t, pinLine('done-stale')));
-    await until(() => presses(app, t).find((p) => sent.sent === 'recorded' && p.key === sent.press)?.standing.state === 'answered', 'the refusal', 60_000);
-    expect(await window.until(null, 1)).toMatchObject({ counts: ONE });
+    const u = await machine('app-refuses', owner, pinStore('done-stale', 'before'));
+    const refusing = windowOf(app, u);
+    expect(await refusing.until(null, 2)).toMatchObject({ counts: BOTH });
+    await u.machine.stop();
+    u.stage('done-stale');
+    const sent = await app.store.press(actOf(u, pinLine('done-stale')));
+    expect(await refusing.until('waiting', 2)).toMatchObject({ counts: OTHER });
+    await u.machine.start();
+    expect(await refusing.until(null, 2)).toMatchObject({ counts: BOTH });
+    expect(presses(app, u).find((p) => sent.sent === 'recorded' && p.key === sent.press)?.standing).toMatchObject({ state: 'answered', receipt: { verdict: 'stale' } });
 
     app.knobs.down = true;
-    await until(() => window.copy.connection().state === 'down', 'the hub out of reach', 60_000);
+    await until(() => refusing.copy.connection().state === 'down', 'the hub out of reach', 60_000);
     const posts = () => app.asked.filter((a) => a.startsWith('POST') && a.endsWith('/presses')).length;
     const before = posts();
-    expect(await app.store.press(actOf(t, pinLine('done-current')))).toEqual({ sent: 'no', message: NOT_CONNECTED });
+    expect(await app.store.press(actOf(u, pinLine('done-current')))).toEqual({ sent: 'no', message: NOT_CONNECTED });
     expect(posts()).toBe(before);
-    expect(window.read()).toMatchObject({ counts: ONE }); // what was last received stays, and counts
-    window.copy.stop();
+    expect(refusing.read()).toMatchObject({ counts: BOTH }); // what was last received stays, and counts
+    refusing.copy.stop();
   });
 
   it('3: a device removed from the org empties the windows and the file, while the app runs and at its next start; a sign-out does too', async () => {

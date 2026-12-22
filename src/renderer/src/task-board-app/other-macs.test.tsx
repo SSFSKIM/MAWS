@@ -10,7 +10,7 @@ import type { MachineState } from '@shared/ipc/schema/machines';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { MachineRef } from '@shared/machine/ref';
 import type { CopiedPress } from '@shared/store-client/copy';
-import type { StoreConnection, StoreHeld, StoreUntold, WindowMachine } from '@shared/store-client/window';
+import type { StoreChange, StoreConnection, StoreHeld, StoreUntold, WindowMachine } from '@shared/store-client/window';
 import type { BoardRead, BoardTask } from '@shared/task-board/model';
 import { readStoreTask, taskRecord } from '@shared/task-store/records';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
@@ -115,7 +115,7 @@ async function opened(held: StoreHeld, { machines = roster(), state = ON, at = n
   await answer('org.store.read', held);
 }
 let n = 1;
-const changed = (change: Partial<StoreHeld> & { records?: unknown }) => act(async () => fake.event('org.store.changed', { n: (n += 1), ...change }));
+const changed = (change: Omit<StoreChange, 'n'>) => act(async () => fake.event('org.store.changed', { n: (n += 1), ...change }));
 beforeEach(() => void (n = 1));
 
 const rows = () => [...document.querySelectorAll('[data-task-row]')].map((row) => `${row.getAttribute('data-task-machine') === MINI ? 'mini' : row.getAttribute('data-task-machine') === TEST_MACHINE ? 'macbook' : '-'}/${row.getAttribute('data-task-row')}`);
