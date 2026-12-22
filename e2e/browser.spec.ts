@@ -444,9 +444,10 @@ test('the cover: the palette hides the view within 200 ms behind its picture and
     // a toast, under the toolbar at the window's middle, over the main area's pane: covers until it is dismissed. The toast
     // is a plugin's (`plugin.toast` in the session's event batch, as the engine host sends it), sent to the window directly
     // since the e2e runs no engine; it is raised only while its session is shown, so it comes before the page takes the tab.
+    // A short one ends over the address bar and covers nothing of the page.
     await s.maws.app.evaluate(
       ({ BrowserWindow }, { appSessionId, sessionId }) => {
-        const event = { id: 'e4a-toast', sessionId, at: new Date().toISOString(), seq: null, agentId: null, parentToolUseId: null, kind: 'plugin.toast', plugin: 'e4a', text: 'A toast over the pane', timeoutMs: 60_000 };
+        const event = { id: 'e4a-toast', sessionId, at: new Date().toISOString(), seq: null, agentId: null, parentToolUseId: null, kind: 'plugin.toast', plugin: 'e4a', text: `A toast over the pane${', in several lines so that it reaches below the address bar'.repeat(4)}`, timeoutMs: 60_000 };
         for (const win of BrowserWindow.getAllWindows()) if (win.isVisible()) win.webContents.send('maws:evt:session.eventBatch', { appSessionId, events: [event] });
       },
       { appSessionId: id, sessionId: s.scratch.engineIds[0]! },
