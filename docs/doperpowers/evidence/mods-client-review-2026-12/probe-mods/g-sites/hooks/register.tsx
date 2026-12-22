@@ -1,0 +1,22 @@
+import type { Register } from 'claude-code'
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => { for (const n of ['g-place', 'g-out']) await $.command.register({ name: n, description: `probe ${n}` }); await $.command.register({ name: 'g-colored', description: 'a command whose row the mod draws' }); return next(e) })
+  on('command.run', { command: 'g-place' }, async $ => { const r = await $.ui.place({ id: 'note1' }); return { text: 'placed: ' + JSON.stringify(r) } })
+  on('command.run', { command: 'g-out' }, async () => ({ text: 'command output text' }))
+  on('ui.render', { component: 'Placed' }, ($, e, next) => { if (e.props.plugin !== $.plugin.name) return next(e); const { Box, Text, Button } = $.ui.resolve(e); return <Box borderStyle="round" paddingX={1}><Text color="success">PLACED ROW drawn by g-sites</Text></Box> })
+  on('ui.render', { component: 'AbovePrompt' }, ($, e) => { const { Box, Text, Button } = $.ui.resolve(e); return <Box gap="sm"><Text color="success">BAND g-sites</Text><Text dimColor>cols {e.props.bodyColumns}</Text><Button key="hide" onPress={() => $.ui.toast('band button pressed')}>Press</Button></Box> })
+  on('ui.render', { component: 'BesidePrompt' }, ($, e) => { const { Text } = $.ui.resolve(e); return <Text color="warning">[beside]</Text> })
+  on('ui.render', { component: 'SessionMode' }, ($, e, next) => next({ ...e, props: { ...e.props, modes: [...e.props.modes, 'g-mode'] } }))
+  on('ui.render', { component: 'PromptHint' }, ($, e, next) => next({ ...e, props: { ...e.props, tail: 'g-tail' } }))
+  on('ui.render', { component: 'Spinner' }, ($, e, next) => next({ ...e, props: { ...e.props, word: 'Probing' } }))
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => { const { Box, Text } = $.ui.resolve(e); return <Box flexDirection="column">{await next(e)}<Text color="success">user mark</Text></Box> })
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => { const { Box, Text } = $.ui.resolve(e); return <Box flexDirection="column">{await next(e)}<Text color="success">assistant mark{e.props.onScreen ? ' onScreen' : ''}</Text></Box> })
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => { const { Box, Text } = $.ui.resolve(e); return <Box flexDirection="column">{await next(e)}<Text color="success">tooluse mark {e.props.tool}</Text></Box> })
+  on('ui.render', { component: 'ToolResult' }, async ($, e, next) => { const { Box, Text } = $.ui.resolve(e); return <Box flexDirection="column">{await next(e)}<Text color="success">toolresult mark</Text></Box> })
+  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => { const { Box, Text } = $.ui.resolve(e); return <Box flexDirection="column">{await next(e)}<Text color="success">group mark {e.props.calls.length}</Text></Box> })
+  on('ui.render', { component: 'CommandOutput' }, async ($, e, next) => { const { Box, Text } = $.ui.resolve(e); return <Box flexDirection="column">{await next(e)}<Text color="success">output mark</Text></Box> })
+  on('ui.render', { component: 'AskUserQuestion' }, async ($, e, next) => { const { Box, Text } = $.ui.resolve(e); return <Box flexDirection="column"><Text color="success">ask mark</Text>{await next(e)}</Box> })
+  on('ui.render', { component: 'AgentRow' }, async ($, e, next) => next({ ...e, props: { ...e.props, label: 'g-agent label' } as any }))
+  on('ui.render', { component: 'CommandRow', props: { name: 'g-colored' } } as any, ($: any, e: any) => { const { Text } = $.ui.resolve(e); return <Text color="magenta">/{e.props.name} *colored*</Text> })
+  on('ui.render', { component: 'ContextMenu' }, ($, e) => { const { Box, Button, Text } = $.ui.resolve(e); return <Box flexDirection="column"><Button key="cm" onPress={() => $.ui.toast('menu row picked')}>G-SITES MENU ROW <Text dimColor>second line</Text></Button></Box> })
+}
