@@ -177,9 +177,9 @@ function ScrollingSite({ site, children }: { site: Site & { component: ScrollSit
   };
   // a Button's hotkey presses it while the site holds the keyboard, never from a field
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || !/^[0-9a-z]$/i.test(event.key)) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing || !/^[!-~]$/.test(event.key)) return;
     if ((event.target as HTMLElement).closest('input, select, textarea')) return;
-    const button = ref.current?.querySelector<HTMLButtonElement>(`[data-hotkey="${event.key.toLowerCase()}"]`);
+    const button = hotkeyed(ref.current, event.key);
     if (!button) return;
     event.preventDefault();
     button.click();
@@ -191,4 +191,11 @@ function ScrollingSite({ site, children }: { site: Site & { component: ScrollSit
       </div>
     </div>
   );
+}
+
+// The Button a key names: of two a plugin gave one key, the later; where two plugins ask for it, neither (the engine's
+// own rule for a site).
+function hotkeyed(site: HTMLElement | null, key: string): HTMLButtonElement | null {
+  const asked = [...(site?.querySelectorAll<HTMLButtonElement>('button[data-hotkey]') ?? [])].filter((button) => button.dataset.hotkey!.toLowerCase() === key.toLowerCase());
+  return new Set(asked.map((button) => button.dataset.plugin)).size === 1 ? asked.at(-1)! : null;
 }
