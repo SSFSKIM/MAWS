@@ -499,7 +499,7 @@ describe('jobs', () => {
     expect(await h.driver.stopTask(APP, 'bshell002')).toEqual({ state: 'refused', code: 'not-running', message: expect.stringMatching(/not running/) as unknown });
     expect(await h.driver.stopTask(APP, 'bshell001')).toMatchObject({ state: 'done' });
     expect(await h.driver.stopTask(APP, 'b-agents1')).toMatchObject({ state: 'done' }); // a subagent's, say
-    expect(b.commands.map((c) => c.body)).toEqual([{ op: 'stop', taskId: 'bshell001' }, { op: 'stop', taskId: 'b-agents1' }]);
+    expect(b.commands.filter((c) => c.op === 'stop').map((c) => c.body)).toEqual([{ op: 'stop', taskId: 'bshell001' }, { op: 'stop', taskId: 'b-agents1' }]);
   });
 
   // U8d M2 (F5): the jobs ride the agents' rule, so a transcript that streams with no job row builds no body
@@ -1328,6 +1328,28 @@ describe('controls', () => {
       { op: 'read', what: 'status' },
       { op: 'model', model: 'claude-haiku-4-5', effort: 'low' },
     ]);
+  });
+
+  // The bridge reads the model once, as it loads; a `/model` typed in the terminal afterwards has no event
+  it('asks the engine for its model when the session is watched, and keeps what a request then ran on', async () => {
+    const { b, h } = await liveBridge();
+    const asked = () => b.commands.filter((c) => c.op === 'read').length;
+    expect(h.state()?.model).toBe('claude-opus-4-5');
+    expect(asked()).toBe(0); // nobody looks at it
+    b.answer('read', () => ({ status: 200, body: { ok: true, result: { model: 'claude-haiku-4-5', override: null } } }));
+    const viewer = client();
+    h.driver.watch(APP, viewer);
+    await expect.poll(() => h.state()?.model).toBe('claude-haiku-4-5');
+    expect(asked()).toBe(1);
+    b.reset(); // the next snapshot says the loaded model again
+    await expect.poll(asked).toBe(2);
+    await expect.poll(() => h.state()?.model).toBe('claude-haiku-4-5');
+    b.emit({ type: 'step', phase: 'start', turnId: 't1', agentId: null, step: 0, model: 'claude-sonnet-5', effort: 'high' });
+    await expect.poll(() => h.state()?.model).toBe('claude-sonnet-5');
+    h.driver.watch(APP, viewer);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(asked()).toBe(2); // the request named its own
+    expect(h.state()?.model).toBe('claude-sonnet-5');
   });
 
   it('reads a kind the bridge serves, and refuses rows locally', async () => {

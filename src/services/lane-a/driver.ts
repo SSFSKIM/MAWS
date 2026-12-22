@@ -207,6 +207,7 @@ interface Session {
   movedProbe: NodeJS.Timeout | null; // board 940: the probe at the end of a moved bridge's grace, once it went away
   watches: Map<string, Watch>;
   modelChain: Promise<unknown>;
+  modelRead: EventStream | null; // the state stream whose session's model was asked for (`readModel`)
   agents: BridgeAgents; // the bridge's, from the state stream: kept while it reconnects, none once the bridge goes
   follow: SessionFollow | null; // while it has a watch
   gone: boolean;
@@ -440,6 +441,21 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     if (s.bridge?.bridge !== 'live' || s.stream === null || !s.snapshotted || s.fold.moved() !== null) return;
     s.lane.openGate();
     s.moving = false;
+    if (s.watches.size > 0) void readModel(s);
+  }
+
+  // A `/model` typed in the terminal has no event, so until the session's next request the fold knows only the model its
+  // bridge read when it loaded, hours ago for a session attached late. The engine is asked at each watch, and once per
+  // state stream while one is open (its snapshot says the loaded model again): a session nobody watches is asked nothing.
+  async function readModel(s: Session): Promise<void> {
+    if (!s.fold.modelIsLoads || notLive(s) !== null || s.modelRead === s.stream) return;
+    if (!strings(record(s.status?.capabilities)?.reads).includes('status')) return;
+    s.modelRead = s.stream;
+    const fold = s.fold;
+    const read = await post(s, { op: 'read', what: 'status' }, launchOf(s), s.engine);
+    const result = read.kind === 'answer' && read.status === 200 && read.body?.ok === true ? record(read.body.result) : null;
+    if (s.gone || s.fold !== fold || typeof result?.model !== 'string') return;
+    if (fold.modelNow(result.model)) changed(s);
   }
 
   function unbridge(s: Session, reason: string): void {
@@ -836,6 +852,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       movedProbe: null,
       watches: new Map(),
       modelChain: Promise.resolve(),
+      modelRead: null,
       agents: new BridgeAgents(),
       follow: null,
       gone: false,
@@ -1113,6 +1130,8 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       follow(s);
       w.offGone = client.onGone(() => endWatch(s, w, null));
       if (!w.ended) openWatch(s, w);
+      s.modelRead = null;
+      void readModel(s);
       return { watch: w.id };
     },
     unwatch(appId, watch) {
