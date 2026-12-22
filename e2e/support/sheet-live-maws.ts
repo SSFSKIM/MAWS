@@ -19,7 +19,7 @@ export interface MawsLiveConfig {
   out: string; // SHEET_LIVE_OUT
   engine: string; // SHEET_LIVE_ENGINE: the engine the owner runs (its mods' $ API is newer than TESTED_ENGINE_VERSION's)
   features: string | null; // SHEET_LIVE_FEATURES: a feature-gate cache for the scratch config, or none
-  gateway: string; // SHEET_LIVE_GATEWAY: the real model's Messages API (scenes 12 and 13), else the relay's loopback address
+  gateway: string; // SHEET_LIVE_GATEWAY: the real model's Messages API (scenes 12, 13 and 20), else the relay's loopback address
   capUsd: number; // SHEET_LIVE_CAP_USD: what the real model may cost the run in all; required
   keep: boolean; // SHEET_LIVE_KEEP=1: the scratch root is left in place
 }
@@ -77,7 +77,7 @@ export function refuseOutsideTmp(paths: Record<string, string>): void {
   }
 }
 
-export const MAWS_PROJECTS = 24; // work folders p01..p24, one per session a scene starts
+export const MAWS_PROJECTS = 27; // work folders p01..p27, one per session a scene starts
 
 /**
  * The run's scratch root, by its real path, as C3's `scratchRoot`: made apart from its contents, so its removal
@@ -167,6 +167,9 @@ for arg in "$@"; do
 done
 export HOME=${q(s.home)} CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 CLAUDE_CODE_MAX_OUTPUT_TOKENS=${LIVE_MAX_OUTPUT_TOKENS}
 exec "$engine" --plugin-dir "$(cat ${q(s.pluginFile)})" --debug-file ${q(s.debug)}/"$id-$$.log" "$@"
+# The engine this wraps declares --system-prompt-snapshot <on|off>, which MAWS reads from a binary's bytes
+# (src/engine-host/binary-info.ts): named here so a prompt recorded under an earlier supplement renders anew, as with
+# the binary itself (C7's check of a resumed session).
 `;
   writeFileSync(s.engine, script, { mode: 0o755 });
 }

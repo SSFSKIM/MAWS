@@ -159,7 +159,9 @@ test('a style declaring the plugin’s message tool (6): the supplement once and
   const first = { parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: 'a session under a message-only style' }, uuid: randomUUID(), timestamp: '2026-10-13T08:00:00.000Z', cwd: repo, sessionId: engineId, version: '2.1.295' };
   writeFileSync(join(project, `${engineId}.jsonl`), `${JSON.stringify(first)}\n`);
   const journal = supplementJournal(root, Date.now() + 5 * 60_000);
-  const maws = await launchMaws({ env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: journal, CLAUDE_CONFIG_DIR: config } });
+  // The question sheet's C7: the resume is served MAWS's ask only under the e2e seam (src/services/sessions/served-set.ts),
+  // as every launch was before the flip and a launch made then still is until it ends
+  const maws = await launchMaws({ env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: journal, CLAUDE_CONFIG_DIR: config, MAWS_E2E_SERVE_ASK: '1' } });
   try {
     const { page } = maws;
     value(await invoke(page, 'settings.set', { gateway: { defaultRoute: 'direct' } })); // no relay in the run
