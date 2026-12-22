@@ -20,7 +20,7 @@ const offered = JSON.parse(readFileSync(join(__dirname, 'interface.generated.jso
 
 const entries = (section: string, table: Readonly<Record<string, Verdict>>) => Object.entries(table).map(([name, verdict]) => [`${section} ${name}`, verdict] as const);
 const nested = (section: string, tables: Readonly<Record<string, Readonly<Record<string, Verdict>>>>) => Object.entries(tables).flatMap(([name, table]) => entries(`${section} ${name}:`, table));
-const decided = new Map([
+const decided = new Map<string, Verdict>([
   ...entries('place', PLACES), ...nested('prop', PROPS), ...nested('hover', HOVER), ...nested('value', VALUES), ...entries('call', CALLS), ...entries('event', EVENTS),
 ]);
 const elements = Object.entries(offered.elements);

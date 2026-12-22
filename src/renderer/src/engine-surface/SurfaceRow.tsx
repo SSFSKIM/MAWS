@@ -7,9 +7,10 @@ import { parseTranscriptProps, type TranscriptProps, type TranscriptSite } from 
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
-import type { SiteAnswer } from './registry';
+import { siteKey, useSurfaceAnswers, type SiteAnswer } from './registry';
 import { useSurfaceAttached, useSurfaceHooked, useSurfaceSite } from './site';
 import { SurfaceBoundary } from './SurfaceBoundary';
+import { Resting } from './SurfaceSite';
 import { SurfaceTree } from './SurfaceTree';
 import { drawsEngine, firstEngineRef, hasInk, type SurfaceNode } from './tree';
 
@@ -43,6 +44,7 @@ export function SurfaceRow<C extends TranscriptSite>({ appSessionId, component, 
   const hooked = useSurfaceHooked(appSessionId, component);
   const answer = useSurfaceSite({ appSessionId, component, instanceId, props, enabled, client });
   const active = enabled && attached && appSessionId !== null;
+  const resting = useSurfaceAnswers((s) => appSessionId !== null && answer !== null && s.resting.get(siteKey({ appSessionId, component, instanceId })) === answer); // U3
   const incoming = useMemo(() => ({ answer, props, pending: active && hooked === true && answer === null }), [answer, props, active, hooked]);
   const [drawn, onPointerDownCapture] = useGestureDrawing(incoming, `${appSessionId}:${component}:${instanceId}:${active}`);
   const [failed, setFailed] = useState<SiteAnswer | null>(null);
@@ -95,6 +97,7 @@ export function SurfaceRow<C extends TranscriptSite>({ appSessionId, component, 
       <SurfaceBoundary key={`${appSessionId}:${component}:${instanceId}`} answer={drawn.answer} name={`${component} ${instanceId}`} onError={setFailed}>
       {showDrawing && appSessionId !== null && <div data-plugin-drawn={component} style={{ display: 'contents' }}>
         <SurfaceTree tree={tree!} site={{ appSessionId, component, instanceId, client }} engine={drawingOnly ? null : own} />
+        {resting && <Resting address={{ appSessionId, component, instanceId }} />}
       </div>}
       </SurfaceBoundary>
       {!drawingOnly && (!showDrawing || !slot) && <div style={{ display: delayed || (concealed && !pending) ? 'none' : 'contents' }} aria-hidden={concealed || undefined} inert={concealed || undefined}>{own}</div>}

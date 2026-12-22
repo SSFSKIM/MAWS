@@ -11,7 +11,7 @@ export interface Paint {
 }
 export type Role = 'ink' | 'fill' | 'line';
 
-// A token (or a swatch that is no theme's, in hex), or a token at a share of itself.
+// A token, or a token at a share of itself.
 type Tone = string | readonly [token: string, share: number];
 type Meaning = Tone | { ink: Tone; fill: Tone };
 
@@ -39,7 +39,7 @@ export const THEME: Readonly<Record<string, Meaning>> = {
 };
 // The terminal's names by what they mean on a page, not by the terminal's own swatches: a bright one is its colour.
 const ANSI: Readonly<Record<string, Meaning>> = {
-  black: { ink: 'fg', fill: 'term-ansi-black' }, white: { ink: 'fg', fill: '#ffffff' }, gray: 'fg-muted', grey: 'fg-muted', blackbright: 'fg-muted',
+  black: { ink: 'fg', fill: 'term-ansi-black' }, white: 'fg', gray: 'fg-muted', grey: 'fg-muted', blackbright: 'fg-muted',
   red: 'danger', green: 'success', yellow: 'warning', blue: 'info', magenta: 'author-8', cyan: 'author-5',
 };
 const ANSI_ORDER = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const;
@@ -74,6 +74,7 @@ export class Look {
   }
 
   private painted(name: string, role: Role): Paint | null {
+    if (role === 'fill' && /^white(bright)?$/i.test(name)) return raw({ r: 1, g: 1, b: 1, alpha: 1 }); // a white ground is white in the dark too
     const meaning = themeOf(name) ?? ansiOf(name.toLowerCase());
     if (meaning !== undefined) return this.toned(typeof meaning === 'string' || Array.isArray(meaning) ? (meaning as Tone) : (meaning as { ink: Tone; fill: Tone })[role === 'fill' ? 'fill' : 'ink']);
     if (name === 'transparent') return { css: 'transparent', rgb: null };
@@ -89,7 +90,6 @@ export class Look {
 
   private toned(tone: Tone): Paint {
     const [token, share] = typeof tone === 'string' ? [tone, 1] : tone;
-    if (token.startsWith('#')) return raw(rgbOf(token)!);
     const rgb = this.token(token);
     return faded({ css: `var(--${token})`, rgb }, share);
   }

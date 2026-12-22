@@ -3,7 +3,8 @@
 // tree is past the bounds. A scrolling site (the band above the composer, a pane) also tells the engine where the
 // keyboard and the window are (`session.ui.focus`, `session.ui.scroll`, in rows of the line height), follows a plugin's
 // own moves of them (`plugin.focus`, `plugin.scroll`, from live batches), and presses a Button by its hotkey while the
-// site holds the keyboard.
+// site holds the keyboard. Mod client repair, U3: a session at rest shows what its mods last drew (`RestingSite`), which
+// tells the engine nothing; acting on it wakes the session (wake.ts), said by a small line on the drawing meanwhile.
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { ScrollSite, SurfaceSite as SiteName, SurfaceViewport } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -11,11 +12,13 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
 import { scroll as sendScroll, type Site } from './actions';
 import { useSiteFocus } from './focus';
-import { setSiteGeometry, type SiteAnswer } from './registry';
+import { WAKE_COPY } from './copy';
+import { forgetResting, setSiteGeometry, siteKey, useSurfaceAnswers, type SiteAddress, type SiteAnswer } from './registry';
 import { useSurfaceSite } from './site';
 import { SurfaceBoundary } from './SurfaceBoundary';
 import { SurfaceTree } from './SurfaceTree';
 import { drawsEngine } from './tree';
+import { dropWaiting, restTyped, useWaking } from './wake';
 
 export interface SurfaceSiteProps {
   appSessionId: AppSessionId | null;
@@ -40,13 +43,51 @@ export function drawnTree(answer: SiteAnswer | null): SiteAnswer | null {
 
 export function SurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled = true, engine = null, frame, client = ipc }: SurfaceSiteProps) {
   const answer = useSurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled, client });
-  const drawn = drawnTree(answer);
   const own = typeof engine === 'function' ? engine(answer) : engine;
-  if (appSessionId === null || drawn === null) return <>{own}</>;
-  const site: Site = { appSessionId, component, instanceId, client };
+  if (appSessionId === null) return <>{own}</>;
+  return <DrawnSite address={{ appSessionId, component, instanceId }} answer={answer} own={own} frame={frame} client={client} />;
+}
+
+function DrawnSite({ address, answer, own, frame, client }: { address: SiteAddress & { component: SiteName }; answer: SiteAnswer | null; own: ReactNode; frame: SurfaceSiteProps['frame']; client: MawsBridge }) {
+  const { appSessionId, component, instanceId } = address;
+  const drawn = drawnTree(answer);
+  const resting = useSurfaceAnswers((s) => drawn !== null && s.resting.get(siteKey(address)) === drawn);
+  if (drawn === null) return <>{own}</>;
+  const site: Site = { ...address, client };
   const tree = <SurfaceTree tree={drawn.tree!} site={site} engine={own} />;
-  const body = isScrollSite(component) ? <ScrollingSite site={{ ...site, component }}>{tree}</ScrollingSite> : tree;
-  return <SurfaceBoundary key={`${appSessionId}:${component}:${instanceId}`} answer={drawn} name={`${component} ${instanceId}`} fallback={own}>{frame ? frame(body, drawn) : body}</SurfaceBoundary>;
+  const body = isScrollSite(component) ? <ScrollingSite site={{ ...site, component }} resting={resting}>{tree}</ScrollingSite> : tree;
+  return <SurfaceBoundary key={`${appSessionId}:${component}:${instanceId}`} answer={drawn} name={`${component} ${instanceId}`} fallback={own}>
+    {frame ? frame(body, drawn) : body}
+    {resting && <Resting address={address} />}
+  </SurfaceBoundary>;
+}
+
+// Beside a resting drawing: the word that an act on it is starting the session. The words typed into the drawing's fields
+// stay in it when it goes off screen.
+export function Resting({ address: { appSessionId, component, instanceId } }: { address: SiteAddress }) {
+  const waking = useWaking((s) => s.has(siteKey({ appSessionId, component, instanceId })));
+  useEffect(() => () => restTyped({ appSessionId, component, instanceId }), [appSessionId, component, instanceId]);
+  return waking ? <span role="status" data-waking="" className="block px-3 py-0.5 text-ui-sm text-fg-muted">{WAKE_COPY.starting}</span> : null;
+}
+
+// A pane of a session at rest: what its mod last drew in it, for the pane's tab to show in place of its own line, which
+// is `children` where nothing is kept. It needs no roster and asks the engine nothing.
+export function RestingPane({ appSessionId, paneId, children = null, client = ipc }: { appSessionId: AppSessionId; paneId: string; children?: ReactNode; client?: MawsBridge }) {
+  const address = { appSessionId, component: 'Pane', instanceId: paneId } as const;
+  const answer = useSurfaceAnswers((s) => s.resting.get(siteKey(address)) ?? null);
+  if (answer === null) return <>{children}</>;
+  return (
+    <div data-resting-pane={paneId} className="flex h-full min-h-0 flex-col">
+      <DrawnSite address={address} answer={answer} own={children} client={client} frame={(tree) => <div className="flex min-h-0 flex-1 flex-col p-3 text-ui text-fg [&>*]:flex-1">{tree}</div>} />
+    </div>
+  );
+}
+
+/** The person closed the pane: neither its drawing nor what waits on it is kept for another start. */
+export function closeRestingPane(appSessionId: AppSessionId, paneId: string): void {
+  const address = { appSessionId, component: 'Pane', instanceId: paneId } as const;
+  dropWaiting((other) => siteKey(other) === siteKey(address));
+  forgetResting(address);
 }
 
 const lineHeight = (element: HTMLElement): number => {
@@ -79,9 +120,9 @@ function moveTo(container: HTMLElement, top: number, placed: { current: number |
   placed.current = container.scrollTop; // as clamped
 }
 
-function ScrollingSite({ site, children }: { site: Site & { component: ScrollSite }; children: ReactNode }) {
+function ScrollingSite({ site, resting, children }: { site: Site & { component: ScrollSite }; resting: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  useSiteFocus(ref, site);
+  useSiteFocus(ref, site, resting);
   const content = useRef<HTMLDivElement>(null); // the drawn tree at its own height, so any growth of it resizes something
   const movement = useRef(0); // each move of the window (the person's, a layout change, a plugin's): an older reply is stale
   const lastOffset = useRef(0); // the window's first row as the engine last heard or set it
@@ -93,6 +134,11 @@ function ScrollingSite({ site, children }: { site: Site & { component: ScrollSit
   useLayoutEffect(() => { reportLayout.current?.(); });
   const siteRef = useRef(site);
   useLayoutEffect(() => void (siteRef.current = site));
+  const restingRef = useRef(resting);
+  useLayoutEffect(() => {
+    if (restingRef.current !== resting) reported.current = ''; // the next engine has heard no layout
+    restingRef.current = resting;
+  }, [resting]);
 
   const applyScroll = (container: HTMLElement, generation: number, answer: Awaited<ReturnType<typeof sendScroll>>) => {
     if (!answer || generation !== movement.current || ref.current !== container) return;
@@ -112,6 +158,7 @@ function ScrollingSite({ site, children }: { site: Site & { component: ScrollSit
     if (!container || !drawn || typeof ResizeObserver === 'undefined') return;
     const onResize = () => {
       if (following.current) moveTo(container, container.scrollHeight, placed);
+      if (restingRef.current) return;
       const { offset, bodyRows, contentRows, keyed } = geometry(container);
       setSiteGeometry(siteRef.current, { contentRows, keyed });
       const key = JSON.stringify([offset, bodyRows, contentRows, keyed]);

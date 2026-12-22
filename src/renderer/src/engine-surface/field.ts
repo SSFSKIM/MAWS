@@ -3,14 +3,11 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type RefObject } from 'react';
 import { input as sendInput, type Site } from './actions';
 import { FieldSync } from './field-sync';
-import * as registry from './registry';
+import { isResting, probeSite } from './registry';
 import { fieldValue, type SurfaceNode } from './tree';
 
-type Control = HTMLInputElement | HTMLTextAreaElement;
+export type Control = HTMLInputElement | HTMLTextAreaElement;
 type Field = Extract<SurfaceNode, { type: 'Input' }>;
-
-// U3 (the rest of a session whose engine has stopped) answers this in ./registry.ts; without it no session rests.
-const isResting = (site: Site): boolean => (registry as { isResting?: (site: Site) => boolean }).isResting?.(site) ?? false;
 
 export interface SyncedField {
   text: string;
@@ -18,20 +15,18 @@ export interface SyncedField {
   errorId: string;
   submit: () => void;
   bind: {
-    ref: RefObject<Control | null>;
     onChange: (event: ChangeEvent<Control>) => void;
     onCompositionStart: () => void;
     onCompositionEnd: () => void;
   };
 }
 
-/** `asked` is when the drawing that holds `node` was asked for (order.ts); undefined for one no ask of a place brought. */
-export function useSyncedField(site: Site, node: Field, asked: number | undefined): SyncedField {
+/** `ref` is the control's; `asked` is when the drawing that holds `node` was asked for (order.ts); undefined for one no ask of a place brought. */
+export function useSyncedField(site: Site, node: Field, asked: number | undefined, ref: RefObject<Control | null>): SyncedField {
   const { value } = node.props;
   const [sync] = useState(() => new FieldSync(value));
   const shown = useSyncExternalStore(sync.subscribe, sync.snapshot);
   const errorId = useId();
-  const ref = useRef<Control>(null);
   const selection = useRef<{ start: number; end: number } | null>(null);
   const address = useRef({ site, node });
   useLayoutEffect(() => {
@@ -46,14 +41,13 @@ export function useSyncedField(site: Site, node: Field, asked: number | undefine
     };
     control?.addEventListener('beforeinput', onBeforeInput);
     const release = sync.connect({
-      send: async (kind, text) => {
+      send: (kind, text) => {
         const { site, node } = address.current;
-        const answered: unknown = await sendInput(site, node.press, node.props.key, kind, text);
-        return answered !== false;
+        return sendInput(site, node.press, node.props.key, kind, text);
       },
       probe: async () => {
         const { site, node } = address.current;
-        return fieldValue(await registry.probeSite(site), node.press.plugin, node.props.key);
+        return fieldValue(await probeSite(site), node.press.plugin, node.props.key);
       },
       resting: () => isResting(address.current.site),
       caret: () => (control && document.activeElement === control ? control.selectionStart : null),
@@ -62,14 +56,14 @@ export function useSyncedField(site: Site, node: Field, asked: number | undefine
       control?.removeEventListener('beforeinput', onBeforeInput);
       release();
     };
-  }, [sync]);
+  }, [sync, ref]);
 
   useLayoutEffect(() => sync.draw(value, asked), [sync, value, asked]);
 
   useLayoutEffect(() => {
     const control = ref.current;
     if (shown.caret !== null && control && document.activeElement === control) control.setSelectionRange(shown.caret.at, shown.caret.at);
-  }, [shown.caret]);
+  }, [shown.caret, ref]);
 
   return {
     text: shown.text,
@@ -77,7 +71,6 @@ export function useSyncedField(site: Site, node: Field, asked: number | undefine
     errorId,
     submit: () => sync.enter(),
     bind: {
-      ref,
       onChange: (event) => {
         const before = selection.current;
         selection.current = null;

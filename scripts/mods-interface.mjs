@@ -11,6 +11,7 @@
 // bundle extracted from the binary has it among its modules.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 

@@ -28,6 +28,9 @@ export function codeLines({ source, startLine, format, wrap }: CodeProps): DiffL
   return source.replace(/\n$/, '').split('\n').map((text, index) => ({ kind: 'same', number: first === undefined ? null : first + index, text }));
 }
 
+// Outside the component, which the compiler refuses with an import in it.
+const highlighterOf = () => import('../transcript/view/markdown/plugins').then(({ code }) => code);
+
 // The tokens of each line of `code`; null until they are there, or where they never will be.
 function useTokens(code: string, language: string): Token[][] | null {
   const [answer, setAnswer] = useState<{ code: string; language: string; tokens: Token[][] } | null>(null);
@@ -37,8 +40,8 @@ function useTokens(code: string, language: string): Token[][] | null {
     const take = (result: { tokens: unknown[][] } | null) => {
       if (stands && result) setAnswer({ code, language, tokens: result.tokens as Token[][] });
     };
-    import('../transcript/view/markdown/plugins')
-      .then(({ code: highlighter }) => take(highlighter.highlight({ code, language: language as never, themes: highlighter.getThemes() }, take)))
+    highlighterOf()
+      .then((highlighter) => take(highlighter.highlight({ code, language: language as never, themes: highlighter.getThemes() }, take)))
       .catch((error: unknown) => console.warn('[engine-surface] code drawn without colours:', error));
     return () => {
       stands = false;
@@ -61,14 +64,7 @@ export function SurfaceCode({ node, lines }: { node: CodeProps; lines: readonly 
   const kept = useTokens(after, lang);
   const digits = lines.reduce((most, line) => Math.max(most, String(line.number ?? '').length), 0);
   const shown = lines.slice(0, LINES_MAX);
-  let old = 0;
-  let now = 0;
-  const rows = shown.map((line) => {
-    const tokens = line.kind === 'gap' ? null : line.kind === 'del' ? removed?.[old] : kept?.[now];
-    if (line.kind === 'del' || line.kind === 'same') old += 1;
-    if (line.kind === 'add' || line.kind === 'same') now += 1;
-    return { line, tokens: tokens ?? [{ content: line.text }] };
-  });
+  const rows = coloured(shown, removed, kept);
   return (
     <div data-surface="code" dir="ltr" className="group/code relative min-w-0 max-w-full overflow-hidden rounded-md border border-border bg-bg-raised py-2 font-mono text-code leading-[1.55] text-fg">
       <CopyCode source={source} />
@@ -91,6 +87,17 @@ export function SurfaceCode({ node, lines }: { node: CodeProps; lines: readonly 
       {lines.length > shown.length && <p className="m-0 px-3 pt-1 font-ui text-ui-sm text-fg-muted">{CODE_COPY.more(lines.length - shown.length)}</p>}
     </div>
   );
+}
+
+// Each line with its tokens, from the old text's or the new one's.
+function coloured(lines: readonly DiffLine[], removed: Token[][] | null, kept: Token[][] | null): { line: DiffLine; tokens: readonly Token[] }[] {
+  const at = { old: 0, new: 0 };
+  return lines.map((line) => {
+    const tokens = line.kind === 'gap' ? null : line.kind === 'del' ? removed?.[at.old] : kept?.[at.new];
+    if (line.kind === 'del' || line.kind === 'same') at.old += 1;
+    if (line.kind === 'add' || line.kind === 'same') at.new += 1;
+    return { line, tokens: tokens ?? [{ content: line.text }] };
+  });
 }
 
 // A line's tokens, cut where the changed words begin and end.

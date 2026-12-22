@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { fakeClient } from '../../../../test/support/fake-client';
+import { MOD } from '../../../../test/support/mod-colours';
 import { DEFAULT_ACTIONS, registerTranscriptActions } from '../transcript';
 import { Disclosures, NO_ACTIONS, setHostActions, TranscriptProvider, type TranscriptContextValue } from '../transcript/view/context';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout'; // UX wave U6b-4b
@@ -53,7 +54,7 @@ describe('SurfaceTree (R2)', () => {
     expect(styled.style.fontWeight).toBe('600');
     expect(styled.style.color).toBe('var(--danger)');
     const inverse = screen.getByText('inverse');
-    expect(inverse.style.backgroundColor).toBe('#ff00ff');
+    expect(inverse.style.backgroundColor).toBe(MOD.indexed201);
   });
 
   it('a Button presses its plugin handle with its key; primary, dismiss and plain draw as such', async () => {
@@ -451,9 +452,9 @@ describe('everything of the desktop surface’s table', () => {
   });
 
   it('around the question card a mod’s Box can neither move, hide, blur, cut nor squeeze it', () => {
-    draw(box([{ type: 'engine', ref: 0 }, 'after'], { position: 'absolute', top: 40, blur: 3, display: 'none', height: 1, width: 4, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', paddingX: 90, backgroundColor: '#000000' }), 'AskUserQuestion');
+    draw(box([{ type: 'engine', ref: 0 }, 'after'], { position: 'absolute', top: 40, blur: 3, display: 'none', height: 1, width: 4, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', paddingX: 90, backgroundColor: MOD.black }), 'AskUserQuestion');
     const around = document.querySelector<HTMLElement>('[data-surface="box"]')!;
-    expect(around.style).toMatchObject({ display: 'flex', position: '', filter: '', height: '', width: '', overflow: '', flexDirection: 'column', alignItems: '', paddingLeft: '4ch', backgroundColor: '#000000' });
+    expect(around.style).toMatchObject({ display: 'flex', position: '', filter: '', height: '', width: '', overflow: '', flexDirection: 'column', alignItems: '', paddingLeft: '4ch', backgroundColor: MOD.black });
     expect(screen.getByText('MAWS own')).toBeTruthy();
     expect(document.querySelector('[data-surface-place]')!.getAttribute('data-surface-place')).toBe('open');
   });

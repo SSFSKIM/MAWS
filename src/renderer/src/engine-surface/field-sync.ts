@@ -184,11 +184,16 @@ export class FieldSync {
     this.show(long || caret === null ? null : { at: caret });
   }
 
-  // Sends the next text there is, one round trip at a time.
+  // Sends the next text there is, one round trip at a time. While the session rests nothing runs that could be overtaken:
+  // each text goes at once and takes the place of the last, so that waking finds all that was typed (wake.ts).
   private advance(): void {
-    if (this.trip !== null || this.composing || this.ports === null) return;
+    if (this.composing || this.ports === null || (this.trip !== null && !this.waits())) return;
     const next = this.next();
     if (next !== null) void this.open(this.ports, next.kind, next.text);
+  }
+
+  private waits(): boolean {
+    return this.trip?.resting === true && this.ports?.resting() === true;
   }
 
   // Takes the next text to send off the steps; the mod is then taken to hold it.

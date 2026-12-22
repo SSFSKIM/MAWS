@@ -30,13 +30,16 @@ export function parseDiff(source: string): DiffLine[] | null {
     const sign = line === '' ? ' ' : line[0];
     const text = line.slice(1);
     if (sign === '+') {
-      lines.push({ kind: 'add', number: at.new++, text });
+      lines.push({ kind: 'add', number: at.new, text });
+      at.new += 1;
       left.new -= 1;
     } else if (sign === '-') {
-      lines.push({ kind: 'del', number: at.old++, text });
+      lines.push({ kind: 'del', number: at.old, text });
+      at.old += 1;
       left.old -= 1;
     } else if (sign === ' ') {
-      lines.push({ kind: 'same', number: at.new++, text });
+      lines.push({ kind: 'same', number: at.new, text });
+      at.new += 1;
       at.old += 1;
       left.old -= 1;
       left.new -= 1;
@@ -62,8 +65,10 @@ function markChanged(lines: DiffLine[]): void {
   }
 }
 
+const wordsOf = (text: string): string[] => text.match(/[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu) ?? [];
+
 function markPair(before: DiffLine, after: DiffLine): void {
-  const [a, b] = [before.text, after.text].map((text) => text.match(/[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu) ?? []) as [string[], string[]];
+  const [a, b] = [wordsOf(before.text), wordsOf(after.text)];
   const shorter = Math.min(a.length, b.length);
   let head = 0;
   while (head < shorter && a[head] === b[head]) head += 1;

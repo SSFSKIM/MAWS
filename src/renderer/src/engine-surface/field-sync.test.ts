@@ -352,3 +352,29 @@ it('text typed while the session rested, which its woken engine was not given, g
   await settle();
   expect(text(field)).toBe('');
 });
+
+it('typed at rest, each text goes at once in place of the last, and the one the woken engine took is the field’s', async () => {
+  const { ports, sent, state } = engine({ value: () => 'abc!', on: () => true });
+  const answers: ((handled: boolean) => void)[] = [];
+  ports.send = (kind, value) => {
+    sent.push([kind, value]);
+    answers.splice(0).forEach((supersede) => supersede(false)); // as wake.ts holds a field's last text alone
+    return new Promise((resolve) => answers.push(resolve));
+  };
+  state.resting = true;
+  const field = new FieldSync('');
+  field.connect(ports);
+  for (const letter of 'ab') type(field, letter);
+  await settle();
+  type(field, 'c');
+  expect(sent).toEqual([['change', 'a'], ['change', 'ab'], ['change', 'abc']]);
+  await settle();
+  expect(text(field)).toBe('abc');
+  state.resting = false;
+  type(field, 'd'); // awake, and the text is on its way: the next waits its turn
+  expect(sent).toHaveLength(3);
+  answers[0]!(true);
+  await settle();
+  expect(text(field)).toBe('abc!d');
+  expect(sent.at(-1)).toEqual(['change', 'abc!d']);
+});

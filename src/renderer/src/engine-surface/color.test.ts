@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { contrastRatio, flatten } from '@artifacts/design-system/color';
+import { MOD } from '../../../../test/support/mod-colours';
 import { isColor, Look, rgbOf, THEME } from './color';
 import { boxStyle, hovered, PAGE, paperIn, textStyle } from './style';
 
@@ -34,15 +35,15 @@ describe.each([['light', light], ['dark', dark]])('a mod’s colours in the %s t
   });
 
   it('text in any colour reads on the page, and one that already does is as its mod wrote it', () => {
-    for (const color of ['#d97757', '#ffffff', '#000000', '#ffe08a', 'rgb(0,160,90)', 'hsl(60, 100%, 50%)', 'ansi256(226)', 'yellow', 'claude', 'warning', 'subtle']) reads(textStyle({ color }, PAGE, look).color as string, page, 2.95);
-    const author = paperIn({ backgroundColor: '#d97757' }, PAGE, look);
-    expect(textStyle({ color: '#ffffff' }, author, look).color, 'the mod’s own pair').toBe('#ffffff');
-    const kept = tokens === light ? '#333333' : '#dddddd';
+    for (const color of [MOD.clay, MOD.white, MOD.black, MOD.cream, MOD.jade, MOD.yellow, 'ansi256(226)', 'yellow', 'claude', 'warning', 'subtle']) reads(textStyle({ color }, PAGE, look).color as string, page, 2.95);
+    const author = paperIn({ backgroundColor: MOD.clay }, PAGE, look);
+    expect(textStyle({ color: MOD.white }, author, look).color, 'the mod’s own pair').toBe(MOD.white);
+    const kept = tokens === light ? MOD.nearBlack : MOD.nearWhite;
     expect(textStyle({ color: kept }, PAGE, look).color).toBe(kept);
   });
 
   it('text with no colour of its own, or a dim one, reads on a fill its mod gave', () => {
-    for (const backgroundColor of ['#d97757', '#111111', '#ffe08a', '#777777', 'promptBorder', 'diffAdded', 'diffRemoved', 'success']) {
+    for (const backgroundColor of [MOD.clay, MOD.ink, MOD.cream, MOD.mid, 'promptBorder', 'diffAdded', 'diffRemoved', 'success']) {
       const paper = paperIn({ backgroundColor }, PAGE, look);
       expect(paper.ground, backgroundColor).not.toBeNull();
       reads(boxStyle({ backgroundColor }, PAGE, look).color as string, paper.ground!);
@@ -51,7 +52,7 @@ describe.each([['light', light], ['dark', dark]])('a mod’s colours in the %s t
   });
 
   it('inverse text is the paper on its ink', () => {
-    const style = textStyle({ inverse: true, color: '#888888' }, PAGE, look);
+    const style = textStyle({ inverse: true, color: MOD.grey }, PAGE, look);
     reads(style.color as string, flatten(rgbOf(style.backgroundColor as string)!, page));
   });
 });
@@ -69,7 +70,7 @@ describe('a mod’s layout as CSS', () => {
     expect(textStyle({}, paperIn(scroll, PAGE, look), look)).toMatchObject({ whiteSpace: 'pre', minWidth: 'max-content' });
   });
   it('has the terminal’s borders, and none for a name it does not know', () => {
-    expect(boxStyle({ borderStyle: 'double', borderColor: '#d97757' }, PAGE, look)).toMatchObject({ borderStyle: 'double', borderWidth: 3, borderColor: '#d97757' });
+    expect(boxStyle({ borderStyle: 'double', borderColor: MOD.clay }, PAGE, look)).toMatchObject({ borderStyle: 'double', borderWidth: 3, borderColor: MOD.clay });
     expect(boxStyle({ borderStyle: 'constructor' }, PAGE, look).borderStyle).toBeUndefined();
   });
   it('cuts and counts a Text’s lines, and leaves a run in a line without either', () => {
@@ -81,7 +82,7 @@ describe('a mod’s layout as CSS', () => {
     expect(textStyle(hovered({ weight: 'regular' }, { bold: true }), PAGE, look).fontWeight).toBe(600);
   });
   it('knows a colour from a word that is none', () => {
-    expect(['claude', 'cyanBright', '#abc', 'ansi256(9)', 'transparent', 'rgb(1 2 3)'].map(isColor)).toEqual([true, true, true, true, true, true]);
+    expect(['claude', 'cyanBright', MOD.short, 'ansi256(9)', 'transparent', MOD.spaced].map(isColor)).toEqual([true, true, true, true, true, true]);
     expect(['', 'nocolour', '#ab', 'ansi256(300)', 'url(x)', 'constructor'].map(isColor)).toEqual([false, false, false, false, false, false]);
   });
 });

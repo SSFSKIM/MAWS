@@ -21,7 +21,7 @@ import { endsSelection, Markdown, openArtifactMention, registeredActions, useReg
 import { NO_ACTIONS, TranscriptActionsProvider } from '../transcript/view/context';
 import { press as sendPress, select as sendSelect, type Site } from './actions';
 import { useLook, type Look } from './color';
-import { useSyncedField } from './field';
+import { useSyncedField, type Control } from './field';
 import { groupOf, useHoverGroup } from './hover';
 import { askedAt } from './order';
 import { boxStyle, hovered, PAGE, paperIn, paperUnder, textStyle, type Paper } from './style';
@@ -248,13 +248,12 @@ function NativeNode({ node }: { node: Extract<SurfaceNode, { type: 'engine' | 'C
 
 // A press that is not answered at once marks its Button until it is.
 const BUSY_AFTER_MS = 100;
-function usePress(run: () => unknown): [busy: boolean, press: () => void] {
+function usePress(run: () => Promise<boolean>): [busy: boolean, press: () => void] {
   const [busy, setBusy] = useState(false);
   const last = useRef(0);
   const press = () => {
     const mine = (last.current += 1);
     const sent = run();
-    if (!(sent instanceof Promise)) return;
     const timer = setTimeout(() => last.current === mine && setBusy(true), BUSY_AFTER_MS);
     const settle = () => {
       clearTimeout(timer);
@@ -343,7 +342,8 @@ const useQuiet = (): string | undefined => {
 function InputNode({ node }: { node: Extract<SurfaceNode, { type: 'Input' }> }) {
   const { site, asked } = useSurface();
   const { key, label, placeholder, submitLabel, rows = 1 } = node.props;
-  const field = useSyncedField(site, node, asked);
+  const ref = useRef<Control>(null);
+  const field = useSyncedField(site, node, asked, ref);
   const color = useQuiet();
   const [focused, setFocused] = useState(false);
   const tall = rows > 1;
@@ -368,9 +368,9 @@ function InputNode({ node }: { node: Extract<SurfaceNode, { type: 'Input' }> }) 
     <label data-surface="input" data-tall={tall ? '' : undefined} data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} style={{ color }} className={`inline-flex min-w-0 max-w-full gap-1.5 text-ui-sm ${tall ? 'items-start' : 'items-center'}`}>
       {label && <span className={`shrink-0${tall ? ' pt-1' : ''}`}>{label}</span>}
       {tall ? (
-        <textarea {...control} ref={field.bind.ref as RefObject<HTMLTextAreaElement | null>} rows={rows} className={`${FIELD} flex-1 resize-y py-1`} />
+        <textarea {...control} ref={ref as RefObject<HTMLTextAreaElement | null>} rows={rows} className={`${FIELD} flex-1 resize-y py-1`} />
       ) : (
-        <input {...control} ref={field.bind.ref as RefObject<HTMLInputElement | null>} type="text" className={`${FIELD} h-6`} />
+        <input {...control} ref={ref as RefObject<HTMLInputElement | null>} type="text" className={`${FIELD} h-6`} />
       )}
       {field.refused && <FieldError id={field.errorId} />}
       {submitLabel ? (
