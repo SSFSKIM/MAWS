@@ -82,10 +82,17 @@ export function useSurfaceHooked(appSessionId: AppSessionId | null, component: A
 // running (M5's fix wave 1), so the first reload after that snapshot is one too.
 export function connectEngineSurface(client: MawsBridge = ipc): () => void {
   const observed = new Map<AppSessionId, string | null>();
+  // Mounted rows must survive until React hands their presentation back to the detached renderer.
+  // Unmounted surface drawings have no such owner and are cleared immediately.
+  const clearInk = (id: AppSessionId) => {
+    const drawings = useAssistantDrawings.getState();
+    useTranscriptStore.getState().clearAssistantInk(id, 'surface', (row) => drawings.has(assistantDrawingKey(id, row)));
+  };
   const forget = (id: AppSessionId) => {
     dropWaiting((address) => address.appSessionId === id);
     forgetSession(id);
     forgetSaid(id);
+    clearInk(id);
   };
   const rest = (id: AppSessionId) => {
     if (useSessions.getState().records.get(id)?.archived) return forget(id);
@@ -130,11 +137,8 @@ export function connectEngineSurface(client: MawsBridge = ipc): () => void {
   const offStatus = client.on('session.status', ({ appSessionId, status }) => {
     if (!attachedNow(status)) {
       rest(appSessionId as AppSessionId);
-      if (useSurfaceAnswers.getState().rested.has(appSessionId as AppSessionId)) return; // U3: its drawings stay, and what they opened with them
-      // Mounted rows must survive until React hands their presentation back to the detached renderer.
-      // Unmounted surface drawings have no such owner and are cleared immediately.
-      const drawings = useAssistantDrawings.getState();
-      useTranscriptStore.getState().clearAssistantInk(appSessionId, 'surface', (row) => drawings.has(assistantDrawingKey(appSessionId, row)));
+      // U3: drawings kept at rest keep the rows they opened
+      if (!useSurfaceAnswers.getState().rested.has(appSessionId as AppSessionId)) clearInk(appSessionId as AppSessionId);
     }
   });
   const offSaid = connectModSaid(client);

@@ -135,39 +135,43 @@ function look(place: Place): void {
   const { answers, hooked } = useSurfaceAnswers.getState();
   const answer = answers.get(siteKey(address));
   const gone = act !== undefined && address.component === 'Pane' ? WAKE_COPY.paneGone(act.node.press!.plugin) : WAKE_COPY.gone;
-  if (hooked.get(hookKey(address.appSessionId, address.component)) === false) return void give(place, gone);
+  if (hooked.get(hookKey(address.appSessionId, address.component)) === false) {
+    const first = act ?? place.waiting[0];
+    if (first) say(first, gone);
+    return leave(place, place.waiting);
+  }
   if (answer === undefined) {
     if (act === undefined) return;
     if (address.component === 'Pane' && !paneThere(address)) return setTimer(place, 'pane', PANE_BACK_MS, () => { clearTimer(place, 'pane'); if (!paneThere(address)) fail(place, gone); });
     return setTimer(place, 'mount', MOUNT_MS, () => { clearTimer(place, 'mount'); if (isLive(address)) place.release ??= askResting(client, address); });
   }
-  if (answer.failed !== undefined) return void give(place, answer.failed);
+  if (answer.failed !== undefined) return fail(place, answer.failed); // what was typed waits for a drawing still
   const found = place.waiting.map((waiting) => [waiting, again(answer.tree, waiting)] as const);
   if (found.some(([, node]) => node === null)) return setTimer(place, 'redraw', REDRAW_MS, () => { clearTimer(place, 'redraw'); send(place, true); });
   send(place, false);
 }
 
-function give(place: Place, why: string): void {
-  fail(place, why);
-  leave(place, place.waiting);
-}
-
+// `last`: what has no element by now is given up. An act goes only with the words typed before it: a Save without the
+// name it was to save is another act.
 function send(place: Place, last: boolean): void {
   const tree = useSurfaceAnswers.getState().answers.get(siteKey(place.address))?.tree;
   const ready = place.waiting.map((waiting) => [waiting, again(tree, waiting)] as const);
   const lost = ready.filter(([, node]) => node === null).map(([waiting]) => waiting);
   if (lost.length > 0 && !last) return;
-  const [unsent] = [...lost].sort((a, b) => Number(isAct(b)) - Number(isAct(a)));
-  if (unsent) say(unsent, unsent.node.type === 'Input' ? WAKE_COPY.retype : WAKE_COPY.gone);
-  const going = ready.filter((pair): pair is readonly [Waiting, PressNode] => pair[1] !== null);
+  const field = lost.find((waiting) => waiting.node.type === 'Input');
+  const act = place.waiting.find(isAct);
+  const actStays = act !== undefined && (field !== undefined || lost.includes(act));
+  if (actStays || field) say(actStays ? act : field!, field ? WAKE_COPY.retype : WAKE_COPY.gone);
+  const going = ready.filter((pair): pair is readonly [Waiting, PressNode] => pair[1] !== null && !(actStays && pair[0] === act));
   const done = new Map(going.map(([waiting]) => [waiting, waiting.done]));
   for (const [waiting] of going) waiting.done = () => {}; // answered below, once the engine has
   const { address } = place;
   const launch = launchOf(address);
   leave(place, place.waiting);
   void (async () => {
+    let whole = true; // everything before this one arrived
     for (const [waiting, node] of going) {
-      let sent: Sent = launchOf(address) === launch ? await waiting.send(node.press!) : 'unsent';
+      let sent: Sent = whole && launchOf(address) === launch ? await waiting.send(node.press!) : 'unsent';
       if (sent === 'none' && launchOf(address) === launch) {
         // redrawn between the two, so that handle was already another drawing's
         const now = again(useSurfaceAnswers.getState().answers.get(siteKey(address))?.tree, waiting);
@@ -175,6 +179,7 @@ function send(place: Place, last: boolean): void {
       }
       if (sent === 'unknown') tell(WAKE_COPY.unknown(waiting.act.kind));
       else if (sent === 'unsent') say(waiting, launchOf(address) === launch ? WAKE_COPY.unreached : WAKE_COPY.stopped);
+      if (sent === 'unknown' || sent === 'unsent') whole = false;
       done.get(waiting)!(sent === 'ran');
     }
   })();

@@ -181,7 +181,7 @@ describe('acting on a resting drawing', () => {
   });
 });
 
-const restingField = () => (((useSurfaceAnswers.getState().resting.get(`${ID}\u0000AbovePrompt\u0000above-prompt`)!.tree as Extract<SurfaceNode, { type: 'Box' }>).children[0]) as Extract<SurfaceNode, { type: 'Input' }>);
+const restingField = () => (useSurfaceAnswers.getState().resting.get(`${ID}\u0000AbovePrompt\u0000above-prompt`)!.tree as unknown as { children: [Extract<SurfaceNode, { type: 'Input' }>] }).children[0];
 
 describe('typing in a resting drawing', () => {
   const site = () => ({ appSessionId: ID, component: 'AbovePrompt', instanceId: 'above-prompt', client: fake.client }) as const;
@@ -226,6 +226,16 @@ describe('typing in a resting drawing', () => {
 });
 
 describe('what is said of an act that did not go as asked', () => {
+  it('a Save goes only with the words typed before it', async () => {
+    await rest(drawn(field(1, '•••'), button(2, 'Save')));
+    const typed = input({ appSessionId: ID, component: 'AbovePrompt', instanceId: 'above-prompt', client: fake.client }, restingField().press, 'name', 'change', '•••d');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await wake(drawn(field(3, ''), button(4, 'Save')));
+    await later(REDRAW_MS);
+    expect([fake.invoked('session.ui.input'), fake.invoked('session.ui.press'), await typed]).toEqual([[], [], false]);
+    expect(said()).toEqual(['Nothing was pressed. The field has changed since the session started, so type it again']);
+  });
+
   it('a press sent and never answered is not called unpressed', async () => {
     instead('session.ui.press', async () => ({ ok: false, error: { code: 'timeout', message: 'no' } }));
     await rest(drawn(button(1)));

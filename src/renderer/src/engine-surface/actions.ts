@@ -27,10 +27,10 @@ const warn = (what: string, result: { ok: boolean; error?: { message: string } }
   if (!result.ok) console.warn(`[engine-surface] ${what} not sent: ${result.error?.message ?? 'unknown error'}`);
 };
 const NOT_SENT: ReadonlySet<IpcErrorCode> = new Set(['invalid_input', 'unknown_command', 'forbidden_sender', 'host_unavailable']);
-async function handled(what: string, asked: Promise<{ ok: true; value: { handled: boolean } } | { ok: false; error: IpcError }>): Promise<Sent> {
+async function handled(what: string, asked: Promise<{ ok: true; value?: { handled: boolean } } | { ok: false; error: IpcError }>): Promise<Sent> {
   const result = await asked;
   warn(what, result);
-  return result.ok ? (result.value.handled ? 'ran' : 'none') : NOT_SENT.has(result.error.code) ? 'unsent' : 'unknown';
+  return result.ok ? (result.value?.handled ? 'ran' : 'none') : NOT_SENT.has(result.error.code) ? 'unsent' : 'unknown';
 }
 const ran = async (sent: Promise<Sent>): Promise<boolean> => (await sent) === 'ran';
 
