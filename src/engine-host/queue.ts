@@ -382,7 +382,10 @@ export class MessageQueue {
       const provisional = opts.stands !== undefined && (this.provisional || !this.paused);
       const pausing = this.pause('interrupt');
       this.provisional = provisional; // taken synchronously, before the save
-      await pausing;
+      await pausing.catch((error: unknown) => {
+        this.provisional = false; // not a refusal: a pause that could not be saved stays, for every Stop under it
+        throw error;
+      });
       paused = true;
       opts.stands?.('paused');
       if (opts.hold) await this.holdSteers(opts.stands);
@@ -395,7 +398,7 @@ export class MessageQueue {
     } finally {
       this.stopping--;
       if (paused && this.turnEnds === endsAtRequest && (this.deps.mainTurnOpen ?? this.deps.turnOpen)()) this.stoppedTurn = true; // the interrupted turn's end (onTurnEnded) ends the phase
-      else if (paused || this.provisional) await this.settleInterruptPause();
+      else if (paused) await this.settleInterruptPause();
     }
   }
 

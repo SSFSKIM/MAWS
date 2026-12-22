@@ -2707,6 +2707,19 @@ describe('a turn-bound Stop refused part-way (RW1 delayed controls)', () => {
     expect(wrote.t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting', state: 'queued' }] });
   });
 
+  it('its pause could not be saved: the pause stays, and nothing waiting is sent at the turn’s end', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.send('waiting');
+    vi.spyOn(t.store, 'saveQueue').mockRejectedValueOnce(new Error('disk full'));
+    await expect(t.queue.stop({ hold: true, stands: binding().stands }, async () => {})).rejects.toThrow('disk full');
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    await flush();
+    expect(t.writes).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: true, entries: [{ content: 'waiting', state: 'queued' }] });
+  });
+
   it('refused because the process crashed: the queue stays paused, as after any crash with messages waiting', async () => {
     const t = await harness();
     t.h.turn = true;
