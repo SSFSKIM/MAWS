@@ -737,7 +737,9 @@ test.describe('sessions', () => {
     const metas = metaRows(maws, record.appId);
     expect(metas.filter((m) => m.event === 'spawn'), 'two spawn rows').toHaveLength(2);
     expect(metas.filter((m) => m.event === 'init_failed').map((m) => m.code)).toEqual(['no_output']);
-    expect(metas.find((m) => m.event === 'notice')).toMatchObject({ key: 'launch:retry', text: 'The engine gave no output for 30 s. Trying once more (attempt 2 of 2).' });
+    // by its key: the stub's 2.1.283 is below the question sheet's floor, which a session at the factory default says first
+    // since the question sheet's C7 (engine:older-than-sheet-floor)
+    expect(metas.find((m) => m.event === 'notice' && m.key === 'launch:retry')).toMatchObject({ text: 'The engine gave no output for 30 s. Trying once more (attempt 2 of 2).' });
     expect(metas.find((m) => m.event === 'reconnect' && m.phase === 'reconnected')).toMatchObject({ attempt: 2, maxAttempts: 2 });
     expect(value(await invoke(page, 'session.status', { appSessionId: record.appId }))).toMatchObject({ process: 'ready' });
     const events = value(await invoke(page, 'session.events', { appSessionId: record.appId, afterSeq: null, limit: null })).events;
