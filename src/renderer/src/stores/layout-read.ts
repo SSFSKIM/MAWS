@@ -25,6 +25,11 @@ import type { LayoutState, TitleOf } from './layout';
 
 export interface ReadOptions {
   settle?: () => void;
+  /**
+   * Which of these sessions, none of them known, are gone. A list leaves out a session that is archived, whose space is
+   * kept, so nothing of a session goes because no list names it. Without it, one that is not known is gone.
+   */
+  gone?: (sessions: AppSessionId[]) => Promise<ReadonlySet<AppSessionId>>;
   rekeyOf?: model.RekeyOf;
   titleOf?: TitleOf;
   multiInstance?: (toolId: string) => boolean | undefined;
@@ -57,6 +62,10 @@ function storedFold(stored: LayoutMain | LayoutMainV1): { sessionTabId: string }
   return null;
 }
 
+// Every session a stored value names in a tab.
+const namedIn = (value: unknown): string[] =>
+  value === null || typeof value !== 'object' ? [] : Object.entries(value).flatMap(([key, inner]) => (key === 'appSessionId' && typeof inner === 'string' ? [inner] : namedIn(inner)));
+
 // What main answers, asked again until it does.
 async function answered<T>(what: string, ask: () => Promise<{ ok: true; value: T } | { ok: false; error: unknown }>): Promise<T> {
   for (let asked = 0; ; asked++) {
@@ -70,7 +79,7 @@ async function answered<T>(what: string, ask: () => Promise<{ ok: true; value: T
 // The home space's selection of a stored pin, or none.
 const heldSelection = (pins: readonly { id: string }[], id: string | null) => (id !== null && pins.some((pin) => pin.id === id) ? id : null);
 
-export async function readLayout(client: MawsBridge, known: (appSessionId: AppSessionId) => boolean, opts: ReadOptions & { rekey: (r: LayoutRegions) => LayoutRegions }): Promise<LayoutRead> {
+export async function readLayout(client: MawsBridge, knows: (appSessionId: AppSessionId) => boolean, opts: ReadOptions & { rekey: (r: LayoutRegions) => LayoutRegions }): Promise<LayoutRead> {
   const readAs = new Map<LayoutKey, unknown>(); // each key read as a valid value, as layout.json holds it
   const unread = new Map<LayoutKey, unknown>(); // keys that hold a value this build cannot read (a later build's), with what it took instead
   const read = async <T>(key: LayoutKey, schema: z.ZodType<T>, fallback: T): Promise<T> => {
@@ -123,6 +132,15 @@ export async function readLayout(client: MawsBridge, known: (appSessionId: AppSe
     Promise.all(spaceKeys.map(async ({ key, space }): Promise<[SpaceKey, unknown]> => [space, await read(key, RAW, null)])),
   ]);
   opts.settle?.();
+  // Which sessions the file names exist: the known ones, and those that answer for themselves.
+  const named = new Set([
+    ...panelKeys.map(({ id }) => id), ...spaceKeys.flatMap(({ space }) => sessionOfSpace(space) ?? []), ...Object.keys(storedSurfaces.stacks),
+    ...namedIn(persistedMain), ...spaces.flatMap(([, value]) => namedIn(value)), ...(index === null ? [] : [index.shown ?? '', ...index.recent]),
+  ].filter((id): id is AppSessionId => isAddress(id)));
+  const unlisted = [...named].filter((id) => !knows(id));
+  const gone = opts.gone === undefined || unlisted.length === 0 ? null : await opts.gone(unlisted);
+  if (gone !== null) opts.settle?.(); // what was heard meanwhile
+  const known = (id: AppSessionId) => knows(id) || (gone !== null && !gone.has(id));
   const persistedRegions = opts.rekey(storedRegions);
   const panelBySession = new Map<AppSessionId, PanelSessionState>();
   // Keys that go: a session's list under its id alone, from before O6, read once; and all that a session which is gone
@@ -168,7 +186,7 @@ export async function readLayout(client: MawsBridge, known: (appSessionId: AppSe
     const { main, panel } = reconcileFold(open ? repaired : folded, { main: repaired, panel: persistedRegions.panel });
     const base: Held = {
       ...BLANK, main, regions: { ...persistedRegions, panel }, panelPinned, panelActiveNoSession: heldSelection(panelPinned, storedNoSession.activeTabId), panelBySession,
-      panelSurfaces: { ...storedSurfaces, contexts: {} }, panelGroups: { version: 1, lower: liveGroups(storedGroups.lower, panelBySession) },
+      panelSurfaces: { ...storedSurfaces, stacks: Object.fromEntries(Object.entries(storedSurfaces.stacks).filter(([scope]) => !gone?.has(scope as AppSessionId))), contexts: {} }, panelGroups: { version: 1, lower: liveGroups(storedGroups.lower, panelBySession) },
       // F's one width is this build's wide width once; 380, F's automatic, is automatic here too (X-165).
       panelWidths: storedWidths ?? { version: 1, wide: persistedRegions.panel.width === F_AUTOMATIC_WIDTH ? null : persistedRegions.panel.width, narrow: null },
     };

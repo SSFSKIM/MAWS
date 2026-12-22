@@ -50,6 +50,9 @@ export interface SessionsState {
   applyScanProgress(progress: EventPayload<'fs.scanProgress'>): void;
   // P5 O6 M4: every write names the machine it came from, whose partition alone it is reconciled against (see below).
   applyList(snapshot: { sessions: SessionRecord[]; revision: number }, machine: MachineRef): void;
+  // Records the machine answered for sessions its list leaves out (archived ones), held as one archived in this run is.
+  // One held, or removed since, stays as it is.
+  holdUnlisted(sessions: SessionRecord[], machine: MachineRef): void;
   applyChanged(event: EventPayload<'session.changed'>, machine: MachineRef): boolean; // whether it was newer than what the store knew
   applyChangedMany(events: EventPayload<'session.changed'>[], machine: MachineRef): void; // the same rule per event, in order, in one write
   applyRemoved(event: EventPayload<'session.removed'>, machine: MachineRef): boolean;
@@ -368,6 +371,16 @@ export function createSessionsStore() {
           for (const id of removed) records.delete(id);
           p.listRevision = Math.max(p.listRevision, revision);
           writeRecords(p, records, revision, removed);
+        },
+        holdUnlisted(sessions, machine) {
+          const p = partition(machine);
+          const fresh = sessions.filter(({ appId }) => !get().records.has(appId) && (p.recordRevs.get(appId) ?? -1) <= p.listRevision);
+          if (fresh.length === 0) return;
+          for (const { appId } of fresh) {
+            p.recordRevs.set(appId, p.listRevision);
+            p.records.add(appId);
+          }
+          writeRecords(p, new Map([...get().records, ...fresh.map((r) => [r.appId, r] as const)]), p.listRevision, []);
         },
         applyChanged(event, machine) {
           return changeMany([event], machine);

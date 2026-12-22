@@ -158,8 +158,9 @@ export interface LayoutState {
   // P5 O6 M4 ("The layout across machines"): run after the first snapshot of each of a machine's link generations. The
   // machine's tabs and panel states whose session `knownSession` (hydration's) no longer knows go, as hydration drops a
   // local one's: what that machine does not list, unless the registered retention keeps it. Before hydration, nothing:
-  // hydration judges every tab against what is known then.
-  settleMachine(machine: MachineRef): void;
+  // hydration judges every tab against what is known then. `gone` says which of them went, as at hydration
+  // (`ReadOptions.gone`): one its machine only leaves out of its list is archived, and stays.
+  settleMachine(machine: MachineRef, gone?: ReadOptions['gone']): Promise<void>;
   // A patch, or an updater for a change that depends on the sidebar it lands on (an early one is replayed over the
   // hydrated value, not the default it was made against).
   setSidebar(patch: Partial<LayoutRegions['sidebar']> | ((sidebar: LayoutRegions['sidebar']) => Partial<LayoutRegions['sidebar']>)): void;
@@ -527,12 +528,15 @@ export function createLayoutStore() {
       dropSession(appSessionId) {
         act((state) => space.withoutSession(state, appSessionId, (tab) => outliving(tab, appSessionId)));
       },
-      settleMachine(machine) {
+      async settleMachine(machine, gone) {
         const state = get();
         if (!state.hydrated) return;
         const sessions = new Set<AppSessionId>(space.spaceKeys(state).flatMap((key) => space.sessionOfSpace(key) ?? []));
         for (const { tab } of space.heldTabs(state)) if (tab.kind === 'session' || tab.kind === 'agent') sessions.add(tab.appSessionId);
-        for (const id of sessions) if (machineOf(id) === machine && !state.knownSession(id)) get().dropSession(id);
+        const unlisted = [...sessions].filter((id) => machineOf(id) === machine && !state.knownSession(id));
+        if (unlisted.length === 0) return;
+        const left = gone === undefined ? new Set(unlisted) : await gone(unlisted);
+        for (const id of unlisted) if (left.has(id) && !get().knownSession(id)) get().dropSession(id);
       },
 
       setSidebar: (patch) => act((s) => withRegions(s, (r) => ({ ...r, sidebar: { ...r.sidebar, ...(typeof patch === 'function' ? patch(r.sidebar) : patch) } }))),
