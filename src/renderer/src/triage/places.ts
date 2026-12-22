@@ -32,6 +32,8 @@ export type ProjectClass = 'listed' | 'scratch' | 'removed';
 // nothing of (`folder:`, a gone one's sessions have no project at all).
 export const CHATS = 'chats';
 export type GroupKey = RowKey | typeof CHATS | `folder:${string}`;
+/** Whether the group is such a folder. A project's own key can begin `folder:` too, with its machine after it and never a path. */
+export const isFolderGroup = (key: GroupKey): key is `folder:${string}` => key.startsWith('folder:/');
 
 export interface Listing {
   id: AppSessionId;
