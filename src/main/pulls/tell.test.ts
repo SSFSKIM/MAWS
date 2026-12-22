@@ -37,7 +37,7 @@ function setUp(state: FakeState, answered?: (call: GhCall) => FakeAnswer | null)
   const listeners: Partial<SpineViewEvents> = {};
   const sent: string[] = [];
   let arrives = true;
-  const acquire = vi.fn(async (_id: AppSessionId) => { await session.waking?.(); return (session.acquire === 'busy' ? { status: 'refused', reason: 'busy' } : { status: session.acquire }) as never; });
+  const acquire = vi.fn<(id: AppSessionId) => Promise<never>>(async () => { await session.waking?.(); return (session.acquire === 'busy' ? { status: 'refused', reason: 'busy' } : { status: session.acquire }) as never; });
   const changed = vi.fn<(tells: PullTell[]) => void>();
   const start = () => {
     const tells = new PullTells({
