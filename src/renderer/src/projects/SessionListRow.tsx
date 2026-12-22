@@ -42,7 +42,7 @@ export function SessionListRow({ listing, place, selected, stop, onPress, onOpen
       onClick={(event) => onPress(event, id)}
       onDoubleClick={() => onOpen(id)}
       onKeyDown={(event) => event.target === event.currentTarget && onKey(event, id)}
-      className={`group/row grid h-[34px] cursor-default grid-cols-[16px_minmax(130px,240px)_minmax(0,1fr)_auto] items-center gap-2.5 rounded-sm px-2.5 outline-focus -outline-offset-2 select-none focus-visible:outline-2 @max-[560px]/list:grid-cols-[16px_minmax(0,1fr)_auto] ${selected ? 'bg-bg-active' : 'hover:bg-bg-hover'}`}
+      className={`group/row grid h-[34px] cursor-default grid-cols-[16px_minmax(130px,max(240px,32%))_minmax(0,1fr)_auto] items-center gap-2.5 rounded-sm px-2.5 outline-focus -outline-offset-2 select-none focus-visible:outline-2 @max-[560px]/list:grid-cols-[16px_minmax(0,1fr)_auto] ${selected ? 'bg-bg-active' : 'hover:bg-bg-hover'}`}
     >
       <span role="gridcell" className="grid place-items-center"><PlaceMark listing={listing} /></span>
       <span role="gridcell" className="flex min-w-0 items-baseline gap-[5px]">

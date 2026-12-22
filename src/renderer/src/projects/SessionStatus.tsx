@@ -5,6 +5,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { isBoardItem } from '@shared/attention/board-item';
 import { machineOf } from '@shared/machine/address';
+import { previewLine } from '@shared/owner/preview';
 import { workingBranch } from '@shared/sessions/working-folder';
 import { phaseWords, useMachineMark } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
@@ -34,6 +35,7 @@ import { ReplyField } from './ReplyField';
 import { useAgents, useLine, useTitle, useWhen } from './session-words';
 import { useUnread } from './unread';
 
+const LAST_MAX = 600;
 const FRAME = 'min-w-0 rounded-md border border-border bg-bg-raised p-3';
 
 export function SessionStatus({ listing, onClose }: { listing: Listing; onClose(): void }) {
@@ -65,18 +67,19 @@ export function SessionStatus({ listing, onClose }: { listing: Listing; onClose(
         </div>
         <NamedGlyph label={STATUS.close} shortcut="Esc" onClick={onClose}><CloseIcon className="size-4" /></NamedGlyph>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-5 pb-4">
+      {/* What is long scrolls, so the reply and the acts stay in sight; what is short has them right under it. */}
+      <div className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-5 empty:hidden">
         <Waits listing={listing} title={title} />
         <Words listing={listing} />
+      </div>
+      <div className="flex shrink-0 flex-col gap-4 px-5 pt-4 pb-5">
+        <ReplyField id={id} title={title} />
         <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-[5px] text-ui">
           <dt className="text-fg-faint">{STATUS.subagents}</dt>
           <dd className="m-0 text-fg">{agents > 0 ? STATUS.running(agents) : STATUS.noSubagents}</dd>
           {branch !== null && <><dt className="text-fg-faint">{STATUS.branch}</dt><dd className="m-0 text-fg [overflow-wrap:anywhere]">{branch}</dd></>}
           {!machine.local && <><dt className="text-fg-faint">{STATUS.machine}</dt><dd className={`m-0 ${link === null ? 'text-fg' : 'text-warning'}`}>{link ?? machine.name}</dd></>}
         </dl>
-      </div>
-      <footer className="flex shrink-0 flex-col gap-3 border-t border-border px-5 pt-3 pb-4">
-        <ReplyField id={id} title={title} />
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={(event) => openSessionTab(id, event.metaKey)} className={PRIMARY}>{STATUS.open} <span aria-hidden className="opacity-65">↩</span></button>
           {away ? (
@@ -90,7 +93,7 @@ export function SessionStatus({ listing, onClose }: { listing: Listing; onClose(
             <button type="button" aria-keyshortcuts="Control+X" title={ACT_KEYS.complete} onClick={() => void complete(id)} className={SECONDARY}>{ACT_WORDS.complete}</button>
           )}
         </div>
-      </footer>
+      </div>
     </aside>
   );
 }
@@ -164,7 +167,7 @@ function Words({ listing }: { listing: Listing }) {
     );
   }
   const waits = placed.why === 'blocked' || placed.why === 'error';
-  const words = last ?? (waits ? null : line);
+  const words = last === null ? (waits ? null : line) : (previewLine(last, LAST_MAX) ?? last);
   return (
     <>
       {words !== null && <p className="m-0 text-prose text-fg [overflow-wrap:anywhere]">{words}</p>}

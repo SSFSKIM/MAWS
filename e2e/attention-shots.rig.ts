@@ -39,8 +39,17 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
     await openGrid(page);
     const show = page.getByRole('button', { name: 'Show: Scratch projects' });
     if (await show.count()) await show.click();
-    await page.locator('[data-projects-scroll]').evaluate((element) => element.scrollTo(0, element.scrollHeight));
     await away(page);
+  },
+  'projects-card-menu': async (page) => {
+    await openGrid(page);
+    await page.getByRole('button', { name: 'More: orchard' }).click();
+    await expect(page.getByRole('menu')).toBeVisible();
+  },
+  'projects-row-pointed': async (page) => {
+    if (await page.getByRole('menu').count()) await page.keyboard.press('Escape');
+    await openList(page);
+    await page.getByRole('grid', { name: 'Needs attention' }).getByRole('row').first().hover();
   },
   'projects-list': (page) => openList(page),
   'projects-list-open': async (page) => {
@@ -92,6 +101,7 @@ async function photograph(maws: MawsLaunch, scene: string) {
     await resize(maws, width, height);
     for (const theme of ['light', 'dark'] as const) {
       value(await invoke(maws.page, 'settings.set', { theme }));
+      if (scene === 'projects-left-out') await maws.page.locator('[data-projects-scroll]').evaluate((element) => element.scrollTo(0, element.scrollHeight)); // the end of the page, at each size
       await maws.page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       await maws.page.screenshot({ path: join(OUT, `${SET}-${scene}-${size}-${theme}.png`), scale: 'css', animations: 'disabled' });
     }
