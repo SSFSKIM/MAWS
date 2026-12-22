@@ -1153,7 +1153,17 @@ test('zoom: the grid refits and a selection is under the pointer at 125 %', asyn
     await show(s, id);
     const box = s.pane.locator(`[data-composer="${await addressed(page, id)}"]`).getByRole('textbox', { name: 'Message' });
     const terminal = await shownTerminal(page);
-    const before = (await gridOf(page, terminal, 'actual'))!;
+    // The sidebar is folded in both readings: at 125 % this window has less room than the sidebar is kept in, and the
+    // width it gives back would hide that the column has fewer characters.
+    await page.getByRole('banner').getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
+    await expect(page.locator('[data-region="sidebar"]')).toHaveAttribute('inert', '');
+    let read = 0;
+    let before = (await gridOf(page, terminal, `actual${++read}`))!;
+    await expect(async () => {
+      const last = before;
+      before = (await gridOf(page, terminal, `actual${++read}`))!;
+      expect(before, 'the grid has settled').toEqual(last);
+    }).toPass({ timeout: 30_000 });
     expect(before.pty.cols, `at 100 % the pty has the grid's columns: ${JSON.stringify(before)}`).toBe(before.emulator);
 
     await zoomTo(s.maws.app, page, 1.25);
