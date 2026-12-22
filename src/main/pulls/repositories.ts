@@ -4,7 +4,7 @@
 // pushed, which for a fork is not where it was opened.
 import type { ProjectRecord } from '@shared/ipc/schema';
 import { REPOSITORY_NAME } from '@shared/graph/pull-request';
-import type { GitRun } from '../../services/git/runner';
+import type { GitRead } from './git';
 import type { ProjectRepositories } from './service';
 
 const HELD_MS = 5 * 60_000;
@@ -37,14 +37,14 @@ export function repositoriesOfConfig(config: string): string[] {
 
 export interface ProjectFolder { projectId: ProjectRecord['id']; directory: string; repositories: string[] }
 /** The folders of this Mac's projects with their repositories on GitHub; those with none are left out. */
-export function projectFolders(deps: { projects(): readonly ProjectRecord[]; git: GitRun; now?(): number }): () => Promise<ProjectFolder[]> {
+export function projectFolders(deps: { projects(): readonly ProjectRecord[]; git: GitRead; now?(): number }): () => Promise<ProjectFolder[]> {
   const { now = Date.now } = deps;
   const held = new Map<string, { at: number; repositories: string[] }>();
   const read = async (directory: string): Promise<string[]> => {
     const kept = held.get(directory);
     if (kept !== undefined && now() - kept.at < HELD_MS) return kept.repositories;
     // no repository, no remote or no folder: none; a remote it gets later is read within minutes
-    const config = await deps.git(directory, ['config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$'], { acceptExitCodes: [1] }).catch(() => '');
+    const config = await deps.git(directory, ['config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$']).catch(() => '');
     const repositories = repositoriesOfConfig(config);
     held.set(directory, { at: now(), repositories });
     return repositories;

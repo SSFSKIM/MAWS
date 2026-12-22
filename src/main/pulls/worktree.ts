@@ -6,18 +6,17 @@ import type { PullRef } from '@shared/graph/pull-request';
 import type { ProjectId } from '@shared/graph/ids';
 import type { CommandOutput } from '@shared/ipc/schema';
 import type { WorktreeInfo } from '@shared/sessions/worktree';
-import type { GitRun } from '../../services/git/runner';
+import type { GitRead } from './git';
 import { githubRepositoryOf } from './repositories';
 import type { PullReads } from './service';
 
-export const FETCH_TIMEOUT_MS = 120_000;
 const NAMES = 9; // `pr-7`, `pr-7-2`, …: one is made each time, never one that stands taken over
 
 export type WorktreeEnd = CommandOutput<'pulls.worktree'>;
 export interface PullWorktreesDeps {
   reads: Pick<PullReads, 'view'>;
   folders(): Promise<readonly { projectId: ProjectId; directory: string; repositories: readonly string[] }[]>;
-  git: GitRun; // local reads
+  git: GitRead; // local reads
   fetch(directory: string, remote: string, ref: string): Promise<string | null>; // over the network, with the owner's git; why it failed
   add(input: { repoRoot: string; name: string; base: string }): Promise<{ ok: true; made: WorktreeInfo } | { ok: false; taken: boolean; detail: string }>;
 }
@@ -36,7 +35,7 @@ export async function openWorktree(deps: PullWorktreesDeps, { repository, number
   if ((now.fork || now.repository === null) && !trusted) return { status: 'ask', from: now.repository ?? author ?? repository };
 
   const { directory, projectId } = folder;
-  const has = () => deps.git(directory, ['rev-parse', '--verify', '--quiet', `${head}^{commit}`], { acceptExitCodes: [1] }).then((out) => out.trim() === head, () => false);
+  const has = () => deps.git(directory, ['rev-parse', '--verify', '--quiet', `${head}^{commit}`]).then((out) => out.trim() === head, () => false);
   if (!(await has())) {
     const remote = await remoteOf(deps.git, directory, repository);
     if (remote === null) return refused('no_folder');
@@ -52,8 +51,8 @@ export async function openWorktree(deps: PullWorktreesDeps, { repository, number
   return refused('trouble', `${NAMES} worktrees of it are here already`);
 }
 
-async function remoteOf(git: GitRun, directory: string, repository: string): Promise<string | null> {
-  const config = await git(directory, ['config', '--get-regexp', '^remote\\..*\\.url$'], { acceptExitCodes: [1] }).catch(() => '');
+async function remoteOf(git: GitRead, directory: string, repository: string): Promise<string | null> {
+  const config = await git(directory, ['config', '--get-regexp', '^remote\\..*\\.url$']).catch(() => '');
   for (const line of config.split('\n')) {
     const [, name, url] = /^remote\.(.+)\.url (.*)$/.exec(line) ?? [];
     const names = url === undefined ? null : githubRepositoryOf(url);

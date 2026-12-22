@@ -1,26 +1,24 @@
 // The one way MAWS speaks to GitHub about pull requests: this Mac's own `gh`, with its login, under the owner's
-// login-shell environment (src/services/scm/remote-env.ts). `gh` gets a fixed argument list; the query and everything a
+// login-shell environment (src/shared/host/remote-env.ts). `gh` gets a fixed argument list; the query and everything a
 // person wrote go in as JSON on its input, where nothing is an option, a file or a placeholder. A REST read's path is
 // built here from a checked repository name and numbers alone.
 //
 // Each end is told apart by what it says of the request: whether GitHub answered, refused, or may have taken it and
 // never said (`sent: 'maybe'`), which an act must know before it calls itself done or tries again. An answer's allowance
 // is kept, and reads stop on their own while little of it is left; acts go on until it is spent.
-import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import type { PullTrouble } from '@shared/ipc/schema/pulls';
-import { childEnvironment } from '../../services/scm/remote-env';
-import { ghProgram } from '../../services/scm/which';
+import { childEnvironment } from '@shared/host/remote-env';
+import { ghProgram } from '@shared/host/which';
+import { killGroup, runProgram, type Run, type SpawnFn } from './run';
 
 export const READ_TIMEOUT_MS = 30_000;
 export const ACT_TIMEOUT_MS = 60_000;
-const KILL_AFTER_MS = 2_000;
 const ANSWER_BYTES = 32 * 1024 * 1024;
 export const LOG_BYTES = 256 * 1024; // what is kept of a log: its end
 const AT_ONCE = 4;
 const RESERVE = 0.1; // the share of the hour's allowance reads leave
 const SLOWED_MS = 60_000; // how long reads rest after GitHub asks for a pause and names no time
-
-export type SpawnFn = (program: string, argv: readonly string[], options: { cwd: string; env: Record<string, string>; detached: true; stdio: ['pipe', 'pipe', 'pipe'] }) => ChildProcess;
 
 export interface GraphError { type: string | null; path: readonly (string | number)[]; message: string }
 export type Sent = 'no' | 'maybe';
@@ -29,8 +27,6 @@ export type GraphEnd =
   | { ok: false; trouble: PullTrouble; sent: Sent };
 export type RestEnd<T> = { ok: true; value: T } | { ok: false; trouble: PullTrouble; sent: Sent };
 
-interface Run { exitCode: number | null; stdout: Buffer; stderr: string; failure: 'timeout' | 'overflow' | string | null; cut: boolean }
-
 export interface GhDeps {
   captured(): Promise<Record<string, string>>; // the login-shell capture
   env: NodeJS.ProcessEnv; // MAWS_GH alone
@@ -38,14 +34,6 @@ export interface GhDeps {
   kill?(pid: number, signal: NodeJS.Signals): void; // with `spawn`: a fake child's pid is no process group
   now?(): number;
 }
-
-const killGroup = (pid: number, signal: NodeJS.Signals): void => {
-  try {
-    process.kill(-pid, signal);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-  }
-};
 
 export class Gh {
   private readonly now: () => number;
@@ -166,68 +154,12 @@ export class Gh {
     if (this.closed) return { kind: 'failed', detail: 'MAWS is quitting', until: null };
     this.running += 1;
     try {
-      return await this.child(program, argv, env, input, timeoutMs, bytes, keep);
+      const { spawn, kill } = this.deps;
+      return await runProgram({ program, argv, cwd: '/', env, input, timeoutMs, bytes, keep, children: this.children, spawn, kill });
     } finally {
       this.running -= 1;
       this.waiting.shift()?.();
     }
-  }
-
-  private child(program: string, argv: readonly string[], env: Record<string, string>, input: string | null, timeoutMs: number, bytes: number, keep: 'all' | 'end'): Promise<Run> {
-    return new Promise((resolve) => {
-      const { spawn = nodeSpawn as SpawnFn, kill = killGroup } = this.deps;
-      const child = spawn(program, argv, { cwd: '/', env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
-      this.children.add(child);
-      let chunks: Buffer[] = [];
-      let size = 0;
-      let cut = false;
-      let stderr = '';
-      let failure: string | null = null;
-      let settled = false;
-      const stop = () => {
-        const { pid } = child;
-        if (pid === undefined) return;
-        kill(pid, 'SIGTERM');
-        setTimeout(() => kill(pid, 'SIGKILL'), KILL_AFTER_MS).unref();
-      };
-      const timer = setTimeout(() => {
-        failure = 'timeout';
-        stop();
-      }, timeoutMs);
-      const settle = (exitCode: number | null) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        this.children.delete(child);
-        const stdout = Buffer.concat(chunks);
-        resolve({ exitCode, stdout: keep === 'end' && stdout.length > bytes ? stdout.subarray(stdout.length - bytes) : stdout, stderr, failure, cut: cut || (keep === 'end' && stdout.length > bytes) });
-      };
-      child.stdout?.on('data', (data: Buffer) => {
-        chunks.push(data);
-        size += data.length;
-        if (keep === 'all' && size > bytes) {
-          failure ??= 'overflow';
-          chunks = [];
-          size = 0;
-          stop();
-        } else if (keep === 'end') {
-          while (chunks.length > 1 && size - chunks[0]!.length >= bytes) {
-            size -= chunks.shift()!.length;
-            cut = true;
-          }
-        }
-      });
-      child.stderr?.on('data', (data: Buffer) => {
-        if (stderr.length < 64 * 1024) stderr += data.toString('utf8');
-      });
-      child.on('error', (error: Error) => {
-        failure ??= `could not start gh: ${error.message}`;
-        settle(null);
-      });
-      child.on('close', (code: number | null) => settle(failure === null ? code : null));
-      child.stdin?.on('error', () => {}); // gh ended before it read its input: its exit says why
-      child.stdin?.end(input ?? '');
-    });
   }
 
   // The app is quitting: what runs is stopped, and nothing more starts.

@@ -284,7 +284,7 @@ describe('a question', () => {
 
   it('tries no more of several once GitHub cannot be reached, and says so of each', async () => {
     const state = github({ [ATLAS]: repository([pull({ number: 7 }), pull({ number: 8 })]) });
-    const { outcomes } = await asked(state, { act: 'close', pulls: [shown(7), shown(8)].map(({ method: _, ...each }) => each) }, () => { state.mode = 'offline'; });
+    const { outcomes } = await asked(state, { act: 'close', pulls: [shown(7), shown(8)].map(({ repository, number, head, base }) => ({ repository, number, head, base })) }, () => { state.mode = 'offline'; });
     expect(outcomes.map(({ result, reason }) => [result, reason])).toEqual([['refused', 'trouble'], ['untried', 'trouble']]);
   });
 

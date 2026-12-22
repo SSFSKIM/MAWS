@@ -2,7 +2,7 @@
 // hands `Gh` for its `spawn`. Every call is kept with its arguments and its input.
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import type { SpawnFn } from '../../src/main/pulls/gh';
+import type { SpawnFn } from '../../src/main/pulls/run';
 import { answer, type FakeAnswer, type FakeState } from './fake-github';
 
 export interface GhCall { argv: readonly string[]; input: string; env: Record<string, string>; operation: string }

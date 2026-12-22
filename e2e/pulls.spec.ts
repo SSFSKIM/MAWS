@@ -117,6 +117,6 @@ test('a stranger’s words are drawn inertly, and their work is opened here only
     await page.getByRole('menuitem', { name: 'Open in a new worktree' }).click();
     await expect(page.getByRole('dialog', { name: 'Open this work here?' })).toContainText('It comes from passer-by/relay.');
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-    expect(existsSync(join(scene.folder('relay'), '.git', 'FETCH_HEAD')), 'nothing was fetched').toBe(false);
+    expect(existsSync(join(scene.folder('relay'), '.claude')), 'nothing was made').toBe(false);
   });
 });

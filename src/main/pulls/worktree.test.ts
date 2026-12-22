@@ -1,8 +1,14 @@
 // A pull request's commit in a worktree: which folder, what is asked first, and what is made.
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectId } from '@shared/graph/ids';
 import type { PullView } from '@shared/ipc/schema/pulls';
-import { githubRepositoryOf, repositoriesOfConfig } from './repositories';
+import { isolatedGitEnv } from '../../../test/support/git-env';
+import { LocalGit } from './git';
+import { githubRepositoryOf, projectFolders, repositoriesOfConfig } from './repositories';
 import { openWorktree, type PullWorktreesDeps } from './worktree';
 
 const HEAD = 'c'.repeat(40);
@@ -57,6 +63,22 @@ describe('opening a pull request in a worktree', () => {
 });
 
 describe('a project’s repositories on GitHub', () => {
+  it('are read from its checkout, and a folder that is none has none', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'maws-pulls-git-'));
+    try {
+      const git = (...args: string[]) => execFileSync('git', ['-C', join(root, 'atlas'), ...args], { env: isolatedGitEnv() });
+      execFileSync('git', ['init', '-q', join(root, 'atlas')], { env: isolatedGitEnv() });
+      git('remote', 'add', 'origin', 'git@github.com:harbor/atlas.git');
+      const local = new LocalGit({ captured: () => Promise.resolve({ PATH: '/usr/bin:/bin', GIT_DIR: '/elsewhere' }), env: {} });
+      const project = (id: string, directory: string) => ({ id: id as ProjectId, name: id, directory, order: 0, createdAt: '' });
+      const folders = projectFolders({ projects: () => [project('p1', join(root, 'atlas')), project('p2', root), project('p3', join(root, 'gone'))], git: local.read });
+      expect(await folders()).toEqual([{ projectId: 'p1', directory: join(root, 'atlas'), repositories: ['harbor/atlas'] }]);
+      expect(await local.fetch(join(root, 'gone'), 'origin', 'refs/pull/7/head')).toMatch(/^could not start git/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('reads a remote in any form git takes, and no other host', () => {
     for (const url of ['git@github.com:harbor/atlas.git', 'https://github.com/harbor/atlas', 'https://token@github.com/harbor/atlas.git/', 'ssh://git@github.com/harbor/atlas.git', 'ssh://git@ssh.github.com:443/harbor/atlas.git', 'github.com:harbor/atlas'])
       expect(githubRepositoryOf(url), url).toBe('harbor/atlas');

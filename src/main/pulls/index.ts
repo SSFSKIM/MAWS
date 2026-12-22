@@ -5,18 +5,16 @@ import type { SpineView } from '@shared/spine/view';
 import { ipcError } from '@shared/ipc/errors';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
-import { createGitRunner } from '../../services/git/runner';
-import { runCollected, runReason } from '../../services/scm/remote-runner';
-import { childEnvironment } from '../../services/scm/remote-env';
-import { gitProgram } from '../../services/scm/which';
 import { CommandFailure } from '../ipc/router';
 import { PullActs, QuestionGone } from './acts';
-import { Gh, type SpawnFn } from './gh';
+import { Gh } from './gh';
+import { LocalGit } from './git';
 import { PullPictures } from './pictures';
 import { projectFolders, repositoriesOf } from './repositories';
+import type { SpawnFn } from './run';
 import { PullReads } from './service';
 import { PullTells } from './tell';
-import { FETCH_TIMEOUT_MS, openWorktree } from './worktree';
+import { openWorktree } from './worktree';
 
 export interface PullsDeps {
   register<N extends CommandName>(name: N, handler: (input: CommandInput<N>) => CommandOutput<N> | Promise<CommandOutput<N>>): void;
@@ -31,9 +29,9 @@ export interface PullsDeps {
 }
 
 export function startPulls({ register, emit, view, invoke, send, file, captured, env, spawn }: PullsDeps): { stop(): Promise<void> } {
-  const git = createGitRunner();
+  const git = new LocalGit({ captured, env });
   const gh = new Gh({ captured, env, ...(spawn !== undefined && { spawn }) });
-  const folders = projectFolders({ projects: () => view.projects(), git });
+  const folders = projectFolders({ projects: () => view.projects(), git: git.read });
   const reads = new PullReads({ gh, repositories: async () => repositoriesOf(await folders()) });
   const tells: PullTells = new PullTells({ file, gh, view, send, acting: (pull) => acts.acting(pull), changed: (now) => emit('pulls.tellChanged', { tells: now }) });
   const acts: PullActs = new PullActs({
@@ -74,16 +72,8 @@ export function startPulls({ register, emit, view, invoke, send, file, captured,
       {
         reads,
         folders,
-        git,
-        fetch: async (cwd, remote, ref) => {
-          const shell = await captured();
-          const run = await runCollected({
-            program: await gitProgram(childEnvironment(shell, 'remote'), env),
-            argv: ['fetch', '--no-tags', '--no-write-fetch-head', '--no-auto-maintenance', '--no-recurse-submodules', remote, ref],
-            cwd, captured: shell, timeoutMs: FETCH_TIMEOUT_MS,
-          });
-          return run.exitCode === 0 ? null : runReason(run, 'git fetched nothing');
-        },
+        git: git.read,
+        fetch: (directory, remote, ref) => git.fetch(directory, remote, ref),
         add: async ({ repoRoot, name, base }) => {
           const made = await invoke('git.worktree.add', { repoRoot, name, branch: { kind: 'new', name, base } });
           if (made.ok) return { ok: true, made: made.value };
@@ -96,6 +86,7 @@ export function startPulls({ register, emit, view, invoke, send, file, captured,
   return {
     stop: async () => {
       gh.close();
+      git.close();
       await tells.close();
     },
   };
