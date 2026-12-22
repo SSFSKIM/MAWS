@@ -236,7 +236,6 @@ const pushCall: StorePushCall = { v: 1, endpoint: 'https://push.test/endpoint-1'
 const feedStore: StoreFeedFrame = { t: 'store', machine: STORE_MACHINE, kinds: ['task'] };
 const feedPress: StoreFeedFrame = { t: 'press', machine: STORE_MACHINE, key: KEY };
 const pushNotice: StorePush = { v: 1, store: 'notice', machine: STORE_MACHINE, name: 'mini', kind: 'question', record: SESSION, notice: 'q3', line: 'Which branch ships?', session: SESSION };
-const pushPrivate: StorePush = { v: 1, store: 'private', machine: STORE_MACHINE, name: 'mini', kind: 'question', count: 2 };
 /** H5: a message's push, naming the thread that wrote it and what waits on the member it goes to. */
 const pushMessage: StorePush = {
   v: 1,
@@ -275,7 +274,6 @@ export const STORE_MEMBER_FIXTURES = {
   feedStore,
   feedPress,
   pushNotice,
-  pushPrivate,
   pushMessage,
   waiting,
   memberRefused,

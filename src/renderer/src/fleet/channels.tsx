@@ -263,11 +263,6 @@ export function UnchanneledPage() {
           </ul>
         </div>
       ))}
-      {fleet.privates.map(({ machine, count }) => (
-        <p key={machine.ref} className="m-0 px-4 pt-3 text-ui-sm text-fg-muted">
-          {FLEET.privateSessions(count, machine.name)}
-        </p>
-      ))}
     </section>
   );
 }

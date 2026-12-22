@@ -53,7 +53,7 @@ export function replyRecord(at: { project: string; writer: string; seq: number; 
   );
 }
 
-export const partCopy = (more: Partial<PartCopy> = {}): PartCopy => ({ listed: iso(NOW - 60_000), heard: iso(NOW - 60_000), gone: false, on: true, readOnly: false, set: 3, private: 0, ...more });
+export const partCopy = (more: Partial<PartCopy> = {}): PartCopy => ({ listed: iso(NOW - 60_000), heard: iso(NOW - 60_000), gone: false, on: true, readOnly: false, set: 3, ...more });
 
 export function storePart(ref: string, name: string, records: { sessions?: StoreRead[]; channels?: StoreRead[]; messages?: StoreRead[]; streams?: FleetStream[] }, copy: Partial<PartCopy> = {}): FleetStorePart {
   const each = partCopy(copy);

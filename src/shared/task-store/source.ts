@@ -49,7 +49,7 @@ export type TaskSource = {
 };
 
 export const TASK_STORE_TIMING = {
-  linkWaitMs: 10_000, // T4: how long a stamp waits for sminos's restatement that is open before it answers null
+  linkWaitMs: 10_000, // T6: how long a stamp waits for sminos's restatement that is open before it answers null
 } as const;
 /** The timing's numbers as a test may give them (`as const` alone would hold each to its literal). */
 export type TaskStoreTiming = { -readonly [K in keyof typeof TASK_STORE_TIMING]: number };

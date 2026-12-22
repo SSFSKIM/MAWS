@@ -153,7 +153,6 @@ export const SHEET_WORDS = {
       gone: (mac: string) => `${mac} is not shown: not heard from for 30 days. It is shown again once ${mac} is on and online.`, // own, as the board's (ux-wave)
       'old-door': (mac: string) => `Answers cannot be sent from here: sminos on ${mac} needs an update.`, // own, after H4's `old-door`
     },
-    privateMore: (count: number, mac: string) => `${count} more on ${mac}, from private sessions`, // KS9, KS13: the composite's section 6
     tooLargeRow: 'Too large to show here', // KS13: a stub's row in the overview, among the counts (ux-wave: no full stop)
     stub: (mac: string) => `Too large to show here. Open it on ${mac}.`, // own (KS13): a stub in the sheet's place, as the board's
   },

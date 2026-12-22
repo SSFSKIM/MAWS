@@ -455,7 +455,7 @@ export class Members implements RecordSource, CheckoutSource {
   /**
    * The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS9): true from the end of a
    * restatement opened on the link still held, false from a link's end or a restatement's opening, the moments `onSeen`
-   * tells. While it is false the records held are what a link left behind, and prove nothing of a session turned private.
+   * tells. While it is false the records held are what a link left behind, and prove nothing of whose a session is now.
    * MAWS #1098: a link ends as a newer connection replaces it (link.ts), not at the newer one's welcome; and a
    * restatement that deferred a listing ends once that listing is judged, and withdrawn where nothing reports it. It
    * speaks of the records held here, not of the hub: a withdrawal `Listings` could not sign or send is `Listings`' to retry.
