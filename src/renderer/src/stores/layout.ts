@@ -436,6 +436,7 @@ export function createLayoutStore() {
         if (!inSide) get().revealMain();
       },
       goBackFrom(session) {
+        if (!get().hydrated) return act((state) => (state.shown === session ? space.visit(state, space.before(state, session)) : state)); // replayed over what is stored
         if (get().shown === session) show((state) => space.visit(state, space.before(state, session)));
       },
       // Called on every records change, so nothing is set (and no subscriber woken) when nothing changes.

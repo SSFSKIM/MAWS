@@ -51,7 +51,7 @@ export interface PeersState {
 }
 
 /**
- * What a send came to, drawn above the input until dismissed: `chooser`, with Open in tab; `again`, with Send again and
+ * What a send came to, drawn above the input until dismissed: `chooser`, with Go to session; `again`, with Send again and
  * Discard; `detail`, sminos's own words under it (a held message's reason, M4).
  */
 export type SendLine = { words: string; text: string; chooser?: true; again?: true; detail?: string };

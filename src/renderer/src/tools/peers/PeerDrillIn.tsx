@@ -1,5 +1,5 @@
 // One peer's conversation in the Peers tool (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7, §8, §10; R3, R4;
-// M3): Back, the peer's name, its machine and state, Open in tab, its conversation, and an input.
+// M3): Back, the peer's name, its machine and state, Go to session, its conversation, and an input.
 //
 // - The peer is the one the window's answers hold now, along the path it was opened by: the drill-in keeps every answer
 //   on it (each level's, asked again while in view), and stands while each holds the next. While one is not held, after
@@ -193,7 +193,7 @@ function PeerView({ peer, shownMachine, handle, inView }: { peer: Peer; shownMac
           </div>
           {!tabOpen && (
             <button type="button" onClick={() => openPeerTab(target)} className={BUTTON}>
-              {PEERS_COPY.openInTab}
+              {PEERS_COPY.goToSession}
             </button>
           )}
         </div>
@@ -283,7 +283,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
           </span>
           {line.chooser && (
             <button type="button" onClick={() => openPeerTab(target)} className={QUIET}>
-              {PEERS_COPY.openInTab}
+              {PEERS_COPY.goToSession}
             </button>
           )}
           {line.again && !ended && (

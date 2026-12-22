@@ -127,11 +127,11 @@ describe('the drill-in', () => {
     expect(useCommentCard.getState().shownPeers.has(H)).toBe(false);
   });
 
-  it('goes to its session’s space from Open in tab, leaving the shown session’s, whose panel this is, as it was', async () => {
+  it('goes to its session’s space from Go to session, leaving the shown session’s, whose panel this is, as it was', async () => {
     await mount();
     act(() => useLayout.getState().openSession(S));
     open(H);
-    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.openInTab }));
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.goToSession }));
     const fronts = () => [useLayout.getState().shown, activeTab(useLayout.getState().main)?.id, allTabs(useLayout.getState().main).length];
     expect(fronts()).toEqual([H, chat(H), 1]);
     act(() => useLayout.getState().goTo(S));

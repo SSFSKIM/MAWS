@@ -385,7 +385,9 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
   // P2-C start (2026-10-10; M6): a question an agent left or a must-read opens at its mark in the report, and a must-read
   // offers Mark read; neither is answered here (the card in the session answers a question)
   const anchor = ownerAnchorOf(item);
-  const openSession = () => (anchor !== null ? openAnchor(item.appSessionId, anchor, (id) => useLayout.getState().openSession(id)) : useLayout.getState().openSession(item.appSessionId));
+  // a visit for what waits: the chat is uncovered where it stands
+  const visit = (id: AppSessionId) => useLayout.getState().goToChat(id);
+  const openSession = () => (anchor !== null ? openAnchor(item.appSessionId, anchor, visit) : visit(item.appSessionId));
   // P2-C end
   const variant = { item, placement, busy: busy || concealed, submit, bindKeys, capability };
   const settled = sent ? null : race.settled; // M6: a settlement after our own delivered answer is ours: nothing to say

@@ -23,10 +23,6 @@ export const mainAreaOnScreen = (state: LayoutState, width: number): boolean => 
   const geometry = shellGeometryOf(state, width);
   return !pageOpen(state) && !geometry.mainHidden && !geometry.sheet;
 };
-export function useMainAreaOnScreen(): boolean {
-  const width = useWindowWidth();
-  return useLayout((state) => mainAreaOnScreen(state, width));
-}
 export function useShellGeometry() {
   const width = useWindowWidth();
   const state = useLayout();

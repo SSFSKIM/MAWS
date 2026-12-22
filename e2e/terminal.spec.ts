@@ -938,10 +938,13 @@ test('openTerminal runs the attach command', async ({ maws }) => {
   const warm = await attach('MAWS_ATTACH_AGAIN');
   within('attachMs', warm.ms, 2_000, 'the attach command runs within two seconds');
 
-  // For a session other than the one shown: the panel shows that session, with the new tab selected and visible.
+  // For a session other than the one shown: it opens in that session's space and does not bring it forward (session tabs,
+  // 2026-12-22, Binding 6); going to the session shows it, the new tab selected, its command run.
   expect(await h.call<string>('panel', 'session')).toBe(A);
   const otherTabId = await openTerminal(B, DIR_B, "printf 'MAWS_ATTACH_B\\n'");
-  expect(await h.call<string>('panel', 'session'), 'the panel switched to the tab’s session').toBe(B);
+  expect(await h.call<string>('panel', 'session'), 'the session shown stays shown').toBe(A);
+  await expect(h.tab(otherTabId), 'nothing of it in the session shown').toHaveCount(0);
+  await page.getByRole('group', { name: 'session' }).getByRole('button', { name: 'Session B' }).click();
   await expect(page.getByRole('group', { name: 'session' }).getByRole('button', { name: 'Session B' })).toHaveAttribute('aria-pressed', 'true');
   await expect(h.tab(otherTabId)).toBeVisible();
   await expect(h.tab(otherTabId).getByRole('tab')).toHaveAttribute('aria-selected', 'true');
