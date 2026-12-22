@@ -31,7 +31,7 @@ const HOUR = 3_600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
 const pid = (name: string) => at(name as ProjectId);
 const sid = (name: string) => at(name as AppSessionId);
-const place = (name: string, over: Partial<ProjectRecord> = {}): ProjectRecord => project(pid(name), 0, { name, directory: `/Users/ann/code/${name}`, ...over });
+const place = (name: string, over: Partial<ProjectRecord> = {}): ProjectRecord => project(pid(name), 0, { name, directory: `/Users/me/code/${name}`, ...over });
 const offs: (() => void)[] = [];
 let fake: ReturnType<typeof fakeClient>;
 
@@ -100,7 +100,7 @@ describe('the grid', () => {
 
   it('finds a project by its name or its folder, and Esc in the field brings them all back', async () => {
     const user = userEvent.setup();
-    hold([place('orchard'), place('harbour', { directory: '/Users/ann/boats/harbour' })]);
+    hold([place('orchard'), place('harbour', { directory: '/Users/me/boats/harbour' })]);
     render(<Page />);
     await user.type(screen.getByRole('searchbox', { name: 'Search projects' }), 'BOATS');
     expect(cardNames('Nothing open')).toEqual(['harbour']);
@@ -151,7 +151,7 @@ describe('the grid', () => {
     await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
     act(() => void undoLast());
     for (const name of ['a', 'b']) {
-      await waitFor(() => expect(fake.invoked('session.projects.add')).toContainEqual({ directory: `/Users/ann/code/${name}` }));
+      await waitFor(() => expect(fake.invoked('session.projects.add')).toContainEqual({ directory: `/Users/me/code/${name}` }));
       await act(() => fake.reply('session.projects.add', { ...place(name), id: bareOf(pid(name)) }));
     }
   });

@@ -114,7 +114,7 @@ describe('the grid', () => {
   it('has a card for the chats with no project only while there are any', () => {
     hold([place('orchard')], []);
     expect([...grid().active, ...grid().rest].map((card) => card.key)).toEqual([keyOf('orchard')]);
-    hold([place('orchard')], [{ name: 'chat', in: null, ago: 1, over: { directory: '/Users/ann/MAWS/2026-12-22-ab2c' } }]);
+    hold([place('orchard')], [{ name: 'chat', in: null, ago: 1, over: { directory: '/Users/me/MAWS/2026-12-22-ab2c' } }]);
     expect(grid().active.map((card) => card.key)).toEqual([CHATS]);
   });
 
