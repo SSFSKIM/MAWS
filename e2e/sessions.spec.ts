@@ -1147,6 +1147,7 @@ test.describe('sessions', () => {
     await expect(addDialog).toHaveCount(0);
     await expect.poll(async () => value(await invoke(page, 'session.projects.list', undefined)).projects.map((p) => p.directory)).toEqual([repo.root]);
     const [added] = value(await invoke(page, 'session.projects.list', undefined)).projects;
+    await showProjectList(page);
     await expect(projectRow(page, added!.name)).toBeVisible();
     expect(maws.consoleErrors()).toEqual([]);
   });
