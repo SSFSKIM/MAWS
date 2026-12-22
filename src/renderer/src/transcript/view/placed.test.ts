@@ -3,11 +3,11 @@
 import { describe, expect, it } from 'vitest';
 import type { PlacedRow } from '@shared/engine/surface';
 import { mirrorRows } from '../../owner/view/mirror';
-import { rowsOf } from './derive';
-import { withModRows } from './placed';
-import { applyEvents, createState, withUi, type TranscriptState } from './reduce';
-import type { Row } from './rows';
-import { BASH_RESULT, builder, uuid } from './test-events';
+import { rowsOf } from '../model/derive';
+import { withModRows } from '../model/placed';
+import { applyEvents, createState, withUi, type TranscriptState } from '../model/reduce';
+import type { Row } from '../model/rows';
+import { BASH_RESULT, builder, uuid } from '../model/test-events';
 
 const placed = (id: string, afterUuid: string | null): PlacedRow => ({ plugin: 'p', id, requestId: `req-${id}`, afterUuid });
 const names = (rows: readonly Row[]) => rows.filter((row) => row.kind !== 'time').map((row) => (row.kind === 'mod_row' ? `mod:${row.name}` : row.kind));

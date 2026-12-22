@@ -52,6 +52,7 @@ import type { StoredRun } from '@shared/owner/folds'; // UX wave U2b (M7)
 import { followsOf, publishFollows } from '../surface/follow'; // UX wave U2b (M5)
 import { isMessageStop, isPromptStop, stepFrom } from '../model/navigation'; // UX wave U3b, landing 2 (M7)
 import { registerPaneControls } from './pane-controls'; // UX wave U3b, landing 2 (M7)
+import { TranscriptMenu } from './menu/TranscriptMenu'; // mod client repair, U4
 import { useFindHost } from './find-host'; // UX wave U3b, landing 2 (M10): find, loaded at first use
 import type { FindPages } from './find/controller'; // UX wave U3b, landing 2 (M10)
 import './transcript.css';
@@ -1226,6 +1227,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
       <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={pointerDown} onKeyDown={keyDown} onFocus={focused}>
         <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} />
+        <TranscriptMenu root={rootRef} rows={drawn} />
         {/* UX wave U3b, landing 2 (M10; card 1, A): the pane's top, over the list: the pager's line across it, and the find
             bar at its right, under that line when one shows; what it does not cover takes no press */}
         <div className="transcript-top">

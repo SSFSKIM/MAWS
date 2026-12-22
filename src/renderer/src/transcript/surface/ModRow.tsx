@@ -22,7 +22,7 @@ export function ModRow({ row }: { row: Extract<Row, { kind: 'mod_row' }> }) {
   const address = { appSessionId, component: 'Placed' as const, instanceId: row.requestId };
   return (
     <SurfaceBoundary answer={drawn} name={`Placed ${row.plugin} ${row.name}`} onError={setFailed}>
-      <div className="py-1" data-plugin-drawn="Placed" data-plugin={row.plugin}>
+      <div className="py-1" data-plugin-drawn="Placed" data-surface-row="Placed" data-request-id={row.requestId}>
         <SurfaceTree tree={drawn.tree!} site={{ ...address, client: ipc }} engine={null} />
         {resting && <Resting address={address} />}
       </div>

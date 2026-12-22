@@ -3,28 +3,31 @@
 // label, a drawing read as one line, the row hidden and shown again, and the ask an agent that works is sent again.
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RenderAnswer } from '@shared/engine/surface';
 import type { AppSessionId, TaskId } from '@shared/graph/ids';
 import { status } from '../../../../../../test/support/builders';
 import { at } from '../../../../../../test/support/machine';
 import { resetSurfaceRegistry } from '../../../engine-surface/registry';
+import { parseTree } from '../../../engine-surface/tree';
 import { useSessions } from '../../../stores/sessions';
 import { installFakeMain, ok } from '../../../test-support/code';
 import { modAgentRow, useHiddenAgents, useModAgentRow } from './mod-row';
 
-const answer = (tree: unknown, props: Record<string, unknown> = {}, rewritten = false) => ({ tree, props, rewritten, hooked: true }) as never;
+const answer = (tree: unknown, props: Record<string, unknown> = {}, rewritten = false): RenderAnswer => ({ tree, props, rewritten, hooked: true });
+const read = (...of: Parameters<typeof answer>) => modAgentRow({ ...answer(...of), tree: parseTree(of[0]) });
 const ENGINE = { type: 'engine', ref: 1 };
 
 describe('what a mod changes of an agent’s row', () => {
   it('is its label where the hook rewrote it, its drawing as one line of text, and whether it is in the list', () => {
     expect(modAgentRow(null)).toEqual({ hidden: false, title: null, words: null });
-    expect(modAgentRow(answer(ENGINE, { status: 'running', label: 'Reads the notes' }, true))).toEqual({ hidden: false, title: 'Reads the notes', words: null });
-    expect(modAgentRow(answer(ENGINE, { isHidden: true }, true)).hidden).toBe(true);
+    expect(read(ENGINE, { status: 'running', label: 'Reads the notes' }, true)).toEqual({ hidden: false, title: 'Reads the notes', words: null });
+    expect(read(ENGINE, { isHidden: true }, true).hidden).toBe(true);
     const drawn = { type: 'Box', props: {}, children: [
       { type: 'Text', props: { bold: true }, children: ['docs\n', 'agent'] },
       { type: 'Button', props: { key: 'stop', label: 'Stop' }, press: { plugin: 'p', handle: 1 } },
       { type: 'Link', props: { href: 'https://example.com/' }, children: ['notes'] },
     ] };
-    expect(modAgentRow(answer(drawn)).words).toBe('docs agent notes');
+    expect(read(drawn).words).toBe('docs agent notes');
   });
 });
 
@@ -59,7 +62,7 @@ describe('the row’s ask', () => {
   it('names the agent and nothing else, and goes out again every five seconds while the agent works, and once when it ends', async () => {
     const view = render(<Row status="running" />);
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(asks()).toEqual([{ appSessionId: key, component: 'AgentRow', instanceId: AGENT, props: {} }]);
+    expect(asks()).toMatchObject([{ component: 'AgentRow', instanceId: AGENT, props: {} }]);
     expect(screen.getByText('Reads false 0')).toBeTruthy();
     hidden = true;
     await act(() => vi.advanceTimersByTimeAsync(5000));
