@@ -314,6 +314,20 @@ describe('the other member', () => {
     expect([...guestFeed.frames, ...ownerFeed.frames.slice(from)].filter((f) => f.machine === m.ref)).toEqual([]);
   });
 
+  it('hears of the records of a report from a Store on the code before, whose private count is told to no one', async () => {
+    const m = await machine();
+    const ownerFeed = kept(await owner.feed('browser'));
+    await hub.registryLacks('store-owning');
+    try {
+      await m.sync('question', [wholeRecord('question', 'q-older', { n: 1 }, { whose: sessionWhose('s-older', [owner.id]) })]);
+      await ownerFeed.next(tells(m, 'question'), 'the record’s frame');
+      await sleep(200);
+      expect(ownerFeed.frames.filter(tells(m, 'task'))).toEqual([]);
+    } finally {
+      await hub.registryLacks(null);
+    }
+  });
+
   it('who reads a session’s record hears of a change to the kind’s status', async () => {
     const m = await machine();
     const record = wholeRecord('question', 'q-status', { n: 1 }, { whose: sessionWhose('s-status', [guest.id]) });

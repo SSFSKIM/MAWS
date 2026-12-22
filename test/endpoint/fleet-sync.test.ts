@@ -38,8 +38,8 @@ async function machine(options: MachineOptions = {}) {
   const hub = options.hub ?? new StoreHub();
   const records = options.records ?? new FakeRecords();
   const source = options.source ?? new FakeSource();
-  /** `gate`: where set, the owner lookup awaits it (a head read still pending); `calls`: the lookups begun. */
-  const owners: { value: string[]; gate: Promise<void> | null; calls: number } = { value: options.owners ?? [OWNER], gate: null, calls: 0 };
+  /** `gate`: where set, the owner lookup awaits it (a head read still pending); `calls`: the lookups begun; `head`: moved, a lookup begun before stands no more. */
+  const owners: { value: string[]; gate: Promise<void> | null; calls: number; head: number } = { value: options.owners ?? [OWNER], gate: null, calls: 0, head: 0 };
   const lines: string[] = [];
   const start = (on = options.on ?? true, projection?: number) => {
     let d: ReturnType<typeof daemon> | null = null;
@@ -49,7 +49,8 @@ async function machine(options: MachineOptions = {}) {
           records,
           machineOwners: () => {
             owners.calls += 1;
-            return { owners: (owners.gate ?? Promise.resolve()).then(() => owners.value), stands: () => true };
+            const { head, value } = owners; // the head it began under, and that head's owners
+            return { owners: (owners.gate ?? Promise.resolve()).then(() => (owners.head === head ? owners.value : value)), stands: () => owners.head === head };
           },
           kept: keptIn(() => d?.state.current ?? null),
           now: options.now ?? Date.now,
@@ -324,6 +325,27 @@ describe('what M2 proves beyond the acceptance', () => {
     await until(() => m.hub.calls('list').length >= lists + 2, 'both lists sent again');
     await second.d.idle();
     expect({ fresh: m.source.freshCalls, shows: m.source.channelCalls.length, door: m.source.doorCalls }).toEqual(asked);
+  });
+
+  it('a stamp whose owner lookup was overtaken by a head that dropped an owner answers null, and the next one is another', async () => {
+    const m = await machine({ owners: [OWNER, OTHER].sort() });
+    standard(m);
+    const { reader } = m.start();
+    m.records.link();
+    const before = await reader!.sessionStamp();
+    expect(before).not.toBeNull();
+    let release!: () => void;
+    m.owners.gate = new Promise((resolve) => (release = resolve));
+    const pending = reader!.sessionStamp();
+    // the head moves while the lookup waits: OTHER owns the machine no more
+    m.owners.head += 1;
+    m.owners.value = [OWNER];
+    m.owners.gate = null;
+    release();
+    expect(await pending).toBeNull(); // not `before`, under which a batch naming OTHER would go on
+    const after = await reader!.sessionStamp();
+    expect(after).not.toBeNull();
+    expect(after).not.toBe(before);
   });
 
   it('a read while sminos restates answers null, and the hub’s copy stands', async () => {

@@ -187,13 +187,18 @@ export class FleetReader implements ThreadSource {
   /**
    * `session`'s stamp: the projection's revision, U, the churn mark as last let through, and its counter; null while not linked. A call that
    * another began after while it awaited the owner lookup (a replacement link's pass starts without waiting for the old
-   * one's) answers null and leaves the binding of the newer call's read alone: its pass is gone.
+   * one's) answers null and leaves the binding of the newer call's read alone: its pass is gone. So does one whose owners
+   * were read under a head that has moved since: they could still name an owner that head dropped, and the stamp made of
+   * them equal the one before, under which a batch to that owner would go on. `headMoved` has the kind asked again.
    */
   async sessionStamp(): Promise<string | null> {
     const call = ++this.#sessionCalls;
     this.#stamped.session = { n: this.#n, epoch: this.#epoch };
     if (this.#link !== 'linked') return null;
-    const owners = this.#setMachine(await this.#deps.machineOwners().owners);
+    const read = this.#deps.machineOwners();
+    const members = await read.owners;
+    if (!read.stands()) return null;
+    const owners = this.#setMachine(members);
     if (call !== this.#sessionCalls || this.#link !== 'linked' || this.#stopped) return null;
     const { u, c } = this.#digests(owners);
     const pace = this.#paceNow(c);
@@ -372,7 +377,9 @@ export class FleetReader implements ThreadSource {
       return null;
     }
     const owners = this.#deps.machineOwners();
-    this.#setMachine(await owners.owners);
+    const members = await owners.owners;
+    if (!owners.stands()) return null;
+    this.#setMachine(members);
     return { rows: read.rows, stands: owners.stands };
   }
 

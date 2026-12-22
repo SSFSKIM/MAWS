@@ -8,8 +8,16 @@
 import type { MemberId, StoreFeedFrame } from 'org-protocol';
 import type { StoreAudience } from './store-copy';
 
-/** Whether `member` is told of a change for `audience`, with `owners` the machine's owners as the head reads them now. */
-export function hears(audience: StoreAudience, member: MemberId, owners: readonly MemberId[]): boolean {
+/**
+ * Who a change is for: a record's audience; or, from a Store on the code before while a deploy runs, the members of a
+ * task's private count, of which there is nothing to read now. That form can go once no such Store runs.
+ */
+export type FeedAudience = StoreAudience | { owning: MemberId[] };
+
+/** Whether `member` is told of a change for `audience`, with `owners` the machine's owners as the head reads them now;
+ * a private count's change is told to no one. */
+export function hears(audience: FeedAudience, member: MemberId, owners: readonly MemberId[]): boolean {
+  if (typeof audience === 'object' && 'owning' in audience) return false;
   return (audience === 'machine' ? owners : audience).includes(member);
 }
 
@@ -61,7 +69,7 @@ export class StoreFeeds {
    */
   changed(
     ref: string,
-    report: { changed: ReadonlyArray<{ kind: string; whose: StoreAudience }>; presses: ReadonlyArray<{ member: MemberId; key: string }> },
+    report: { changed: ReadonlyArray<{ kind: string; whose: FeedAudience }>; presses: ReadonlyArray<{ member: MemberId; key: string }> },
     owners: readonly MemberId[] | null,
     holds: (a: FeedAttachment) => boolean,
   ): void {

@@ -289,6 +289,19 @@ describe('a notice', () => {
     }
   });
 
+  it('is pushed by a Registry on the code before, which reads the private counts of every report', async () => {
+    const m = await machine();
+    await m.sync('task', []);
+    await hub.registryLacks('store-privates');
+    try {
+      expect(await pushesOf(() => m.sync('task', [task('p', 'notice-p-0001')]), 2)).toEqual(
+        byEndpoint([noticeTo(ownerAll, m, 'task', 'p', 'notice-p-0001'), noticeTo(ownerTasks, m, 'task', 'p', 'notice-p-0001')]),
+      );
+    } finally {
+      await hub.registryLacks(null);
+    }
+  });
+
   it('is pushed by no one, then or later, when the Registry fails the one call that would send it', async () => {
     const m = await machine();
     await m.sync('task', []);

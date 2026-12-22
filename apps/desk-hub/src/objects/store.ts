@@ -174,7 +174,9 @@ export class Store extends DurableObject<Env> {
     if (changed.length === 0 && presses.length === 0 && notices.length === 0) return;
     const { org, ref } = this.where();
     const registry = this.env.REGISTRY.get(this.env.REGISTRY.idFromName(org));
-    void registry.storeChanged(ref, { changed, presses, notices }).catch((error: unknown) => {
+    // `privates`: read by a Registry on the code before, which throws without it, and this call's notices, written down as
+    // announced already, would be lost for good. It can go once every hub's Registry is on this code (one deploy later).
+    void registry.storeChanged(ref, { changed, presses, notices, privates: [] }).catch((error: unknown) => {
       note({ event: 'changed-failed', notices: notices.length, error: lacksMethod(error, 'storeChanged') ? 'hub-updating' : described(error) });
     });
   }

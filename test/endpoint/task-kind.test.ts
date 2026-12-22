@@ -334,6 +334,15 @@ describe('a read (T3, T4)', () => {
     expect(answer.records.map((record) => record.body.task)).toEqual(w.source.tasks);
   });
 
+  it('sends the board whole where one task’s closings do not read: that task as printed with no notice, the others with theirs', async () => {
+    const w = world();
+    w.source.set = 9;
+    w.source.tasks = [{ ...printed(1, { asker: sid(1) }), closings: [] }, { ...printed(2, { asker: sid(1) }), closings: 'none' }];
+    const answer = await read(w.kind);
+    expect(answer.records.map((record) => record.body.task)).toEqual(w.source.tasks);
+    expect(answer.records.map((record) => record.envelope.notice?.id)).toEqual([taskNoticeId('t1', 1), undefined]);
+  });
+
   it('gives a blocking task the same notice whether a deferral stands or ended, and a new one after its asker reopened it', async () => {
     const w = world();
     const done = { kind: 'done', seq: 2, at: '2026-12-01T10:00:00.000Z', files: [] };
