@@ -17,6 +17,7 @@ import { answerAt, useSurfaceAnswers, type SiteAnswer } from '../../engine-surfa
 import { SurfaceBoundary } from '../../engine-surface/SurfaceBoundary'; // UX wave U2b
 import { SurfaceTree } from '../../engine-surface/SurfaceTree'; // UX wave U2b
 import { ipc } from '../../ipc/client'; // UX wave U2b
+import { modEdges } from '../../engine-surface/edges'; // mod client repair, U4
 import { drawsEngine, firstEngineRef, hasInk } from '../../engine-surface/tree';
 import { hasClosedMarks } from '../../owner/to-human/message-ink';
 import { expandedTurnRows, turnRows } from '../model/derive';
@@ -245,7 +246,7 @@ export function SurfaceTurnLine({ row, children }: { row: Extract<Row, { kind: '
   if (drawsNothing(answer)) return null;
   return (
     <SurfaceBoundary answer={answer} name={`TurnDuration ${input!.instanceId}`} onError={setFailed}>
-      <div data-plugin-drawn="TurnDuration" style={{ display: 'contents' }}>
+      <div data-plugin-drawn="TurnDuration" {...modEdges(tree)} style={{ display: 'contents' }}>
         <SurfaceTree tree={tree} site={{ appSessionId: appSessionId!, component: 'TurnDuration', instanceId: input!.instanceId, client: ipc }} engine={children} />
       </div>
     </SurfaceBoundary>

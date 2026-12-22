@@ -100,7 +100,7 @@ const ESTIMATES: Record<RowKind, number> = {
   gap: 36, // P5 O7 M2: one bar
   notice: 32, // UX wave U3: one line, as a message's
   activity: 40, // UX wave U3b (Interfaces §E): the divider's, whose type and height it has
-  mod_row: 32, // mod client repair, U4: a line
+  mod_row: 42, // mod client repair, U4: a line and the room about it
 };
 // UX wave U3b (ruled R15): an answer's action row is 20 px with 8 px under it, 12 of them in the answer's own bottom
 // padding, so an answer that carries one is 16 px taller.

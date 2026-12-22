@@ -1,7 +1,8 @@
 // The composer's plugin sites (R2; the waves plan's R2 rulings, charter D-9 as amended 2026-10-01): what a plugin draws
 // through the engine's remote surface around the composer, present only while a plugin hooks the site and nothing in
 // its place otherwise (MAWS draws none of these itself). AbovePrompt: a band in the column above the composer frame,
-// the tree scrolling past twelve rows (the props Claude Desktop sends, c95e4d2cf-BLkI1oZK.js:9934-9941). SessionMode: a
+// the tree scrolling past twelve rows (the props Claude Desktop sends, c95e4d2cf-BLkI1oZK.js:9934-9941), each mod's row
+// of it laid out by the band (band-shape.ts). SessionMode: a
 // chip after the permission mode in the toolbar, the tree on one line, or the mode labels a hook added. PromptHint: a dim
 // line under the frame, the tree or the hint a hook wrote and what it put after it (`tail`).
 import { useCallback, useRef } from 'react';
@@ -11,6 +12,7 @@ import { useCells } from '../../engine-surface/cells';
 import type { SiteAnswer } from '../../engine-surface';
 import { BandMenu } from './BandMenu';
 import { shownBand, useHiddenRows } from './band-rows';
+import { shapedBand } from './band-shape';
 
 export const PLUGIN_SITES = { band: 'From plugins', mode: 'Plugin modes', hint: 'Plugin hint' };
 const BAND_ROWS = 12;
@@ -23,7 +25,7 @@ const HINT_CLASS = 'min-w-0 truncate px-3 text-ui-sm text-fg-faint';
 export function PluginBand({ appSessionId, working }: { appSessionId: AppSessionId; working: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const hidden = useHiddenRows((s) => s.mods);
-  const shown = useCallback((answer: SiteAnswer) => shownBand(answer, hidden), [hidden]);
+  const shown = useCallback((answer: SiteAnswer) => shapedBand(answer, shownBand(answer, hidden)), [hidden]);
   const { columns } = useCells(ref, { columns: 100, rows: BAND_ROWS });
   const props = { hasSurvey: false, isWorking: working, maxRows: BAND_ROWS, bodyColumns: columns, scroll: { offset: 0, bodyRows: BAND_ROWS }, view: {} };
   return (
@@ -36,10 +38,15 @@ export function PluginBand({ appSessionId, working }: { appSessionId: AppSession
         engine={(answer) => <BandNothingDrawn appSessionId={appSessionId} answer={answer} />}
         shown={shown}
         frame={(tree, answer) => (
-          <section aria-label={PLUGIN_SITES.band} data-plugin-band="" data-hover-scope="" className="relative flex max-h-[calc(12lh+1rem)] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-bg-raised px-3 py-2 text-ui text-fg">
-            {tree}
-            <BandMenu answer={answer} />
-          </section>
+          <div data-hover-scope="" className="relative min-w-0">
+            <section aria-label={PLUGIN_SITES.band} data-plugin-band="" className="flex max-h-[calc(12lh+1rem)] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-bg-raised px-3 py-2 text-ui text-fg">
+              {tree}
+            </section>
+            {/* over the band's top edge, as far in as the band's own padding: a mod's controls stand at the right edge */}
+            <div className="pointer-events-none absolute -top-5 right-2 size-8 [&>button]:pointer-events-auto [&>button]:border [&>button]:border-border">
+              <BandMenu answer={answer} />
+            </div>
+          </div>
         )}
       />
     </div>

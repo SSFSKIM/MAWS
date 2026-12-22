@@ -59,6 +59,25 @@ describe('a row a mod placed', () => {
     expect(opened.slice(opened.indexOf('group'), opened.indexOf('group') + 2)).toEqual(['group', 'mod:a']);
   });
 
+  it('that names a command stands after what the command put out, in its turn or after it, and before the next message', () => {
+    const output = (b: ReturnType<typeof builder>, id: string, text: string) =>
+      b.emit('user.message', { messageUuid: uuid(id), content: `<local-command-stdout>${text}</local-command-stdout>`, isReplay: false, isSynthetic: false, origin: 'local-command', bash: null });
+    const b = builder();
+    b.turn('u1', '/c-status');
+    output(b, 'o1', 'status set');
+    output(b, 'o2', 'and shown');
+    b.end(['u1']);
+    b.turn('u2', '/c-place');
+    b.end(['u2']);
+    output(b, 'o3', 'placed');
+    b.turn('u3', 'Thanks');
+    b.text('f1', 0, 'Any time.');
+    output(b, 'o4', 'of a command with no line of its own');
+    b.end(['u3']);
+    expect(names(draw(stateOf(b), [placed('a', 'u1'), placed('b', 'u2'), placed('c', 'u3'), placed('d', 'f1-u0')])).filter((name) => name !== 'divider'))
+      .toEqual(['user', 'local_command', 'local_command', 'mod:a', 'user', 'local_command', 'mod:b', 'user', 'mod:c', 'assistant_text', 'mod:d', 'local_command']);
+  });
+
   it('stands before the line of a turn that still runs', () => {
     const b = builder();
     b.turn('u1', 'Tidy the notes');
