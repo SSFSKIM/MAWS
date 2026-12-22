@@ -131,10 +131,9 @@ class Entry implements TerminalHandle {
   ackTimer: Timer | null = null;
   hiddenTick: Timer | null = null;
   tracker: StreamState = INITIAL_STREAM;
-  // Checkpoints: the offset and size of the last one sent (-1: none that a replay would bring to this screen), and a
-  // quiescence check that found the stream mid-sequence.
+  // Checkpoints: the offset of the last one sent (-1: none that a replay would bring to this screen), and a quiescence
+  // check that found the stream mid-sequence.
   checkpointOffset = -1;
-  checkpointSize = '';
   checkpointDue = false;
   quietTimer: Timer | null = null;
   // Layout.
@@ -180,7 +179,6 @@ class Entry implements TerminalHandle {
     this.acked = 0;
     this.tracker = INITIAL_STREAM;
     this.checkpointOffset = -1;
-    this.checkpointSize = '';
     this.checkpointDue = false;
     this.clearStreamTimers();
   }
@@ -579,7 +577,8 @@ export class TerminalRegistry {
       entry.size = dims;
       entry.renderer!.resize(dims.cols, dims.rows);
       entry.tracker = resizedStream(entry.tracker); // the emulator's resize resets its scroll regions
-      this.scheduleCheckpoint(entry); // a replay from before it would run at the new width
+      entry.checkpointOffset = -1; // a replay runs at one width, so none crosses a size change, a change back included
+      this.scheduleCheckpoint(entry);
       const { ptyId, status } = entry.info;
       if (ptyId && status === 'running') void this.deps.ipc.invoke('pty.resize', { ptyId, ...dims });
     }
@@ -674,7 +673,6 @@ export class TerminalRegistry {
       if (shown) renderer.reset(); // P5 O2 M4: a screen that showed the pty before restarts from the checkpoint
       this.writeTracked(entry, checkpoint.state);
       entry.parsed = entry.checkpointOffset = checkpoint.offset;
-      entry.checkpointSize = `${now.cols}x${now.rows}`;
       this.writeReplay(entry, replay, nextOffset);
     } else {
       renderer.reset();
@@ -865,18 +863,13 @@ export class TerminalRegistry {
     return atBoundary(entry.tracker, entry.size?.rows);
   }
 
-  private sizeOf(entry: Entry): string {
-    return entry.size ? `${entry.size.cols}x${entry.size.rows}` : '';
-  }
-
   // Whether the host's checkpoint no longer serves (ticket 1049; a checkpoint serializes the whole buffer, about 100 ms of
-  // a full one): there is none, or the size changed since (a replay runs at one width), or the ring might not reach it by
-  // the next attach (CHECKPOINT_LAG_BYTES, @shared/terminal/output-window). Otherwise the ring's bytes past it redo what
-  // the screen shows. The lag is taken from the acknowledged offset where that is ahead of the parsed one, as it is while
+  // a full one): there is none a replay would bring to this screen (none yet, a size change or a Clear since), or the ring
+  // might not reach it by the next attach (CHECKPOINT_LAG_BYTES, @shared/terminal/output-window). The lag is taken from the acknowledged offset where that is ahead of the parsed one, as it is while
   // an attach's replay is still being parsed: what the pty can write next is counted from there.
   private checkpointOwed(entry: Entry): boolean {
     if (entry.parsed === 0) return false;
-    if (entry.checkpointOffset < 0 || entry.checkpointSize !== this.sizeOf(entry)) return true;
+    if (entry.checkpointOffset < 0) return true;
     return entry.parsed > entry.checkpointOffset && Math.max(entry.parsed, entry.acked) - entry.checkpointOffset >= CHECKPOINT_LAG_BYTES;
   }
 
@@ -905,11 +898,10 @@ export class TerminalRegistry {
   // What this page's emulators have parsed, and so answered, per pty: for the window's next page (`restore`), which a
   // reload keeps the session storage for.
   private keepAnswered(): void {
-    const kept: Record<string, number> = {};
-    for (const { info, parsed, answered } of this.entries.values()) {
-      if (!info.ptyId) continue;
-      const offset = Math.max(parsed, answered) || this.answered[info.ptyId]; // its attach still unanswered: the last page's
-      if (offset) kept[info.ptyId] = offset;
+    const kept: Record<string, number> = { ...this.answered }; // a pty released, or its attach still unanswered: as it was
+    for (const { info, bound, parsed, answered } of this.entries.values()) {
+      const offset = Math.max(parsed, answered);
+      if (info.ptyId && (bound || offset > 0)) kept[info.ptyId] = offset; // 0 too: nothing answered yet
     }
     sessionStorage.setItem(ANSWERED, JSON.stringify(kept));
   }
@@ -919,7 +911,6 @@ export class TerminalRegistry {
     entry.checkpointDue = false;
     if (serialized === null) return;
     entry.checkpointOffset = entry.parsed;
-    entry.checkpointSize = this.sizeOf(entry);
     const state = checkpointState(serialized, entry.tracker);
     void this.deps.ipc.invoke('pty.checkpoint', { ptyId: entry.info.ptyId!, offset: entry.parsed, state });
   }

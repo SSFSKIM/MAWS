@@ -301,6 +301,23 @@ describe('terminal registry acks, dedupes and throttles', () => {
     expect(ipc.inputs('pty.checkpoint')).toHaveLength(2);
   });
 
+  it('takes one after a size change and back too, whose output between them was drawn at another width', async () => {
+    const registry = makeRegistry();
+    const { ptyId, renderer } = await openRunning(registry);
+    ipc.data(ptyId, 0, bytes('text'));
+    await vi.advanceTimersByTimeAsync(500);
+    for (const [cols, from] of [[100, 4], [80, 8]] as const) {
+      renderer.fitSize = { cols, rows: 24 };
+      FakeResizeObserver.trigger();
+      await vi.advanceTimersByTimeAsync(50);
+      ipc.data(ptyId, from, bytes('\rbar'));
+      await vi.advanceTimersByTimeAsync(100); // a program that leaves no quiet gap
+    }
+    expect(ipc.inputs('pty.checkpoint').map((c) => c.offset)).toEqual([4]);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(ipc.inputs('pty.checkpoint').map((c) => c.offset)).toEqual([4, 12]);
+  });
+
   it('takes one after a Clear, which no replay of the stream would redo', async () => {
     const registry = makeRegistry();
     const { id, ptyId, renderer } = await openRunning(registry);
@@ -591,6 +608,15 @@ describe('terminal registry reattaches without a gap', () => {
     );
     expect(renderer.replayed).toEqual(['STATE', 'a'.repeat(60)]);
     expect(renderer.writes).toEqual(['STATE', 'a'.repeat(60), 'b'.repeat(32), 'live']);
+  });
+
+  it('answers all of it when the last page went before the pty’s first output', async () => {
+    const before = makeRegistry();
+    const { ptyId } = await openRunning(before);
+    window.dispatchEvent(new Event('pagehide'));
+    const { renderer } = await adoptHeld({ checkpoint: null, replay: bytes('x\r\ny\r\n'), replayFrom: 126, nextOffset: 132 }, ptyInfo({ ptyId }));
+    expect(renderer.replayed).toEqual([]);
+    expect(renderer.writes[0]).toBe('y\r\n');
   });
 
   it('writes a lossy tail as a replay too', async () => {
