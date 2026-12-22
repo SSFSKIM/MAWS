@@ -32,8 +32,8 @@ export const PROJECTS = {
 
 /** What a card's counts say, in words: for its name, and drawn at its foot. */
 export const needWords = (n: number): string => (n === 1 ? 'needs you' : 'need you');
-export const countWords = ({ attention, working, snoozed }: Counts): string[] =>
-  [attention > 0 && `${attention} ${needWords(attention)}`, working > 0 && `${working} working`, snoozed > 0 && `${snoozed} snoozed`].filter((part) => part !== false);
+export const countWords = ({ attention, working, snoozed }: Counts, quiet: number): string[] =>
+  [attention > 0 && `${attention} ${needWords(attention)}`, working > 0 && `${working} working`, snoozed > 0 && `${snoozed} snoozed`, quiet > 0 && `${quiet} quiet`].filter((part) => part !== false);
 
 export const LIST = {
   back: 'All projects',

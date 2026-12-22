@@ -29,10 +29,10 @@ interface ProjectCardProps extends CardFace {
 const useAgo = (at: number | null): string | null => useWhileShown(nowClock, (now) => (at === null ? null : ageOf(at, now)));
 
 export function ProjectCard({ card, name, folder, menu, picked, pickable, stop, onPress }: ProjectCardProps) {
-  const { key, counts, first, lastAt } = card;
+  const { key, counts, quiet: quietly, first, lastAt } = card;
   const ago = useAgo(first.length === 0 ? lastAt : null);
   const quiet = first.length > 0 ? null : ago === null ? PROJECTS.empty : PROJECTS.lastActive(ago);
-  const words = countWords(counts);
+  const words = countWords(counts, quietly);
   const selecting = picked !== null;
   return (
     <li
@@ -58,7 +58,7 @@ export function ProjectCard({ card, name, folder, menu, picked, pickable, stop, 
       <ul className="m-0 my-2.5 min-h-0 flex-1 list-none p-0 text-ui">
         {quiet !== null ? <li className="flex h-6 items-center text-fg-muted">{quiet}</li> : first.map((listing) => <SessionLine key={listing.id} listing={listing} />)}
       </ul>
-      <span className="flex h-[18px] items-center gap-3 text-ui-sm text-fg-muted tabular-nums">
+      <span className="flex h-[18px] items-center gap-3 overflow-hidden text-ui-sm whitespace-nowrap text-fg-muted tabular-nums">
         {counts.attention > 0 && <span className="text-warning"><b className="font-semibold">{counts.attention}</b> {needWords(counts.attention)}</span>}
         {(counts.attention > 0 ? words.slice(1) : words).map((word) => <span key={word}>{word}</span>)}
       </span>

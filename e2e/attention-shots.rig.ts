@@ -19,7 +19,69 @@ const PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 /** Each scene is drawn once, then photographed at every size and theme. */
 const SCENES: Record<string, (page: Page) => Promise<void>> = {
   attention: async () => {},
+  // the Projects page and one project's list
+  'projects-grid': (page) => openGrid(page),
+  'projects-select': async (page) => {
+    await openGrid(page);
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    for (const name of ['studio', 'journal']) await page.getByRole('checkbox', { name: new RegExp(`^${name},`) }).click();
+    await away(page);
+  },
+  'projects-remove': async (page) => {
+    await openGrid(page);
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    for (const name of ['studio', 'journal']) await page.getByRole('checkbox', { name: new RegExp(`^${name},`) }).click();
+    await page.getByRole('button', { name: 'Remove from MAWS', exact: true }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+  },
+  'projects-left-out': async (page) => {
+    if (await page.getByRole('dialog').count()) await page.keyboard.press('Escape');
+    await openGrid(page);
+    const show = page.getByRole('button', { name: 'Show: Scratch projects' });
+    if (await show.count()) await show.click();
+    await page.locator('[data-projects-scroll]').evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await away(page);
+  },
+  'projects-list': (page) => openList(page),
+  'projects-list-open': async (page) => {
+    await openList(page);
+    for (const name of [/^Quiet for 3 days/, /^Snoozed/]) {
+      const fold = page.locator('[data-project-list]').getByRole('button', { name });
+      if ((await fold.count()) > 0 && (await fold.getAttribute('aria-expanded')) === 'false') await fold.click();
+    }
+    await away(page);
+  },
+  'projects-status-asks': (page) => look(page, 0),
+  'projects-status-wrote': (page) => look(page, 1),
+  'projects-status-runs': async (page) => {
+    await openList(page);
+    await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().click();
+    await away(page);
+  },
 };
+async function openGrid(page: Page) {
+  if (await page.getByRole('dialog').count()) await page.keyboard.press('Escape');
+  await page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name: 'Projects', exact: true }).click();
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  if (await cancel.count()) await cancel.click();
+  await expect(page.locator('[data-project-card]').first()).toBeVisible();
+  await away(page);
+}
+async function openList(page: Page) {
+  await openGrid(page);
+  await page.getByRole('button', { name: /^orchard,/ }).click();
+  await expect(page.locator('[data-project-list]')).toBeVisible();
+  await away(page);
+}
+async function look(page: Page, at: number) {
+  await openList(page);
+  await page.getByRole('grid', { name: 'Needs attention' }).getByRole('row').nth(at).click();
+  await expect(page.locator('[data-session-status]')).toBeVisible();
+  await expect(page.locator('[data-session-status]').getByRole('progressbar')).toHaveCount(0);
+  await away(page);
+}
+/** The pointer over nothing, so no row is drawn pointed at. */
+const away = (page: Page) => page.mouse.move(720, 20);
 
 async function resize(maws: MawsLaunch, width: number, height: number) {
   await maws.app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]!.setContentSize(size.width, size.height), { width, height });

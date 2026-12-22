@@ -11,6 +11,7 @@ export const CARD_ROWS = 3;
 export interface Card {
   key: GroupKey;
   counts: Counts;
+  quiet: number; // apart from the snoozed, as in every count
   first: Listing[]; // what needs the person, then what works
   lastAt: number | null; // its latest activity; null, it holds no session
   people: boolean; // it holds another person's session, so its menu has the People toggle
@@ -35,7 +36,7 @@ export function byGroup(listings: Iterable<Listing>, people: ReadonlySet<string>
 const cardOf = (key: GroupKey, rows: Listing[], people: boolean): Card => {
   const placed: Placement = placements(rows);
   const lastAt = rows.reduce((latest, row) => Math.max(latest, row.activeAt), 0);
-  return { key, counts: countsOf(placed), first: [...placed.attention, ...placed.working].slice(0, CARD_ROWS), lastAt: lastAt === 0 ? null : lastAt, people };
+  return { key, counts: countsOf(placed), quiet: placed.quiet.length, first: [...placed.attention, ...placed.working].slice(0, CARD_ROWS), lastAt: lastAt === 0 ? null : lastAt, people };
 };
 
 /** Every project the page has a card for: the ones not scratch and not removed, and what files sessions of no project. */
@@ -60,7 +61,7 @@ export function gridOf(filing: Filing, of: ReadonlyMap<unknown, Listing>, people
 export const drawnAlike = (a: Listing, b: Listing): boolean => a.id === b.id && a.running === b.running && (Object.keys(a.placed) as (keyof Listing['placed'])[]).every((of) => a.placed[of] === b.placed[of]);
 export const minuteOf = (at: number | null): number | null => (at === null ? null : Math.floor(at / 60_000));
 const sameCard = (a: Card, b: Card): boolean =>
-  a.people === b.people && (Object.keys(a.counts) as (keyof Counts)[]).every((of) => a.counts[of] === b.counts[of]) &&
+  a.people === b.people && a.quiet === b.quiet && (Object.keys(a.counts) as (keyof Counts)[]).every((of) => a.counts[of] === b.counts[of]) &&
   a.first.length === b.first.length && a.first.every((row, i) => drawnAlike(row, b.first[i]!)) &&
   (a.first.length > 0 || minuteOf(a.lastAt) === minuteOf(b.lastAt)); // said on a card with nothing open alone
 const bandOf = ({ counts }: Card): number => (counts.attention > 0 ? 0 : counts.working > 0 ? 1 : 2);
@@ -117,8 +118,9 @@ export function leftOutWords(left: readonly LeftOut[]): string {
   const gone = left.filter(({ why }) => why === 'gone').length;
   const temporary = left.length - gone;
   if (left.length === 1) return `1 scratch project was left out: ${gone === 1 ? 'its folder no longer exists' : 'it is temporary'}.`;
-  const why = [gone > 0 && (gone === 1 ? '1 folder no longer exists' : `${gone} folders no longer exist`), temporary > 0 && (temporary === 1 ? '1 is temporary' : `${temporary} are temporary`)];
-  return `${left.length} scratch projects were left out: ${why.filter(Boolean).join(', ')}.`;
+  if (gone === 0 || temporary === 0) return `${left.length} scratch projects were left out: ${gone > 0 ? 'their folders no longer exist' : 'they are temporary'}.`;
+  const why = [gone === 1 ? '1 folder no longer exists' : `${gone} folders no longer exist`, temporary === 1 ? '1 is temporary' : `${temporary} are temporary`];
+  return `${left.length} scratch projects were left out: ${why.join(', ')}.`;
 }
 
 /** The folders taken out of MAWS, each of which can be added again. */

@@ -12,7 +12,7 @@ import { resetShellStores } from '../test-support/shell-stores';
 import { countsOf, placements } from '../triage/groups';
 import { CHATS, placesStore, selectFiling, type GroupKey, type Listing } from '../triage/places';
 import { useTriage } from '../triage/store';
-import { gridOf, leftOutOf, leftOutWords, listedIn, removedOf, type Grid } from './grid';
+import { gridOf, heldGrid, leftOutOf, leftOutWords, listedIn, removedOf, steadyGrid, type Grid } from './grid';
 
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
 const HOUR = 3_600_000;
@@ -71,6 +71,34 @@ describe('the grid', () => {
     expect(card!.counts).toMatchObject({ attention: 1, working: 3, completed: 1 });
   });
 
+  it('counts the quiet sessions apart from the snoozed ones', () => {
+    hold([place('still')], [{ name: 'a', in: 'still', ago: 24 * 5 }, { name: 'b', in: 'still', ago: 24 * 9 }]);
+    expect(grid().rest).toMatchObject([{ quiet: 2, counts: { snoozed: 0 } }]);
+  });
+
+  it('keeps each card, and their order, while a session goes on, and moves one that comes to need the person', () => {
+    hold([place('early'), place('late')], [{ name: 'a', in: 'early', ago: 5, phase: 'working' }, { name: 'b', in: 'late', ago: 1 }]);
+    const before = grid();
+    expect(steadyGrid(grid(), before)).toBe(before);
+    useSessions.setState((s) => ({ digests: new Map(s.digests).set(sid('a'), digest(sid('a'), { phase: 'working', lastTurnEndedAt: iso(NOW) })) }));
+    expect(grid().active.map((card) => card.key)).toEqual(['early', 'late'].map(keyOf));
+    expect(steadyGrid(grid(), before)).toBe(before);
+    waits('a');
+    const after = steadyGrid(grid(), before);
+    expect(after.active.map((card) => card.key)).toEqual(['early', 'late'].map(keyOf));
+    expect(after.active[1]).toBe(before.active[0]);
+  });
+
+  it('moves no card while the person is on the grid, and puts a new one last', () => {
+    hold([place('early'), place('late')], [{ name: 'a', in: 'early', ago: 5 }, { name: 'b', in: 'late', ago: 1 }]);
+    const settled = grid();
+    hold([place('early'), place('late'), place('new')], [{ name: 'a', in: 'early', ago: 5 }, { name: 'b', in: 'late', ago: 1 }, { name: 'c', in: 'new', ago: 0 }]);
+    waits('a');
+    const held = heldGrid(grid(), settled);
+    expect(held.active.map((card) => card.key)).toEqual(['late', 'early', 'new'].map(keyOf));
+    expect(held.active[1]!.counts.attention).toBe(1);
+  });
+
   it('has a card for the chats with no project only while there are any', () => {
     hold([place('orchard')], []);
     expect([...grid().active, ...grid().rest].map((card) => card.key)).toEqual([keyOf('orchard')]);
@@ -103,6 +131,7 @@ describe('what the grid leaves out', () => {
     expect(left.map(({ project: { name }, why }) => [name, why])).toEqual([['gone', 'gone'], ['probe', 'temporary']]);
     expect(leftOutWords(left)).toBe('2 scratch projects were left out: 1 folder no longer exists, 1 is temporary.');
     expect(leftOutWords([...left, ...left, ...left.slice(0, 1)])).toBe('5 scratch projects were left out: 3 folders no longer exist, 2 are temporary.');
+    expect(leftOutWords([...left.slice(1), ...left.slice(1)])).toBe('2 scratch projects were left out: they are temporary.');
     expect(leftOutWords(left.slice(1))).toBe('1 scratch project was left out: it is temporary.');
     expect(leftOutWords(left.slice(0, 1))).toBe('1 scratch project was left out: its folder no longer exists.');
   });
