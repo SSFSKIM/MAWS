@@ -814,13 +814,13 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     await until(() => itemsOf(l.a, 'app-1')?.length === 1, 'the request among the pending items');
     const allow = { appSessionId: 'app-1', presentedEventId: request.id, requestId: 'req-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' } };
 
-    // The request the adapter read changes on the host before the answer arrives: the digest no longer matches.
+    // The request the adapter read changes on the host before the answer arrives: the digest no longer matches, which the card is told as a changed request.
     l.host.hold('session.pendingRequest');
     const stale = l.a.route('session.answer', allow);
     await until(() => l.host.calls.some((c) => c.name === 'session.pendingRequest'), 'the pending request read');
     s.requests.set('req-1', { ...request, input: { command: 'rm -rf ~' } } as SessionEvent);
     l.host.release('session.pendingRequest');
-    expect(await stale).toMatchObject({ ok: false, error: { issues: { refusal: 'digest-mismatch' } } });
+    expect(await stale).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
     expect(l.host.answered).toEqual([]);
 
     s.requests.set('req-1', request);

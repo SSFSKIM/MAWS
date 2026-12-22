@@ -9,7 +9,7 @@ import { ev } from '../../../../test/support/events';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { resetShellStores } from '../test-support/shell-stores';
-import { ANSWERED_ELSEWHERE, connectAnswers, createAttentionStore, NOT_PENDING_MS, REQUEST_RETRY_MS, selectGreyedNeedsYou, selectNeedsYou, selectPendingOf, selectWaitingAgents, selectWaitingByCall, selectWaitingForms, selectWaitingRequests, useAttention } from './attention';
+import { ANSWER_CONFIRM_MS, ANSWERED_ELSEWHERE, connectAnswers, createAttentionStore, NOT_PENDING_MS, REQUEST_RETRY_MS, selectGreyedNeedsYou, selectNeedsYou, selectPendingOf, selectWaitingAgents, selectWaitingByCall, selectWaitingForms, selectWaitingRequests, useAttention } from './attention';
 
 const M = TEST_MACHINE; // the store reads no machine from ids, so the one-machine cases keep bare ids
 
@@ -524,6 +524,8 @@ describe('a card’s delivery', () => {
     off = connectAnswers({
       send: (item, answer, presented) => new Promise((settle) => sent.push({ item, answer, presented, settle })),
       terminalOnly: () => terminalOnly,
+      reload: () => {},
+      unconfirmedWords: () => null,
     });
   };
   const outcome = (value: 'delivered' | 'not_pending' | 'write_failed', nth = 0) => sent[nth]!.settle({ ok: true, value: { outcome: value } });
@@ -735,7 +737,7 @@ describe('the test reset and an answer left in flight', () => {
   beforeEach(() => {
     resetShellStores();
     sent = 0;
-    off = connectAnswers({ send: () => ((sent += 1), new Promise<never>(() => {})), terminalOnly: () => false }); // a write that never answers
+    off = connectAnswers({ send: () => ((sent += 1), new Promise<never>(() => {})), terminalOnly: () => false, reload: () => {}, unconfirmedWords: () => null }); // a write that never answers
   });
   afterEach(() => off());
 
@@ -838,10 +840,16 @@ describe('a request id a replacement reuses', () => {
     type Sent = { item: AttentionItem; presented: EventId | null | undefined; settle: (result: CommandResult<'session.answer'>) => void };
     let sent: Sent[] = [];
     let off: () => void = () => {};
+    let reload: (item: AttentionItem) => void = () => {};
     const ALLOW: RequestAnswer = { kind: 'permission', decision: 'allow', scope: 'once' };
     beforeEach(() => {
       sent = [];
-      off = connectAnswers({ send: (item, _answer, presented) => new Promise((settle) => sent.push({ item, presented, settle })), terminalOnly: () => false });
+      off = connectAnswers({
+        send: (item, _answer, presented) => new Promise((settle) => sent.push({ item, presented, settle })),
+        terminalOnly: () => false,
+        reload: (item) => reload(item),
+        unconfirmedWords: () => 'Not confirmed on r1',
+      });
     });
     afterEach(() => off());
     const unconfirmed: CommandResult<'session.answer'> = { ok: false, error: { code: 'internal', message: 'Not confirmed on r1', issues: { refusal: 'answer-unconfirmed' } } };
@@ -897,6 +905,74 @@ describe('a request id a replacement reuses', () => {
       expect(store.getState().deliveries.has(ID)).toBe(false);
       void store.getState().deliver(replacement, ALLOW, shownReplacement.id);
       expect(sent).toHaveLength(2);
+    });
+
+    // The host sent the same request again (it restarted, or reconnected): the same incarnation, a new event id
+    it('refused as changed, the request is read again and the next answer names the event it now has; the old answer is not kept', async () => {
+      const store = createAttentionStore();
+      const fake = fakeClient();
+      reload = (of) => void store.getState().loadRequest(fake.client, of);
+      feed(store, first);
+      await read(store, fake, first, shownFirst);
+      const answered = store.getState().deliver(first, ALLOW, shownFirst.id);
+      sent[0]!.settle({ ok: false, error: { code: 'internal', message: 'the request changed on r1', issues: { refusal: 'request-changed' } } });
+      expect(await answered).toBe('write_failed');
+      expect(store.getState().deliveries.get(ID)).toEqual({ phase: 'failed', detail: 'the request changed on r1', answer: null });
+      expect(store.getState().requests.has(ID)).toBe(false); // nothing shows the old event any more
+      const redelivered = { ...shownFirst, id: 'r1:L1:42:0' as EventId };
+      await fake.reply('attention.request', { event: redelivered });
+      await vi.waitFor(() => expect(store.getState().requests.get(ID)).toBe(redelivered));
+      expect(sent).toHaveLength(1); // the press is not sent again by itself
+      void store.getState().deliver(first, ALLOW, redelivered.id);
+      expect(sent.map((s) => s.presented)).toEqual([shownFirst.id, redelivered.id]);
+    });
+
+    describe('with no outcome by the bound', () => {
+      beforeEach(() => void vi.useFakeTimers());
+      afterEach(() => void vi.useRealTimers());
+      const overdue = async () => {
+        const store = createAttentionStore();
+        feed(store, first);
+        const answered = store.getState().deliver(first, ALLOW, shownFirst.id);
+        await vi.advanceTimersByTimeAsync(ANSWER_CONFIRM_MS);
+        expect(await answered).toBe('unconfirmed');
+        expect(store.getState().deliveries.get(ID)).toEqual({ phase: 'unconfirmed', detail: 'Not confirmed on r1' });
+        expect(await store.getState().deliver(first, ALLOW, shownFirst.id)).toBe('unconfirmed'); // no second answer meanwhile
+        expect(sent).toHaveLength(1);
+        return store;
+      };
+      const settle = async (result: CommandResult<'session.answer'>) => {
+        sent[0]!.settle(result);
+        await vi.advanceTimersByTimeAsync(0);
+      };
+
+      it('settled later as never applied: a failure whose Retry sends it again', async () => {
+        const store = await overdue();
+        await settle({ ok: false, error: { code: 'host_unavailable', message: 'never received', issues: { refusal: 'not-sent' } } });
+        expect(store.getState().deliveries.get(ID)).toEqual({ phase: 'failed', detail: 'never received', answer: ALLOW, presented: shownFirst.id });
+        void store.getState().deliver(first, ALLOW, shownFirst.id);
+        expect(sent).toHaveLength(2);
+      });
+
+      it('settled later as applied: sent', async () => {
+        const store = await overdue();
+        await settle({ ok: true, value: { outcome: 'delivered' } });
+        expect(store.getState().deliveries.get(ID)).toEqual({ phase: 'sent' });
+      });
+
+      it.each([unconfirmed, { ok: false as const, error: { code: 'internal' as const, message: 'the call broke' } }])('ended without proof that it was not applied: still unconfirmed', async (result) => {
+        const store = await overdue();
+        await settle(result);
+        expect(store.getState().deliveries.get(ID)?.phase).toBe('unconfirmed');
+      });
+
+      it('settled after a replacement took its id: the replacement’s own answer stands', async () => {
+        const store = await overdue();
+        feed(store, replacement);
+        void store.getState().deliver(replacement, ALLOW, shownReplacement.id);
+        await settle({ ok: false, error: { code: 'host_unavailable', message: 'never received', issues: { refusal: 'not-sent' } } });
+        expect(store.getState().deliveries.get(ID)).toEqual({ phase: 'answering' });
+      });
     });
   });
 });

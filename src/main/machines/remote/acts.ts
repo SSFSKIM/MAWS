@@ -33,17 +33,18 @@
 //   as `act` builds it, all are signed at once (the step-up sheet lists them all), and each is then entered and sent only
 //   when its caller says (`SignedAct.send`), so a caller sends them in its order and stops at a failure. A signed act's
 //   window runs from the confirmation; one sent past it is refused `stale`, never sent.
-// - RW1 delayed approval: a capability in COPY_ONLY names a field of the act's own args that
-//   an older peer can't read, and nothing of its ledger. It is judged at every copy (the first, a reseal), but a query,
-//   which carries only the opId to the same executor, goes without it: an answer a copy of which went out before its
-//   peer rolled back is asked about there, never resealed, and settled by that executor's ledger alone.
+// - RW1's delayed controls (an answer bound to its request, a Stop bound to its turn): a capability in COPY_ONLY names a
+//   field of the act's own args that an older peer can't read, and nothing of its ledger. It is judged at every copy (the
+//   first, a reseal), but a query, which carries only the opId to the same executor, goes without it: an act a copy of
+//   which went out before its peer rolled back is asked about there, never resealed, and settled by that executor's
+//   ledger alone.
 import { base64urlEncode, isAction, MESSAGE_MAX_BYTES, NONCE_BYTES, OP_HORIZON_S, type Action, type ActionContext, type DeviceMessage, type EndpointMessage, type Executor, type RefusalReason, type RequestDigest } from '../../../../apps/org-protocol/src/index.ts';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SignedIn } from '../../org/session';
 import { fromWire, needsCodec, toWire } from '@shared/host/json-bytes';
 import { BYTES_CAPABILITY } from './bytes';
 import { peerTakesExecutor } from './capabilities';
-import { REQUEST_BOUND_ANSWER_CAPABILITY } from '@shared/ipc/schema/session';
+import { REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY } from '@shared/ipc/schema/session';
 import type { RemoteTiming } from './timing';
 
 export interface ActRequest {
@@ -153,7 +154,7 @@ const random = (bytes: number) => base64urlEncode(crypto.getRandomValues(new Uin
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const encoder = new TextEncoder();
 /** `requires` that name a field of the act's args alone (the module's header): required of each copy, never of a query. */
-const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY]);
+const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY]);
 /** Whether the channel would carry the act: its `act` message, as `Channel.send` measures it, within the message limit. */
 const fits = (action: Action) => encoder.encode(JSON.stringify({ t: 'act', action })).length <= MESSAGE_MAX_BYTES;
 

@@ -71,12 +71,15 @@ import { displayTitle } from '../sessions/title';
 import { waits } from '@shared/attention/kinds'; // UC-1
 import { outsideAnswers } from '@shared/attention/outside-answers'; // U1a §H
 // P2-C start (2026-10-10)
-import { bareOf } from '@shared/machine/address';
+import { bareOf, machineOf } from '@shared/machine/address';
 import { workingFolder } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { markIdOf } from '@shared/owner/marks';
 import { openAnchor, ownerAnchorOf, type ItemAnchor } from '../attention/anchor';
 import { markRead } from '../owner/report/answering';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // ticket 627
+import { isRemoteLaneB } from '../lane-b/remote-session'; // RW1
+import { useMachines } from '../stores/machines';
+import { machineName } from '../stores/org-projects';
 import { ESSENTIAL } from '../owner/report/copy';
 import { Tip } from '../ui/tip'; // board ticket 815
 // P2-C end
@@ -119,7 +122,12 @@ type Phase = 'pending' | 'answering' | 'sent' | 'not_pending' | 'closed' | 'unco
 
 // UX wave U1b (Interfaces §G "The delivery"): the store's answer path is the session's controls port (lane B:
 // `session.answer`) and lane A's race, given here because the store imports no IPC client.
-connectAnswers({ send: (item, answer, presented) => answerSession(item, answer, undefined, presented), terminalOnly: terminalOnlyNow });
+connectAnswers({
+  send: (item, answer, presented) => answerSession(item, answer, undefined, presented),
+  terminalOnly: terminalOnlyNow,
+  reload: (item) => void useAttention.getState().loadRequest(ipc, item),
+  unconfirmedWords: ({ appSessionId }) => (isRemoteLaneB(appSessionId) ? CARD_WORDS.unconfirmedOn(machineName(useMachines.getState().machines, machineOf(appSessionId), ipc.localMachine)) : null),
+});
 
 // RW1 delayed approval: the exact event the card shows for its item's request, which its answer names (null: none shown,
 // or one of another request). Read from what is drawn, never from the request as read again at the send.
@@ -146,7 +154,7 @@ function useDelivery(item: AttentionItem, request: SessionEvent | null, onAnswer
       else followUps.delete(item.id);
       void useAttention.getState().deliver(item, answer, presented).then((outcome: Outcome) => {
         onAnswered?.(outcome);
-        if (outcome === 'write_failed') return;
+        if (outcome === 'write_failed' || outcome === 'unconfirmed') return; // RW1: an unconfirmed one may yet get its Retry
         const then = followUps.get(item.id);
         followUps.delete(item.id);
         if (outcome === 'delivered') then?.();
@@ -161,7 +169,7 @@ function useDelivery(item: AttentionItem, request: SessionEvent | null, onAnswer
   );
 
   const phase: Phase = entry === undefined || entry.phase === 'failed' ? 'pending' : entry.phase;
-  const failed = entry?.phase === 'failed' ? { retry: () => send(entry.answer, entry.presented, followUps.get(item.id)), detail: entry.detail } : null;
+  const failed = entry?.phase === 'failed' ? { retry: entry.answer === null ? null : () => send(entry.answer!, entry.presented, followUps.get(item.id)), detail: entry.detail } : null;
   return { phase, failed, submit, entry };
 }
 
@@ -501,11 +509,11 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
           <span className="flex-1">
             <Tip content={failed.detail} description={failed.detail}>
               <span className="rounded-sm outline-accent focus-visible:outline-2" tabIndex={failed.detail ? 0 : undefined}>
-                Couldn't deliver the answer
+                {failed.retry === null ? CARD_WORDS.changed : "Couldn't deliver the answer"}
               </span>
             </Tip>
           </span>
-          <CardButton onClick={failed.retry}>Retry</CardButton>
+          {failed.retry !== null && <CardButton onClick={failed.retry}>Retry</CardButton>}
         </div>
       )}
       {entry?.phase === 'unconfirmed' && (

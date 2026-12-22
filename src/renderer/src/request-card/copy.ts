@@ -18,6 +18,9 @@ export const CARD_WORDS = {
   // RW1: main could not tell whether a remote answer was applied; the card offers no Retry and no second answer
   unconfirmed: 'Couldn’t confirm the answer · it may have been applied',
   unconfirmedReview: 'Check the session before you answer again',
+  unconfirmedOn: (machine: string) => `${machine} hasn’t said whether it received your answer`,
+  // RW1: the machine sent the request again under a new event; the card shows it as it stands, to be answered afresh
+  changed: 'The request changed · review it and answer again',
 } as const;
 
 // C99: every long preview of a card (a command, a diff, a plan) opens and folds with the same two words.

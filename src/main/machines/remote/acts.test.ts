@@ -795,3 +795,40 @@ describe('a request-bound answer', () => {
     expect(await settled(handle.outcome)).toEqual({ state: 'unknown', reason: 'expired' });
   });
 });
+
+// RW1's delayed controls: a turn-bound Stop as lane B's adapter makes it. As with a request-bound answer, its capability
+// names a field of the act's args: a copy goes only to a peer that lists it, a query to any peer with the executor.
+describe('a turn-bound Stop', () => {
+  const BOUND = 'rl2.turn-bound-stop';
+  const STOP: ActRequest = {
+    action: 'session.interrupt',
+    session: 'app-1',
+    context: CONTEXT,
+    args: { appSessionId: 'app-1', cancelEngineQueued: false, presented: { launchId: 'L1', turnId: 'ev-1' } },
+    executor: 'engine-host',
+    requires: BOUND,
+  };
+  const ROLLED_BACK = ['rl2.executor.machine'];
+
+  it('is asked about, never sent again, on a peer rolled back past the binding, and settled by its ledger', async () => {
+    const h = await harness();
+    h.channel.peer = [...ROLLED_BACK, BOUND];
+    const handle = h.table.act(STOP, null);
+    expect(h.acts()).toHaveLength(1);
+    h.drop();
+    h.channel.peer = ROLLED_BACK;
+    h.reconnect();
+    expect(await settled(handle.outcome)).toBeNull();
+    expect(h.queries()).toEqual([{ t: 'query', opId: handle.opId, opCreated: handle.opCreated, executor: 'engine-host' }]);
+    expect(h.acts()).toHaveLength(1);
+    h.answer({ t: 'queried', opId: handle.opId, state: 'done', outcome: { state: 'done', result: { stillQueued: [], cancelled: [] } } });
+    expect(await settled(handle.outcome)).toEqual({ state: 'done', result: { stillQueued: [], cancelled: [] } });
+  });
+
+  it('is still refused `not-offered`, unsent, by a peer without the binding', async () => {
+    const h = await harness();
+    h.channel.peer = ROLLED_BACK;
+    expect(await settled(h.table.act(STOP, null).outcome)).toEqual({ state: 'refused', reason: 'not-offered' });
+    expect(h.sent).toEqual([]);
+  });
+});

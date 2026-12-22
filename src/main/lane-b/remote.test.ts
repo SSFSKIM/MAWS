@@ -2367,6 +2367,49 @@ describe('a remote answer to the presented request', () => {
     expect(l.link.acts).toEqual([]);
   });
 
+  // The host sent the same request again under a new event id: the card holds the old one, so what it needs is the word
+  // that the request changed (it reads the request again), wherever the difference is found
+  it.each([
+    ['its claim', { state: 'refused' as const, reason: 'digest-mismatch' }],
+    ['its write', { state: 'done' as const, result: { outcome: 'not_pending' } }],
+  ])('says the request changed when the host finds the event superseded at %s', async (_at, outcome) => {
+    const l = await open();
+    l.link.onAct = (act) => {
+      l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: { ...permission, id: `${APP}:L1:42:0` } } }));
+      act.settle(outcome);
+    };
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+
+  it.each([permission, null])('keeps `not_pending` for a request answered elsewhere, its event still said or gone', async (event) => {
+    const l = await open();
+    l.link.onAct = (act) => {
+      l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event } }));
+      act.settle({ state: 'done', result: { outcome: 'not_pending' } });
+    };
+    expect(await l.cmd('session.answer', args)).toEqual({ ok: true, value: { outcome: 'not_pending' } });
+  });
+
+  // The window bounds its own wait and shows the answer unconfirmed; this one stays out to the outcome, so a ledger that
+  // settles it late still reaches the card
+  it.each([
+    [{ state: 'not-sent' as const }, { ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini never received it', issues: { refusal: 'not-sent' } } }],
+    [delivered, { ok: true, value: { outcome: 'delivered' } }],
+    [{ state: 'unknown' as const, reason: 'expired' }, { ok: false, error: { issues: { refusal: 'answer-unconfirmed' } } }],
+  ])('answers at the outcome, however long past the pending bound it comes', async (outcome, result) => {
+    const l = await open();
+    l.link.onAct = (act) => act.move('unknown');
+    let answered: unknown = null;
+    const answering = l.cmd('session.answer', args).then((r) => (answered = r));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(answered).toBeNull();
+    l.link.acts[0].settle(outcome);
+    await answering;
+    expect(answered).toMatchObject(result);
+    expect(l.link.acts).toHaveLength(1);
+  });
+
   it('does not report an older host on an unaccepted endpoint refusal', async () => {
     const l = await open();
     l.link.onAct = settleWith({ state: 'refused', reason: 'unavailable' });

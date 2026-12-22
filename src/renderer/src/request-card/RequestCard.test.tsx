@@ -16,7 +16,7 @@ import { project, record, status } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { BUTTON_LIKE_INPUTS, connectKeys } from '../keymap/dispatcher';
 import { bindingsOf } from '../keymap/useKeyChord';
-import { selectPendingOf, useAttention } from '../stores/attention';
+import { ANSWER_CONFIRM_MS, selectPendingOf, useAttention } from '../stores/attention';
 import { resetComposerStore, useComposerStore } from '../stores/composer';
 import { useNotices } from '../stores/notices';
 import { useSettings } from '../stores/settings';
@@ -1815,6 +1815,61 @@ describe('a remote answer names the request it was given on', () => {
       fireEvent.click(allowOnce());
       await waitFor(() => expect(fake.invoked('session.answer')).toHaveLength(2));
       expect(presented()).toEqual(['app-remote:L1:7:0', 'app-remote:L2:3:0']);
+    });
+  });
+
+  // The host sent the same request again under a new event id, and the outcome that comes past the card's bound
+  describe('answered against another machine', () => {
+    const item = itemFor(shown, REMOTE);
+    const allowOnce = () => screen.getByRole('button', { name: 'Allow once' }) as HTMLButtonElement;
+    const open = async () => {
+      fake = fakeClient({ 'session.events': () => ({ events: [], lastSeq: 0, complete: true }) });
+      window.maws = fake.client as unknown as PreloadBridge;
+      act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [item], greyed: false }));
+      render(
+        <Pane>
+          <RequestCard item={item} request={null} placement="card" paneIndex={0} />
+        </Pane>,
+      );
+      await act(async () => {
+        await fake.reply('attention.request', { event: shown });
+      });
+    };
+
+    it('a request sent again is read again: the notice asks for a review, no Retry, and the next press names the new event', async () => {
+      await open();
+      fireEvent.click(allowOnce());
+      await act(() => fake.fail('session.answer', 'Not answered: the request changed on mini.', 'internal', { refusal: 'request-changed' }));
+      expect(screen.getByRole('alert').textContent).toContain('The request changed');
+      expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull(); // the old event is drawn no more
+      await act(async () => {
+        await fake.reply('attention.request', { event: { ...shown, id: 'app-remote:L1:42:0' } });
+      });
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(fake.invoked('session.answer')).toHaveLength(1);
+      expect(allowOnce().disabled).toBe(false);
+      fireEvent.click(allowOnce());
+      await waitFor(() => expect(presented()).toEqual(['app-remote:L1:7:0', 'app-remote:L1:42:0']));
+    });
+
+    it('unconfirmed at the bound, the card gives its controls back once the answer is proven never applied', async () => {
+      await open();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        fireEvent.click(allowOnce());
+        await act(() => vi.advanceTimersByTimeAsync(ANSWER_CONFIRM_MS));
+        expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm the answer');
+        expect(allowOnce().disabled).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+        await act(() => fake.fail('session.answer', 'Not sent: mini never received it', 'host_unavailable', { refusal: 'not-sent' }));
+        expect(screen.queryByText('Couldn’t confirm the answer')).toBeNull();
+        expect(allowOnce().disabled).toBe(false);
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        expect(presented()).toEqual(['app-remote:L1:7:0', 'app-remote:L1:7:0']);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

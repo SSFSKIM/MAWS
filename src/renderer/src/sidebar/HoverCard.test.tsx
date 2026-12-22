@@ -13,7 +13,7 @@ import { machineKey } from '@shared/machine/org-key';
 import { ev } from '../../../../test/support/events';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { useAttention } from '../stores/attention';
+import { ANSWER_CONFIRM_MS, useAttention } from '../stores/attention';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { noteCompacting, useCompacting } from '../stores/compacting'; // UX wave U3b (M4)
@@ -660,6 +660,30 @@ describe('request preview', () => {
       expect(useAttention.getState().deliveries.get(asked.id)).toEqual({ phase: 'unconfirmed', detail: 'Not confirmed on the other machine' });
       expect(fake.invoked('session.answer')).toHaveLength(1);
     } finally {
+      resetRemoteLaneBStore();
+    }
+  });
+
+  it('on another machine, an answer unconfirmed at the bound is offered again once it is proven never applied', async () => {
+    fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    const REMOTE = addressOf(OTHER_MACHINE, 'app-remote' as AppSessionId);
+    applyRemoteSession(remoteSessionState(REMOTE));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const request = { ...requests['req-synthetic-read-9a1d4262']!, id: 'app-remote:L1:7:0' } as SessionEvent;
+      render(<RequestPreview item={{ ...readAttention.items[0]!, appSessionId: REMOTE }} request={request} placement="hover" paneIndex={null} />);
+      const approve = screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement;
+      fireEvent.pointerDown(approve);
+      fireEvent.click(approve, { detail: 1 });
+      await act(() => vi.advanceTimersByTimeAsync(ANSWER_CONFIRM_MS));
+      expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm the answer');
+      expect(approve.disabled).toBe(true);
+      await act(() => fake.fail('session.answer', 'Not sent: mini never received it', 'host_unavailable', { refusal: 'not-sent' }));
+      expect(screen.getByText('Not delivered')).toBeTruthy();
+      expect(approve.disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
       resetRemoteLaneBStore();
     }
   });

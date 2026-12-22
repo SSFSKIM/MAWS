@@ -16,6 +16,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandResult, EventPayload, MawsBridge } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
+import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending'; // RW1
 import { waitingAgents, waitingByCall, waits } from '@shared/attention/kinds';
 import { waitingForms, waitingRequests } from '@shared/attention/waiting'; // UX wave U1b
 import { needsYou, type NeedsYouRow } from '../attention/derive';
@@ -55,12 +56,11 @@ export interface AttentionState {
   // item leaves the session's list; `not_pending` for NOT_PENDING_MS, then `closed` (drawn by no placement) until the
   // item leaves; `failed` with the answer a Retry sends again. An entry goes when its item leaves the list.
   // RW1: `unconfirmed`, main could not tell whether an answer it sent was applied: no Retry and no second answer for that
-  // incarnation of the request, whose card says so until the item leaves or is replaced.
+  // incarnation of the request, whose card says so until the item leaves or is replaced, or a late outcome settles it:
+  // applied, `sent`; proven never applied, `failed`, its controls and Retry back. A `failed` with no answer to send again:
+  // the request was sent again under a new event, which is read afresh for the person to answer (`REQUEST_CHANGED`).
   deliveries: ReadonlyMap<AttentionId, Delivery>;
   deliver(item: AttentionItem, answer: RequestAnswer, presented?: EventId | null): Promise<Outcome>; // the card's submit: the session's port (`connectAnswers`), its outcome, the receipt
-  // RW1: an answer sent by another path (the hover preview's) that main could not confirm, held as `deliver` holds its own;
-  // nothing for an incarnation the list has replaced, or over an answer of this store's in flight or held
-  holdUnconfirmed(item: AttentionItem, detail: string): void;
   // UX wave U1b M3 (the architect's ruling of 2026-11-15): the test reset's (`fillStores`), which no `setState` reaches:
   // the answers held in flight, so a case that left one out keeps no later case's answer from being sent. The app never
   // calls it.
@@ -100,13 +100,20 @@ export type Receipt = { answers: Record<string, string> } | { dismissed: true } 
 // were: an item's id names its request alone, and a replacement under the same request id must never take the old answer.
 export type Delivery =
   | { phase: 'answering' | 'sent' | 'not_pending' | 'closed' }
-  | { phase: 'failed'; detail: string | null; answer: RequestAnswer; presented?: EventId | null }
+  | { phase: 'failed'; detail: string | null; answer: RequestAnswer | null; presented?: EventId | null }
   | { phase: 'unconfirmed'; detail: string };
 export type Outcome = 'delivered' | 'not_pending' | 'write_failed' | 'unconfirmed';
 /** RW1: main's refusal for a bound remote answer whose result it could not resolve: it may or may not have been applied. */
 export const ANSWER_UNCONFIRMED = 'answer-unconfirmed';
-export const unconfirmedOf = (result: CommandResult<'session.answer'>): string | null =>
-  !result.ok && (result.error.issues as { refusal?: unknown } | undefined)?.refusal === ANSWER_UNCONFIRMED ? result.error.message : null;
+/** RW1: main's refusal of an answer whose request the machine has sent again under another event than the one answered. */
+export const REQUEST_CHANGED = 'request-changed';
+/** RW1: how long an answer to another machine is waited on before its card says it is unconfirmed: past main's own bound
+ * on sending it, so an answer never sent says so first. Main answers at the outcome, however late. */
+export const ANSWER_CONFIRM_MS = REMOTE_ACT_PENDING_MS + 5_000;
+const refusalOf = (result: CommandResult<'session.answer'>): string | null => {
+  const refusal = result.ok ? undefined : (result.error.issues as { refusal?: unknown } | undefined)?.refusal;
+  return typeof refusal === 'string' ? refusal : null;
+};
 export const NOT_PENDING_MS = 2_000;
 /** What a card says while its answer was too late (`not_pending`), and, after (decision 8a), its question's receipt: the
  * race's own words for the same fact (`lane-a/race.ts`; the word cut, N107). */
@@ -121,9 +128,12 @@ export interface Settling { id: AttentionId; call: ToolUseId | null; agentId: Ag
 export interface AnswerPort {
   send(item: AttentionItem, answer: RequestAnswer, presented?: EventId | null): Promise<CommandResult<'session.answer'>>; // RW1: `presented`, the event answered
   terminalOnly(item: AttentionItem): boolean; // a request the terminal alone answers now: answered elsewhere puts it back to pending
+  reload(item: AttentionItem): void; // RW1: reads the item's request again (`loadRequest` with the card's client)
+  // RW1: what a card says of an answer unsettled past ANSWER_CONFIRM_MS, for a lane B session on another machine; null: no such bound
+  unconfirmedWords(item: AttentionItem): string | null;
 }
 const NOT_CONNECTED: CommandResult<'session.answer'> = { ok: false, error: ipcError('internal', 'No answer path is connected') };
-const NO_PORT: AnswerPort = { send: () => Promise.resolve(NOT_CONNECTED), terminalOnly: () => false };
+const NO_PORT: AnswerPort = { send: () => Promise.resolve(NOT_CONNECTED), terminalOnly: () => false, reload: () => {}, unconfirmedWords: () => null };
 let answerPort: AnswerPort = NO_PORT;
 /** Gives the store its answer path; the returned function takes it back. */
 export function connectAnswers(port: AnswerPort): () => void {
@@ -470,12 +480,6 @@ export function createAttentionStore() {
         else settling.delete(appSessionId);
         set({ settling });
       },
-      holdUnconfirmed(item, detail) {
-        if (replacedSince(item) || answering.has(item.id)) return;
-        const held = get().deliveries.get(item.id);
-        if (held !== undefined && held.phase !== 'failed') return;
-        set({ deliveries: new Map(get().deliveries).set(item.id, { phase: 'unconfirmed', detail }) });
-      },
       forgetAnswersInFlight() {
         answering.clear();
       },
@@ -487,21 +491,40 @@ export function createAttentionStore() {
         const held = get().deliveries.get(item.id);
         if (held !== undefined && held.phase !== 'failed') return Promise.resolve(held.phase === 'sent' ? 'delivered' : held.phase === 'unconfirmed' ? 'unconfirmed' : 'not_pending'); // answered already
         const entry: Delivery = { phase: 'answering' };
+        let mine: Delivery | null = entry; // this answer's entry as it last wrote it
+        const owns = () => mine !== null && get().deliveries.get(item.id) === mine;
         const write = (next: Delivery | null) => {
-          if (get().deliveries.get(item.id) !== entry) return; // the item left the list meanwhile, and its entry with it
+          if (!owns()) return; // the item left the list meanwhile, and its entry with it
           const deliveries = new Map(get().deliveries);
           if (next === null) deliveries.delete(item.id);
           else deliveries.set(item.id, next);
+          mine = next;
           set({ deliveries });
         };
         set({ deliveries: new Map(get().deliveries).set(item.id, entry) });
         const departed = departuresOf(item.appSessionId);
         const ticket = {};
-        const sent = (async (): Promise<Outcome> => {
-          const result = await answerPort.send(item, answer, presented);
-          if (answering.get(item.id)?.ticket === ticket) answering.delete(item.id); // a replacement's answer may be out by now
-          const unconfirmed = unconfirmedOf(result);
-          const outcome: Outcome = result.ok ? result.value.outcome : unconfirmed !== null ? 'unconfirmed' : 'write_failed';
+        // `late`: past the bound, the card saying it is unconfirmed
+        const conclude = (result: CommandResult<'session.answer'>, late: boolean): Outcome => {
+          const refusal = refusalOf(result);
+          // Past the bound only a result that says what became of the answer changes the card: a failure that names no
+          // refusal (a broken call) proves nothing, and a Retry of an answer already applied would be a second one.
+          if (!result.ok && (refusal === ANSWER_UNCONFIRMED || (late && refusal === null))) {
+            if (!late) write({ phase: 'unconfirmed', detail: result.error.message });
+            return 'unconfirmed';
+          }
+          if (refusal === REQUEST_CHANGED && !result.ok) {
+            // the request stands under a new event: the one shown is dropped and read again, and the person answers that
+            if (!owns()) return 'write_failed';
+            write({ phase: 'failed', detail: result.error.message, answer: null });
+            const requests = new Map(get().requests);
+            requests.delete(item.id);
+            reads.delete(item.id);
+            set({ requests });
+            answerPort.reload(item);
+            return 'write_failed';
+          }
+          const outcome: Outcome = result.ok ? result.value.outcome : 'write_failed';
           const call = questionCall(item);
           // its session has not left this window meanwhile, nor (RW1) has its item been replaced by a later incarnation, whose
           // row a receipt of this answer must not speak for
@@ -525,9 +548,21 @@ export function createAttentionStore() {
                 if (get().deliveries.get(item.id) === said) set({ deliveries: new Map(get().deliveries).set(item.id, { phase: 'closed' }) });
               }, NOT_PENDING_MS);
             }
-          } else if (unconfirmed !== null) write({ phase: 'unconfirmed', detail: unconfirmed });
-          else write({ phase: 'failed', detail: result.ok ? null : result.error.message, answer, ...(presented !== undefined && { presented }) });
+          } else write({ phase: 'failed', detail: result.ok ? null : result.error.message, answer, ...(presented !== undefined && { presented }) });
           return outcome;
+        };
+        const sent = (async (): Promise<Outcome> => {
+          const sending = answerPort.send(item, answer, presented);
+          const words = answerPort.unconfirmedWords(item);
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const overdue = words === null ? null : new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ANSWER_CONFIRM_MS)));
+          const result = await (overdue === null ? sending : Promise.race([sending, overdue]));
+          clearTimeout(timer);
+          if (answering.get(item.id)?.ticket === ticket) answering.delete(item.id); // a replacement's answer may be out by now
+          if (result !== null) return conclude(result, false);
+          write({ phase: 'unconfirmed', detail: words! });
+          void sending.then((settled) => conclude(settled, true), (error: unknown) => console.warn(`[attention] the answer to ${item.id} stays unconfirmed`, error));
+          return 'unconfirmed';
         })();
         answering.set(item.id, { incarnation: incarnationOf(item), ticket, promise: sent });
         return sent;

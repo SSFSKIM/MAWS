@@ -61,6 +61,8 @@ export function refusalResult(name: CommandName, machine: string, code: string):
     if (code === 'not-offered') return failure('internal', `Not answered: update MAWS on ${machine} to verify this request`, { refusal: code });
     // Keep the reason for the adapter: a refusal after acknowledgement can be an older engine host.
     if (code === 'unavailable') return failure('host_unavailable', `Not answered: the session on ${machine} is unavailable`, { refusal: code });
+    // Every refusal keeps its code: it is the card's proof that an answer it showed unconfirmed was never applied.
+    if (!today.ok) return failure(today.error.code, today.error.message, { refusal: code });
   }
   if (today.ok || ACT_WORDS[name] === undefined) return today;
   return failure(today.error.code, refusalWords(name, machine, code), { refusal: code });
@@ -115,7 +117,6 @@ function unconfirmedAnswer(machine: string): CommandResult<CommandName> {
 
 /** The renderer's answer at the pending bound, for an act the channel carried whose outcome hasn't come. */
 export function pendingResult(name: CommandName, machine: string): CommandResult<CommandName> {
-  if (name === 'session.answer') return unconfirmedAnswer(machine);
   return failure('timeout', isMessage(name) ? `${machine} took the message but hasn’t confirmed it; check the transcript` : `${machine} took the request but hasn’t confirmed it`);
 }
 

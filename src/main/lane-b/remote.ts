@@ -27,8 +27,9 @@
 // - Sends (`session.send`, `session.steer`) go one at a time per session: the next act is made at the one before's
 //   outcome or at the pending bound, at most `sendQueueMax` waiting; an interrupt or an answer never waits behind them.
 // - The pending bound. Every act answers at its outcome (./remote-outcomes.ts), never earlier, or at `sendPendingMs` from
-//   its turn at the latest: an act the channel carried and whose answer was lost is queried by the link up to RL4's
-//   horizon, so the renderer is answered `timeout` with the pending words, the act goes on querying and its late outcome
+//   its turn at the latest (an answer alone stays out past it, to its outcome: the window bounds that wait itself, and
+//   settles its card by the late one): an act the channel carried and whose answer was lost is queried by the link up to
+//   RL4's horizon, so the renderer is answered `timeout` with the pending words, the act goes on querying and its late outcome
 //   is logged. An act never put on a channel is past the bound only until the link's own hold ends it (`refused
 //   offline`: A4's "Not sent").
 // - Substitutes for two reads the pane makes that no offer row carries: `attention.request` from `session.pendingRequest`;
@@ -1022,7 +1023,9 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     const make = async (args: Fields, requires: boolean) => {
       const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: deadline, ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
       const accepted = acceptance(handle);
-      const result = await settle(link, name, handle, deadline, app);
+      // RW1: an answer stays out to its outcome, however late the ledger gives it: the window bounds its own wait and shows
+      // the answer unconfirmed (the renderer's stores/attention.ts), and only this result can settle what it shows
+      const result = answering ? outcomeAsResult(name, link.name, await handle.outcome) : await settle(link, name, handle, deadline, app);
       accepted.off();
       // U4b (decision 14): the endpoint accepted it and the engine host then refused it `unavailable`, which a host has no
       // handler for: an earlier host still serving the session; the endpoint's own `unavailable` comes in place of the `ack`
@@ -1040,6 +1043,14 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     // RW1: a bound Stop the engine host refused at its claim (`context`) or a step of its stop (`stale-stop`), after this
     // device's check: nothing written to the engine, the turn not known to have ended (`unconfirmedStop`)
     if (bound && (refusal === 'context' || refusal === STALE_STOP)) return unconfirmedStop(link, refusal);
+    // RW1: the request was sent again under a new event id after the read above: refused at the engine host's claim, or
+    // found at its write, which says `not_pending` as it does for one answered elsewhere, so the request is read once more
+    if (answering && refusal === 'digest-mismatch') return requestChanged(link);
+    if (answering && result.ok && record(result.value)?.outcome === 'not_pending') {
+      const again = await dispatchOverLink(link, 'session.pendingRequest', { appSessionId: app, requestId: fields.requestId });
+      const event = again.ok ? (again.value as { event: SessionEvent | null }).event : null;
+      if (event !== null && event.id !== fields.presentedEventId) return requestChanged(link);
+    }
     // m8-3 review round 2: only when the channel it went on lists no `rl2.upload-blocks`; any other not-offered is the send's error
     if (blocks && refusal === 'not-offered' && link.peerCapabilities() !== null && !peerLists(link, 'rl2.upload-blocks') && now() < deadline) {
       deps.log(`lane B: session.send on ${link.name}/${app}: the channel it went on lists no rl2.upload-blocks; sent again with the uploads as their mentions alone`);
