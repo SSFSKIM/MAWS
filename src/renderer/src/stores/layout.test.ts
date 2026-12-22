@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { EMPTY_STRIP, EMPTY_TAB_SET, LAYOUT_DEFAULTS, NO_PROJECT, storedMain, type LayoutMainV1, type Strip, type TabSet } from '@shared/ipc/schema/layout';
 import { fakeClient } from '../../../../test/support/fake-client';
@@ -216,6 +216,48 @@ describe('layout store actions', () => {
     const before = store.getState().regions;
     store.getState().revealMain();
     expect(store.getState().regions).toBe(before);
+  });
+
+  describe('in a window so narrow that the right sidebar is a sheet over the main area', () => {
+    const B = at('app-b' as AppSessionId);
+    const width = window.innerWidth;
+    beforeEach(() => void (window.innerWidth = 650));
+    afterEach(() => void (window.innerWidth = width));
+    // A's space and B's, each with a tool in view in its open sidebar, A's shown
+    const two = () => {
+      const store = createLayoutStore();
+      for (const session of [B, A]) {
+        store.getState().openSession(session);
+        store.getState().placeTab(session, { id: `t-${session}`, kind: 'tool', toolId: 'terminal', pinned: false }, { place: 'side' }, true);
+      }
+      return store;
+    };
+
+    it('a visit for something in a chat closes the sheet over it, and a plain visit leaves the space as it was', () => {
+      const store = two();
+      store.getState().openSession(B);
+      expect(store.getState().regions.panel.collapsed).toBe(false);
+      store.getState().goToChat(B);
+      expect(store.getState().regions.panel.collapsed).toBe(true);
+      expect(surfaceTabs(store.getState(), B).map((tab) => tab.id), 'its tab kept, to come back with it').toEqual([`t-${B}`]);
+      store.getState().goToChat(A);
+      expect([store.getState().shown, store.getState().regions.panel.collapsed]).toEqual([A, true]);
+    });
+
+    it('a visit for a chat in the sidebar opens it there', () => {
+      const store = two();
+      store.getState().openTab({ kind: 'diagnostics' });
+      store.getState().moveTo(chatId(A), { place: 'side' });
+      store.getState().setPanel({ collapsed: true });
+      store.getState().goToChat(A);
+      expect(store.getState().regions.panel.collapsed).toBe(false);
+    });
+
+    it('an open sidebar with nothing in it, which covers nothing, stays open', () => {
+      const store = createLayoutStore();
+      store.getState().goToChat(A);
+      expect(store.getState().regions).toBe(LAYOUT_DEFAULTS.regions);
+    });
   });
 
   it('opening the Overview docks a floating panel', () => {
@@ -776,6 +818,29 @@ describe('an open that lands in another session’s space', () => {
     off();
     store.getState().openTab(file);
     expect(told).toEqual([B]);
+  });
+});
+
+describe('an unstarted chat that began on another machine', () => {
+  const B = at('app-b' as AppSessionId);
+  const R = addressOf(OTHER_MACHINE, 'spawned' as AppSessionId);
+
+  it('hands its space to the session, and leaves what is shown and the page over it', () => {
+    const store = createLayoutStore();
+    store.setState({ hydrated: true });
+    const { openSession, placeTab, openDestination, handOver } = store.getState();
+    openSession(A);
+    placeTab(A, { id: 't1', kind: 'tool', toolId: 'terminal', pinned: false }, { place: 'side' }, true);
+    openSession(B);
+    openDestination({ kind: 'customize', view: 'mine', show: 'skills' });
+    const { main, regions, destination } = store.getState();
+    handOver(A, R);
+    expect(store.getState()).toMatchObject({ shown: B, recent: [B, R] });
+    expect([store.getState().main, store.getState().regions, store.getState().destination]).toEqual([main, regions, destination]);
+    expect([tabsIn(store, R), store.getState().panelTabsOf(R).map((tab) => tab.id), store.getState().spaces.has(A)]).toEqual([[chatId(R)], ['t1'], false]);
+    const keys = [...storedLayout(store.getState()).keys()];
+    expect(keys).toContain(`space.${R}`);
+    expect(keys.filter((key) => key.includes(A))).toEqual([]);
   });
 });
 

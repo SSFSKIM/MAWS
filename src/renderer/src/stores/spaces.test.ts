@@ -3,12 +3,13 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import type { PanelTabRef, TabRef } from '@shared/ipc/schema/layout';
+import { addressOf } from '@shared/machine/address';
 import { RECENT_MAX, toMain, toSide } from '@shared/layout/spaces';
-import { at, TEST_MACHINE as M } from '../../../../test/support/machine';
+import { at, OTHER_MACHINE, TEST_MACHINE as M } from '../../../../test/support/machine';
 import { sideGroups, surfaceTabs } from '../panel/surface-model';
 import * as model from './layout-model';
 import {
-  before, chatId, closed, frontIn, heldTabs, heldToolIds, HOME, moved, moveRefusal, openGuest, openSide, placed, placeOfTab, reopened, replacedTool, reveal, settled, shownEverywhere, shownKey, sideInView, sideOf,
+  before, chatId, closed, frontIn, handedOver, heldTabs, heldToolIds, HOME, moved, moveRefusal, openGuest, openSide, placed, placeOfTab, reopened, replacedTool, retargetedAll, reveal, settled, shownEverywhere, shownKey, sideInView, sideOf,
   spaceKeys, stripOfSpace, toolRefs, visit, withoutSession, withoutTools, withSpace, writeMain, writeSpace, type Held, type Place, type SpaceKey,
 } from './spaces';
 import { BLANK } from './spaces-stored';
@@ -194,6 +195,19 @@ describe('another session as a tab (Binding 4)', () => {
     expect([inMain(right), inSide(right)]).toEqual([[chatId(A), 't1'], [chatId(B)]]);
   });
 
+  it('asked for in the place it is in already, comes into view there, the closed sidebar opened, and keeps its spot', () => {
+    const right = space(A, [], [chat(B), tool('s1')]);
+    const shut = writeSpace(right, A, (own) => ({ ...own, panel: { ...own.panel, collapsed: true } }));
+    const shown = sound(openGuest(shut, B, SIDE));
+    expect([inSide(shown), sideInView(shown).map((tab) => tab.id)]).toEqual([[chatId(B), 's1'], [chatId(B)]]);
+    const main = reveal(space(A, [chat(B), tool('m1')]), A, 'm1');
+    const front = sound(openGuest(main, B, MAIN));
+    expect([inMain(front), model.activeTab(front.main)?.id]).toEqual([inMain(main), chatId(B)]);
+    // a spot that is named is a move, within the place too
+    expect(inSide(sound(openGuest(shown, B, { place: 'side', index: 1 })))).toEqual(['s1', chatId(B)]);
+    expect(sideGroups(sound(openGuest(shown, B, { place: 'side', group: 'lower' })), A).lower?.shown?.id).toBe(chatId(B));
+  });
+
   it('of the space’s own session is its own chat, brought forward', () => {
     const state = space(A, [tool('t1')]);
     const next = openGuest(state, A);
@@ -275,6 +289,14 @@ describe('a tool shown in every session (D-10, with its place)', () => {
     expect([placeOfTab(off, B, 't1'), placeOfTab(off, A, 't1')]).toEqual(['side', null]); // it stays where the person was
   });
 
+  it('kept in the home space alone again, stands in its empty main area as the same tab', () => {
+    const on = shownEverywhere(space(null, [tool('t1')]), HOME, 't1', true);
+    const right = sound(moved(on, 't1', SIDE));
+    expect([inMain(right), right.panelPinned.map((ref) => ref.id)]).toEqual([[], ['t1']]);
+    const off = sound(shownEverywhere(right, HOME, 't1', false));
+    expect([model.allTabs(off.main), inSide(off), off.panelPinned, off.mainPins]).toEqual([[tool('t1')], [], [], []]);
+  });
+
   it('from the main area: in the main area of every space, and of one made later', () => {
     const state = space(B, [], [], space(A, [tool('t1')]));
     const on = sound(shownEverywhere(state, A, 't1', true));
@@ -342,12 +364,106 @@ describe('closing and Reopen closed tab, in the space', () => {
     expect([inMain(sound(shown)), inSide(shown), sideInView(shown).map((tab) => tab.id)]).toEqual([[chatId(A)], ['m1'], ['m1']]);
   });
 
+  it('brings a tab of the sidebar’s lower group back into that group at its spot, and above once the group is gone', () => {
+    const upper = space(A, [], [tool('s1'), tool('s2'), tool('l1'), tool('l2')]);
+    const state = sound(moved(moved(upper, 'l1', { place: 'side', group: 'lower' }), 'l2', { place: 'side', group: 'lower' }));
+    const rows = (held: Held) => [sideGroups(held, A).upper.tabs.map((ref) => ref.id), sideGroups(held, A).lower?.tabs.map((ref) => ref.id)];
+    const back = sound(reopened(closed(state, A, 'l1'), A)!.state);
+    expect([rows(back), sideGroups(back, A).lower?.shown?.id]).toEqual([[['s1', 's2'], ['l1', 'l2']], 'l1']);
+    expect(rows(sound(reopened(closed(state, A, 's2'), A)!.state))).toEqual([['s1', 's2'], ['l1', 'l2']]);
+    const gone = closed(closed(state, A, 'l1'), A, 'l2');
+    expect(rows(sound(reopened(gone, A)!.state))).toEqual([['s1', 's2', 'l2'], undefined]);
+  });
+
   it('keeps ten, and none for a tab closed without a trace', () => {
     let state = space(A);
     for (let i = 0; i < 12; i++) state = closed(placed(state, A, tool(`x${i}`), MAIN), A, `x${i}`);
     expect(closedIn(state)).toEqual(Array.from({ length: 10 }, (_, i) => `x${i + 2}`));
     const quiet = closed(placed(state, A, tool('y'), MAIN), A, 'y', { remember: false });
     expect(closedIn(quiet)).toEqual(closedIn(state));
+  });
+});
+
+describe('a tab that shows something else from now on', () => {
+  const page = (id: string, session = A): TabRef => ({ id: `browser:${session}:${id}`, kind: 'browser', appSessionId: session, browserTabId: id, pinned: false });
+  const shows = (state: Held, from: string, to: string) => sound(retargetedAll(state, page(from).id, { kind: 'browser', appSessionId: A, browserTabId: to }));
+
+  it('stands where it stood, in either place and in its group, in front if it was', () => {
+    const main = shows(space(A, [page('old'), tool('m1')]), 'old', 'new');
+    expect([inMain(main), model.activeTab(main.main)?.id]).toEqual([[chatId(A), page('new').id, 'm1'], 'm1']);
+    const right = reveal(space(A, [], [tool('s1'), page('old'), tool('s2')]), A, page('old').id);
+    const next = shows(right, 'old', 'new');
+    expect([inSide(next), sideInView(next).map((tab) => tab.id)]).toEqual([['s1', page('new').id, 's2'], [page('new').id]]);
+    const below = shows(moved(right, page('old').id, { place: 'side', group: 'lower' }), 'old', 'new');
+    expect(sideGroups(below, A).lower?.tabs.map((ref) => ref.id)).toEqual([page('new').id]);
+  });
+
+  it('goes when the space has a tab of that already, which is in view if this one was', () => {
+    const both = space(A, [page('new'), tool('m1')], [page('old')]);
+    const next = shows(both, 'old', 'new');
+    expect([inMain(next), inSide(next), model.activeTab(next.main)?.id]).toEqual([[chatId(A), page('new').id, 'm1'], [], page('new').id]);
+    expect(model.activeTab(shows(reveal(space(A, [page('old'), page('new'), tool('m1')]), A, 'm1'), 'old', 'new').main)?.id).toBe('m1');
+  });
+});
+
+describe('a space that becomes another session’s', () => {
+  const R = addressOf(OTHER_MACHINE, 'spawned' as AppSessionId);
+  // A with its chat in the split's second pane, tabs in both places and the sidebar's lower group in use
+  const draft = (from: Held = BLANK) => {
+    const tabs = space(A, [tool('m1'), chat(C)], [tool('s1'), tool('l1')], from);
+    const below = moved(tabs, 'l1', { place: 'side', group: 'lower' });
+    return sound(moved(below, chatId(A), { place: 'main', pane: 'other' }));
+  };
+  const named = (state: Held) => JSON.stringify([state.shown, [...state.spaces], state.main, state.recent, [...state.panelBySession], state.panelSurfaces.stacks, state.panelGroups]);
+
+  it('keeps everything where it stands under the other name, and shown', () => {
+    const state = draft(space(B));
+    const next = sound(handedOver(state, A, R));
+    expect([next.shown, next.recent]).toEqual([R, [R, B]]);
+    expect(named(next)).toBe(named(state).replaceAll(A, R));
+    expect(next.regions).toBe(state.regions);
+  });
+
+  it('not shown, stays so; its chat in the sidebar stays there; the tabs other spaces have of it follow', () => {
+    const left = sound(moved(draft(), chatId(A), SIDE));
+    const inHome = space(null, [chat(A)], [], left);
+    const state = closed(space(B, [tool('b1')], [chat(A)], inHome), B, chatId(A));
+    const guest = placed(state, B, chat(A), SIDE);
+    const next = sound(handedOver(guest, A, R));
+    expect([next.shown, next.recent]).toEqual([B, [B, R]]);
+    expect([inSide(next, R), inSide(next, B), inMain(next, HOME)]).toEqual([['s1', 'l1', chatId(R)], [chatId(R)], [chatId(R)]]);
+    expect(closedIn(next, B)).toEqual([chatId(R)]);
+    expect(named(next)).not.toContain(A);
+  });
+
+  it('a chat floating over its split stays in the card, the sidebar it folded still folded', () => {
+    const state = draft();
+    const folded = writeSpace(state, A, (own) => ({ ...own, main: model.floatSplit(own.main, chatId(A), { foldedPanel: true }), panel: { ...own.panel, collapsed: true } }));
+    const next = sound(handedOver(folded, A, R));
+    expect([next.main.floating, next.regions.panel.collapsed]).toEqual([{ sessionTabId: chatId(R), foldedPanel: true }, true]);
+  });
+
+  it('joins the space the session has already, each tab once', () => {
+    const own = space(R, [tool('r1'), chat(A)]);
+    const state = placed(draft(own), A, chat(R), MAIN);
+    const next = sound(handedOver(state, A, R));
+    expect([next.shown, next.recent]).toEqual([R, [R]]);
+    expect([inMain(next), inSide(next)]).toEqual([[chatId(R), 'r1', 'm1', chatId(C)], ['s1', 'l1']]);
+    expect(named(next)).not.toContain(A);
+  });
+
+  // The tool reads a path on its space's machine, which is another one from now on.
+  it('a file open in a tool stays the file of the machine it was opened on, as a tab of its own', () => {
+    const state = { ...draft(), panelParams: { s1: { file: '/r/x/../a.ts', line: 4 }, l1: { file: '/r/b.ts', line: null } } };
+    const next = sound(handedOver(state, A, R));
+    expect(sideOf(next, R).map((ref) => ref.tab)).toEqual([file('/r/a.ts', A, 4), file('/r/b.ts', A)]);
+    expect(sideGroups(next, R).lower?.shown?.id).toBe(file('/r/b.ts').id);
+    // one with unsaved edits is what is made of it for a session that goes, wherever it stands
+    const edited = placed(state, A, file('/r/c.ts', A, 2), SIDE);
+    const left = sound(handedOver(edited, A, R, (tab) => (tab.id === 'l1' ? file('/r/b.ts') : tab.kind === 'file' ? { ...tab, appSessionId: null } : null)));
+    expect(sideOf(left, R).map((ref) => ref.tab)).toEqual([file('/r/a.ts', A, 4), file('/r/b.ts'), file('/r/c.ts', null, 2)]);
+    const here = sound(handedOver(state, A, C));
+    expect(inSide(here, C)).toEqual(['s1', 'l1']);
   });
 });
 
@@ -451,6 +567,8 @@ describe('any order of acts', () => {
       reopen: () => reopened(state, shownKey(state))?.state ?? state,
       everywhere: () => (tabs().length === 0 ? state : shownEverywhere(state, shownKey(state), pick(tabs()), next(2) === 0)),
       gone: () => (next(4) === 0 ? withoutSession(state, pick(sessions), (tab) => (tab.kind === 'file' ? tab : null)) : state),
+      handed: () => { const [from, to] = [pick(sessions), pick(sessions)]; return from === to || next(4) > 0 ? state : handedOver(state, from, to); },
+      retarget: () => (tabs().length === 0 ? state : retargetedAll(state, pick(tabs().filter((id) => !id.startsWith('tool-') && !id.startsWith('session:')).concat('none')), { kind: 'file', path: `/r/${next(6)}.ts`, line: null, appSessionId: null, machine: M })),
       column: () => (next(2) === 0 ? openSide(state, shownKey(state)) : writeSpace(state, shownKey(state), (now) => ({ ...now, panel: { ...now.panel, collapsed: true } }))),
     };
     for (let i = 0; i < 600; i++) {

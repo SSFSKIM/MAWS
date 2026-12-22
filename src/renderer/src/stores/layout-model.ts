@@ -273,14 +273,15 @@ export function withMainPins(main: Strip, pins: readonly PanelTabRef[]): Strip {
 
 // cua #90: tab `id` shows `target` from now on, in its place, with its pin and its being active (an options tab main
 // replaced with a page: the tab it showed is gone, so nothing joins the closed-tab history); the focus stays. A tab not
-// open, or a target open already (an id lives once), leaves the strip as it was.
+// open, or a target open already (an id lives once), leaves the strip as it was. A conversation in the floating card stays in it.
 export function retargetTab(main: Strip, id: string, target: TabTarget): Strip {
   const found = locateTab(main, id);
   if (!found || isOpen(main, tabId(target))) return main;
   return onStrip(main, (v) => {
     const pane = paneAt(v, found.pane);
     const tab = { ...toRef(target), pinned: pane.tabs[found.index].pinned } as TabRef;
-    const retargeted = replaceTab(v, found.pane, found.index, tab);
+    const floating = v.floating?.sessionTabId === id ? { ...v.floating, sessionTabId: tab.id } : v.floating;
+    const retargeted = { ...replaceTab(v, found.pane, found.index, tab), floating };
     if (pane.activeTabId !== id) return retargeted;
     const panes = [...retargeted.panes] as PaneState[];
     panes[found.pane] = { ...panes[found.pane], activeTabId: tab.id };
@@ -383,10 +384,10 @@ export function foldOf(main: Strip): { sessionTabId: string } | null {
 }
 
 // Whether the fold standing in `before` ended with its float in `after` (a dock, Restore split, or any transition that
-// ended the float), rather than by the mark being dropped while the float stays.
+// ended the float), rather than by the mark being dropped while the float stays, or going with it to the tab's new id.
 export function foldEnded(before: Strip, after: Strip): boolean {
   const fold = foldOf(before);
-  return fold !== null && after.floating?.sessionTabId !== fold.sessionTabId;
+  return fold !== null && after.floating?.sessionTabId !== fold.sessionTabId && foldOf(after) === null;
 }
 
 // The fold mark dropped, the float kept (the owner opened the panel: leaving Expand then leaves it as they set it);

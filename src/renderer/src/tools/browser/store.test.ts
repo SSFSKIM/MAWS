@@ -135,6 +135,16 @@ describe('connectBrowser', () => {
     expect(heard).not.toHaveBeenCalled();
   });
 
+  it('the same for an options tab moved to the right sidebar', () => {
+    useLayout.setState({ ...showing(EMPTY_STRIP, A), hydrated: true });
+    const layout = () => useLayout.getState();
+    layout().openTab({ kind: 'browser', appSessionId: A, browserTabId: T1 });
+    layout().moveTo(`browser:${A}:${T1}`, { place: 'side' });
+    fake.event('browser.extensions.reveal', { tabId: T1, show: { kind: 'replacement', tab: browserTab(T2, A) } });
+    expect(layout().panelTabsOf(A).map((tab) => tab.id)).toEqual([`browser:${A}:${T2}`]);
+    expect(layout().panelBySession.get(A)?.activeTabId).toBe(`browser:${A}:${T2}`);
+  });
+
   it('relays a request to show a tab on a surface to every listener until it unsubscribes', () => {
     const heard = vi.fn();
     const off = onShowRequest(heard);

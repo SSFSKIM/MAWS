@@ -10,12 +10,14 @@
 // other space is in `spaces`, which never holds the shown one. A space's side tabs are where they were before spaces: a
 // session's in `panelBySession`, the home space's in `panelHome`, the ones shown in every session in `panelPinned`. The tools
 // shown in every session from the main area are `mainPins`, which every strip holds in its own order (`withMainPins`).
+import { normalizeLexically } from '@shared/files/named';
 import type { AppSessionId } from '@shared/graph/ids';
 import { HOME, RECENT_MAX, sessionOfSpace, spaceKeyOf, toMain, toSide, type SpaceKey } from '@shared/layout/spaces';
 import {
-  EMPTY_STRIP, LAYOUT_DEFAULTS, tabId as idOf, type ClosedTab, type LayoutRegions, type MainTabRef, type PanelTabRef, type PanelWidths, type Strip, type TabRef,
+  EMPTY_STRIP, LAYOUT_DEFAULTS, tabId as idOf, type ClosedTab, type LayoutRegions, type MainTabRef, type PanelTabRef, type PanelWidths, type Strip, type TabRef, type TabTarget,
 } from '@shared/ipc/schema/layout';
-import { groupOf, sideGroups, surfaceRefs, surfaceScope, surfaceTabs, valuesOf, type ScopeValues, type SideGroupName, type SideGroups } from '../panel/surface-model';
+import { machineOf } from '@shared/machine/address';
+import { groupOf, sideGroups, surfaceRefs, surfaceScope, surfaceTabs, valuesOf, type ScopeValues, type SideGroup, type SideGroupName, type SideGroups } from '../panel/surface-model';
 import * as model from './layout-model';
 import { groupsAfterMove, liveGroups, placedBelow, renamedIn, repairedScopes, sameRefs, scopePatch, withStacks } from './side-scopes';
 import type { LayoutState } from './layout';
@@ -113,16 +115,25 @@ const lastInMain = (state: Held, key: SpaceKey, id: string): boolean => {
   return tabs.length === 1 && tabs[0]!.id === id;
 };
 
-/** The tab in front in a place: the main area's focused pane's, or the side column's upper group's (else its lower one's). */
-export function frontIn(state: Held, place: PlaceName, key: SpaceKey = shownKey(state)): TabRef | null {
+/** The spaces with the group of the shown right sidebar used last. */
+type InUse = Held & Partial<Pick<LayoutState, 'focusedGroup'>>;
+
+/** The tab in front in a place: the main area's focused pane's, or the right sidebar's in the group used last (the upper one, in a space not shown); none of a shown sidebar that is closed. */
+export function frontIn(state: InUse, place: PlaceName, key: SpaceKey = shownKey(state)): TabRef | null {
   if (place === 'main') return model.activeTab(stripOfSpace(state, key) ?? EMPTY_STRIP);
   const groups = sideGroups(state, sessionOfSpace(key));
-  const shown = groups.hidden ? null : (groups.upper.shown ?? groups.lower?.shown ?? null);
+  const here = key === shownKey(state);
+  if (groups.hidden || (here && state.regions.panel.collapsed)) return null;
+  const used = here && state.focusedGroup === 'lower' ? groups.lower?.shown : undefined;
+  const shown = used ?? groups.upper.shown ?? groups.lower?.shown ?? null;
   return shown === null ? null : toMain(shown);
 }
 
-/** The tabs in view in the shown space's right sidebar, the upper group's first; none while it is closed. */
-export const sideInView = (state: Held): TabRef[] => (state.regions.panel.collapsed ? [] : surfaceTabs(state, state.shown).map(toMain));
+/** The tabs in front in a space's right sidebar (the shown one's), the upper group's first; none while it is closed. */
+export function sideInView(state: Held, key: SpaceKey = shownKey(state)): TabRef[] {
+  const panel = key === shownKey(state) ? state.regions.panel : state.spaces.get(key)?.panel;
+  return panel?.collapsed ? [] : surfaceTabs(state, sessionOfSpace(key)).map(toMain);
+}
 
 /** The tab in front of each pane of the main area, the focused pane's first; the pane that has yielded into the floating card among them. */
 export function mainInView({ main }: Pick<Held, 'main'>): TabRef[] {
@@ -192,8 +203,8 @@ export function withScopes<S extends Held>(state: S, entries: Iterable<[AppSessi
   return { ...state, ...patch, panelSurfaces: withStacks(state.panelSurfaces, stacks) };
 }
 
-/** A space's side tabs written (`tabs`: its whole list, the ones shown in every session among them), every scope the write reaches repaired. */
-export function writeSide<S extends Held>(state: S, key: SpaceKey, tabs: readonly PanelTabRef[], group: SideGroupName = 'upper'): S {
+/** A space's side tabs written (`tabs`: its whole list, the ones shown in every session among them), every scope the write reaches repaired. `renamed`: the tabs that took another's place under an id of their own, when the lists alone do not say so (`renamedIn`). */
+export function writeSide<S extends Held>(state: S, key: SpaceKey, tabs: readonly PanelTabRef[], group: SideGroupName = 'upper', renamed = renamedIn(surfaceRefs(state, sessionOfSpace(key)), tabs)): S {
   const session = sessionOfSpace(key);
   const before = surfaceRefs(state, session);
   const pinned = tabs.filter((ref) => ref.pinned);
@@ -202,7 +213,6 @@ export function writeSide<S extends Held>(state: S, key: SpaceKey, tabs: readonl
   let next: S = { ...state, panelPinned };
   if (session === null) next = { ...next, panelHome: sameRefs(state.panelHome, own) ? state.panelHome : own };
   else next = { ...withSpace(next, key), panelBySession: new Map(state.panelBySession).set(session, { tabs: own, activeTabId: state.panelBySession.get(session)?.activeTabId ?? null }) };
-  const renamed = renamedIn(before, tabs);
   const repaired = repairedScopes(state, next, renamed);
   return withScopes(next, group === 'lower' ? placedBelow(state, next, repaired, session, before, renamed) : repaired);
 }
@@ -238,14 +248,15 @@ export const withShare = <S extends Held>(state: S, session: AppSessionId | null
   return groups.lower === null ? state : showGroups(state, spaceKeyOf(session), { ...groups, lower: { ...groups.lower, share } });
 };
 
-/** The next or previous tab of the upper group in view (the lower group's, when the upper one has none beside it). */
-export function cycledSide<S extends Held>(state: S, delta: 1 | -1): S {
+/** The next or previous tab of the group used last. */
+export function cycledSide<S extends InUse>(state: S, delta: 1 | -1): S {
   const key = shownKey(state);
+  const front = frontIn(state, 'side');
+  if (front === null) return state;
   const groups = sideGroups(state, state.shown);
-  const group = groups.lower !== null && groups.upper.tabs.length < 2 ? groups.lower : groups.upper;
-  if (groups.hidden || group.shown === null || group.tabs.length < 2) return state;
-  const at = group.tabs.findIndex((ref) => ref.id === group.shown!.id);
-  return showInSide(state, key, group.tabs[(at + delta + group.tabs.length) % group.tabs.length].id);
+  const { tabs } = groupOf(groups, front.id) === 'lower' ? groups.lower! : groups.upper;
+  const at = tabs.findIndex((ref) => ref.id === front.id);
+  return tabs.length < 2 ? state : showInSide(state, key, tabs[(at + delta + tabs.length) % tabs.length].id);
 }
 
 /** A side tab of the main area's kinds taking what an open of it now names (a file's line and session). */
@@ -315,14 +326,19 @@ function pinsInView<S extends Held>(state: S, key: SpaceKey): S {
   return withScopes(state, [[session, { stack: undefined, activeTabId: pin.id, lower: undefined }]]);
 }
 
-/** The space to show when the shown one goes: the session shown before it, else the home space. */
-export const before = (state: Held, leaving: SpaceKey = shownKey(state)): SpaceKey => state.recent.find((id) => id !== leaving) ?? HOME;
+/** The space to show when the shown one goes: the session shown before it that is not to be `passed` over, else the home space. */
+export const before = (state: Held, leaving: SpaceKey = shownKey(state), passed: (session: AppSessionId) => boolean = () => false): SpaceKey =>
+  state.recent.find((id) => id !== leaving && !passed(id)) ?? HOME;
 
-/** Another session's conversation as a tab of the shown space (Binding 4): once, brought forward or moved when it is there already. The space's own session is its own chat. */
+/** Another session's conversation as a tab of the shown space (Binding 4): once, brought forward when it is there already, or moved when `to` names a spot it is not in. The space's own session is its own chat. */
 export function openGuest<S extends Held>(state: S, session: AppSessionId, to?: Place): S {
   const key = shownKey(state);
   const id = chatId(session);
-  if (placeOfTab(state, key, id) !== null) return to === undefined ? reveal(state, key, id) : moved(state, id, to);
+  const place = placeOfTab(state, key, id);
+  if (place !== null) {
+    const there = to === undefined || (to.place === place && to.index == null && (to.place === 'main' ? to.pane : to.group) === undefined);
+    return there ? reveal(state, key, id) : moved(state, id, to);
+  }
   return placed(state, key, model.toRef({ kind: 'session', appSessionId: session }), to ?? { place: 'main' });
 }
 
@@ -436,7 +452,8 @@ export function shownEverywhere<S extends Held>(state: S, key: SpaceKey, id: str
   }
   const list = surfaceRefs(state, sessionOfSpace(key)).map((ref) => (ref.id === id ? { ...ref, pinned: on } : ref));
   const written = writeSide(state, key, [...list.filter((ref) => ref.pinned), ...list.filter((ref) => !ref.pinned)]);
-  return on ? spaceKeys(written).reduce<S>(pinsInView, written) : written;
+  // kept in the home space alone, it is a tab of its own there, which an empty main area takes
+  return on ? spaceKeys(written).reduce<S>(pinsInView, written) : settled(written, key);
 }
 
 // ---- closing and dropping --------------------------------------------------------------------------------------------------------------
@@ -452,10 +469,12 @@ export function closed<S extends Held>(state: S, key: SpaceKey, id: string, { re
 }
 
 function entryOf(state: Held, key: SpaceKey, tab: TabRef, params: unknown): ClosedTab {
-  const at = model.locateTab(stripOfSpace(state, key) ?? EMPTY_STRIP, tab.id);
+  const inMain = model.locateTab(stripOfSpace(state, key) ?? EMPTY_STRIP, tab.id);
   const held = params === undefined ? {} : { params };
-  if (at !== null) return { tab, place: 'main', ...at, ...held };
-  return { tab, place: 'side', pane: 0, index: surfaceRefs(state, sessionOfSpace(key)).findIndex((ref) => ref.id === tab.id), ...held };
+  if (inMain !== null) return { tab, place: 'main', ...inMain, ...held };
+  const { upper, lower } = sideGroups(state, sessionOfSpace(key));
+  const at = (group: SideGroup | null) => group?.tabs.findIndex((ref) => ref.id === tab.id) ?? -1;
+  return at(lower) === -1 ? { tab, place: 'side', pane: 0, index: at(upper), ...held } : { tab, place: 'side', pane: 1, index: at(lower), ...held };
 }
 
 /** The tab closed last in a space back where it was; a tool comes back in that space alone. Null when the space has none. */
@@ -466,8 +485,14 @@ export function reopened<S extends Held>(state: S, key: SpaceKey): { state: S; e
   const next = writeMain(state, key, () => rest);
   if (placeOfTab(next, key, entry.tab.id) !== null) return { state: reveal(next, key, entry.tab.id), entry };
   const tab = entry.tab.kind === 'tool' ? { ...entry.tab, pinned: false } : entry.tab;
-  const to: Place = entry.place === 'main' ? (entry.pane < rest.panes.length ? { place: 'main', pane: entry.pane, index: entry.index } : { place: 'main', pane: 0 }) : { place: 'side', index: entry.index };
-  return { state: placed(next, key, tab, to), entry };
+  return { state: placed(next, key, tab, spotOf(next, key, entry)), entry };
+}
+
+// Where a closed tab stood; the end of the first pane, or of the upper group, once its own pane or group is gone.
+function spotOf(state: Held, key: SpaceKey, { place, pane, index }: ClosedTab): Place {
+  if (place === 'main') return pane < (stripOfSpace(state, key) ?? EMPTY_STRIP).panes.length ? { place, pane, index } : { place, pane: 0 };
+  if (pane === 0) return { place, group: 'upper', index };
+  return sideGroups(state, sessionOfSpace(key)).lower === null ? { place, group: 'upper' } : { place, group: 'lower', index };
 }
 
 /** The panel host's barrier: a restored tool's tab under the id and declaration of the instance that takes it, where it stands. */
@@ -492,6 +517,81 @@ export function withoutTools<S extends Held>(state: S, ids: ReadonlySet<string>,
     for (const key of spaceKeys(next)) if (placeOfTab(next, key, id) !== null) next = lifted(next, key, id);
   }
   return next === state ? state : settledAll(next);
+}
+
+// ---- a tab, and a space, that become another ------------------------------------------------------------------------------------------------
+
+/** Tab `id` of a space shows `target` from now on, where it stands and in front if it was. A space that has a tab of `target` keeps that one alone, in view if this one was. */
+export function retargeted<S extends Held>(state: S, key: SpaceKey, id: string, target: TabTarget): S {
+  const tab = model.toRef(target);
+  const place = placeOfTab(state, key, id);
+  if (place === null || tab.id === id) return state;
+  if (placeOfTab(state, key, tab.id) !== null) {
+    const inFront = [...mainInView({ main: stripOfSpace(state, key) ?? EMPTY_STRIP }), ...sideInView(state, key)].some((front) => front.id === id);
+    const alone = lifted(state, key, id);
+    return inFront ? reveal(alone, key, tab.id) : alone;
+  }
+  if (place === 'main') return writeMain(state, key, (main) => model.retargetTab(main, id, target));
+  const list = surfaceRefs(state, sessionOfSpace(key)).map((ref) => (ref.id === id ? toSide(tab) : ref));
+  return writeSide(state, key, list, 'upper', new Map([[id, tab.id]]));
+}
+
+/** `retargeted` in every space. */
+export const retargetedAll = <S extends Held>(state: S, id: string, target: TabTarget): S =>
+  settledAll(spaceKeys(state).reduce<S>((next, key) => retargeted(next, key, id, target), state));
+
+/**
+ * The space of `from` as the space of `to`, the session it turned out to be: its own chat, every tab where it stands, its
+ * sidebar, its place among the sessions shown, and the tabs other spaces have of it. What is shown stays, under its new
+ * name. A space `to` has already keeps its arrangement, and takes the tabs in at the end of its rows. `keep`: as `withoutSession`'s,
+ * asked of the files alone.
+ */
+export function handedOver<S extends Held>(state: S, from: AppSessionId, to: AppSessionId, keep: (tab: TabRef) => TabRef | null = () => null): S {
+  let next = machineOf(from) === machineOf(to) ? state : withOwnFiles(state, from, keep);
+  for (const key of spaceKeys(next)) {
+    next = retargeted(next, key, chatId(from), { kind: 'session', appSessionId: to });
+    if (stripOfSpace(next, key)?.closedTabs.some(({ tab }) => tab.id === chatId(from))) {
+      const chat = model.toRef({ kind: 'session', appSessionId: to });
+      next = writeMain(next, key, (main) => ({ ...main, closedTabs: main.closedTabs.map((entry) => (entry.tab.id === chatId(from) ? { ...entry, tab: chat } : entry)) }));
+    }
+  }
+  if (stripOfSpace(next, to) !== undefined || sideOf(next, to).length > 0) {
+    const tabs = heldTabs(next).filter(({ space, tab }) => space === from && tab.id !== chatId(to) && !(tab.kind === 'tool' && tab.pinned));
+    const joined = tabs.reduce<S>(
+      (s, { tab, place }) => (placeOfTab(s, to, tab.id) === null ? placed(s, to, tab, { place, index: Number.MAX_SAFE_INTEGER }, false) : s),
+      withSpace(next, to),
+    );
+    return withoutSession(joined.shown === from ? visit(joined, to) : joined, from);
+  }
+  const renamed = <K extends string, V>(entries: Iterable<[K, V]>): [K, V][] => [...entries].map(([key, value]) => [key === from ? (to as string as K) : key, value]);
+  const { stacks } = next.panelSurfaces;
+  return settledAll({
+    ...next,
+    shown: next.shown === from ? to : next.shown,
+    spaces: new Map(renamed(next.spaces)),
+    panelBySession: new Map(renamed(next.panelBySession)),
+    recent: [...new Set(next.recent.map((id) => (id === from ? to : id)))],
+    panelSurfaces: { ...next.panelSurfaces, stacks: Object.fromEntries(renamed(Object.entries(stacks))) },
+    panelGroups: { version: 1, lower: Object.fromEntries(renamed(Object.entries(next.panelGroups.lower))) },
+  });
+}
+
+// The files a space shows, before it becomes another machine's session's. A tool's tab that holds one reads it on its space's
+// machine, so it becomes a tab of the file itself, which names its machine; and one with unsaved edits is what `keep`, which
+// answers for the session going, makes of it.
+function withOwnFiles<S extends Held>(state: S, session: AppSessionId, keep: (tab: TabRef) => TabRef | null): S {
+  return heldTabs(state).reduce<S>((next, { space, place, tab }) => {
+    const params = tab.kind === 'tool' && !tab.pinned ? state.panelParams[tab.id] : undefined;
+    if (space !== session || (tab.kind !== 'file' && !model.paramsHoldFile(params))) return next;
+    const kept = keep(tab);
+    if (tab.kind === 'file') {
+      if (kept?.kind !== 'file') return next;
+      return place === 'main' ? writeMain(next, session, (main) => model.openTab(main, kept, { activate: false })) : withSideTab(next, session, kept);
+    }
+    const { file, line } = params as { file: string; line?: unknown };
+    const own = { kind: 'file', path: normalizeLexically(file), line: typeof line === 'number' ? line : null, appSessionId: session, machine: machineOf(session) } as const;
+    return retargeted(next, session, tab.id, kept?.kind === 'file' ? kept : own);
+  }, state);
 }
 
 /**

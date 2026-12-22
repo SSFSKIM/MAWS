@@ -465,7 +465,7 @@ export const EMPTY_TAB_SET: StoredTabSet = { panes: [{ tabs: [], activeTabId: ''
 // version 3 with exactly one set, under `none` (root UC-14): a value build F (`f1852de3a`) writes itself and reads whole
 // with the schemas above, which this landing does not change.
 
-/** A closed tab, kept for Reopen closed tab: where it stood (`index` null: after the tab in front), and a tool's params. */
+/** A closed tab, kept for Reopen closed tab: where it stood (`pane`: in the right sidebar, 1 is the lower group; `index` in its row, null: after the tab in front), and a tool's params. */
 export interface ClosedTab { tab: TabRef; place: 'main' | 'side'; pane: 0 | 1; index: number | null; params?: unknown }
 /** The strip, as the layout store holds it: a space's main area, with the tabs closed in that space, newest last. */
 export type Strip = TabSet & { closedTabs: ClosedTab[] };

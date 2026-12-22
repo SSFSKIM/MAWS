@@ -222,6 +222,23 @@ describe('shell event subscription', () => {
     expect(stores.sessions.getState().records.get(A)?.archived).toBe(true); // the record stays, archived
   });
 
+  it('goes back past a session archived before it, whose space is kept, to one that is not', async () => {
+    const { fake, stores } = setup();
+    await fake.reply('session.list', { sessions: ['a', 'b', 'c'].map((id) => record(id)), revision: 1 });
+    await fake.reply('session.projects.list', { projects: [project('p1', 0)], revision: 1 });
+    await fake.reply('session.digests', { digests: [] });
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    const [B, C] = [at('b' as AppSessionId), at('c' as AppSessionId)];
+    for (const id of [C, A, B]) stores.layout.getState().openSession(id);
+    fake.event('session.changed', { record: { ...record('b'), archived: true }, cause: 'update', revision: 2 });
+    await vi.waitFor(() => expect(stores.layout.getState().shown).toBe(A));
+    fake.event('session.changed', { record: { ...record('a'), archived: true }, cause: 'update', revision: 3 });
+    await vi.waitFor(() => expect(stores.layout.getState().shown).toBe(C));
+    expect([stores.layout.getState().spaces.has(B), stores.layout.getState().recent]).toEqual([true, [C, A, B]]);
+    fake.event('session.changed', { record: { ...record('c'), archived: true }, cause: 'update', revision: 4 });
+    await vi.waitFor(() => expect(stores.layout.getState().shown).toBeNull());
+  });
+
   it('an archive heard before the layout hydrates leaves the space it was in, kept, once it does', async () => {
     const { fake, stores } = setup();
     await fake.reply('session.list', { sessions: [record('a')], revision: 1 });

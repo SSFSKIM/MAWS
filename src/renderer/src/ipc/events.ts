@@ -130,7 +130,7 @@ export function connectShell(
       if (cause !== 'update' || !record.archived || closed.has(id)) continue;
       if (before.get(id)?.archived === false && after.get(id)?.archived === true) {
         closed.add(id);
-        stores.layout.getState().goBackFrom(id);
+        stores.layout.getState().goBackFrom(id, (other) => sessions().records.get(other)?.archived === true);
       }
     }
   };

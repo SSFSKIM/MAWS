@@ -3,12 +3,14 @@
 // by `createState` and disposed when the tab goes or the surface shows something else.
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TEST_MACHINE } from '../../../../test/support/machine';
+import type { AppSessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import type { EditorHostScope } from '../panel/editor-host';
 import { useLayout } from '../stores/layout';
 import { resetShellStores } from '../test-support/shell-stores';
 import {
-  adoptStagedArtifactEditorState, artifactEditorFor, heldArtifactEditorState, holdArtifactEditorState, registerArtifactEditor, registerArtifactViewCapture,
+  adoptStagedArtifactEditorState, artifactEditorFor, carryArtifactStates, heldArtifactEditorState, holdArtifactEditorState, registerArtifactEditor, registerArtifactViewCapture,
   releaseArtifactEditorState, resetArtifactEditors, stageArtifactEditorState, takeCarriedView, useArtifactEditor, useArtifactViewCapture, useHeldArtifactEditorState,
   type ArtifactEditorHold, type ArtifactEditorProps,
 } from './registry';
@@ -185,6 +187,20 @@ describe('the hand-off of a hold between surfaces', () => {
     await tick();
     expect(e.dispose).not.toHaveBeenCalled();
     expect(e.createState).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes with an artifact’s tab when its space becomes another session’s', async () => {
+    const e = editor();
+    registerArtifactEditor('document', e);
+    const [from, to] = [at('draft' as AppSessionId), addressOf(OTHER_MACHINE, 'spawned' as AppSessionId)];
+    const layout = useLayout.getState();
+    layout.openSession(from);
+    layout.openTab({ kind: 'artifact', artifactId: A, machine: TEST_MACHINE });
+    const held = holdArtifactEditorState({ ...main, space: from }, A, TEST_MACHINE, 'document', artifactEditorFor('document')!);
+    carryArtifactStates(from, to, () => layout.handOver(from, to));
+    expect(heldArtifactEditorState({ ...main, space: to })).toBe(held);
+    await tick();
+    expect(e.dispose).not.toHaveBeenCalled();
   });
 
   it('tells the editor the surface its state moved to (a state that keeps its surface follows it)', () => {

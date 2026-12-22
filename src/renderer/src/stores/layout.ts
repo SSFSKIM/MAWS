@@ -32,8 +32,8 @@ import type { MachineRef } from '@shared/machine/ref';
 import * as model from './layout-model';
 import * as space from './spaces';
 import { sameJson, sameRefs } from './side-scopes';
-import { clampShare, surfaceRefs, surfaceSession, surfaceTabs, type SideGroupName } from '../panel/surface-model'; // UX wave U8b
-import { isWideColumn } from '../app/shell-geometry'; // UX wave U8b
+import { clampShare, groupOf, sideGroups, surfaceRefs, surfaceSession, surfaceTabs, type SideGroupName } from '../panel/surface-model'; // UX wave U8b
+import { isWideColumn, shellGeometry } from '../app/shell-geometry'; // UX wave U8b
 import type { SettingsSection } from '../settings-tab/SettingsView'; // UX wave U7b: a type only, so no view loads with the store
 import { openProjectOf } from './layout-persist';
 import { readLayout, type ReadOptions, type Unstored } from './layout-read';
@@ -57,6 +57,8 @@ export interface LayoutState {
   recent: AppSessionId[];
   // The place the keyboard or a press last was in: the main area, or the right sidebar.
   focusedPlace: space.PlaceName;
+  // The right sidebar's group the keyboard, a press or an act on a tab last was in.
+  focusedGroup: SideGroupName;
   // The tools shown in every session (D-10): from the main area, and from the right sidebar.
   mainPins: PanelTabRef[];
   panelPinned: PanelTabRef[];
@@ -113,8 +115,8 @@ export interface LayoutState {
   goTo(session: AppSessionId | null): void;
   // The session's own chat in view in its space, which is shown: for a visit for something in it (a notification, a link to a message).
   goToChat(session: AppSessionId): void;
-  // The session shown before this one.
-  goBackFrom(session: AppSessionId): void;
+  // The session shown before this one; one that is `passed` over is not gone back to (after an archive, an archived one).
+  goBackFrom(session: AppSessionId, passed?: (session: AppSessionId) => boolean): void;
   // P5 O6 M2 (M6's scene): session tabs take their sessions' titles where they differ (the shell calls it when records
   // change); nothing differs, nothing changes, so nothing is written.
   refreshTabTitles(): void;
@@ -124,7 +126,9 @@ export interface LayoutState {
   rekeyProjects(): void;
   // Closes a tab of the shown space, or of `at`. The own chat never closes. A tool closes through the panel host, which asks it first.
   closeTab(id: string, opts?: { remember?: boolean; at?: space.SpaceKey }): void;
-  retargetTab(id: string, target: TabTarget): void; // cua #90: `model.retargetTab`, wherever the tab is
+  retargetTab(id: string, target: TabTarget): void; // cua #90: the tab shows `target` in its place, wherever it is
+  // An unstarted chat that began on another machine: its space, shown or not, is `to`'s from now on (`space.handedOver`).
+  handOver(from: AppSessionId, to: AppSessionId): void;
   // The tab closed last in the shown space, back where it was; what came back, for the caller to give its focus.
   reopenClosed(): ClosedTab | null;
   // Moves a tab of the shown space, or of `at` (Binding 1): the same tab, in another place. False when the move is refused.
@@ -141,7 +145,7 @@ export interface LayoutState {
   // the split card's float, dock, open and close). They make the same change of the strip; only `showPane` is an act
   // that shows the tabs (`shown`).
   focusPane(i: Pane): void;
-  focusPlace(place: space.PlaceName): void;
+  focusPlace(place: space.PlaceName, group?: SideGroupName): void;
   showPane(i: Pane): void;
   setSplitRatio(r: number): void;
   // P4-B3 (X37): the split's float, `model.floatSplit` / `model.dockSplit`. P4-B3x: `foldPanel`
@@ -162,8 +166,8 @@ export interface LayoutState {
   // P3-G (§D1.1): every writer of the panel's state comes here, which keeps `floating` and `maximized` exclusive and both
   // off while collapsed (`panelAfter`).
   setPanel(patch: Partial<LayoutRegions['panel']>): void;
-  // P3-G (§D1.2): brings the main area back, a maximized or floating panel docking (the Overview opening over main,
-  // attention navigation showing a session's pane).
+  // P3-G (§D1.2): brings the main area back from under the right sidebar: a maximized or floating one docks, and one that
+  // stands as a sheet over a narrow window closes (an open or a visit whose tab stands in main).
   revealMain(): void;
   // P3-G (§D1.5): the floating card's size over a panel tab (its id, or 'summary'), or (P4-B3) the split card's over a
   // main tab (`mainCardKey`); entries of tabs no longer open in a panel list or in main are dropped and at most
@@ -274,6 +278,15 @@ export const tabOnScreen = (state: Pick<LayoutState, 'main' | 'destination'>): T
 // The side column docked: neither maximized nor floating, its width and collapsed as they were.
 const docked = (r: LayoutRegions): LayoutRegions => (r.panel.maximized || r.panel.floating ? { ...r, panel: { ...r.panel, maximized: false, floating: false } } : r);
 
+// The main area with nothing of the right sidebar over it: docked, and closed where the window is so narrow that the shell
+// draws it as a sheet.
+function uncovered(state: Pick<LayoutState, 'regions' | 'panelWidths' | 'shown'> & Parameters<typeof surfaceTabs>[0]): LayoutRegions {
+  const regions = docked(state.regions);
+  const inView = surfaceTabs(state, surfaceSession(state));
+  const { sheet } = shellGeometry(regions, window.innerWidth, inView.length > 0, isWideColumn(inView), state.panelWidths);
+  return sheet ? { ...regions, panel: panelAfter(regions.panel, { collapsed: true }) } : regions;
+}
+
 let quiet = 0;
 /** Runs `run` as something that is not the person's act: a tab it brings to the front closes neither the page nor the dialog. It holds only for what runs synchronously inside it. */
 export function quietly<T>(run: () => T): T {
@@ -326,12 +339,15 @@ export function createLayoutStore() {
     // Every act on the spaces lands here, in one write with what it closes (`also`). U7b (the architect's ruling on M5):
     // while the Overview is over the main region, the side column is docked. The Overview opened over a page docks
     // nothing, so a write that closes the page under it docks the column then.
-    const act = (change: (state: space.Held) => space.Held, also?: Also) => {
+    // `tab`: the tab the act is on, whose group is the one used from now on when it is in the right sidebar.
+    const act = (change: (state: space.Held) => space.Held, also?: Also, tab?: string) => {
       const state = get();
       const docks = also?.destination === null && state.destination !== null && state.overviewOpen;
       const whole = docks ? (s: space.Held) => withRegions(change(s), docked) : change;
       if (!state.hydrated) early.push(whole);
-      const patch = patchOf(state, titled(whole(state)));
+      const next = titled(whole(state));
+      const focusedGroup = (tab === undefined ? null : groupOf(sideGroups(next, next.shown), tab)) ?? state.focusedGroup;
+      const patch = { ...patchOf(state, next), ...(focusedGroup === state.focusedGroup ? null : { focusedGroup }) };
       if (also !== undefined || Object.keys(patch).length > 0) set({ ...patch, ...also });
     };
     // UX wave U7b ("At hydration", rules 1 and 2): what the person did before the layout was read. `pageEarly`: a page
@@ -341,10 +357,10 @@ export function createLayoutStore() {
     // U13a (rule 7; the plan's §C and its table): every act that brings a tab to the front lands here, and nothing else
     // does; it stands for the act, whether or not the spaces change with it. U7b: it closes the page and the dialog in the
     // same write, unless it runs inside `quietly` (an agent's or a mod's act, Interfaces §F).
-    const show = (change: (state: space.Held) => space.Held, also?: Also) => {
+    const show = (change: (state: space.Held) => space.Held, also?: Also, tab?: string) => {
       if (quiet > 0) return act(change);
       if (!get().hydrated) shownEarly = true;
-      act(change, { destination: null, settings: null, ...also });
+      act(change, { destination: null, settings: null, ...also }, tab);
     };
     const withRegions = (state: space.Held, change: (r: LayoutRegions) => LayoutRegions): space.Held => {
       const regions = change(state.regions);
@@ -381,6 +397,7 @@ export function createLayoutStore() {
       spaces: new Map(),
       recent: [],
       focusedPlace: 'main',
+      focusedGroup: 'upper',
       mainPins: [],
       panelPinned: LAYOUT_DEFAULTS.panelPinned,
       panelBySession: new Map(),
@@ -414,7 +431,7 @@ export function createLayoutStore() {
         const live = space.heldToolIds(held);
         const panelParams = Object.fromEntries(Object.entries({ ...held.panelParams, ...get().panelParams }).filter(([id]) => live.has(id)));
         set({ ...held, panelParams, cardsOpen, destination, hydrated: true });
-        read.write(get(), { page: pageEarly || shownEarly }, (unstored) => set({ unstored }));
+        read.write(get(), (unstored) => set({ unstored }));
       },
 
       openTab(ref, opts = {}) {
@@ -431,17 +448,17 @@ export function createLayoutStore() {
       },
       openSession(appSessionId, { here = false } = {}) {
         if (here === false) return get().goTo(appSessionId);
-        show((state) => space.openGuest(state, appSessionId, here === true ? undefined : here), { focusedPlace: here !== true && here.place === 'side' ? 'side' : 'main' });
+        show((state) => space.openGuest(state, appSessionId, here === true ? undefined : here), { focusedPlace: here !== true && here.place === 'side' ? 'side' : 'main' }, space.chatId(appSessionId));
       },
       goTo: (session) => show((state) => space.visit(state, space.spaceKeyOf(session)), session === get().shown ? {} : { focusedPlace: 'main' }),
       goToChat(session) {
         const inSide = space.placeOfTab(get(), session, space.chatId(session)) === 'side';
-        show((state) => space.reveal(space.visit(state, session), session, space.chatId(session)), { focusedPlace: inSide ? 'side' : 'main' });
+        show((state) => space.reveal(space.visit(state, session), session, space.chatId(session)), { focusedPlace: inSide ? 'side' : 'main' }, space.chatId(session));
         if (!inSide) get().revealMain();
       },
-      goBackFrom(session) {
+      goBackFrom(session, passed) {
         // not a visit: a page over the space stays (a session archived from a page's list), and the space under it changes
-        act((state) => (state.shown === session ? space.visit(state, space.before(state, session)) : state), get().shown === session ? { focusedPlace: 'main' } : undefined);
+        act((state) => (state.shown === session ? space.visit(state, space.before(state, session, passed)) : state), get().shown === session ? { focusedPlace: 'main' } : undefined);
       },
       // Called on every records change, so nothing is set (and no subscriber woken) when nothing changes.
       refreshTabTitles() {
@@ -455,21 +472,22 @@ export function createLayoutStore() {
         if (regions !== get().regions) set({ regions });
       },
       closeTab: (id, { remember = true, at } = {}) => act((state) => space.closed(state, at ?? space.shownKey(state), id, { remember })),
-      retargetTab: (id, target) => act((state) => space.spaceKeys(state).reduce((next, key) => space.writeMain(next, key, (main) => model.retargetTab(main, id, target)), state)), // cua #90
+      retargetTab: (id, target) => act((state) => space.retargetedAll(state, id, target)), // cua #90
+      handOver: (from, to) => act((state) => space.handedOver(state, from, to, (tab) => outliving(tab, from))),
       reopenClosed() {
         const back = space.reopened(get(), space.shownKey(get()));
         if (back === null) return null;
         show(() => {
           const { params, tab } = back.entry;
           return params === undefined ? back.state : { ...back.state, panelParams: { ...back.state.panelParams, [tab.id]: params } };
-        }, { focusedPlace: back.entry.place });
+        }, { focusedPlace: back.entry.place }, back.entry.tab.id);
         return back.entry;
       },
       moveTo(id, to, at = space.shownKey(get())) {
         const state = get();
         if (space.placeOfTab(state, at, id) === null || space.moveRefusal(state, id, to.place, at) !== null) return false;
         const move = (s: space.Held) => space.moved(s, id, to, at);
-        if (at === space.shownKey(state)) show(move, { focusedPlace: to.place });
+        if (at === space.shownKey(state)) show(move, { focusedPlace: to.place }, id);
         else act(move); // nothing comes forward for another session's space
         return true;
       },
@@ -483,14 +501,16 @@ export function createLayoutStore() {
         if (get().focusedPlace === 'main') return show(inMain((main) => model.cycleTab(main, delta)));
         show((state) => space.cycledSide(state, delta));
       },
-      activateTab: (id) => show((state) => space.reveal(state, space.shownKey(state), id), { focusedPlace: space.placeOfTab(get(), space.shownKey(get()), id) ?? get().focusedPlace }),
+      activateTab: (id) => show((state) => space.reveal(state, space.shownKey(state), id), { focusedPlace: space.placeOfTab(get(), space.shownKey(get()), id) ?? get().focusedPlace }, id),
       togglePinned: (id) => act(inMain((main) => (model.allTabs(main).some((tab) => tab.id === id && tab.kind === 'tool') ? main : model.togglePinned(main, id)))),
       splitWithActive: () => show(inMain(model.splitWithActive)),
       focusPane(i) {
         if (get().focusedPlace !== 'main') set({ focusedPlace: 'main' });
         act(inMain((main) => model.focusPane(main, i)));
       },
-      focusPlace: (focusedPlace) => get().focusedPlace !== focusedPlace && set({ focusedPlace }),
+      focusPlace(focusedPlace, focusedGroup = get().focusedGroup) {
+        if (get().focusedPlace !== focusedPlace || get().focusedGroup !== focusedGroup) set({ focusedPlace, focusedGroup });
+      },
       showPane: (i) => show(inMain((main) => model.focusPane(main, i)), { focusedPlace: 'main' }),
       setSplitRatio: (r) => act(inMain((main) => model.setSplitRatio(main, r))),
       floatSplit(sessionTabId, opts = {}) {
@@ -517,7 +537,7 @@ export function createLayoutStore() {
 
       setSidebar: (patch) => act((s) => withRegions(s, (r) => ({ ...r, sidebar: { ...r.sidebar, ...(typeof patch === 'function' ? patch(r.sidebar) : patch) } }))),
       setPanel: (patch) => act((s) => withRegions(s, (r) => ({ ...r, panel: panelAfter(r.panel, patch) }))),
-      revealMain: () => act((s) => withRegions(s, docked)),
+      revealMain: () => act((s) => withRegions(s, () => uncovered(s))),
       setFloatingCardSize(key, size) {
         act((s) => withRegions(s, (r) => {
           const live = new Set([SUMMARY_CARD_KEY, ...space.heldTabs(s).flatMap(({ tab }) => [tab.id, mainCardKey(tab.id)])]); // P4-B3: main keys
