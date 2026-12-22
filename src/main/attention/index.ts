@@ -15,6 +15,7 @@ import { appWindows, isAppWindow } from '../windows'; // E2
 import { createNavigationRelay } from './navigation';
 import type { NotificationActions } from './actions';
 import type { RemoteAttention } from '../lane-b/remote-attention';
+import { startModNotices, type ModNoticeDeps } from './mod-notices'; // mod client repair, U4
 import { startNotifier, type NotifierDeps, type NotifierView } from './notifier';
 
 // P5 O3-C (reader R1): the notifier reads the spine through its view (`view`), restored items marked silent in band.
@@ -22,7 +23,7 @@ import { startNotifier, type NotifierDeps, type NotifierView } from './notifier'
 // question sheet's C6.2: `remoteQuestions`, the sheet questions of other machines accounted for (./remote-questions.ts).
 export function startAttention(
   view: NotifierView,
-  deps: { actions?: NotificationActions; settings(): Settings; port: Pick<ClientPort, 'notify' | 'badge' | 'focus'> } & Pick<NotifierDeps, 'remoteTitle' | 'remoteQuestions'> & { remote?: NonNullable<NotifierDeps['remote']> & Pick<RemoteAttention, 'sayAgain'> },
+  deps: { actions?: NotificationActions; settings(): Settings; port: Pick<ClientPort, 'notify' | 'badge' | 'focus'> } & Pick<NotifierDeps, 'remoteTitle' | 'remoteQuestions'> & { remote?: NonNullable<NotifierDeps['remote']> & Pick<RemoteAttention, 'sayAgain'>; mods?: Pick<ModNoticeDeps, 'hosts' | 'view'> },
 ): () => void {
   const viewing = new Map<ClientId, { appSessionId: AppSessionId | null; release(): void }>();
   registerMainHandler('attention.viewing', ({ appSessionId }, { client }) => {
@@ -43,6 +44,7 @@ export function startAttention(
       page = entry;
     }
     page.appSessionId = appSessionId as AppSessionId | null;
+    seen();
   });
   // A window's page views what its live client last reported; a page that has not reported since it loaded views nothing.
   const isViewing = (id: AppSessionId) => appWindows().some((win) => win.isFocused() && viewing.get(clientOf(win.webContents).id)?.appSessionId === id);
@@ -58,7 +60,12 @@ export function startAttention(
   const isFocused = () => appWindows().some((win) => win.isFocused()); // E2: app windows only
   // Listen immediately, including during store retries; only restored arrivals are silent.
   const stop = startNotifier(view, { port: deps.port, actions: deps.actions, isFocused, isViewing, navigate: relay.deliver, failure: relay.failure, settings: deps.settings, emit, emitFrom, remote: deps.remote, remoteTitle: deps.remoteTitle, remoteQuestions: deps.remoteQuestions });
-  return () => { stop(); for (const page of viewing.values()) page.release(); };
+  const notices = deps.mods && startModNotices({ ...deps.mods, port: deps.port, isFocused, isViewing, navigate: relay.deliver, settings: deps.settings, emit });
+  const seen = () => {
+    if (notices) for (const { appSessionId } of viewing.values()) if (appSessionId !== null && isViewing(appSessionId)) notices.seen(appSessionId);
+  };
+  app.on('browser-window-focus', seen);
+  return () => { stop(); notices?.stop(); for (const page of viewing.values()) page.release(); };
 }
 
 // E2 start (E2 execution document, Design §7, Decision Log 21): only an app window's page load or close makes the page
