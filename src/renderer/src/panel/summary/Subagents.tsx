@@ -15,6 +15,7 @@ import { agentsRunningUnder, emptyGraph, firstLevelAgents, isEnded, listedAgent,
 import { openOf, useOpenAgents } from '../../tools/agents/open-agents';
 import { useTaskGraph } from '../../tools/agents/store';
 import { Disclosure } from '../../tools/agents/subagents/AgentRow';
+import { hiddenRunning, useHiddenAgents, useModAgentRow } from '../../tools/agents/subagents/mod-row'; // mod client repair, U4
 import { agentWaitsOf, outcomeWord, refOf, type AgentWait } from '../../tools/agents/subagents/shared';
 import { AGENT_TOOL_IDS } from '../../tools/agents/tool-ids';
 import { Tip } from '../../ui/tip';
@@ -31,8 +32,10 @@ export interface CardAgentRow {
 }
 
 // The card's rows: the first four first-level agents `onCard` keeps, each followed, while the person has opened it, by
-// its direct children by the same rule, and theirs under an opened child. Pure.
-export function cardAgentRows(graph: TaskGraph, open: ReadonlySet<TaskId>): { rows: CardAgentRow[]; more: number } {
+// its direct children by the same rule, and theirs under an opened child. Mod client repair, U4: a row a mod hides takes
+// no place among the four, and stays in the list, for its row is what asks the mod. Pure.
+const NONE: ReadonlySet<TaskId> = new Set();
+export function cardAgentRows(graph: TaskGraph, open: ReadonlySet<TaskId>, hidden: ReadonlySet<TaskId> = NONE): { rows: CardAgentRow[]; more: number } {
   const rows: CardAgentRow[] = [];
   const seen = new Set<TaskId>(); // a parent cycle the engine cannot make lists nobody twice
   const visit = (taskId: TaskId, depth: number) => {
@@ -42,8 +45,10 @@ export function cardAgentRows(graph: TaskGraph, open: ReadonlySet<TaskId>): { ro
     if (open.has(taskId)) for (const child of onCard(graph, nestedOf(graph, taskId).active)) visit(child, depth + 1);
   };
   const first = onCard(graph, firstLevelAgents(graph).running);
-  first.slice(0, CARD_ROWS).forEach((taskId) => visit(taskId, 0));
-  return { rows, more: Math.max(0, first.length - CARD_ROWS) };
+  let end = 0;
+  for (let drawn = 0; end < first.length && drawn < CARD_ROWS; end += 1) if (!hidden.has(first[end]!)) drawn += 1;
+  first.slice(0, end).forEach((taskId) => visit(taskId, 0));
+  return { rows, more: first.length - end };
 }
 
 // The Subagents panel through the host (M8 decision 4: it comes into view in place of the tab in view), a pinned tab
@@ -57,15 +62,17 @@ export function SubagentsCard({ appSessionId }: { appSessionId: AppSessionId }) 
   const pending = useAttention((s) => selectPendingOf(s, appSessionId));
   // An agent with an open request of its own: the panel's source (Interfaces §C.6).
   const waiting = useMemo(() => agentWaitsOf(pending), [pending]);
-  const { rows, more } = useMemo(() => cardAgentRows(graph, open), [graph, open]);
+  const hidden = useHiddenAgents(appSessionId, useMemo(() => [...graph.tasks.keys()], [graph]));
+  const { rows, more } = useMemo(() => cardAgentRows(graph, open, hidden), [graph, open, hidden]);
   const nodes = rows.map((row) => graph.tasks.get(row.taskId)!);
   const now = useCardClock(nodes);
   const running = runningAgents(graph);
   if (running === 0) return null;
+  const drawn = running - hiddenRunning(graph, hidden);
   return (
     <RunningCard
       title={SUMMARY_COPY.sections.subagents}
-      running={running}
+      running={drawn}
       more={more}
       finished={firstLevelAgents(graph).done.length}
       onOpen={() => openSubagents(appSessionId)}
@@ -74,6 +81,7 @@ export function SubagentsCard({ appSessionId }: { appSessionId: AppSessionId }) 
       {rows.map((row, i) => (
         <CardAgentRowView
           key={row.taskId}
+          appSessionId={appSessionId}
           row={row}
           node={nodes[i]!}
           graph={graph}
@@ -100,7 +108,8 @@ function stateOf(node: TaskNode, waiting: AgentWait | null): { text: string; ton
 // Two sibling controls, as the panel's row (`AgentRow`): the row's own button laid over the whole row, its content drawn
 // above it with pointer events passing through, and the disclosure between the content and the elapsed time; two
 // keyboard stops, the row first. A nested row is indented 16 px with a rule at its left.
-function CardAgentRowView({ row, node, graph, waiting, now, onOpen, under }: {
+function CardAgentRowView({ appSessionId, row, node, graph, waiting, now, onOpen, under }: {
+  appSessionId: AppSessionId;
   row: CardAgentRow;
   node: TaskNode;
   graph: TaskGraph;
@@ -110,10 +119,12 @@ function CardAgentRowView({ row, node, graph, waiting, now, onOpen, under }: {
   under: { open: boolean; onToggle: () => void } | null;
 }) {
   const id = useId();
-  const title = rowTitle(node);
-  const state = stateOf(node, waiting);
+  const mod = useModAgentRow(appSessionId, row.taskId, node.status);
+  const title = mod.words ?? mod.title ?? rowTitle(node);
+  const state = mod.words === null || waiting !== null ? stateOf(node, waiting) : null; // a mod's drawing stands for the row's words, never for what waits
   const parent = row.orphan ? graph.tasks.get(node.agent!.parentAgentId as unknown as TaskId) : undefined;
   const childOf = !row.orphan ? null : parent !== undefined && listedAgent(parent) ? SUBAGENTS_COPY.childOf(rowTitle(parent)) : SUBAGENTS_COPY.childOfUnlisted;
+  if (mod.hidden) return null;
   return (
     <div
       data-agent-row={row.taskId}
@@ -144,9 +155,11 @@ function CardAgentRowView({ row, node, graph, waiting, now, onOpen, under }: {
               </span>
             )}
           </span>
-          <span data-part="line" title={state.text} className={`block min-w-0 truncate text-ui-sm ${state.tone}`}>
-            {state.text}
-          </span>
+          {state !== null && (
+            <span data-part="line" title={state.text} className={`block min-w-0 truncate text-ui-sm ${state.tone}`}>
+              {state.text}
+            </span>
+          )}
         </span>
       </span>
       {under && <Disclosure taskId={row.taskId} title={title} graph={graph} open={under.open} onToggle={under.onToggle} />}
