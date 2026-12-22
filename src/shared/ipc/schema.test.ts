@@ -676,6 +676,16 @@ describe('ipc schema validates both directions', () => {
     expect(layout.SidebarPeopleSchema.safeParse({ version: 1, on: [1] }).success).toBe(false);
   });
 
+  it('takes sidebar.view as a layout key, outside the panel namespace, and holds its value to its shape', () => {
+    const value = { version: 1, view: 'projects', open: ['attention', 'snoozed', 'quiet'], project: 'remote:github.com/o/r', inProject: ['completed'] };
+    expect(validateCommandInput('layout.get', { key: 'sidebar.view' }).ok).toBe(true);
+    expect(validateCommandInput('layout.set', { key: 'sidebar.view', value })).toEqual({ ok: true, value: { key: 'sidebar.view', value } });
+    expect(layout.SidebarViewSchema.safeParse(value).success).toBe(true);
+    expect(layout.SidebarViewSchema.safeParse(layout.SIDEBAR_VIEW_DEFAULT).success).toBe(true);
+    expect(layout.SidebarViewSchema.safeParse({ ...value, version: 2 }).success).toBe(false);
+    expect(layout.SidebarViewSchema.safeParse({ ...value, open: ['elsewhere'] }).success).toBe(false);
+  });
+
   // UX wave U7, O-16: the hidden sessions' layout key (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, Interfaces §E)
   it('takes sidebar.hidden as a layout key, outside the panel namespace, and holds its value to its shape', () => {
     const value = { version: 1, hidden: { 'machine-a/app-1': { at: '2026-11-12T10:00:00Z', armedAt: null }, 'machine-b/app-2': { at: '2026-11-12T10:00:00Z', armedAt: '2026-11-12T10:05:00Z' } } };

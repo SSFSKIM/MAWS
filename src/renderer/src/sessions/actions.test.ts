@@ -16,7 +16,7 @@ import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { resetSetupStore, trustState } from '../test-support/setup-intents';
 import { useSetup } from './store';
-import { resetShellStores } from '../test-support/shell-stores';
+import { openInSidebar, resetShellStores } from '../test-support/shell-stores';
 import { registerSessionActions, removeProjects } from './actions';
 import { connectTriageUndo, undoLast } from '../triage/acts';
 import { selectOrgIndex } from '../stores/org-projects';
@@ -96,8 +96,8 @@ describe('the session and project entries', () => {
     });
     const front = (id: AppSessionId) => useLayout.getState().openTab({ kind: 'session', appSessionId: id });
     expect(focusedProject(), 'nothing open: no project').toBeNull();
-    useLayout.getState().setSidebar({ expandedProjects: [P1] });
-    expect(focusedProject(), 'an expanded project is not the current one').toBeNull();
+    openInSidebar(P1);
+    expect(focusedProject(), 'a project open in the sidebar is not the current one').toBeNull();
     front(B);
     expect(focusedProject(), 'the project of the session in front').toBe(P1);
     for (const id of [HIDDEN, GONE]) {

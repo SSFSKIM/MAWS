@@ -1,0 +1,128 @@
+// The rows each of the sidebar's lists draws, in order (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The
+// sidebar"). The places and their order are the triage's (`triage/groups.ts`); this adds what only the sidebar draws: a
+// side thread under its parent, a pinned session and one just started here first among the working, and a long list cut
+// with "Show more". Pure, and given sessions by id alone, so a session that streams changes none of it.
+import type { AppSessionId } from '@shared/graph/ids';
+import type { SessionRecord } from '@shared/graph/session';
+import type { SidebarSort } from '../overview/derive';
+import { byProject, placements, type Placement, type PlacementKey } from '../triage/groups';
+import type { GroupKey, Listing } from '../triage/places';
+import type { ProjectFold } from './view';
+
+export interface RowAt {
+  id: AppSessionId;
+  kind: 'session' | 'listed'; // `listed`: another machine's, of which this window holds no record
+  nestedUnder: AppSessionId | null; // the parent it is drawn under
+  depth: number; // 0 for a root, its parent's plus one below it
+}
+export interface RowGroup { key: GroupKey; rows: RowAt[] }
+
+type Records = ReadonlyMap<AppSessionId, Pick<SessionRecord, 'pinned' | 'lineage' | 'createdAt'>>;
+
+/** The rows as trees: a side thread or a fork follows its parent where both are in the list, the oldest first; no session is lost to a cycle. */
+export function nestRows(rows: readonly { id: AppSessionId }[], records: Records): RowAt[] {
+  const listed = new Set(rows.map((row) => row.id));
+  const children = new Map<AppSessionId, AppSessionId[]>();
+  const nested = new Set<AppSessionId>();
+  for (const { id } of rows) {
+    const parent = records.get(id)?.lineage?.parentAppSessionId;
+    if (parent === undefined || parent === id || !listed.has(parent)) continue;
+    nested.add(id);
+    children.set(parent, [...(children.get(parent) ?? []), id]);
+  }
+  const created = (id: AppSessionId) => records.get(id)?.createdAt ?? '';
+  for (const list of children.values()) list.sort((a, b) => created(a).localeCompare(created(b)));
+  const out: RowAt[] = [];
+  const placed = new Set<AppSessionId>();
+  const grow = (id: AppSessionId, nestedUnder: AppSessionId | null, depth: number) => {
+    if (placed.has(id)) return;
+    placed.add(id);
+    out.push({ id, kind: records.has(id) ? 'session' : 'listed', nestedUnder, depth });
+    for (const child of children.get(id) ?? []) grow(child, id, depth + 1);
+  };
+  for (const { id } of rows) if (!nested.has(id)) grow(id, null, 0);
+  for (const { id } of rows) grow(id, null, 0);
+  return out;
+}
+
+export interface Arranging {
+  records: Records;
+  leading: ReadonlySet<AppSessionId>; // started from this window, until its first turn ends (`sessions/spawned-here.ts`)
+}
+// A pin is the person's own order and a session just started what they look for, so both come before the rest that works.
+// They lead nothing that waits: the longest wait stays first.
+const led = (rows: readonly Listing[], { records, leading }: Arranging): Listing[] => {
+  const rank = ({ id }: Listing) => (records.get(id)?.pinned === true ? 0 : leading.has(id) ? 1 : 2);
+  return [...rows].sort((a, b) => rank(a) - rank(b));
+};
+
+/** How many rows an open list draws before "Show more", and how many more each press adds. */
+export const LIST_FIRST = 100;
+export const LIST_MORE = 200;
+/** The same for the open project's sessions in work, which share the list with every other project. */
+export const PROJECT_FIRST = 20;
+
+function cut(groups: RowGroup[], limit: number): { groups: RowGroup[]; more: number } {
+  let left = limit;
+  let more = 0;
+  const drawn: RowGroup[] = [];
+  for (const group of groups) {
+    const rows = group.rows.slice(0, Math.max(0, left));
+    left -= rows.length;
+    more += group.rows.length - rows.length;
+    if (rows.length > 0) drawn.push({ ...group, rows });
+  }
+  return { groups: drawn, more };
+}
+
+export interface ListAt { groups: RowGroup[]; more: number }
+export type AttentionLists = Record<PlacementKey, ListAt>;
+const CLOSED: ListAt = { groups: [], more: 0 };
+
+/** The Attention view's five lists, by project; a closed one has no rows. What needs attention is never cut. */
+export function attentionLists(listings: Iterable<Listing>, { open, limits, ...arranging }: Arranging & { open: ReadonlySet<PlacementKey>; limits: ReadonlyMap<string, number> }): AttentionLists {
+  const at = placements([...listings].filter((listing) => listing.inAttention));
+  const list = (key: PlacementKey): ListAt => {
+    if (!open.has(key)) return CLOSED;
+    const groups = byProject(at[key]).map((group) => ({ key: group.key, rows: nestRows(key === 'working' ? led(group.rows, arranging) : group.rows, arranging.records) }));
+    return key === 'attention' ? { groups, more: 0 } : cut(groups, limits.get(key) ?? LIST_FIRST);
+  };
+  return { attention: list('attention'), working: list('working'), snoozed: list('snoozed'), quiet: list('quiet'), completed: list('completed') };
+}
+
+export interface FoldAt { count: number; rows: RowAt[]; more: number }
+export interface ProjectLists { top: RowAt[]; more: number; folds: Record<ProjectFold, FoldAt> }
+
+/** The open project's lists: what needs attention and what is in work together, in that order, then its three folded ones. */
+export function projectLists(listings: readonly Listing[], { sort, open, limits, ...arranging }: Arranging & { sort: SidebarSort; open: ReadonlySet<ProjectFold>; limits: ReadonlyMap<string, number> }): ProjectLists {
+  const at = placements(listings);
+  const sorted = (rows: Listing[]) => (sort === 'recency' ? [...rows].sort((a, b) => b.activeAt - a.activeAt) : rows);
+  const waiting = nestRows(sorted(at.attention), arranging.records);
+  const working = nestRows(led(sorted(at.working), arranging), arranging.records);
+  const first = Math.max(0, (limits.get('top') ?? PROJECT_FIRST) - waiting.length);
+  const fold = (key: ProjectFold): FoldAt => {
+    if (!open.has(key)) return { count: at[key].length, rows: [], more: 0 };
+    const rows = nestRows(at[key], arranging.records);
+    const limit = limits.get(key) ?? LIST_FIRST;
+    return { count: rows.length, rows: rows.slice(0, limit), more: Math.max(0, rows.length - limit) };
+  };
+  return { top: [...waiting, ...working.slice(0, first)], more: Math.max(0, working.length - first), folds: { snoozed: fold('snoozed'), quiet: fold('quiet'), completed: fold('completed') } };
+}
+
+/** What a search found in one project, in the order of the places and whole: a session is found wherever it is listed. */
+export function foundRows(found: readonly AppSessionId[], of: ReadonlyMap<AppSessionId, Listing>, records: Records): RowAt[] {
+  const at: Placement = placements(found.flatMap((id) => of.get(id) ?? []));
+  const placed = [at.attention, at.working, at.snoozed, at.completed, at.quiet].flat();
+  const known = new Set(placed.map((listing) => listing.id));
+  return nestRows([...placed, ...found.filter((id) => !known.has(id)).map((id) => ({ id }))], records);
+}
+
+/** Answers the value it answered before while the new one says the same, so what is drawn from it is not drawn again. */
+export function keepSame<T>(): (value: T) => T {
+  let last: { text: string; value: T } | null = null;
+  return (value) => {
+    const text = JSON.stringify(value);
+    if (last === null || last.text !== text) last = { text, value };
+    return last.value;
+  };
+}

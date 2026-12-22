@@ -1,25 +1,18 @@
 // The sidebar's context menus (§5.1 session and project actions), one Radix ContextMenu for the whole sidebar whose
 // items follow the row under the pointer (or the focused row, for the keyboard's context-menu key). Actions another
-// child answers render disabled until its handler registers. A foreign-live session offers only the opens (D-12); I2:
-// Open replaces the focused pane's session, Open in new tab keeps it. P5 O8 M5: a project's and a machine's row both
-// carry the row's People toggle where the row offers it (its `data-people`: others to show, or the toggle on), checked
-// while it draws other people's sessions. P5 O8 M7a (Q5): an org project's row whose sminos id the index knows offers
-// Channel, the project's one channel tab. P5 O8 M6b: a session's menu offers Share for a session you own, a listed row's
-// with no record here included. P5 O8 M5b: Add owner… after Share, for the
-// session's owners (sessions/share/target.ts' `useCanAddOwner`). UX wave U7 (O-38, ticket 559): a listed row's menu opens with
-// Open and Open in new tab, through its lane's opener. UX wave U7 (O-16): Hide, or Unhide for a hidden session, in every
-// tree row's session menu, where `withHide` places it among a record's actions, and directly after a listing's opens; a Needs you
-// row's menu has none (the architect's ruling of 2026-11-13: that row stays where it is whatever is hidden). The project registry (docs/doperpowers/plans/
-// 2026-11-10-project-registry.md, Interfaces §J): a registry project's row offers Add location… (Add project with the
-// project filled) and, unless a `.smns` names it, Rename…; Channel for a hub project only; and a row of a project you see
-// only through its sessions (`registry:<id>`) offers Channel alone. The UX wave, U9 (Interfaces §6): a session on another
-// machine offers its acts over the link (`remoteSessionActions`), from its listing alone where this Mac holds no record:
-// there after the opens and Hide (U7's rule, the architect's ruling of 2026-11-13), before Share and Add owner; an item is
-// drawn disabled with the window's helper's sentence as its title. UX wave U6b-4a: Open in, a submenu with the opens
-// (after the last of them, before Hide and Pin: the coordinator's ruling of 2026-11-19, U7's O-16 keeping Hide after the
-// opens), handing the session's working folder to an app; drawn disabled for a session on another machine, its label
-// saying where the folder is.
-import { ContextMenu, DropdownMenu } from 'radix-ui';
+// child answers render disabled until its handler registers.
+//
+// A session's (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar"): the opens, then what the
+// person does with it whoever runs it (Snooze…, Complete, or the way back; Move to Working for one that only wrote to
+// them; Archive), then the rest of its actions (`sessionActionsFor`; another machine's, `remoteSessionActions`), read and
+// unread, Keep running, Share and Add owner…. A session held by a terminal or a background job offers no action on its
+// record (D-12). A listed session opens through its lane's opener. An act that can't work on the session's machine is
+// drawn refused, with the reason.
+//
+// A project's: its new chat, Resume…, Mark all read, its People toggle where the row offers it (`data-people`), Channel
+// for one the hub knows, Add location… and Rename… for a registry project, then `PROJECT_ACTIONS`. A machine's own row
+// offers its archived sessions and its People toggle, and a project seen only through its sessions its Channel.
+import { ContextMenu } from 'radix-ui';
 import type { ReactNode } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
@@ -43,24 +36,25 @@ import { REGISTRY } from './registry-copy'; // the project registry
 import { registrySpawnTarget } from './registry-new-chat'; // the project registry
 import { PROJECT_ACTION_IDS, PROJECT_ACTIONS, runProjectAction, useProjectActionEnabled, type ProjectActionId } from './project-actions';
 import { openResumeChooser } from '../resume/host'; // P2-D
-import { HIDDEN, KEEP_RUNNING } from './copy'; // P5 O2 M2; UX wave U7, O-16: HIDDEN
+import { KEEP_RUNNING, READING } from './copy'; // P5 O2 M2
 import { isRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { setRemoteReading } from '../lane-b/remote-reading'; // P5 O8 M6a
 import { useReaderRowsOf } from '../lane-b/reader-rows'; // P5 O8 M6a
 import { useSessionActionUnavailable } from '../lane-b/remote-unavailable'; // the UX wave, U9
 import { openAddOwner, openShare, useCanAddOwner, useCanShare } from '../sessions/share/target'; // P5 O8 M6b, M5b
 import { OWNER, SHARE } from '../sessions/share/copy'; // P5 O8 M6b, M5b
-import { useHidden } from '../stores/hidden'; // UX wave U7, O-16
-import { useTree } from './tree'; // UX wave U7, O-16
+import { setSessionUnread } from '../keymap/session-navigation';
+import { archive, complete, moveToWorking, wake } from '../triage/acts';
+import { ACT_KEYS, ACT_WORDS } from '../triage/copy';
+import { openSnoozeMenu } from '../triage/SnoozeMenu';
+import { useListing } from '../triage/use-places';
 import { OpenInSubmenu } from '../open-in/OpenInMenu'; // UX wave U6b-4a
 import { RefusedMenuItem } from '../ui/refused-menu-item'; // board ticket 815
-import { MoreIcon } from '../ui/icons';
-import { NamedGlyph } from '../ui/glyph'; // board ticket 815
 
 // P5 O8 M5: a project's or machine's `people` says whether its row offers the People toggle.
 export type MenuTarget =
   | { kind: 'machine'; machine: MachineRef; people: boolean }
-  | { kind: 'session'; appSessionId: AppSessionId; tree: boolean } // UX wave U7, O-16: a row of the tree, which alone offers Hide
+  | { kind: 'session'; appSessionId: AppSessionId }
   | { kind: 'project'; projectId: ProjectId; people: boolean }
   | { kind: 'registry'; id: string; people: boolean }; // the project registry: a row with no location to act on
 
@@ -71,7 +65,7 @@ export function menuTargetOf(element: Element | null): MenuTarget | null {
   const value = row?.getAttribute('data-menu') ?? null;
   const people = row?.hasAttribute('data-people') ?? false;
   if (value?.startsWith('machine:')) return { kind: 'machine', machine: value.slice('machine:'.length) as MachineRef, people };
-  if (value?.startsWith('session:')) return { kind: 'session', appSessionId: value.slice('session:'.length) as AppSessionId, tree: row?.closest('[role="tree"]') != null };
+  if (value?.startsWith('session:')) return { kind: 'session', appSessionId: value.slice('session:'.length) as AppSessionId };
   if (value?.startsWith('project:')) return { kind: 'project', projectId: value.slice('project:'.length) as ProjectId, people };
   if (value?.startsWith('registry:')) return { kind: 'registry', id: value.slice('registry:'.length), people };
   return null;
@@ -81,28 +75,29 @@ const ITEM =
   'flex h-7 cursor-default items-center rounded-sm px-2 outline-none select-none data-disabled:text-fg-faint aria-disabled:text-fg-faint data-highlighted:bg-bg-hover';
 
 // The word cut (W68): a disabled item with no reason of its own says nothing, where it said "Not available here".
-function Item({ enabled, onSelect, children, dropdown = false }: { dropdown?: boolean; enabled: boolean; onSelect(): void; children: ReactNode }) {
-  const Component = dropdown ? DropdownMenu.Item : ContextMenu.Item;
+function Item({ enabled = true, keys, onSelect, children }: { enabled?: boolean; keys?: string; onSelect(): void; children: ReactNode }) {
   return (
-    <Component disabled={!enabled} onSelect={onSelect} className={ITEM}>
+    <ContextMenu.Item disabled={!enabled} aria-keyshortcuts={keys === undefined || keys.includes(' ') ? undefined : keys.replace('⌃', 'Control+')} onSelect={onSelect} className={ITEM}>
       {children}
-    </Component>
+      {keys !== undefined && <kbd aria-hidden className="ml-auto pl-6 font-ui text-ui-sm text-fg-faint">{keys}</kbd>}
+    </ContextMenu.Item>
   );
 }
+const Rule = () => <ContextMenu.Separator className="my-1 h-px bg-border" />;
 
 export function SidebarMenuContent({ target }: { target: MenuTarget | null }) {
   return (
     <ContextMenu.Portal>
-      <ContextMenu.Content onCloseAutoFocus={keepMovedFocus} className="z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg">
+      <ContextMenu.Content onCloseAutoFocus={closed} className="z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg">
         {target?.kind === 'machine' && (
           <>
-            <Item enabled onSelect={() => openDialog({ kind: 'archived', projectId: null, machine: target.machine })}>
+            <Item onSelect={() => openDialog({ kind: 'archived', projectId: null, machine: target.machine })}>
               Archived sessions…
             </Item>
             {target.people && <PeopleItem rowKey={machineKey(target.machine)} />}
           </>
         )}
-        {target?.kind === 'session' && <SessionItems appSessionId={target.appSessionId} hidable={target.tree} />}
+        {target?.kind === 'session' && <SessionItems appSessionId={target.appSessionId} />}
         {target?.kind === 'project' && <ProjectItems projectId={target.projectId} people={target.people} />}
         {target?.kind === 'registry' && <RegistryItems id={target.id} people={target.people} />}
       </ContextMenu.Content>
@@ -110,178 +105,115 @@ export function SidebarMenuContent({ target }: { target: MenuTarget | null }) {
   );
 }
 
-// P5 O8 M6b: the listing-capable session menu. A record's actions, then Share for a session you own (sessions/share/
-// target.ts); another machine's listed session with no record here offers its two opens, Open in and Hide (UX wave U7: Hide follows
-// the opening items, the architect's ruling of 2026-11-13), then the acts that machine offers for it in
-// `remoteSessionActions`' order (the UX wave, U9), then Share and Add owner.
-function SessionItems({ appSessionId, dropdown = false, hidable }: { appSessionId: AppSessionId; dropdown?: boolean; hidable: boolean }) {
+const OPENING: readonly SessionActionId[] = ['open', 'openInNewTab', 'resume', 'openInSplit', 'attach'];
+
+function SessionItems({ appSessionId }: { appSessionId: AppSessionId }) {
   const record = useSessions((s) => s.records.get(appSessionId));
-  const listing = useSessions((s) => s.listed.get(appSessionId)); // the UX wave, U9: `mine`, and a listed row's lane
+  const listing = useSessions((s) => s.listed.get(appSessionId)); // `mine`, and a listed row's lane
   const bridged = useLaneAState(appSessionId)?.bridge === 'live'; // P5 O9 M5
   const kept = useSessions((s) => s.engine.get(appSessionId)?.kept); // P5 O2 M2: undefined while no status reports it
   const remoteReading = useReaderRowsOf(appSessionId) !== 'refused'; // P5 O8 M6a
   const shareable = useCanShare(appSessionId); // P5 O8 M6b
   const ownable = useCanAddOwner(appSessionId); // P5 O8 M5b
-  const listed = useSessions((s) => (record === undefined ? s.listed.get(appSessionId) : undefined)); // UX wave U7
-  const reach = (
-    <>
-      {shareable && <ShareItem appSessionId={appSessionId} dropdown={dropdown} />}
-      {ownable && <AddOwnerItem appSessionId={appSessionId} dropdown={dropdown} />}
-    </>
-  );
-  const mine = listing?.mine ?? false; // the UX wave, U9
-  if (!record && listed !== undefined) {
-    const acts = remoteSessionActions({ lane: listed.lane, record: false, mine, remoteReading }); // the UX wave, U9
-    return (
-      <>
-        <ListedOpenItems listed={listed} dropdown={dropdown} />
-        <OpenInSubmenu appSessionId={appSessionId} menu={dropdown ? 'dropdown' : 'context'} />
-        {hidable && <HideItem appSessionId={appSessionId} dropdown={dropdown} />}
-        {acts.map((id) => <SessionItem key={id} id={id} appSessionId={appSessionId} label={SESSION_ACTIONS[id]} dropdown={dropdown} />)}
-        {reach}
-      </>
-    );
-  }
-  if (!record) return shareable ? reach : null;
-  const foreign = record.holder.kind === 'terminal' || record.holder.kind === 'background_job'; // D-12: the opens only
-  const actions = sessionActionsFor(record, { bridged, remote: isRemoteLaneB(appSessionId) /* P5 O7 M2 */, remoteReading, mine }); // the UX wave, U9: `mine`
-  const items = withOpenIn(hidable ? withHide(actions) : actions);
+  if (record === undefined && listing === undefined) return shareable ? <ShareItem appSessionId={appSessionId} /> : null;
+  const mine = listing?.mine ?? false;
+  const actions = record !== undefined
+    ? sessionActionsFor(record, { bridged, remote: isRemoteLaneB(appSessionId), remoteReading, mine })
+    : remoteSessionActions({ lane: listing!.lane, record: false, mine, remoteReading });
+  const foreign = record !== undefined && (record.holder.kind === 'terminal' || record.holder.kind === 'background_job');
+  const rest = actions.filter((id) => !OPENING.includes(id) && id !== 'archive');
+  const item = (id: SessionActionId) => <SessionItem key={id} id={id} appSessionId={appSessionId} label={id === 'pin' && record?.pinned === true ? 'Unpin' : SESSION_ACTIONS[id]} />;
   return (
     <>
-      {items.map((id) => (id === 'hide' ? <HideItem key={id} appSessionId={appSessionId} dropdown={dropdown} /> : id === 'openIn' ? <OpenInSubmenu key={id} appSessionId={appSessionId} menu={dropdown ? 'dropdown' : 'context'} /> : <SessionItem key={id} id={id} appSessionId={appSessionId} label={id === 'pin' && record.pinned ? 'Unpin' : SESSION_ACTIONS[id]} dropdown={dropdown} />))}
-      {kept !== undefined && !foreign && <KeepItem appSessionId={appSessionId} kept={kept} dropdown={dropdown} />}
-      {reach}
+      {record === undefined ? <ListedOpenItems listed={listing!} /> : actions.filter((id) => OPENING.includes(id)).map(item)}
+      <OpenInSubmenu appSessionId={appSessionId} menu="context" />
+      <Rule />
+      <PlaceItems appSessionId={appSessionId} />
+      {actions.includes('archive') && <ArchiveItem appSessionId={appSessionId} />}
+      <Rule />
+      {rest.map(item)}
+      {record !== undefined && <Item onSelect={() => void setSessionUnread(appSessionId, !record.unread)}>{record.unread ? READING.markRead : READING.markUnread}</Item>}
+      {kept !== undefined && !foreign && <KeepItem appSessionId={appSessionId} kept={kept} />}
+      {shareable && <ShareItem appSessionId={appSessionId} />}
+      {ownable && <AddOwnerItem appSessionId={appSessionId} />}
     </>
   );
 }
 
-// UX wave U7 (O-38, ticket 559): a listing's two opens, each through its lane's opener, never the session actions' handlers,
-// whose layout-store `openSession` skips the opener and its retry; drawn disabled where its lane has registered none.
-function ListedOpenItems({ listed, dropdown }: { listed: ListedSession; dropdown: boolean }) {
+// What the person does with the session's place, on this window's view alone, so it holds for any session and never waits
+// for a handler.
+function PlaceItems({ appSessionId }: { appSessionId: AppSessionId }) {
+  const placed = useListing(appSessionId)?.placed;
+  if (placed === undefined) return null;
+  const { place, why } = placed;
+  return (
+    <>
+      {place === 'snoozed' && <Item onSelect={() => void wake(appSessionId)}>{ACT_WORDS.wake}</Item>}
+      {place === 'completed' && <Item onSelect={() => void wake(appSessionId)}>{ACT_WORDS.reopen}</Item>}
+      {/* One already snoozed too: until another time; and a quiet one, which has none */}
+      {place !== 'completed' && <Item keys={ACT_KEYS.snooze} onSelect={() => (afterClose = () => snoozeFrom(appSessionId))}>{`${ACT_WORDS.snooze}…`}</Item>}
+      {place !== 'completed' && <Item keys={ACT_KEYS.complete} onSelect={() => void complete(appSessionId)}>{ACT_WORDS.complete}</Item>}
+      {why === 'addressed' && <Item onSelect={() => void moveToWorking(appSessionId)}>{ACT_WORDS.toWorking}</Item>}
+    </>
+  );
+}
+
+// Archived at once with Undo, and asked about first while it runs (`triage/acts.ts`)
+function ArchiveItem({ appSessionId }: { appSessionId: AppSessionId }) {
+  const why = useSessionActionUnavailable('archive', appSessionId);
+  const completed = useListing(appSessionId)?.placed.place === 'completed';
+  if (why !== null) return <RefusedMenuItem kit={ContextMenu} label={ACT_WORDS.archive} reason={why} className={ITEM} />;
+  return <Item keys={completed ? ACT_KEYS.archive : `${ACT_KEYS.complete} ${ACT_KEYS.archive}`} onSelect={() => void archive(appSessionId)}>{ACT_WORDS.archive}</Item>;
+}
+
+// The snooze menu opens once this one has closed, which would otherwise take the keyboard back from it as it goes.
+let afterClose: (() => void) | null = null;
+const closed = (event: Event) => {
+  const next = afterClose;
+  afterClose = null;
+  if (next === null) return;
+  event.preventDefault();
+  next();
+};
+function snoozeFrom(appSessionId: AppSessionId): void {
+  const row = document.querySelector<HTMLElement>(`[data-testid="sidebar-tree"] [data-menu="${CSS.escape(`session:${appSessionId}`)}"]`);
+  if (row !== null) openSnoozeMenu(appSessionId, row);
+}
+
+// A listing's two opens, each through its lane's opener, never the session actions' handlers, whose layout-store
+// `openSession` skips the opener and its retry; drawn disabled where its lane has registered none.
+function ListedOpenItems({ listed }: { listed: ListedSession }) {
   const enabled = remoteOpenerFor(listed.lane) !== null;
   return (
     <>
-      <Item dropdown={dropdown} enabled={enabled} onSelect={() => openListed(listed.appId)}>
+      <Item enabled={enabled} onSelect={() => openListed(listed.appId)}>
         {SESSION_ACTIONS.open}
       </Item>
-      <Item dropdown={dropdown} enabled={enabled} onSelect={() => openListed(listed.appId, { newTab: true })}>
+      <Item enabled={enabled} onSelect={() => openListed(listed.appId, { newTab: true })}>
         {SESSION_ACTIONS.openInNewTab}
       </Item>
     </>
   );
 }
 
-// UX wave U7, O-16 (Interfaces §C): where Hide stands among a record's actions. Both Pin and Hide arrange the list, so
-// Hide follows Pin; with no Pin, it follows the opening items, so Archive and the deletes keep the end of the menu.
-const OPENING: readonly SessionActionId[] = ['open', 'openInNewTab', 'resume', 'openInSplit', 'attach'];
-/** Where Hide stands among a record's actions: directly after `pin`; with no `pin`, after the last of `open`, `openInNewTab`, `resume`, `openInSplit` and `attach`. */
-export function withHide(ids: readonly SessionActionId[]): (SessionActionId | 'hide')[] {
-  const pin = ids.indexOf('pin');
-  const at = pin !== -1 ? pin + 1 : Math.max(-1, ...OPENING.map((id) => ids.lastIndexOf(id))) + 1;
-  return [...ids.slice(0, at), 'hide', ...ids.slice(at)];
-}
-
-/** UX wave U6b-4a: where Open in stands, directly after the last of the opening items, so before Pin and Hide. */
-export function withOpenIn<T extends SessionActionId | 'hide'>(ids: readonly T[]): (T | 'openIn')[] {
-  const at = Math.max(-1, ...OPENING.map((id) => ids.lastIndexOf(id as T))) + 1;
-  return [...ids.slice(0, at), 'openIn', ...ids.slice(at)];
-}
-
-// A Hide or an Unhide moves the keyboard to a row of the sidebar's choosing (its row is gone, or has moved); the menu then
-// closes without taking the focus back to its trigger.
-let focusMoved = false;
-const keepMovedFocus = (event: Event) => {
-  if (focusMoved) event.preventDefault();
-  focusMoved = false;
-};
-
-// UX wave U7, O-16: a tree row's Hide or Unhide, through the sidebar, which places the keyboard after; true when it does.
-function useHideAct(appSessionId: AppSessionId): { hidden: boolean; act(): boolean } {
-  const hidden = useHidden((s) => s.hidden.has(appSessionId));
-  const tree = useTree();
-  const act = () => {
-    if (tree.onHideAct) return tree.onHideAct(appSessionId, !hidden);
-    if (hidden) useHidden.getState().unhide(appSessionId);
-    else useHidden.getState().hide(appSessionId);
-    return false;
-  };
-  return { hidden, act };
-}
-
-// Hide, or Unhide for a hidden session; an act on this window's view alone, so it never waits for a handler.
-function HideItem({ appSessionId, dropdown }: { appSessionId: AppSessionId; dropdown: boolean }) {
-  const { hidden, act } = useHideAct(appSessionId);
-  return (
-    <Item
-      dropdown={dropdown}
-      enabled
-      onSelect={() => {
-        focusMoved = act();
-      }}
-    >
-      {hidden ? HIDDEN.unhide : HIDDEN.hide}
-    </Item>
-  );
-}
-
-// UX wave U7, O-16 (M3, decision 9; the owner's answer, "Button on the row"): a tree row's own Hide, or Unhide in the
-// Hidden list, left of the three dots while the pointer is over the row or focus is inside it; one click does what the
-// menu item does, without opening the session. Out of the tab order, as the row's other controls are: the row is the
-// tree's stop, and its menu carries the same act for the keyboard.
-export function RowHideButton({ appSessionId }: { appSessionId: AppSessionId }) {
-  const { hidden, act } = useHideAct(appSessionId);
-  const label = hidden ? HIDDEN.unhide : HIDDEN.hide;
-  return (
-    <NamedGlyph tabIndex={-1} label={label}
-      onClick={(event) => {
-        event.stopPropagation();
-        act();
-      }}
-      className="-mr-px hidden size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-focus group-hover/session:inline-flex group-focus-within/session:inline-flex hover:bg-bg-active hover:text-fg focus-visible:outline-2">
-      {hidden ? <EyeIcon /> : <EyeOffIcon />}
-    </NamedGlyph>
-  );
-}
-
-// An eye, and the eye struck through (lucide's `eye` and `eye-off` redrawn on the 16px grid), in the current colour.
-const EyeIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden className="size-4 shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.5]">
-    <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" />
-    <circle cx="8" cy="8" r="2" />
-  </svg>
-);
-const EyeOffIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden className="size-4 shrink-0 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.5]">
-    <path d="M6.6 3.7A6.6 6.6 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.6 2.1M4.3 4.9A11 11 0 0 0 1.5 8S3.9 12.5 8 12.5c1.3 0 2.4-.4 3.3-1M6.6 6.6a2 2 0 0 0 2.8 2.8M2 2l12 12" />
-  </svg>
-);
-
 // P5 O8 M6b: the session's Share sheet
-export function ShareItem({ appSessionId, dropdown }: { appSessionId: AppSessionId; dropdown?: boolean }) {
-  return (
-    <Item dropdown={dropdown} enabled onSelect={() => openShare(appSessionId)}>
-      {SHARE.menuItem}
-    </Item>
-  );
+function ShareItem({ appSessionId }: { appSessionId: AppSessionId }) {
+  return <Item onSelect={() => openShare(appSessionId)}>{SHARE.menuItem}</Item>;
 }
 
 // P5 O8 M5b: the session's Add owner sheet
-function AddOwnerItem({ appSessionId, dropdown }: { appSessionId: AppSessionId; dropdown?: boolean }) {
-  return (
-    <Item dropdown={dropdown} enabled onSelect={() => openAddOwner(appSessionId)}>
-      {OWNER.menuItem}
-    </Item>
-  );
+function AddOwnerItem({ appSessionId }: { appSessionId: AppSessionId }) {
+  return <Item onSelect={() => openAddOwner(appSessionId)}>{OWNER.menuItem}</Item>;
 }
 
 // P5 O2 M2: the owner's Keep running mark (`session.setKeep`), offered beside a session MAWS may act on
-function KeepItem({ appSessionId, kept, dropdown }: { appSessionId: AppSessionId; kept: boolean; dropdown?: boolean }) {
+function KeepItem({ appSessionId, kept }: { appSessionId: AppSessionId; kept: boolean }) {
   const toggle = async () => {
     const result = await ipc.invoke('session.setKeep', { appSessionId, keep: !kept });
     if (!result.ok) console.error('[sidebar] session.setKeep failed', result.error);
   };
   return (
-    <Item dropdown={dropdown} enabled onSelect={() => void toggle()}>
+    <Item onSelect={() => void toggle()}>
       {kept ? KEEP_RUNNING.stopKeeping : KEEP_RUNNING.keep}
     </Item>
   );
@@ -289,12 +221,12 @@ function KeepItem({ appSessionId, kept, dropdown }: { appSessionId: AppSessionId
 
 // The UX wave, U9: greyed with the window's helper's sentence where the act can't work on the session's machine; board
 // ticket 815: a refused item, which keeps the menu's keyboard and says why in its row note.
-function SessionItem({ id, appSessionId, label, dropdown }: { id: SessionActionId; appSessionId: AppSessionId; label: string; dropdown?: boolean }) {
+function SessionItem({ id, appSessionId, label }: { id: SessionActionId; appSessionId: AppSessionId; label: string }) {
   const why = useSessionActionUnavailable(id, appSessionId);
   const enabled = useSessionActionEnabled(id);
-  if (why !== null) return <RefusedMenuItem kit={dropdown ? DropdownMenu : ContextMenu} label={label} reason={why} className={ITEM} />;
+  if (why !== null) return <RefusedMenuItem kit={ContextMenu} label={label} reason={why} className={ITEM} />;
   return (
-    <Item dropdown={dropdown} enabled={enabled} onSelect={() => runSessionAction(id, appSessionId)}>
+    <Item enabled={enabled} onSelect={() => runSessionAction(id, appSessionId)}>
       {label}
     </Item>
   );
@@ -332,7 +264,7 @@ function ProjectItems({ projectId, people }: { projectId: ProjectId; people: boo
         New chat
       </Item>
       {/* W11 (I7): the project's Resume… picker, as the row's search icon opens it */}
-      <Item enabled onSelect={() => openResumeChooser(projectId, projectRowOf(projectId))}>
+      <Item onSelect={() => openResumeChooser(projectId, projectRowOf(projectId))}>
         Resume…
       </Item>
       <Item enabled={unread.length > 0} onSelect={() => void markAllRead(unread)}>
@@ -340,21 +272,21 @@ function ProjectItems({ projectId, people }: { projectId: ProjectId; people: boo
       </Item>
       {people && rowKey !== null && <PeopleItem rowKey={rowKey} />}
       {smnsId !== null && (
-        <Item enabled onSelect={() => useLayout.getState().openTab({ kind: 'channel', project: smnsId })}>
+        <Item onSelect={() => useLayout.getState().openTab({ kind: 'channel', project: smnsId })}>
           {CHANNEL.menuItem}
         </Item>
       )}
       {registered !== undefined && registered.hub && (
-        <Item enabled onSelect={() => openDialog({ kind: 'addProject', into: registered.id })}>
+        <Item onSelect={() => openDialog({ kind: 'addProject', into: registered.id })}>
           {REGISTRY.addLocation}
         </Item>
       )}
       {registered !== undefined && renameAt !== null && (
-        <Item enabled onSelect={() => openDialog({ kind: 'renameProject', address: renameAt, name: registered.name })}>
+        <Item onSelect={() => openDialog({ kind: 'renameProject', address: renameAt, name: registered.name })}>
           {REGISTRY.rename}
         </Item>
       )}
-      <ContextMenu.Separator className="my-1 h-px bg-border" />
+      <Rule />
       {PROJECT_ACTION_IDS.map((id) => (
         <ProjectItem key={id} id={id} projectId={projectId} />
       ))}
@@ -371,7 +303,7 @@ function RegistryItems({ id, people }: { id: string; people: boolean }) {
     <>
       {people && <PeopleItem rowKey={rowKey} />}
       {hub && (
-        <Item enabled onSelect={() => useLayout.getState().openTab({ kind: 'channel', project: id })}>
+        <Item onSelect={() => useLayout.getState().openTab({ kind: 'channel', project: id })}>
           {CHANNEL.menuItem}
         </Item>
       )}
@@ -423,20 +355,4 @@ async function markAllRead(records: SessionRecord[]): Promise<void> {
       if (!result.ok) console.error('[sidebar] session.update (mark read) failed', result.error);
     }),
   ]);
-}
-
-// The same action list as the context menu, without sacrificing title width at rest.
-export function SessionOverflow({ appSessionId, title }: { appSessionId: AppSessionId; title: string }) {
-  return <DropdownMenu.Root modal={false}>
-    <DropdownMenu.Trigger asChild>
-      <button type="button" tabIndex={-1} aria-label={`Actions for ${title}`} onClick={(e) => e.stopPropagation()}
-        className="hidden size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-focus group-hover/session:inline-flex group-focus-within/session:inline-flex hover:bg-bg-active focus-visible:outline-2 data-[state=open]:inline-flex">
-        <MoreIcon className="size-4" />
-      </button>
-    </DropdownMenu.Trigger>
-    <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={4} onClick={(e) => e.stopPropagation()} onCloseAutoFocus={keepMovedFocus}
-      className="z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg">
-      <SessionItems appSessionId={appSessionId} dropdown hidable /* the three dots are a tree row's own */ />
-    </DropdownMenu.Content></DropdownMenu.Portal>
-  </DropdownMenu.Root>;
 }

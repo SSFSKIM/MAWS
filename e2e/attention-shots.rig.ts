@@ -5,11 +5,13 @@
 // ATTENTION_ONLY names scenes to take, comma-separated. The profile, the engine config home and the home are scratch.
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addProjects, seedAttentionProfile, type AttentionProfile } from './support/attention-profile';
 import { invoke, value } from './support/c7-replay';
+import { clickRevealed } from './support/hover';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { clearToasts } from './support/maws-tools';
+import { listHeading, openProject, showView, sidebarOf } from './support/sidebar';
 
 const OUT = process.env.ATTENTION_OUT ?? '';
 const SET = process.env.ATTENTION_SET === 'dense' ? 'dense' : 'mockup';
@@ -19,6 +21,62 @@ const PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 /** Each scene is drawn once, then photographed at every size and theme. */
 const SCENES: Record<string, (page: Page) => Promise<void>> = {
   attention: async () => {},
+  // The sidebar's own
+  'sidebar-open': async (page) => {
+    await leaveSidebar(page);
+    for (const list of ['Working', 'Snoozed', 'Completed'] as const) await openFold(listHeading(page, list));
+    await openFold(sidebarOf(page).getByRole('treeitem', { name: /^Quiet for 3 days, / }));
+    await leaveSidebar(page);
+  },
+  'sidebar-foot': async (page) => {
+    await sidebarOf(page).getByTestId('sidebar-tree').evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  },
+  'sidebar-hover': async (page) => {
+    await sidebarOf(page).getByTestId('sidebar-tree').evaluate((node) => { node.scrollTop = 0; });
+    await sidebarOf(page).locator('[data-kind="session"]').nth(1).hover();
+    await expect(page.locator('[data-hover-card]').first()).toBeVisible();
+  },
+  'sidebar-menu': async (page) => {
+    await sidebarOf(page).locator('[data-kind="session"]').nth(1).click({ button: 'right' });
+    await expect(page.getByRole('menu').first()).toBeVisible();
+  },
+  'sidebar-snooze': async (page) => {
+    await page.keyboard.press('Escape');
+    await leaveSidebar(page);
+    const row = sidebarOf(page).locator('[data-kind="session"]').nth(1);
+    await clickRevealed(row, row.getByRole('button', { name: /^Snooze/ }));
+    await expect(page.getByRole('dialog', { name: /^Snooze / })).toBeVisible();
+  },
+  'sidebar-drop': async (page) => {
+    await page.keyboard.press('Escape');
+    await leaveSidebar(page);
+    const row = (await sidebarOf(page).locator('[data-kind="session"]').nth(1).boundingBox())!;
+    const heading = (await listHeading(page, 'Snoozed').boundingBox())!;
+    await page.mouse.move(row.x + 60, row.y + row.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(row.x + 72, row.y + row.height / 2, { steps: 4 });
+    // The system's drag answers a move now and then, so it is moved about over the heading until that says so
+    await expect(async () => {
+      await page.mouse.move(heading.x + 60, heading.y + heading.height / 2, { steps: 6 });
+      await page.mouse.move(heading.x + 90, heading.y + heading.height / 2, { steps: 6 });
+      await expect(listHeading(page, 'Snoozed')).toHaveAttribute('data-drop', 'true', { timeout: 500 });
+    }).toPass({ timeout: 15_000 });
+  },
+  'sidebar-search': async (page) => {
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await sidebarOf(page).getByRole('searchbox').fill('re');
+    await leaveSidebar(page);
+  },
+  'sidebar-projects': async (page) => {
+    await showView(page, 'Projects'); // which clears the search
+    await leaveSidebar(page);
+  },
+  'sidebar-project': async (page) => {
+    await openProject(page, 'orchard');
+    for (const list of ['snoozed', 'completed']) await openFold(sidebarOf(page).locator(`[data-tree-id="fold:${list}"]`));
+    await leaveSidebar(page);
+  },
   // the Projects page and one project's list
   'projects-grid': (page) => openGrid(page),
   'projects-select': async (page) => {
@@ -91,6 +149,11 @@ async function look(page: Page, at: number) {
 }
 /** The pointer over nothing, so no row is drawn pointed at. */
 const away = (page: Page) => page.mouse.move(720, 20);
+
+const leaveSidebar = (page: Page) => page.mouse.move(700, 600);
+async function openFold(heading: Locator): Promise<void> {
+  if ((await heading.count()) > 0 && (await heading.getAttribute('aria-expanded')) !== 'true') await heading.click();
+}
 
 async function resize(maws: MawsLaunch, width: number, height: number) {
   await maws.app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]!.setContentSize(size.width, size.height), { width, height });

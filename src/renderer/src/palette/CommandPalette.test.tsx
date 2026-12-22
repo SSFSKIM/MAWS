@@ -16,6 +16,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { useSessions } from '../stores/sessions';
 import { useLayout } from '../stores/layout';
 import { activeTab, allTabs, currentSet } from '../stores/layout-model';
+import { useSidebarView } from '../sidebar/view';
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
@@ -298,12 +299,13 @@ describe('command palette', () => {
     await vi.waitFor(() => expect(prompt).toHaveBeenCalledExactlyOnceWith(direction, 'transcript'));
   });
 
-  it('a project reveals it in the sidebar: shown, its row expanded', async () => {
-    useLayout.getState().setSidebar({ collapsed: true, expandedProjects: [] });
+  it('a project reveals it in the sidebar: shown, its project open in the Projects view', async () => {
+    useLayout.getState().setSidebar({ collapsed: true });
     const user = await openAndType(nine.projects[1].name.slice(0, 7));
     expect(options('Projects')).toEqual([nine.projects[1].name]);
     await user.click(within(group('Projects')!).getByRole('option'));
-    expect(useLayout.getState().regions.sidebar).toMatchObject({ collapsed: false, expandedProjects: [nine.projects[1].id] });
+    expect(useLayout.getState().regions.sidebar.collapsed).toBe(false);
+    expect(useSidebarView.getState().state).toMatchObject({ view: 'projects', project: nine.projects[1].id });
   });
 
   it('a project the sidebar’s search hides is revealed: the search clears, the project expands and its row takes focus', async () => {

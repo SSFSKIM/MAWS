@@ -10,7 +10,7 @@ import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
 import { runEdit } from '../keymap/edit-claimants';
-import { archive, complete, completeOrArchive, connectTriageUndo, moveToWorking, snooze, undoLast } from './acts';
+import { archive, complete, completeOrArchive, connectTriageUndo, moveToWorking, snooze, takeBackToAttention, undoLast } from './acts';
 import { TOLD } from './copy';
 import { placesStore } from './places';
 import { useTriage } from './store';
@@ -78,6 +78,20 @@ describe('an act', () => {
     expect(await moveToWorking(ID)).toBe(false);
     expect(invoke).not.toHaveBeenCalled();
     expect(toastNow()).toBe(TOLD.waits);
+  });
+});
+
+describe('dropped back on Needs attention', () => {
+  it('wakes a session that was put away', async () => {
+    await complete(ID);
+    expect(await takeBackToAttention(ID)).toBe(true);
+    expect(kept).toMatchObject({ state: 'open' });
+  });
+
+  it('says so of a session at work, which has nothing for the person', async () => {
+    expect(await takeBackToAttention(ID)).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(toastNow()).toBe(TOLD.nothingNew);
   });
 });
 

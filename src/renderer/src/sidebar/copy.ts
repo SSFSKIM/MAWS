@@ -5,13 +5,30 @@ export const KEEP_RUNNING = {
   stopKeeping: 'Stop keeping running',
 } as const;
 
-// UX wave U7, O-16 (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, Interfaces §L): a
-// session row's Hide and Unhide, and its project's Hidden row.
-export const HIDDEN = {
-  hide: 'Hide',
-  unhide: 'Unhide',
-  row: (count: number) => `Hidden · ${count}`,
-  label: (count: number) => `Hidden, ${count} ${count === 1 ? 'session' : 'sessions'}`,
+export const READING = { markRead: 'Mark read', markUnread: 'Mark unread' } as const;
+
+// The two views and their lists (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar"); the places'
+// own words and the acts' are `triage/copy.ts`'s.
+export const SIDEBAR = {
+  views: 'Sidebar view',
+  attention: 'Attention',
+  projects: 'Projects',
+  nothing: 'Nothing needs you right now.',
+  reconnecting: 'Reconnecting to this Mac’s sessions…',
+  running: (count: number) => `${count} running`,
+  next: (when: string) => `next ${when}`,
+  unlisted: (count: number) => `${count} new`, // come up while the pointer holds the list still
+  archived: 'Archived sessions…',
+  nothingOpen: 'Nothing open here.',
+  projectCount: (shown: number, all: number) => (shown === all ? `${all} ${all === 1 ? 'project' : 'projects'}` : `${shown} of ${all} projects`),
+} as const;
+
+// The hover card's line for a session that needs the person with no request and no words to show
+export const CARD = {
+  waits: (what: string | null) => (what === null ? 'Waiting for you where it runs' : `Waiting for you where it runs: ${what}`),
+  failed: 'Its last turn stopped on an error',
+  reminder: 'Your snooze has run out',
+  wrote: 'It wrote to you',
 } as const;
 
 // The word cut (W41): the row under the search field while it holds a query, which it does not repeat

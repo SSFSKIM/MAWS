@@ -113,6 +113,14 @@ export function moveToWorking(id: AppSessionId): Promise<boolean> {
   return act(id, { state: 'open', until: null }, coveredNow(id), TOLD.toWorking);
 }
 
+/** Takes a session put away back to where it needs the person or goes on; one that is not put away has nothing to come back for. */
+export function takeBackToAttention(id: AppSessionId): Promise<boolean> {
+  const place = placesStore.getState().of.get(id)?.placed.place;
+  if (place === 'snoozed' || place === 'completed') return wake(id);
+  if (place !== 'attention') say(TOLD.nothingNew);
+  return Promise.resolve(false);
+}
+
 /** Archives the session, the existing sheet asking first while it runs or may run: that ends its process. */
 export async function archive(id: AppSessionId): Promise<boolean> {
   const title = titleOf(id);
