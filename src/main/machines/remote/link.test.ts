@@ -35,13 +35,14 @@ vi.mock('../../../../apps/org-protocol/src/index.ts', async (original) => {
 
 const realImmediate = setImmediate;
 const realTimeout = setTimeout;
+const realNow = performance.now.bind(performance); // the fake clock takes `performance` too: the link's monotonic time
 /** Settles until `check` holds: for steps that run real WebCrypto (a certificate's verification), bounded in real time. */
 async function settleUntil(check: () => boolean, ms = 2000): Promise<void> {
-  const deadline = performance.now() + ms;
+  const deadline = realNow() + ms;
   for (;;) {
     await settle();
     if (check()) return;
-    if (performance.now() > deadline) throw new Error('timed out');
+    if (realNow() > deadline) throw new Error('timed out');
     await new Promise((resolve) => realTimeout(resolve, 5));
   }
 }
@@ -439,7 +440,7 @@ function sink() {
   return { s, heard };
 }
 
-beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], now: Date.parse('2026-10-28T12:00:00.000Z') }));
+beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'], now: Date.parse('2026-10-28T12:00:00.000Z') }));
 afterEach(() => void vi.useRealTimers());
 
 describe('connecting', () => {
@@ -925,6 +926,46 @@ describe('probes and liveness', () => {
     await advance(1);
     expect(lone.closedWith).toBe('timeout');
     expect(settled).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds the grace cap from the trigger when timer callbacks run late, whatever the wall clock does', async () => {
+    const h = await harness();
+    await settle();
+    const reply = { t: 'result', id: 'bulk', ok: true, output: {} };
+    let late = 0; // how far the main process has fallen behind its timers: the time a callback finds is past its own
+    const clock = performance.now.bind(performance);
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock() + late);
+    try {
+      // one reply, then a stall past the cap: the first callback after it closes, and buys no window
+      const stalled = h.last();
+      h.link.probe('focus');
+      await advance(1500);
+      stalled.deliver(reply);
+      late = 9_000;
+      await advance(500);
+      expect(stalled.closedWith).toBe('timeout');
+
+      // each window granted late: the last is cut to what is left of the 10 s
+      await settle();
+      const slow = h.last();
+      expect(slow).not.toBe(stalled);
+      late = 0;
+      h.link.probe('focus');
+      const wall = Date.now();
+      await advance(1500);
+      late = 1_500;
+      vi.setSystemTime(wall - 60_000); // a correction gives it no more time
+      for (let at = 1500; at < 8_250; at += 250) {
+        slow.deliver(reply);
+        await advance(250);
+      }
+      expect(slow.closed).toBe(false); // 9.75 s since the trigger
+      slow.deliver(reply);
+      await advance(250);
+      expect(slow.closedWith).toBe('timeout');
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('a wall-clock correction cannot turn an expired bench pong into a fresh probe', async () => {

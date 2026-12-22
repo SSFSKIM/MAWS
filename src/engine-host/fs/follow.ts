@@ -40,6 +40,9 @@ import { TranscriptIndex, type IndexReport, type TranscriptIndexOptions } from '
 // `session.eventBatch`.
 export const SNAPSHOT_WAIT_MS = 2_000;
 const READ = Symbol('the follow has read its file (RW5, `unreadSeam`)');
+// RW5: how often a cursor's look that settled nothing (it failed, or the file ended inside a line) is made again before the
+// cursor is answered from what is read (`unreadSeam`). The pager asks once a second, and gives up after 30 (older.ts)
+const LOOK_RETRIES = 5;
 const BATCH_EVENTS = 500; // session.eventBatch's bound (its schema's max)
 // A first window that could not be read is read again after this, doubling up to the most (`readWindow`)
 const WINDOW_RETRY_MS = 100;
@@ -219,10 +222,10 @@ export class Follow {
   private shadowFailure: unknown = null; // a send that differed under the `throw` check, thrown by the next answer
   private phase: FollowState = 'backfilling';
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
-  // RW5: the one look at the file a seam asked for while the follower's reading held none of it (`unreadSeam`), until it
-  // ends with bytes read or a new page's ask replaces it: the number of syncs begun when it was asked, so any numbered
-  // past it stat'ed the file after the ask
-  private look: { after: number } | null = null;
+  // RW5: the one look at the file a seam asked for while the follower's reading held no record of it (`unreadSeam`), until
+  // it ends with records read or a new page's ask replaces it: the number of syncs begun when it was asked, so any numbered
+  // past it stat'ed the file after the ask; and how many looks before it settled nothing
+  private look: { after: number; retries: number } | null = null;
   private stopped = false;
 
   constructor({ resume, ...options }: FollowOptions) {
@@ -910,7 +913,7 @@ export class Follow {
       if (!(await this.awake())) return SEAM_READING;
       if (!(await sampleAgain())) return null;
     }
-    if (this.look !== null || this.follower.synced.frontier === 0) {
+    if (this.look !== null || this.follower.synced.records === 0) {
       const unread = this.unreadSeam(page);
       if (unread !== READ) return unread;
     }
@@ -944,8 +947,8 @@ export class Follow {
     return served;
   }
 
-  // RW5, discovery is not a continuation: a follow whose reading holds none of its file (its first read found no file, or
-  // nothing in it) holds no history, but that is "nothing before the seam" only while the file still holds nothing. One
+  // RW5, discovery is not a continuation: a follow whose reading holds no record of its file (its first read found no file,
+  // or no record written whole in it) holds no history, but that is "nothing before the seam" only while the file still holds nothing. One
   // written since may be under a read now that began before it was (the service's poke on its listing, stat'ed before
   // the rest was written), or not looked at yet; a seam placed over what is read so far would tell the window no earlier
   // messages exist, or place the seam for good (the host keeps a placed seam for its cursor) before what was written
@@ -953,28 +956,32 @@ export class Follow {
   // after the ask has ended: the live page is never held for a read, and the host's cursor asks again (ipc.ts
   // `beforeReading`). Only the follower stats and reads the file, on its queue, so no ask waits on the disk and none moves
   // the reader's picture of which file it reads (FsFileReader's replacement check). The look is the owner's poke (`look`:
-  // behind the agent listing), and any sync begun after the ask serves it, whatever asked for it. Every ask while it runs
-  // shares it. Once it has ended:
-  // - with bytes in the reading (whatever that sync came to, a completed one put them there): the follow is read (READ),
-  //   and the seam is placed as any;
-  // - with none: there is none before the seam, for the cursors' asks again (`older`), and the look stays theirs; a new
-  //   page's ask (`first`) looks again, since a file written after the look may hold what is before its seam;
+  // behind the agent listing), and any sync begun after the ask serves it, whatever asked for it.
+  // - A new page's ask (`first`) shares a look whose sync has not begun, and replaces any other: that one's stat may be
+  //   older than what was written before this page's seam. The cursors of the pages before wait for the later look too.
+  // A cursor's ask again (`older`), once a sync begun after the look has ended:
+  // - with records in the reading: the follow is read (READ), and the seam is placed as any;
+  // - with none: there is none before the seam, for every cursor of the look, which stays theirs;
+  // - failed, or ended inside a line still being written: it says nothing of what the file holds, so the file is looked at
+  //   again, LOOK_RETRIES times (a file that stays unreadable is then answered from what was read, as a first read that
+  //   failed is: none before the seam);
   // - cut short on every attempt (or the follow stopped): not read through, so reading still, and looked at again.
   private unreadSeam(page: 'first' | 'older'): typeof SEAM_READING | typeof READ | null {
-    const synced = this.follower.synced;
+    const { begun, last, records, open } = this.follower.synced;
     const look = this.look;
-    if (look === null) return synced.frontier > 0 ? READ : this.lookAgain();
-    if (synced.last === null || synced.last.seq <= look.after) return SEAM_READING; // its sync is not through yet
-    if (synced.last.outcome === 'interrupted' || synced.last.outcome === 'stopped') return this.lookAgain();
-    if (synced.frontier > 0) {
-      this.look = null;
-      return READ;
-    }
-    return page === 'older' ? null : this.lookAgain();
+    if (look === null) return records > 0 ? READ : this.lookAgain();
+    if (page === 'first' && begun > look.after) return this.lookAgain();
+    if (last === null || last.seq <= look.after) return SEAM_READING; // its sync is not through yet
+    if (last.outcome === 'interrupted' || last.outcome === 'stopped') return this.lookAgain(look.retries);
+    const unsettled = last.outcome === 'failed' || (last.outcome === 'complete' && open);
+    if (unsettled && look.retries < LOOK_RETRIES) return this.lookAgain(look.retries + 1);
+    if (records === 0) return null;
+    this.look = null;
+    return READ;
   }
 
-  private lookAgain(): typeof SEAM_READING {
-    this.look = { after: this.follower.synced.begun };
+  private lookAgain(retries = 0): typeof SEAM_READING {
+    this.look = { after: this.follower.synced.begun, retries };
     if (this.options.look !== undefined) this.options.look();
     else void this.follower.poke();
     return SEAM_READING;

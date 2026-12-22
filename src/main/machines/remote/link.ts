@@ -190,8 +190,8 @@ const PING_ANSWER_MS = 5_000;
 export const PINGS_PENDING_MAX = 16;
 /** How many milliseconds `ping()` waits for the clock to pass the link's own pings before it gives up. */
 const BENCH_TICK_TRIES = 8;
-/** The extra PROBE_PONG_MS windows a probe's ping gets while payload keeps arriving: 10 s from its trigger at most. */
-const PROBE_GRACE_WINDOWS = 4;
+/** The most a probe's ping gets while payload keeps arriving, in PROBE_PONG_MS windows from its trigger: 10 s. */
+const PROBE_CAP_WINDOWS = 5;
 
 export type CallResult = ({ ok: true; output: unknown } | { ok: false; error: { code: string; message?: string } }) & { fellBack?: true };
 /**
@@ -1037,25 +1037,24 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   /**
    * A trigger's own ping, sent at once even while an earlier one is out: echoed within PROBE_PONG_MS of the trigger, or
    * the channel is lost (`timeout`). An echo can queue behind a reply still streaming in, so a window in which payload
-   * arrived buys another, up to PROBE_GRACE_WINDOWS; ping and pong buy none, and no grace announces a recovery.
+   * arrived buys another, to PROBE_CAP_WINDOWS from the trigger at most, on the monotonic clock: a callback run late (a
+   * stalled main process) counts its lateness. Ping and pong buy none, and no grace announces a recovery.
    */
   function startProbe(mine: Current): void {
     const at = nextPing(mine);
     const pending: Current['probes'][number] = { at };
-    let windows = 0;
-    const arm = (): void => {
+    const cap = performance.now() + PROBE_CAP_WINDOWS * timing.PROBE_PONG_MS;
+    const arm = (left: number): void => {
       const seen = payload;
       pending.timer = setTimeout(() => {
         if (current !== mine) return;
-        if (payload !== seen && windows < PROBE_GRACE_WINDOWS) {
-          windows += 1;
-          return arm();
-        }
+        const rest = cap - performance.now();
+        if (payload !== seen && rest > 0) return arm(rest);
         dropProbes(mine); // before the close: a closing channel may still hand over an echo
         mine.channel.close('timeout');
-      }, timing.PROBE_PONG_MS);
+      }, Math.min(left, timing.PROBE_PONG_MS));
     };
-    arm();
+    arm(timing.PROBE_PONG_MS);
     mine.probes.push(pending);
     send({ t: 'ping', at });
   }

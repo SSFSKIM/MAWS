@@ -893,11 +893,11 @@ export class ChainFollower {
   private fileAbsent = false; // the last sync's stat found no file (`absent`)
   private readonly reloadCauses: ReloadCause[] = []; // each reconciled reload's cause, in order (a wake reads its own)
   private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead` (`counted`)
-  // RW5: the syncs begun (each with a stat of its own), the last one to end and what it came to, and where the last that
-  // completed left the reading (`synced`)
+  // RW5: the syncs begun (each with a stat of its own), the last one to end and what it came to, and what the last that
+  // completed left read (`synced`)
   private syncsBegun = 0;
   private lastSync: SyncRecord | null = null;
-  private frontier = 0;
+  private committed = { records: 0, open: false };
   private changes = 0; // moved by every change to what `footprint` counts (`revision`)
 
   // The follow's file as this follower and its cores read it: every byte any read returns is counted in `bytesRead`, the
@@ -996,7 +996,7 @@ export class ChainFollower {
       if (!sameFile(cut, after)) return 'replaced';
       if (after.size < cut.size) return 'shrunk';
     }
-    this.frontier = this.core.offset; // RW5: a load leaves the reading at its cut with no sync of its own
+    this.commitReading(); // RW5: a load leaves the reading at its cut with no sync of its own
     return {
       cause: fast ? 'fast' : 'checked', checkMs: checked - started, checkBytes,
       suffixMs: performance.now() - checked, suffixBytes: cut.size - fold.end, prefixRowBytes: 0,
@@ -1425,11 +1425,16 @@ export class ChainFollower {
    * RW5: the follower's reads as a sync commits them, for one that must know the file was read as it stood after a moment
    * (Follow's seam over a follow whose reading holds nothing): `begun`, how many syncs have begun, each with a stat of its
    * own, so a sync numbered past it stat'ed the file after it was taken; `last`, the last sync to end, numbered, and what
-   * it came to; `frontier`, where the last completed sync, or a load of the stored index, left the reading (0: it holds none of the file). Unlike
-   * `readSoFar`, bytes a sync read and abandoned (an interrupted pass) are no part of it.
+   * it came to; and what the last completed sync, or a load of the stored index, left read: `records`, the records of the
+   * conversation read whole (those with a uuid: bytes and metadata lines are none), and `open`, whether the reading ends
+   * inside a line still being written. What a sync read and abandoned (an interrupted pass) is no part of either.
    */
-  get synced(): { begun: number; last: SyncRecord | null; frontier: number } {
-    return { begun: this.syncsBegun, last: this.lastSync, frontier: this.frontier };
+  get synced(): { begun: number; last: SyncRecord | null; records: number; open: boolean } {
+    return { begun: this.syncsBegun, last: this.lastSync, ...this.committed };
+  }
+
+  private commitReading(): void {
+    this.committed = { records: this.core.rows.size, open: this.core.sealedEnd !== this.core.offset };
   }
 
   // A reload is reading the file again now (IX-17). Not the state: one abandoned leaves it `reloading` while the rows it
@@ -1559,7 +1564,7 @@ export class ChainFollower {
     let outcome: SyncOutcome = 'failed'; // what a sync that throws came to
     try {
       outcome = await this.syncAttempts(flushEachPage);
-      if (outcome === 'complete') this.frontier = this.core.offset;
+      if (outcome === 'complete') this.commitReading();
       return outcome;
     } finally {
       this.lastSync = { seq, outcome };

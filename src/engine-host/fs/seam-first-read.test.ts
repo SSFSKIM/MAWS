@@ -37,7 +37,7 @@ const gate = () => {
 };
 
 // A reader whose stats and reads can be held, as a slow disk or a long read holds them; each hold lets go only the calls
-// begun under it. `caps`: what the next reads answer at most, in bytes (0: none, as a read of a replaced file answers)
+// begun under it, and a held stat answers what the file was when it began. `caps`: what the next reads answer at most, in bytes (0: none, as a read of a replaced file answers)
 class HeldReader implements FileReader {
   readonly memory = new MemoryFileReader(Buffer.alloc(0), { exists: false });
   private readGate: Promise<void> | null = null;
@@ -68,12 +68,13 @@ class HeldReader implements FileReader {
   }
   async stat() {
     this.stats += 1;
+    const sampled = await this.memory.stat();
     if (this.statGate) await this.statGate;
     if (this.failStats > 0) {
       this.failStats -= 1;
       throw new Error('EACCES: the stat was refused');
     }
-    return this.memory.stat();
+    return sampled;
   }
   async read(offset: number, length: number) {
     this.reads.push(offset);
@@ -103,6 +104,16 @@ const settledOf = (follow: Follow) => followerOf(follow).settled();
 const cursor = (seam: EventId | null | 'still waiting') => typeof seam === 'string' && seam.startsWith('history-seam:');
 // The host's ask again for a cursor it issued on SEAM_READING (ipc.ts `beforeReading`); a bare `seamCursor` is a new page's
 const again = (follow: Follow) => follow.seamCursor([live], undefined, undefined, 'older');
+// The pager on a cursor: asked again after each look until it is answered; how many asks that took. Its own patience is 30
+// (older.ts PAGE_RETRIES)
+const paged = async (follow: Follow): Promise<{ seam: EventId | null; asks: number }> => {
+  for (let asks = 1; asks <= 30; asks++) {
+    const seam = await again(follow);
+    if (seam !== SEAM_READING) return { seam, asks };
+    await settledOf(follow);
+  }
+  throw new Error('still reading after 30 asks');
+};
 const before = async (follow: Follow, seam: EventId | null) => texts((await follow.snapshot({ before: seam as EventId })).events);
 
 describe.each(kinds)('RW5: the seam of a %s started before its transcript held anything', (_, make) => {
@@ -232,30 +243,106 @@ describe.each(kinds)('RW5: the seam of a %s started before its transcript held a
     expect(await before(follow, await again(follow))).toEqual(['ancestor']);
   });
 
-  it('has none when the read fails, not reading for ever, and reads the file again when asked anew', async () => {
+  // scalpel-4#1: a second page asked while the first one's look already has its sample of the file
+  it.each([
+    ['an empty file', '', transcript, ['ancestor']],
+    ['a short prefix', `${row(first, null, 'first')}\n`, `${row(ancestor, first, 'ancestor')}\n${row(live, ancestor, 'live')}\n`, ['first', 'ancestor']],
+  ])('answers a page asked after a look sampled %s only from a look begun after it', async (_file, sampled, written, history) => {
     const reader = new HeldReader();
     follow = make(reader);
     await follow.started;
-    reader.failReads = 1;
-    reader.memory.append(transcript);
+    reader.memory.append(sampled);
+    const pokes = pokesOf(follow);
+    const release = reader.holdStats();
+    const stats = reader.stats;
     expect(await follow.seamCursor([live])).toBe(SEAM_READING);
-    await vi.waitFor(async () => expect(await again(follow!)).toBeNull()); // the failed read costs the cursor alone
-    // a later page's ask looks again: the failure did not mark the file read, nor leave the follow reading for good
-    expect(await follow.seamCursor([live])).toBe(SEAM_READING);
-    await vi.waitFor(async () => expect(cursor(await again(follow!))).toBe(true));
-    expect(await before(follow, await again(follow))).toEqual(['ancestor']);
+    await vi.waitFor(() => expect(reader.stats).toBe(stats + 1)); // the look has its sample, and is held
+    reader.memory.append(written);
+    const releaseNext = reader.holdStats();
+    for (let ask = 0; ask < 3; ask++) expect(await promptly(follow.seamCursor([live]))).toBe(SEAM_READING);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20)); // the first look is through, the next held
+    expect(await promptly(again(follow))).toBe(SEAM_READING);
+    expect(reader.stats).toBe(stats + 2);
+    expect(pokes).toHaveBeenCalledTimes(2); // the later pages share the one look not begun yet
+    releaseNext();
+    await settledOf(follow);
+    const { seam } = await paged(follow);
+    expect(cursor(seam)).toBe(true);
+    expect(await before(follow, seam)).toEqual(history);
   });
 
-  it('has none when the file cannot be looked at, and looks again when asked anew', async () => {
+  // scalpel-4#2: bytes are not records
+  const meta = `${JSON.stringify({ type: 'mode', mode: 'default', sessionId })}\n`;
+  it.each([
+    ['its first record', transcript.slice(0, 40), transcript.slice(40)],
+    ['its first message, past a line of metadata', `${meta}${transcript.slice(0, 40)}`, transcript.slice(40)],
+  ])('reads on over a file that ends half way through %s, and places the seam once it is whole', async (_half, half, rest) => {
+    const reader = new HeldReader();
+    follow = make(reader);
+    await follow.started;
+    reader.memory.append(half);
+    expect(await follow.seamCursor([live])).toBe(SEAM_READING);
+    await settledOf(follow);
+    expect(await again(follow)).toBe(SEAM_READING);
+    await settledOf(follow);
+    reader.memory.append(rest);
+    const { seam } = await paged(follow);
+    expect(cursor(seam)).toBe(true);
+    expect(await before(follow, seam)).toEqual(['ancestor']);
+  });
+
+  it('looks at the file when the first read itself ended half way through the first record', async () => {
+    const reader = new HeldReader();
+    reader.memory.append(transcript.slice(0, 40));
+    follow = make(reader);
+    await follow.started;
+    reader.memory.append(transcript.slice(40));
+    expect(await follow.seamCursor([live])).toBe(SEAM_READING);
+    await settledOf(follow);
+    expect(await before(follow, (await paged(follow)).seam)).toEqual(['ancestor']);
+  });
+
+  it('has none before the seam when a first record is never finished, not reading for ever', async () => {
+    const reader = new HeldReader();
+    follow = make(reader);
+    await follow.started;
+    reader.memory.append(transcript.slice(0, 40));
+    expect(await follow.seamCursor([live])).toBe(SEAM_READING);
+    await settledOf(follow);
+    expect((await paged(follow)).seam).toBeNull();
+  });
+
+  // scalpel-1#7: a look that failed says nothing of what the file holds
+  it.each(['failReads', 'failStats'] as const)('looks again after a look that failed (%s), never none, and places the seam', async (fail) => {
     const reader = new HeldReader();
     follow = make(reader);
     await follow.started;
     reader.memory.append(transcript);
-    reader.failStats = 1;
+    reader[fail] = 2;
     expect(await follow.seamCursor([live])).toBe(SEAM_READING);
-    await vi.waitFor(async () => expect(await again(follow!)).toBeNull());
+    await settledOf(follow);
+    const { seam } = await paged(follow);
+    expect(cursor(seam)).toBe(true);
+    expect(await before(follow, seam)).toEqual(['ancestor']);
+  });
+
+  it.each(['failReads', 'failStats'] as const)('has none when every look fails (%s), not reading for ever, and looks again when asked anew', async (fail) => {
+    const reader = new HeldReader();
+    follow = make(reader);
+    await follow.started;
+    reader.memory.append(transcript);
+    reader[fail] = Infinity;
     expect(await follow.seamCursor([live])).toBe(SEAM_READING);
-    await vi.waitFor(async () => expect(cursor(await again(follow!))).toBe(true));
+    await settledOf(follow);
+    const { seam, asks } = await paged(follow);
+    expect(seam).toBeNull();
+    expect(asks).toBeGreaterThan(1);
+    expect(await promptly(again(follow))).toBeNull(); // every cursor of those looks has it, with no further look
+    reader[fail] = 0;
+    expect(await follow.seamCursor([live])).toBe(SEAM_READING);
+    await settledOf(follow);
+    expect(await before(follow, (await paged(follow)).seam)).toEqual(['ancestor']);
   });
 
   it('leaves the follower\'s replacement check alone: a seam asked under a held read stats nothing', async () => {
