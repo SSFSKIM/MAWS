@@ -208,14 +208,20 @@ export type TitleOf = (appSessionId: AppSessionId) => string | undefined;
 const WAIT: model.RekeyOf = () => 'wait';
 
 // What of a space must outlive its session's removal, which cannot be refused: a tab with unsaved work answers the tab the
-// home space takes in its place (a file's, in the main area's form), any other null. `shell/unsaved.ts` registers it.
+// home space takes in its place (a file's, in the main area's form), any other null. Each kind of work answers for itself
+// (`tools/code/files/tabs.ts`, `shell/unsaved.ts`).
 export type Unsaved = (tab: TabRef, session: AppSessionId) => TabRef | null;
-let unsaved: Unsaved | null = null;
+const unsaved = new Set<Unsaved>();
 export function registerUnsaved(fn: Unsaved): () => void {
-  unsaved = fn;
-  return () => {
-    if (unsaved === fn) unsaved = null;
-  };
+  unsaved.add(fn);
+  return () => void unsaved.delete(fn);
+}
+function outliving(tab: TabRef, session: AppSessionId): TabRef | null {
+  for (const fn of unsaved) {
+    const kept = fn(tab, session);
+    if (kept !== null) return kept;
+  }
+  return null;
 }
 
 // The person opened something that belongs to a session whose space is not shown (from its conversation, a guest here): it
@@ -492,8 +498,7 @@ export function createLayoutStore() {
       },
       dockSplit: () => act(inMain(model.dockSplit)),
       dropSession(appSessionId) {
-        const keep = unsaved;
-        act((state) => space.withoutSession(state, appSessionId, (tab) => keep?.(tab, appSessionId) ?? null));
+        act((state) => space.withoutSession(state, appSessionId, (tab) => outliving(tab, appSessionId)));
       },
       settleMachine(machine) {
         const state = get();

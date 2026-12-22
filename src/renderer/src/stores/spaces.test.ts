@@ -37,7 +37,7 @@ function sound(state: Held): Held {
     if (key !== HOME) {
       expect(ids.filter((id) => id === chatId(key as AppSessionId)), `${key}: its chat once`).toHaveLength(1);
       expect(inMain(state, key).length, `${key}: main is never empty`).toBeGreaterThan(0);
-    }
+    } else if (inSide(state, key).length > 0) expect(inMain(state, key).length, 'home: main is never empty while it holds a tab').toBeGreaterThan(0);
     for (const pin of state.mainPins) expect(inMain(state, key), `${key}: the tool shown in every session`).toContain(pin.id);
     for (const pane of strip.panes) if (pane.tabs.length > 0) expect(pane.tabs.map((tab) => tab.id), `${key}: the tab in front is there`).toContain(pane.activeTabId);
     if (strip.panes.length === 2) for (const pane of strip.panes) expect(pane.tabs.length, `${key}: no empty pane beside another`).toBeGreaterThan(0);
@@ -167,11 +167,17 @@ describe('the own chat, once and never closed (Binding 3)', () => {
     expect(settled(state, A)).toBe(state);
   });
 
-  it('the home space has no chat, and may be empty', () => {
+  it('the home space has no chat and may be empty, but its main area not while it holds a tab', () => {
     const state = space(null, [tool('t1')]);
     expect(inMain(closed(state, HOME, 't1'))).toEqual([]);
-    expect(moveRefusal(state, 't1', 'side')).toBeNull();
-    expect([inMain(moved(state, 't1', SIDE)), inSide(moved(state, 't1', SIDE))]).toEqual([[], ['t1']]);
+    expect(moveRefusal(state, 't1', 'side'), 'nothing would be left beside it').toBe('alone');
+    expect(moved(state, 't1', SIDE)).toBe(state);
+    const two = moved(space(null, [tool('t1'), tool('t2')]), 't2', SIDE);
+    expect([inMain(two), inSide(two)]).toEqual([['t1'], ['t2']]);
+    const changed = moved(two, 't1', SIDE);
+    expect([inMain(sound(changed)), inSide(changed)], 'the one in front on the right comes').toEqual([['t2'], ['t1']]);
+    const last = closed(two, HOME, 't1');
+    expect([inMain(sound(last)), inSide(last)]).toEqual([['t2'], []]);
   });
 });
 

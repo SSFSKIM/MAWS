@@ -1182,9 +1182,12 @@ export function createViewerStore(client: MawsBridge) {
             if (onWatch(tabId, hold, incarnation)) void load(tabId, reason);
           });
         };
-        if (entry && entry.path === path && entry.appSessionId !== appSessionId && (unsaved(entry) || entry.saving)) {
-          // E5: unsaved edits survive the tab's move to another session: the old session's hold goes, and the file is
-          // watched and re-read under the new one, the read committing as any change load does.
+        // the text of a file read inside its session's folder, shown now by another session's tab of it
+        const handedOver = entry?.status === 'ready' && entry.frame === null && !entry.named && entry.pin === null && entry.readOnly === readOnly && sameSource(entry.artifact, source);
+        if (entry && entry.path === path && entry.appSessionId !== appSessionId && (unsaved(entry) || entry.saving || handedOver)) {
+          // E5; session tabs, 2026-12-22: the file is one document whichever session's tab shows it, so its unsaved edits,
+          // its undo and its scroll stay: the old session's hold goes, and the file is watched and re-read under the new
+          // one, the read committing as any change load does.
           holds.get(tabId)?.release();
           stale.delete(tabId);
           supersede(tabId);

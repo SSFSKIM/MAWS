@@ -32,7 +32,7 @@ export interface EditorHostRegistration {
   breadcrumb?: readonly string[];
   saved?: SavedState | null; // absent or null: no indicator
   // Edits the host has not acknowledged yet, said at once by an editor whose `saved` holds "Saving…" back for the quiet
-  // half second (the word cut, P23): what the replace rule reads, since replacing a tab skips its closeGuard.
+  // half second (the word cut, P23): what a removed session's tabs are read by, since a removal asks no closeGuard (`shell/unsaved.ts`).
   pendingEdits?: boolean;
   unresolved?: number; // 0 or absent: no count
   actions?: readonly EditorHostAction[]; // version history, Open in tab, comments, …

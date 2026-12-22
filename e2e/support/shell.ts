@@ -68,9 +68,18 @@ async function chooseSurface(page: Page, name: string): Promise<void> {
   }
 }
 
-// Idempotent even when narrow chrome folds active icons into More surfaces.
+// Idempotent even when narrow chrome folds active icons into More surfaces. A tool standing in the main space is not in the
+// right sidebar: its icon brings its tab to the front there, and the tab's own menu moves it over.
 export async function openSurface(page: Page, name: string): Promise<void> {
-  if (!await namedSurface(page, name).count()) await chooseSurface(page, name);
+  if (!await namedSurface(page, name).count()) {
+    await chooseSurface(page, name);
+    const inMain = mainTabs(page).locator(`[role="tab"][aria-selected="true"][data-tab-id^="${TOOL_IDS.get(name) ?? name}:"]`);
+    await expect(namedSurface(page, name).or(inMain).first()).toBeVisible();
+    if (!await namedSurface(page, name).count()) {
+      await inMain.first().click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
+    }
+  }
   await expect(namedSurface(page, name)).toBeVisible();
 }
 
@@ -158,7 +167,7 @@ export async function pinSurfaceForSessions(page: Page, name: string, pinned = t
 }
 
 // The Artifacts tool's record view of one artifact in the right sidebar: what the tool shows once a row of its list is
-// pressed: the list as it stands (the session's own artifacts, at first), else the whole library's.
+// pressed, read from the list as it stands (the session's own artifacts, at first), else the whole library's.
 async function openRecord(page: Page, artifactId: string): Promise<Locator> {
   await openSurface(page, 'Artifacts');
   const tool = surface(page, 'artifacts');

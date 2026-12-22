@@ -109,7 +109,7 @@ describe('its row in the sidebar', () => {
     useLayout.getState().goTo(ONE);
     useLayout.getState().openTab({ kind: 'diagnostics' });
     useLayout.getState().goTo(null);
-    openInSidebar('proj-maws');
+    openInSidebar(MAWS);
     render(<Sidebar />);
     fireEvent.click(draftRow());
     expect(useLayout.getState().shown).toBe(ONE);
@@ -123,7 +123,7 @@ describe('its row in the sidebar', () => {
     useLayout.getState().goTo(null);
     const guard = vi.fn(async () => false);
     offs.push(registerCloseGuard('session', guard));
-    openInSidebar('proj-maws');
+    openInSidebar(MAWS);
     render(<Sidebar />);
     const press = async () => {
       fireEvent.pointerEnter(draftRow());

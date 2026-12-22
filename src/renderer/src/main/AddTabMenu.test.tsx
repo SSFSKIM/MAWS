@@ -7,15 +7,16 @@ import { record } from '../../../../test/support/builders';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { COPY } from '../panel/copy';
 import { panelHost, registerPanelTool } from '../panel/host';
+import type { PanelTool } from '../panel/tool';
 import { SPACE_COPY } from '../shell/copy';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
-import { A, B, C, probeTool, resetPanelStores, TestHost } from '../test-support/panel';
+import { A, B, C, probeTool, resetPanelStores, TestHost, type ProbeState } from '../test-support/panel';
 import { showing } from '../test-support/spaces';
 import { MainArea } from './MainArea';
 
 const offs: (() => void)[] = [];
-const register = (...tools: Parameters<typeof registerPanelTool>[0][]) => tools.forEach((tool) => offs.push(registerPanelTool(tool)));
+const register = (...tools: PanelTool<ProbeState, unknown>[]) => tools.forEach((tool) => offs.push(registerPanelTool(tool)));
 beforeEach(() => {
   resetPanelStores();
   useSessions.setState({

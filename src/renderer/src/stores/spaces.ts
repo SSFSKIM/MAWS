@@ -104,8 +104,14 @@ const countOf = (state: Held, key: SpaceKey): number => model.allTabs(stripOfSpa
 export function moveRefusal(state: Held, id: string, to: PlaceName, key: SpaceKey = shownKey(state)): 'alone' | null {
   if (to === 'main') return null;
   const tab = tabOf(state, key, id);
-  return tab !== null && isOwnChat(key, tab) && countOf(state, key) === 1 ? 'alone' : null;
+  if (tab === null) return null;
+  if (key === HOME) return !tab.pinned && lastInMain(state, key, id) && !sideOf(state, key).some((ref) => !ref.pinned) ? 'alone' : null;
+  return isOwnChat(key, tab) && countOf(state, key) === 1 ? 'alone' : null;
 }
+const lastInMain = (state: Held, key: SpaceKey, id: string): boolean => {
+  const tabs = model.allTabs(stripOfSpace(state, key) ?? EMPTY_STRIP);
+  return tabs.length === 1 && tabs[0]!.id === id;
+};
 
 /** The tab in front in a place: the main area's focused pane's, or the side column's upper group's (else its lower one's). */
 export function frontIn(state: Held, place: PlaceName, key: SpaceKey = shownKey(state)): TabRef | null {
@@ -261,9 +267,10 @@ export function reveal<S extends Held>(state: S, key: SpaceKey, id: string): S {
 /** The space as the rules want it: a session's own chat in exactly one place, and the main area never empty while the space has a tab. */
 export function settled<S extends Held>(state: S, key: SpaceKey): S {
   const session = sessionOfSpace(key);
-  if (session === null) return state;
   const strip = stripOfSpace(state, key);
   if (strip === undefined) return state;
+  // the home space has no chat to come back: what it holds of its own on the right comes
+  if (session === null) return model.allTabs(strip).length === 0 && sideOf(state, key).some((ref) => !ref.pinned) ? exchanged(state, key) : state;
   const id = chatId(session);
   const side = surfaceRefs(state, session);
   const inMain = model.isOpen(strip, id);
@@ -373,12 +380,13 @@ export function moved<S extends Held>(state: S, id: string, to: Place, key: Spac
     return writeMain(state, key, (main) => model.moveTab(main, id, paneFor(main, to.pane), to.index ?? Number.MAX_SAFE_INTEGER));
   }
   if (from === 'side' && to.place === 'side') return movedAlong(state, key, id, to);
-  // The tab in front on the right comes to the main area when the chat leaves it empty.
-  const next = to.place === 'side' && isOwnChat(key, tab) && model.allTabs(stripOfSpace(state, key)!).length === 1 ? exchanged(state, key) : state;
+  // The tab in front on the right comes to the main area when what leaves it (the chat; anything, in the home space) leaves it empty.
+  const comes = isOwnChat(key, tab) || (key === HOME && sideOf(state, key).some((ref) => !ref.pinned));
+  const next = to.place === 'side' && comes && lastInMain(state, key, id) ? exchanged(state, key) : state;
   return settledAll(placed(lifted(next, key, id), key, tab, to));
 }
 
-// The side tab in front (one shown in every session only when there is no other) brought into the main area beside the chat about to leave it.
+// The side tab in front (one shown in every session only when there is no other) brought into the main area, beside what is about to leave it.
 function exchanged<S extends Held>(state: S, key: SpaceKey): S {
   const groups = sideGroups(state, sessionOfSpace(key));
   const refs = surfaceRefs(state, sessionOfSpace(key));

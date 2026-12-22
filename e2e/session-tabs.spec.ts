@@ -2,7 +2,7 @@
 // collected by the bare `pnpm e2e` (`e2e:default`, the product build): a running terminal and a web page move between the
 // right sidebar and the main space and run on; each session shows its own tabs as they were left, after a relaunch too;
 // another session is a tab beside the work, its draft its own. `MAWS_SHOTS_DIR` also keeps the pictures there.
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -32,8 +32,9 @@ test.afterEach(async () => {
   userData = null;
 });
 
-async function start(size: readonly [number, number] | null = [1440, 860]): Promise<Page> {
-  launch = await launchMaws({ userData: userData!, env: { MAWS_HARNESS: '0', MAWS_SESSION_SOURCE: SESSIONS } });
+async function start(size: readonly [number, number] | null = [1440, 860], scenario: string | null = null): Promise<Page> {
+  const source = scenario === null ? { MAWS_SESSION_SOURCE: SESSIONS } : { MAWS_SESSION_SOURCE: `stub:${scenario}`, MAWS_SCENARIO_CLOCK: 'manual' };
+  launch = await launchMaws({ userData: userData!, env: { MAWS_HARNESS: '0', ...source } });
   if (size !== null) await resize(size);
   return launch.page;
 }
@@ -41,6 +42,19 @@ async function resize([width, height]: readonly [number, number]): Promise<void>
   await launch!.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows().find((win) => !win.isDestroyed())!.setContentSize(w, h), [width, height] as const);
   await launch!.page.waitForFunction(([w, h]) => window.innerWidth === w && window.innerHeight === h, [width, height] as const);
 }
+
+interface Fixture { sessions: Array<Record<string, unknown> & { appId: string }>; digests: Array<Record<string, unknown> & { appSessionId: string }>; attention: unknown[]; timeline: unknown[] }
+const fixture = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Fixture;
+/** The two sessions of the harness, and what `change` makes of them, as a scenario of this test's own; its path. */
+function scenarioOf(change: (scenario: Fixture) => void): string {
+  const scenario = fixture('test/fixtures/panel/harness-sessions.json');
+  change(scenario);
+  const path = join(userData!, 'scenario.json');
+  writeFileSync(path, JSON.stringify(scenario));
+  return path;
+}
+/** Plays the scenario's timeline up to `at`. */
+const advance = (at: number) => launch!.app.evaluate((_electron, ms) => (globalThis as { __maws_scenario?: { advanceTo(ms: number): unknown } }).__maws_scenario!.advanceTo(ms), at);
 
 const main = (page: Page) => page.locator('[data-region="main"]');
 const side = (page: Page) => page.locator('[data-region="panel"]:not([inert])');
@@ -305,4 +319,140 @@ test('another session is a tab beside the work: its own draft, its own space', a
   await choose(page, mainTabById(page, `session:${b}`), 'Close');
   await expect(mainTabById(page, `session:${b}`)).toHaveCount(0);
   await expect(surface(page, 'files')).toBeVisible();
+});
+
+test('a terminal shown in every session is one process, in the place it was given', async () => {
+  test.setTimeout(120_000);
+  const page = await start();
+  await go(page, 'Harness A');
+  const id = await countingTerminal(page, 'A');
+  const { pid } = await shellOf(page, 'A');
+  await choose(page, sideTabById(page, id), 'Show in every session');
+  await go(page, 'Harness B');
+  await expect(sideTabById(page, id), 'on the right, as in A').toBeVisible();
+  await choose(page, sideTabById(page, id), 'Move to main space');
+  await expect(mainTabById(page, id)).toHaveAttribute('aria-selected', 'true');
+  await expect(main(page).locator('.xterm')).toBeVisible();
+  await go(page, 'Harness A');
+  await expect(mainTabById(page, id), 'in the main space here too').toBeVisible();
+  await expect(sideTabById(page, id)).toHaveCount(0);
+  await choose(page, mainTabById(page, id), 'Keep only in this session');
+  await go(page, 'Harness B');
+  await expect(page.locator(`[data-tab-id="${id}"]`)).toHaveCount(0);
+  expect((await shellOf(page, 'A')).pid, 'one shell all along').toBe(pid);
+});
+
+test('unsaved edits outlive nine other sessions, and the session they were made in', async () => {
+  test.setTimeout(180_000);
+  const name = 'session-tabs-note.txt';
+  writeFileSync(join(FOLDERS[0]!, name), 'as it was saved\n');
+  const others = Array.from({ length: 9 }, (_, i) => `Harness ${String(i + 1)}`);
+  const page = await start([1440, 860], scenarioOf((scenario) => {
+    const [b, digest] = [scenario.sessions.find((one) => one.appId === 'B')!, scenario.digests.find((one) => one.appSessionId === 'B')!];
+    others.forEach((title, i) => {
+      scenario.sessions.push({ ...b, appId: `C${i}`, engineSessionId: `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`, title: { text: title, source: 'user' } });
+      scenario.digests.push({ ...digest, appSessionId: `C${i}` });
+    });
+    scenario.timeline = [{ at: 1_000, op: 'removeSession', appSessionId: 'A' }];
+  }));
+  await go(page, 'Harness A');
+  await openSurface(page, 'Files');
+  await side(page).locator('[data-files-tree]').getByRole('treeitem', { name, exact: true }).dblclick();
+  const viewer = (scope: Locator) => scope.locator(`[data-file-viewer][data-path$="/${name}"] .cm-content`);
+  await viewer(side(page)).locator('.cm-line').first().click({ position: { x: 3, y: 4 } });
+  await page.keyboard.type('not saved yet, ');
+  await expect(viewer(side(page))).toContainText('not saved yet, as it was saved');
+  for (const title of others) {
+    await go(page, title);
+    await expect.poll(() => mainNames(page)).toEqual([expect.stringContaining(title)]);
+  }
+  await go(page, 'Harness A');
+  await expect(viewer(side(page)), 'as it was typed').toContainText('not saved yet, as it was saved');
+  await page.keyboard.press('Meta+Z');
+  await viewer(side(page)).locator('.cm-line').first().click({ position: { x: 3, y: 4 } });
+  await page.keyboard.press('Meta+Z');
+  await expect(viewer(side(page)), 'its undo is there too').not.toContainText('not saved yet');
+  await page.keyboard.type('kept, ');
+
+  await go(page, others[0]!);
+  await advance(1_000);
+  await expect(page.locator('[data-region="sidebar"]').getByText('Harness A', { exact: true })).toHaveCount(0);
+  await menu(launch!.app, 'go.back'); // to a session shown before; the removed one's space is gone
+  expect(await mainNames(page)).not.toContainEqual(expect.stringContaining('Harness A'));
+  const kept = await page.evaluate(async () => {
+    const result = await window.maws.invoke('layout.get', { key: 'space.@home' });
+    return JSON.stringify(result);
+  });
+  expect(kept, 'the unsaved file is a tab of the home space').toContain(name);
+});
+
+test('another session comes by "+", by its menu and by a drag, once', async () => {
+  test.setTimeout(120_000);
+  const page = await start();
+  await go(page, 'Harness A');
+  await openSurface(page, 'Files');
+  const id = `session:${await addressed(page, 'B')}`;
+
+  await mainTabs(page).getByRole('button', { name: 'Add a tool' }).click();
+  await shoot(page, 'add-menu');
+  await page.getByRole('menuitem', { name: /Harness B/ }).click();
+  await expect(mainTabById(page, id)).toHaveAttribute('aria-selected', 'true');
+  await choose(page, mainTabById(page, id), 'Close');
+
+  await (await sidebarRow(page, 'Harness B')).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open here, in the right sidebar' }).click();
+  await expect(sideTabById(page, id)).toBeVisible();
+  await expect(side(page).getByRole('textbox', { name: 'Message' })).toBeVisible();
+
+  await drag(page, await sidebarRow(page, 'Harness B'), mainTabs(page).getByRole('tablist', { name: 'Main space tabs' }), undefined, { x: 0.8, y: 0.5 });
+  await expect(mainTabById(page, id), 'moved, for it is here already').toBeVisible();
+  await expect(sideTabById(page, id)).toHaveCount(0);
+  await expect((await sidebarRow(page, 'Harness A')), 'the session whose space is shown').toHaveAttribute('aria-selected', 'true');
+  await expect((await sidebarRow(page, 'Harness B')), 'never the guest').toHaveAttribute('aria-selected', 'false');
+});
+
+test('two sessions that ask, both in view: a key answers the one it is pressed in', async () => {
+  test.setTimeout(120_000);
+  const page = await start([1440, 860], scenarioOf((scenario) => {
+    const asked = JSON.stringify((fixture('test/fixtures/shell/nine-sessions.json').attention as Array<{ items: Array<{ kind: string }> }>).find((one) => one.items[0]?.kind === 'permission'));
+    const by = (session: 'A' | 'B', request: string) => JSON.parse(asked
+      .replaceAll('app-3eb04b84', session)
+      .replaceAll('3eb04b84-ee74-4b66-bfbf-164bcd3c72a4', `00000000-0000-4000-8000-00000000000${session.toLowerCase()}`)
+      .replaceAll('f55b580f-ceae-4305-b69d-519b2626072e', request)
+      .replaceAll('3eb04b84', request)) as Record<string, unknown>;
+    scenario.attention = [by('A', 'request-a'), by('B', 'request-b')];
+    scenario.timeline = [{ at: 1_000, op: 'attention', ...by('B', 'request-b2') }];
+  }));
+  const id = `session:${await addressed(page, 'B')}`;
+  const asks = (scope: Locator) => scope.getByRole('group', { name: 'Approval needed' });
+  await go(page, 'Harness A');
+  await (await sidebarRow(page, 'Harness B')).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open here, in the right sidebar' }).click();
+  await expect(asks(main(page))).toBeVisible();
+  await expect(asks(side(page))).toBeVisible();
+  await page.waitForTimeout(600); // past the prompts' first 400 ms, which take no key
+
+  await (await sidebarRow(page, 'Harness A')).focus();
+  await page.keyboard.press('Meta+Enter');
+  await page.waitForTimeout(300);
+  await expect(asks(main(page)), 'the keyboard in neither: nothing is answered').toBeVisible();
+  await expect(asks(side(page))).toBeVisible();
+
+  await side(page).getByRole('textbox', { name: 'Message' }).click();
+  await shoot(page, 'two-that-ask');
+  await page.keyboard.press('Meta+Enter');
+  await expect(asks(side(page)), 'the guest answered').toHaveCount(0);
+  await expect(asks(main(page)), 'and not the session it stands beside').toBeVisible();
+
+  // a visit for what waits uncovers it where the chat is: here in the closed right sidebar of its own space
+  await go(page, 'Harness B');
+  await openSurface(page, 'Files');
+  await choose(page, mainTabById(page, id), 'Move to right sidebar');
+  await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).click();
+  await expect(side(page)).toHaveCount(0);
+  await go(page, 'Harness A');
+  await advance(1_000);
+  await go(page, 'Harness B');
+  await expect(asks(side(page))).toBeVisible();
+  await expect(mainTabById(page, id), 'the chat was not moved for it').toHaveCount(0);
 });

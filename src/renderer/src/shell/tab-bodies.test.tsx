@@ -71,9 +71,9 @@ afterEach(() => {
   off();
 });
 
-const add = (appSessionId: AppSessionId | null = A) => {
+const add = (pin = false) => {
   let id = '';
-  act(() => void (id = panelHost.addTool('terminal', { appSessionId, pin: appSessionId === null })));
+  act(() => void (id = panelHost.addTool('terminal', { appSessionId: A, pin })));
   return id;
 };
 const move = (id: string, to: Place) => act(() => void layout().moveTo(id, to));
@@ -161,7 +161,7 @@ describe('a body no longer in view', () => {
   });
 
   it('a tool shown in every session keeps its one body from space to space', () => {
-    const id = add(null);
+    const id = add(true);
     const element = body(id)!;
     act(() => layout().goTo(B));
     expect([body(id), regionOf(id)]).toEqual([element, 'panel']);

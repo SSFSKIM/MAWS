@@ -4,7 +4,7 @@
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
 import { registerAction, requestCloseTab } from '../keymap/actions-runtime';
-import { focusPaneElement, focusTabElement } from '../main/pane-dom';
+import { focusPaneElement } from '../main/pane-dom';
 import { focusOverview } from '../overview/OverviewPanel';
 import { togglePalette } from '../palette/CommandPalette';
 import { tabOnScreen, useLayout } from '../stores/layout';
@@ -14,6 +14,7 @@ import { useSettings } from '../stores/settings';
 import { expandPane, focusSplitCard, togglePanelFloat } from '../shell/floating'; // P3-G; P4-B3: expandPane, focusSplitCard
 import { startMarkup } from '../markup/session'; // P3-G
 import { openArtifacts } from '../main/artifacts'; // P3-G
+import { reopenTab } from '../shell/reopen';
 import { moveFrontTab, openHere } from '../shell/transfer';
 import { frontIn } from '../stores/spaces';
 import { stepRecent } from '../keymap/RecentSwitcher';
@@ -68,11 +69,7 @@ export function registerShellActions(client: MawsBridge = ipc): () => void {
       const tab = tabOnScreen(layout()); // UX wave U7b (§N): nothing behind a page
       if (tab?.kind === 'session') await setSessionUnread(tab.appSessionId, true, client);
     }),
-    // The tab closed last in this space, back where it was, with the keyboard.
-    registerAction('tab.reopen', () => {
-      const back = layout().reopenClosed();
-      if (back !== null) focusTabElement(back.tab.id);
-    }),
+    registerAction('tab.reopen', reopenTab),
     // W5: ⌘0, the View menu and the palette open the floating Overview, or bring focus back to it when it is open.
     registerAction('tab.overview', () => {
       const before = layout();
