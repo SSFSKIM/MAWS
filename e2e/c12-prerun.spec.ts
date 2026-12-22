@@ -952,9 +952,7 @@ test('§10.5 the archived deep session resumes from a terminal with claude --res
     await step('archive the deep session', async () => {
       await (await rowOf(page, id!)).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
-      const sheet = page.getByRole('dialog', { name: /^Archive “/ });
-      await expect(sheet).toBeVisible();
-      await sheet.getByRole('button', { name: 'Archive', exact: true }).click();
+      // no question: the session is opened by this launch and nothing of it is under way
       await expect.poll(async () => (await records(page, true)).find((r) => r.appId === id)?.archived, { timeout: 30_000 }).toBe(true);
       const cleanup = page.getByRole('dialog');
       const offered = await cleanup.isVisible();

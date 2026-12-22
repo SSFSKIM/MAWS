@@ -3669,6 +3669,7 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
     const journal = new SideJournal(ACTS_SESSION, join(root, 'b-checkout'));
     journal.turn(ACTS_REPLY);
     journal.rename(RENAMED_ON_A); // a live session is renamed through its engine (the host's `rename_session`)
+    journal.stoppedTurn(STOP_DELTAS); // a turn that runs on, for the sheet its Archive asks with
     const fork = new SideJournal(ACTS_FORK, join(root, 'b-checkout')); // the fork's engine: its prelude, no turn
     const { scene, b, page, app, bProject } = await laneBOpened({ root, aUserData, journal, first: 'Get ready to be acted on.', firstReply: ACTS_REPLY, title: ACTS_TITLE, open: false, launches: [fork] }, held);
     const address = addressOf(b.ref, app);
@@ -3709,7 +3710,9 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
       await quoting(arrivedRow(page, b.ref, forked!), () => `the fork’s row in A’s sidebar\n${mainSaid(page)}`);
     });
 
-    await test.step('Archive from the row’s menu: its tab closes, its row leaves A’s sidebar, and B’s record is archived', async () => {
+    await test.step('Archive from the row’s menu while its turn runs: the sheet asks; its tab closes, its row leaves A’s sidebar, and B’s record is archived', async () => {
+      await b.request('session.send', { appSessionId: app, content: 'Count slowly.' });
+      await expect.poll(async () => (await b.request<{ turn: unknown }>('session.status', { appSessionId: app })).turn !== null, { timeout: 30_000, message: 'B’s turn runs' }).toBe(true);
       await (await menuItemOfRow(page, row, 'Archive')).click();
       // its tab open, A holds B's record, whose title the sheet says (B's own: the replay above keeps its first one)
       const sheet = page.getByRole('dialog', { name: `Archive “${(await onB(app))!.title.text}”?` });
