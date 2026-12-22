@@ -15,6 +15,7 @@
 
 /* A mod's live drawing keeps to its region. One that grows has the pane's whole height to grow into. */
 [data-surface="client"] { contain: layout paint; outline-offset: -2px; touch-action: none; }
+[data-surface="client"] > [data-surface="button"] { align-self: flex-start; } /* its own width, as one drawn alone in a place */
 [data-surface-site="Pane"] > [data-surface-content]:has([data-surface="client"]) { display: flex; flex-direction: column; height: 100%; }
 [data-surface-site="Pane"] > [data-surface-content]:has([data-surface="client"]) > [data-surface-place] { display: flex; flex: 1 0 auto; flex-direction: column; }
 [data-surface-site="Pane"] > [data-surface-content]:has([data-surface="client"]) > [data-surface-place] > * { flex: 1 0 auto; }
