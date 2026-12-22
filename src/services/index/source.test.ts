@@ -178,6 +178,12 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     await until(() => expect(fake.names().filter((name) => name === 'fs.scan')).toHaveLength(2));
     expect([...known().values()]).toEqual([100, 100, 100]);
     expect(running.triageCapable()).toBe(false);
+    // the name says it, whatever the number of the build
+    fake.host.peer = () => ({ major: 3, minor: TRIAGE_MINOR - 1, build: 'another branch', capabilities: ['host.sessionFacts'] });
+    fake.stream();
+    await until(() => expect(fake.names().filter((name) => name === 'fs.scan')).toHaveLength(3));
+    expect([...known().values()]).toEqual([100, -1, -1]);
+    expect(running.triageCapable()).toBe(true);
   });
 
   it('puts the facts of the person on the record while they are of its transcript', () => {
