@@ -487,7 +487,7 @@ function index(by: Map<string, number[]>, key: string, i: number): void {
   else if (held.at(-1) !== i) held.push(i); // a block that names one task twice says one word of it
 }
 
-const terminal = (outcome: Outcome | null): outcome is Outcome => outcome !== null && outcome.status !== 'running';
+const terminal = (outcome: Outcome | null): outcome is Outcome & { alive?: undefined } => outcome !== null && outcome.status !== 'running';
 
 // N7: a nested agent's rows' outcome is its loop's (the parent's ledger's) word when that is terminal, else the main
 // ledger's terminal word for its id, else its loop's (its launch). For an agent of the main loop, `main` is null. The two

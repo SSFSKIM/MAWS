@@ -369,7 +369,7 @@ describe('task graph store', () => {
     it('is found by a window that opens late, and names the agent it waits on', async () => {
       setStatus(live({ backgroundTasks: [agent({ taskId: 'ag2' as TaskId, description: 'Read the log', parentTaskId: 'ag1' as TaskId }), agent({ waiting: true })] }));
       store.getState().watch(A);
-      await snapshot([start(1), event('tool.use', { toolUseId: 'toolu_2', toolName: 'Agent' }, { seq: 2, agentId: 'ag1' }), event('subagent.started', { taskId: 'ag2', toolUseId: 'toolu_2', description: 'Read the log' }, { seq: 3 }), completed(4)]);
+      await snapshot([start(1), event('tool.use', { agentId: 'ag1', toolUseId: 'toolu_2', toolName: 'Agent' }, { seq: 2 }), event('subagent.started', { taskId: 'ag2', toolUseId: 'toolu_2', description: 'Read the log' }, { seq: 3 }), completed(4)]);
       expect(nodeOf('ag1')).toMatchObject({ status: 'running', waitsOn: 'Read the log' });
       expect(runningAgents(graph())).toBe(2);
     });
