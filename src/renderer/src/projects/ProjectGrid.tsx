@@ -107,10 +107,10 @@ export function ProjectGrid({ from }: { from: GroupKey | null }) {
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey || !(event.target instanceof HTMLElement)) return;
-    const card = event.target.closest('[data-project-card]');
+    const from = event.target.closest('[data-project-card]');
     const search = event.target.matches('[data-widget-search]');
-    if (card === null && !(search && event.key === 'ArrowDown')) return;
-    const to = nextCard(event.currentTarget, card, event.key);
+    if (from === null && !(search && event.key === 'ArrowDown')) return;
+    const to = nextCard(event.currentTarget, from, event.key);
     if (to === null) return;
     event.preventDefault();
     to.focus();
@@ -136,7 +136,7 @@ export function ProjectGrid({ from }: { from: GroupKey | null }) {
       />
     );
   };
-  const section = (title: string, of: Card[], pickAll: boolean) => of.length > 0 && (
+  const place = (title: string, of: Card[], pickAll: boolean) => of.length > 0 && (
     <section className="mb-6">
       <div className="mb-2.5 flex h-6 items-center gap-2">
         <h2 className="m-0 text-ui font-medium text-fg-muted">{title}</h2>
@@ -195,8 +195,8 @@ export function ProjectGrid({ from }: { from: GroupKey | null }) {
             ) : (
               <>
                 {q !== '' && cards.length === 0 && <p className="m-0 mb-6 py-3 text-fg-muted">{PROJECTS.noMatch}</p>}
-                {section(PROJECTS.active, active, false)}
-                {section(PROJECTS.rest, rest, true)}
+                {place(PROJECTS.active, active, false)}
+                {place(PROJECTS.rest, rest, true)}
                 {leftShown.length > 0 && (
                   <LeftOut line={leftOutWords(left)} label={PROJECTS.leftOut} open={q !== ''}
                     folders={leftShown.map(({ project, why }) => ({ project, gone: why === 'gone', why: why === 'gone' ? PROJECTS.folderGone : PROJECTS.temporary }))} />

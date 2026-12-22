@@ -96,7 +96,7 @@ export function ProjectList({ project }: { project: GroupKey }) {
     closeStatus();
   };
 
-  const rows = (of_: Listing[], word: string) => of_.map((row) => {
+  const drawRows = (listings: Listing[], word: string) => listings.map((row) => {
     const live = of.get(row.id) ?? row;
     // a row that waits for the pointer or the keyboard to leave it says its new place, not its section's
     const now = placementOf(live);
@@ -108,7 +108,7 @@ export function ProjectList({ project }: { project: GroupKey }) {
     const left = placed[part].length - shown[part];
     return (
       <>
-        {placed[part].length > 0 && <div role="grid" aria-label={word}>{rows(drawn(part), word)}</div>}
+        {placed[part].length > 0 && <div role="grid" aria-label={word}>{drawRows(drawn(part), word)}</div>}
         {left > 0 && (
           <button type="button" onClick={() => setShown((was) => ({ ...was, [part]: was[part] + MORE }))} className={`${QUIET} mt-1 ml-[26px] text-ui-sm`}>
             {LIST.showMore(Math.min(left, MORE))}
@@ -122,7 +122,7 @@ export function ProjectList({ project }: { project: GroupKey }) {
     if (!next.delete(part)) next.add(part);
     return next;
   });
-  const section = (part: Exclude<PlacementKey, 'quiet'>) => {
+  const place = (part: Exclude<PlacementKey, 'quiet'>) => {
     const quiet = part === 'snoozed' ? placed.quiet.length : 0;
     if (placed[part].length + quiet === 0) return null;
     return (
@@ -176,7 +176,7 @@ export function ProjectList({ project }: { project: GroupKey }) {
               if (event.relatedTarget === null || !(event.relatedTarget as Element).closest('[role="menu"], [role="dialog"]')) release();
             }}
           >
-            {of.size === 0 ? <p className="m-0 px-2.5 py-1.5 text-fg-muted">{LIST.empty}</p> : (['attention', 'working', 'snoozed', 'completed'] as const).map(section)}
+            {of.size === 0 ? <p className="m-0 px-2.5 py-1.5 text-fg-muted">{LIST.empty}</p> : (['attention', 'working', 'snoozed', 'completed'] as const).map(place)}
           </div>
           <NewSessionField project={project} />
         </div>
