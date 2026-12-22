@@ -72,7 +72,8 @@ describe('a row of the band', () => {
   it('loses a plain grey frame, which the band draws itself, and keeps any other', () => {
     expect(shapedRow(box({ borderStyle: 'round', paddingX: 1 }, words('a')))).toEqual(box({}, words('a')));
     expect(parts(shapedRow(box({ borderStyle: 'round', borderColor: 'gray' }, words('a'), button('Go'))))).toEqual(['a', 'Go']);
-    for (const props of [{ borderStyle: 'round', borderColor: 'success' }, { borderStyle: 'round', backgroundColor: 'red' }, { borderStyle: 'quote' }]) {
+    const frames: StyleProps[] = [{ borderStyle: 'round', borderColor: 'success' }, { borderStyle: 'round', backgroundColor: 'red' }, { borderStyle: 'quote' }];
+    for (const props of frames) {
       const row = box(props, words('a'), button('Go'));
       expect(shapedRow(row)).toBe(row);
     }
