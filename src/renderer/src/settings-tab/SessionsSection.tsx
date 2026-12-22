@@ -28,8 +28,8 @@ export function SessionsSection({ settings }: { settings: Settings }) {
       <McpServers settings={settings} />
       <SubagentModel settings={settings} />
       <AutoFallback settings={settings} />
-      <TerminalActs />
       <ArchiveInactive settings={settings} />
+      <TerminalActs />
     </>
   );
 }
