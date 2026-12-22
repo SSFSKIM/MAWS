@@ -15,6 +15,7 @@
 // (released, or opening) is resumed by the act that needs it.
 import { isRefusalReason } from '../../../apps/org-protocol/src/index.ts';
 import { NOT_KEPT_REFUSAL } from '@shared/files/outside';
+import { STALE_STOP } from '@shared/ipc/schema/session'; // RW1, experimental
 import { ipcError, IPC_ERROR_CODES, type IpcErrorCode } from '@shared/ipc/errors';
 import { ACT_WORDS, failureWords, refusalWords } from '@shared/ipc/remote-unavailable';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
@@ -79,6 +80,8 @@ export function outcomeAsResult(name: CommandName, machine: string, outcome: Act
       // UX wave U6f (decision 4): the services' ledger kept no answer for this operation, so the adapter asks afresh;
       // the word survives the projection, whatever words the act has
       if (refusal === NOT_KEPT_REFUSAL) return failure('internal', said, { refusal: NOT_KEPT_REFUSAL });
+      // RW1 (experimental): a bound Stop the engine host refused before its write; the adapter words it (its words are the host's)
+      if (refusal === STALE_STOP) return failure('internal', said, { refusal: STALE_STOP });
       if (ACT_WORDS[name] !== undefined && isRefusalReason(refusal)) {
         const mode = typeof issues.mode === 'string' ? { mode: issues.mode } : undefined;
         return failure(isIpcCode(code) ? code : 'internal', refusalWords(name, machine, refusal, mode), { refusal });

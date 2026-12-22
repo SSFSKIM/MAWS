@@ -367,6 +367,41 @@ describe('an adopted session, fix wave 1', () => {
     await a.session.exited;
   });
 
+  // RW6 (experimental turn-bound Stop): the turn the fold last saw open before a gap may have ended in it, so a Stop bound
+  // to it is refused, nothing written, until the engine is seen to start a turn again; without the gap it is written
+  it('a gap the fold reads leaves no turn a bound Stop can stand on until a fresh one starts', async () => {
+    const turnRows = (w: JournalWriter) => {
+      w.row('out', { type: 'user', uuid: 'u-a', message: { role: 'user', content: 'go' }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'now' });
+      w.row('in', { type: 'command_lifecycle', command_uuid: 'u-a', state: 'started', uuid: 'lc-a', session_id: 's' });
+    };
+    const stopOn = (a: ReturnType<typeof adopter>, plan: LaunchPlan) => a.session.interrupt({ cancelEngineQueued: false, presented: { launchId: plan.launchId, turnId: a.session.status().turn!.id } });
+    const clean = planOf();
+    predecessor(clean, turnRows);
+    const c = adopter(clean);
+    await c.session.start();
+    c.caughtUp();
+    await until(() => c.session.lifecycle === 'ready', 'ready');
+    await stopOn(c, clean);
+    expect(requests(c.transport).filter((r) => r.request.subtype === 'interrupt')).toHaveLength(1);
+    c.transport.exit(0);
+    await c.session.exited;
+
+    const plan = planOf();
+    predecessor(plan, (w) => {
+      turnRows(w);
+      w.row('meta', { event: 'host_attach', holderId: plan.launchId, fence: 2, frontier: 2, replayed: 'gap', firstSeq: 3 });
+    });
+    const a = adopter(plan);
+    await a.session.start();
+    a.caughtUp();
+    await until(() => a.session.lifecycle === 'ready', 'ready');
+    expect(a.session.status().turn).not.toBeNull(); // the fold's last word, from before the gap
+    await expect(stopOn(a, plan)).rejects.toMatchObject({ ipcError: { issues: { refusal: 'stale-stop' } } });
+    expect(requests(a.transport).filter((r) => r.request.subtype === 'interrupt')).toEqual([]);
+    a.transport.exit(0);
+    await a.session.exited;
+  });
+
   it('a reseed an earlier adoption journaled is where the next gap reads the transcript from', async () => {
     const plan = planOf();
     const assistant = (uuid: string, text: string) => ({ type: 'assistant', uuid, parentUuid: 'u-1', timestamp: '2026-10-31T10:00:02.000Z', sessionId: plan.sessionId, message: { id: `msg_${uuid}`, model: 'claude-sonnet-5', role: 'assistant', content: [{ type: 'text', text }] } });

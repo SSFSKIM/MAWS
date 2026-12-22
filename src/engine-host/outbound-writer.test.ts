@@ -63,3 +63,20 @@ describe('outbound writer: journal after the flush, failures surfaced', () => {
     expect(idle).toBe(true);
   });
 });
+
+// RW6 (experimental turn-bound Stop): the request named `immediate` as it is issued goes to the transport so, once; no
+// other frame does
+describe('outbound writer: an immediate request', () => {
+  it('hands the named request to the transport `immediate`, once, and every other frame as before', async () => {
+    const calls: unknown[] = [];
+    const transport = { write: (_frame: StdinFrame, _signal?: AbortSignal, opts?: { immediate?: boolean }) => (calls.push(opts), Promise.resolve()) } as unknown as EngineTransport;
+    const writer = new OutboundWriter(transport, { row: (direction, f) => ({ seq: 1, direction, at: 'T', frame: f }) });
+    const request = (id: string): StdinFrame => ({ type: 'control_request', request_id: id, request: { subtype: 'interrupt' } });
+    writer.immediate('r-stop');
+    await writer.write(request('r-other'));
+    await writer.write(request('r-stop'));
+    await writer.write(request('r-stop')); // a second write of that id is no longer named
+    await writer.write(frame);
+    expect(calls).toEqual([undefined, { immediate: true }, undefined, undefined]);
+  });
+});

@@ -108,4 +108,9 @@ export const ENDPOINT_CAPABILITIES = [
   // session; a device sends a machine that option only when its `h2` listed it (SPECULATIVE_ACQUIRE_CAPABILITY), since an
   // older one refuses the field as malformed.
   'rl2.speculative-acquire',
+  // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md; EXPERIMENTAL, not an approved
+  // contract): this endpoint takes `session.interrupt`'s `presented` for an identified turn and hands it to an engine host
+  // that checks it (`engine.turnBoundStop`), refusing it `unavailable`, unrun, where its engine host does not. A device
+  // sends a bound Stop only where its `h2` listed it (the act `requires` it), and sends none unbound in its place.
+  'rl2.turn-bound-stop', // TURN_BOUND_STOP_CAPABILITY
 ] as const;

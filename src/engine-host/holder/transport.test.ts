@@ -314,6 +314,32 @@ describe.skipIf(!existsSync(BINARY))('the host transport', () => {
     await expectGone(host.pid); // every record journaled or lost: the frontier reached the end and the host was released
   });
 
+  // RW6 (experimental turn-bound Stop): an immediate write goes at its turn or not at all: never behind another write,
+  // never held for a reconnect and resent after the replay, where it would land after output the session has read
+  it('refuses an immediate write behind another unsettled write or while the writer reconnects, and never writes it', { timeout: LONG }, async () => {
+    const { deps } = profile();
+    let first: HostConnection | null = null;
+    const host = await start({ ...deps, onConnection: (c) => (first ??= c) });
+    const t = host.transport(plan(['/bin/cat']), { appSessionId: 'app-1', maxLineChars: 1024 });
+    await t.write({ type: 'n', k: 1 } as never);
+    const other = t.write({ type: 'n', k: 2 } as never);
+    expect(t.writable!()).toBe(false);
+    await expect(t.write({ type: 'n', k: 'behind' } as never, undefined, { immediate: true })).rejects.toThrow('not written');
+    await other;
+    first!.close();
+    await new Promise((done) => setImmediate(done)); // the close is seen: the transport is reconnecting
+    expect(t.writable!()).toBe(false);
+    await expect(t.write({ type: 'n', k: 'reconnecting' } as never, undefined, { immediate: true })).rejects.toThrow('not written');
+    await t.write({ type: 'n', k: 3 } as never);
+    for (let i = 0; i < 400 && !t.writable!(); i += 1) await sleep(5); // the reconnect's replay caught up
+    expect(t.writable!()).toBe(true);
+    await t.write({ type: 'n', k: 4 } as never, undefined, { immediate: true }); // attached, caught up and idle: it goes
+    t.endInput();
+    const items = await drain(t.frames);
+    expect(items.map((i) => (i.frame as { k?: unknown }).k)).toEqual([1, 2, 3, 4]);
+    expect(await t.exited).toEqual({ code: 0, signal: null });
+  });
+
   it('reconnects as writer at the next fence when its connection closes while the host lives, losing nothing (D45)', { timeout: LONG }, async () => {
     const { deps } = profile();
     let first: HostConnection | null = null;

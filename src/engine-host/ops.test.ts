@@ -117,6 +117,29 @@ describe('host.op', () => {
     expect(h.opQuery({ opId: 'op-000000000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
   });
 
+  // RW1's delayed controls: a Stop bound to what its window showed (`presented`) is claimed only while that launch and
+  // turn stand; a host whose status names no turn for it refuses (fail closed)
+  it('refuses a Stop bound to another launch or turn `context`, and claims and runs one bound to the turn now', async () => {
+    const turnId = 'app-1:launch-1:4:0';
+    const stopped: unknown[] = [];
+    const h = ops({ handler: (name) => (name === 'session.interrupt' ? async (input: unknown) => (stopped.push(input), { stillQueued: [], cancelled: [] }) : undefined) });
+    h.deps.status = (id) => (id === 'app-1' ? { ...h.status, turnId } : null);
+    const stop = (opId: string, presented: unknown) => op({ opId, name: 'session.interrupt', input: { appSessionId: 'app-1', cancelEngineQueued: false, presented } });
+    expect(await h.op(stop('op-stop-000000001', { launchId: 'launch-1', turnId: 'app-1:launch-1:2:0' }), CTX)).toEqual({ state: 'refused', reason: 'context' });
+    expect(await h.op(stop('op-stop-000000002', { launchId: 'launch-0', turnId }), CTX)).toEqual({ state: 'refused', reason: 'context' });
+    expect(stopped).toEqual([]);
+    expect(h.opQuery({ opId: 'op-stop-000000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
+    expect(await h.op(stop('op-stop-000000003', { launchId: 'launch-1', turnId }), CTX)).toEqual({ state: 'done', result: { ok: true, value: { stillQueued: [], cancelled: [] } } });
+    // null says no turn was open: refused while one is, never taken as "whatever turn runs now"
+    expect(await h.op(stop('op-stop-000000004', { launchId: 'launch-1', turnId: null }), CTX)).toEqual({ state: 'refused', reason: 'context' });
+    h.deps.status = (id) => (id === 'app-1' ? h.status : null); // a status that says nothing of a turn
+    expect(await h.op(stop('op-stop-000000005', { launchId: 'launch-1', turnId }), CTX)).toEqual({ state: 'refused', reason: 'context' });
+    expect(await h.op(stop('op-stop-000000006', { launchId: 'launch-1', turnId: null }), CTX)).toEqual({ state: 'refused', reason: 'context' }); // nor a null one
+    h.deps.status = (id) => (id === 'app-1' ? { ...h.status, turnId: null } : null); // no turn open now
+    expect(await h.op(stop('op-stop-000000007', { launchId: 'launch-1', turnId: null }), CTX)).toMatchObject({ state: 'done' });
+    expect(stopped).toHaveLength(2);
+  });
+
   it('checks an answer’s request digest against the broker’s pending item (`digest-mismatch`), a missing one too', async () => {
     const h = ops();
     const answer = { appSessionId: 'app-1', requestId: 'rq-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' } };

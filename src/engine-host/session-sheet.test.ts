@@ -434,6 +434,49 @@ describe('the Stop’s hold in a session', () => {
   });
 });
 
+// RW6 (experimental turn-bound Stop): a Stop bound to the turn its window showed takes its hold at its handoff, in the
+// stretch that writes the interrupt, so one refused at any earlier step holds no answer back
+describe('a turn-bound Stop’s hold', () => {
+  it('is taken at the handoff, before the interrupt is written, and never for a bound Stop refused before its write', async () => {
+    const t = setup();
+    await t.session.start();
+    await flush();
+    const first = await personTurn(t);
+    // refused: the turn ends while the Stop's pause is being saved
+    let release!: () => void;
+    let holding = true;
+    const save = t.store.saveQueue.bind(t.store);
+    t.store.saveQueue = async (id, queue) => {
+      if (holding && queue.paused) {
+        holding = false;
+        await new Promise<void>((done) => (release = done));
+      }
+      await save(id, queue);
+    };
+    const refused = t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: t.plan.launchId, turnId: t.session.status().turn!.id } }).catch((error: unknown) => error);
+    await flush();
+    expect(t.stops).toEqual([]);
+    t.transport.push(result([first]));
+    await flush();
+    release();
+    expect(await refused).toMatchObject({ ipcError: { issues: { refusal: 'stale-stop' } } });
+    expect(t.stops).toEqual([]); // no hold taken for it
+    expect(t.transport.requestsOf('interrupt')).toEqual([]);
+    // accepted: the hold is in place when the interrupt is written
+    await personTurn(t, 'again');
+    await tell(t.sheet, ['k-main-0001']);
+    const heldAtWrite: number[] = [];
+    const write = t.transport.write.bind(t.transport);
+    t.transport.write = async (frame) => {
+      if (frame.type === 'control_request' && frame.request.subtype === 'interrupt') heldAtWrite.push(t.sheet.of(ID).hold.size);
+      return write(frame);
+    };
+    await t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: t.plan.launchId, turnId: t.session.status().turn!.id } });
+    expect(t.stops).toEqual([ID]);
+    expect(heldAtWrite).toEqual([1]);
+  });
+});
+
 describe('the task review’s fix wave 1, in a session', () => {
   it('a Stop owns the session from its acceptance: while the owed interrupt’s save is still open, a table told rings nothing (finding 1)', async () => {
     let land!: () => void;

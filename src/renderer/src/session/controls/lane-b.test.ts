@@ -365,6 +365,36 @@ describe('lane B on another machine', () => {
     }
   });
 
+  // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"): a Stop
+  // names the launch and the turn this page showed when it was pressed, which main checks before it acquires or sends
+  // anything; with no turn open (a message written, its turn not started) the launch alone
+  it('binds a Stop to the launch and turn shown when it was pressed', async () => {
+    useSessions.getState().applyStatus({ appSessionId: REMOTE, status: status(REMOTE, { engineState: 'running', turn: humanTurn }) }, OTHER_MACHINE);
+    const shown = useSessions.getState().engine.get(REMOTE)!;
+    const fake = fakeClient({ 'session.interrupt': { stillQueued: [], cancelled: [] } });
+    const port = laneBControls(record(REMOTE), remoteInputs(fake.client));
+    await port.interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
+    useSessions.getState().applyStatus({ appSessionId: REMOTE, status: status(REMOTE, { engineState: 'running' }) }, OTHER_MACHINE);
+    await port.interrupt({ cancelEngineQueued: false });
+    expect(fake.invoked('session.interrupt')).toEqual([
+      { appSessionId: REMOTE, cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: shown.launchId, turnId: shown.turn!.id } },
+      { appSessionId: REMOTE, cancelEngineQueued: false, presented: { launchId: shown.launchId, turnId: null } },
+    ]);
+  });
+
+  // RW6 (experimental turn-bound Stop): a Stop this page cannot bind (no status held for the session, or one not ready:
+  // a new page, a link down, a launch starting) is refused here and never invoked, so main never sends it unbound
+  it('refuses a Stop whose turn this page has not shown, invoking nothing', async () => {
+    remoteRecord(); // a record and no status: a page that has shown no launch
+    const fake = fakeClient({ 'session.interrupt': { stillQueued: [], cancelled: [] } });
+    const port = laneBControls(record(REMOTE), remoteInputs(fake.client));
+    const refused = await port.interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
+    expect(refused).toMatchObject({ ok: false, error: { issues: { refusal: 'not-presented' } } });
+    useSessions.getState().applyStatus({ appSessionId: REMOTE, status: status(REMOTE, { process: 'starting' }) }, OTHER_MACHINE);
+    expect(await port.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-presented' } } });
+    expect(fake.invoked('session.interrupt')).toEqual([]);
+  });
+
   it('sends to a released session with one invocation, leaving the resume to main', async () => {
     remoteRecord();
     const fake = fakeClient({ 'session.send': { disposition: 'sent', queueId: 'q1', messageUuid: UUID } });

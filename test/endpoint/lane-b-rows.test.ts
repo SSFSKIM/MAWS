@@ -8,7 +8,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { CommandName } from '@shared/ipc/schema';
 import { validateCommandInput } from '@shared/ipc/validate';
 import { OFFERS } from '../../src/endpoint/offers';
-import { act, makeOrg, openRemote, startEndpoint, stopAll, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote } from './sub-harness';
+import { act, done, makeOrg, openRemote, startEndpoint, stopAll, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote } from './sub-harness';
+import { fakeServices } from './fake-services';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -103,7 +104,7 @@ describe('lane B’s offer rows (M2)', () => {
   it('are offered, each as its kind, executor and target', () => {
     for (const name of Object.keys(CALLS)) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'call', executor: name === 'session.get' || name === 'session.appEvents' || name === 'session.history.list' ? 'machine' : 'engine-host', target: 'appSessionId' }]);
     // UX wave U1a §F: `session.answer` narrows what another machine may send (below)
-    for (const name of Object.keys(ACTS)) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'act', executor: name === 'session.acquire' ? 'machine' : 'engine-host', target: 'appSessionId', ...(name === 'session.answer' && { accepts: expect.any(Function) }) }]);
+    for (const name of Object.keys(ACTS)) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'act', executor: name === 'session.acquire' ? 'machine' : 'engine-host', target: 'appSessionId', ...((name === 'session.answer' || name === 'session.interrupt') && { accepts: expect.any(Function) }) }]);
   });
 
   it('take inputs the registry’s schemas hold (so what follows is about the grade alone)', () => {
@@ -169,6 +170,86 @@ describe('`session.answer` from another machine', () => {
     expect(await act(a, admitted)).toBe('ok');
     await waitFor(a, (m) => m.t === 'done' && m.opId === admitted.opId, 'the done of the plain answer', from);
     expect(ran(f, 'session.answer')).toBe(true);
+  });
+});
+
+// RW1's delayed controls, the experimental turn-bound Stop (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md,
+// "Delayed controls"; Process ownership, Compatibility): a Stop that names the launch and the live turn its window showed
+// (`presented`) runs only while both stand at the engine host, which checks them at its claim and again at its write. The
+// endpoint takes it only for an identified turn and hands it only to an engine host whose welcome lists
+// `engine.turnBoundStop`; an older one is never asked to run it, bound or unbound.
+describe('a bound `session.interrupt` from another machine', () => {
+  const bound = (turnId: string | null, launchId = 'L1') => at({ cancelEngineQueued: false, presented: { launchId, turnId } });
+
+  it('is a schema the registry holds; the row takes it for an identified turn alone', () => {
+    expect(validateCommandInput('session.interrupt', bound(`${APP}:L1:4:0`)).ok).toBe(true);
+    expect(OFFERS.commands['session.interrupt'].accepts?.(bound(`${APP}:L1:4:0`))).toBe(true);
+    expect(OFFERS.commands['session.interrupt'].accepts?.(bound(null))).toBe(false); // no turn shown: not this contract
+    expect(OFFERS.commands['session.interrupt'].accepts?.(ACTS['session.interrupt'])).toBe(true); // unbound, as before
+  });
+
+  /** A live session whose open turn is `turnId`, an interrupt handler that records what it ran, and A's channel. */
+  async function stopping(options: { hostLists?: (capability: string) => boolean } = {}) {
+    const services = fakeServices();
+    if (options.hostLists) services.engineHostLists = options.hostLists;
+    const f = await startEndpoint(org, started, { services });
+    const s = f.host.add(APP);
+    s.turnId = `${APP}:${s.launchId}:4:0`;
+    f.spine.set(APP, s.engineSessionId);
+    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: ['@machine'] }, APP);
+    const stopped: unknown[] = [];
+    f.host.handlers.set('session.interrupt', (input) => (stopped.push(input), { stillQueued: [], cancelled: [] }));
+    const a = await openRemote(f, org.a1, org.A);
+    const send = (args: Record<string, unknown>) => a.device.action({ machine: f.ref, action: 'session.interrupt', args, session: APP, context: { lane: 'B' as const, launchId: s.launchId, engineSessionId: s.engineSessionId! } });
+    return { f, s, a, stopped, send };
+  }
+
+  it('stops the turn it was pressed on, the binding reaching the engine host', async () => {
+    const { s, a, stopped, send } = await stopping();
+    const action = send(bound(s.turnId!, s.launchId));
+    const from = a.inbox.length;
+    expect(await act(a, action)).toBe('ok');
+    expect(await done(a, action, from)).toEqual({ state: 'done', result: { stillQueued: [], cancelled: [] } });
+    expect(stopped).toEqual([{ appSessionId: APP, cancelEngineQueued: false, presented: { launchId: s.launchId, turnId: s.turnId } }]);
+  });
+
+  it('runs nothing once that turn gave way to another after the sender’s check, a change during the endpoint’s read included', async () => {
+    const { f, s, a, stopped, send } = await stopping();
+    const shown = s.turnId!;
+    // sent while turn 4 was the one shown; turn 4 ended and turn 5 began before the machine took it
+    f.host.hold('session.status');
+    const action = send(bound(shown, s.launchId));
+    const from = a.inbox.length;
+    const asked = f.host.calls.length;
+    const acked = act(a, action);
+    await until(() => f.host.calls.slice(asked).some((c) => c.name === 'session.status'), 'the endpoint’s status read');
+    s.turnId = `${APP}:${s.launchId}:5:0`;
+    f.host.release('session.status');
+    expect(await acked).toBe('ok'); // the launch stands: the endpoint hands it on
+    expect(await done(a, action, from)).toEqual({ state: 'refused', reason: 'context' }); // the engine host's claim: not run
+    expect(stopped).toEqual([]);
+    expect(ran(f, 'session.interrupt')).toBe(true); // it reached the ledger, which refused it
+  });
+
+  it('is never handed to an engine host that does not list the binding, which would run it unbound', async () => {
+    const { s, a, stopped, send, f } = await stopping({ hostLists: (capability) => capability !== 'engine.turnBoundStop' });
+    const action = send(bound(s.turnId!, s.launchId));
+    const from = a.inbox.length;
+    expect(await act(a, action)).toBe('ok');
+    expect(await done(a, action, from)).toEqual({ state: 'refused', reason: 'unavailable' });
+    expect(ran(f, 'session.interrupt')).toBe(false);
+    expect(stopped).toEqual([]);
+  });
+
+  it('refuses one with no turn shown, malformed and unrun, while the same Stop unbound runs as before', async () => {
+    const { s, a, stopped, send, f } = await stopping();
+    expect(await act(a, send(bound(null, s.launchId)))).toBe('malformed');
+    expect(ran(f, 'session.interrupt')).toBe(false);
+    const admitted = send(ACTS['session.interrupt']);
+    const from = a.inbox.length;
+    expect(await act(a, admitted)).toBe('ok');
+    expect(await done(a, admitted, from)).toMatchObject({ state: 'done' });
+    expect(stopped).toEqual([ACTS['session.interrupt']]);
   });
 });
 

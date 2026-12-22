@@ -255,6 +255,11 @@ export const ENGINE_PRESTART_CAPABILITY = 'engine.prestart';
 // it was before. It says what the host does for a launch asked now; a running process's own launch is read from its
 // spawn row.
 export const ENGINE_QUESTION_SHEET_CAPABILITY = 'engine.questionSheet';
+// RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md; EXPERIMENTAL, not an approved
+// contract): on the engine host's welcome, that `session.interrupt`'s `presented` (the launch and turn a Stop was pressed
+// on) is checked at its `host.op` claim and again at its write. `mawsd`'s endpoint hands a bound Stop only to a host that
+// lists it; an older one would refuse the field, and no Stop is ever sent to it unbound in its place.
+export const ENGINE_TURN_BOUND_STOP_CAPABILITY = 'engine.turnBoundStop';
 // The project registry's M12 (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §K, §L): on an app's hello
 // to machine.sock, that the app answers `projects.act.request` (a terminal's `maws project …` aimed at another machine,
 // shown in its page and sent over that machine's link). `mawsd` posts the request only to the attached app's connection
@@ -270,7 +275,7 @@ export const MACHINE_PROJECT_ACTS_CAPABILITY = 'machine.project-acts';
 // `mawsd`'s hello to it list `host.connectors` too (`mawsd` beside `host.attachment`, under the same option), and main's
 // hellos `machine.connectors` (`mawsd` refuses, on engine-host.sock and machine.sock, an app's hello that lacks it).
 export const PEER_CAPABILITIES = {
-  engineHost: [PTY_FRAMES_CAPABILITY, ATTACHMENT_CAPABILITY, HOST_RENDER_CAPABILITY, CONNECTORS_CAPABILITY, HOLDER_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_PROVISIONAL_WINDOW_CAPABILITY, ENGINE_PRESTART_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY], // the engine host's welcome (the question sheet's C5: engine.questionSheet; tail-first: engine.provisionalWindow; ticket 851: engine.prestart; board ticket 421: engine.mawsTools; P5 O3-D M3: it serves host.attachment; P5 O5 M4: host.render; P5 O4 M2: it keys the connectors on a declaring client; P5 O16 M3b: it hands over; P5 O17 M7: host.browserWork; P5 O7 M8: host.followOwners; P5 O7 M9: it launches the machine route)
+  engineHost: [PTY_FRAMES_CAPABILITY, ATTACHMENT_CAPABILITY, HOST_RENDER_CAPABILITY, CONNECTORS_CAPABILITY, HOLDER_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_PROVISIONAL_WINDOW_CAPABILITY, ENGINE_PRESTART_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY, ENGINE_TURN_BOUND_STOP_CAPABILITY], // the engine host's welcome (RW1, experimental: engine.turnBoundStop; the question sheet's C5: engine.questionSheet; tail-first: engine.provisionalWindow; ticket 851: engine.prestart; board ticket 421: engine.mawsTools; P5 O3-D M3: it serves host.attachment; P5 O5 M4: host.render; P5 O4 M2: it keys the connectors on a declaring client; P5 O16 M3b: it hands over; P5 O17 M7: host.browserWork; P5 O7 M8: host.followOwners; P5 O7 M9: it launches the machine route)
   ptyHost: [PTY_FRAMES_CAPABILITY], // the pty host's welcome
   app: [PTY_FRAMES_CAPABILITY, MACHINE_SPINE_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, HOLDER_CAPABILITY, BROWSER_ENGINE_CAPABILITY, MACHINE_PROJECT_ACTS_CAPABILITY], // main's hellos, to `mawsd`'s sockets and to a direct engine host (P5 O3-D M5b: machine.spine; P5 O4 M2: machine.connectors; P5 O16 M3b: host.holder; P5 O17 M9b: browser.engine, the app a tab engine of its agent tabs on machine.sock; the project registry's M12: machine.project-acts)
   daemonToEngineHost: [PTY_FRAMES_CAPABILITY, ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, HOLDER_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY], // `mawsd`'s hello to the engine host (P5 O3-D M3, O4 M2: both under its permanent-client option; P5 O16 M3b: host.holder, whatever the option; P5 O17 M7 fix 2: host.browserWork, it tells browser work, under the option too)

@@ -69,6 +69,21 @@ import { PaneRosterSchema, RenderAnswerSchema, ScrollSiteSchema, SURFACE_SITES, 
 
 // C3 start
 const input = <S extends z.ZodRawShape>(shape: S) => z.strictObject({ appSessionId: AppSessionIdSchema, ...shape });
+/**
+ * RW1's delayed controls: the launch and the open turn a Stop was pressed on, as the window showed them (`turnId` null:
+ * no turn was open, a message written whose turn had not started, so the Stop is bound to the launch alone). A Stop that
+ * reaches a later launch or a later turn is refused rather than run, and never resumes a process to stop it.
+ */
+export const PresentedStopSchema = z.strictObject({ launchId: z.string(), turnId: EventIdSchema.nullable() });
+export type PresentedStop = z.infer<typeof PresentedStopSchema>;
+/**
+ * RW1 (EXPERIMENTAL, not an approved contract): the RL2 capability of an endpoint that takes a Stop bound to an identified
+ * turn (`presented` with a turnId) and hands it only to an engine host that checks it; a device sends a bound Stop only
+ * where its peer listed it, carried as the act's `requires` so a later channel's older peer refuses it, never unbound.
+ */
+export const TURN_BOUND_STOP_CAPABILITY = 'rl2.turn-bound-stop';
+/** RW1 (experimental): the refusal of a bound Stop whose launch or turn no longer stands, the engine host's (issues.refusal) and main's. */
+export const STALE_STOP = 'stale-stop';
 const host = <I extends z.ZodType, O extends z.ZodType>(i: I, o: O) => ({ input: i, output: o, owner: 'engine-host' as const });
 const read = <O extends z.ZodType>(o: O) => host(input({}), o); // a structured read answers the typed response of the same name
 
@@ -168,7 +183,10 @@ const c3Commands = {
   'session.queue.promote': host(input({ queueId: z.string(), priority: z.enum(['now', 'next']).optional() }), MessageUuidOutput),
   'session.queue.setPaused': host(input({ paused: z.boolean() }), z.void()),
   // W1: `holdEngineQueued` (the plain stop: ⌘., the Stop button, a route switch) first holds every waiting `next` steer in the app queue, so nothing runs after the interrupt
-  'session.interrupt': host(input({ cancelEngineQueued: z.boolean(), holdEngineQueued: z.boolean().optional() }), z.strictObject({ stillQueued: z.array(z.string()), cancelled: z.array(z.string()) })),
+  // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"): `presented`,
+  // what the window showed when Stop was pressed (PresentedStopSchema). Only the renderer's port for a session on another
+  // machine sends it, and only main's remote lane B adapter reads it (src/main/lane-b/remote.ts), which sends it to no machine
+  'session.interrupt': host(input({ cancelEngineQueued: z.boolean(), holdEngineQueued: z.boolean().optional(), presented: PresentedStopSchema.optional() }), z.strictObject({ stillQueued: z.array(z.string()), cancelled: z.array(z.string()) })),
   'session.answer': host(input({ requestId: RequestIdSchema, answer: RequestAnswerSchema }), z.strictObject({ outcome: z.enum(['delivered', 'not_pending', 'write_failed']) })),
   'session.bash': host(input({ command: z.string().min(1) }), z.strictObject({ commandUuid: MessageUuidSchema })),
   'session.memoryAppend': host(input({ text: z.string().min(1).max(65_536) /* 64 KiB: the synchronous commit stays bounded (M5 re-review) */, target: MemoryTargetSchema }), z.strictObject({ path: z.string(), created: z.boolean() })),

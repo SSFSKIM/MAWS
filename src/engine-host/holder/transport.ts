@@ -240,6 +240,7 @@ interface InFlight {
   reject(error: Error): void;
   retry: ReturnType<typeof setTimeout> | null;
   sent: boolean; // written to a connection: from then on only the host's answer settles it
+  immediate: boolean; // RW6: handed on at its turn or refused, never retried or resent
 }
 
 type Exit = { code: number | null; signal: NodeJS.Signals | null };
@@ -258,6 +259,7 @@ class HostedTransport {
   private spawnSettled = false;
   private chain: Promise<void> = Promise.resolve();
   private inFlight: InFlight | null = null;
+  private writes = 0; // RW6: writes asked and not yet settled, the one in flight among them
   private nextOffset = 0;
   private ended = false;
   private exitRecorded = false; // the host's `exit`: release once every record is journaled
@@ -320,7 +322,8 @@ class HostedTransport {
       },
       frames: this.frames,
       stderr: this.stderr,
-      write: (frame, signal) => this.write(frame, signal),
+      write: (frame, signal, opts) => this.write(frame, signal, opts?.immediate === true),
+      writable: () => this.writable(),
       endInput: () => this.endInput(),
       kill: (name) => this.kill(name),
       exited,
@@ -429,7 +432,8 @@ class HostedTransport {
         return;
       case 'busy': {
         const w = this.inFlight;
-        if (w && w.retry === null) w.retry = setTimeout(() => this.resend(w), BUSY_RETRY_MS);
+        if (w?.immediate) this.answered((x) => x === w, new TransportClosed('not written: the session host was busy')); // RW6: not queued, never retried
+        else if (w && w.retry === null) w.retry = setTimeout(() => this.resend(w), BUSY_RETRY_MS);
         return;
       }
       case 'gap':
@@ -536,8 +540,31 @@ class HostedTransport {
 
   // ---- input ---------------------------------------------------------------------------------------------------------
 
-  private write(frame: StdinFrame, signal?: AbortSignal): Promise<void> {
+  // RW6: what an `immediate` write asked now meets at its turn, which only microtasks separate from now (no connection's
+  // close or reconnect can come between): nothing else unsettled, and `handsNow`
+  private writable(): boolean {
+    return this.writes === 0 && this.handsNow();
+  }
+
+  // RW6: a record handed on now reaches the host after nothing this writer has not yet read: the spawn known, a connection
+  // attached, and its replay caught up (a reconnect's `read` answered through its `caughtUp`)
+  private handsNow(): boolean {
+    return this.spawnSettled && !this.ended && this.connection !== null && !this.reconnecting && !this.replaying;
+  }
+
+  // RW6 (experimental turn-bound Stop): an `immediate` write (OutboundWriter.immediate) is refused, never queued, when any
+  // other write is unsettled or it cannot be handed on now (`handsNow`), and once handed on it is never resent: a record a
+  // reconnect would resend, or a `busy` would retry, lands after output read meanwhile, so it is refused instead (an
+  // unaccepted record, not written). One the host accepted settles on the host's answer as any record does.
+  private write(frame: StdinFrame, signal?: AbortSignal, immediate = false): Promise<void> {
     const data = Buffer.from(`${JSON.stringify(frame)}\n`, 'utf8');
+    if (immediate && this.writes > 0) return Promise.reject(new TransportClosed('not written: another write was still on its way to the session host'));
+    this.writes += 1;
+    let counted = true;
+    const settled = () => {
+      if (counted) this.writes -= 1;
+      counted = false;
+    };
     return new Promise<void>((resolve, reject) => {
       let record: InFlight | null = null;
       // A record not yet written to a connection (waiting for the spawn, its turn or a reconnect) is dropped; one
@@ -547,6 +574,7 @@ class HostedTransport {
         else if (!record.sent) this.answered((w) => w === record, new TransportClosed('write aborted'));
       };
       if (signal?.aborted) {
+        settled();
         onAbort();
         return;
       }
@@ -555,8 +583,9 @@ class HostedTransport {
         await this.spawnOutcome;
         if (signal?.aborted) throw new TransportClosed('write aborted');
         if (this.ended || (this.connection === null && !this.reconnecting)) throw new TransportClosed('the session host is gone');
+        if (immediate && !this.handsNow()) throw new TransportClosed('not written: the session host\'s connection was being re-established or replayed'); // RW6
         await new Promise<void>((done, fail) => {
-          record = { offset: this.nextOffset, end: this.nextOffset + data.length, data, resolve: done, reject: fail, retry: null, sent: false };
+          record = { offset: this.nextOffset, end: this.nextOffset + data.length, data, resolve: done, reject: fail, retry: null, sent: false, immediate };
           this.inFlight = record;
           this.hand(record);
         });
@@ -564,11 +593,13 @@ class HostedTransport {
       this.chain = turn.catch(() => {});
       void turn.then(
         () => {
+          settled();
           signal?.removeEventListener('abort', onAbort);
           this.frontier.flush(); // one ack at each write's settle
           resolve();
         },
         (error: unknown) => {
+          settled();
           signal?.removeEventListener('abort', onAbort);
           reject(error instanceof TransportClosed ? error : new TransportClosed(String((error as Error)?.message ?? error)));
         },
@@ -706,6 +737,7 @@ class HostedTransport {
     this.nextOffset = attached.stdinAccepted;
     if (w) {
       if (w.end <= attached.stdinApplied) this.answered(() => true, null);
+      else if (w.immediate && w.offset >= attached.stdinAccepted) this.answered(() => true, new TransportClosed('not written: the session host had not taken it when its connection closed, and it is not sent again')); // RW6
       else if (w.offset >= attached.stdinAccepted) {
         w.offset = attached.stdinAccepted;
         w.end = w.offset + w.data.length;

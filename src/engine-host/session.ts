@@ -15,6 +15,8 @@ import { serialize } from 'node:v8'; // P5 O15 M2b (§L)
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid, RequestId } from '@shared/graph/ids';
+import { HostCommandError } from '@shared/host/runtime'; // RW1: a stale Stop's refusal
+import { STALE_STOP, type PresentedStop } from '@shared/ipc/schema/session'; // RW1
 import { HANDOVER_REINIT_FAILED, type AutoModeRefusalCode, type ExitCause, type PermissionMode } from '@shared/graph/enums';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { Effort, LaunchSpec } from '@shared/engine/launch-spec';
@@ -48,7 +50,7 @@ import { resolveStorePaths, slugOf } from './fs/paths'; // P5 O16 M3: the reseed
 import { cancelledCallOf, readMcpMessage, toolCallOf } from '@shared/maws/rpc'; // P5 O16 M3: the barrier and the disposal
 import { Normalizer, type NormalizerWarning, type QuietTurnEnd } from './normalizer';
 import { JournalClosed, OutboundWriter, type WriteOptions } from './outbound-writer';
-import { MessageQueue, type SteerPriority } from './queue';
+import { MessageQueue, type SteerPriority, type StopPhase } from './queue';
 // C12 start
 import { hardReasons } from './budget';
 // C12 end
@@ -398,6 +400,9 @@ export class EngineSession {
   // M4 fix wave 1: Stops accepted whose `interrupt()` has not returned. A Stop owns the session from its acceptance, before
   // the owed interrupt's save and the queue's own count; the queue's `stopOwns()` carries it on to the interrupted turn's end
   private stopsAccepted = 0;
+  // RW6 (experimental turn-bound Stop): output was lost (a host gap, live or in the fold) since the last turn the engine
+  // was seen to start, so the turn this session shows, or its showing none, may be stale; no bound Stop stands meanwhile
+  private turnUnsure = false;
 
   constructor(private readonly opts: EngineSessionOptions) {
     this.spec = opts.spec;
@@ -640,16 +645,70 @@ export class EngineSession {
   // The question sheet's C5, M4 (§V): the Stop is accepted here, once the process is ready and before anything is saved,
   // paused, withdrawn or written: the sheet's hold takes what is owed now, in this synchronous stretch. The ringer
   // considers again once the Stop's withdrawal is over, whether the interrupt was answered or failed.
-  async interrupt(opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
+  // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"; an
+  // experimental, unapproved contract): a Stop `presented` with the launch and turn its window showed is refused
+  // (`stale-stop`) unless both still stand, before it is accepted, and at each of the queue's steps (`interruptBound`).
+  // RW6: its sheet hold is taken only at its handoff, so a bound Stop refused before its write holds nothing.
+  async interrupt(opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean; presented?: PresentedStop }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
     const client = this.readyClient();
-    this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+    const presented = opts.presented;
+    this.checkPresented(presented);
+    if (presented === undefined) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
     this.stopsAccepted += 1;
     try {
-      return await this.interruptAccepted(client, opts);
+      return await (presented === undefined ? this.interruptAccepted(client, opts) : this.interruptBound(client, opts, presented));
     } finally {
       this.stopsAccepted -= 1;
       this.considerRing();
     }
+  }
+
+  // RW1: the open turn's id as the status names it (the turn.started event's), or null when none is open
+  private openTurnId(): string | null {
+    return this.normalizer.state.currentTurn !== null ? this.tracker.turnEventId : null;
+  }
+
+  // RW1: throws unless the launch and the turn a Stop was pressed on are this launch and the turn open now, exactly: a
+  // null turnId says no turn was open, so it stands only while none is, never as "whatever turn runs now". RW6: after a
+  // gap in the engine's output (`turnUnsure`) the turn this session last saw may have ended unseen, so none stands
+  private checkPresented(presented: PresentedStop | undefined): void {
+    if (presented === undefined) return;
+    if (this.turnUnsure) throw staleStop('output was lost since that turn was shown, so it may have ended');
+    if (presented.launchId === this.plan.launchId && presented.turnId === this.openTurnId()) return;
+    throw staleStop('the turn you stopped had already ended');
+  }
+
+  // RW6 (experimental turn-bound Stop; RW1's delayed controls): the unbound Stop's path without its two hazards to a
+  // binding. No owed interrupt (D12) is saved or touched: an adopter sends the owed one unbound, at whatever turn then
+  // runs, and the generation and late request id stay an unbound Stop's. A Stop lost to a crash between its write and its
+  // answer is the op ledger's `in-progress`, an outcome unknown, never retried. The queue asks the binding at each of its
+  // steps (`stands`), and at the last (`write`) the handoff too: nothing the engine said waits unread behind a write in
+  // flight, and the write cannot fail before it reaches the transport, so the sheet's hold, taken in that same
+  // synchronous stretch, is a written Stop's. The write is the transport's next, never resent after a reconnect
+  // (OutboundWriter.immediate). Left: output the engine wrote that this process has not read yet, which no check here
+  // can see; the interrupt request itself names no turn, so it stops whatever turn the engine runs when it lands.
+  private async interruptBound(client: ControlClient, opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }, presented: PresentedStop): Promise<{ stillQueued: string[]; cancelled: string[] }> {
+    this.markUsed(); // C12
+    const stands = (phase: StopPhase) => {
+      this.checkPresented(presented);
+      if (phase === 'write') this.checkHandoff(client);
+    };
+    const response = await this.queue.stop({ hold: opts.holdEngineQueued === true, stands }, () => {
+      this.opts.sheet?.stopAccepted(this.spec.appSessionId); // the question sheet's C5, M4: at the handoff
+      return interrupt(client, { reason: 'user-cancel', cancel_queued: opts.cancelEngineQueued }, { onIssued: (requestId) => this.writer?.immediate(requestId) });
+    });
+    return { stillQueued: [...response.still_queued], cancelled: [...(response.cancelled ?? [])] };
+  }
+
+  // RW6: the write's own preconditions, read in the stretch that writes it: this process ready and serving (not frozen for
+  // a handover, which refuses the write), its writer idle with no frame read and held behind a write (the engine may have
+  // ended the turn there), and its transport able to hand the write on now (a session host's connection attached), so the
+  // interrupt neither waits behind another write nor fails before it is handed on
+  private checkHandoff(client: ControlClient): void {
+    const writer = this.writer;
+    if (this.processState !== 'ready' || this.client !== client || this.frozen || writer === null) throw staleStop('the session was not ready to take it');
+    if (writer.busy || this.held.length > 0) throw staleStop('the engine had output not yet read, so that turn may have ended');
+    if (this.transport?.writable?.() === false) throw staleStop('the session host\'s connection was being re-established, so that turn may have ended'); // its replay unread
   }
 
   private async interruptAccepted(client: ControlClient, opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
@@ -1796,12 +1855,17 @@ export class EngineSession {
           this.tracker.observe(frame, typeof frame.timestamp === 'string' ? frame.timestamp : row.at);
           this.observeStop(frame);
         } else if (row.direction === 'out' && frame.type === 'user' && typeof frame.uuid === 'string') written.add(frame.uuid);
-        else if (row.direction === 'meta' && frame.event === 'host_attach' && frame.replayed === 'gap') this.tracker.gap();
+        else if (row.direction === 'meta' && frame.event === 'host_attach' && frame.replayed === 'gap') {
+          this.tracker.gap();
+          this.turnUnsure = true; // RW6
+        }
         for (const event of events) {
           if (isRequested(event)) this.restored.set((event as { requestId: string }).requestId, event); // P5 O16 M3c fix wave 1
           if (event.parentToolUseId !== null) continue;
-          if (event.kind === 'turn.started') this.tracker.turnStarted(event.id, event.at);
-          else if (event.kind === 'turn.ended' && !event.isEchoReceipt) {
+          if (event.kind === 'turn.started') {
+            this.tracker.turnStarted(event.id, event.at);
+            if (event.reseeded !== true) this.turnUnsure = false; // RW6: a turn the engine started after the gap
+          } else if (event.kind === 'turn.ended' && !event.isEchoReceipt) {
             this.tracker.turnEnded();
             for (const uuid of event.userMessageUuids) ended.add(uuid);
           }
@@ -2249,6 +2313,7 @@ export class EngineSession {
         const when = this.outstanding !== null ? 'the engine host was restarting' : 'the engine host reconnected to the session host';
         this.notice('holder:gap', restored ? `Some output was lost while ${when}; the conversation was restored from the transcript.` : `Some output was lost while ${when}; the conversation may be missing part of it.`);
         this.tracker.gap();
+        this.turnUnsure = true; // RW6: after the reseed, whose events are no fresh turn
         try {
           this.hostMap?.lost(gap.firstSeq - 1, this.journalFile());
         } catch (error) {
@@ -2399,6 +2464,7 @@ export class EngineSession {
       if (event.parentToolUseId !== null) continue;
       if (event.kind === 'turn.started') {
         this.tracker.turnStarted(event.id, event.at);
+        if (event.reseeded !== true) this.turnUnsure = false; // RW6: a turn the engine started after the gap
       } else if (event.kind === 'turn.ended' && !event.isEchoReceipt) {
         this.tracker.turnEnded(); // P5 O2 M2: the work state's turn edge
         this.lastUsedAt = new Date().toISOString(); // C12: a turn's end is use, on the host's clock like every other (the status goes out with the frame's touch)
@@ -2719,6 +2785,12 @@ class JournalWriteFailed extends Error {
 }
 
 const NO_SERVERS: ReadonlySet<string> = new Set(); // C12
+
+// RW1/RW6 (experimental): a bound Stop's refusal, no interrupt written; main words it as unconfirmed, never as a turn that
+// ended, since some refusals here are only a turn this host cannot vouch for, and its message is never shown
+function staleStop(message: string): HostCommandError {
+  return new HostCommandError({ code: 'internal', message, issues: { refusal: STALE_STOP } });
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

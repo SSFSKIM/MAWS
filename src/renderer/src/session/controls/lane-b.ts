@@ -29,8 +29,9 @@ import type { AgentId, AppSessionId, TaskId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import { ipcError } from '@shared/ipc/errors';
-import type { Availability } from '@shared/ipc/schema/session';
+import type { Availability, PresentedStop } from '@shared/ipc/schema/session';
 import { REMOTE_INLINE_MAX_BYTES, REMOTE_TOO_LARGE_WORDS, type RemoteSession } from '@shared/ipc/schema/remote';
+import { failureWords } from '@shared/ipc/remote-unavailable'; // RW6 (experimental)
 import { endedBindings, liveBindings, type FrameBindings, type LiveReads } from '../../composer/frame/bindings';
 import { sendHumanPrompt, sendWithoutAcquiring } from '../../composer/submit/send-human-prompt';
 import { ENDED, REATTACHING, reattaching, STARTING } from '../../composer/submit/submit-state';
@@ -157,6 +158,20 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     return NEEDS_PROCESS.has(key) && now().status !== null ? unavailable(processRefusal()) : AVAILABLE;
   };
   const capability = (key: ControlKey): Capability => (remote?.state ? remoteCapability(key, remote.state) : ownCapability(key));
+  // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"): a Stop on
+  // another machine names the launch and the open turn this page shows as it is pressed, which main's adapter checks
+  // before it acquires or sends anything, so a Stop delayed past them reaches neither a successor launch nor a later turn.
+  // RW6 (experimental): no status held (a new page, a departed machine's), or none ready, binds nothing, and the Stop is
+  // refused here: an unbound Stop would reach whatever launch and turn run when it lands.
+  const presentedNow = (): PresentedStop | null => {
+    const status = now().status;
+    return status?.process === 'ready' ? { launchId: status.launchId, turnId: status.turn?.id ?? null } : null;
+  };
+  const interruptRemote = (args: Parameters<SessionControls['interrupt']>[0]): ReturnType<SessionControls['interrupt']> => {
+    const presented = presentedNow();
+    if (presented === null) return Promise.resolve({ ok: false, error: ipcError('internal', failureWords('session.interrupt', 'this window hasn’t shown that session’s turn yet; try again once it shows'), { refusal: 'not-presented' }) });
+    return client.invoke('session.interrupt', { appSessionId, ...args, presented });
+  };
   // U1a §F: why this answer's named mode can't go, or null (none named, or this Mac's host of this build applies it)
   const modeRefusal = (answer: RequestAnswer): string | null => {
     if (!namesPlanMode(answer)) return null;
@@ -201,7 +216,7 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
       return refusal === null ? capability('answer') : { available: false, reason: refusal };
     },
     send: (content, options) => (remote ? sendRemote(content, options) : sendHumanPrompt(appSessionId, content, options, client)),
-    interrupt: (args) => client.invoke('session.interrupt', { appSessionId, ...args }),
+    interrupt: (args) => (remote ? interruptRemote(args) : client.invoke('session.interrupt', { appSessionId, ...args })),
     answer: (item, answer) => {
       const { requestId } = item.request;
       if (requestId === null) return Promise.resolve({ ok: false, error: ipcError('invalid_input', 'The request has no id to answer') });
