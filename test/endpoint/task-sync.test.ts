@@ -8,7 +8,10 @@ import { join } from 'node:path';
 import { STORE_OWNERS_MAX } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { taskNoticeId, TASK_KIND, type TaskBody } from '@shared/task-store/records';
+import type { TaskSource } from '@shared/task-store/source';
 import { taskKind } from '../../src/endpoint/tasks/kind';
+import type { SpineRoot } from '../../src/services/spine-root';
+import { taskSource } from '../../src/mawsd/task-store-seam';
 import { StoreHub } from './store-hub';
 import { daemon, ENROLLED, enrolledState, scratch, sleep, until } from './store-rig';
 import { FakeRecords, member, OWNER, sid } from './fleet-support';
@@ -31,11 +34,11 @@ async function machine() {
   const hubReads = { waits: false };
   /** The machine's owners as the head gives them. */
   const owners = { value: [OWNER] };
-  /** `now`: the engine's clock and the kind's; `pollMs`: the engine's slow pass (an hour, unless a test sets it). */
-  const start = (on = true, options: { now?: () => number; pollMs?: number } = {}) => {
+  /** `now`: the engine's clock and the kind's; `pollMs`: the engine's slow pass (an hour, unless a test sets it); `source`: another than the scripted one. */
+  const start = (on = true, options: { now?: () => number; pollMs?: number; source?: TaskSource } = {}) => {
     let d: ReturnType<typeof daemon> | null = null;
     const kind = taskKind({
-      source,
+      source: options.source ?? source,
       on,
       timing: { linkWaitMs: 100 },
       records,
@@ -203,6 +206,51 @@ describe('a read bound to its stamp, through the engine', () => {
     expect(sentAs(m.hub, 'list')).not.toContain('"t1"');
     expect(sentAs(m.hub, 'records')).not.toContain('Answer of an older command');
     expect(heldIds(m.hub)).toEqual(['t2']);
+  });
+});
+
+// The hosted store's H8 (T1; docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md; the composite's section 9): over
+// mawsd's own seam and a sminos home on the disk, whose board's service prints an outcome's `delivery` from the receipt
+describe('a delivery that writes nothing of the board', () => {
+  it('reaches the hub from sminos’s receipt alone, by one read more, and by none before or after it', async () => {
+    const m = await machine();
+    sessions(m);
+    const home = scratch(cleanups as Array<() => void>);
+    fs.mkdirSync(join(home, 'tasks'), { recursive: true });
+    fs.writeFileSync(join(home, 'tasks', 'state.json'), '{"v":1}');
+    const store = () => fs.statSync(join(home, 'tasks', 'state.json'), { bigint: true });
+    const before = store();
+    const delivered = join(home, 'projects', 'project-one', 'delivered');
+    fs.mkdirSync(delivered, { recursive: true });
+    const receipt = join(delivered, `${sid(1)}.notices.json`);
+    const AT = '2026-12-05T10:00:00.000Z';
+    const outcome = () => ({ key: 't1.1', kind: 'comment', seq: 1, files: [], delivery: fs.existsSync(receipt) ? { state: 'delivered', at: AT, answer: 'sent' } : { state: 'owed', at: null, answer: 'queued' } });
+    let reads = 0;
+    const taskBoard = {
+      whole: async () => {
+        reads += 1;
+        return { ok: true, seq: 1, set: 11, tasks: [printed(1, { asker: sid(1), outcomes: [outcome()] })] };
+      },
+    };
+    const spine = { ensure: async () => ({ taskBoard, taskBoardHome: async () => home }) as unknown as SpineRoot };
+    const source = taskSource(spine, { home: async () => home, boardOn: async () => true, wakeOn: async () => false, profile: home, today: () => '2026-12-05' });
+    const states = () => held(m.hub).map((r) => ((r.body as TaskBody).task as { outcomes: Array<{ delivery: { state: string } }> }).outcomes[0]!.delivery.state);
+    const { d } = m.start(true, { source, pollMs: 50 });
+    m.records.link();
+    d.connect();
+    await until(() => states()[0] === 'owed', 'the first sync, the outcome owed');
+    await d.idle();
+    await sleep(300); // slow passes over a quiet machine
+    expect(reads).toBe(1);
+    // sminos delivers: its delivery record and its receipt, each replaced whole; no byte of the board moves
+    fs.writeFileSync(join(delivered, `${sid(1)}.json`), '{}');
+    fs.writeFileSync(join(delivered, '.tmp-1'), JSON.stringify({ v: 1, notices: { w1: { '4': { outcome: 'sent', at: AT } } } }));
+    fs.renameSync(join(delivered, '.tmp-1'), receipt);
+    await until(() => states()[0] === 'delivered', 'the delivery on the hub');
+    await d.idle();
+    await sleep(300);
+    expect(reads).toBe(2);
+    expect(store()).toEqual(before);
   });
 });
 

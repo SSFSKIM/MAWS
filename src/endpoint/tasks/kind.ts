@@ -7,7 +7,7 @@
 // a session decides it. A task that does not read fails the whole read: a list is whole or nothing.
 //
 // **The stamp** (T6) is made with no spine and no command: the projection's revision, the source's own stamp (the
-// store's file, the local date, the wake switch), the store's file as `statNow()` words it, the machine's owners and the
+// store's file, sminos's delivery receipts, the local date, the wake switch), the store's file as `statNow()` words it, the machine's owners and the
 // sessions' part (each session's id, project, lane and whether a process holds it: what the reader prints of a task's
 // sessions). The sessions' part is sminos's present word only while the link is whole (linked.ts), so a stamp waits for a
 // restatement that is open, up to `linkWaitMs`, and is null while not linked: a daemon that started again would otherwise
@@ -22,7 +22,9 @@
 // stamp bound it, where the store's file before the board is read is not the bound's, and where, in its one synchronous
 // step after every await, the store's file, the sessions' part, the link or the owners are not the bound's. A null is the
 // engine's backoff and a fresh stamp. Only the latest-begun `stamp()` writes the bound (one another began after answers
-// null and binds nothing), and a read takes the bound at its entry, before any await. A caller that must not bind (M4's
+// null and binds nothing), and a read takes the bound at its entry, before any await. The delivery receipts are in the
+// stamp and not in the bound: a receipt written during a read moves the next stamp, so what the read showed of it is read
+// again, and a press or a file's upload, which no delivery bears on, is not held up by one. A caller that must not bind (M4's
 // `admit`) makes its own capture and hands it to the same projection (`capture`, `project`).
 //
 // **One `sminos task list` at a time** (the M3 re-review's Critical): a link's end leaves the old pass's read running.
@@ -125,6 +127,11 @@ export type TaskKind = StoreKind & {
   headMoved(): void;
   /** A hub link was welcomed or ended: whether the hub reads `waits`, which is in the stamp, may have moved. */
   hubMoved(): void;
+  /**
+   * H8 (T1): whether this machine's settings have the kind sent, asked with no await: its switch, and the board's own,
+   * which reads as on until it has answered (the copy's status says off where the two differ).
+   */
+  sends(): boolean;
   /** The enrollment changed: what was held of the one before is dropped. */
   enrollmentChanged(): void;
   stop(): void;
@@ -412,6 +419,8 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     hubMoved() {
       if (!stopped && !off) tell();
     },
+
+    sends: () => deps.on && !off,
 
     enrollmentChanged() {
       enrollment += 1;

@@ -6,8 +6,13 @@
 //
 // The hosted store's H3 (M2; docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T7): `boardStampNow`, the same
 // words by a synchronous `stat`, for the board kind's look in a step that may not await.
+//
+// The hosted store's H8 (T1; docs/doperpowers/specs/2026-12-03-hosted-store-design.md, section 9): `receiptsStamp`, the
+// same words of sminos's delivery receipts, `<sminos home>/projects/<project>/delivered/<session>.notices.json`, one file
+// for each session a notice of the board's was settled for. A delivery writes its receipt and nothing of the store, and a
+// reader's `delivery` of an outcome is made from it.
 import { statSync, type BigIntStats } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const storeFile = (home: string) => join(home, 'tasks', 'state.json');
@@ -25,4 +30,23 @@ export function boardStampNow(home: string): string {
   } catch {
     return '-';
   }
+}
+
+const RECEIPTS = '.notices.json';
+
+/**
+ * The stamp of every delivery receipt under `home`, by listing the directories and a `stat` of each receipt, opening
+ * none; `-` where there is none. sminos keeps one for a notice of the board's alone, so no other delivery moves it. What
+ * cannot be listed is passed over as absent; never rejects.
+ */
+export async function receiptsStamp(home: string): Promise<string> {
+  const projects = join(home, 'projects');
+  const found = await Promise.all(
+    (await readdir(projects).catch((): string[] => [])).map(async (project) => {
+      const dir = join(projects, project, 'delivered');
+      const names = (await readdir(dir).catch((): string[] => [])).filter((name) => name.endsWith(RECEIPTS));
+      return Promise.all(names.map(async (name) => `${project}/${name}=${worded(await stat(join(dir, name), { bigint: true }).catch(() => null))}`));
+    }),
+  );
+  return found.flat().sort().join(',') || '-';
 }
