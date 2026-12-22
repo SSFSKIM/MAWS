@@ -12,6 +12,9 @@ import { heldWaits, type HeldState, type PersonFacts } from './facts';
 import type { Covers, Triage } from './state';
 
 export const QUIET_MS = 3 * 86_400_000;
+// How long an answer waits for its turn's Stop hooks where nothing says whether the turn runs or only background work it
+// left. Hooks take seconds, and a command left running must not keep the answer from the person.
+export const ANSWER_MS = 30_000;
 
 export type Place = 'none' | 'attention' | 'working' | 'snoozed' | 'completed';
 
@@ -33,6 +36,9 @@ export interface PlaceInput {
   waits: readonly Wait[];
   errorAt: string | null; // a turn ended in an error, and the person has not prompted since
   addressedAt: string | null;
+  // `addressedAt` is an answer its turn may still go on from: while the session runs, up to `until` (null: for as long as
+  // it runs), it is not said yet, and what was said `before` it holds.
+  answering?: { until: number | null; before: string | null };
   promptAt: string | null;
   lookAt: string | null;
   running: boolean | null; // a turn, or background work; null, not known
@@ -49,14 +55,23 @@ const ms = (time: string | null | undefined): number => {
 const later = (...times: (string | null | undefined)[]): string | null => times.reduce<string | null>((a, b) => (ms(b) > ms(a) ? b! : a), null);
 const known = (at: number): number | null => (Number.isFinite(at) ? at : null);
 
-/** Whether there is a wait the person did not put away. */
-function uncovered(input: PlaceInput, covers: Covers): boolean {
+/**
+ * Whether there is a wait the person did not put away. A terminal's dialog has two names, its own status and its
+ * bridge's request, stamped by two clocks some way apart, and either may be the only one known when they act. A wait
+ * under the name they did not see is the one they put away if it had opened by then, and that holds for one at most: a
+ * terminal shows one dialog at a time.
+ */
+function uncovered(input: PlaceInput, { at, covers }: Triage): boolean {
   const covered = new Set(covers.waits);
-  // A bridge can vouch for the same dialog at the terminal, never for a different request id. A dialog seen
-  // only at the terminal can account for at most one request when the bridge comes back.
-  return input.waits.some(({ id, dialog }) => {
-    if (covered.has(id) || covered.has(`bridge:${id}`)) return false;
-    return dialog === undefined || !covered.delete(dialog);
+  const requests = covers.waits.filter((id) => id.startsWith('bridge:')).length;
+  const dialogs = covers.waits.filter((id) => id.startsWith('held:')).length;
+  let unnamed = requests === 0 ? dialogs : 0; // dialogs put away whose request no bridge had told of
+  let unshown = dialogs === 0 && requests > 0 ? 1 : 0; // a request put away whose dialog the terminal's status had not told of
+  return input.waits.some((wait) => {
+    if (covered.has(wait.id) || covered.has(`bridge:${wait.id}`)) return false;
+    if (!Number.isFinite(ms(wait.at)) || ms(wait.at) > ms(at)) return true;
+    if (wait.dialog !== undefined) return unnamed-- <= 0;
+    return !wait.id.startsWith('held:') || unshown-- <= 0;
   });
 }
 
@@ -76,14 +91,18 @@ export function placeOf(input: PlaceInput, now: number): Placed {
 
   const at = ms(triage?.at);
   const prompted = ms(input.promptAt);
+  const { answering } = input;
+  const goesOn = answering !== undefined && input.running === true && (answering.until === null || now < answering.until);
+  const said = goesOn ? answering.before : input.addressedAt;
+  const answerDue = goesOn ? answering.until : null;
   // Said while the session is on screen, it is being read: it moves nothing under the eyes.
-  const addressed = shown !== undefined && ms(input.addressedAt) > shown.at ? ms(shown.addressedAt) : ms(input.addressedAt);
-  const raised = triage !== null && (uncovered(input, triage.covers) || errorUncovered(input, triage));
+  const addressed = shown !== undefined && ms(said) > shown.at ? ms(shown.addressedAt) : ms(said);
+  const raised = triage !== null && (uncovered(input, triage) || errorUncovered(input, triage));
   const until = triage?.state === 'snoozed' && triage.until !== null ? ms(triage.until) : null;
   const standing = triage !== null && !raised && stands(triage, input.promptAt, now);
 
   if (triage?.state === 'snoozed' && standing) return placed('snoozed', { wakesAt: until, changesAt: until });
-  if (triage?.state === 'completed' && standing && addressed <= (triage.covers.addressedAt === null ? at : ms(triage.covers.addressedAt))) return placed('completed');
+  if (triage?.state === 'completed' && standing && addressed <= (triage.covers.addressedAt === null ? at : ms(triage.covers.addressedAt))) return placed('completed', { changesAt: answerDue });
 
   if (input.waits.length > 0) return placed('attention', { why: 'blocked', since: known(Math.min(...input.waits.map((wait) => ms(wait.at)))) });
   if (input.errorAt !== null) return placed('attention', { why: 'error', since: known(ms(input.errorAt)) });
@@ -93,7 +112,7 @@ export function placeOf(input: PlaceInput, now: number): Placed {
   const happened = Math.max(input.activeAt ?? Number.NEGATIVE_INFINITY, prompted, reminded, triage?.state === 'open' ? at : Number.NEGATIVE_INFINITY);
   const goesQuiet = !input.pinned && input.running === false && Number.isFinite(happened) ? happened + QUIET_MS : null;
   if (goesQuiet !== null && goesQuiet <= (shown?.at ?? now)) return placed('snoozed', { quiet: true });
-  const changesAt = goesQuiet !== null && goesQuiet > now ? goesQuiet : null;
+  const changesAt = goesQuiet !== null && goesQuiet > now ? goesQuiet : answerDue; // never both: only a session at rest goes quiet
 
   const met = Math.max(ms(shown === undefined ? input.lookAt : shown.lookAt), prompted);
   const moved = triage?.state === 'open' ? ms(triage.covers.addressedAt) : Number.NEGATIVE_INFINITY;
@@ -154,8 +173,7 @@ export function waitsOf(items: readonly AttentionItem[], held: HeldState | undef
     if (!waits(item) || !isActionable(item) || item.kind === 'error') continue;
     const id = occurrenceOf(item);
     const at = isBoardItem(item.id) ? item.stateChangedAt : item.createdAt;
-    // A bridge's synchronous request can be the terminal dialog. Keep both names when the opening times agree,
-    // so either feed on its own still knows the occurrence, even when the other is offline.
+    // A bridge's synchronous request can be the terminal's dialog, by its other name (`uncovered`)
     const dialog = isLaneAItem(id) && item.kind !== 'async_input' && Number.isFinite(ms(at)) ? `held:${new Date(at).toISOString()}` : undefined;
     open.push({ id, at: Number.isFinite(ms(at)) ? at : '', ...(dialog && { dialog }) });
   }
@@ -180,10 +198,14 @@ export function placeInputOf({ record, items, running, activeAt, triage, shown }
   const errorAt = later(person?.error?.at, ms(failed) > ms(promptAt) ? failed : null, maybe);
   // Where the transcript's facts are not known, or may have missed a word to the person, it counts as said: the person
   // looks once too often rather than never.
-  const addressedAt = person !== undefined ? later(person.addressed?.at, person.unsure) : record.unread && activeAt !== null ? new Date(activeAt).toISOString() : null;
+  const before = later(person?.addressed?.at, person?.unsure);
+  const answerAt = person?.answer?.at ?? null;
+  const addressedAt = person !== undefined ? later(before, answerAt) : record.unread && activeAt !== null ? new Date(activeAt).toISOString() : null;
+  // A terminal's own status tells a turn (`busy`) from the background command it left (`shell`); elsewhere they are one word
+  const answering = answerAt !== null && running === true && record.held?.state !== 'shell' && { until: record.held?.state === 'busy' ? null : ms(answerAt) + ANSWER_MS, before };
   return {
     archived: record.archived, pinned: record.pinned, waits: waitsOf(items, record.held), errorAt, addressedAt, promptAt,
-    lookAt, running, activeAt, triage, ...(shown && { shown }),
+    lookAt, running, activeAt, triage, ...(shown && { shown }), ...(answering && { answering }),
   };
 }
 

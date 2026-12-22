@@ -4,9 +4,10 @@
 // (`view.ts`). Both read the one map of places every surface reads (`triage/places.ts`), so their counts agree, and the
 // rows are arranged from it by `arrange.ts`.
 //
-// While the pointer or the keyboard is in the list it holds still (`hold.ts`): only what the person does moves a row. A
-// row acted on by key stays, focused and in its new state, until it is left; one that leaves its place hands the
-// keyboard to its neighbour. One context menu serves every row, and the list is one roving tab stop (`tree.ts`).
+// While the pointer or the keyboard is in the list it holds still, as it was drawn last (`hold.ts`): only what the person
+// does moves a row under the pointer, and under the keyboard alone what comes to need them is added. A row acted on by key
+// stays, focused and in its new state, until it is left; one that leaves its place hands the keyboard to its neighbour.
+// One context menu serves every row, and the list is one roving tab stop (`tree.ts`).
 //
 // A search looks through every session whatever its place, and shows each project it finds open on its matches, in place
 // of either view and without changing how they were left. A project removed from the sidebar (I5) is in no list of
@@ -49,11 +50,11 @@ import { NamedGlyph } from '../ui/glyph';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../ui/tip';
 import { ArtifactsIcon, CustomizeIcon, NewChatIcon, ProjectsIcon } from '../ui/workspace-icons';
 import { AddProject } from './AddProject';
-import { attentionLists, foundRows, keepSame, LIST_FIRST, LIST_MORE, projectLists, PROJECT_FIRST, type AttentionLists, type ProjectLists, type RowAt } from './arrange';
+import { attentionLists, foundRows, keepDrawn, keepSame, LIST_FIRST, LIST_MORE, projectLists, PROJECT_FIRST, type AttentionLists, type ProjectLists, type RowAt } from './arrange';
 import { AttentionList, FOUR, type Tally } from './AttentionList';
 import { SEARCH_IN_CONVERSATIONS, SIDEBAR } from './copy';
 import { filterProjectList, listedMatcher, projectList, sessionMatcher, type ProjectEntry, type ProjectKey } from './derive';
-import { holdOrder, useHeldPlaces } from './hold';
+import { holdOrder, useHeldOrder, useHeldPlaces, useHeldSet } from './hold';
 import { HubNotice } from './HubNotice'; // P5 O7 M2
 import { SidebarInteractionContext } from './interaction';
 import { menuTargetOf, SidebarMenuContent, type MenuTarget } from './menus';
@@ -63,7 +64,7 @@ import { registerProjectRevealer } from './reveal';
 import { SHOW_MORE, WordRow } from './RowList';
 import { Search } from './Search';
 import { SectionHeading } from './SectionHeading';
-import { ARCHIVED, createTreeMarks, foldNodeId, listNodeId, MORE_PROJECTS, moreNodeId, neighbourOf, projectNodeId, sessionNodeId, treeCommand, TreeContext, type TreeContextValue, type TreeNode } from './tree';
+import { ARCHIVED, createTreeMarks, foldNodeId, listNodeId, MORE_PROJECTS, moreNodeId, neighbourOf, projectNodeId, sessionNodeId, standsWhere, treeCommand, TreeContext, type TreeContextValue, type TreeNode } from './tree';
 import { useSidebarView, type AttentionFold, type ProjectFold } from './view';
 import { ViewSwitch } from './ViewSwitch';
 
@@ -93,7 +94,7 @@ interface ShownProject { entry: ProjectEntry; open: boolean; found?: readonly Ro
 const rowNodes = (rows: readonly RowAt[], parent: string): TreeNode[] =>
   rows.map((row) => ({ id: sessionNodeId(row.id), kind: 'row', session: row.id, parent: row.nestedUnder === null ? parent : sessionNodeId(row.nestedUnder) }));
 
-function attentionNodes(lists: AttentionLists, open: ReadonlySet<PlacementKey>, quiet: number): TreeNode[] {
+function attentionNodes(lists: AttentionLists, open: ReadonlySet<PlacementKey>): TreeNode[] {
   const list = (key: PlacementKey, parent: string | null): TreeNode[] => {
     const id = listNodeId(key);
     const head: TreeNode = { id, kind: 'head', expanded: open.has(key), parent };
@@ -102,7 +103,7 @@ function attentionNodes(lists: AttentionLists, open: ReadonlySet<PlacementKey>, 
       head,
       ...lists[key].groups.flatMap((group) => rowNodes(group.rows, id)),
       ...(lists[key].more > 0 ? [{ id: moreNodeId(key), kind: 'more', parent: id } as const] : []),
-      ...(key === 'snoozed' && quiet > 0 ? list('quiet', id) : []),
+      ...(key === 'snoozed' && lists.quiet.any ? list('quiet', id) : []),
       ...(key === 'completed' ? [{ id: ARCHIVED, kind: 'more', parent: id } as const] : []),
     ];
   };
@@ -142,7 +143,7 @@ function SidebarBody() {
   const index = useWhileShown(sessionsStore, (s) => selectOrgIndex(s, local));
   const machines = useMachines((s) => s.machines);
   const people = usePeople((s) => s.on); // the rows drawing other people's sessions
-  const leading = useSpawnedHere((s) => s.leading); // the sessions started from this window
+  const spawned = useSpawnedHere((s) => s.leading); // the sessions started from this window
   const sort = useLayout((s) => s.regions.sidebar.sort);
   const filing = useFiling();
   const nameOf = useGroupNames();
@@ -169,6 +170,9 @@ function SidebarBody() {
   const [allProjects, setAllProjects] = useState(false); // the projects' own "Show more", for this run
   const [limits, setLimits] = useState<ReadonlyMap<string, number>>(new Map()); // each long list's, for this run
   const [dragged, setDragged] = useState<AppSessionId | null>(null);
+
+  // What a row and the window's listeners tell the sidebar, by the last render's functions
+  const heard = useRef<Omit<TreeContextValue, 'marks'> & { leave(): void }>(null!);
 
   // ---- who is in the list ----
   const [focused, setFocused] = useState<string | null>(null); // the item the keyboard was on last
@@ -211,14 +215,37 @@ function SidebarBody() {
   const over = pointerWithin || menuTarget !== null || snoozing;
   const holding = over || focusWithin;
   const focusedSession = focusWithin && focused?.startsWith('s:') === true ? (focused.slice(2) as AppSessionId) : null;
-  const { arranged: held, unlisted } = useHeldPlaces(places, holding, { pointer: over, focused: focusedSession, own: leading });
+  const { arranged: held, unlisted } = useHeldPlaces(places, holding, { pointer: over, focused: focusedSession, own: spawned });
+  const leading = useHeldSet(spawned, holding); // the first turn's end moves no row by itself either
   const { arranged, staying, stay, release } = useStay(held);
-  // A row that stays is left when the keyboard goes to anything that is not its own menu or a dialog over the window
+  // A row that stays is left when the keyboard goes to anything that is not its own menu or a dialog over the window. A
+  // press moves the keyboard before it is a click, so the row goes after the click has reached what was pressed: gone at
+  // once, the rows below would move up under the pointer between the two.
+  const press = useRef({ down: false, left: false });
+  useEffect(() => {
+    const down = () => { press.current.down = true; };
+    const up = () => void setTimeout(() => {
+      const { left } = press.current;
+      press.current = { down: false, left: false };
+      if (left) heard.current.leave();
+    });
+    const ends = ['pointerup', 'pointercancel', 'dragend'] as const;
+    document.addEventListener('pointerdown', down, true);
+    for (const end of ends) document.addEventListener(end, up, true);
+    return () => {
+      document.removeEventListener('pointerdown', down, true);
+      for (const end of ends) document.removeEventListener(end, up, true);
+    };
+  }, []);
   useEffect(() => {
     if (staying === null) return;
+    const leave = () => {
+      if (press.current.down) press.current.left = true;
+      else release();
+    };
     const away = (target: Element | null) => target === null || (target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') === null && target.closest('[data-tree-id]')?.getAttribute('data-tree-id') !== sessionNodeId(staying));
-    const onFocusIn = (event: FocusEvent) => away(event.target as Element) && release();
-    const onFocusOut = (event: FocusEvent) => event.relatedTarget === null && document.hasFocus() && (event.target as Element).isConnected && (event.target as Element).closest('[data-tree-id]') !== null && release();
+    const onFocusIn = (event: FocusEvent) => away(event.target as Element) && leave();
+    const onFocusOut = (event: FocusEvent) => event.relatedTarget === null && document.hasFocus() && (event.target as Element).isConnected && (event.target as Element).closest('[data-tree-id]') !== null && leave();
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
     return () => {
@@ -229,9 +256,9 @@ function SidebarBody() {
 
   // ---- the Attention view ----
   const openLists = useMemo(() => new Set<PlacementKey>(left.open), [left.open]);
-  const [keepLists] = useState(() => keepSame<AttentionLists>());
+  const [keepLists] = useState(() => keepDrawn<AttentionLists>());
   const [keepTally] = useState(() => keepSame<Tally>());
-  const lists = useMemo(() => keepLists(attentionLists(arranged.values(), { records, leading, open: openLists, limits })), [arranged, records, leading, openLists, limits, keepLists]);
+  const lists = useMemo(() => keepLists((drawn) => attentionLists(arranged.values(), { records, leading, open: openLists, limits, drawn: holding ? drawn : null })), [arranged, records, leading, openLists, limits, holding, keepLists]);
   const tally = useMemo(() => {
     const now = placements([...places.values()].filter((listing) => listing.inAttention));
     return keepTally({ ...countsOf(now), quiet: now.quiet.length, nextWake: nextWake(now) });
@@ -248,9 +275,8 @@ function SidebarBody() {
       ),
     [records, digests, projects, local, machines, filing, listedSessions, people, seen, registry],
   );
-  const [settledOrder, setSettledOrder] = useState({ entries: ranked, sort });
-  if ((!holding || settledOrder.sort !== sort) && (settledOrder.entries !== ranked || settledOrder.sort !== sort)) setSettledOrder({ entries: ranked, sort });
-  const entries = useMemo(() => (holding ? holdOrder(ranked, settledOrder.entries, (entry) => entry.key) : ranked), [holding, ranked, settledOrder]);
+  const order = useHeldOrder(useMemo(() => ranked.map((entry) => entry.key), [ranked]), holding, sort);
+  const entries = useMemo(() => holdOrder(ranked, order, (entry) => entry.key), [ranked, order]);
   const groupOf = (entry: ProjectEntry): GroupKey => (entry.machine === local ? CHATS : entry.key);
   // What each project's row counts: yours alone, and as the sessions stand now
   const [keepRollups] = useState(() => keepSame<Record<string, Rollup>>());
@@ -283,24 +309,26 @@ function SidebarBody() {
     const project = projects.get(left.project as ProjectId);
     return project === undefined ? null : index.keyOf(project);
   })();
+  // The projects listed past the first ones because something in them waits; under the pointer none comes and none goes
+  const raised = useHeldSet(useMemo(() => new Set(Object.keys(rollups).filter((key) => rollups[key].waiting > 0)), [rollups]), holding, over);
   const { listed, folded } = useMemo(() => {
     if (searching) return { listed: filterProjectList(entries, query, projects), folded: false };
     if (projectFilter !== null) return { listed: listable.filter((entry) => entry.machine === null && projectFilter.has(entry.key)), folded: false };
     const real = listable.filter((entry) => entry.machine === null);
-    const first = allProjects ? real : real.filter((entry, at) => at < PROJECTS_FIRST || entry.key === openKey || (rollups[entry.key]?.waiting ?? 0) > 0);
+    const first = allProjects ? real : real.filter((entry, at) => at < PROJECTS_FIRST || entry.key === openKey || raised.has(entry.key));
     return { listed: [...first, ...listable.filter((entry) => entry.machine !== null)], folded: first.length < real.length };
-  }, [searching, entries, query, projects, projectFilter, listable, allProjects, openKey, rollups]);
+  }, [searching, entries, query, projects, projectFilter, listable, allProjects, openKey, raised]);
 
   const folds = useMemo(() => new Set<ProjectFold>(left.inProject), [left.inProject]);
-  const [keepProject] = useState(() => keepSame<ProjectLists>());
+  const [keepProject] = useState(() => keepDrawn<ProjectLists | null>());
   const openGroup = searching || openKey === null ? null : (entries.find((entry) => entry.key === openKey) ?? null);
   const openLocal = openGroup?.machine === local;
   const projectAt = useMemo(() => {
-    if (openKey === null) return null;
+    if (openKey === null) return keepProject(() => null);
     const group: string = openLocal ? CHATS : openKey;
     const rows = [...arranged.values()].filter((listing) => listing.inProject && listing.group === group && (listing.mine || people.has(openKey as ProjectKey)));
-    return keepProject(projectLists(rows, { records, leading, sort, open: folds, limits }));
-  }, [arranged, openKey, openLocal, people, records, leading, sort, folds, limits, keepProject]);
+    return keepProject((drawn) => projectLists(rows, { records, leading, sort, open: folds, limits, drawn: holding ? drawn : null }));
+  }, [arranged, openKey, openLocal, people, records, leading, sort, folds, limits, holding, keepProject]);
 
   const matches = useMemo(() => ({ record: sessionMatcher(query, projects), listed: listedMatcher(query) }), [query, projects]);
   // Read only by a search, so a session's place moving draws no project again
@@ -321,7 +349,7 @@ function SidebarBody() {
   // ---- the keyboard ----
   // The items on screen, in order: what the arrow keys walk
   const nodes = useMemo(() => {
-    if (!inProjects) return attentionNodes(lists, openLists, tally.quiet);
+    if (!inProjects) return attentionNodes(lists, openLists);
     const more: TreeNode = { id: MORE_PROJECTS, kind: 'more', parent: null };
     const out = shown.flatMap(({ entry, open, found }, at): TreeNode[] => {
       const id = projectNodeId(entry.key);
@@ -332,7 +360,7 @@ function SidebarBody() {
       ];
     });
     return moreAt === shown.length ? [...out, more] : out;
-  }, [inProjects, lists, openLists, tally.quiet, shown, moreAt, projectAt, folds]);
+  }, [inProjects, lists, openLists, shown, moreAt, projectAt, folds]);
   const selectedNode = selected === null ? null : sessionNodeId(selected);
   const tabStop = nodes.some((n) => n.id === focused) ? focused : nodes.some((n) => n.id === selectedNode) ? selectedNode : (nodes[0]?.id ?? null);
 
@@ -340,7 +368,6 @@ function SidebarBody() {
   const menuFor = menuTarget?.kind === 'session' ? menuTarget.appSessionId : null;
   useLayoutEffect(() => marks.setState({ tabStop, selected, menuFor }), [marks, tabStop, selected, menuFor]);
   // What a row tells the sidebar, one object for the run, so no row draws again for a new function
-  const heard = useRef<Omit<TreeContextValue, 'marks'>>(null!);
   useLayoutEffect(() => {
     heard.current = {
       onFocusItem: (id) => setFocused(id),
@@ -348,6 +375,7 @@ function SidebarBody() {
       stay,
       onLeave: (id) => staying === id && release(),
       onDrag: (id) => setDragged(id),
+      leave: release,
     };
   });
   const [tree] = useState((): TreeContextValue => ({
@@ -361,7 +389,7 @@ function SidebarBody() {
 
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const pendingFocus = useRef<string | null>(null); // an item to focus once a render shows it
-  const focusAt = useRef<number | null>(null); // or whatever item comes to stand at a place: the first a "Show more" adds
+  const shownBefore = useRef<ReadonlySet<string> | null>(null); // or the first item that was not on screen: what a "Show more" adds
   const itemElement = useCallback((id: string) => scroller.current?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(id)}"]`) ?? null, []);
   const focusItem = useCallback(
     (id: string) => {
@@ -372,18 +400,21 @@ function SidebarBody() {
     [itemElement],
   );
   // The item the keyboard was on has left its place, by the person's act or by itself: the keyboard goes to its
-  // neighbour there. Only a keyboard the list held is placed: its owner, which this commit removed. Before the reconcile
-  // below, which lets that owner go.
+  // neighbour there. An item drawn anew where it was keeps the keyboard, and the pointer that was on it. Only a keyboard
+  // the list held is placed: its owner, which this commit removed. Before the reconcile below, which lets that owner go.
   const drawnBefore = useRef(nodes);
   useLayoutEffect(() => {
     const before = drawnBefore.current;
     drawnBefore.current = nodes;
+    const pointed = pointerOwner.current;
+    const under = pointed instanceof Element && !pointed.isConnected ? (pointed.closest('[data-tree-id]')?.getAttribute('data-tree-id') ?? null) : null;
+    if (under !== null && standsWhere(before, nodes, under)) pointerOwner.current = itemElement(under);
     const owner = focusOwner.current;
     if (!(owner instanceof Element) || owner.isConnected) return;
     const id = owner.closest('[data-tree-id]')?.getAttribute('data-tree-id') ?? (owner.closest('[role="menu"]') !== null ? focused : null);
-    const next = id === null ? null : neighbourOf(before, nodes, id);
+    const next = id === null ? null : standsWhere(before, nodes, id) ? id : neighbourOf(before, nodes, id);
     if (next !== null) focusItem(next);
-  }, [nodes, focused, focusItem]);
+  }, [nodes, focused, focusItem, itemElement]);
   useLayoutEffect(() => {
     // Removing a row can leave out leave and blur, and move the focus to the body without a focusin. After this commit
     // the targets that survived it, and a focus its children moved, keep their ownership.
@@ -392,9 +423,10 @@ function SidebarBody() {
     }
   });
   useEffect(() => {
-    if (focusAt.current !== null) {
-      const next = nodes[focusAt.current];
-      focusAt.current = null;
+    if (shownBefore.current !== null) {
+      const shown = shownBefore.current;
+      shownBefore.current = null;
+      const next = nodes.find((node) => !shown.has(node.id));
       if (next !== undefined) pendingFocus.current = next.id;
     }
     const element = pendingFocus.current === null ? null : itemElement(pendingFocus.current);
@@ -438,7 +470,7 @@ function SidebarBody() {
   };
   const showMore = (id: string) => {
     if (id === ARCHIVED) return openDialog({ kind: 'archived', projectId: null });
-    focusAt.current = nodes.findIndex((node) => node.id === id);
+    shownBefore.current = new Set(nodes.map((node) => node.id));
     if (id === MORE_PROJECTS) return setAllProjects(true);
     const list = id.slice(id.indexOf(':') + 1);
     setLimits(new Map(limits).set(list, (limits.get(list) ?? (list === 'top' ? PROJECT_FIRST : LIST_FIRST)) + LIST_MORE));

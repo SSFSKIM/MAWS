@@ -39,7 +39,7 @@ export async function openFull(project: GroupKey): Promise<void> {
   const { value, starting } = wordsOf(project);
   if (starting) return;
   change(project, { starting: true });
-  const id = await newChat({ row: isProject(project) ? project : null }).catch(() => null);
+  const id = await newChat({ row: isProject(project) ? project : null, ...(value.trim() !== '' && { carries: true as const }) }).catch(() => null);
   change(project, { starting: false });
   if (id === null) return notStarted();
   if (value.trim() !== '') prefillComposer(id, { text: value });

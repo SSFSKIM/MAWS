@@ -3,6 +3,7 @@ import { mkdtemp, open, readdir, rm, writeFile, appendFile, readFile, utimes } f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { PersonFacts } from '@shared/triage/facts';
 import { HEAD_TAIL_BYTES } from './summarize';
 import { PersonFactsReader } from './person-facts';
 import { pullTell } from '@shared/engine/pull-tell';
@@ -24,6 +25,11 @@ const calls = (name: string, input: unknown, id: string) => row({ type: 'assista
 const result = (id: string, content = 'ok', is_error = false) => user([{ type: 'tool_result', tool_use_id: id, content, is_error }]);
 const failed = () => said('API Error: 529 Overloaded', 'stop_sequence', { isApiErrorMessage: true, error: 'server_error' });
 const ended = () => row({ type: 'system', subtype: 'turn_duration', durationMs: 1000 });
+// What follows an answer that a Stop hook sends the turn on from, and what the engine writes once the hooks have run
+// (w1-hooks-blocking, lines 24 and 28).
+const feedback = () => user('Stop hook feedback:\nRun the tests first', { isMeta: true });
+const hooksRan = () => row({ type: 'system', subtype: 'stop_hook_summary', hookCount: 1, hookErrors: [], preventedContinuation: false, stopReason: '', hasOutput: false, level: 'suggestion' });
+const interrupted = () => user([{ type: 'text', text: '[Request interrupted by user]' }]);
 const peer = (text: string) => user(`<agent-message from="scout">${text}</agent-message>`, { origin: { kind: 'peer', from: 'scout' }, isMeta: true });
 // a teammate's report to the lead of a team, a plain row with no origin (pass3/e7-team-terminal, line 35)
 const teammate = (text: string) => user(`Another Claude session sent a message:\n<teammate-message teammate_id="scout" color="blue">\n${text}\n</teammate-message>`);
@@ -69,9 +75,10 @@ describe('who a turn addresses', () => {
   it('counts the end of a turn the person opened, with or without a turn_duration', async () => {
     const prompt = typed('Fix the build');
     const answer = said('Done.');
-    expect(await read([prompt, answer])).toMatchObject({ promptAt: prompt.timestamp, addressed: { at: answer.timestamp }, error: null, unsure: null });
-    const end = ended();
-    expect((await read([prompt, answer, end])).addressed?.at).toBe(end.timestamp);
+    expect(await read([prompt, answer])).toMatchObject({ promptAt: prompt.timestamp, answer: { at: answer.timestamp }, error: null, unsure: null });
+    const facts = await read([prompt, answer, ended()]);
+    expect(facts).toMatchObject({ addressed: { uuid: answer.uuid, at: answer.timestamp } });
+    expect(facts.answer).toBeUndefined();
   });
 
   it('counts no end while a tool is still to run', async () => {
@@ -113,7 +120,7 @@ describe('who a turn addresses', () => {
   it('counts a steer as the person’s prompt, and the turn it joined as answering them', async () => {
     const taken = steer('Also the docs');
     const answer = said('Both done.');
-    expect(await read([peer('Go'), calls('Bash', { command: 'make' }, 't1'), result('t1'), taken, answer])).toMatchObject({ promptAt: taken.timestamp, addressed: { at: answer.timestamp } });
+    expect(await read([peer('Go'), calls('Bash', { command: 'make' }, 't1'), result('t1'), taken, answer, ended()])).toMatchObject({ promptAt: taken.timestamp, addressed: { at: answer.timestamp } });
   });
 
   it('takes a plugin’s row nobody claims for no prompt of the person’s', async () => {
@@ -127,18 +134,92 @@ describe('who a turn addresses', () => {
   });
 });
 
+describe('a turn that goes on after an answer', () => {
+  // The same rows read by one reader as they are written and by a new one each time.
+  async function eachStep(rows: readonly Row[]) {
+    const path = join(dir, `${ID}.jsonl`);
+    const following = new PersonFactsReader();
+    const steps: PersonFacts[] = [];
+    await writeFile(path, '');
+    for (const written of rows) {
+      await appendFile(path, jsonl([written]));
+      const facts = await factsOf(following, path);
+      expect(facts).toEqual(await factsOf(new PersonFactsReader(), path));
+      steps.push(facts);
+    }
+    return steps;
+  }
+  const none = { addressed: null };
+
+  it('has said nothing to the person until the answer that ends it', async () => {
+    const last = said('Tested. Done.');
+    const steps = await eachStep([typed('Fix it'), said('Done.'), feedback(), hooksRan(), last, hooksRan()]);
+    for (const step of steps.slice(0, 5)) expect(step).toMatchObject(none);
+    for (const step of steps.slice(2, 4)) expect(step.answer).toBeUndefined();
+    expect(steps[4]!.answer).toEqual({ uuid: last.uuid, at: last.timestamp });
+    expect(steps[5]).toMatchObject({ addressed: { uuid: last.uuid, at: last.timestamp } });
+    expect(steps[5]!.answer).toBeUndefined();
+  });
+
+  it('is the same in the recorded one (w1-hooks-blocking)', async () => {
+    const rows = readFileSync(resolve(__dirname, '../../../test/fixtures/transcripts/w1-hooks-blocking.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Row).slice(0, 28);
+    const [first, last] = rows.filter(({ type }) => type === 'assistant');
+    const steps = await eachStep(rows);
+    expect(steps.filter(({ addressed }) => addressed?.uuid === first!.uuid)).toEqual([]);
+    expect(steps.at(-1)!.addressed).toEqual({ uuid: last!.uuid, at: last!.timestamp });
+  });
+
+  it('takes back an answer the hooks had passed when the agent writes on', async () => {
+    const words = ['The context is nearly full.'];
+    const context = row({ type: 'attachment', attachment: { type: 'hook_additional_context', hookName: 'Stop', hookEvent: 'Stop', content: words } });
+    const steps = await eachStep([typed('Fix it'), said('Done.'), context, { ...hooksRan(), hookAdditionalContext: words, hasOutput: true }, calls('Bash', { command: 'make' }, 't1')]);
+    for (const step of steps) expect(step).toMatchObject(none);
+    expect(steps[3]!.answer).toBeDefined(); // said, should nothing follow
+    expect(steps[4]!.answer).toBeUndefined();
+    expect((await eachStep([typed('Fix it'), said('Done.'), hooksRan(), calls('Bash', { command: 'make' }, 't1'), result('t1')])).at(-1)).toMatchObject(none);
+  });
+
+  it('says nothing of an answer whose turn was then interrupted, before the hooks ran or after', async () => {
+    for (const rows of [[said('Done.'), interrupted()], [said('Done.'), hooksRan(), interrupted()], [said('Done.'), feedback(), hooksRan(), interrupted(), ended()]]) {
+      const facts = (await eachStep([typed('Fix it'), ...rows])).at(-1)!;
+      expect(facts).toMatchObject(none);
+      expect(facts.answer).toBeUndefined();
+    }
+  });
+
+  it('keeps the message the agent sent, whatever follows', async () => {
+    const sent = result('m1', 'sent');
+    const turn = [typed('Fix it'), calls('mcp__to-human__message', { text: 'Which one?' }, 'm1'), sent, said('Noted.')];
+    for (const rows of [[feedback(), hooksRan()], [interrupted()], [hooksRan(), calls('Bash', { command: 'make' }, 't1')]]) {
+      expect((await eachStep([...turn, ...rows])).at(-1)).toMatchObject({ addressed: { at: sent.timestamp } });
+    }
+  });
+
+  it('counts the answer once another turn opens, and leaves it be when a command is run after it', async () => {
+    const answer = said('Done.');
+    expect((await eachStep([typed('Fix it'), answer, peer('Report ready')])).at(-1)).toMatchObject({ addressed: { at: answer.timestamp } });
+    expect((await eachStep([typed('Fix it'), answer, ...command('/model')])).at(-1)).toMatchObject({ answer: { at: answer.timestamp } });
+  });
+
+  it('is unsure of no answer the turn went on from, where another file holds its opening', async () => {
+    const path = join(dir, `${ID}.jsonl`);
+    await writeFile(path, jsonl([calls('Bash', { command: 'make' }, 't1'), result('t1'), said('Done.'), feedback()]));
+    expect((await factsOf(new PersonFactsReader(), path)).unsure).toBeNull();
+  });
+});
+
 describe('local commands', () => {
   it('say the person was there, and leave what stood before them', async () => {
     const prompt = typed('Fix it');
     const answer = said('Done.');
     const local = command('/model');
-    expect(await read([prompt, answer, ...local])).toMatchObject({ promptAt: prompt.timestamp, addressed: { at: answer.timestamp }, presentAt: local[1]!.timestamp });
+    expect(await read([prompt, answer, ended(), ...local])).toMatchObject({ promptAt: prompt.timestamp, addressed: { at: answer.timestamp }, presentAt: local[1]!.timestamp });
   });
 
   it('leave a running turn the person’s, so its end still addresses them', async () => {
     const echo = row({ type: 'system', subtype: 'local_command', content: '<command-name>/snooze</command-name>\n<command-message>snooze</command-message>\n<command-args></command-args>' });
     const answer = said('Done.');
-    expect((await read([typed('Fix it'), calls('Bash', { command: 'make' }, 't1'), echo, result('t1'), answer])).addressed?.at).toBe(answer.timestamp);
+    expect((await read([typed('Fix it'), calls('Bash', { command: 'make' }, 't1'), echo, result('t1'), answer, ended()])).addressed?.at).toBe(answer.timestamp);
   });
 });
 
@@ -154,9 +235,10 @@ describe('the terminal mod’s commands, as the engine recorded them (attention-
   it('leave the prompt and the answer standing, run in the middle of the turn or after it', async () => {
     for (const last of ['the turn ended', 'idle: /snooze', 'idle: /complete the report']) {
       const rows = through(last);
+      const answer = rows.slice(0, rows.findIndex(({ subtype }) => subtype === 'turn_duration')).findLast(({ type }) => type === 'assistant')!;
       expect(await read(rows), last).toMatchObject({
         promptAt: rows.find(({ message }) => (message as { content?: unknown } | undefined)?.content === 'go')!.timestamp,
-        addressed: { at: rows.find(({ subtype }) => subtype === 'turn_duration')!.timestamp },
+        addressed: { at: answer.timestamp },
       });
     }
   });
@@ -214,7 +296,7 @@ describe('how far back it reads', () => {
   it('finds a prompt further back than the tail', async () => {
     const prompt = typed('Work through the list');
     const answer = said('All done.');
-    expect(await read([prompt, ...filler(80), answer])).toMatchObject({ promptAt: prompt.timestamp, addressed: { at: answer.timestamp }, unsure: null });
+    expect(await read([prompt, ...filler(80), answer, ended()])).toMatchObject({ promptAt: prompt.timestamp, addressed: { at: answer.timestamp }, unsure: null });
   });
 
   it('says what it is unsure of past its bound, and past the tail of an old file', async () => {
@@ -275,15 +357,27 @@ describe('how far back it reads', () => {
     const path = join(dir, `${ID}.jsonl`);
     const prompt = typed('Fix it');
     await writeFile(path, jsonl([prompt]));
-    expect((await factsOf(reader, path)).addressed).toBeNull();
+    expect((await factsOf(reader, path)).answer).toBeUndefined();
     const answer = said('Done.');
     const line = jsonl([answer]);
     await appendFile(path, line.slice(0, 40));
-    expect((await factsOf(reader, path)).addressed).toBeNull();
+    expect((await factsOf(reader, path)).answer).toBeUndefined();
     await appendFile(path, line.slice(40));
-    expect((await factsOf(reader, path)).addressed?.at).toBe(answer.timestamp);
-    await writeFile(path, jsonl([typed('New')])); // rewritten shorter
-    expect((await factsOf(reader, path)).addressed).toBeNull();
+    expect((await factsOf(reader, path)).answer?.at).toBe(answer.timestamp);
+  });
+
+  it('reads a file afresh that was written anew, shorter or longer', async () => {
+    const path = join(dir, `${ID}.jsonl`);
+    for (const more of [[], [said('Done.'), ended()], filler(30)]) {
+      const reader = new PersonFactsReader();
+      await writeFile(path, jsonl([typed('Deploy'), failed(), ended()]));
+      expect((await factsOf(reader, path)).error).not.toBeNull();
+      const prompt = typed('Again');
+      await writeFile(path, jsonl([prompt, ...more]));
+      const facts = await factsOf(reader, path);
+      expect(facts).toMatchObject({ promptAt: prompt.timestamp, error: null });
+      expect(facts).toEqual(await factsOf(new PersonFactsReader(), path));
+    }
   });
 });
 
@@ -299,9 +393,66 @@ describe('script sessions', () => {
   it('address the person by their messages alone: the turn’s end answers the program that prompted it', async () => {
     const rows = [user('Summarise this'), said('Here.')].map(sdk);
     expect((await read(rows)).addressed).toBeNull();
-    expect((await read([...rows, typed('And the rest?'), said('All of it.')])).addressed).not.toBeNull();
+    expect((await read(rows)).answer).toBeUndefined();
+    expect((await read([...rows, typed('And the rest?'), said('All of it.')])).answer).toBeDefined();
     const taken = result('t1', 'sent');
     expect((await read([user('Summarise this'), calls('mcp__to-human__message', { text: 'Come and see' }, 't1'), taken, said('Here.')].map(sdk))).addressed?.at).toBe(taken.timestamp);
+  });
+});
+
+describe('a program’s session that has been quiet for long', () => {
+  const sdk = (r: Row): Row => ({ ...r, entrypoint: 'sdk-cli' });
+  const old = () => new PersonFactsReader(() => Date.now() + 30 * 86_400_000);
+  // The bytes a reading takes of the file beyond the summary's two windows
+  async function cost(rows: readonly Row[]) {
+    const path = join(dir, `${ID}.jsonl`);
+    await writeFile(path, jsonl(rows));
+    const file = await open(path, 'r');
+    try {
+      const info = await file.stat();
+      const bytes = await readFile(path);
+      let taken = 0;
+      const counted = { read: async (buffer: Buffer, offset: number, length: number, position: number) => {
+        const answer = await file.read(buffer, offset, length, position);
+        taken += answer.bytesRead;
+        return answer;
+      } } as unknown as typeof file;
+      const facts = await old().read(counted, { path, size: info.size, mtimeMs: info.mtimeMs, dev: info.dev, ino: info.ino, entrypoint: 'sdk-cli', root: null }, bytes.subarray(0, HEAD_TAIL_BYTES), bytes.subarray(Math.max(0, bytes.length - HEAD_TAIL_BYTES)));
+      return { facts, taken, size: info.size };
+    } finally {
+      await file.close();
+    }
+  }
+  const turn = (length: number) => [user('Summarise this'), ...filler(length), said('Here.')].map(sdk);
+
+  it('is known as one, however long its one turn is', async () => {
+    expect((await cost(turn(80))).facts).toMatchObject({ script: true, addressed: null, unsure: null });
+  });
+
+  it('is the person’s where they took it up, however long ago', async () => {
+    expect((await cost([...turn(20), typed('And the rest?'), said('All of it.'), peer('More'), ...filler(80)])).facts.script).toBe(false);
+  });
+
+  it('takes nothing of the file but the summary’s windows while the two hold it, and the file once past them', async () => {
+    const short = await cost(turn(25));
+    expect(short.size).toBeGreaterThan(HEAD_TAIL_BYTES);
+    expect(short).toMatchObject({ taken: 0, facts: { script: true } });
+    const long = await cost(turn(80));
+    expect(long.taken).toBeLessThanOrEqual(long.size);
+  });
+});
+
+describe('a sheet’s answers', () => {
+  const carrier = (answered: unknown[], dismissed: string[]) => user(
+    `[sheet v1] The human answered questions on your sheet.\n<sheet-delivery>${JSON.stringify({ v: 1, keys: ['sheet-key-1'], answered, dismissed })}</sheet-delivery>`,
+    { origin: { kind: 'plugin', name: 'sminos' } });
+  const failure = () => [typed('Deploy'), failed(), ended()];
+
+  it('are the person’s word, and questions they only dismissed are not', async () => {
+    const rows = failure();
+    expect((await read([...rows, carrier([], ['q1'])])).error?.at).toBe(rows[1]!.timestamp);
+    const answer = carrier([{ id: 'q1', revision: 1, picks: [1], text: '', images: [] }], ['q2']);
+    expect(await read([...rows, answer])).toMatchObject({ error: null, promptAt: answer.timestamp });
   });
 });
 
@@ -385,7 +536,7 @@ describe('recorded transcripts', () => {
   it('reads a steer taken at a tool boundary and the answer after it (w1-steer-next-disk)', async () => {
     const facts = await recorded('test/fixtures/transcripts/w1-steer-next-disk.jsonl');
     expect(facts.promptAt).not.toBeNull();
-    expect(Date.parse(facts.addressed!.at)).toBeGreaterThan(Date.parse(facts.promptAt!));
+    expect(Date.parse(facts.answer!.at)).toBeGreaterThan(Date.parse(facts.promptAt!));
   });
   it('reads a terminal’s /exit as presence, after the answer (w1-terminal-queued)', async () => {
     const facts = await recorded('test/fixtures/transcripts/w1-terminal-queued.jsonl');
@@ -395,6 +546,6 @@ describe('recorded transcripts', () => {
     const path = 'spikes/protocol-probe/fixtures/uxwave/u8d-p5-late-r1.transcript.jsonl';
     const facts = await recorded(path);
     const rows = (await readFile(resolve(__dirname, '../../..', path), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l) as Row);
-    expect(facts.addressed!.at).toBe(rows.find((r) => r.type === 'system' && r.subtype === 'turn_duration')!.timestamp);
+    expect(facts.addressed!.at).toBe(rows.slice(0, rows.findIndex((r) => r.type === 'system' && r.subtype === 'turn_duration')).findLast((r) => r.type === 'assistant')!.timestamp);
   });
 });

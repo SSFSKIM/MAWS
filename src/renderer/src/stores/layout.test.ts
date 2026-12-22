@@ -766,6 +766,11 @@ describe('the page and the Settings dialog', () => {
     expect([pageOpen(s()), placeOf(s()), tabOnScreen(s())]).toEqual([true, 'settings', null]);
     s().closeSettings();
     expect(placeOf(s())).toBe('page:customize');
+    const places = ['a', 'b', null].map((project) => {
+      s().openDestination({ kind: 'projects', ...(project !== null && { project }) });
+      return placeOf(s());
+    });
+    expect(new Set(places).size, 'two projects’ lists and the grid are three places').toBe(3);
     s().closeDestination();
     expect([pageOpen(s()), placeOf(s()), tabOnScreen(s())?.id]).toEqual([false, `session:${C}`, `session:${C}`]);
   });

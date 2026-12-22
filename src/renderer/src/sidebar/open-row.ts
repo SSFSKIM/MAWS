@@ -14,8 +14,11 @@ import { useSessions } from '../stores/sessions';
 
 /** False where nothing could open it: another machine's session, listed here alone, with no opener for its kind. */
 export function openRow(id: AppSessionId, { newTab = false }: { newTab?: boolean } = {}): boolean {
+  // Another machine's goes through its lane's opener whether its record is held or not: the opener also tries again for one
+  // whose stream has ended
   const open = (session: AppSessionId): boolean => {
-    if (!useSessions.getState().records.has(session)) return openListed(session, newTab ? { newTab } : undefined);
+    if (openListed(session, newTab ? { newTab } : undefined)) return true;
+    if (!useSessions.getState().records.has(session)) return false;
     useLayout.getState().openSession(session, newTab ? { how: 'tab' } : {});
     return true;
   };

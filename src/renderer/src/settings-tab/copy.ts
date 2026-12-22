@@ -89,8 +89,8 @@ const TERMINAL_ACTS_WHAT = 'In your own terminal sessions, /complete and /snooze
 export const TERMINAL_ACTS = {
   label: '/complete and /snooze in terminals',
   notes: {
-    off: { line: "Copies MAWS's plugin, maws-triage, to {folder}. Claude Code loads it in your next terminal sessions. Nothing else of yours is changed.", note: TERMINAL_ACTS_WHAT },
-    on: { line: "MAWS's plugin is in {folder}. Your next terminal sessions have both commands. Turning this off deletes that folder.", note: TERMINAL_ACTS_WHAT },
+    off: { line: 'Copies the maws-triage plugin to {folder}.', note: `${TERMINAL_ACTS_WHAT} Claude Code loads the plugin in your next terminal sessions. Nothing else of yours is changed.` },
+    on: { line: 'The maws-triage plugin is in {folder}.', note: `${TERMINAL_ACTS_WHAT} Your next terminal sessions have both commands. Turning this off deletes that folder.` },
     taken: { line: "{folder} is not MAWS's plugin, so MAWS leaves it alone.", state: true },
     missing: { line: 'This build of MAWS does not include them.', state: true },
   } as const,
