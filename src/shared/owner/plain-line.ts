@@ -7,11 +7,11 @@ const LINK = /!?\[([^\]]*)\]\([^)\s]*(?:\s+"[^"]*")?(?:\)|$)/g;
 const PAIR = /(\*\*\*|\*\*|~~|\*)(?=\S)(.*?\S)\1/g;
 const CUT = /\*\*(?=\S)(?!.*\*\*)/; // an opening whose end the bound cut off
 
-const HELD = '\u0000';
+const HELD = '\uE000'; // a private character, which stands for the code taken out while the rest is read
 
 export function plainLine(line: string): string {
   const codes: string[] = [];
   const held = line.replaceAll(HELD, '').replace(OPENING, '').replace(/(`+)(.+?)\1(?!`)/g, (_, _run: string, code: string) => `${HELD}${codes.push(code.trim()) - 1}${HELD}`);
   const drawn = held.replace(LINK, '$1').replace(PAIR, '$2').replace(PAIR, '$2').replace(CUT, '').replaceAll('`', '');
-  return drawn.replace(/\u0000(\d+)\u0000/g, (_, index: string) => codes[Number(index)]!).trim();
+  return drawn.replace(/\uE000(\d+)\uE000/g, (_, index: string) => codes[Number(index)]!).trim();
 }
