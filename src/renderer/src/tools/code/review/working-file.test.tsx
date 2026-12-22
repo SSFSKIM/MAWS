@@ -12,6 +12,7 @@ import { useViewer } from '../viewer/viewer-store';
 import type { ReviewFile } from './review-model';
 import { createReviewUi, type ReviewUi } from './view-state';
 import { openWorkingFile } from './working-file';
+import { showing } from '../../../test-support/spaces';
 
 // Review's open places a tab through the layout, which these tests drive by rendering the tab themselves.
 vi.mock('../open-file', async (original) => ({
@@ -48,7 +49,7 @@ function observeJumps() {
 
 beforeEach(() => {
   useViewer.getState().reset();
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
 });
 afterEach(() => {
   cleanup();

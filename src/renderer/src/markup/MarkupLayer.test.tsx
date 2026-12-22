@@ -14,6 +14,7 @@ import { installResizeObserver } from '../test-support/resize';
 import { MarkupLayer } from './MarkupLayer';
 import { resetMarkup, startMarkup, useMarkup } from './session';
 import { registerMarkupSurface, resetMarkupSurfaces } from './surface';
+import { showing } from '../test-support/spaces';
 
 vi.mock('./composite', () => ({ compositeMarkup: vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })) }));
 
@@ -55,7 +56,7 @@ beforeEach(() => {
   resetComposerStore();
   resetMarkup();
   resetMarkupSurfaces();
-  useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [{ id: TAB, toolId: 'browser', pinned: false }], activeTabId: TAB }]]) });
+  useLayout.setState({ ...showing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [{ id: TAB, toolId: 'browser', pinned: false }], activeTabId: TAB }]]) });
 });
 afterEach(() => {
   cleanup();

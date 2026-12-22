@@ -91,6 +91,7 @@ import { DictationKeys } from './dictation/DictationKeys'; // E9
 import { modelSelector } from '../widgets/ModelSelector'; // P2-F S chip (review)
 import { resetModelRequests } from '../widgets/model'; // P2-F S chip (review)
 import { resetDictationStore, useDictationStore } from './dictation/store'; // E9
+import { showing } from '../test-support/spaces';
 
 // Board ticket 741: the characters the one-writer rule's fold (shared/engine/grant.ts `neutraliseGrant`) goes over, the
 // function itself passed through unchanged
@@ -483,7 +484,7 @@ describe("composer DOM under C5's dispatcher", () => {
   // composer neither reads the request nor says it is paused.
   it('stays free beside a waiting request: shown, takes text, ⌘Enter queues and Stop stands, ⌘L focuses it, nothing says paused', async () => {
     busy(A);
-    useLayout.setState((s) => ({ main: { ...s.main, panes: [{ tabs: [{ id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }], activeTabId: `session:${A}` }], focusedPane: 0, splitRatio: 0.5 } }) as never);
+    useLayout.setState((s) => ({ ...showing({ ...s.main, panes: [{ tabs: [{ id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }], activeTabId: `session:${A}` }], focusedPane: 0, splitRatio: 0.5 }) }) as never);
     mount([{ index: 0, id: A }], <ComposerAppKeys />);
     // one request read already (the dock took the oldest read one), one not read yet (the dock read it first)
     const read = permission({ requestId: 'req-a' as never, at: '2026-09-29T09:00:00.000Z' });
@@ -1116,7 +1117,7 @@ describe('sending from the box', () => {
 describe('one Stop handler for every pane', () => {
   const tabs = (focusedPane: 0 | 1) =>
     useLayout.setState((s) => ({
-      main: {
+      ...showing({
         ...s.main,
         panes: [
           { tabs: [{ id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }], activeTabId: `session:${A}` },
@@ -1124,7 +1125,7 @@ describe('one Stop handler for every pane', () => {
         ],
         focusedPane,
         splitRatio: 0.5,
-      },
+      }, A),
     }));
 
   it('interrupts the focused pane’s session from its editor, whichever composer mounted last, and nothing for an idle one', async () => {
@@ -1197,7 +1198,7 @@ describe('one Stop handler for every pane', () => {
 describe('the three menu chords', () => {
   const tabs = (focusedPane: 0 | 1) =>
     useLayout.setState((s) => ({
-      main: {
+      ...showing({
         ...s.main,
         panes: [
           { tabs: [{ id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }], activeTabId: `session:${A}` },
@@ -1205,7 +1206,7 @@ describe('the three menu chords', () => {
         ],
         focusedPane,
         splitRatio: 0.5,
-      },
+      }, A),
     }));
   const chord = (code: string, keyName: string) => key((document.activeElement as HTMLElement | null) ?? document.body, { key: keyName, code, metaKey: true, shiftKey: true });
   const MODEL = ['KeyI', 'I'] as const;
@@ -1368,7 +1369,7 @@ describe('the three menu chords', () => {
 
   it('asks for nothing when the focused pane shows no session, or a card holds the composer’s place', async () => {
     live(A);
-    useLayout.setState((s) => ({ main: { ...s.main, panes: [{ tabs: [{ id: 'overview', kind: 'overview', pinned: false }], activeTabId: 'overview' }], focusedPane: 0, splitRatio: 0.5 } }) as never);
+    useLayout.setState((s) => ({ ...showing({ ...s.main, panes: [{ tabs: [{ id: 'diagnostics', kind: 'diagnostics', pinned: false }], activeTabId: 'diagnostics' }], focusedPane: 0, splitRatio: 0.5 }, A) }) as never);
     const view = mount([{ index: 0, id: A }], <ComposerAppKeys />);
     for (const pressed of [MODEL, EFFORT, MODE]) await key(document.body, { key: pressed[1], code: pressed[0], metaKey: true, shiftKey: true });
     expect(useComposerStore.getState().chipWidgets.size).toBe(0);
@@ -2634,12 +2635,12 @@ describe('an oversized draft on a session the seam refuses by state', () => {
 describe('dictation into the focused pane’s composer', () => {
   const focusTabs = (focusedPane: 0 | 1, ids: AppSessionId[]) =>
     useLayout.setState((s) => ({
-      main: {
+      ...showing({
         ...s.main,
         panes: ids.map((id) => ({ tabs: [{ id: `session:${id}`, kind: 'session' as const, appSessionId: id, pinned: false }], activeTabId: `session:${id}` })) as TabSet['panes'], // one or two
         focusedPane,
         splitRatio: 0.5,
-      },
+      }),
     }));
   const altSpace = { code: 'Space', key: ' ', altKey: true };
   const keyUp = (init: KeyboardEventInit) => act(async () => void document.body.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, cancelable: true, ...init })));
@@ -2970,7 +2971,7 @@ describe('P3-G: a mark-up attached to the session’s draft', () => {
 
   it('a composer with a send in flight refuses Add to chat: the session stays with its drawing and the toast says so; once the send settles it takes it', async () => {
     live(A);
-    useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
+    useLayout.setState({ ...showing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
     mount([{ index: 0, id: A }]);
     await waitFor(() => expect(editorOf().editor.getText()).toBe('keep this thought'));
     await key(editorOf(), { key: 'Enter' }); // the send stays in flight: the editor is busy
@@ -3034,7 +3035,7 @@ describe('P3-G: a mark-up attached to the session’s draft', () => {
     let decode: (() => void) | null = null;
     vi.stubGlobal('createImageBitmap', () => new Promise((resolve) => (decode = () => resolve({ width: 4, height: 4, close: () => {} }))));
     live(A);
-    useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
+    useLayout.setState({ ...showing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
     mount([{ index: 0, id: A }], <MarkupLayer />);
     await waitFor(() => expect(editorOf().editor.getText()).toBe('keep this thought'));
 
@@ -3074,7 +3075,7 @@ describe('a Stop that fails says so (S-01)', () => {
   const notices = () => useNotices.getState().notices.map((n) => n.text);
   const focusOn = (id: AppSessionId) =>
     useLayout.setState((s) => ({
-      main: { ...s.main, panes: [{ tabs: [{ id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false }], activeTabId: `session:${id}` }], focusedPane: 0, splitRatio: 0.5 }, // UX wave U13a: one strip
+      ...showing({ ...s.main, panes: [{ tabs: [{ id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false }], activeTabId: `session:${id}` }], focusedPane: 0, splitRatio: 0.5 }), // UX wave U13a: one strip
     }));
   beforeEach(() => {
     resetStops();

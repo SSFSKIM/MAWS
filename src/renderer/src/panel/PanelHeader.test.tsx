@@ -26,6 +26,8 @@ import type { PanelToolContext } from './tool';
 import { COLUMN_CHROME_PX, EditorHeader, NARROW_HEADER_PX } from './PanelHeader';
 import { NARROW_AUTOMATIC_WIDTH } from '../app/shell-geometry';
 import { keyboardFocus } from '../test-support/keyboard-focus';
+import { HOME } from '@shared/layout/spaces';
+import { showing } from '../test-support/spaces';
 
 const offs: (() => void)[] = [];
 beforeEach(() => {
@@ -108,7 +110,7 @@ describe('the panel header', () => {
     const target = document.createElement('div');
     document.body.append(target);
     offs.push(() => target.remove());
-    render(<EditorHeader title="Presentation" scope={{ surface: 'main', tabId: 'main-deck' }} registration={{ title: 'Q3 review', saved: 'saved', toolbarHost: { element: target, menuLabel: 'Deck actions' } }} />);
+    render(<EditorHeader title="Presentation" scope={{ surface: 'main', space: HOME, tabId: 'main-deck' }} registration={{ title: 'Q3 review', saved: 'saved', toolbarHost: { element: target, menuLabel: 'Deck actions' } }} />);
     expect(within(target).queryByText('Q3 review', { exact: true })).toBeNull();
     expect(within(target).getByText('All changes saved')).toBeTruthy();
     expect(document.querySelector('[data-editor-header]')).toBeNull();
@@ -123,7 +125,7 @@ describe('the panel header', () => {
   // P3-F wave S (F6, candidate 58): the card draws the session in front; with none, Float is greyed and says why
   // (ticket 815: its reason the description, its word the name, and it keeps Tab)
   it('with no session in front, Float is greyed and says its reason; Maximize and Hide stay', () => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     offs.push(registerPanelTool(probeTool('files', { multiInstance: false }).tool));
     panelHost.addTool('files', { appSessionId: null, pin: true });
     mount();

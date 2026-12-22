@@ -1,15 +1,12 @@
-// The tab and pane model (C5 execution document, "Tab and pane transitions"; residue *Tab strip* and *Split*): pure
-// functions over the strip, one per row of the transition table, so the table is testable without a store. At most two
-// panes (D-8). The Overview is not a tab (W5, §5.2 as amended 2026-10-01): it floats over the main area, so the only
-// pane may be empty. UX wave U13a (its section, "The strip"; it replaces W12's set per project): one strip for every tab
-// open in the window, from every project and machine; a tab id exists once in it, since ids are computed from what a
-// tab shows. `main.tabs` stores `storedMain` of it and is read back through `stripOf` (`@shared/ipc/schema/layout`).
+// The tab and pane model of one space's main area (session tabs, 2026-12-22; C5's transition table before it): pure
+// functions over its strip, at most two panes (D-8). A tab id exists once in a strip. Which strip is shown, what keeps a
+// strip while it is not, and a tab's place between the main area and the right sidebar are `spaces.ts`'s.
 import type { AppSessionId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address'; // UX wave U6b-1
 import { machineKey } from '@shared/machine/org-key';
 import type { MachineRef } from '@shared/machine/ref';
 import {
-  EMPTY_TAB_SET, NO_PROJECT, tabId, type PaneState, type PanelSessionState, type PanelTabRef, type ProjectKey, type Strip, type TabRef, type TabSet, type TabSetKey, type TabTarget,
+  EMPTY_TAB_SET, NO_PROJECT, tabId, type ClosedTab, type MainTabRef, type PaneState, type PanelSessionState, type PanelTabRef, type ProjectKey, type Strip, type TabRef, type TabSet, type TabSetKey, type TabTarget,
 } from '@shared/ipc/schema/layout';
 
 type Pane = 0 | 1;
@@ -19,14 +16,14 @@ type View = Strip;
 
 const CLOSED_MAX = 10;
 
-const toRef = (target: TabTarget): TabRef => ({ ...target, id: tabId(target), pinned: false }) as TabRef;
+export const toRef = (target: TabTarget): MainTabRef => ({ ...target, id: tabId(target), pinned: false }) as MainTabRef;
 
 // ---- the strip -------------------------------------------------------------------------------------------------------
 
 // The strip as a tab set (the name stays for its readers: its panes, focus, ratio and float).
 export const currentSet = (main: Strip): TabSet => main;
 
-// Every tab of the strip, both panes (usage, the viewer's pruning, a close guard's lookup).
+// Every tab of the strip, both panes. What may be dropped is asked of every space (`spaces.ts`'s `heldTabs`), not of one strip.
 export const allTabs = (main: Strip): TabRef[] => main.panes.flatMap((p) => p.tabs);
 
 // Where tab `id` is: its pane and index.
@@ -80,15 +77,14 @@ export function paneShowsSession(set: TabSet, pane: Pane): boolean {
   return p?.tabs.some((t) => t.id === p.activeTabId && t.kind === 'session') ?? false;
 }
 
-// The active tab of the strip's focused pane: what the toolbar titles and the right panel follows.
+// The active tab of the strip's focused pane.
 export function activeTab(main: Strip): TabRef | null {
   const pane = main.panes[main.focusedPane] ?? main.panes[0];
   return pane.tabs.find((t) => t.id === pane.activeTabId) ?? null;
 }
 
-// The sessions the strip has in view, the focused pane's first: each pane's active tab's, the other pane's only while
-// it is split. What the card column and the side surfaces speak of, so a focus move between the panes of a split changes
-// neither while a session stays in view.
+// The sessions the main area has in view, the focused pane's first: each pane's active tab's, the other pane's only while
+// it is split.
 export function sessionsInView(main: Strip): AppSessionId[] {
   const shown = (pane: PaneState | undefined) => sessionOfTab(pane?.tabs.find((t) => t.id === pane.activeTabId) ?? null);
   const focused = shown(main.panes[main.focusedPane] ?? main.panes[0]);
@@ -96,9 +92,9 @@ export function sessionsInView(main: Strip): AppSessionId[] {
   return [focused, beside].filter((session): session is AppSessionId => session !== null);
 }
 
-// The session a tab belongs to, which the right panel shows (C8's tenth ask): a session, agent or diff tab's, a file
-// tab's when it was opened from a session; none for the app-wide tabs.
-export function sessionOfTab(tab: TabTarget | null): AppSessionId | null {
+// The session a tab names: a session, agent, diff or page tab's, a file tab's when it was opened from a session; none for
+// the others, nor for a tool (whose session is its space's).
+export function sessionOfTab(tab: TabTarget | TabRef | null): AppSessionId | null {
   switch (tab?.kind) {
     case 'session':
     case 'agent':
@@ -199,6 +195,8 @@ function openIn(view: View, target: TabTarget, pane: PaneTarget, activate: boole
   return place(view, toRef(target), paneOf(view, pane), 'afterActive', activate);
 }
 
+export const withClosed = (closed: readonly ClosedTab[], entry: ClosedTab): ClosedTab[] => [...closed.filter((c) => c.tab.id !== entry.tab.id), entry].slice(-CLOSED_MAX);
+
 // Removes tab `id`, remembered for ⌘⇧T unless `remember` is false (P4-B3: a tab moved to the panel did not close).
 function closeIn(view: View, id: string, remember = true): View {
   const found = locate(view, id);
@@ -206,7 +204,7 @@ function closeIn(view: View, id: string, remember = true): View {
   const tab = paneAt(view, found.pane).tabs[found.index];
   const panes = view.panes.map((p, i) => (i === found.pane ? without(p, id) : p));
   const next = withPanes(view, panes, view.focusedPane);
-  return remember ? { ...next, closedTabs: [...view.closedTabs.filter((t) => t.id !== id), tab].slice(-CLOSED_MAX) } : next;
+  return remember ? { ...next, closedTabs: withClosed(view.closedTabs, { tab, place: 'main', pane: found.pane, index: found.index }) } : next;
 }
 
 function moveIn(view: View, id: string, toPane: Pane, index: number): View {
@@ -239,57 +237,51 @@ export function openTab(main: Strip, target: TabTarget, opts: { pane?: PaneTarge
   return onStrip(main, (v) => openIn(v, target, opts.pane ?? 'focused', opts.activate ?? true));
 }
 
-// How a session opens (I2, §5.2 as amended 2026-10-01): by default it takes the place of the focused pane's session
-// (`replaceActive`); `how: 'tab'` gives it a tab of its own (⌘-click, middle-click, "Open in new tab", a fork); `split`
-// opens it in the other pane ("Open in split", ⌘Enter), an already open session moving there.
-export interface OpenSessionOptions {
-  split?: boolean;
-  how?: 'replace' | 'tab';
-}
-
-export function openSession(main: Strip, appSessionId: AppSessionId, opts: OpenSessionOptions = {}): Strip {
-  const target: TabTarget = { kind: 'session', appSessionId };
-  if (!opts.split) return opts.how === 'tab' ? openTab(main, target) : replaceActive(main, appSessionId);
+// Puts a tab that is not in the strip into it: at `index` of the pane asked for, else after the tab in front.
+export function insertTab(main: Strip, tab: TabRef, opts: { pane?: PaneTarget; index?: number | null; activate?: boolean } = {}): Strip {
+  if (isOpen(main, tab.id)) return opts.activate === false ? main : activateTab(main, tab.id);
   return onStrip(main, (v) => {
-    const at = locate(v, tabId(target));
-    const other = paneOf(v, 'other');
-    if (!at) return openIn(v, target, other, true);
-    if (v.panes.length === 2 && at.pane === other) return activateIn(v, tabId(target));
-    const dest: Pane = v.panes.length === 2 ? other : 1;
-    return moveIn(v, tabId(target), dest, v.panes[dest]?.tabs.length ?? 0);
+    const pane = paneOf(v, opts.pane ?? 'focused');
+    const at = opts.index ?? 'afterActive';
+    if (pane === 0 || v.panes.length === 2 || v.panes[0].tabs.length > 0) return place(v, tab, pane, at, opts.activate ?? true);
+    return place(v, tab, 0, at, opts.activate ?? true);
   });
 }
 
-// I2: a session opened from the sidebar, the Overview or the palette replaces what the focused pane shows. Open already,
-// it is activated; otherwise an unpinned tab active in the focused pane, of any kind (E11 F2b, plan 2.5; owner decision
-// 2), whatever project or machine it is of, gives its place to it under the session's own tab id, the old ref joining
-// the closed-tab history for ⌘⇧T; a pinned tab or an empty pane is left alone and the session opens after it. A tab
-// whose work replacing it would lose (an unsaved file, a launch in flight, a blank unstarted chat) is the store's to
-// keep out of this (it asks for a tab of its own).
-export function replaceActive(main: Strip, appSessionId: AppSessionId): Strip {
-  const target: TabTarget = { kind: 'session', appSessionId };
-  if (isOpen(main, tabId(target))) return openTab(main, target);
-  const old = activeTab(main);
-  if (old === null || old.pinned) return openTab(main, target);
+// A tool's tab under another instance's id, where it stands.
+export function renameTool(main: Strip, id: string, ref: PanelTabRef): Strip {
+  const at = locateTab(main, id);
+  if (at === null) return main;
   return onStrip(main, (v) => {
-    const at = locate(v, old.id) as { pane: Pane; index: number };
-    const tab = toRef(target);
-    const panes = [...v.panes] as PaneState[];
-    panes[at.pane] = { tabs: panes[at.pane].tabs.map((t) => (t.id === old.id ? tab : t)), activeTabId: tab.id };
-    return { ...v, panes: panes as TabSet['panes'], closedTabs: [...v.closedTabs.filter((t) => t.id !== old.id), old].slice(-CLOSED_MAX) };
+    const panes = v.panes.map((pane) => ({
+      tabs: pane.tabs.map((tab) => (tab.id === id ? { id: ref.id, kind: 'tool' as const, toolId: ref.toolId, pinned: ref.pinned } : tab)),
+      activeTabId: pane.activeTabId === id ? ref.id : pane.activeTabId,
+    }));
+    return { ...v, panes: panes as TabSet['panes'] };
   });
+}
+
+// A strip whose tools shown in every session are exactly `pins`, each once: one that is missing joins at the front of the
+// first pane, one no longer a pin goes. A pin already there keeps its pane and its place.
+export function withMainPins(main: Strip, pins: readonly PanelTabRef[]): Strip {
+  const wanted = new Set(pins.map((pin) => pin.id));
+  const gone = allTabs(main).filter((tab) => tab.kind === 'tool' && tab.pinned && !wanted.has(tab.id));
+  const missing = pins.filter((pin) => !isOpen(main, pin.id));
+  const less = gone.reduce((strip, tab) => closeTab(strip, tab.id, { remember: false }), main);
+  return missing.reduceRight<Strip>((strip, pin) => insertTab(strip, { id: pin.id, kind: 'tool', toolId: pin.toolId, pinned: true }, { pane: 0, index: 0, activate: false }), less);
 }
 
 // cua #90: tab `id` shows `target` from now on, in its place, with its pin and its being active (an options tab main
 // replaced with a page: the tab it showed is gone, so nothing joins the closed-tab history); the focus stays. A tab not
-// open, or a target open already (an id lives once), leaves the strip as it was.
+// open, or a target open already (an id lives once), leaves the strip as it was. A conversation in the floating card stays in it.
 export function retargetTab(main: Strip, id: string, target: TabTarget): Strip {
   const found = locateTab(main, id);
   if (!found || isOpen(main, tabId(target))) return main;
   return onStrip(main, (v) => {
     const pane = paneAt(v, found.pane);
     const tab = { ...toRef(target), pinned: pane.tabs[found.index].pinned } as TabRef;
-    const retargeted = replaceTab(v, found.pane, found.index, tab);
+    const floating = v.floating?.sessionTabId === id ? { ...v.floating, sessionTabId: tab.id } : v.floating;
+    const retargeted = { ...replaceTab(v, found.pane, found.index, tab), floating };
     if (pane.activeTabId !== id) return retargeted;
     const panes = [...retargeted.panes] as PaneState[];
     panes[found.pane] = { ...panes[found.pane], activeTabId: tab.id };
@@ -336,13 +328,10 @@ export function cycleTab(main: Strip, delta: 1 | -1): Strip {
   });
 }
 
-// `at` is where the tab stood when it was closed, when the store remembers it; otherwise it opens like any tab.
-export function reopenClosed(main: Strip, at: number | null): Strip {
-  const tab = main.closedTabs.at(-1);
-  if (!tab) return main;
-  const rest = { ...main, closedTabs: main.closedTabs.slice(0, -1) };
-  if (isOpen(rest, tab.id)) return activateTab(rest, tab.id);
-  return onStrip(rest, (v) => place(v, tab, v.focusedPane, at ?? 'afterActive', true));
+// The tab closed last, and the strip without its entry.
+export function popClosed(main: Strip): { entry: ClosedTab; rest: Strip } | null {
+  const entry = main.closedTabs.at(-1);
+  return entry === undefined ? null : { entry, rest: { ...main, closedTabs: main.closedTabs.slice(0, -1) } };
 }
 
 export function togglePinned(main: Strip, id: string): Strip {
@@ -365,7 +354,7 @@ export function dropSession(main: Strip, appSessionId: AppSessionId): Strip {
     if (gone.length === 0) return v;
     return withPanes(v, v.panes.map((p) => gone.reduce((pane, t) => without(pane, t.id), p)), v.focusedPane);
   });
-  const closedTabs = next.closedTabs.filter((t) => !belongsTo(t, appSessionId));
+  const closedTabs = next.closedTabs.filter((t) => !belongsTo(t.tab, appSessionId));
   return closedTabs.length === next.closedTabs.length ? next : { ...next, closedTabs };
 }
 
@@ -395,10 +384,10 @@ export function foldOf(main: Strip): { sessionTabId: string } | null {
 }
 
 // Whether the fold standing in `before` ended with its float in `after` (a dock, Restore split, or any transition that
-// ended the float), rather than by the mark being dropped while the float stays.
+// ended the float), rather than by the mark being dropped while the float stays, or going with it to the tab's new id.
 export function foldEnded(before: Strip, after: Strip): boolean {
   const fold = foldOf(before);
-  return fold !== null && after.floating?.sessionTabId !== fold.sessionTabId;
+  return fold !== null && after.floating?.sessionTabId !== fold.sessionTabId && foldOf(after) === null;
 }
 
 // The fold mark dropped, the float kept (the owner opened the panel: leaving Expand then leaves it as they set it);
@@ -462,7 +451,7 @@ export function rekeyExpanded(list: readonly ProjectKey[], rekeyOf: RekeyOf, loc
   return out;
 }
 
-// Hydration: a session or agent tab whose record no longer exists is dropped silently, a tab id exists once in the
+// At a read: a session or agent tab whose record no longer exists is dropped silently, a tab id exists once in the
 // strip (its first copy kept), pinned tabs precede the rest, every pane's active tab is one of its tabs, and a strip
 // left with nothing is one empty pane.
 export function repairMain(main: Strip, known: (appSessionId: AppSessionId) => boolean): Strip {
@@ -472,7 +461,7 @@ export function repairMain(main: Strip, known: (appSessionId: AppSessionId) => b
     const tabs = pinnedFirst(p.tabs.filter((t) => keep(t) && !seen.has(t.id) && seen.add(t.id)));
     return { tabs, activeTabId: tabs.some((t) => t.id === p.activeTabId) ? p.activeTabId : (tabs[0]?.id ?? '') };
   });
-  return { ...asSet(withPanes(main, panes, main.focusedPane)), closedTabs: main.closedTabs.filter(keep) };
+  return { ...asSet(withPanes(main, panes, main.focusedPane)), closedTabs: main.closedTabs.filter((entry) => keep(entry.tab)) };
 }
 
 // ---- a file beside the chat (UX wave U6b-1, docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, §B) ----

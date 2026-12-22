@@ -6,8 +6,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { machineFor } from '../../../ipc/machine';
 import { panelHost } from '../../../panel/host';
 import { useLayout } from '../../../stores/layout';
-import { allTabs } from '../../../stores/layout-model';
-import { fileKey, fileOfTab } from '../files/tabs';
+import { placeOfTab } from '../../../stores/spaces';
+import { fileKey, heldFiles } from '../files/tabs';
 import { prepareFileOpen } from '../open-file';
 import { matchesWorkingFile, useViewer, type ViewerEntry } from '../viewer/viewer-store';
 import { firstChangedLine, type ReviewFile, type ReviewParams, type ReviewScope } from './review-model';
@@ -26,17 +26,16 @@ const keyOf = (session: AppSessionId, path: string) => `${session}\0${path}`;
 const useOrigins = create<ReadonlyMap<string, Origin>>(() => new Map());
 let unsubscribe: (() => void) | undefined;
 
-// Closing a file or replacing a preview retires its address. Moving a file from the side to main keeps it.
+// Closing a file or replacing a preview retires its address. Moving a file's tab keeps it.
 function remember(origin: Origin): void {
   useOrigins.setState((links) => new Map(links).set(keyOf(origin.session, origin.file), origin), true);
   unsubscribe ??= useLayout.subscribe((layout, previous) => {
-    if (layout.main === previous.main && layout.panelBySession === previous.panelBySession && layout.panelParams === previous.panelParams) return;
-    const main = allTabs(layout.main);
+    if (layout.main === previous.main && layout.spaces === previous.spaces && layout.panelBySession === previous.panelBySession && layout.panelParams === previous.panelParams) return;
+    const open = new Set(heldFiles(layout).map(({ space, key }) => `${space}|${key}`));
     const links = useOrigins.getState();
     let next: Map<string, Origin> | undefined;
     for (const [key, { session, file }] of links) {
-      if (main.some((tab) => tab.kind === 'file' && tab.appSessionId === session && tab.path === file)) continue;
-      if (layout.panelBySession.get(session)?.tabs.some((tab) => tab.toolId === 'files' && fileOfTab(layout.panelParams[tab.id])?.file === file)) continue;
+      if (open.has(`${session}|${fileKey(machineFor(session), file)}`)) continue;
       next ??= new Map(links);
       next.delete(key);
     }
@@ -84,10 +83,11 @@ export function useReviewOrigin(session: AppSessionId, path: string, entry: View
 
 export function returnToReview({ session, hostId, params }: Origin): void {
   const layout = useLayout.getState();
-  // A main diff tab has an immutable comparison and its own scroll position, separate from the panel.
-  if (hostId && allTabs(layout.main).some((tab) => tab.kind === 'diff' && tab.id === hostId && tab.appSessionId === session)) {
+  // A diff tab has an immutable comparison and its own scroll position; the tool may show another comparison by now, so it
+  // is opened again at this one, wherever it stands.
+  if (hostId?.startsWith('diff:') && layout.shown === session && placeOfTab(layout, session, hostId) !== null) {
     layout.activateTab(hostId);
-    layout.revealMain();
+    if (placeOfTab(layout, session, hostId) === 'main') layout.revealMain();
     return;
   }
   panelHost.addTool('review', { appSessionId: session, params });

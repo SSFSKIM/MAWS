@@ -188,8 +188,8 @@ import { installUnitDaemon, type UnitDaemon } from './support/unit-daemon';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch'; // UX wave U6f: launchMaws, A of the two-machine scene
 import { addressed, localRef } from './support/address'; // U13a; UX wave U6e: localRef, a main file tab's machine
 import { menu } from './support/menu'; // U13a: Settings and the split
-import { activeMainTab, mainTabById, mainTabs, moveSideTab, openAppDestination, openArtifactInPanel, openSurface, pageRegion, pinSurfaceForSessions, sessionCard, sessionCards, sideColumn, sideGroup, sideTab, sideTabNames, settingsDialog, surface /* UX wave U6b-3a */, surfaceRow, unfoldSessionCard } from './support/shell'; // U13a; UX wave U8b: the side column's groups and tabs; UX wave U7b: the page and the dialog; U8c-2: unfoldSessionCard
-import { listHeading, newChatIn, openProject, showProjectList, showView, sidebarOf, sidebarRow, waitingRow, waitingRowInEither } from './support/sidebar'; // U13a; UX wave U7a: sidebarOf; UX wave U5b: a new chat, the parent of a side thread
+import { activeMainTab, closeSideTab, mainTabById, mainTabs, moveSideTab, openAppDestination, openSurface, pageRegion, pinSurfaceForSessions, sessionCard, sessionCards, sideColumn, sideGroup, sideTab, sideTabNames, settingsDialog, surface /* UX wave U6b-3a */, surfaceRow, unfoldSessionCard } from './support/shell'; // U13a; UX wave U8b: the side column's groups and tabs; UX wave U7b: the page and the dialog; U8c-2: unfoldSessionCard
+import { listHeading, newChatIn, openProject, projectLine, showProjectList, showView, sidebarOf, sidebarRow as rowOfThisBuild, waitingRow, waitingRowInEither } from './support/sidebar'; // U13a; UX wave U7a: sidebarOf; UX wave U5b: a new chat, the parent of a side thread
 import { answerOf, fitTo, refusedSample, sampleOf, samplesFor, type ProbeAnswer } from './support/cross-build-samples';
 import { endProfileProcesses, isAlive } from './support/processes';
 import { spineFiles, spineFilesOpen } from '../test/support/spine-files';
@@ -212,6 +212,7 @@ import { B_NAME, startRemoteScene, type RemoteScene } from './support/remote-sce
 import { addressOf } from '../src/shared/machine/address'; // UX wave U6f
 import { machineProjectId } from '../src/shared/machine/project-ids'; // UX wave U6f: a plain folder's project on B
 import type { MachineRef } from '../src/shared/machine/ref'; // UX wave U6f
+import type { StoredSpace, StoredSpaces } from '../src/shared/layout/spaces'; // session tabs: what each space is stored as
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY } from '../src/shared/files/outside'; // UX wave U6f: the four acts and their capability
 import { exchangeJournal } from './support/to-human-replay'; // UX wave U2b: the live launch's turn (the cross-build scenes' fix)
 import { zoomOfPage, zoomTo } from './support/zoom'; // UX wave U6b-5b: the window's zoom
@@ -1324,6 +1325,7 @@ test('(update, mawsd restart) this build’s app meets the older peer’s mawsd,
     // its tab in the layout this build's app restores (a version-1 value, which hydration writes back filed: so whole)
     const layoutFile = join(s.userData, 'layout.json');
     const layout = existsSync(layoutFile) ? (JSON.parse(readFileSync(layoutFile, 'utf8')) as Record<string, unknown>) : {};
+    for (const key of Object.keys(layout)) if (key.startsWith('space')) delete layout[key]; // what a peer that stores spaces left would be read first (session tabs, Binding 7)
     const tab = { id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false };
     writeFileSync(layoutFile, JSON.stringify({ ...layout, 'main.tabs': { version: 1, panes: [{ tabs: [tab], activeTabId: tab.id }], focusedPane: 0, splitRatio: 0.5, closedTabs: [] } }));
     const run = await s.launch({ MAWS_HOST_MODE: 'daemon' });
@@ -1898,21 +1900,26 @@ test('(pre-O17 app, unit mawsd) the peer’s app over this build’s unit mawsd:
 
 // ---- U13a: what the wave stores, build F reads (UC-14) ---------------------------------------------------------------
 // The UX wave's U13a (docs/doperpowers/plans/2026-11-12-ux-wave-U13a-one-strip.md, M5; the section's "The round trip with
-// build F") stores one strip as `main.tabs` version 3 with the one set `none`, which build F (`f1852de3a`) reads with its
-// strict reader and files into its per-project sets again. Three scenes prove it both ways, each by what the reading
+// build F") stores `main.tabs` as version 3 with the one set `none`, which build F (`f1852de3a`) reads with its strict
+// reader and files into its per-project sets again. Since tabs belong to a session (docs/doperpowers/specs/
+// 2026-12-22-session-tabs-design.md, Binding 7), what this build shows is stored under keys of its own (`space.<session>`,
+// `spaces`), and `main.tabs`, `panel.<session>` and `panel.pinned` are what the older builds are given to read: the shown
+// session's tabs and one for each session shown lately. Three scenes prove it both ways, each by what the reading
 // build draws or by what it writes after an act, never by reading back a key that build has not written (F writes
 // `main.tabs` at its launch only when its reader rewrote the value, learnt a title, dropped a fold or replayed a change,
 // else at its next change of the tabs). Each runs only with a peer that still keeps a tab set per project (its
 // `stores/layout-model.ts` has `switchSet`); a skipped scene is not evidence, and the run of record is the one whose
 // peer is F (`--peer-exact f1852de3a`), counted only with all three run.
 //   (layout, from the peer)  the peer files tabs under two sets, pins a tab and a tool, and quits; this build opens every
-//                            tab of every set in one strip, once each, with the pin, the tab in front and the notice,
-//                            writes the one set, keeps the pinned tool and remembers the side column's session under
-//                            `none` alone; a relaunch shows no notice.
-//   (layout, to the peer)    this build stores a split strip with a pinned tab, a side surface, a pinned tool and a
+//                            tab once in the space it belongs to (Binding 8: a tab of no session in the space of the
+//                            session that was in front), with the pin and the tab in front, writes the one set, keeps the
+//                            pinned tool and remembers the side column's session under `none` alone; a relaunch shows and
+//                            stores the same; the peer again draws the pin this build gave back.
+//   (layout, to the peer)    this build stores a session's space with a split, a side surface, a pinned tool and a
 //                            sidebar width; the peer draws them, says nothing of an invalid value, acts, and writes every
-//                            tab back with the pin; this build reads what the peer wrote: every tab, the pin, the tool
-//                            unpinned and the sidebar folded.
+//                            tab back; this build comes back with the space as it left it, split and order and tab in
+//                            front included, the peer's acts on the rest of the window read: the tool unpinned and the
+//                            sidebar folded.
 //   (settings, both ways)    one field of each settings file changed through Settings, read by the other build, changed
 //                            there and read back here, with no `[settings] invalid` or `cannot read` line on either side.
 // UC-14's coverage for U13a: for each stored thing this landing changes or relies on, the scene that asserts F reads what
@@ -1924,10 +1931,15 @@ test('(pre-O17 app, unit mawsd) the peer’s app over this build’s unit mawsd:
 //   |-----------------------------------------------|-------------------------------------------------------|----------------------------------------------------|
 //   | `main.tabs`: which tabs                       | (layout, to the peer): the tab in front drawn; every   | (layout, from the peer); the return of (layout, to |
 //   |                                               | id in what F writes after its act                     | the peer)                                          |
-//   | `main.tabs`: pins                             | (layout, to the peer): the pin drawn; `pinned: true`  | both, as above                                     |
-//   |                                               | in what F writes                                      |                                                    |
-//   | `main.tabs`: order, the split, the floating   | not asserted: F rebuilds them by its own rules        | the showing set's order and split, by M1's unit    |
-//   | card                                          | (the plan's Interfaces §H)                            | tests                                              |
+//   | `main.tabs`: pins (this build offers none on  | the last launch of (layout, from the peer): the pin   | (layout, from the peer)                            |
+//   | a main tab; one already stored stays)         | drawn from what this build wrote                      |                                                    |
+//   | `main.tabs`: order, the split, the floating   | not asserted: F rebuilds them by its own rules        | not read back (Binding 7): `space.<session>` holds |
+//   | card                                          | (the plan's Interfaces §H)                            | them, the return of (layout, to the peer)          |
+//   | session tabs: `space.<session>`,              | (spaces, both ways): the peer keeps all of them       | (spaces, both ways): every space, place, order and |
+//   | `space.@home`, `spaces`, `spaces.projected`   | through its own writes, byte for byte, and refuses no | param as left, the two tabs opened in the peer in  |
+//   |                                               | value; its strip and side lists are usable            | their session, nothing twice, twice over and after |
+//   |                                               |                                                       | a write cut short; the first start: (spaces, from  |
+//   |                                               |                                                       | the peer)                                          |
 //   | `panelTools.surfaces`, not its default        | (layout, to the peer): the pinned tool drawn; F's      | both layout scenes: the pinned tools kept,         |
 //   |                                               | written value keeps `none` beside its own entries     | `contexts` back to `none` alone                    |
 //   | `regions`                                     | (layout, to the peer): the width drawn; version 5 in  | the return of (layout, to the peer): the sidebar   |
@@ -1954,8 +1966,9 @@ test('(pre-O17 app, unit mawsd) the peer’s app over this build’s unit mawsd:
 //   |                                               | resume's recorded state) and files on                 | again after the session's next row                 |
 //   | U6b-1: files beside the chat                  | (files beside the chat, both ways): F draws its one   | the return: the files beside the chat, the preview |
 //   | (`panel.<session>` with several Files tabs,   | Files surface with its tree, refuses no value, opens  | still the preview, the file F opened a main tab    |
-//   | their `panelTools.params`; `files.tree`)      | a file as a main tab and keeps every tab and          | only; F's pin the tree-only tab, holding no file;  |
-//   |                                               | `files.tree` whole; F's pin of a file's tab           | the tree's width and open folder as stored         |
+//   | their `panelTools.params`; `files.tree`)      | a file as a main tab and keeps every tab and          | only; the tab F pinned still its session's own,    |
+//   |                                               | `files.tree` whole; F's pin of a file's tab           | with its file; the tree's width and open folder as |
+//   |                                               |                                                       | stored                                             |
 //   | a take-back's stage (U4a): the session's      | (stage, its message waiting), (stage, its message     | the return of each: the stage carried forward      |
 //   | stored draft, its document's `takeBack`,      | taken): F's box shows it as an ordinary draft; what   | (withdrawn and in the box; with the message taken, |
 //   | kept for the seconds a take-back lasts        | F leaves at its unmount is read and is what this      | cleared, saying the agent has it), or F's draft    |
@@ -1978,8 +1991,8 @@ test('(pre-O17 app, unit mawsd) the peer’s app over this build’s unit mawsd:
 //   | `deletedAt`                                   | draft and F's store holds the text                    | the stay is still undone, and the store is `ok`    |
 //   | U6e: `sessions/file-grants.json`, a profile   | (an outside file, both ways), for F and for master at | the return: both files read and savable again, the |
 //   | file the peer does not know; the mark `agent` | U6e's parent pin: the peer draws its Files tree and   | one beside the chat saving once more; the grants   |
-//   | in a Files tab's params; the tab of a chosen  | the main tab's refusal, refuses no value, writes its  | file as this build left it. The mark is written    |
-//   | file (a Files tab, a main `file` tab)         | pin, and leaves the grants file's bytes as they were  | only by an agent's open, which no scene here       |
+//   | in a Files tab's params; the tab of a chosen  | no viewer of either, refuses no value, writes its     | file as this build left it. The mark is written    |
+//   | file (a Files tab, in either place)           | pin, and leaves the grants file's bytes as they were  | only by an agent's open, which no scene here       |
 //   |                                               |                                                       | replays; both peers keep a tab's params whole      |
 //   |                                               |                                                       | (U6b-1's row)                                      |
 //   | U6b-2: nothing stored. On the wire,           | (file frame, both ways): on the peer's mawsd this     | the second half: the peer's app on this build's    |
@@ -2048,18 +2061,52 @@ const keepsSets = (build: Build) => {
   return existsSync(model) && readFileSync(model, 'utf8').includes('export function switchSet');
 };
 const keepsSetsWhy = (peer: Build) => `the peer (wire ${wireOf(peer)}) keeps no tab set per project (its stores/layout-model.ts has no switchSet): UC-14's round trip is with build F, --peer-exact f1852de3a`;
-const ONE_STRIP_NOTICE = 'Tabs from every project are now in one strip'; // src/renderer/src/ipc/events.ts
 const PINNED_TOOL = 'Session info'; // a tool outside the icon row's first four, listed only when pinned or open
 const PINNED_TOOL_ID = 'session-info';
 const LAYOUT_PAGE = 'Cross-build layout page';
 type StoredSets = { version: number; current: string; sets: Record<string, { panes: { tabs: { id: string; pinned: boolean }[]; activeTabId: string }[]; focusedPane: number }> };
+type StoredSpaceKey = `space.${string}`;
 type StoredSurfaces = { pinnedTools: string[]; contexts: Record<string, string>; stacks: Record<string, string[]> };
 type StoredRegions = { version: number; sidebar: { width: number; collapsed: boolean } };
-const layoutOf = async <T>(page: Page, key: 'main.tabs' | 'panelTools.surfaces' | 'regions') => value(await invoke(page, 'layout.get', { key })).value as T | null;
+const layoutOf = async <T>(page: Page, key: 'main.tabs' | 'panelTools.surfaces' | 'regions' | 'spaces' | StoredSpaceKey) => value(await invoke(page, 'layout.get', { key })).value as T | null;
 // The strip's tabs as mounted: under a page this build's strip is invisible, and a role query of it would find none.
 const stripIds = (page: Page) => mainTabs(page).locator('[role="tab"]').evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id') ?? ''));
 const pinnedIn = (stored: StoredSets | null) => Object.values(stored?.sets ?? {}).flatMap((set) => set.panes.flatMap((pane) => pane.tabs.filter((tab) => tab.pinned).map((tab) => tab.id)));
-const notice = (page: Page) => page.locator('[data-toast-viewport]').getByText(ONE_STRIP_NOTICE);
+// The ids of a split's row, in order (the same names in this build and in the ones before it)
+const paneIds = (page: Page, row: 'Left pane tabs' | 'Right pane tabs') => page.getByRole('tablist', { name: row, exact: true }).getByRole('tab').evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')));
+// A session's row in either build's sidebar. This build's sidebar has two views, which ./support/sidebar.ts drives; the
+// builds before it draw one tree: the project rows, a "Show more", and in an expanded project its sessions, with those the
+// person hid under the project's own Hidden (`hidden`: the row is looked for there, and only there).
+async function sidebarRow(page: Page, match: { appSessionId: string }, { hidden = false } = {}): Promise<Locator> {
+  const sidebar = sidebarOf(page);
+  await expect(sidebar.getByRole('button', { name: 'Artifacts', exact: true, includeHidden: true }), 'the sidebar is drawn').toBeAttached({ timeout: 20_000 });
+  if (await sidebar.getByRole('tab', { name: 'Projects', exact: true, includeHidden: true }).count()) return rowOfThisBuild(page, match);
+  const menuOf = `[role="treeitem"][data-menu="session:${await addressed(page, match.appSessionId)}"]`;
+  let row = sidebar.locator(`[data-kind="project"] ${menuOf}`);
+  await expect(async () => {
+    const record = value(await invoke(page, 'session.list', { includeArchived: true })).sessions.find((r) => r.appId === match.appSessionId)!;
+    const project = value(await invoke(page, 'session.projects.list', undefined)).projects.find((p) => p.id === record.projectId);
+    if (project?.discovered && !project.hidden) value(await invoke(page, 'session.projects.add', { directory: project.directory })); // chosen, as Add project chooses it
+    const more = sidebar.locator('[data-tree-id="more-projects"]');
+    if (await more.count()) await more.click({ timeout: 1_000 });
+    const keys = project === undefined ? [`machine:${await localRef(page)}`] : [...(project.org ? [project.org.key] : []), await addressed(page, project.id)];
+    const line = sidebar.locator(keys.map((key) => `[data-kind="project"][data-tree-id="p:${key}"]`).join(', '));
+    await expect(line).toHaveCount(1, { timeout: 1_000 });
+    if ((await line.getAttribute('aria-expanded')) !== 'true') await projectLine(line).click({ timeout: 1_000 });
+    await expect(line).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
+    row = line.locator(menuOf);
+    if (hidden) {
+      await expect(row, 'not among the project’s own').toHaveCount(0);
+      const own = sidebar.locator('[data-kind="hidden"]');
+      if ((await own.getAttribute('aria-expanded', { timeout: 1_000 })) !== 'true') await own.click({ timeout: 1_000 });
+      row = sidebar.locator(menuOf);
+    }
+    const rest = line.locator('[data-tree-id^="more:"]');
+    if (!await row.count() && await rest.count()) await rest.click({ timeout: 1_000 });
+    await expect(row).toHaveCount(1, { timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+  return row;
+}
 // Every console message the page gave, of every type (Playwright keeps them from the first load: e2e/support/launch.ts)
 const consoleSaid = async (page: Page) => (await page.consoleMessages({ filter: 'all' })).map((message) => `${message.type()}: ${message.text()}`);
 const INVALID_LAYOUT = /\[layout\] \S+ is not a valid value/; // stores/layout.ts in both builds, a warning
@@ -2147,11 +2194,11 @@ async function pinTab(page: Page, id: string): Promise<void> {
   await expect(mainTabById(page, id).getByRole('img', { name: 'Pinned' })).toBeVisible();
 }
 
-test('(layout, from the peer) a layout the peer filed under two tab sets opens whole in this build’s one strip, with its pin, its tab in front and the notice once; the pinned tool kept and the side column’s session under none alone', async () => {
+test('(layout, from the peer) a layout the peer filed under two tab sets opens whole in the space of the session that was in front, with its pin and its tab in front; the pinned tool kept and the side column’s session under none alone; the peer again draws the pin', async () => {
   const { here, peer } = builds();
   test.skip(!keepsSets(peer), keepsSetsWhy(peer));
   await withScratch('xb-layout-from', async (s) => {
-    const said: string[] = [`${peer.label} (wire ${wireOf(peer)}) files the tabs under two sets; ${here.label} (wire ${wireOf(here)}) reads them as one strip`];
+    const said: string[] = [`${peer.label} (wire ${wireOf(peer)}) files the tabs under two sets; ${here.label} (wire ${wireOf(here)}) reads them as its sessions’ spaces`];
     // the peer: the library's tab and an artifact's while no project shows, then the seeded session from its sidebar row,
     // which the peer files in its row's set and shows; that tab pinned, and a tool pinned to the icon row
     const old = await s.launch({}, peer.root);
@@ -2183,12 +2230,12 @@ test('(layout, from the peer) a layout the peer filed under two tab sets opens w
     await endProfileProcesses(s.userData); // this build's own mawsd from here
     said.push(`  ${peer.label} wrote ${keys.length} sets (${keys.map((key) => (key === 'none' ? 'none' : 'a row')).join(', ')}), ${peerTabs.length} tabs, in front ${front}, pinned ${front}`);
 
-    // this build: every tab of every set in the strip once but the library's, the pin, the tab in front, the notice, and
-    // no page; written as one set
+    // this build (session tabs, Binding 8): the session's tab and the artifact's, which is of no session, in the space of
+    // the session that was in front, each once, the library's dropped; the pin, the tab in front, and no page. Stored as
+    // that session's space, and as the one set for the older builds
     const run = await s.launch();
-    await expect(notice(run.page), 'the notice that the sets became one strip (shown for 6 s, so looked for first)').toBeVisible({ timeout: 30_000 });
     await s.ready(run.page);
-    await expect.poll(async () => (await stripIds(run.page)).sort(), { timeout: 20_000, message: 'every tab of every set in the strip, the library’s dropped' }).toEqual(tabs);
+    await expect.poll(async () => (await stripIds(run.page)).sort(), { timeout: 20_000, message: 'every tab of every set in the space in front, the library’s dropped' }).toEqual(tabs);
     expect(new Set(await stripIds(run.page)).size, 'each once').toBe(tabs.length);
     await expect(mainTabById(run.page, front).getByRole('img', { name: 'Pinned' }), 'the pin').toBeVisible();
     await expect(activeMainTab(run.page), 'the tab that was in front').toHaveAttribute('data-tab-id', front);
@@ -2200,52 +2247,53 @@ test('(layout, from the peer) a layout the peer filed under two tab sets opens w
         return [ours?.version, ours?.current, Object.keys(ours?.sets ?? {}), pinnedIn(ours)];
       }, { timeout: 20_000, message: 'written back as the one set' })
       .toEqual([3, 'none', ['none'], [front]]);
+    const address = front.slice('session:'.length);
+    await expect
+      .poll(async () => {
+        const space = await layoutOf<StoredSpace>(run.page, `space.${address}`);
+        return [(await layoutOf<StoredSpaces>(run.page, 'spaces'))?.shown, space?.main.panes.flatMap((pane) => pane.tabs.map((tab) => tab.id)).sort(), space?.main.panes[0].activeTabId];
+      }, { timeout: 20_000, message: 'and as the session’s own space, the one shown' })
+      .toEqual([address, tabs, front]);
     const surfaces = (await layoutOf<StoredSurfaces>(run.page, 'panelTools.surfaces'))!;
     expect(surfaces.pinnedTools, 'the pinned tool kept').toContain(PINNED_TOOL_ID);
     expect(Object.keys(surfaces.contexts).filter((key) => key !== 'none'), 'the side column’s session remembered under none alone').toEqual([]);
     expect(run.maws.consoleErrors()).toEqual([]);
-    said.push(`  ${here.label}: ${tabs.length} tabs in one strip (the library’s dropped, no page), the pin and the tab in front kept, the notice shown; contexts ${JSON.stringify(Object.keys(surfaces.contexts))}`);
+    said.push(`  ${here.label}: ${tabs.length} tabs in the session’s space (the library’s dropped, no page), the pin and the tab in front kept; contexts ${JSON.stringify(Object.keys(surfaces.contexts))}`);
     await s.quit(run);
 
-    // a relaunch of this build reads the one set it wrote: no notice. A notice lasts 6 s and the launch helper hands the
-    // page over only once the host is ready, by when the relaunch's own hydration may be over. The notice follows only
-    // `merged`, which the reader computes from the stored value alone, so: the relaunch's read is held to have written
-    // nothing (the stored `main.tabs` the same before it and after it), and the window is then reloaded under an init
-    // script on the app's context (run before the page's own scripts at each load) that records every appearance of the
-    // notice; that reload reads the very value the relaunch read, so it stands for the relaunch
-    const storedTabs = () => (JSON.parse(readFileSync(join(s.userData, 'layout.json'), 'utf8')) as Record<string, unknown>)['main.tabs'];
-    const beforeRelaunch = storedTabs();
+    // a relaunch of this build reads what it wrote: the same space, and nothing more to write
+    const beforeRelaunch = layoutJson(s);
     const again = await s.launch();
     await s.ready(again.page);
-    await expect.poll(async () => (await stripIds(again.page)).sort(), { timeout: 20_000, message: 'the relaunch shows the same strip' }).toEqual(tabs);
+    await expect.poll(async () => (await stripIds(again.page)).sort(), { timeout: 20_000, message: 'the relaunch shows the same tabs' }).toEqual(tabs);
+    await expect(activeMainTab(again.page)).toHaveAttribute('data-tab-id', front);
     await again.page.waitForTimeout(1_000); // past the layout's write-back delay: whatever the relaunch's read writes is written
-    expect(storedTabs(), 'the relaunch’s own read wrote nothing to main.tabs').toEqual(beforeRelaunch);
-    await again.maws.app.context().addInitScript((text) => {
-      const seen: number[] = [];
-      (window as unknown as { __u13aNotices: number[] }).__u13aNotices = seen;
-      const look = () => {
-        if (document.querySelector('[data-toast-viewport]')?.textContent?.includes(text)) seen.push(Math.round(performance.now()));
-      };
-      new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true });
-    }, ONE_STRIP_NOTICE);
-    await again.page.reload();
-    await expect.poll(async () => (await stripIds(again.page)).sort(), { timeout: 20_000, message: 'the strip back after the reload' }).toEqual(tabs);
-    await again.page.waitForTimeout(2_000); // past hydration, where the notice would show
-    expect(await again.page.evaluate(() => (window as unknown as { __u13aNotices?: number[] }).__u13aNotices ?? null), 'no notice from the page’s start: nothing was merged').toEqual([]);
+    for (const key of ['main.tabs', 'spaces', `space.${address}`]) expect(layoutJson(s)[key], `the relaunch’s own read wrote nothing to ${key}`).toEqual(beforeRelaunch[key]);
+    expect(again.maws.consoleErrors()).toEqual([]);
     await s.quit(again);
-    said.push('  a relaunch of this build: the same strip, no notice');
+    await endProfileProcesses(s.userData);
+
+    // the peer once more: the pin it made, drawn from what this build wrote
+    const last = await s.launch({}, peer.root);
+    await s.ready(last.page);
+    await (await sidebarRow(last.page, { appSessionId: id })).click();
+    await expect(mainTabById(last.page, front).getByRole('img', { name: 'Pinned' }), `${peer.label} draws the pin ${here.label} gave back`).toBeVisible({ timeout: 20_000 });
+    expect((await consoleSaid(last.page)).filter((line) => INVALID_LAYOUT.test(line)), `${peer.label} took every layout value as valid`).toEqual([]);
+    expect(last.maws.consoleErrors()).toEqual([]);
+    await s.quit(last);
+    said.push(`  a relaunch of ${here.label}: the same tabs, nothing written; ${peer.label} again: the pin drawn`);
     record(said);
   });
 });
 
-test('(layout, to the peer) a split strip this build stored, with a pin, a side surface, a pinned tool and a sidebar width, is drawn by the peer, written on by it after its acts, and read back here whole', async () => {
+test('(layout, to the peer) a session’s space this build stored, split, with a side surface, a pinned tool and a sidebar width, is drawn by the peer, written on by it after its acts, and is as it was left back here', async () => {
   const { here, peer } = builds();
   test.skip(!keepsSets(peer), keepsSetsWhy(peer));
   await withScratch('xb-layout-to', async (s) => {
-    const said: string[] = [`${here.label} (wire ${wireOf(here)}) stores one strip; ${peer.label} (wire ${wireOf(peer)}) reads it, acts and writes it on`];
-    // this build: the seeded session's tab and an artifact's (opened from the library, a page here: UX wave U7b); the
-    // artifact's pinned; the session split into the other pane, Files open beside it and a tool pinned to the icon row;
-    // then Diagnostics' tab, a tab of no session the peer knows, in front, and the sidebar 40 px wider than its default
+    const said: string[] = [`${here.label} (wire ${wireOf(here)}) stores a session’s space; ${peer.label} (wire ${wireOf(peer)}) reads what it is given, acts and writes it on`];
+    // this build: the seeded session's chat and an artifact's tab (opened from the library, a page here: UX wave U7b); the
+    // chat split into the other pane, Files open beside it and a tool pinned to the icon row; then Diagnostics' tab, a tab
+    // of no session the peer knows, in front, and the sidebar 40 px wider than its default
     const run = await s.launch();
     await s.ready(run.page);
     const id = await s.record(run.page);
@@ -2254,10 +2302,9 @@ test('(layout, to the peer) a split strip this build stored, with a pin, a side 
     await expect(activeMainTab(run.page)).toHaveAttribute('data-tab-id', session, { timeout: 20_000 });
     const artifactId = await createHtmlArtifact(run.page, LAYOUT_PAGE, 'XB_LAYOUT_PAGE');
     const artifact = await openLibraryAndPage(run.page, artifactId);
-    await pinTab(run.page, artifact);
     await mainTabById(run.page, session).click();
     await menu(run.maws.app, 'pane.split');
-    await expect.poll(() => run.page.getByRole('tablist', { name: 'Right pane tabs' }).getByRole('tab').evaluateAll((t) => t.map((e) => e.getAttribute('data-tab-id'))), { message: 'the split' }).toEqual([session]);
+    await expect.poll(() => paneIds(run.page, 'Right pane tabs'), { message: 'the split' }).toEqual([session]);
     await openSurface(run.page, 'Files');
     await pinToToolbar(run.page, PINNED_TOOL, true);
     await openSurface(run.page, 'Files'); // UX wave U8b: Files back in view, the pinned tool a tab beside it (opening it took Files' place)
@@ -2275,15 +2322,16 @@ test('(layout, to the peer) a split strip this build stored, with a pin, a side 
         const surfaces = await layoutOf<StoredSurfaces>(run.page, 'panelTools.surfaces');
         const regions = await layoutOf<StoredRegions>(run.page, 'regions');
         contextNone = surfaces?.contexts.none;
-        return [Object.keys(ours?.sets ?? {}), ours?.sets.none?.panes.length, pinnedIn(ours), surfaces?.pinnedTools.includes(PINNED_TOOL_ID), contextNone !== undefined, regions?.sidebar.width];
-      }, { timeout: 20_000, message: `${here.label} wrote the strip, the surfaces and the width` })
-      .toEqual([['none'], 2, [artifact], true, true, 280]);
+        return [Object.keys(ours?.sets ?? {}), ours?.sets.none?.panes.length, surfaces?.pinnedTools.includes(PINNED_TOOL_ID), contextNone !== undefined, regions?.sidebar.width];
+      }, { timeout: 20_000, message: `${here.label} wrote the tabs, the surfaces and the width` })
+      .toEqual([['none'], 2, true, true, 280]);
     const tabs = tabIdsOf(ours);
     expect(tabs).toEqual([artifact, 'diagnostics', session].sort());
+    const leftAs = { left: await paneIds(run.page, 'Left pane tabs'), right: await paneIds(run.page, 'Right pane tabs') };
     expect(run.maws.consoleErrors()).toEqual([]);
     await s.quit(run);
     await endProfileProcesses(s.userData);
-    said.push(`  ${here.label} wrote ${tabs.join(', ')}: ${artifact} pinned, a split, Files open, ${PINNED_TOOL} pinned, the sidebar at 280`);
+    said.push(`  ${here.label} wrote ${tabs.join(', ')}: a split, Files open, ${PINNED_TOOL} pinned, the sidebar at 280`);
 
     // the peer: what it draws, and no word of an invalid value. Each wait on the peer, failing, names what the peer
     // drew and stored: its strip's tab ids, and its `main.tabs` sets by key with their tab ids
@@ -2300,7 +2348,6 @@ test('(layout, to the peer) a split strip this build stored, with a pin, a side 
       }
     };
     await onPeer('draws the tab that was in front, selected', () => expect(mainTabById(old.page, 'diagnostics')).toHaveAttribute('aria-selected', 'true', { timeout: 20_000 }));
-    await onPeer('draws the pin', () => expect(mainTabById(old.page, artifact).getByRole('img', { name: 'Pinned' })).toBeVisible());
     await onPeer('draws the sidebar at the width written', () => expect(old.page.locator('[data-region="sidebar"]').getByRole('separator', { name: 'Resize sidebar' })).toHaveAttribute('aria-valuenow', '280'));
     expect((await consoleSaid(old.page)).filter((line) => INVALID_LAYOUT.test(line)), `${peer.label} took every layout value as valid`).toEqual([]);
     // a tool's menu opens only while a session is in view (the icon row disables a session tool's icon and its folded
@@ -2314,21 +2361,18 @@ test('(layout, to the peer) a split strip this build stored, with a pin, a side 
     await onPeer('unpins the tool', () => pinToToolbar(old.page, PINNED_TOOL, false));
     // then the page's tab brought to the front of that set, as the peer does it: a tab of no session belongs to the set
     // shown, so the sidebar's Artifacts opens the peer's library as a tab in the project's set, and the page's row in
-    // the library moves the page's tab there too (with its pin) and selects it (its stores/layout-model.ts, `openTab`;
+    // the library moves the page's tab there too and selects it (its stores/layout-model.ts, `openTab`;
     // its library/Row.tsx, the row's click). That selection, saved as the shown set's tab in front, is a write only the
     // peer makes. Then the sidebar folded. UX wave U7b: the peer's library tab is one more tab in what it writes, and a
     // retired kind for this build, which drops it at read
     await onPeer('opens its library', () => old.page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true }).click({ timeout: 15_000 }));
     await onPeer('opens the page from its library row', () => old.page.locator(`[data-library] [data-artifact-row="${artifactId}"]`).click({ timeout: 15_000 }));
-    await onPeer('shows the page’s tab in front, with its pin', async () => {
-      await expect(activeMainTab(old.page)).toHaveAttribute('data-tab-id', artifact, { timeout: 15_000 });
-      await expect(mainTabById(old.page, artifact).getByRole('img', { name: 'Pinned' })).toBeVisible();
-    });
+    await onPeer('shows the page’s tab in front', () => expect(activeMainTab(old.page)).toHaveAttribute('data-tab-id', artifact, { timeout: 15_000 }));
     await onPeer('folds the sidebar', () => old.page.getByRole('banner').getByRole('button', { name: 'Toggle sidebar' }).click());
     let theirs: StoredSets | null = null;
     let surfaces: StoredSurfaces | null = null;
     let regions: StoredRegions | null = null;
-    await onPeer('writes its tab in front, every tab, the pin, the unpinned tool with none kept, and the folded sidebar', () =>
+    await onPeer('writes its tab in front, every tab, the unpinned tool with none kept, and the folded sidebar', () =>
       expect
         .poll(async () => {
           theirs = await layoutOf<StoredSets>(old.page, 'main.tabs');
@@ -2338,31 +2382,32 @@ test('(layout, to the peer) a split strip this build stored, with a pin, a side 
           // Diagnostics' tab in front of `none`), so what follows is read from a value the peer wrote; every tab is
           // collected over every set, its own library tab among them, and `contexts.none` stays as this build wrote it
           const shown = theirs?.sets[theirs.current];
-          return [theirs?.current !== 'none', shown?.panes[shown.focusedPane]?.activeTabId, theirs?.version, tabIdsOf(theirs), pinnedIn(theirs), surfaces?.pinnedTools.includes(PINNED_TOOL_ID), surfaces?.contexts.none, regions?.version, regions?.sidebar.collapsed];
+          return [theirs?.current !== 'none', shown?.panes[shown.focusedPane]?.activeTabId, theirs?.version, tabIdsOf(theirs), surfaces?.pinnedTools.includes(PINNED_TOOL_ID), surfaces?.contexts.none, regions?.version, regions?.sidebar.collapsed];
         }, { timeout: 20_000 })
-        .toEqual([true, artifact, 3, [...tabs, 'artifacts'].sort(), [artifact], false, contextNone, 5, true]),
+        .toEqual([true, artifact, 3, [...tabs, 'artifacts'].sort(), false, contextNone, 5, true]),
     );
     expect(old.maws.consoleErrors()).toEqual([]);
-    said.push(`  ${peer.label}: drew the tab in front, the pin, the tool and the width; wrote ${Object.keys(theirs!.sets).length} sets, contexts ${JSON.stringify(Object.keys(surfaces!.contexts))}`);
+    said.push(`  ${peer.label}: drew the tab in front, the tool and the width; wrote ${Object.keys(theirs!.sets).length} sets, contexts ${JSON.stringify(Object.keys(surfaces!.contexts))}`);
     await s.quit(old);
     await endProfileProcesses(s.userData);
 
-    // this build again: every tab once, the peer's library tab dropped and no page (the page's tab was in front), the pin,
-    // the tool unpinned (read with the session in front), the sidebar folded
+    // this build again (Binding 7): the space as it was left, its split, its orders, its tab in front and Files beside it;
+    // what the peer opened was its own library tab, a retired kind, which is dropped; no page (the page's tab was in
+    // front); and the peer's acts on the window: the tool unpinned, the sidebar folded
     const back = await s.launch();
     await s.ready(back.page);
-    await expect.poll(async () => (await stripIds(back.page)).sort(), { timeout: 20_000, message: 'every tab back in the strip, the peer’s library tab dropped' }).toEqual(tabs);
+    await expect.poll(async () => (await stripIds(back.page)).sort(), { timeout: 20_000, message: 'every tab back in the space, the peer’s library tab dropped' }).toEqual(tabs);
     await expect(pageRegion(back.page), 'no page: the page’s tab was in front').toHaveCount(0);
     expect(new Set(await stripIds(back.page)).size, 'each once').toBe(tabs.length);
-    await expect(mainTabById(back.page, artifact).getByRole('img', { name: 'Pinned' }), 'the pin').toBeVisible();
-    await mainTabById(back.page, session).click(); // a tool's menu opens only while a session is in view
-    await expect(activeMainTab(back.page)).toHaveAttribute('data-tab-id', session);
+    expect({ left: await paneIds(back.page, 'Left pane tabs'), right: await paneIds(back.page, 'Right pane tabs') }, 'the split and both orders as left').toEqual(leftAs);
+    await expect(activeMainTab(back.page), 'the tab in front as left').toHaveAttribute('data-tab-id', 'diagnostics');
+    await expect(sideGroup(back.page, 'upper'), 'Files beside it').toHaveAttribute('aria-label', 'Files');
     await expectToolPinned(back.page, PINNED_TOOL, false, 'the tool unpinned');
     expect((await layoutOf<StoredSurfaces>(back.page, 'panelTools.surfaces'))?.pinnedTools ?? []).not.toContain(PINNED_TOOL_ID);
     await expect(back.page.getByRole('banner').getByRole('button', { name: 'Toggle sidebar' }), 'the sidebar folded').toHaveAttribute('aria-pressed', 'false');
     expect(back.maws.consoleErrors()).toEqual([]);
     await s.quit(back);
-    said.push(`  ${here.label} again: ${tabs.length} tabs, the pin, the tool unpinned, the sidebar folded`);
+    said.push(`  ${here.label} again: ${tabs.length} tabs, the split and orders as left, the tool unpinned, the sidebar folded`);
     record(said);
   });
 });
@@ -2514,9 +2559,7 @@ test('(triage, both ways) the sessions the peer hid are snoozed in this build; o
     const listed = value(await invoke(theirs.page, 'session.list', {})).sessions.find((record) => record.appId === id);
     expect(listed, `${peer.label} lists the session`).toBeDefined();
     expect(listed!.archived, 'and not as archived').toBe(false);
-    await sidebarRow(theirs.page, { appSessionId: id }); // its project opened
-    await sidebarOf(theirs.page).locator('[data-kind="hidden"]').click();
-    await expect(sidebarOf(theirs.page).locator(`[role="treeitem"][data-menu="session:${address}"]`), 'under its own Hidden, as it left it').toBeVisible();
+    await expect(await sidebarRow(theirs.page, { appSessionId: id }, { hidden: true }), 'under its own Hidden, as it left it').toBeVisible();
     expect(sidebarFolded(s.userData), 'the sidebar not folded before the peer folds it').not.toBe(true);
     await menu(theirs.maws.app, 'sidebar.toggle');
     await expect.poll(() => sidebarFolded(s.userData), { timeout: 10_000, message: `${peer.label} wrote its fold to layout.json` }).toBe(true);
@@ -2770,20 +2813,24 @@ test('(destinations, both ways) the peer leaves Settings and Customize as tabs, 
 //                                 surface at its automatic width, its sidebar and tab in front as left, the artifact's
 //                                 record, says nothing of an invalid value, and writes its two surfaces; with no session
 //                                 shown it draws both pins as its terminal's tabs, the second selected; the three keys
-//                                 are as they were; this build shows those two as two groups, the wide width automatic
-//                                 and the narrow one 380.
+//                                 are as they were; this build comes back with its own column (session tabs, Binding 7):
+//                                 hidden, then the artifact above and Review below, the wide width automatic and the
+//                                 narrow one 380.
 // UC-14's coverage for U8b (the rows of the U13a table above that this landing changes or adds):
 //   | stored                                      | F reads this build's value, and writes on      | this build reads F's value                      |
 //   |---------------------------------------------|------------------------------------------------|-------------------------------------------------|
 //   | `panel.<session>`: the strip                | (to the peer): Review and the artifact drawn   | (from the peer): the tabs in view kept, Session |
-//   |                                             | from it on a click                             | info dropped; the return of (to the peer)       |
+//   |                                             | from it on a click                             | info dropped. From session tabs on, only a tab  |
+//   |                                             |                                                | opened there is read back: (spaces, both ways)  |
 //   | `panel.pinned`                              | (to the peer): two pinned terminals drawn as   | (from the peer): the pinned terminal            |
 //   |                                             | its terminal's tabs with no session shown      |                                                 |
 //   | `panelTools.activeNoSession`                | (to the peer): the second pin, not the first,  | (from the peer): the pin selected, no session   |
 //   |                                             | the tab it selects with no session shown       |                                                 |
 //   | `panelTools.surfaces`: `stacks`             | (to the peer): the hidden column's empty entry | (from the peer): two ids as two groups, one as  |
-//   |                                             | drawn as F's cards; F's own two-surface write  | one; the return of (to the peer)                |
-//   | `panelTools.params`                         | (to the peer): the artifact tab on its record  | the return of (to the peer): the record below   |
+//   |                                             | drawn as F's cards; F's own two-surface write  | one. Not read back once this build's own        |
+//   |                                             |                                                | `space.<session>` holds the column: the return  |
+//   |                                             |                                                | of (to the peer)                                |
+//   | `panelTools.params`                         | (to the peer): the artifact tab on its record  | the return of (to the peer): the record above   |
 //   | `regions.panel.width`                       | (to the peer): 380 drawn as F's automatic one  | (from the peer): F's width as the wide one      |
 //   | `panelTools.groups`, `panelTools.widths`,   | (to the peer): kept by F through its own write | (from the peer): written at the first read;     |
 //   | `cards.open`                                |                                                | the return: the groups and both widths as left  |
@@ -2838,8 +2885,12 @@ async function dragBy(page: Page, handle: Locator, dx: number, dy = 0): Promise<
   await page.mouse.move(x + dx, y + dy, { steps: 4 });
   await page.mouse.up();
 }
+// The session from its sidebar row, its chat in front. This build shows the session's space as it was left (session tabs,
+// Binding 5), so the chat's own tab is pressed where another was in front; an older build brings the tab forward itself.
 async function showSession(page: Page, id: AppSessionId, session: string): Promise<void> {
   await (await sidebarRow(page, { appSessionId: id })).click();
+  await expect(mainTabById(page, session), 'the session’s chat among the tabs').toBeVisible({ timeout: 20_000 });
+  if ((await mainTabById(page, session).getAttribute('aria-selected')) !== 'true') await mainTabById(page, session).click();
   await expect(activeMainTab(page), 'the session’s tab in front').toHaveAttribute('data-tab-id', session, { timeout: 20_000 });
 }
 
@@ -2948,7 +2999,7 @@ test('(side column, from the peer) two surfaces the peer stacked open as two gro
   });
 });
 
-test('(side column, to the peer) two groups, a hidden column, a folded card and the two widths this build stored are drawn by the peer as its cards and then its surfaces, kept through its own write, and read back here as two groups with the widths as left', async () => {
+test('(side column, to the peer) two groups, a hidden column, a folded card and the two widths this build stored are drawn by the peer as its cards and then its surfaces, kept through its own write, and are here again as they were left, the widths too', async () => {
   const { here, peer } = builds();
   test.skip(storesGroups(peer), storesGroupsWhy(peer));
   await withScratch('xb-side-to', async (s) => {
@@ -2968,16 +3019,19 @@ test('(side column, to the peer) two groups, a hidden column, a folded card and 
     await openSurface(run.page, 'Review');
     await openSurface(run.page, 'Terminal');
     // two terminals kept for every session (`panel.pinned`): the one in view by its icon's menu, a second added by "+"
-    // and pinned by its tab's glyph; with no session shown (the session's tab closed) the second is selected
+    // and pinned by its tab's glyph; with no session shown (Close on the chat in front goes to the home space, no other
+    // session having been shown: the own chat has no close, session tabs, Binding 3) the second is selected
     // (`panelTools.activeNoSession`), not the first, and the session is shown again
     await pinSurfaceForSessions(run.page, 'Terminal');
     await sideGroup(run.page, 'upper').getByRole('button', { name: 'Add a tool', exact: true }).click();
     await run.page.getByRole('menuitem', { name: 'Terminal', exact: true }).click();
-    await sideGroup(run.page, 'upper').locator('[data-side-strip] [data-tab-id]:has([role="tab"][aria-selected="true"])').getByRole('button', { name: 'Pin Terminal', exact: true }).click();
+    await sideGroup(run.page, 'upper').locator('[data-side-strip] [data-tab-id]:has([role="tab"][aria-selected="true"])').getByRole('button', { name: /^Pin Terminal/ }).click(); // two tabs of one tool are numbered
     await expect.poll(() => sideOf(s, address).pinned, { timeout: 20_000, message: `${here.label} wrote two pinned terminals` }).toEqual(['terminal', 'terminal']);
     const [firstPin, secondPin] = sideOf(s, address).pinnedIds;
-    await mainTabById(run.page, session).getByRole('button', { name: /^Close / }).click();
-    await expect(mainTabById(run.page, session), 'the session’s tab closed: no session shown').toHaveCount(0);
+    await expect(mainTabById(run.page, session).getByRole('button', { name: /^Close / }), 'the chat has no close').toHaveCount(0);
+    await mainTabById(run.page, session).click(); // the keyboard's place, whose front tab Close acts on
+    await menu(run.maws.app, 'tab.close');
+    await expect(mainTabById(run.page, session), 'the home space: no session shown').toHaveCount(0);
     if (!await sideGroup(run.page, 'upper').count()) await chooseTool(run.page, 'Terminal');
     await sideColumn(run.page).locator(`[data-side-strip] [data-tab-id="${secondPin}"] [role="tab"]`).click();
     await expect(sideColumn(run.page).locator(`[data-side-strip] [data-tab-id="${secondPin}"] [role="tab"]`), 'the second pin in view').toHaveAttribute('aria-selected', 'true');
@@ -2988,11 +3042,16 @@ test('(side column, to the peer) two groups, a hidden column, a folded card and 
       .toEqual([secondPin, [secondPin]]);
     await showSession(run.page, id, session);
     const artifactId = await createHtmlArtifact(run.page, LAYOUT_PAGE, 'XB_SIDE_PAGE');
-    await openArtifactInPanel(run.page, artifactId);
-    await mainTabById(run.page, session).click();
+    // its record in the Artifacts tool, from the tool's list: a tab of the older builds' side column (an artifact's own tab
+    // stands in the right sidebar as itself and is given to them among their main tabs)
+    await openSurface(run.page, 'Artifacts');
+    const saved = surface(run.page, 'artifacts');
+    await saved.locator('[data-artifacts-list]').getByRole('button', { name: 'All', exact: true }).click();
+    await saved.locator(`[data-artifact-row][data-artifact-id="${artifactId}"]`).click();
+    await expect(saved.locator(`[data-artifact-record="${artifactId}"]`), 'the artifact’s record').toBeVisible({ timeout: 20_000 });
     await expect(activeMainTab(run.page)).toHaveAttribute('data-tab-id', session);
     await expect(sideGroup(run.page, 'upper'), 'the artifact in view').toHaveAttribute('aria-label', 'Artifacts');
-    await expect.poll(() => sortedTitlesIn(run.page, 'upper'), { message: 'one strip: the two pins and the session’s two tabs' }).toEqual(['Artifacts', 'Review', 'Terminal', 'Terminal']);
+    await expect.poll(() => sortedTitlesIn(run.page, 'upper'), { message: 'one strip: the two pins and the session’s two tabs' }).toEqual(['Artifacts', 'Review', 'Terminal 1', 'Terminal 2']);
     // the narrow width (no reading tool in view) dragged to exactly 380, which the peer takes for its automatic width
     await expect(panelResizer(run.page), 'the narrow width automatic').toHaveAttribute('aria-valuenow', String(NARROW_AUTOMATIC_WIDTH));
     await dragBy(run.page, panelResizer(run.page), NARROW_AUTOMATIC_WIDTH - F_AUTOMATIC_WIDTH);
@@ -3049,7 +3108,7 @@ test('(side column, to the peer) two groups, a hidden column, a folded card and 
     await chooseTool(relaunch.page, 'Review');
     await expect(sideGroup(relaunch.page, 'upper'), 'the artifact above').toHaveAttribute('aria-label', 'Artifacts', { timeout: 20_000 });
     await expect(sideGroup(relaunch.page, 'lower'), 'Review below').toHaveAttribute('aria-label', 'Review');
-    await expect.poll(() => sortedTitlesIn(relaunch.page, 'upper')).toEqual(['Artifacts', 'Terminal', 'Terminal']);
+    await expect.poll(() => sortedTitlesIn(relaunch.page, 'upper')).toEqual(['Artifacts', 'Terminal 1', 'Terminal 2']);
     await expect.poll(() => titlesIn(relaunch.page, 'lower')).toEqual(['Review']);
     await expect(sideColumn(relaunch.page).getByRole('separator', { name: 'Resize groups', exact: true }), 'the bar where it was').toHaveAttribute('aria-valuenow', share ?? '');
     await sideColumn(relaunch.page).getByRole('button', { name: 'Hide side column', exact: true }).click();
@@ -3093,36 +3152,33 @@ test('(side column, to the peer) two groups, a hidden column, a folded card and 
     expect(sideOf(s, address).added, `the three keys as ${here.label} left them, through ${peer.label}’s write`).toEqual(left);
     said.push(`  ${peer.label}: its cards, then Review at ${wide} and the artifact on its record; wrote its two surfaces; with no session shown, the two pins with the second selected; the three keys kept`);
 
-    // this build: the peer's two surfaces as two groups, the wide width automatic, the narrow one 380 as stored and as
-    // drawn (the terminal brought into view above, beside the artifact below, keeps the column wide: Addendum 6; a
-    // narrow tool brought into view above draws it at 380: Addendum 8)
+    // this build (session tabs, Binding 7): the column as it left it, which the peer's stacking does not change: hidden, then
+    // on a click the artifact above on its record and Review below, the bar where it was, the wide width automatic, the
+    // narrow one 380 as stored and as drawn (Addendum 8: with narrow tools alone in view, Background tasks in Review's place)
     const back = await s.launch();
     await s.ready(back.page);
     await showSession(back.page, id, session);
-    await expect(sideGroup(back.page, 'upper'), 'Review above').toHaveAttribute('aria-label', 'Review', { timeout: 20_000 });
-    await expect(sideGroup(back.page, 'lower'), 'the artifact below').toHaveAttribute('aria-label', 'Artifacts');
-    await expect(sideGroup(back.page, 'lower').locator(`[data-artifact-record="${artifactId}"]`), 'on its record').toBeVisible({ timeout: 20_000 });
-    await expect.poll(() => sortedTitlesIn(back.page, 'upper')).toEqual(['Review', 'Terminal', 'Terminal']);
-    await expect.poll(() => titlesIn(back.page, 'lower')).toEqual(['Artifacts']);
+    await expect(sessionCards(back.page), 'the column hidden as it was left').toBeVisible({ timeout: 20_000 });
+    await expect(sideGroup(back.page, 'upper')).toHaveCount(0);
+    await chooseTool(back.page, 'Review');
+    await expect(sideGroup(back.page, 'upper'), 'the artifact above').toHaveAttribute('aria-label', 'Artifacts', { timeout: 20_000 });
+    await expect(sideGroup(back.page, 'upper').locator(`[data-artifact-record="${artifactId}"]`), 'on its record').toBeVisible({ timeout: 20_000 });
+    await expect(sideGroup(back.page, 'lower'), 'Review below').toHaveAttribute('aria-label', 'Review');
+    await expect.poll(() => sortedTitlesIn(back.page, 'upper'), { message: 'each tab once' }).toEqual(['Artifacts', 'Terminal 1', 'Terminal 2']);
+    await expect.poll(() => titlesIn(back.page, 'lower')).toEqual(['Review']);
+    await expect(sideColumn(back.page).getByRole('separator', { name: 'Resize groups', exact: true }), 'the bar where it was').toHaveAttribute('aria-valuenow', share ?? '');
     await expect(panelResizer(back.page), 'the wide width automatic').toHaveAttribute('aria-valuenow', String(wide));
-    await sideTab(sideGroup(back.page, 'upper'), /^Terminal/).first().click();
-    await expect(sideGroup(back.page, 'upper'), 'the terminal above').toHaveAttribute('aria-label', 'Terminal');
-    await expect(panelResizer(back.page), 'a terminal in view keeps the column wide (UX wave U8b, Addendum 6)').toHaveAttribute('aria-valuenow', String(wide));
     expect(sideOf(s, address).added['panelTools.widths'], 'the narrow width still 380').toEqual({ version: 1, wide: null, narrow: F_AUTOMATIC_WIDTH });
-    // drawn, not only stored (Addendum 8): a narrow tool in view above, beside the artifact below, and the column is 380
-    await sideGroup(back.page, 'upper').getByRole('button', { name: 'Add a tool', exact: true }).click();
+    await sideGroup(back.page, 'lower').getByRole('button', { name: 'Add a tool', exact: true }).click();
     await back.page.getByRole('menuitem', { name: 'Background', exact: true }).click();
-    await expect(sideGroup(back.page, 'upper'), 'Background tasks above').toHaveAttribute('aria-label', 'Background');
+    await expect(sideGroup(back.page, 'lower'), 'Background tasks below').toHaveAttribute('aria-label', 'Background');
     await expect(panelResizer(back.page), 'the column drawn at the stored narrow width').toHaveAttribute('aria-valuenow', String(F_AUTOMATIC_WIDTH));
-    // the view put back: Background tasks closed, the terminal in view above and the column wide again
-    await sideGroup(back.page, 'upper').getByRole('button', { name: 'Close Background', exact: true }).click();
-    await expect.poll(() => sortedTitlesIn(back.page, 'upper')).toEqual(['Review', 'Terminal', 'Terminal']);
-    await sideTab(sideGroup(back.page, 'upper'), /^Terminal/).first().click();
-    await expect(sideGroup(back.page, 'upper'), 'the terminal above again').toHaveAttribute('aria-label', 'Terminal');
+    await sideGroup(back.page, 'lower').getByRole('button', { name: 'Close Background', exact: true }).click();
+    await expect(sideGroup(back.page, 'lower'), 'Review below again').toHaveAttribute('aria-label', 'Review');
     await expect(panelResizer(back.page), 'wide again').toHaveAttribute('aria-valuenow', String(wide));
     expect(back.maws.consoleErrors()).toEqual([]);
     await s.quit(back);
-    said.push(`  ${here.label} again: Review above, the artifact below, wide automatic (${wide}), the terminal wide too; Background tasks above drawn at the stored narrow 380, then closed`);
+    said.push(`  ${here.label} again: hidden, then the artifact above and Review below as left, wide automatic (${wide}); Background tasks below drawn at the stored narrow 380, then closed`);
     record(said);
   });
 });
@@ -3843,9 +3899,12 @@ test('(document page, both ways) this build sets a document’s page and leaves 
 //                                       its icon's menu under the second session, and then opens the first file from
 //                                       its tree as a main tab, `files.tree` kept whole in what it wrote; this build
 //                                       shows the two files left beside the first chat, the third still the preview,
-//                                       the first as a main tab only, the tree at the file's right with the width and the
-//                                       open folder as stored, and one pinned Files tab, the tree alone, under both
-//                                       sessions, holding no file in what it wrote back; `files.tree` read back whole.
+//                                       the first as a main tab only, in that session's space and in front as the peer
+//                                       left it, the tree at the file's right with the width and the open folder as
+//                                       stored; the tab the peer pinned is still the second session's own, with its file,
+//                                       and under no other session (session tabs, Binding 7: the older build's keys add
+//                                       the tabs opened there, and change none of this build's own); `files.tree` read
+//                                       back whole.
 const opensFilesBeside = (build: Build) => existsSync(join(build.root ?? REPO_ROOT, 'src/renderer/src/tools/code/files/tabs.ts'));
 const opensFilesBesideWhy = (peer: Build) => `the peer (wire ${wireOf(peer)}) has src/renderer/src/tools/code/files/tabs.ts: it opens files beside the chat as this build does; UC-14's round trip is with build F, --peer-exact f1852de3a`;
 const FILE_TEXT = (name: string) => `An invented file, ${name}, for the cross-build scene.\n`;
@@ -3891,7 +3950,7 @@ async function openBeside(page: Page, name: string, keep: boolean): Promise<void
   await expect(sideColumn(page).locator('[data-side-strip] [data-tab-id][data-preview="true"]'), `${name} kept`).toHaveCount(0);
 }
 
-test('(files beside the chat, both ways) three files beside one chat and one beside another, as this build stores them, are drawn by the peer as its Files tree; its main tab of one and its pin of the other\u2019s are read back here as the main tab alone and the pinned tree', async () => {
+test('(files beside the chat, both ways) three files beside one chat and one beside another, as this build stores them, are drawn by the peer as its Files tree; the one it opens as a main tab is a main tab alone here, in its session, and the other, which it pinned, is still beside its own session\u2019s chat', async () => {
   const { here, peer } = builds();
   test.skip(opensFilesBeside(peer), opensFilesBesideWhy(peer));
   test.setTimeout(300_000);
@@ -3972,37 +4031,294 @@ test('(files beside the chat, both ways) three files beside one chat and one bes
     await endProfileProcesses(s.userData);
     said.push(`  ${peer.label}: its Files tree, ${first} as a main tab, Files pinned under the second session (${pinned}, which held ${alone})`);
 
-    // this build: the two files left beside the first chat, the third still the preview, the first a main tab alone; one
-    // pinned Files tab, the tree, under both sessions, holding no file in what hydration wrote back
+    // this build: the first session shown, the file opened there in front; the two files left beside its chat, the third
+    // still the preview, the first a main tab alone; the second session's file beside its own chat as it was, its tab the
+    // session's own and no other's
     const back = await s.launch();
     await s.ready(back.page);
-    await showSession(back.page, id, `session:${address}`);
-    await expect.poll(async () => mainFileIds(await stripIds(back.page)).filter((tabId) => tabId.endsWith(`/${first}`)).length, { timeout: 20_000, message: 'the file the peer opened is a main tab' }).toBe(1);
+    await expect(mainTabById(back.page, `session:${address}`), 'the first session\u2019s space, which the peer had in front').toBeVisible({ timeout: 20_000 });
+    await expect(activeMainTab(back.page), 'the file the peer opened, in front').toHaveAttribute('data-tab-id', new RegExp(`^file:.*/${first.replace('.', '\\.')}$`));
+    expect(mainFileIds(await stripIds(back.page)), 'once').toHaveLength(1);
     await expect.poll(() => filesBeside(s, address).map((tab) => [tab.file, tab.preview]), { timeout: 20_000, message: 'and no longer beside the chat; the preview still the preview' }).toEqual([[third, true], [other, false]]);
-    await expect.poll(() => [sideOf(s, address2).pinnedIds, (sideOf(s, address2).params[pinned] as { file?: unknown } | undefined)?.file ?? null], { timeout: 20_000, message: 'the pin kept, its params holding no file' }).toEqual([[pinned], null]);
-    await openSurface(back.page, 'Files');
-    await expect.poll(() => titlesIn(back.page, 'upper'), { message: 'the pinned tree and the two files' }).toEqual(['Files', 'third.txt', 'second.txt']);
+    await expect.poll(() => titlesIn(back.page, 'upper'), { timeout: 20_000, message: 'the two files, and no tab of the other session' }).toEqual(['third.txt', 'second.txt']);
     await expect(sideColumn(back.page).locator('[data-side-strip] [data-tab-id][data-preview="true"]'), 'the third the preview').toHaveText(/^third\.txt/);
     await sideTab(sideColumn(back.page), 'second.txt').click();
     await expect(treeBeside(back.page), 'the tree at the file\u2019s right').toBeVisible({ timeout: 20_000 });
     await expect(treeDivider(back.page), 'the tree\u2019s width as stored').toHaveAttribute('aria-valuenow', String(width));
     await expect(treeRow(back.page, folder), 'the folder open as stored').toHaveAttribute('aria-expanded', 'true', { timeout: 20_000 });
-    for (const [session, sessionAddress] of [[id, address], [id2, address2]] as const) {
-      await showSession(back.page, session, `session:${sessionAddress}`);
-      await openSurface(back.page, 'Files');
-      await sideTab(sideColumn(back.page), 'Files').click();
-      await expect(sideColumn(back.page).locator('[data-files-tab]'), 'the pinned Files tab is the tree alone').toHaveAttribute('data-file', '', { timeout: 20_000 });
-      expect(await titlesIn(back.page, 'upper'), 'no tab with the pinned file\u2019s name').not.toContain(alone);
-    }
+    await showSession(back.page, id2, `session:${address2}`);
+    await expect.poll(() => titlesIn(back.page, 'upper'), { timeout: 20_000, message: 'the second session\u2019s own tab, with its file' }).toEqual([alone]);
+    await expect(sideColumn(back.page).locator('[data-files-tab]')).toHaveAttribute('data-file', new RegExp(`/${alone.replace('.', '\\.')}$`), { timeout: 20_000 });
+    expect(mainFileIds(await stripIds(back.page)), 'and nothing of the first session').toEqual([]);
+    await expect.poll(() => [sideOf(s, address2).pinnedIds, filesBeside(s, address2).map((tab) => [tab.id, tab.file])], { timeout: 20_000, message: 'one tab, the session\u2019s own' }).toEqual([[], [[pinned, alone]]]);
     expect(back.maws.consoleErrors()).toEqual([]);
     await s.quit(back);
     expect(layoutJson(s)['files.tree'], 'files.tree read back whole').toEqual(storedTree);
-    said.push(`  ${here.label} again: ${filesBeside(s, address).map((tab) => `${tab.file}${tab.preview ? ' (preview)' : ''}`).join(', ')} beside the first chat, ${first} a main tab, the tree ${width} px wide with ${folder} open; the pinned Files tab the tree under both sessions`);
+    said.push(`  ${here.label} again: ${filesBeside(s, address).map((tab) => `${tab.file}${tab.preview ? ' (preview)' : ''}`).join(', ')} beside the first chat, ${first} a main tab, the tree ${width} px wide with ${folder} open; ${alone} beside the second session's chat alone`);
     record(said);
   });
 });
 // The main strip's file tabs among its tab ids (`file:<machine>:<path>`)
 const mainFileIds = (ids: string[]) => ids.filter((tabId) => tabId.startsWith('file:'));
+
+// ---- session tabs: a space of tabs per session, kept beside what the older build is given (Binding 7 and 8; UC-14) -------
+// docs/doperpowers/specs/2026-12-22-session-tabs-design.md. Each session has tabs of its own in two places, the main space
+// and the right sidebar, stored whole under `space.<session>`; `spaces` holds the one shown, the ones shown before it and
+// the tools shown in every session, and `spaces.projected` what this build last wrote for the older one. Every build
+// before it reads one strip (`main.tabs`) and each session's side list (`panel.<session>`). The owner goes back and forth
+// between the two over one profile, so: the older build has usable tabs and leaves the spaces alone; what the person opens
+// there joins its session's space; nothing else changes, nothing is there twice, nothing closed here comes back. Its rows
+// are in UC-14's coverage table above (U13a's block). Both scenes run with any peer from before spaces (its layout schema
+// names no `spaces`): the gate's ordinary peer, and build F.
+//   (spaces, from the peer)  the peer has two sessions' tabs, an artifact's, and a file of the first session's, in one
+//                            strip (F: in its sets), split, and Review beside the first; this build shows the first
+//                            session's space with its own tabs, the artifact and the file in it, in order and with the
+//                            same one in front, and the second session's with its chat alone, after a relaunch too.
+//   (spaces, both ways)      this build leaves the first session with a terminal in the main space, in front, and a file
+//                            and Review in the right sidebar; the second with a file in the main space and its chat in the
+//                            right sidebar; Session info shown in every session; and a tab closed. Twice over: the peer draws
+//                            the first session's tools and the second's, refuses no value, opens a file as a main tab and
+//                            another tool or file beside, and quits with the spaces' keys as they were; this build comes
+//                            back with every space, param, order and pin as left and those two tabs in their session, each
+//                            once. Then a write cut short: half a file under a temporary name beside `layout.json`, as a
+//                            process ended in the middle of it leaves, is not read; and an app killed right after a move
+//                            opens with the tab in one place.
+const storesSpaces = (build: Build) => layoutSchemaNames(build, 'spaces');
+const storesSpacesWhy = (peer: Build) => `the peer (wire ${wireOf(peer)}) names spaces in its layout schema: it keeps tabs by session as this build does, and has no one strip to cross`;
+const spaceIn = (s: Scratch, address: string) => (layoutJson(s)[`space.${address}`] ?? null) as StoredSpace | null;
+const spacesKeys = (s: Scratch) => Object.fromEntries(Object.entries(layoutJson(s)).filter(([key]) => key.startsWith('space')));
+// The ids a stored space holds, by place, in order, and the one in front of the main space
+const placesOf = (space: StoredSpace | null) => ({
+  main: space?.main.panes.map((pane) => pane.tabs.map((tab) => tab.id)) ?? [],
+  mainFront: space?.main.panes[space.main.focusedPane]?.activeTabId ?? null,
+  side: space?.side.tabs.map((tab) => tab.id) ?? [],
+});
+// A stored value without the titles its chats' tabs keep, which are learnt anew at a start
+const untitled = <T>(stored: T): T => JSON.parse(JSON.stringify(stored, (key, held: unknown) => (key === 'title' ? undefined : held))) as T;
+const allIn = (space: StoredSpace | null) => [...placesOf(space).main.flat(), ...placesOf(space).side];
+// The ids of a session's side list as the older builds keep it
+const sideListOf = (s: Scratch, address: string) => ((layoutJson(s)[`panel.${address}`] as { tabs?: PanelRef[] } | undefined)?.tabs ?? []).map((tab) => tab.id);
+// The tab a tool or a file has in the right sidebar, by its name; and a tab's menu item, as a person presses it
+const sideIdOf = async (page: Page, name: string | RegExp) => (await sideTab(sideColumn(page), name).locator('xpath=ancestor::*[@data-tab-id][1]').getAttribute('data-tab-id'))!;
+async function tabItem(page: Page, tab: Locator, item: string): Promise<void> {
+  await tab.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
+// The peer opens a file of the shown session's as a main tab, from its Files tree: a plain press in build F, ⌘ where a file
+// opens beside the chat
+async function peerOpensInMain(peer: Build, page: Page, name: string): Promise<void> {
+  await showTool(page, 'Files');
+  await namedRow(toolBody(page, 'Files'), name).click({ timeout: 20_000, modifiers: opensFilesBeside(peer) ? ['Meta'] : [] });
+  await expect.poll(async () => mainFileIds(await stripIds(page)).some((id) => id.endsWith(`/${name}`)), { timeout: 20_000, message: `${peer.label} opens ${name} as a main tab` }).toBe(true);
+}
+
+test('(spaces, from the peer) two sessions’ tabs, an artifact’s and a file’s in the peer’s one split strip are each in their session’s space here, in order, the one in front in front, after a relaunch too', async () => {
+  const { here, peer } = builds();
+  test.skip(storesSpaces(peer), storesSpacesWhy(peer));
+  test.setTimeout(300_000);
+  await withScratch('xb-spaces-from', async (s) => {
+    const said: string[] = [`${peer.label} (wire ${wireOf(peer)}) holds two sessions' tabs in one strip; ${here.label} (wire ${wireOf(here)}) divides them among their spaces`];
+    writeFileSync(join(s.repo, 'plan.txt'), FILE_TEXT('plan.txt'));
+    const second = randomUUID();
+    appendTurn(transcriptIn(s, s.repo, second), second, s.repo, 'main', 'A second invented session for the cross-build scene');
+
+    // the peer: the first session, a file of it and an artifact's page as main tabs, Review beside its chat; the second
+    // session in a tab of its own, in the other half of a split; the first session's chat in front again
+    const old = await s.launch({}, peer.root);
+    await s.ready(old.page);
+    const [id, id2] = [await s.record(old.page), await recordFor(old.page, second)];
+    const [address, address2] = [await addressed(old.page, id), await addressed(old.page, id2)];
+    const [chat, chat2] = [`session:${address}`, `session:${address2}`];
+    await showSession(old.page, id, chat);
+    await peerOpensInMain(peer, old.page, 'plan.txt');
+    await showSession(old.page, id, chat);
+    const artifact = await openLibraryAndPage(old.page, await createHtmlArtifact(old.page, LAYOUT_PAGE, 'XB_SPACES_PAGE'));
+    await (await sidebarRow(old.page, { appSessionId: id2 })).click({ modifiers: ['Meta'] });
+    await expect(activeMainTab(old.page), `${peer.label} opens the second session in a tab of its own`).toHaveAttribute('data-tab-id', chat2, { timeout: 20_000 });
+    await menu(old.maws.app, 'pane.split');
+    await expect.poll(() => paneIds(old.page, 'Right pane tabs'), { message: 'the split' }).toEqual([chat2]);
+    await mainTabById(old.page, chat).click();
+    await expect(mainTabById(old.page, chat)).toHaveAttribute('aria-selected', 'true');
+    await showTool(old.page, 'Review');
+    const strip = (await paneIds(old.page, 'Left pane tabs')).filter((tab) => tab !== 'artifacts') as string[]; // F's library tab, a retired kind
+    expect([...strip].sort(), 'the first session, its file and the artifact').toEqual([chat, artifact, ...mainFileIds(strip)].sort());
+    expect(mainFileIds(strip)).toHaveLength(1);
+    await expect.poll(() => [strip.every((tab) => tabIdsOf(layoutJson(s)['main.tabs']).includes(tab)), sideOf(s, address).own.includes('review')], { timeout: 20_000, message: `${peer.label} wrote its strip and its side column` }).toEqual([true, true]);
+    expect(old.maws.consoleErrors()).toEqual([]);
+    await s.quit(old);
+    await endProfileProcesses(s.userData);
+    said.push(`  ${peer.label}: ${strip.length} tabs and the second session's in a split, Review beside the first`);
+
+    // this build, twice: the first session's space with its chat in front, its file and the artifact, which is of no
+    // session, in the order they had, no split (the other half was the second session's), and Review beside; the second's
+    // with its chat alone
+    for (const launch of ['the first start', 'a relaunch'] as const) {
+      const run = await s.launch();
+      await s.ready(run.page);
+      await expect.poll(() => stripIds(run.page), { timeout: 20_000, message: `${launch}: the first session's tabs, in order` }).toEqual(strip);
+      await expect(run.page.getByRole('tablist', { name: 'Main space tabs', exact: true }), 'in one row').toHaveCount(1);
+      await expect(activeMainTab(run.page), 'its chat in front as it was').toHaveAttribute('data-tab-id', chat);
+      await expect(sideGroup(run.page, 'upper').or(sideGroup(run.page, 'lower')).and(run.page.locator('[aria-label="Review"]')), 'Review beside it').toBeVisible({ timeout: 20_000 });
+      await (await sidebarRow(run.page, { appSessionId: id2 })).click();
+      await expect.poll(() => stripIds(run.page), { timeout: 20_000, message: `${launch}: the second session's chat alone` }).toEqual([chat2]);
+      await expect(sideTab(run.page, 'Review'), 'and no tab of the first').toHaveCount(0);
+      await (await sidebarRow(run.page, { appSessionId: id })).click();
+      await expect.poll(() => stripIds(run.page), { timeout: 20_000, message: 'the first again as it was' }).toEqual(strip);
+      await expect.poll(() => placesOf(spaceIn(s, address)).main, { timeout: 20_000, message: 'its space stored whole' }).toEqual([strip]);
+      expect(run.maws.consoleErrors()).toEqual([]);
+      await s.quit(run);
+    }
+    said.push(`  ${here.label}, and again after a relaunch: ${strip.join(', ')} in the first session's space, its chat in front, Review beside; the second session's chat alone in its own`);
+    record(said);
+  });
+});
+
+test('(spaces, both ways) every session’s space this build leaves is kept by the peer, which has usable tabs and opens two more; back here each space is as it was with those two in their session, nothing twice and nothing closed come back; so a second time, and after a write cut short', async () => {
+  const { here, peer } = builds();
+  test.skip(storesSpaces(peer), storesSpacesWhy(peer));
+  test.setTimeout(600_000);
+  await withScratch('xb-spaces-both', async (s) => {
+    const said: string[] = [`${here.label} (wire ${wireOf(here)}) keeps a space per session; ${peer.label} (wire ${wireOf(peer)}) reads one strip and writes on`];
+    const rounds = [{ main: 'opened-1.txt', beside: 'beside-1.txt' }, { main: 'opened-2.txt', beside: 'beside-2.txt' }];
+    const [notes, plan] = ['notes.txt', 'plan.txt'];
+    for (const name of [notes, plan, ...rounds.flatMap(({ main, beside }) => [main, beside])]) writeFileSync(join(s.repo, name), FILE_TEXT(name));
+    const second = randomUUID();
+    appendTurn(transcriptIn(s, s.repo, second), second, s.repo, 'main', 'A second invented session for the cross-build scene');
+
+    // this build. The second session first: a tab opened and closed; Session info, shown in every session; a file moved to
+    // the main space, then the chat to the right sidebar
+    const run = await s.launch();
+    await s.ready(run.page);
+    const [id, id2] = [await s.record(run.page), await recordFor(run.page, second)];
+    const [address, address2] = [await addressed(run.page, id), await addressed(run.page, id2)];
+    const [chat, chat2] = [`session:${address}`, `session:${address2}`];
+    await showSession(run.page, id2, chat2);
+    await openSurface(run.page, 'Review');
+    const closed = await sideIdOf(run.page, 'Review');
+    await expect.poll(() => allIn(spaceIn(s, address2)), { timeout: 20_000, message: 'Review stored' }).toContain(closed);
+    await closeSideTab(run.page, 'Review');
+    await openSurface(run.page, PINNED_TOOL);
+    const everywhere = await sideIdOf(run.page, PINNED_TOOL);
+    await tabItem(run.page, sideTab(sideColumn(run.page), PINNED_TOOL), 'Show in every session');
+    await openSurface(run.page, 'Files');
+    await openBeside(run.page, plan, true);
+    const planTab = await sideIdOf(run.page, plan);
+    await tabItem(run.page, sideTab(sideColumn(run.page), plan), 'Move to main space');
+    await expect(activeMainTab(run.page)).toHaveAttribute('data-tab-id', planTab);
+    await tabItem(run.page, mainTabById(run.page, chat2), 'Move to right sidebar');
+    await expect.poll(() => stripIds(run.page), { message: 'the file alone in the main space' }).toEqual([planTab]);
+    // the first session: a file and Review beside, a terminal in the main space, in front
+    await (await sidebarRow(run.page, { appSessionId: id })).click();
+    await expect(mainTabById(run.page, chat)).toBeVisible({ timeout: 20_000 });
+    await openSurface(run.page, 'Terminal');
+    const terminal = await sideIdOf(run.page, /^Terminal/);
+    await tabItem(run.page, sideTab(sideColumn(run.page), /^Terminal/), 'Move to main space');
+    await openSurface(run.page, 'Files');
+    await openBeside(run.page, notes, true);
+    const notesTab = await sideIdOf(run.page, notes);
+    await openSurface(run.page, 'Review');
+    const review = await sideIdOf(run.page, 'Review');
+    await mainTabById(run.page, terminal).click();
+    const beside = (space: StoredSpace | null) => ({ ...placesOf(space), side: placesOf(space).side.sort() });
+    await expect.poll(() => [beside(spaceIn(s, address)), beside(spaceIn(s, address2)), (layoutJson(s).spaces as StoredSpaces | undefined)?.pins.side.map((pin) => pin.id)], { timeout: 20_000, message: `${here.label} wrote both spaces and the tool shown in every session` })
+      .toEqual([{ main: [[chat, terminal]], mainFront: terminal, side: [notesTab, review].sort() }, { main: [[planTab]], mainFront: planTab, side: [chat2] }, [everywhere]]);
+    expect(run.maws.consoleErrors()).toEqual([]);
+    await s.quit(run);
+    await endProfileProcesses(s.userData);
+    said.push(`  ${here.label}: the first session with a terminal in the main space, ${notes} and Review beside; the second with ${plan} in the main space and its chat beside; ${PINNED_TOOL} in both`);
+
+    let left = spacesKeys(s);
+    const came: string[] = []; // what the peer opened in the first session's space, main tabs only, over both rounds
+    const cameBeside: string[] = [];
+    for (const [round, names] of rounds.entries()) {
+      // the peer: both sessions' tabs and tools; a file opened as a main tab, and a file (build F, whose files open in the
+      // main area only: the first time, another tool) beside
+      const old = await s.launch({}, peer.root);
+      await s.ready(old.page);
+      await showSession(old.page, id2, chat2);
+      await showTool(old.page, PINNED_TOOL); // shown in every session, a pin there
+      await showSession(old.page, id, chat);
+      for (const tool of ['Terminal', 'Review', PINNED_TOOL]) await showTool(old.page, tool);
+      const before = new Set(sideListOf(s, address));
+      if (opensFilesBeside(peer)) {
+        await addFilesTab(old.page);
+        await openBeside(old.page, names.beside, true);
+      } else if (round === 0) await showTool(old.page, 'Source control');
+      const wantBeside = opensFilesBeside(peer) || round === 0 ? 1 : 0;
+      await peerOpensInMain(peer, old.page, names.main);
+      let opened: string[] = [];
+      let added: string[] = [];
+      await expect
+        .poll(() => {
+          opened = mainFileIds(tabIdsOf(layoutJson(s)['main.tabs'])).filter((tab) => tab.endsWith(`/${names.main}`));
+          added = sideListOf(s, address).filter((tab) => !before.has(tab));
+          return [opened.length, added.length];
+        }, { timeout: 20_000, message: `${peer.label} wrote its two tabs` })
+        .toEqual([1, wantBeside]);
+      expect(tabIdsOf(layoutJson(s)['main.tabs']), `${peer.label} has a tab of each session`).toEqual(expect.arrayContaining([chat, chat2]));
+      expect((await consoleSaid(old.page)).filter((line) => INVALID_LAYOUT.test(line)), `${peer.label} took every layout value as valid`).toEqual([]);
+      expect(old.maws.consoleErrors()).toEqual([]);
+      await s.quit(old);
+      await endProfileProcesses(s.userData);
+      expect(spacesKeys(s), `${peer.label} left the spaces as they were`).toEqual(left);
+      came.push(opened[0]!);
+      cameBeside.push(...added);
+
+      // this build: the first session in front with the file the peer had in front, and both spaces otherwise as left
+      const back = await s.launch();
+      await s.ready(back.page);
+      await expect.poll(() => stripIds(back.page), { timeout: 20_000, message: 'the first session’s main space, the peer’s file after its own' }).toEqual([chat, terminal, ...came]);
+      await expect(activeMainTab(back.page), 'the peer’s file in front, as it was there').toHaveAttribute('data-tab-id', came.at(-1)!);
+      const was = left[`space.${address}`] as StoredSpace;
+      await expect
+        .poll(() => {
+          const [now, now2] = [spaceIn(s, address), spaceIn(s, address2)];
+          return [placesOf(now).main, beside(now).side, untitled(now2), (layoutJson(s).spaces as StoredSpaces).pins];
+        }, { timeout: 20_000, message: 'every tab in its space and place, once; the second session’s space and the tools in every session untouched' })
+        .toEqual([[[chat, terminal, ...came]], [notesTab, review, ...cameBeside].sort(), untitled(left[`space.${address2}`]), (left.spaces as StoredSpaces).pins]);
+      expect(placesOf(spaceIn(s, address)).side.slice(0, was.side.tabs.length), 'its own tabs in their order').toEqual(was.side.tabs.map((tab) => tab.id));
+      expect(spaceIn(s, address)!.params[notesTab], 'the file beside it as left').toEqual(was.params[notesTab]);
+      expect([...allIn(spaceIn(s, address)), ...allIn(spaceIn(s, address2))], 'the tab closed here did not come back').not.toContain(closed);
+      if (opensFilesBeside(peer)) await expect(sideTab(sideColumn(back.page), names.beside), 'the file opened beside, there').toHaveCount(1);
+      // and drawn: the second session's file in the main space, its chat beside, Session info in both
+      await expect(sideTab(sideColumn(back.page), PINNED_TOOL)).toHaveCount(1);
+      await (await sidebarRow(back.page, { appSessionId: id2 })).click();
+      await expect.poll(() => stripIds(back.page), { timeout: 20_000, message: 'the second session’s main space' }).toEqual([planTab]);
+      await expect(back.page.locator('[data-region="main"] [data-files-tab]')).toHaveAttribute('data-file', new RegExp(`/${plan.replace('.', '\\.')}$`), { timeout: 20_000 });
+      await expect(sideColumn(back.page).locator(`[data-side-strip] [data-tab-id="${chat2}"]`), 'its chat in the right sidebar').toHaveCount(1);
+      await expect(sideTab(sideColumn(back.page), PINNED_TOOL)).toHaveCount(1);
+      await (await sidebarRow(back.page, { appSessionId: id })).click();
+      await expect.poll(() => stripIds(back.page), { timeout: 20_000, message: 'and the first again' }).toEqual([chat, terminal, ...came]);
+      expect(back.maws.consoleErrors()).toEqual([]);
+      await s.quit(back);
+      await endProfileProcesses(s.userData);
+      left = spacesKeys(s);
+      said.push(`  round ${round + 1}: ${peer.label} drew both sessions' tools, opened ${names.main}${added.length > 0 ? ' and one tab beside' : ''}, and kept the spaces' keys; ${here.label} came back with both spaces as left and ${added.length + 1} more in the first`);
+    }
+
+    // a write that ended in the middle: its half is under a temporary name, and the last whole file is what is read
+    const whole = readFileSync(join(s.userData, 'layout.json'), 'utf8');
+    writeFileSync(join(s.userData, `.${randomUUID()}.tmp`), whole.slice(0, Math.floor(whole.length / 2)));
+    const last = await s.launch();
+    await s.ready(last.page);
+    await expect.poll(() => stripIds(last.page), { timeout: 20_000, message: 'the last complete state' }).toEqual([chat, terminal, ...came]);
+    // the app killed right after a move: the tab is in one place, whichever of the two states was written last
+    await tabItem(last.page, mainTabById(last.page, terminal), 'Move to right sidebar');
+    await expect(sideColumn(last.page).locator(`[data-side-strip] [data-tab-id="${terminal}"]`)).toHaveCount(1);
+    await s.killApp(last);
+    await endProfileProcesses(s.userData);
+    const after = await s.launch();
+    await s.ready(after.page);
+    await expect(mainTabById(after.page, chat)).toBeVisible({ timeout: 20_000 });
+    const drawn = [...await stripIds(after.page), ...await sideColumn(after.page).locator('[data-side-strip] [data-tab-id]').evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')!))];
+    expect(drawn.sort(), 'every tab once').toEqual([chat, terminal, ...came, notesTab, review, ...cameBeside, everywhere].sort());
+    expect(untitled(spaceIn(s, address2)), 'the second session’s space as it was').toEqual(untitled(left[`space.${address2}`]));
+    expect(after.maws.consoleErrors()).toEqual([]);
+    await s.quit(after);
+    said.push('  half a file beside layout.json: the last whole state read; killed right after a move: every tab once');
+    record(said);
+  });
+});
 
 // ---- UX wave U10b-4: a Space's instructions, a key of the artifact store's meta (UC-14) -------------------------------
 // UX wave U10b (docs/doperpowers/plans/2026-11-15-ux-wave-U10b-artifacts.md, M9, §E.1 and §G; the wave's root, UC-14):
@@ -4171,12 +4487,14 @@ test('(space instructions, both ways) the instructions this build keeps in the a
 // `b89d6d1d7`).
 //   (an outside file, both ways)          this build chooses two text files outside the session's folders with Open
 //                                         File… (the pick seam), saves one beside the chat and moves the other to the
-//                                         main area, and quits; the peer, on its own daemon, shows nothing of them it
-//                                         could not show before (its Files surface with its tree; the main tab its
-//                                         refusal, since neither older daemon knows a grant), refuses no layout value,
-//                                         pins that tab so that it writes, and quits; the grants file's bytes are what
-//                                         they were; this build reads both files again, and the one beside the chat
-//                                         saves once more.
+//                                         main space (the same tab of Files, moved: session tabs, Binding 1), and quits;
+//                                         the peer, on its own daemon, shows nothing of them it could not show before (its
+//                                         Files surface with its tree, and no viewer of either, for a tab of Files is given
+//                                         to it in its side list wherever it stands here), refuses no layout value, pins
+//                                         the session's tab so that it writes, and quits; the grants file's bytes are what
+//                                         they were; this build reads both files again, each where it was, and the one
+//                                         beside the chat saves once more. What an older daemon answers for a main tab of a
+//                                         file it may not read is (a followed link, both ways)'s.
 //   (outside file, on the peer's daemon)  the peer's `mawsd` runs as the profile's unit, so this build's app is held on
 //                                         it (a private daemon of another build is restarted at the first status read);
 //                                         a file outside the folders the transcript links shows the peer's answer: F's
@@ -4235,7 +4553,7 @@ const grantsOf = (s: Scratch) => join(s.userData, 'sessions', 'file-grants.json'
 const linksOf = (s: Scratch) => join(s.userData, 'sessions', 'file-links.json');
 const followedGuide = (...paths: string[]) => `# An invented guide\n\n${paths.map((path, n) => `- [link ${n + 1}](${path})`).join('\n')}\n`;
 
-test('(an outside file, both ways) two files this build chose with Open File…, one saved beside the chat and one a main tab, are shown by the peer only as it could before, its layout write keeping the grants file as it was; this build reads both again and saves', async () => {
+test('(an outside file, both ways) two files this build chose with Open File…, one saved beside the chat and one moved to the main space, are shown by the peer only as it could before, its layout write keeping the grants file as it was; this build reads both again and saves', async () => {
   const { here, peer } = builds();
   const known = u6ePeer(peer);
   test.skip(known.which === null, known.why);
@@ -4247,53 +4565,51 @@ test('(an outside file, both ways) two files this build chose with Open File…,
     const [beside, inMain] = [join(outside, 'beside.txt'), join(outside, 'in-main.txt')];
     for (const path of [beside, inMain]) writeFileSync(path, OUTSIDE_TEXT(basename(path)));
 
-    // this build: both chosen; the first edited and saved beside the chat, the second moved to the main area
+    // this build: both chosen; the first edited and saved beside the chat, the second moved to the main space
     const run = await s.launch();
     await s.ready(run.page);
     const id = await s.record(run.page);
     const address = await addressed(run.page, id);
-    const machine = await localRef(run.page);
-    const mainTabId = `file:${machine}:${inMain}`;
     await showSession(run.page, id, `session:${address}`);
     const besideViewer = await chooseFile(run, beside);
     await typeAndSave(run, besideViewer, beside, 'Saved by this build.');
     const movedViewer = await chooseFile(run, inMain);
     await movedViewer.locator('[data-move-to-main]').click();
-    await expect(mainTabById(run.page, mainTabId), 'the second chosen file a main tab, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
+    await expect(activeMainTab(run.page), 'the second chosen file in the main space, in front').toHaveAccessibleName(basename(inMain), { timeout: 20_000 });
+    const mainTabId = (await activeMainTab(run.page).getAttribute('data-tab-id'))!;
     await expect.poll(() => (existsSync(grantsOf(s)) ? Object.values((JSON.parse(readFileSync(grantsOf(s), 'utf8')) as { sessions: Record<string, { real: string }[]> }).sessions).flat().map((grant) => grant.real).sort() : []), { timeout: 20_000, message: 'the two choices recorded in the profile' }).toEqual([beside, inMain].sort());
     expect(run.maws.consoleErrors()).toEqual([]);
     await s.quit(run);
     await endProfileProcesses(s.userData);
     const grants = readFileSync(grantsOf(s));
     const saved = readFileSync(beside, 'utf8');
-    said.push(`  ${here.label}: ${basename(beside)} saved beside the chat, ${basename(inMain)} a main tab; ${grants.length} bytes of grants`);
+    said.push(`  ${here.label}: ${basename(beside)} saved beside the chat, ${basename(inMain)} in the main space; ${grants.length} bytes of grants`);
 
-    // the peer: the main tab its refusal (no older daemon knows a grant, and no transcript links the file), pinned so that
-    // it writes; under the session, its Files surface with its tree and no viewer of the file beside the chat
+    // the peer: under the session, whose tab is pinned so that it writes, its Files surface with its tree and no viewer of
+    // either file
     const old = await s.launch({}, peer.root);
     await s.ready(old.page);
-    await mainTabById(old.page, mainTabId).click({ timeout: 20_000 });
-    await expect(old.page.locator(`[data-region="main"] [data-file-viewer][data-path="${inMain}"] [data-refusal]`), `${peer.label} refuses the chosen file it cannot know`).toContainText(FILES_REFUSED, { timeout: 20_000 });
-    await pinTab(old.page, mainTabId);
-    await expect.poll(() => pinnedIn((layoutJson(s)['main.tabs'] ?? null) as StoredSets | null), { timeout: 20_000, message: `${peer.label} writes main.tabs with its pin` }).toContain(mainTabId);
     await showSession(old.page, id, `session:${address}`);
+    await pinTab(old.page, `session:${address}`);
+    await expect.poll(() => pinnedIn((layoutJson(s)['main.tabs'] ?? null) as StoredSets | null), { timeout: 20_000, message: `${peer.label} writes main.tabs with its pin` }).toContain(`session:${address}`);
     await showTool(old.page, 'Files');
     await expect(toolBody(old.page, 'Files').getByRole('treeitem').first(), `${peer.label}'s Files surface draws its tree`).toBeVisible({ timeout: 20_000 });
-    await expect(old.page.locator(`[data-file-viewer][data-path="${beside}"]`), `${peer.label} draws no file beside the chat`).toHaveCount(0);
+    for (const path of [beside, inMain]) await expect(old.page.locator(`[data-file-viewer][data-path="${path}"]`), `${peer.label} draws no viewer of ${basename(path)}`).toHaveCount(0);
     expect((await consoleSaid(old.page)).filter((line) => INVALID_LAYOUT.test(line)), `${peer.label} took every layout value as valid`).toEqual([]);
     expect(old.maws.consoleErrors()).toEqual([]);
     await s.quit(old);
     await endProfileProcesses(s.userData);
     expect(readFileSync(grantsOf(s)), `${peer.label} left the grants file as it was`).toEqual(grants);
     expect([readFileSync(beside, 'utf8'), readFileSync(inMain, 'utf8')], `${peer.label} wrote neither file`).toEqual([saved, OUTSIDE_TEXT(basename(inMain))]);
-    said.push(`  ${peer.label}: ${basename(inMain)} refused in its main tab and pinned, its Files tree under the session, nothing refused; the grants file untouched`);
+    said.push(`  ${peer.label}: its Files tree under the session, whose tab it pinned, and no viewer of either file, nothing refused; the grants file untouched`);
 
-    // this build again: the main tab reads the file, savable; the one beside the chat shows the saved text and saves again
+    // this build again: each file where it was; the one in the main space reads the file, savable; the one beside the chat
+    // shows the saved text and saves again
     const back = await s.launch();
     await s.ready(back.page);
     await mainTabById(back.page, mainTabId).click({ timeout: 20_000 });
     const backMain = back.page.locator(`[data-region="main"] [data-file-viewer][data-path="${inMain}"]`);
-    await expect(backMain, 'the main tab of the chosen file savable again').toHaveAttribute('data-editable', 'true', { timeout: 20_000 });
+    await expect(backMain, 'the chosen file in the main space savable again').toHaveAttribute('data-editable', 'true', { timeout: 20_000 });
     await expect(backMain.locator('[data-path-lead]')).toHaveAccessibleDescription(`Save writes to ${inMain}`);
     await showSession(back.page, id, `session:${address}`);
     await sideTab(sideColumn(back.page), basename(beside)).click({ timeout: 20_000 });
@@ -4302,7 +4618,7 @@ test('(an outside file, both ways) two files this build chose with Open File…,
     await typeAndSave(back, backBeside, beside, ' And once more after the peer.');
     expect(back.maws.consoleErrors()).toEqual([]);
     await s.quit(back);
-    said.push(`  ${here.label} again: ${basename(inMain)} savable in its main tab; ${basename(beside)} saved once more`);
+    said.push(`  ${here.label} again: ${basename(inMain)} savable in the main space; ${basename(beside)} saved once more`);
     record(said);
   });
 });
@@ -4421,7 +4737,7 @@ test('(a followed link, both ways) two files a Markdown file links, followed by 
     appendReply(transcriptIn(s, s.repo, s.engineId), s.engineId, s.repo, `Start with [the guide](${guide}).`);
 
     // this build: the guide opened from the transcript's link; each of its links followed, the first edited and saved
-    // beside the chat, the second moved to the main area
+    // beside the chat, the second with ⌘, which opens it as a main tab of its own
     const run = await s.launch();
     await s.ready(run.page);
     const id = await s.record(run.page);
@@ -4430,15 +4746,15 @@ test('(a followed link, both ways) two files a Markdown file links, followed by 
     const mainTabId = `file:${machine}:${inMain}`;
     await showSession(run.page, id, `session:${address}`);
     const guideViewer = sideColumn(run.page).locator(`[data-file-viewer][data-path="${guide}"]`);
-    const follow = async (path: string): Promise<Locator> => {
+    const follow = async (path: string, place: 'beside' | 'main'): Promise<Locator> => {
       await run.page.locator(`[data-region="main"] [data-chip="path"][data-path="${guide}"]`).click();
-      await guideViewer.locator(`[data-markdown-view] [data-chip="path"][data-path="${path}"]`).click({ timeout: 20_000 });
-      const viewer = sideColumn(run.page).locator(`[data-file-viewer][data-path="${path}"]`);
-      await expect(viewer, `${basename(path)} followed and beside the chat, savable`).toHaveAttribute('data-editable', 'true', { timeout: 20_000 });
+      await guideViewer.locator(`[data-markdown-view] [data-chip="path"][data-path="${path}"]`).click({ timeout: 20_000, modifiers: place === 'main' ? ['Meta'] : [] });
+      const viewer = (place === 'main' ? run.page.locator('[data-region="main"]') : sideColumn(run.page)).locator(`[data-file-viewer][data-path="${path}"]`);
+      await expect(viewer, `${basename(path)} followed, savable`).toHaveAttribute('data-editable', 'true', { timeout: 20_000 });
       return viewer;
     };
-    await typeAndSave(run, await follow(beside), beside, 'Saved by this build.');
-    await (await follow(inMain)).locator('[data-move-to-main]').click();
+    await typeAndSave(run, await follow(beside, 'beside'), beside, 'Saved by this build.');
+    await follow(inMain, 'main');
     await expect(mainTabById(run.page, mainTabId), 'the second followed file a main tab, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
     await expect.poll(() => (existsSync(linksOf(s)) ? Object.values((JSON.parse(readFileSync(linksOf(s), 'utf8')) as { sessions: Record<string, { real: string }[]> }).sessions).flat().map((entry) => entry.real).sort() : []), { timeout: 20_000, message: 'the two links recorded in the profile' }).toEqual([beside, inMain].sort());
     expect(run.maws.consoleErrors()).toEqual([]);
@@ -5480,8 +5796,7 @@ test('(file frame, both ways) this build’s window on the peer’s unit mawsd d
     // this build again, on its own mawsd: the tab, shown again, draws the PDF
     const back = await s.launch({ MAWS_HOST_MODE: 'daemon', MAWS_E2E_OPEN_LOG: openLog });
     await s.ready(back.page, (st) => st.daemon !== null, 60_000);
-    await showSession(back.page, id, `session:${address}`);
-    await openSurface(back.page, 'Files');
+    await showSession(back.page, id, `session:${address}`); // the column as it was left, the PDF's tab in it
     await sideTab(sideColumn(back.page), 'report.pdf').click({ timeout: 20_000 });
     const drawn = sideColumn(back.page).locator(`[data-file-viewer][data-path="${pdf}"]`);
     await expect(drawn, 'drawn once a daemon of this build serves').toHaveAttribute('data-frame', 'pdf', { timeout: 30_000 });

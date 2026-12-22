@@ -4,6 +4,7 @@ import { cardColumnShown, shellGeometry } from './shell-geometry';
 import { shellGeometryOf } from './shell-view';
 import { useLayout } from '../stores/layout';
 import { A, mainShowing, ref, resetPanelStores } from '../test-support/panel';
+import { showing } from '../test-support/spaces';
 
 const regions = { ...LAYOUT_DEFAULTS.regions, sidebar: { ...LAYOUT_DEFAULTS.regions.sidebar, width: 240 } };
 const AUTO = { wide: null, narrow: null }; // UX wave U8b: neither width dragged
@@ -29,7 +30,7 @@ describe('the optional surface geometry', () => {
   });
   it('opens an artifact surface at the narrow automatic width while reading tools alone earn wide defaults', () => {
     resetPanelStores();
-    useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [ref('artifacts:aaaaaaaa')], activeTabId: 'artifacts:aaaaaaaa' }]]) });
+    useLayout.setState({ ...showing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [ref('artifacts:aaaaaaaa')], activeTabId: 'artifacts:aaaaaaaa' }]]) });
     const state = useLayout.getState();
     expect(shellGeometryOf(state, 1440).panel).toBe(360);
     for (const tool of ['review', 'files', 'browser', 'terminal']) { // UX wave U8b, Addendum 6: a terminal opens wide
@@ -42,7 +43,7 @@ describe('the optional surface geometry', () => {
   it('a page decides no size: the geometry is the one of the tabs behind it', () => {
     for (const page of [{ kind: 'projects' }, { kind: 'customize', view: 'mine', show: 'plugins' }, { kind: 'library' }] as const) {
       resetPanelStores();
-      useLayout.setState({ main: mainShowing(A) });
+      useLayout.setState({ ...showing(mainShowing(A)) });
       const state = useLayout.getState();
       for (const tool of ['background', 'browser']) {
         const id = `${tool}:aaaaaaaa`;

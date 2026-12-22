@@ -26,7 +26,7 @@
 //   one gesture; a table's cell edited by a double-click, Tab to the next; single clicks through a group (P7).
 // - P4-B2 K6: the Edit menu's Undo and Redo, clicked by id, undo and redo a nudge on the stage and only the field's own
 //   typing in the inspector.
-import { mainTab, openArtifactInPanel, openSurface, pinSurfaceForSessions, sideGroup } from './support/shell';
+import { mainTab, openArtifactReplicaInPanel, sideGroup } from './support/shell';
 import { loadavg } from 'node:os';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { benchDeckFiles } from '../src/artifacts/slides/fixtures/bench';
@@ -211,26 +211,18 @@ test('a deck in the panel and a main tab: two replicas, the filmstrip’s gestur
   const id = await createDeck(page, 'Q3 review', FILES);
   expect(await order(page, id)).toEqual(['cover', 'plan', 'layer', 'quiet', 'broken', 'tokens']);
 
-  // a chat shown, so the panel takes tools; its Artifacts tool pinned, so it stays while a main tab shows the deck
+  // a chat shown, whose space holds both: the deck's own tab in the main area, and the Artifacts tool's record beside it
   const project = await ok<{ name: string }>(page, 'session.projects.add', { directory: repo.root });
   await openProject(page, project.name);
   await newChatIn(page, project.name);
   const panel = page.locator('[data-region="panel"]');
-  await openArtifactInPanel(page, id);
+  await openArtifactReplicaInPanel(page, id);
   const inPanel = panel.locator(`[data-deck-artifact="${id}"]`);
   await expect(inPanel.locator('[data-deck-editor]')).toBeVisible({ timeout: 15_000 });
   await expect(panel.getByRole('button', { name: 'Mark up', exact: true })).toBeVisible(); // the stage is the tab's Mark-up surface
-  await pinSurfaceForSessions(page, 'Artifacts');
-  await panel.getByRole('button', { name: 'Move to tab' }).click();
+  await mainTab(page, 'Q3 review').click();
   const inMain = page.locator(`[data-region="main"] [data-deck-artifact="${id}"]`);
   await expect(inMain.locator('[data-deck-editor]')).toBeVisible({ timeout: 15_000 });
-  // Move to tab moves the deck (P3-F wave S, F16): with no session shown, the pinned tab is picked again, back on its
-  // list. Opened from it again, it is the panel's replica beside the main tab's (the parent's Decision Log 8).
-  await openSurface(page, 'Artifacts');
-  await expect(inPanel).toHaveCount(0);
-  await panel.getByRole('button', { name: 'All', exact: true }).click();
-  await panel.locator(`[data-artifact-row][data-artifact-id="${id}"]`).click();
-  await expect(inPanel.locator('[data-deck-editor]')).toBeVisible({ timeout: 15_000 });
   await expect(mainTab(page, 'Q3 review')).toHaveAttribute('aria-selected', 'true');
   const saved = inMain.locator('.deck-toolbar [data-editor-toolbar] [data-header-saved]');
   // the word cut (T607): the deck's toolbar reads the one saved wording the other editors' headers read
@@ -404,7 +396,7 @@ test('a deck in the panel at its 280 px minimum: the toolbar wraps by whole cont
   await openProject(page, project.name);
   await newChatIn(page, project.name);
   const panel = page.locator('[data-region="panel"]');
-  await openArtifactInPanel(page, id);
+  await openArtifactReplicaInPanel(page, id); // the tool's record view: the editor's compact form
   const inPanel = panel.locator(`[data-deck-artifact="${id}"]`);
   await expect(inPanel.locator('[data-deck-editor]')).toBeVisible({ timeout: 15_000 });
   await resizePanel(page, 280);

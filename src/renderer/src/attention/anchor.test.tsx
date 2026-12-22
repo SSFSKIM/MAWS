@@ -158,9 +158,9 @@ describe('the surfaces', () => {
 
   // every activation of an owner row goes through the anchor opener, and keeps its way of opening the session
   it.each([
-    ['a click takes the focused pane’s place', (row: HTMLElement) => fireEvent.click(row), false],
-    ['⌘-click opens a tab of its own', (row: HTMLElement) => fireEvent.click(row, { metaKey: true }), true],
-    ['a middle click opens a tab of its own', (row: HTMLElement) => fireEvent(row, new MouseEvent('auxclick', { bubbles: true, button: 1 })), true],
+    ['a click goes to its space', (row: HTMLElement) => fireEvent.click(row), false],
+    ['⌘-click opens it here, beside what is shown', (row: HTMLElement) => fireEvent.click(row, { metaKey: true }), true],
+    ['a middle click opens it here, beside what is shown', (row: HTMLElement) => fireEvent(row, new MouseEvent('auxclick', { bubbles: true, button: 1 })), true],
   ] as const)('the sidebar’s row: %s and still lands on the mark', async (_name, activate, kept) => {
     const other = nine.sessions.find((r) => r.appId !== APP)!.appId as AppSessionId;
     act(() => useLayout.getState().openSession(other));

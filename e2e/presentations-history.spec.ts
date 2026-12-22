@@ -17,7 +17,7 @@
 //   showing offers the pill with the count; opening it shows the comparison since the last view.
 // The second case is M8's bound: the preview of a 3-month-old version of S7a's heavy deck (the soak's own states, read
 // from MAWS_DECK_HISTORY's export) ≤ 1,000 ms through the editor's whole path, the 1-minute load printed beside it.
-import { openArtifactInPanel, openSurface, pinSurfaceForSessions } from './support/shell';
+import { mainTab, openArtifactReplicaInPanel } from './support/shell';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -412,24 +412,18 @@ test('a live editor and a version’s preview of one deck in one window each dra
   const monoRef = await upload('lab-mono.woff2', 'KaTeX_Typewriter-Regular.woff2');
   await seam(page, 'seed', id, faceDeck(serifRef));
 
-  // the deck in the panel's Artifacts tool beside a chat, pinned, then moved to a main tab (Move to tab, P3-F wave S,
-  // F16) and opened from the pinned tab's list again: two replicas (the parent's Decision Log 8)
+  // the deck in a tab of its own and in the Artifacts tool beside it, in a chat's space: two replicas (the parent's
+  // Decision Log 8)
   const project = await ok<{ name: string }>(page, 'session.projects.add', { directory: repo.root });
   await openProject(page, project.name);
   await newChatIn(page, project.name);
   const panel = page.locator('[data-region="panel"]');
-  await openArtifactInPanel(page, id);
+  await openArtifactReplicaInPanel(page, id);
   const inPanel = panel.locator(`[data-deck-artifact="${id}"]`);
   await expect(inPanel.locator('[data-deck-editor]')).toBeVisible({ timeout: 15_000 });
-  await pinSurfaceForSessions(page, 'Artifacts');
-  await panel.getByRole('button', { name: 'Move to tab' }).click();
+  await mainTab(page, 'Face lab').click();
   const inMain = page.locator(`[data-region="main"] [data-deck-artifact="${id}"]`);
   await expect(inMain.locator('[data-deck-editor]')).toBeVisible({ timeout: 15_000 });
-  await openSurface(page, 'Artifacts');
-  await expect(inPanel).toHaveCount(0);
-  await panel.getByRole('button', { name: 'All', exact: true }).click();
-  await panel.locator(`[data-artifact-row][data-artifact-id="${id}"]`).click();
-  await expect(inPanel.locator('[data-deck-editor]')).toBeVisible({ timeout: 15_000 });
 
   // fix wave 3: the Theme's Body face set to the uploaded family, so text reading the body token asks for it too
   await deckAction(page, 'Theme');

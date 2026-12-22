@@ -1,14 +1,11 @@
-// A session tab's place (UX wave U13a; its section's "How a tab names its place", A9): the sidebar row the session sits
-// under (`sessionRow`), named as the sidebar names it, and for a session on another machine that machine as the sidebar
-// marks it (`@<name>`). Places are drawn only while the strip's session tabs, both panes together, are in more than one
-// place, so a strip of one project on this Mac repeats nothing (l7-shell-05) and a mixed strip names every session's.
-import type { TabRef } from '@shared/ipc/schema/layout';
+// Where a session sits (UX wave U13a; its section's "How a tab names its place", A9): the sidebar row it is under
+// (`sessionRow`), named as the sidebar names it, and for a session on another machine that machine as the sidebar marks it
+// (`@<name>`). Another session's conversation in this one's space says it (session tabs, 2026-12-22, Binding 4).
+import type { AppSessionId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { useSessionRows } from '../keymap/actions-runtime';
-import { useLayout } from '../stores/layout';
-import { allTabs } from '../stores/layout-model';
 import { useMachines } from '../stores/machines';
 import { machineName, machineOfRow, rowName, selectOrgIndex, type OrgIndex, type RowKey } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
@@ -27,19 +24,11 @@ function placeOf(row: RowKey | null | undefined, machine: MachineRef, local: Mac
   return mark === null ? name : `${name} ${mark}`;
 }
 
-/** Each session tab's place, by tab id, while the strip's session tabs are in more than one place; else null. */
-export function useStripPlaces(): ReadonlyMap<string, string> | null {
-  const main = useLayout((s) => s.main);
+/** The place of a session, or null for none. */
+export function useSessionPlace(appSessionId: AppSessionId): string | null {
   const local = ipc.localMachine;
   const index = useWhileShown(sessionsStore, (s) => selectOrgIndex(s, local));
   const machines = useMachines((s) => s.machines);
-  const sessionTabs = allTabs(main).filter((tab): tab is Extract<TabRef, { kind: 'session' }> => tab.kind === 'session');
-  const rows = useSessionRows(sessionTabs.map((tab) => tab.appSessionId));
-  const nameOf = (machine: MachineRef) => machineName(machines, machine, local);
-  const places = new Map<string, string>();
-  sessionTabs.forEach((tab, i) => {
-    const place = placeOf(rows[i], machineOf(tab.appSessionId), local, index, nameOf);
-    if (place !== null) places.set(tab.id, place);
-  });
-  return new Set(places.values()).size > 1 ? places : null;
+  const [row] = useSessionRows([appSessionId]);
+  return placeOf(row, machineOf(appSessionId), local, index, (machine) => machineName(machines, machine, local));
 }

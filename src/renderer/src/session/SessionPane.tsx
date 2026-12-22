@@ -72,7 +72,7 @@ export function SessionPane({ appSessionId, paneIndex, compact = false }: { appS
   useReaderPane(appSessionId); // board 525
   const cantRead = useCantRead(appSessionId); // board 525
   const envelope = useRef<HTMLDivElement>(null);
-  return <div ref={envelope} className="h-full min-h-0 min-w-0"><SurfaceViewportProvider element={envelope}>
+  return <div ref={envelope} data-conversation={appSessionId} className="h-full min-h-0 min-w-0"><SurfaceViewportProvider element={envelope}>
     {cantRead ? <CantReadPane appSessionId={appSessionId} /> : record || remote ? <StartedPane appSessionId={appSessionId} record={record ?? null} paneIndex={paneIndex} compact={compact} /> : remoteB ? <OpeningRemotePane appSessionId={appSessionId} /> : <UnstartedPane appSessionId={appSessionId} paneIndex={paneIndex} compact={compact} />}
   </SurfaceViewportProvider></div>;
 }

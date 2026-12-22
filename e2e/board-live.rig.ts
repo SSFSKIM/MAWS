@@ -101,6 +101,7 @@ import type { MawsLaunch } from './support/launch';
 import { holdOne, startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
 import { mawsJournal, metaRows, outUsers, spawnRows } from './support/sheet-live-maws';
+import { menu } from './support/menu';
 import { activeMainTab, backToTabs, mainTabs, pageTitle, showSessionCards } from './support/shell';
 import { addressed } from './support/address';
 import { newChatIn, showView, sidebarOf, sidebarRow, waitingRow } from './support/sidebar';
@@ -724,8 +725,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       // the empty chat this check opened, closed: the project's "+" would bring it forward for a later session's start
       await backToTabs(p);
       const otherTab = mainTabs(p).locator(`[role="tab"][data-tab-id="session:${await addressed(p, other.id)}"]`);
-      await otherTab.hover();
-      await otherTab.getByRole('button', { name: /^Close / }).click();
+      await expect(otherTab).toHaveAttribute('aria-selected', 'true');
+      await menu(made.maws!.app, 'tab.close');
       await expect(otherTab, 'the empty chat closed').toHaveCount(0, { timeout: 15_000 });
       return {
         rows: Object.keys(tasks).length,

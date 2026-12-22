@@ -10,7 +10,7 @@ import { record } from '../../../../test/support/builders';
 import { registerShellActions } from '../app/shell-actions';
 import { Shell } from '../app/Shell';
 import { registerSlot, resetSlots } from '../app/slots';
-import { createSession, registerCloseGuard, registerEmptyChats, registerSessionCreator, registerUnstartedTitle, runAction } from '../keymap/actions-runtime';
+import { createSession, registerCloseGuard, registerSessionCreator, registerUnstartedTitle, runAction } from '../keymap/actions-runtime';
 import { connectKeys } from '../keymap/dispatcher';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
@@ -19,8 +19,7 @@ import { accessibleDescription } from '../test-support/accessible-text';
 import { useSessions } from '../stores/sessions';
 import { installResizeObserver } from '../test-support/resize';
 import { fillStores, pageScenario, openInSidebar, resetShellStores, scenarioFile } from '../test-support/shell-stores';
-import { PINNED_HINT } from './Tab';
-import { TAB_DRAG_TYPE } from './TabStrip';
+import { TAB_DRAG_TYPE } from '../shell/transfer';
 
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -76,11 +75,12 @@ function layOut(strip: HTMLElement) {
     });
 }
 
+// Three tabs in one row: Charter's own chat, and two more conversations in its space, the last in front.
 function openThree() {
   act(() => {
-    useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' });
-    useLayout.getState().openSession(idOf('Fix sidebar drag'), { how: 'tab' });
-    useLayout.getState().openSession(idOf('Quota reset recovery'), { how: 'tab' });
+    useLayout.getState().openSession(idOf('Charter + research'));
+    useLayout.getState().openSession(idOf('Fix sidebar drag'), { here: true });
+    useLayout.getState().openSession(idOf('Quota reset recovery'), { here: true });
   });
 }
 
@@ -134,9 +134,9 @@ describe('tab strip reorders, closes, reopens', () => {
     expect(within(main()).getByRole('dialog', { name: 'Overview' })).toBeTruthy();
   });
 
-  // I2: a click shows the session in place of the focused pane's (⌘⇧T brings the replaced one back); ⌘-click and a
-  // middle-click open a tab of its own; a session open anywhere is activated.
-  it('a sidebar click replaces the active session tab, ⌘-click and a middle-click open a new one, an open session is activated', async () => {
+  // Session tabs, Binding 5 (it supersedes I2's replacement): a click goes to the session's space, which holds its own
+  // tabs; ⌘-click and a middle-click open the session here, as a tab of the space shown, once.
+  it('a sidebar click goes to the session’s space, ⌘-click and a middle-click open it as a tab here, one that is here already is activated', async () => {
     const user = userEvent.setup();
     render(<Shell />);
     await user.click(sidebarRow('Charter + research'));
@@ -144,52 +144,57 @@ describe('tab strip reorders, closes, reopens', () => {
     await user.click(sidebarRow('Fix sidebar drag'));
     expect(tabNames()).toEqual(['Fix sidebar drag']);
     expect(selected()).toBe('Fix sidebar drag');
-    await act(async () => runAction('tab.reopen'));
-    expect(tabNames()).toEqual(['Fix sidebar drag', 'Charter + research']);
-    await user.click(sidebarRow('Fix sidebar drag'));
-    expect(tabNames()).toEqual(['Fix sidebar drag', 'Charter + research']);
-    expect(selected()).toBe('Fix sidebar drag');
     await user.keyboard('{Meta>}');
     await user.click(sidebarRow('Sidebar interaction pass'));
     await user.keyboard('{/Meta}');
-    expect(tabNames()).toEqual(['Fix sidebar drag', 'Sidebar interaction pass', 'Charter + research']);
+    expect(tabNames()).toEqual(['Fix sidebar drag', 'Sidebar interaction pass']);
     fireEvent(sidebarRow('Workstation north star'), new MouseEvent('auxclick', { bubbles: true, button: 1 }));
-    expect(tabNames()).toEqual(['Fix sidebar drag', 'Sidebar interaction pass', 'Workstation north star', 'Charter + research']);
+    expect(tabNames()).toEqual(['Fix sidebar drag', 'Sidebar interaction pass', 'Workstation north star']);
     expect(selected()).toBe('Workstation north star');
+    fireEvent(sidebarRow('Sidebar interaction pass'), new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+    expect(tabNames(), 'once in a space').toEqual(['Fix sidebar drag', 'Sidebar interaction pass', 'Workstation north star']);
+    expect(selected()).toBe('Sidebar interaction pass');
   });
 
-  // E11 F2b (plan 2.5; owner decision 2): whatever the main tab shows, a click puts the session in its place; a pin, which
-  // the tab shows as a pin saying what it does, keeps it.
-  it('a sidebar click replaces a tab of no session too; a pinned tab shows its pin with its meaning and stays', async () => {
+  // Session tabs, Binding 2: nothing of a space goes when another is shown (before, a click took the place of what was in front)
+  it('a sidebar click leaves what the space before it holds, of whatever kind, and the way back shows it as it was', async () => {
     const user = userEvent.setup();
     render(<Shell />);
     act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
     expect(tabNames()).toEqual(['Diagnostics']);
-    await user.click(sidebarRow('Fix sidebar drag'));
-    expect(tabNames()).toEqual(['Fix sidebar drag']);
-    act(() => useLayout.getState().togglePinned('session:' + idOf('Fix sidebar drag')));
-    const pin = within(tab('Fix sidebar drag')).getByRole('img', { name: 'Pinned' });
-    expect(accessibleDescription(tab('Fix sidebar drag')), 'the pin’s meaning is the tab’s tip and description (ticket 815)').toBe(PINNED_HINT);
-    expect(pin.querySelector('svg')).not.toBeNull();
+    await user.click(sidebarRow('Workstation north star'));
+    expect(tabNames()).toEqual(['Workstation north star']);
+    act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
     await user.click(sidebarRow('Charter + research'));
-    expect(tabNames()).toEqual(['Fix sidebar drag', 'Charter + research']);
+    expect(tabNames()).toEqual(['Charter + research']);
+    await user.click(sidebarRow('Workstation north star'));
+    expect(tabNames()).toEqual(['Workstation north star', 'Diagnostics']);
+    expect(selected()).toBe('Diagnostics');
+    act(() => useLayout.getState().goTo(null));
+    expect(tabNames(), 'the home space').toEqual(['Diagnostics']);
   });
 
-  // U13a (A9): in a strip that mixes projects, a session tab names its place as its secondary text
-  it('shows the session glyph on its tab and, in a strip of two projects, its project as its secondary text', () => {
+  // "The chat's tab reads the session's title with its status mark"; which project a guest is of, its header says (Binding 4)
+  it('a conversation’s tab has the session’s status mark and its title, a guest’s its project in the header over it', () => {
     useMachines.setState({ loaded: new Set([TEST_MACHINE]) }); // a session's row is known once its machine has answered
     offs.push(() => useMachines.setState({ loaded: new Set() }));
     render(<Shell />);
     openThree();
-    const fix = tab('Fix sidebar drag · MAWS');
+    const fix = tab('Fix sidebar drag');
     expect(within(fix).getByRole('img', { name: 'Needs approval' }).textContent).toBe('◐');
-    expect(within(fix).getByText('MAWS').tagName).toBe('SMALL');
+    act(() => fix.click());
+    expect(within(main().querySelector<HTMLElement>('[data-guest-header]')!).getByText('MAWS')).toBeTruthy();
   });
 
-  // W5: no tab is permanent any more; closing the last one leaves the empty pane, where ⌘W has nothing to close.
-  it('⌘W on the last tab leaves the pane empty, saying "No open tabs", and then does nothing', async () => {
+  // Session tabs, Binding 3: a session's own chat never closes; ⌘W on it goes back to the session shown before, and with none
+  // to the home space, whose empty pane ⌘W has nothing to close in.
+  it('⌘W on a session’s own chat goes back to the session shown before, then to an empty pane saying "No open tabs", and then does nothing', async () => {
     render(<Shell />);
     act(() => useLayout.getState().openSession(idOf('Charter + research')));
+    act(() => useLayout.getState().openSession(idOf('Fix sidebar drag')));
+    await act(async () => runAction('tab.close'));
+    expect(tabNames()).toEqual(['Charter + research']);
+    act(() => useLayout.setState({ recent: [idOf('Charter + research')] })); // no session shown before it
     await act(async () => runAction('tab.close'));
     expect(tabNames()).toEqual([]);
     expect(within(within(main()).getByRole('tabpanel', { name: 'No open tabs' })).getByRole('button', { name: 'New chat' })).toBeTruthy();
@@ -201,22 +206,23 @@ describe('tab strip reorders, closes, reopens', () => {
   it('⌘W closes the active tab and ⌘⇧T brings it back where it was', async () => {
     render(<Shell />);
     openThree();
-    act(() => useLayout.getState().activateTab(`session:${idOf('Charter + research')}`));
+    act(() => useLayout.getState().activateTab(`session:${idOf('Fix sidebar drag')}`));
     await act(async () => runAction('tab.close'));
-    expect(tabNames()).toEqual(['Fix sidebar drag', 'Quota reset recovery']);
+    expect(tabNames()).toEqual(['Charter + research', 'Quota reset recovery']);
     act(() => runAction('tab.reopen'));
     expect(tabNames()).toEqual(['Charter + research', 'Fix sidebar drag', 'Quota reset recovery']);
-    expect(selected()).toBe('Charter + research');
+    expect(selected()).toBe('Fix sidebar drag');
   });
 
-  it('the close control and a middle-click close a tab', async () => {
+  it('the close control and a middle-click close a tab; the session’s own chat has no close control', async () => {
     const user = userEvent.setup();
     render(<Shell />);
     openThree();
     await user.click(within(tab('Fix sidebar drag')).getByRole('button', { name: 'Close Fix sidebar drag' }));
     expect(tabNames()).not.toContain('Fix sidebar drag');
-    await act(async () => void fireEvent(tab('Charter + research'), new MouseEvent('auxclick', { bubbles: true, button: 1 })));
-    expect(tabNames()).toEqual(['Quota reset recovery']);
+    await act(async () => void fireEvent(tab('Quota reset recovery'), new MouseEvent('auxclick', { bubbles: true, button: 1 })));
+    expect(tabNames()).toEqual(['Charter + research']);
+    expect(within(tab('Charter + research')).queryByRole('button', { hidden: true })).toBeNull();
   });
 
   it('ArrowLeft and ArrowRight move focus along the strip, Enter activates, Delete closes', async () => {
@@ -238,21 +244,23 @@ describe('tab strip reorders, closes, reopens', () => {
   it('Delete keeps focus on a guarded tab until its close succeeds', async () => {
     const user = userEvent.setup();
     let answer = false;
-    offs.push(registerCloseGuard('session', async () => answer));
+    offs.push(registerCloseGuard('diagnostics', async () => answer));
     render(<Shell />);
     openThree();
-    tab('Fix sidebar drag').focus();
+    act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
+    act(() => useLayout.getState().reorderTab('diagnostics', 1)); // with a neighbour on each side
+    tab('Diagnostics').focus();
     await user.keyboard('{Delete}');
-    expect(tabNames()).toContain('Fix sidebar drag');
-    expect(document.activeElement).toBe(tab('Fix sidebar drag'));
+    expect(tabNames()).toContain('Diagnostics');
+    expect(document.activeElement).toBe(tab('Diagnostics'));
     answer = true;
     await user.keyboard('{Delete}');
-    expect(tabNames()).not.toContain('Fix sidebar drag');
-    expect(document.activeElement).toBe(tab('Quota reset recovery')); // the neighbour that took its place
+    expect(tabNames()).not.toContain('Diagnostics');
+    expect(document.activeElement).toBe(tab(selected()!)); // the neighbour that took its place
   });
 
   // With no neighbour to take the closed tab's place, focus would fall to the page and the pane's chords with it.
-  it('Delete on the only tab leaves focus on the empty pane’s Overview button', async () => {
+  it('Delete on the only tab, with no session shown before, leaves focus on the empty pane’s Overview button', async () => {
     const user = userEvent.setup();
     render(<Shell />);
     act(() => useLayout.getState().openSession(idOf('Charter + research')));
@@ -298,14 +306,7 @@ describe('tab strip reorders, closes, reopens', () => {
     });
   });
 
-  it('the strip’s "+" is greyed with "Not available here" while no session creator is registered', () => {
-    render(<Shell />);
-    const plus = within(strips()[0].parentElement!).getByRole('button', { name: 'New chat' }) as HTMLButtonElement;
-    expect([plus.disabled, plus.getAttribute('aria-disabled')], 'greyed, keeping Tab (ticket 815)').toEqual([false, 'true']);
-    expect(accessibleDescription(plus)).toBe('Not available here');
-  });
-
-  it('⌘1…9 select tabs of the focused pane, ⌃Tab and ⌃⇧Tab cycle them', () => {
+  it('⌘1…9 select tabs of the focused pane, ⌥⌘] and ⌥⌘[ step them', () => {
     render(<Shell />);
     openThree();
     act(() => runAction('tab.select', 2));
@@ -314,10 +315,10 @@ describe('tab strip reorders, closes, reopens', () => {
     expect(selected()).toBe('Charter + research');
     act(() => runAction('tab.select', 9));
     expect(selected()).toBe('Charter + research');
-    act(() => runAction('tab.next'));
+    act(() => runAction('tab.stripNext'));
     expect(selected()).toBe('Fix sidebar drag');
-    act(() => runAction('tab.previous'));
-    act(() => runAction('tab.previous'));
+    act(() => runAction('tab.stripPrevious'));
+    act(() => runAction('tab.stripPrevious'));
     expect(selected()).toBe('Quota reset recovery');
   });
 
@@ -354,7 +355,7 @@ describe('tab strip reorders, closes, reopens', () => {
     expect(useLayout.getState().dragging).toBeNull();
   });
 
-  it('dropping a sidebar row onto the strip opens that session there', () => {
+  it('dropping a sidebar row onto the strip opens that session there, as a tab of this space', () => {
     render(<Shell />);
     openThree();
     const strip = strips()[0];
@@ -367,22 +368,12 @@ describe('tab strip reorders, closes, reopens', () => {
     expect(selected()).toBe('Settings idle probe');
   });
 
-  it('pins a tab from its context menu, and pinned tabs lead the strip', async () => {
-    render(<Shell />);
-    openThree();
-    fireEvent.contextMenu(tab('Quota reset recovery'));
-    const menu = await screen.findByRole('menu');
-    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Pin tab' }));
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull()); // the menu closes and hands focus back
-    expect(tabNames()).toEqual(['Quota reset recovery', 'Charter + research', 'Fix sidebar drag']);
-  });
-
   it('"Close tabs to the right" closes the pane’s unpinned tabs after it, and is disabled with none to close', async () => {
     render(<Shell />);
     openThree();
     fireEvent.contextMenu(tab('Quota reset recovery'));
     let menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent).slice(-3)).toEqual(['Close tab', 'Close other tabs', 'Close tabs to the right']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent).slice(-3)).toEqual(['Close', 'Close other tabs', 'Close tabs to the right']);
     expect(within(menu).getByRole('menuitem', { name: 'Close tabs to the right' }).getAttribute('aria-disabled')).toBe('true'); // the last tab
     fireEvent.keyDown(menu, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
@@ -398,7 +389,7 @@ describe('tab strip reorders, closes, reopens', () => {
     act(() => {
       useLayout.getState().togglePinned(`session:${idOf('Charter + research')}`);
       useLayout.getState().togglePinned(`session:${idOf('Fix sidebar drag')}`);
-      useLayout.getState().openSession(idOf('Settings idle probe'), { how: 'tab' });
+      useLayout.getState().openSession(idOf('Settings idle probe'), { here: true });
     });
     expect(tabNames()).toEqual(['Charter + research', 'Fix sidebar drag', 'Quota reset recovery', 'Settings idle probe']);
     fireEvent.contextMenu(tab('Charter + research'));
@@ -410,19 +401,19 @@ describe('tab strip reorders, closes, reopens', () => {
 
   // A10: forty tabs, nothing closed on the owner's behalf; ⌘9 is the ninth, the cycle walks all forty and wraps, the All
   // tabs menu lists every one, and "Close tabs to the right" on the third leaves three, the pinned ones among them.
-  it('forty tabs: ⌘1…9 select the first nine, ⌃Tab walks all forty and wraps, Close tabs to the right on the third leaves three', async () => {
+  it('forty tabs: ⌘1…9 select the first nine, ⌥⌘] walks all forty and wraps, Close tabs to the right on the third leaves three', async () => {
     const forty = Array.from({ length: 40 }, (_, i) => record(at(`app-forty-${i + 1}`), { title: { text: `Tab ${i + 1}`, source: 'user' } }));
     useSessions.setState({ records: new Map(forty.map((r) => [r.appId, r])) });
     const spies = [vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(4000), vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)]; // the row overflows
     offs.push(() => spies.forEach((spy) => spy.mockRestore()));
     render(<Shell />);
-    act(() => forty.forEach((r) => useLayout.getState().openSession(r.appId, { how: 'tab' })));
+    act(() => forty.forEach((r, i) => useLayout.getState().openSession(r.appId, i === 0 ? {} : { here: true })));
     expect(tabNames()).toEqual(forty.map((r) => r.title.text));
     act(() => runAction('tab.select', 9));
     expect(selected()).toBe('Tab 9');
     const visited: (string | null | undefined)[] = [];
     for (let i = 0; i < 40; i++) {
-      act(() => runAction('tab.next'));
+      act(() => runAction('tab.stripNext'));
       visited.push(selected());
     }
     expect(new Set(visited).size).toBe(40);
@@ -562,7 +553,7 @@ describe('the split’s float: the divider', () => {
   function sessionBesideDiagnostics() {
     render(<Shell />);
     act(() => {
-      useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' });
+      useLayout.getState().openSession(idOf('Charter + research'));
       useLayout.getState().openTab({ kind: 'diagnostics' }, { pane: 1 });
     });
     resize(region(), { width: W, height: 800 });
@@ -608,8 +599,10 @@ describe('the split’s float: the divider', () => {
   it('mirrored: a session on the right arms past W − 160, collapses to 0 px on the right, and floats leaving A in place', () => {
     render(<Shell />);
     act(() => {
+      useLayout.getState().openSession(idOf('Charter + research'));
       useLayout.getState().openTab({ kind: 'diagnostics' });
-      useLayout.getState().openSession(idOf('Charter + research'), { split: true });
+      useLayout.getState().activateTab(`session:${idOf('Charter + research')}`);
+      useLayout.getState().splitWithActive(); // the chat to the right of Diagnostics
     });
     resize(region(), { width: W, height: 800 });
     const body = (pane: 0 | 1) => main().querySelector(`[data-pane="${pane}"] [role="tabpanel"]`)?.firstElementChild;
@@ -653,8 +646,10 @@ describe('the split’s float: the divider', () => {
   it('armed on the right, S keeps its last width from its column’s end', () => {
     render(<Shell />);
     act(() => {
+      useLayout.getState().openSession(idOf('Charter + research'));
       useLayout.getState().openTab({ kind: 'diagnostics' });
-      useLayout.getState().openSession(idOf('Charter + research'), { split: true });
+      useLayout.getState().activateTab(`session:${idOf('Charter + research')}`);
+      useLayout.getState().splitWithActive(); // the chat to the right of Diagnostics
     });
     resize(region(), { width: W, height: 800 });
     const bodyS = main().querySelector<HTMLElement>('[data-pane="1"] > [role="tabpanel"]')!;
@@ -668,8 +663,8 @@ describe('the split’s float: the divider', () => {
   it('with two sessions the squeezed one floats and the other keeps its slot without remounting', () => {
     render(<Shell />);
     act(() => {
-      useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' });
-      useLayout.getState().openSession(idOf('Fix sidebar drag'), { split: true });
+      useLayout.getState().openSession(idOf('Charter + research'));
+      useLayout.getState().openSession(idOf('Fix sidebar drag'), { here: { place: 'main', pane: 1 } });
     });
     resize(region(), { width: W, height: 800 });
     const body = (pane: 0 | 1) => main().querySelector(`[data-pane="${pane}"] [role="tabpanel"]`)?.firstElementChild;
@@ -802,42 +797,6 @@ describe('unstarted sessions', () => {
     expect(within(screen.getByRole('banner')).getByText('New chat')).toBeTruthy();
   });
 
-  it('the strip’s "+" opens an unstarted tab in its pane, in the current project', async () => {
-    useMachines.setState({ loaded: new Set([TEST_MACHINE]) }); // U13a: the current project is the session in front's
-    offs.push(() => useMachines.setState({ loaded: new Set() }));
-    const asked: (ProjectId | null)[] = [];
-    offs.push(registerSessionCreator(async (projectId) => (asked.push(projectId), NEW)));
-    const user = userEvent.setup();
-    render(<Shell />);
-    await user.click(within(strips()[0].parentElement!).getByRole('button', { name: 'New chat' }));
-    expect(asked).toEqual([null]); // an empty pane has no session to take a project from
-    expect(selected()).toBe('New chat');
-    await act(async () => runAction('tab.close'));
-    act(() => useLayout.getState().openSession(idOf('Quota reset recovery')));
-    await user.click(within(strips()[0].parentElement!).getByRole('button', { name: 'New chat' }));
-    expect(asked).toEqual([null, at('proj-codex-somersault')]);
-    expect(selected()).toBe('New chat');
-  });
-
-  // U13a (A3): the strip's "+" is New chat with its pane, so an empty chat in the other pane comes over instead of a second
-  it('the strip’s "+" brings an empty chat of the other pane over to its own, and makes none', async () => {
-    const asked: (ProjectId | null)[] = [];
-    offs.push(registerSessionCreator(async (projectId) => (asked.push(projectId), NEW)));
-    const EMPTY = at('app-empty-1' as AppSessionId);
-    offs.push(registerEmptyChats({ isEmpty: (id) => id === EMPTY, discard: async () => true }));
-    const user = userEvent.setup();
-    render(<Shell />);
-    act(() => {
-      useSessions.getState().addUnstarted(EMPTY, { projectId: null, createdAt: '2026-11-12T09:00:00.000Z' });
-      useLayout.getState().openTab({ kind: 'session', appSessionId: EMPTY });
-      useLayout.getState().openSession(idOf('Quota reset recovery'), { split: true });
-    });
-    await user.click(within(strips()[1].parentElement!).getByRole('button', { name: 'New chat' }));
-    expect(asked).toEqual([]);
-    expect(currentSet(useLayout.getState().main).panes.map((p) => p.tabs.map((t) => t.id))).toEqual([[`session:${idOf('Quota reset recovery')}`, `session:${EMPTY}`]]);
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ appSessionId: EMPTY });
-  });
-
   it('a record arriving for the id turns the tab into the session’s ordinary tab', async () => {
     render(<Shell />);
     await act(() => createSession(MAWS));
@@ -883,27 +842,20 @@ describe('unstarted sessions', () => {
     expect(useSessions.getState().unstarted.has(NEW)).toBe(false);
   });
 
-  // I2: a sidebar click while an unstarted tab is shown passes that tab's guard first, as a close would.
-  it('a sidebar click on a shown unstarted tab opens the session beside it, then asks its guard: true drops the tab without a reopen entry, false keeps it', async () => {
-    let answer = false;
-    const guard = vi.fn<(ref: TabRef) => Promise<boolean>>(async () => answer);
+  // Session tabs, Binding 2 and "A new chat is a space from the start": going to another session closes nothing, so no guard is
+  // asked; the chat stands in its own space, as it was left.
+  it('a sidebar click with an unstarted chat shown asks nothing and drops nothing: the chat keeps its space', async () => {
+    const guard = vi.fn<(ref: TabRef) => Promise<boolean>>(async () => false);
     offs.push(registerCloseGuard('session', guard));
     const user = userEvent.setup();
     render(<Shell />);
     await act(() => createSession(MAWS));
     await user.click(sidebarRow('Charter + research'));
-    expect(tabNames()).toEqual(['New chat', 'Charter + research']); // shown at once, the draft beside it
-    expect(selected()).toBe('Charter + research');
-    expect(guard).toHaveBeenCalledWith(expect.objectContaining({ kind: 'session', appSessionId: NEW }));
-    await act(async () => {});
-    expect(tabNames()).toEqual(['New chat', 'Charter + research']); // declined: the draft stays
-    act(() => useLayout.getState().activateTab(`session:${NEW}`));
-    answer = true;
-    await user.click(sidebarRow('Fix sidebar drag'));
-    expect(selected()).toBe('Fix sidebar drag');
-    await waitFor(() => expect(tabNames()).toEqual(['Fix sidebar drag', 'Charter + research']));
-    expect(useSessions.getState().unstarted.has(NEW)).toBe(false);
-    expect(useLayout.getState().main.closedTabs).toEqual([]);
+    expect(tabNames()).toEqual(['Charter + research']);
+    expect(guard).not.toHaveBeenCalled();
+    expect(useSessions.getState().unstarted.has(NEW)).toBe(true);
+    act(() => useLayout.getState().goTo(NEW));
+    expect(tabNames()).toEqual(['New chat']);
   });
 
   it('a guard for one kind leaves the other kinds closing at once', async () => {
@@ -956,21 +908,24 @@ describe('before the layout has hydrated', () => {
       for (const key of ['regions', 'main.tabs', 'panel.pinned']) await layoutMain.reply('layout.get', { value: key === 'main.tabs' ? persisted : null });
       await hydrating;
     });
-    expect(tabNames()).toEqual(['Diagnostics', 'Charter + research']);
+    // Binding 8: a saved tab of no session is the home space's, and nothing saved is dropped
+    expect(tabNames()).toEqual(['Charter + research']);
     expect(selected()).toBe('Charter + research');
+    act(() => useLayout.getState().goTo(null));
+    expect(tabNames()).toEqual(['Diagnostics']);
   });
 });
 
-// ⌃Tab is a renderer-sink, pane-scoped chord: it cycles the pane that owns the focused element, and only from an element
-// that may take it (a tab, a card), never from text entry, a key sink, a button or under an open menu.
-describe('⌃Tab follows DOM focus', () => {
+// Session tabs, "The rest of the behavior": the tabs of the pane that owns the focused element are stepped by ⌥⌘] and ⌥⌘[;
+// ⌃Tab goes to the session shown before, from wherever the keyboard is.
+describe('stepping follows DOM focus', () => {
   const activeOf = (pane: 0 | 1) => currentSet(useLayout.getState().main).panes[pane]?.activeTabId;
   function splitOpen() {
     act(() => {
-      useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' });
-      useLayout.getState().openSession(idOf('Fix sidebar drag'), { how: 'tab' });
-      useLayout.getState().openSession(idOf('Quota reset recovery'), { split: true });
-      useLayout.getState().openSession(idOf('Sidebar interaction pass'), { how: 'tab' }); // into the focused pane, the new right one
+      useLayout.getState().openSession(idOf('Charter + research'));
+      useLayout.getState().openSession(idOf('Fix sidebar drag'), { here: true });
+      useLayout.getState().openSession(idOf('Quota reset recovery'), { here: { place: 'main', pane: 1 } });
+      useLayout.getState().openSession(idOf('Sidebar interaction pass'), { here: true }); // into the focused pane, the new right one
     });
   }
 
@@ -978,38 +933,45 @@ describe('⌃Tab follows DOM focus', () => {
     offs.push(connectKeys());
   });
 
-  it('with focus on a tab of pane P cycles pane P once, forward and back, the other pane untouched', async () => {
-    const user = userEvent.setup();
+  it('with focus on a tab of pane P, ⌥⌘] steps pane P once, and ⌥⌘[ back, the other pane untouched', () => {
     render(<Shell />);
     splitOpen();
     act(() => useLayout.getState().focusPane(0));
     const before0 = activeOf(0);
     act(() => within(strips()[1]).getByRole('tab', { name: 'Sidebar interaction pass' }).focus());
-    await user.keyboard('{Control>}{Tab}{/Control}');
+    act(() => runAction('tab.stripNext'));
     expect(activeOf(1)).toBe(`session:${idOf('Quota reset recovery')}`);
     expect(activeOf(0)).toBe(before0);
-    await user.keyboard('{Control>}{Shift>}{Tab}{/Shift}{/Control}');
+    act(() => runAction('tab.stripPrevious'));
     expect(activeOf(1)).toBe(`session:${idOf('Sidebar interaction pass')}`);
   });
 
-  it('cycles nothing from text entry in the pane, from a key sink, from a button, or under an open menu', async () => {
+  it('⌃Tab goes to the session shown before and leaves the row as it is, from text entry, a key sink or a button alike', async () => {
     const user = userEvent.setup();
     registerSlotForTest();
     render(<Shell />);
     act(() => {
-      useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' });
-      useLayout.getState().openSession(idOf('Fix sidebar drag'), { how: 'tab' });
+      useLayout.getState().openSession(idOf('Charter + research'));
+      useLayout.getState().openSession(idOf('Quota reset recovery'), { here: true });
+      useLayout.getState().openSession(idOf('Fix sidebar drag'));
     });
-    const start = activeOf(0);
-    for (const label of ['pane scratch', 'terminal input', 'composer input']) {
-      act(() => screen.getByLabelText(label).focus());
+    for (const from of [() => screen.getByLabelText('pane scratch'), () => screen.getByLabelText('terminal input'), () => screen.getByLabelText('composer input'), () => document.querySelector<HTMLElement>('[data-region="sidebar"] button')!]) {
+      act(() => useLayout.getState().goTo(idOf('Fix sidebar drag')));
+      act(() => from().focus());
       await user.keyboard('{Control>}{Tab}{/Control}');
-      expect(activeOf(0), label).toBe(start);
+      expect(useLayout.getState().shown).toBe(idOf('Charter + research'));
+      expect(activeOf(0), 'as it was left').toBe(`session:${idOf('Quota reset recovery')}`);
     }
-    act(() => within(tab('Fix sidebar drag')).getByRole('button', { hidden: true }).focus());
-    await user.keyboard('{Control>}{Tab}{/Control}');
-    expect(activeOf(0)).toBe(start);
+  });
 
+  it('⌃Tab goes nowhere under an open menu', async () => {
+    const user = userEvent.setup();
+    render(<Shell />);
+    act(() => {
+      useLayout.getState().openSession(idOf('Quota reset recovery'));
+      useLayout.getState().openSession(idOf('Charter + research'));
+      useLayout.getState().openSession(idOf('Fix sidebar drag'), { here: true });
+    });
     const menu = document.createElement('div');
     menu.setAttribute('role', 'menu');
     menu.dataset.state = 'open';
@@ -1017,19 +979,18 @@ describe('⌃Tab follows DOM focus', () => {
     act(() => tab('Fix sidebar drag').focus());
     await user.keyboard('{Control>}{Tab}{/Control}');
     menu.remove();
-    expect(activeOf(0)).toBe(start);
+    expect(useLayout.getState().shown).toBe(idOf('Charter + research'));
+    expect(activeOf(0)).toBe(`session:${idOf('Fix sidebar drag')}`);
   });
 
-  it('runAction(tab.next) from inside a terminal key sink (C9’s forwarding) cycles the focused pane once', () => {
+  it('runAction(tab.next) with no key held (the menu, a terminal’s forwarding) goes to the session shown before, once', () => {
     registerSlotForTest();
     render(<Shell />);
-    act(() => {
-      useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' });
-      useLayout.getState().openSession(idOf('Fix sidebar drag'), { how: 'tab' });
-    });
+    act(() => useLayout.getState().openSession(idOf('Charter + research')));
+    act(() => useLayout.getState().openSession(idOf('Fix sidebar drag')));
     act(() => screen.getByLabelText('terminal input').focus());
     act(() => runAction('tab.next'));
-    expect(activeOf(0)).toBe(`session:${idOf('Charter + research')}`); // wraps from the last tab, once
+    expect(useLayout.getState().shown).toBe(idOf('Charter + research'));
   });
 });
 

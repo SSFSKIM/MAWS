@@ -21,8 +21,9 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { scratchProject } from './support/maws-tools'; // P5 O6 M2: the upgrade scene's indexed sessions
 import { slashPaletteMovesNothing } from './support/palette-geometry';
 import { END_ROW } from './support/request-keys'; // UX wave U1b
+import { drag } from './support/drag';
 import { closeProject, listHeading, needsRow, openProject, projectLine, projectRow, showProjectList, showView, sidebarRow } from './support/sidebar';
-import { activeMainTab, backToTabs, mainTab, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, settingsDialog, sidebarFooter, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
+import { activeMainTab, backToTabs, closeSideTab, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, settingsDialog, sideColumn, sidebarFooter, sideTab, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
 import { emptyPaneOverview, expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
 import { expectDrawn } from './support/screen-reader-only';
 
@@ -34,8 +35,9 @@ const SHELL_ENV = {
 };
 
 // The scenario's sessions (test/fixtures/shell/nine-sessions.json).
-// UX2 l7-05, as U13a draws it: a strip of one place names no place on its tabs; the title-bar chip names the project of
-// the session in front.
+// The row of the shown session's tabs (session tabs, 2026-12-22); a split names its two "Left pane tabs" and "Right pane tabs".
+const MAIN_TABS = 'Main space tabs';
+const FIX_ID = 'app-3eb04b84';
 const CHARTER = 'app-9a1d4262';
 const FIX = 'Fix sidebar drag';
 // A session with a transcript and no request at launch (its read-only request comes at 3000 on the manual clock), so its
@@ -122,6 +124,8 @@ test('a layout from before O6 comes back after the upgrade, addressed, and a thi
       const session = { id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false };
       const file = { id: `file:${notes}`, kind: 'file', path: notes, line: null, appSessionId: id, pinned: false };
       const set = { panes: [{ tabs: [session, file], activeTabId: session.id }], focusedPane: 0, splitRatio: 0.5 };
+      // that build knew no spaces (session tabs, 2026-12-22): what this launch wrote of them goes
+      for (const key of (await keys(page)).filter((key) => key.startsWith('space'))) value(await invoke(page, 'layout.set', { key: key as never, value: null }));
       value(await invoke(page, 'layout.set', { key: 'main.tabs', value: { version: 2, current: project, sets: { [project]: set }, closedTabs: [] } }));
       value(await invoke(page, 'layout.set', { key: `panel.${id}` as never, value: PANEL }));
       const doc = { type: 'doc', attrs: { attachments: [] }, content: [{ type: 'paragraph', content: [{ type: 'text', text: DRAFT }] }] };
@@ -156,6 +160,8 @@ test('a layout from before O6 comes back after the upgrade, addressed, and a thi
         { id: `session:${address}`, appSessionId: address, machine: undefined },
         { id: `file:${ref}:${notes}`, appSessionId: address, machine: ref },
       ]);
+      // session tabs (2026-12-22, Binding 8): what one strip held is the session's own space, the file with it
+      await expect.poll(async () => JSON.stringify(await get(page, `space.${address}`)), { message: 'the session’s space is written' }).toContain(notes);
       await page.waitForTimeout(1000); // past the write delay: whatever this launch writes is written
       written = await held(page);
       expect(second.consoleErrors()).toEqual([]);
@@ -181,23 +187,24 @@ test('a layout from before O6 comes back after the upgrade, addressed, and a thi
   }
 });
 
-// U13a (O-01, A1, A8, A9; the UX wave's U13, which amends I3 and W12 of 2026-10-01 and P3-F wave S's F17, 2026-11-12):
-// one strip for everything open. Sessions of two projects sit in one strip; a click on a project's row
-// opens or closes the row and changes no tab; a plain click on a session of the other project still
-// replaces the tab in front (I2) and ⌘⇧T brings it back beside the one that took its place; ⌘1–9 count over the whole
-// pane. In a strip of one place no tab names it; once places mix, every session tab names its place after its title.
-// The word cut (W4) took the title bar's project chip: the tab in front names its place once places mix, and the
-// palette's project row is the reveal that creates nothing. The
-// stored `main.tabs` is version 3 with the one set `none` (UC-14). Two screenshots for the owner's look: the title bar
-// with the mixed strip, and the same strip at a narrow window, where each tab's place gives way before its
-// title (CSS only: no unit test can measure it, so the scene also holds that a truncated title has no place drawn).
-test('one strip: a project row changes no tab, ⌘1 counts over the pane, tabs name their place once places mix, the palette reveals a row', async () => {
+// Session tabs (docs/doperpowers/specs/2026-12-22-session-tabs-design.md, Bindings 2, 4 and 5): the row of tabs is the shown
+// session's. Another session opened on purpose is a tab of it, once, whatever project it is of; its tab reads its title
+// alone, and the line above its conversation says its project and leads to its own space. The sidebar marks the session the
+// space belongs to, never a guest. A click on a project's row opens or closes the row and changes no tab (UX wave U13a);
+// ⌘1–9 count over the row; a plain click on a session goes to its own space, where nothing is replaced, and coming back
+// shows the row as it was left. The word cut (W4) took the title bar's project chip, and the palette's project row is the
+// reveal that creates nothing. The stored `main.tabs` stays version 3 with the one set `none` (UC-14), for the build before.
+// Two pictures for the owner's look: the title bar with the row, at a wide and at a narrow window.
+test('a session’s row of tabs: a project row changes none, ⌘1 counts over it, a guest names its project above its chat, a click goes to a session’s own space', async () => {
+  test.setTimeout(120_000);
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { app, page } = maws;
-    const chip = page.getByRole('banner').locator('[data-toolbar-project]');
-    // the place of the tab in front, as the strip draws it once places mix (the word cut, W4: where the chip named it)
-    const frontPlace = () => page.getByRole('tablist', { name: 'Open tabs' }).locator('[role="tab"][aria-selected="true"] [data-tab-place]');
+    const banner = page.getByRole('banner');
+    const chip = banner.locator('[data-toolbar-project]');
+    const labels = () => tabLabels(page, MAIN_TABS);
+    const front = () => selectedTab(page, MAIN_TABS);
+    const guestHeader = page.locator('[data-region="main"] [data-guest-header]');
     const toggleRow = async (name: string) => {
       await showProjectList(page);
       const row = projectRow(page, name);
@@ -207,54 +214,64 @@ test('one strip: a project row changes no tab, ⌘1 counts over the pane, tabs n
     };
     await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
 
-    // one project's sessions: no tab names its place, and the title bar draws no project chip (the word cut, W4); the
-    // strip that took the chip's room takes clicks, not window drags
+    // the title bar draws no project chip (the word cut, W4); the row that took the chip's room takes clicks, not window drags
     await (await sidebarRow(page, FIX)).click();
+    await expect.poll(labels).toEqual([FIX]);
+    await expect(guestHeader, 'a session’s own chat has no line above it').toHaveCount(0);
     await (await sidebarRow(page, SIP)).click({ modifiers: ['Meta'] });
-    await expect.poll(() => tabLabels(page, 'Open tabs')).toEqual([FIX, SIP]);
+    await expect.poll(labels).toEqual([FIX, SIP]);
     await expect(chip, 'W4: no project chip').toHaveCount(0);
-    await expect(page.getByRole('tablist', { name: 'Open tabs' }).locator('..')).toHaveCSS('-webkit-app-region', 'no-drag');
-    await expect(page.getByRole('banner').getByRole('button', { name: /^(Reveal|Show) .* in sidebar$/ }), 'W4: no reveal in the title bar').toHaveCount(0);
-    await expect(mainTabs(page).locator('[data-tab-place]'), 'a strip of one place names none').toHaveCount(0);
+    await expect(page.getByRole('tablist', { name: MAIN_TABS }).locator('..')).toHaveCSS('-webkit-app-region', 'no-drag');
+    await expect(banner.getByRole('button', { name: /^(Reveal|Show) .* in sidebar$/ }), 'W4: no reveal in the title bar').toHaveCount(0);
+    await expect(guestHeader).toContainText(SIP);
+    await expect(guestHeader, 'the guest’s project').toContainText('MAWS');
 
-    // a session of another project opens in the same strip, and every session tab now names its place
+    // a session of another project is a tab of the same row, and the line above its conversation names its project
     await (await sidebarRow(page, QUOTA)).click({ modifiers: ['Meta'] });
-    const MAWS_ = (title: string) => `${title} · MAWS`;
-    const CODEX_ = (title: string) => `${title} · codex_somersault`;
-    const mixed = [MAWS_(FIX), MAWS_(SIP), CODEX_(QUOTA)];
-    await expect.poll(() => tabLabels(page, 'Open tabs'), { message: 'one strip, each session tab naming its place' }).toEqual(mixed);
-    await expect(frontPlace()).toHaveText('codex_somersault');
+    const three = [FIX, SIP, QUOTA];
+    await expect.poll(labels, { message: 'one row, each tab its session’s title' }).toEqual(three);
+    await expect(guestHeader).toContainText(QUOTA);
+    await expect(guestHeader).toContainText('codex_somersault');
+
+    // ⌘-click again: a session is a guest at most once, so its tab comes to the front
+    await menu(app, 'tab.select:1');
+    await expect(guestHeader).toHaveCount(0);
+    await (await sidebarRow(page, QUOTA)).click({ modifiers: ['Meta'] });
+    await expect.poll(front).toBe(QUOTA);
+    expect(await labels(), 'no second tab of it').toEqual(three);
 
     // a click on either project's row opens or closes the row and changes no tab
     for (const name of ['MAWS', 'codex_somersault']) {
       await toggleRow(name);
-      expect(await tabLabels(page, 'Open tabs'), `${name}'s row changed no tab`).toEqual(mixed);
-      expect(await selectedTab(page, 'Open tabs'), `${name}'s row changed no tab in front`).toBe(CODEX_(QUOTA));
+      expect(await labels(), `${name}'s row changed no tab`).toEqual(three);
+      expect(await front(), `${name}'s row changed no tab in front`).toBe(QUOTA);
     }
-    await expect(frontPlace(), 'the place in front follows the session in front, not the row clicked').toHaveText('codex_somersault');
+    await expect(guestHeader, 'the line follows the conversation in front, not the row clicked').toContainText('codex_somersault');
 
-    // I2 stands: a plain click on a session of the other project replaces the tab in front, and ⌘⇧T brings it back
-    await menu(app, 'tab.select:1');
-    await expect.poll(() => selectedTab(page, 'Open tabs')).toBe(MAWS_(FIX));
-    await expect(frontPlace()).toHaveText('MAWS');
-    await (await sidebarRow(page, 'Trace stream reconnects')).click();
-    await expect.poll(() => tabLabels(page, 'Open tabs'), { message: 'the plain click took the place of the tab in front' }).toEqual([CODEX_('Trace stream reconnects'), MAWS_(SIP), CODEX_(QUOTA)]);
-    await menu(app, 'tab.reopen');
-    const four = [CODEX_('Trace stream reconnects'), MAWS_(FIX), MAWS_(SIP), CODEX_(QUOTA)];
-    await expect.poll(() => tabLabels(page, 'Open tabs'), { message: '⌘⇧T: the replaced tab back beside the one that took its place' }).toEqual(four);
-    expect(await selectedTab(page, 'Open tabs')).toBe(MAWS_(FIX));
+    // the sidebar marks the session the space belongs to, with a guest in front too
+    await expect(await sidebarRow(page, QUOTA)).toHaveAttribute('aria-selected', 'false');
+    await expect(await sidebarRow(page, FIX)).toHaveAttribute('aria-selected', 'true');
 
-    // ⌘1–9 count over the whole pane, whatever project a tab is of; the place in front follows the session in front
-    for (const [n, name] of [[3, MAWS_(SIP)], [4, CODEX_(QUOTA)], [1, CODEX_('Trace stream reconnects')]] as const) {
+    // ⌘1–9 count over the whole row, whatever project a tab is of
+    for (const [n, name] of [[1, FIX], [2, SIP], [3, QUOTA]] as const) {
       await menu(app, `tab.select:${n}`);
-      await expect.poll(() => selectedTab(page, 'Open tabs'), { message: `⌘${n}` }).toBe(name);
-      await expect(frontPlace()).toHaveText(n === 3 ? 'MAWS' : 'codex_somersault');
+      await expect.poll(front, { message: `⌘${n}` }).toBe(name);
     }
     await menu(app, 'tab.select:5'); // no fifth tab
-    await expect.poll(() => selectedTab(page, 'Open tabs')).toBe(CODEX_('Trace stream reconnects'));
+    await expect.poll(front).toBe(QUOTA);
+    await test.info().attach('session-row-title-bar', { body: await banner.screenshot(), contentType: 'image/png' });
 
-    const banner = page.getByRole('banner');
-    await test.info().attach('one-strip-title-bar', { body: await banner.screenshot(), contentType: 'image/png' });
+    // a plain click goes to the session's own space: nothing is replaced, and the row left is as it was
+    await menu(app, 'tab.select:2');
+    await (await sidebarRow(page, 'Trace stream reconnects')).click();
+    await expect.poll(labels, { message: 'its own space, with its chat alone' }).toEqual(['Trace stream reconnects']);
+    await expect(guestHeader).toHaveCount(0);
+    await (await sidebarRow(page, FIX)).click();
+    await expect.poll(labels, { message: 'the row as it was left' }).toEqual(three);
+    // Its permission waits from launch, so the visit is for its request and its own chat comes in view (Binding 5)
+    await expect.poll(front, { message: 'the chat of a session that asks' }).toBe(FIX);
+    await menu(app, 'tab.select:2');
+    await expect(guestHeader).toContainText(SIP);
 
     // the reveal the chip made is the palette's project row (the word cut, W4): the project's row, expanded and focused,
     // and nothing created
@@ -268,80 +285,26 @@ test('one strip: a project row changes no tab, ⌘1 counts over the pane, tabs n
     await expect(projectRow(page, 'codex_somersault')).toHaveAttribute('aria-expanded', 'true');
     await expect(projectRow(page, 'codex_somersault')).toBeFocused();
     await page.waitForTimeout(500); // a New chat would have answered by now
-    expect(await tabLabels(page, 'Open tabs'), 'the reveal created no tab').toEqual(four);
+    expect(await labels(), 'the reveal created no tab').toEqual(three);
     await expect(chip).toHaveCount(0);
 
-    // a narrow window: each tab's place gives way before its title. The window steps down from 900 px (at most to its
-    // 600 px minimum) until a place is cut or gone, so the narrow screenshot shows the give-way it is taken for
-    const measure = () =>
-      page
-        .getByRole('tablist', { name: 'Open tabs' })
-        .locator('[role="tab"]')
-        .evaluateAll((tabs) =>
-          tabs.map((tab) => {
-            const place = tab.querySelector<HTMLElement>('[data-tab-place]');
-            const title = place?.previousElementSibling as HTMLElement | null;
-            // the architect's ruling of 2026-11-13: a place is drawn on the box's first line, the title's, inside the box's
-            // visible rect, or it is wrapped out of sight below a box that clips; one that is drawn is its whole text or at
-            // least its first four characters and the ellipsis
-            const boxElement = place?.parentElement ?? null;
-            const box = boxElement?.getBoundingClientRect();
-            const at = place?.getBoundingClientRect();
-            const line = title?.getBoundingClientRect();
-            const shown = at !== undefined && box !== undefined && line !== undefined && at.width > 0 && at.top < line.bottom - 1
-              && at.top >= box.top - 1 && at.top < box.bottom - 1 && at.left >= box.left - 1 && at.right <= box.right + 1;
-            const outOfSight = at !== undefined && box !== undefined && boxElement !== null && at.top >= box.bottom - 1 && getComputedStyle(boxElement).overflowY !== 'visible';
-            let readable = 0;
-            if (place !== null) {
-              const text = Array.from(place.textContent ?? '');
-              const probe = document.createElement('small');
-              probe.className = place.className;
-              probe.style.cssText = 'position:absolute;visibility:hidden;max-width:none;width:auto;flex:none';
-              probe.textContent = text.length > 4 ? `${text.slice(0, 4).join('')}…` : text.join('');
-              place.parentElement!.appendChild(probe);
-              readable = probe.getBoundingClientRect().width;
-              probe.remove();
-            }
-            return {
-              tab: Math.round(tab.getBoundingClientRect().width),
-              titleCut: title !== null && title.scrollWidth > title.clientWidth + 1,
-              place: place === null ? null : shown ? Math.round(place.getBoundingClientRect().width) : 0,
-              placeCut: place !== null && shown && place.scrollWidth > place.clientWidth + 1,
-              placeReadable: place === null || !shown || place.getBoundingClientRect().width + 1 >= readable,
-              placeDrawnOrHidden: place === null || shown || outOfSight,
-            };
-          }),
-        );
-    type Squeezed = Awaited<ReturnType<typeof measure>>;
-    const givesWay = (tabs: Squeezed) => tabs.some((t) => t.place !== null && (t.placeCut || t.place === 0));
-    // every width step is visited, down to the 600 px minimum, where the ruling bites; the first step at which a place
-    // gives way is the one the give-way assertion and the narrow screenshot are taken for
-    let squeezed: Squeezed = [];
-    let width = 0;
-    const visited: Squeezed[] = [];
-    const tried: string[] = [];
-    for (const step of [900, 800, 700, 600]) {
+    // the line's way to the session's own space
+    await guestHeader.getByRole('button', { name: 'Go to session', exact: true }).click();
+    await expect.poll(labels).toEqual([SIP]);
+    await expect(guestHeader).toHaveCount(0);
+    await (await sidebarRow(page, FIX)).click();
+    await expect.poll(labels).toEqual(three);
+
+    // down to the window's 600 px minimum every tab stays in the row under its whole name
+    for (const step of [900, 700, 600]) {
       await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width, height: 700 }), step);
       await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds().width)).toBe(step);
-      await page.waitForTimeout(300); // the strip lays out at the new width
-      const measured = await measure();
-      visited.push(measured);
-      tried.push(`${step}px ${JSON.stringify(measured)}`);
-      if (width === 0 && givesWay(measured)) {
-        [squeezed, width] = [measured, step];
-        await test.info().attach('one-strip-narrow-title-bar', { body: await banner.screenshot(), contentType: 'image/png' });
-      }
+      await page.waitForTimeout(300); // the row lays out at the new width
+      expect(await labels(), `${step} px`).toEqual(three);
     }
-    test.info().annotations.push({ type: 'one-strip narrow', description: tried.join('\n') });
-    expect(width, 'a place gave way by 600 px').toBeGreaterThan(0);
-    expect(givesWay(squeezed), `a place gave way by ${width} px`).toBe(true);
-    expect(squeezed.map((t) => t.place !== null), 'every session tab still has its place').toEqual([true, true, true, true]);
-    // at every width step: each place is drawn readable or not drawn, and no title is cut while its place is drawn
-    expect(visited.flat().filter((t) => !t.placeDrawnOrHidden), 'a place is drawn on the first line or wrapped out of sight').toEqual([]);
-    expect(visited.flat().filter((t) => t.titleCut && (t.place ?? 0) > 0), 'no title is cut while its place still shows').toEqual([]);
-    expect(visited.flat().filter((t) => !t.placeReadable), 'a place that shows is whole, or four characters and the ellipsis').toEqual([]);
+    await test.info().attach('session-row-narrow-title-bar', { body: await banner.screenshot(), contentType: 'image/png' });
 
-    // what is stored is one strip, in the envelope build F reads (UC-14)
+    // what the build before reads is one strip, in the envelope build F reads (UC-14)
     await expect
       .poll(async () => {
         const value = (await layoutGet(page, 'main.tabs')) as { version: number; current: string; sets: Record<string, unknown> };
@@ -354,23 +317,28 @@ test('one strip: a project row changes no tab, ⌘1 counts over the pane, tabs n
   }
 });
 
-// E11 F2b (plan 2.5; owner decision 2): opening a session replaces the main tab whatever it shows (Diagnostics), the
-// replaced one back on ⌘⇧T; UX wave U7b (O-40): Settings is a dialog and takes no place in the strip, so a click on the
-// dimmed window closes it, goes nowhere, and leaves the strip as it was; a pinned tab shows a pin saying what it does and stays; the session's
-// right-click menu "Open in new tab" is the explicit way to a tab of its own, ⌘-click its shortcut.
-test('a session opens in place of Settings or Diagnostics; a pin keeps its tab; Open in new tab adds one', async () => {
+// Session tabs (docs/doperpowers/specs/2026-12-22-session-tabs-design.md, Bindings 2 and 5): going to a session replaces
+// nothing, so a tab of no session (Diagnostics) stays in the space it was opened in, in front as it was left; UX wave U7b
+// (O-40): Settings is a dialog and takes no place in the row, so a click on the dimmed window closes it, goes nowhere, and
+// leaves the row as it was. The session's right-click menu opens it here in either place, ⌘-click its shortcut. A tool can
+// be shown in every session, which its pin says, and kept to this one again.
+test('going to a session leaves Settings and Diagnostics where they were; Open here adds a tab in either place; a tool is shown in every session', async () => {
+  test.setTimeout(120_000);
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { app, page } = maws;
     await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
-    const strip = 'Open tabs';
+    const strip = MAIN_TABS;
     const labels = () => tabLabels(page, strip);
     const tabNamed = (name: string) => page.getByRole('tablist', { name: strip }).getByRole('tab', { name, exact: true });
-    const CHARTER_ROW = 'Charter + research';
+    const choose = async (target: Locator, item: string) => {
+      await target.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: item, exact: true }).click();
+    };
     await (await sidebarRow(page, NORTH)).click();
     await expect.poll(labels).toEqual([NORTH]);
 
-    // Settings over the strip: a click on the dimmed window closes it and the strip is as it was
+    // Settings over the row: a click on the dimmed window closes it and the row is as it was
     const dialog = await openSettings(app, page);
     await expect.poll(labels, { message: 'Settings adds no tab' }).toEqual([NORTH]);
     const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
@@ -378,41 +346,52 @@ test('a session opens in place of Settings or Diagnostics; a pin keeps its tab; 
     expect(box.x, 'the dimmed window shows left of the dialog').toBeGreaterThan(16);
     await page.mouse.click(8, Math.round(size.height / 2)); // the scrim over the sidebar's rows
     await expect(dialog).toHaveCount(0);
-    await expect.poll(labels, { message: 'the strip is as it was' }).toEqual([NORTH]);
+    await expect.poll(labels, { message: 'the row is as it was' }).toEqual([NORTH]);
     await expect.poll(() => selectedTab(page, strip)).toBe(NORTH);
 
-    // a tab of no session gives its place to the session clicked
+    // a tab of no session stays in the space it was opened in, and gives its place to nothing
     await menu(app, 'diagnostics.open');
     await expect.poll(labels).toEqual([NORTH, 'Diagnostics']);
     await (await sidebarRow(page, FIX)).click();
-    await expect.poll(labels, { message: 'Diagnostics gave its place' }).toEqual([NORTH, FIX]);
+    await expect.poll(labels, { message: 'the other session’s own space' }).toEqual([FIX]);
+    await (await sidebarRow(page, NORTH)).click();
+    await expect.poll(labels, { message: 'Diagnostics is where it was' }).toEqual([NORTH, 'Diagnostics']);
+    await expect.poll(() => selectedTab(page, strip), { message: 'in front, as it was left' }).toBe('Diagnostics');
 
-    // the session's right-click menu: Open in new tab keeps what is shown (Diagnostics here) and adds a tab
-    await menu(app, 'diagnostics.open');
-    await expect.poll(labels).toEqual([NORTH, FIX, 'Diagnostics']);
-    await (await sidebarRow(page, SIP)).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Open in new tab' }).click();
-    await expect.poll(labels, { message: 'Open in new tab added one' }).toEqual([NORTH, FIX, 'Diagnostics', SIP]);
+    // the session's right-click menu: opened here, it is a tab beside what is shown
+    await choose(await sidebarRow(page, SIP), 'Open here, in the main space');
+    await expect.poll(labels, { message: 'one tab more, after the one in front' }).toEqual([NORTH, 'Diagnostics', SIP]);
+    await expect.poll(() => selectedTab(page, strip)).toBe(SIP);
+    await choose(await sidebarRow(page, CHARTER_TITLE), 'Open here, in the right sidebar');
+    await expect(sideTab(sideColumn(page), CHARTER_TITLE)).toHaveAttribute('aria-selected', 'true');
+    expect(await labels(), 'the main space keeps its tabs').toEqual([NORTH, 'Diagnostics', SIP]);
+    await expect(sideColumn(page).locator('[data-guest-header]')).toContainText(CHARTER_TITLE);
+    await closeSideTab(page, CHARTER_TITLE);
 
-    // a plain click on Diagnostics' place replaces it; ⌘⇧T brings it back
-    await tabNamed('Diagnostics').click();
-    await (await sidebarRow(page, CHARTER_ROW)).click();
-    await expect.poll(labels, { message: 'Diagnostics gave its place' }).toEqual([NORTH, FIX, CHARTER_ROW, SIP]);
+    // a middle-click closes a tab, and ⌘⇧T brings it back where it was
+    await tabNamed('Diagnostics').click({ button: 'middle' });
+    await expect.poll(labels).toEqual([NORTH, SIP]);
     await menu(app, 'tab.reopen');
-    await expect.poll(labels, { message: '⌘⇧T brings Diagnostics back' }).toContain('Diagnostics');
+    await expect.poll(labels, { message: '⌘⇧T brings Diagnostics back where it was' }).toEqual([NORTH, 'Diagnostics', SIP]);
 
-    // pinned: the pin shows, says what it does, and keeps its tab; the session opens after it
-    await tabNamed(CHARTER_ROW).click({ button: 'middle' }); // a middle-click closes it
-    await expect.poll(labels).not.toContain(CHARTER_ROW);
-    await tabNamed(FIX).click();
-    await tabNamed(FIX).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Pin tab' }).click();
-    const pin = tabNamed(FIX).getByRole('img', { name: 'Pinned' });
-    await expect(pin).toBeVisible();
-    await expect(tabNamed(FIX), 'the pin’s meaning is the tab’s tip and description (ticket 815)').toHaveAccessibleDescription('Pinned: stays open when you open another session');
-    await (await sidebarRow(page, CHARTER_ROW)).click();
-    await expect.poll(labels, { message: 'the pinned tab stayed, the session opened after it' }).toEqual(expect.arrayContaining([FIX, CHARTER_ROW]));
-    await expect.poll(() => selectedTab(page, strip)).toBe(CHARTER_ROW);
+    // a tool shown in every session: its pin says so, and the other session has it in the same place
+    await openSurface(page, 'Files');
+    const files = sideTab(sideColumn(page), 'Files');
+    const unpin = sideColumn(page).locator('[data-side-strip]').getByRole('button', { name: 'Unpin Files', exact: true });
+    await expect(unpin).toHaveCount(0);
+    await choose(files, 'Show in every session');
+    await expect(unpin).toBeVisible();
+    await (await sidebarRow(page, FIX)).click();
+    await expect.poll(labels).toEqual([FIX]);
+    await openSurface(page, 'Files'); // in the right sidebar, whether it is in view there or behind its icon
+    await expect(unpin, 'the other session has the same tab').toBeVisible();
+    await (await sidebarRow(page, NORTH)).click();
+    await expect.poll(labels).toEqual([NORTH, 'Diagnostics', SIP]);
+    await choose(files, 'Keep only in this session');
+    await expect(files, 'it stays here').toBeVisible();
+    await (await sidebarRow(page, FIX)).click();
+    await expect.poll(labels).toEqual([FIX]);
+    await expect(files, 'and the other session no longer has it').toHaveCount(0);
     expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
   } finally {
     await maws.cleanup();
@@ -431,7 +410,7 @@ test('Float with no session in front: greyed with its reason, the action floats 
     const floatButton = page.locator('[data-region="panel"]').getByRole('button', { name: 'Float conversation over surface', exact: true });
     const main = page.locator('[data-region="main"]');
     const panel = page.locator('[data-region="panel"]');
-    const strip = page.getByRole('tablist', { name: 'Open tabs' });
+    const strip = page.getByRole('tablist', { name: MAIN_TABS });
     const card = panel.getByRole('region', { name: 'Session card' });
     const mainShown = async (message: string) => {
       await expect(main, message).toHaveJSProperty('inert', false);
@@ -462,7 +441,7 @@ test('Float with no session in front: greyed with its reason, the action floats 
     await expect(overview).toBeFocused();
     await overview.getByRole('button', { name: 'Close Overview' }).click();
     await menu(app, 'diagnostics.open');
-    await expect.poll(() => tabLabels(page, 'Open tabs')).toEqual([NORTH, 'Diagnostics']);
+    await expect.poll(() => tabLabels(page, MAIN_TABS)).toEqual([NORTH, 'Diagnostics']);
 
     await expect(floatButton).toHaveAttribute('aria-disabled', 'true'); // greyed, keeping Tab (ticket 815)
     await expect(floatButton).toHaveAccessibleDescription(new RegExp(`^${NO_SESSION}`));
@@ -586,11 +565,10 @@ test('sidebar at scale: one project open, 32px project rows over 30px session ro
 });
 
 // UX wave U7a, O-03 (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, M4; A5) gave the
-// title bar's project chip 96 px; the word cut (W4) took the chip, and a long project name is now the place a tab names
-// once places mix. With a session of a project whose name is forty characters (invented here) in front, the title bar
-// draws no chip and no tab names a place; once places mix, that tab's place stays inside its tab (cut by its ellipsis or
-// wrapped out of sight), and the tab's name still holds the whole project.
-test('a long project name: no chip in the title bar, and the tab’s place stays inside its tab', async () => {
+// title bar's project chip 96 px; the word cut (W4) took the chip, and session tabs (2026-12-22, Binding 4) name a session's
+// project in the line above a guest's conversation, and on no tab. A project whose name is forty characters (invented here)
+// is cut there, inside the line, with the way to the session's own space whole.
+test('a long project name: no chip in the title bar and none on a tab, and a guest’s line cuts it inside itself', async () => {
   const LONG = 'meridian-lighthouse-survey-archive-tools';
   expect(LONG).toHaveLength(40);
   const scratch = mkdtempSync(join(tmpdir(), 'maws-u7-chip-'));
@@ -605,28 +583,30 @@ test('a long project name: no chip in the title bar, and the tab’s place stays
       await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width: 1360, height: 860 }));
       await (await sidebarRow(page, 'Trace stream reconnects')).click();
-      await expect.poll(() => tabLabels(page, 'Open tabs'), { message: 'a session of the long-named project in front' }).toEqual(['Trace stream reconnects']);
+      await expect.poll(() => tabLabels(page, MAIN_TABS), { message: 'a session of the long-named project in front' }).toEqual(['Trace stream reconnects']);
       const chip = page.getByRole('banner').locator('[data-toolbar-project]');
       await expect(chip, 'W4: no project chip').toHaveCount(0);
       await expect(page.getByRole('banner').getByRole('button', { name: `Reveal ${LONG} in sidebar` })).toHaveCount(0);
-      await expect(mainTabs(page).locator('[data-tab-place]'), 'a strip of one place names none').toHaveCount(0);
+      await expect(mainTabs(page), 'no tab names a project').not.toContainText(LONG);
       expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-      // the owner's look: more tabs open beside the long name's, at the wide width and at a narrow one
-      // (the long name's project last, so a tab names it in a mixed strip of four)
-      for (const title of [FIX, QUOTA, 'Somersault terminal run']) await (await sidebarRow(page, title)).click({ modifiers: ['Meta'] });
-      const longTab = mainTab(page, `Trace stream reconnects · ${LONG}`);
-      await expect(longTab, 'the tab’s name holds the whole project').toHaveCount(1);
-      const place = longTab.locator('[data-tab-place]');
-      await expect(place).toHaveText(LONG);
-      const [tabBox, placeBox] = await Promise.all([longTab.boundingBox(), place.boundingBox()]);
-      const inside = placeBox === null || placeBox.width === 0 || (placeBox.x + placeBox.width <= tabBox!.x + tabBox!.width + 0.5 && placeBox.x >= tabBox!.x - 0.5);
-      const cutOrAway = await place.evaluate((el) => {
-        const box = el.parentElement!.getBoundingClientRect();
-        const at = el.getBoundingClientRect();
-        return el.scrollWidth > el.clientWidth + 1 || at.width === 0 || at.top >= box.bottom - 1;
-      });
-      expect(inside, 'the long place stays inside its tab').toBe(true);
-      expect(cutOrAway, 'the long place is cut by its ellipsis or wrapped out of sight').toBe(true);
+      // the owner's look: more tabs open, the long name's session a guest in front, at the wide width and at a narrow one
+      await (await sidebarRow(page, FIX)).click();
+      for (const title of [QUOTA, 'Trace stream reconnects']) await (await sidebarRow(page, title)).click({ modifiers: ['Meta'] });
+      await expect.poll(() => tabLabels(page, MAIN_TABS)).toEqual([FIX, QUOTA, 'Trace stream reconnects']);
+      await expect(mainTabs(page), 'no tab names a project').not.toContainText(LONG);
+      const line = page.locator('[data-region="main"] [data-guest-header]');
+      const place = line.getByText(LONG, { exact: true });
+      const goTo = line.getByRole('button', { name: 'Go to session', exact: true });
+      await expect(place).toHaveCount(1);
+      for (const width of [1360, 900, 600]) {
+        await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width, height: 860 }), width);
+        await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds().width)).toBe(width);
+        await page.waitForTimeout(300); // the line lays out at the new width
+        const [lineBox, placeBox, goToBox] = await Promise.all([line.boundingBox(), place.boundingBox(), goTo.boundingBox()]);
+        expect(goToBox!.x + goToBox!.width, `${width} px: the button is inside the line`).toBeLessThanOrEqual(lineBox!.x + lineBox!.width + 0.5);
+        if (placeBox !== null) expect(placeBox.x + placeBox.width, `${width} px: the project ends before the button`).toBeLessThanOrEqual(goToBox!.x + 0.5);
+      }
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width: 1360, height: 860 }));
       await page.mouse.move(700, 400); // off the sidebar: no hover card in the pictures
       await attachWindowShot(maws, 'u7a-title-bar-long-name', 1280, 820);
       await attachWindowShot(maws, 'u7a-title-bar-narrow', 700, 820);
@@ -677,7 +657,7 @@ test('complete, snooze and wake, across a relaunch', async () => {
       await placed(page, ALPHA).toBe('working');
       await clickRevealed(row(page, ALPHA), row(page, ALPHA).getByRole('button', { name: 'Complete', exact: true }));
       await expect.poll(() => count(page, 'Completed')).toBe(1);
-      expect(await tabLabels(page, 'Open tabs'), 'its button opened no session').toEqual([]);
+      expect(await tabLabels(page, MAIN_TABS), 'its button opened no session').toEqual([]);
       await page.getByRole('button', { name: /^Undo/ }).last().click();
       await expect.poll(() => count(page, 'Completed'), { message: 'Undo' }).toBe(0);
       await clickRevealed(row(page, ALPHA), row(page, ALPHA).getByRole('button', { name: 'Complete', exact: true }));
@@ -745,7 +725,7 @@ test('Settings is a dialog', async () => {
     await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     // the premise: a session whose composer is drawn (CHARTER_TITLE, above)
     await (await sidebarRow(page, CHARTER_TITLE)).click();
-    await expect.poll(() => tabLabels(page, 'Open tabs')).toEqual([CHARTER_TITLE]);
+    await expect.poll(() => tabLabels(page, MAIN_TABS)).toEqual([CHARTER_TITLE]);
     const main = page.locator('[data-region="main"]');
     // read under the dialog too, where everything outside it is hidden from accessibility
     const composer = main.getByRole('textbox', { name: 'Message', includeHidden: true });
@@ -753,7 +733,7 @@ test('Settings is a dialog', async () => {
     await page.keyboard.type(DRAFT);
     await expect(composer).toHaveText(DRAFT);
     await expect(composer).toBeFocused();
-    const tabs = await tabLabels(page, 'Open tabs');
+    const tabs = await tabLabels(page, MAIN_TABS);
 
     // Edit ▸ Select All with a sidebar button holding the keyboard takes the conversation, none of the app around it
     await page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name: 'Projects', exact: true }).focus();
@@ -773,7 +753,7 @@ test('Settings is a dialog', async () => {
     await expect(page.locator('[data-region="sidebar"]')).toBeVisible();
     await expect(main.locator('[data-transcript-scroller]')).toBeVisible();
     await expect(composer).toHaveText(DRAFT);
-    expect(await tabLabels(page, 'Open tabs'), 'no tab is added').toEqual(tabs);
+    expect(await tabLabels(page, MAIN_TABS), 'no tab is added').toEqual(tabs);
 
     // Esc closes it, and the keyboard is back in the composer with its draft (§H, row 6)
     await page.keyboard.press('Escape');
@@ -785,7 +765,7 @@ test('Settings is a dialog', async () => {
     await openSettings(app, page);
     await menu(app, 'tab.close');
     await expect(dialog).toHaveCount(0);
-    expect(await tabLabels(page, 'Open tabs'), '⌘W closed the dialog, not the tab').toEqual(tabs);
+    expect(await tabLabels(page, MAIN_TABS), '⌘W closed the dialog, not the tab').toEqual(tabs);
     await expect(composer).toHaveText(DRAFT);
 
     // a sheet opened from Settings takes the first Esc alone (§H, row 2): a binding is changed so that Reset asks
@@ -833,7 +813,7 @@ test('a page beside the sidebar', async () => {
     await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width: 1360, height: 760 }));
     await page.waitForFunction(() => innerWidth === 1360);
-    const labels = () => tabLabels(page, 'Open tabs');
+    const labels = () => tabLabels(page, MAIN_TABS);
     const main = page.locator('[data-region="main"]');
     const behind = main.locator('[data-behind-page]');
     const scroller = main.locator('[data-transcript-scroller]');
@@ -899,7 +879,7 @@ test('a page beside the sidebar', async () => {
     await backToTabs(page);
     await expect(behind).toHaveJSProperty('inert', false);
     await expect(files).toBeVisible();
-    await expect.poll(() => selectedTab(page, 'Open tabs')).toBe(CHARTER_TITLE);
+    await expect.poll(() => selectedTab(page, MAIN_TABS)).toBe(CHARTER_TITLE);
     await expect(composer).toHaveText(DRAFT);
     // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, §I; card K2, as answered): the
     // page's Back, which is its Esc ("Back · Esc"), was a step back, so Go ▸ Forward can open the page again
@@ -921,7 +901,7 @@ test('a page beside the sidebar', async () => {
     await openAppDestination(page, 'Projects');
     await (await sidebarRow(page, NORTH)).click();
     await expect(region).toHaveCount(0);
-    await expect.poll(() => selectedTab(page, 'Open tabs')).toBe(NORTH);
+    await expect.poll(() => selectedTab(page, MAIN_TABS)).toBe(NORTH);
 
     // a request raised while a page is open shows under Needs attention and on the Overview button; the page stays
     await openAppDestination(page, 'Customize');
@@ -973,8 +953,8 @@ test('⌘⇧\\ under a page', async () => {
     await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     const main = page.locator('[data-region="main"]');
     await (await sidebarRow(page, NORTH)).click();
-    await (await sidebarRow(page, FIX)).click({ modifiers: ['Meta'] }); // a tab of its own
-    await expect.poll(() => tabLabels(page, 'Open tabs')).toEqual([NORTH, FIX]);
+    await (await sidebarRow(page, FIX)).click({ modifiers: ['Meta'] }); // a tab in the same space
+    await expect.poll(() => tabLabels(page, MAIN_TABS)).toEqual([NORTH, FIX]);
     await menu(app, 'pane.split');
     await expect(main.locator('[data-pane="1"]')).toBeVisible();
     const front = () => activeMainTab(page).getAttribute('aria-label');
@@ -987,7 +967,7 @@ test('⌘⇧\\ under a page', async () => {
     await expect(pageRegion(page), 'the page closes').toHaveCount(0);
     await expect.poll(front, { message: 'the other pane’s tab in front' }).toBe(other);
     await expect(main.locator('[data-pane="1"]'), 'the split stays').toBeVisible();
-    // the premise: in a split the two strips are named for their panes, and no strip is "Open tabs" (TabStrip, since C5)
+    // the premise: in a split the two strips are named for their panes, and no row is "Main space tabs" (TabStrip, since C5)
     const splitTabs = [...(await tabLabels(page, 'Left pane tabs')), ...(await tabLabels(page, 'Right pane tabs'))];
     expect(splitTabs, 'no tab added or lost').toEqual(expect.arrayContaining([NORTH, FIX]));
     expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
@@ -1079,10 +1059,9 @@ async function assertToolbarPlacement(page: Page): Promise<void> {
   const wordmark = page.locator('[data-sidebar-wordmark]');
   const newChat = page.locator('[data-region="sidebar"]').getByRole('button', { name: 'New chat', exact: true });
   const search = page.locator('[data-region="sidebar"]').getByRole('searchbox');
-  // The compact destination header has no wordmark. MAWS may still be a tab's place in a mixed strip (UX wave U13a); the
-  // project chip that could also name it is gone (the word cut, W4).
-  const marks = toolbar.getByText('MAWS', { exact: true });
-  await expect.poll(() => marks.evaluateAll((els) => els.filter((el) => !el.closest('[role="tab"]')).length), { message: 'no wordmark in the title bar' }).toBe(0);
+  // The compact destination header has no wordmark. No tab names its project (session tabs, 2026-12-22), and the project
+  // chip that could is gone (the word cut, W4).
+  await expect(toolbar.getByText('MAWS', { exact: true }), 'no wordmark in the title bar').toHaveCount(0);
   await expect(toolbar.locator('[data-toolbar-project]'), 'W4: no project chip').toHaveCount(0);
   await expect(wordmark).toHaveCount(0);
   const destinations = page.getByRole('navigation', { name: 'App destinations' });
@@ -1124,6 +1103,7 @@ async function assertToolbarPlacement(page: Page): Promise<void> {
 interface Saved {
   regions: unknown;
   main: unknown;
+  spaces: unknown;
   panelPinned: unknown;
   surfaces: unknown;
   sidebar: unknown;
@@ -1145,7 +1125,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
   const usageCard = board.getByRole('button', { name: 'Usage reset countdown' });
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   const badge = () => app.evaluate(({ app }) => app.dock?.getBadge());
-  // One project's sessions: a strip of one place, so no tab names it (U13a) and the labels are the titles alone
+  // FIX's row as the steps below fill it: its own chat and two guests, each tab its session's title
   const three = [FIX, SIP, NORTH];
 
   // UX2 optional-surfaces ruling: an empty main has no full-height summary/panel column.
@@ -1247,14 +1227,14 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     expect((await foreign.boundingBox())!.height, 'a 30px row').toBe(30);
     await foreign.click({ button: 'right' });
     await expect(page.getByRole('menu')).toBeVisible();
-    expect(await page.getByRole('menuitem').allTextContents(), 'a foreign-live session offers the opens (I2) with Open in (UX wave U6b-4a), and what moves it between the lists').toEqual(['Open', 'Open in new tab', 'Open in', 'Snooze…⌃S', 'Complete⌃X', 'Mark unread']);
+    expect(await page.getByRole('menuitem').allTextContents(), 'a foreign-live session offers its own space, a tab here in either place, Open in (UX wave U6b-4a), and what moves it between the lists').toEqual(['Go to session', 'Open here, in the main space', 'Open here, in the right sidebar', 'Open in', 'Snooze…⌃S', 'Complete⌃X', 'Mark unread']);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
     expect(await noLeftovers(page, tokens.dark), 'no dark colour in the light theme').toEqual([]);
   });
 
   await test.step('Item 2: the Overview board, floating over the main area', async () => {
-    expect(await tabLabels(page, 'Open tabs'), 'no tab: the Overview is not one').toEqual([]);
+    expect(await tabLabels(page, MAIN_TABS), 'no tab: the Overview is not one').toEqual([]);
     await expectEmptyPane(main); // the word cut (W22): the area's name, not a drawn sentence
     await expect(emptyPaneOverview(main), 'W23: Overview’s chord is its description').toHaveAccessibleDescription('⌘0');
     await assertToolbarPlacement(page);
@@ -1412,7 +1392,7 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
 
   await test.step('Item 2: ⌘⇧J lands on the oldest Needs-you session', async () => {
     await menu(app, 'attention.next');
-    await expect.poll(() => tabLabels(page, 'Open tabs')).toEqual([FIX]);
+    await expect.poll(() => tabLabels(page, MAIN_TABS)).toEqual([FIX]);
     const fixTab = page.getByRole('tab', { name: FIX, exact: true });
     await expect(fixTab).toHaveAttribute('aria-selected', 'true');
     await expect(fixTab.getByRole('img', { name: 'Needs approval' })).toHaveText('◐');
@@ -1440,28 +1420,28 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
   });
 
   await test.step('Item 5: tabs, the split, drags', async () => {
-    // I2: a plain click replaces the focused pane's session; ⌘-click opens a tab of its own
+    // the shown session's space; ⌘-click opens another session as a tab in it, after the one in front
     await (await sidebarRow(page, SIP)).click({ modifiers: ['Meta'] });
     await (await sidebarRow(page, NORTH)).click({ modifiers: ['Meta'] });
-    expect(await tabLabels(page, 'Open tabs')).toEqual(three);
+    expect(await tabLabels(page, MAIN_TABS)).toEqual(three);
     for (const n of [1, 2, 3]) {
       await menu(app, `tab.select:${n}`);
-      await expect.poll(() => selectedTab(page, 'Open tabs'), { message: `⌘${n}` }).toBe(three[n - 1]);
+      await expect.poll(() => selectedTab(page, MAIN_TABS), { message: `⌘${n}` }).toBe(three[n - 1]);
     }
     await page.getByRole('tab', { name: three[2] }).focus();
-    await page.keyboard.press('Control+Tab');
-    await expect.poll(() => selectedTab(page, 'Open tabs'), { message: '⌃Tab wraps' }).toBe(three[0]);
-    await page.keyboard.press('Control+Shift+Tab');
-    await expect.poll(() => selectedTab(page, 'Open tabs'), { message: '⌃⇧Tab' }).toBe(three[2]);
+    await menu(app, 'tab.stripNext');
+    await expect.poll(() => selectedTab(page, MAIN_TABS), { message: 'the next tab wraps' }).toBe(three[0]);
+    await menu(app, 'tab.stripPrevious');
+    await expect.poll(() => selectedTab(page, MAIN_TABS), { message: 'the previous tab wraps back' }).toBe(three[2]);
 
     await menu(app, 'tab.close');
-    await expect.poll(() => tabLabels(page, 'Open tabs')).toEqual(three.slice(0, 2));
+    await expect.poll(() => tabLabels(page, MAIN_TABS)).toEqual(three.slice(0, 2));
     await menu(app, 'tab.reopen');
-    await expect.poll(() => tabLabels(page, 'Open tabs'), { message: '⌘⇧T restores the tab where it was' }).toEqual(three);
-    expect(await selectedTab(page, 'Open tabs')).toBe(three[2]);
+    await expect.poll(() => tabLabels(page, MAIN_TABS), { message: '⌘⇧T restores the tab where it was' }).toEqual(three);
+    expect(await selectedTab(page, MAIN_TABS)).toBe(three[2]);
 
     await page.getByRole('tab', { name: three[1] }).click({ button: 'middle' });
-    await expect.poll(() => tabLabels(page, 'Open tabs'), { message: 'middle-click closes' }).toEqual([three[0], three[2]]);
+    await expect.poll(() => tabLabels(page, MAIN_TABS), { message: 'middle-click closes' }).toEqual([three[0], three[2]]);
 
     // ⌘0 floats the Overview over the session, which stays mounted behind it; Esc closes it and gives focus back.
     const shown = main.getByRole('tabpanel');
@@ -1477,11 +1457,11 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await expect(shown.locator('.transcript')).toHaveCount(1);
     await page.keyboard.press('Escape');
     await expect(overview).toHaveCount(0);
-    expect(await tabLabels(page, 'Open tabs'), 'the Overview is no tab').toEqual([three[0], three[2]]);
+    expect(await tabLabels(page, MAIN_TABS), 'the Overview is no tab').toEqual([three[0], three[2]]);
 
-    // Drag a session tab onto the main region's right edge: the second pane opens with it.
-    const mainBox = (await main.boundingBox())!;
-    await drag(page, page.getByRole('tab', { name: three[0] }), { x: mainBox.x + mainBox.width - 24, y: mainBox.y + mainBox.height / 2 });
+    // Drag a session tab onto the main space's right edge: the second pane opens with it. The closed right sidebar takes
+    // its own drop at the window's edge, beside this one.
+    await drag(page, page.getByRole('tab', { name: three[0] }), page.getByTestId('drop-edge'), page.getByTestId('drop-edge-highlight'));
     await expect.poll(() => tabLabels(page, 'Right pane tabs'), { message: 'the drop edge opens the split' }).toEqual([three[0]]);
     expect(await tabLabels(page, 'Left pane tabs')).toEqual([three[2]]);
     await expect(main.getByRole('separator', { name: 'Resize panes' })).toBeVisible();
@@ -1489,24 +1469,28 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     // ⌘\ moves the focused pane's active tab across; the pane it empties goes, and the split with it.
     await page.getByRole('tab', { name: three[2] }).click();
     await menu(app, 'pane.split');
-    await expect.poll(() => tabLabels(page, 'Open tabs'), { message: '⌘\\ moves the active tab, and the emptied pane collapses the split' }).toEqual([three[0], three[2]]);
+    await expect.poll(() => tabLabels(page, MAIN_TABS), { message: '⌘\\ moves the active tab, and the emptied pane collapses the split' }).toEqual([three[0], three[2]]);
     await expect(page.getByRole('tablist', { name: 'Right pane tabs' })).toHaveCount(0);
     await expect(main.getByRole('separator', { name: 'Resize panes' })).toHaveCount(0);
 
-    // Closing the last tab leaves the main area empty, offering the Overview and a new session.
+    // The guest closes; the session's own chat never does (Binding 3): it offers no close, and ⌘W on it goes back to what
+    // was shown before, here the space of no session, which is empty and offers the Overview and a new session.
     await menu(app, 'tab.close');
+    await expect.poll(() => tabLabels(page, MAIN_TABS)).toEqual([FIX]);
+    await expect(page.getByRole('tab', { name: FIX, exact: true }).getByRole('button', { name: /^Close/, includeHidden: true })).toHaveCount(0);
     await menu(app, 'tab.close');
-    await expect.poll(() => tabLabels(page, 'Open tabs')).toEqual([]);
+    await expect.poll(() => tabLabels(page, MAIN_TABS)).toEqual([]);
     await expectEmptyPane(main); // the word cut (W22)
+    await (await sidebarRow(page, FIX)).click();
+    await expect.poll(() => tabLabels(page, MAIN_TABS), { message: 'the session’s space is as it was' }).toEqual([FIX]);
     await menu(app, 'tab.reopen');
-    await menu(app, 'tab.reopen');
-    await expect.poll(() => tabLabels(page, 'Open tabs'), { message: '⌘⇧T twice' }).toEqual([three[0], three[2]]);
+    await expect.poll(() => tabLabels(page, MAIN_TABS), { message: '⌘⇧T: the tab closed last in this space' }).toEqual([three[0], three[2]]);
 
-    // A sidebar row dragged onto a tab strip opens its session there.
-    const strip = page.getByRole('tablist', { name: 'Open tabs' });
-    const stripBox = (await strip.boundingBox())!;
-    await drag(page, await sidebarRow(page, 'Charter + research'), { x: stripBox.x + stripBox.width - 8, y: stripBox.y + stripBox.height / 2 });
-    await expect.poll(() => tabLabels(page, 'Open tabs'), { message: 'the dropped row opens a tab' }).toEqual([three[0], three[2], 'Charter + research']);
+    // A sidebar row dragged onto the row of tabs opens its session there.
+    const charterRow = await sidebarRow(page, CHARTER_TITLE);
+    await charterRow.scrollIntoViewIfNeeded();
+    await drag(page, charterRow, page.getByRole('tablist', { name: MAIN_TABS }), undefined, { x: 0.98, y: 0.5 });
+    await expect.poll(() => tabLabels(page, MAIN_TABS), { message: 'the dropped row opens a tab' }).toEqual([three[0], three[2], CHARTER_TITLE]);
     // The drag's press left keyboard focus on the sidebar row. The palette below hands focus back where it found it when
     // it closes after a keystroke, where it reads as the keyboard's and opens the row's hover card 300 ms later: on a slow
     // runner over the next palette, which then loses its Escape to the card. The dropped session's tab takes the focus.
@@ -1560,7 +1544,10 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await expect(palette.getByRole('group', { name: 'Sessions' }).getByRole('option')).toContainText(NORTH);
     await page.keyboard.press('Enter');
     await expect(palette).toHaveCount(0);
-    await expect.poll(() => selectedTab(page, 'Open tabs'), { message: '⏎ opens it' }).toBe(three[2]);
+    await expect.poll(() => tabLabels(page, MAIN_TABS), { message: '⏎ goes to its own space, though it is a tab here' }).toEqual([NORTH]);
+    await page.keyboard.press('Control+Tab'); // the session shown before, as it was left
+    await expect.poll(() => tabLabels(page, MAIN_TABS)).toEqual([three[0], three[2], CHARTER_TITLE]);
+    expect(await selectedTab(page, MAIN_TABS)).toBe(CHARTER_TITLE);
 
     await openPalette(app, page);
     await page.keyboard.type('dark');
@@ -1573,7 +1560,10 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await page.keyboard.type('north');
     await expect(palette.getByRole('group', { name: 'Sessions' }).getByRole('option')).toHaveCount(1);
     await page.keyboard.press('Meta+Enter');
-    await expect.poll(() => tabLabels(page, 'Right pane tabs'), { message: '⌘⏎ opens it in the split' }).toEqual([three[2]]);
+    await expect.poll(() => selectedTab(page, MAIN_TABS), { message: '⌘⏎ opens it here: the tab it has comes to the front' }).toBe(NORTH);
+    expect(await tabLabels(page, MAIN_TABS), 'once').toEqual([three[0], three[2], CHARTER_TITLE]);
+    await menu(app, 'pane.split');
+    await expect.poll(() => tabLabels(page, 'Right pane tabs'), { message: 'the split opens with it' }).toEqual([three[2]]);
     expect(await tabLabels(page, 'Left pane tabs')).toEqual([three[0], 'Charter + research']);
   });
 
@@ -1586,8 +1576,8 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await openProject(page, USAGE_PROJECT);
     // U13a (O-01, A1): a project click opens its row and changes no tab: the split stays as it was, and the tab in front
     // is still the session's, not the row clicked (the word cut, W4, took the title bar's chip that also named its
-    // project). Opening a MAWS session from the palette brings its open tab to the front while the sidebar stays on the
-    // project.
+    // project). Opening a MAWS session from the palette goes to its space while the sidebar stays on the project, and the
+    // split is there on the way back.
     const projectChip = page.getByRole('banner').locator('[data-toolbar-project]');
     expect(await tabLabels(page, 'Left pane tabs'), 'the strip as it was').toEqual([three[0], 'Charter + research']);
     expect(await tabLabels(page, 'Right pane tabs')).toEqual([three[2]]);
@@ -1595,10 +1585,12 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await openPalette(app, page);
     await page.keyboard.type('charter');
     await page.keyboard.press('Enter');
-    await expect.poll(() => selectedTab(page, 'Left pane tabs')).toBe('Charter + research');
-    expect(await tabLabels(page, 'Left pane tabs')).toEqual([three[0], 'Charter + research']);
+    await expect.poll(() => tabLabels(page, MAIN_TABS), { message: 'its own space, with no split' }).toEqual([CHARTER_TITLE]);
+    await page.keyboard.press('Control+Tab');
+    await expect.poll(() => tabLabels(page, 'Left pane tabs'), { message: 'the split as it was left' }).toEqual([three[0], CHARTER_TITLE]);
     expect(await tabLabels(page, 'Right pane tabs')).toEqual([three[2]]);
     await expect(projectChip).toHaveCount(0);
+    await page.getByRole('tab', { name: FIX, exact: true }).click(); // the session cards stand beside the session's own chat
     // UX2 optional surfaces: explicitly open one in the restored session before resizing it. UX wave U8b (A5): the column
     // remembers two widths; Files is a reading tool, so it opens at 60 % of the room right of the sidebar, and the drag
     // moves that wide width alone (the narrow one stays automatic).
@@ -1627,14 +1619,19 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
       .toEqual([200, 320, true, 3, 'none', 2]);
     // UX2 preserves the layout and adds only the surface-selection key and this session's Files refs; U13a stores the one
     // strip under the set `none`; UX wave U8b's first read writes its three keys (the lower groups, the two widths, the
-    // cards' folds) at once.
-    expect((await layoutList(page)).sort()).toEqual(['cards.open', 'main.tabs', `panel.${await addressed(page, CHARTER)}`, 'panel.pinned', 'panelTools.groups', 'panelTools.surfaces', 'panelTools.widths', 'regions', 'sidebar.view', 'window.main'].sort());
+    // cards' folds) at once. Session tabs (2026-12-22, Binding 7) add theirs beside them: the list of spaces, what an older
+    // build was told, what each tab opened with, and a `space.<address>` for a session with something to keep.
+    const keys = await layoutList(page);
+    const fix = await addressed(page, FIX_ID);
+    expect(keys.filter((key) => !key.startsWith('space.')).sort()).toEqual(['cards.open', 'main.tabs', `panel.${fix}`, 'panel.pinned', 'panelTools.activeNoSession', 'panelTools.groups', 'panelTools.params', 'panelTools.surfaces', 'panelTools.widths', 'regions', 'sidebar.view', 'spaces', 'spaces.projected', 'window.main'].sort());
+    expect(keys, 'the space with the split').toContain(`space.${fix}`);
   });
 
   expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
   return {
     regions: await layoutGet(page, 'regions'),
     main: await layoutGet(page, 'main.tabs'),
+    spaces: await layoutGet(page, 'spaces'),
     panelPinned: await layoutGet(page, 'panel.pinned'),
     surfaces: await layoutGet(page, 'panelTools.surfaces'),
     sidebar: await layoutGet(page, 'sidebar.view'),
@@ -1651,7 +1648,7 @@ async function relaunchedInstance(maws: MawsLaunch, saved: Saved): Promise<void>
   const sidebar = page.locator('[data-region="sidebar"]');
   // The sidebar opens at the view and the project it was left at.
   await expect(projectRow(page, USAGE_PROJECT)).toHaveAttribute('aria-expanded', 'true', { timeout: 10_000 });
-  // W5: the app opens to the last active tab; the Overview stays closed until asked for.
+  // W5: the app opens to the session shown last; the Overview stays closed until asked for.
   await expect(page.locator('[data-region="main"]').getByRole('dialog', { name: 'Overview' })).toHaveCount(0);
 
   // The layout comes back as it was saved.
@@ -1664,6 +1661,7 @@ async function relaunchedInstance(maws: MawsLaunch, saved: Saved): Promise<void>
   await page.waitForTimeout(500); // past the 250 ms write-back: hydration must not have rewritten anything
   expect(await layoutGet(page, 'regions')).toEqual(saved.regions);
   expect(await layoutGet(page, 'main.tabs')).toEqual(saved.main);
+  expect(await layoutGet(page, 'spaces')).toEqual(saved.spaces);
   expect(await layoutGet(page, 'panel.pinned')).toEqual(saved.panelPinned);
   expect(await layoutGet(page, 'sidebar.view')).toEqual(saved.sidebar);
   // UX2's optional-surface selections/pins round-trip without resetting the established tab sets or preferences.
@@ -1753,7 +1751,7 @@ async function captureEvents(page: Page): Promise<void> {
 
 const captured = (page: Page) => page.evaluate(() => window.__maws_e2e!);
 
-const layoutGet = async (page: Page, key: 'regions' | 'main.tabs' | 'panel.pinned' | 'panelTools.surfaces' | 'sidebar.view' | 'panelTools.groups' | 'panelTools.widths' | 'cards.open') => {
+const layoutGet = async (page: Page, key: 'regions' | 'main.tabs' | 'spaces' | 'panel.pinned' | 'panelTools.surfaces' | 'sidebar.view' | 'panelTools.groups' | 'panelTools.widths' | 'cards.open') => {
   const result = await page.evaluate((key) => window.maws.invoke('layout.get', { key }), key);
   if (!result.ok) throw new Error(`layout.get ${key}: ${JSON.stringify(result.error)}`);
   return result.value.value;
@@ -1830,17 +1828,6 @@ async function hoverRow(page: Page, title: string): Promise<Locator> {
 async function unhover(page: Page, card: Locator): Promise<void> {
   await page.locator('[data-region="main"]').hover({ position: { x: 400, y: 300 } });
   await expect(card).toHaveCount(0);
-}
-
-// A native HTML drag with the real pointer: press on the source, move in steps to the point, release.
-async function drag(page: Page, source: Locator, to: { x: number; y: number }): Promise<void> {
-  await source.scrollIntoViewIfNeeded();
-  const box = (await source.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2, { steps: 4 });
-  await page.mouse.move(to.x, to.y, { steps: 12 });
-  await page.mouse.up();
 }
 
 // A resizer drag along x by `dx` pixels.

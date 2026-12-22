@@ -42,8 +42,7 @@ export function savedStateOf(state: DocumentState): SavedState {
 }
 
 // The header draws "Saving…" at once (panel/SavedStatus.tsx), so the body holds the ring back as the document's and the
-// deck's tab-states do: edits acknowledged within the half second leave the header at "All changes saved". The edits
-// are said at once all the same (the registration's `pendingEdits`), so the replace rule keeps the tab meanwhile.
+// deck's tab-states do: edits acknowledged within the half second leave the header at "All changes saved".
 function useHeldSaving(saved: SavedState): SavedState {
   const waiting = saved === 'saving';
   const [late, setLate] = useState(false);
@@ -105,7 +104,6 @@ export function DesignSystemBody(props: DesignSystemBodyProps) {
   useEditorHost(scope, {
     title: shownTitle,
     saved,
-    pendingEdits: replica === 'saving',
     actions: [
       // G558: the head's icons' tooltips open below, off the window's toolbar above the head (the pair review)
       { id: 'design-system.check', label: DESIGN_SYSTEM_COPY.check, icon: CheckLawIcon, onSelect: () => requestCheck(key), tipSide: 'bottom' },

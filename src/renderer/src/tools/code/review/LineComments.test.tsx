@@ -26,6 +26,7 @@ import { builder, uuid } from '../../../transcript/model/test-events';
 import { rowsOf } from '../../../transcript/model/derive';
 import { applyEvents, createState } from '../../../transcript/model/reduce';
 import { renderRow, rowOf, spyActions } from '../../../transcript/view/rows/test-support';
+import { useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
 import { deferred, fail, installFakeMain, ok } from '../../../test-support/code';
 import { A, resetPanelStores, TestHost } from '../../../test-support/panel';
@@ -1052,6 +1053,7 @@ describe('comments on lines in Review', () => {
       records: new Map(s.records).set(remote, record(remote, { directory: '/repo' })),
     }));
     act(() => void panelHost.addTool('review', { appSessionId: remote }));
+    act(() => useLayout.getState().goTo(remote));
     render(<TestHost />);
     await drawn('src/report.ts');
     addOn('src/report.ts', 'new', 12);

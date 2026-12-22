@@ -49,10 +49,10 @@ export const ShellTranscript: Slots['transcript'] = ({ appSessionId, agentId, wa
   return <TranscriptSlot appSessionId={appSessionId} agentId={agentId ?? undefined} className="h-full" waiting={waiting} />; // UX wave U4a: `waiting`
 };
 
-// A path chip: C5's file tab at that line. A file tab's identity is its path and machine (C5's `tabId`; P5 O6 M2), so the
-// tab carries no session; its machine is the chip's row's session's (P5 O6 M4), else the local one.
+// A path chip: C5's file tab at that line, in the space of the chip's session, on its machine (P5 O6 M4); with none, in the
+// space shown, on this one.
 export const openFileInTab = (path: string, line?: number, appSessionId: AppSessionId | null = null) =>
-  useLayout.getState().openTab({ kind: 'file', path, line: line ?? null, appSessionId: null, machine: machineFor(appSessionId) });
+  useLayout.getState().openTab({ kind: 'file', path, line: line ?? null, appSessionId, machine: machineFor(appSessionId) });
 
 // UX wave U3b, landing 2 (decision 35, Interfaces §P): the launch of a session's engine process while it runs, from the
 // engine status this window holds for it; none for a process that is ending or ended, or a session with no status here

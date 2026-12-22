@@ -25,5 +25,5 @@ export async function dashboardSessionContext(artifactId: string, machine: Machi
 
 export const dashboardLiveDeps: DashboardLiveDeps = {
   startSession: async (artifactId, machine, previous) => startArtifactSession(await dashboardSessionContext(artifactId, machine), previous),
-  openSession: (appSessionId) => useLayout.getState().openSession(appSessionId, { how: 'tab' }),
+  openSession: (appSessionId) => useLayout.getState().openSession(appSessionId),
 };

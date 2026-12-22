@@ -42,7 +42,6 @@ import type { ArtifactHost, DocumentHandle, DocumentState } from '@artifacts/hos
 import type { ArtifactRow } from '@shared/ipc/schema/artifacts';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { ArtifactEditorTarget } from '../../artifacts/registry';
-import type { CloseAsk } from '../../panel/editor-host'; // P4-B3
 import { ipc } from '../../ipc/client';
 import { ownFileFor } from '../../library/export'; // P5 O7 M5a
 import { toast } from '../../stores/notices'; // P3-F (F7)
@@ -51,6 +50,7 @@ import { EXPORT_COPY, type DocumentExportFormat, type ExportStatus } from './hea
 import { choosePage, type PageItem } from './page'; // UX wave U10b
 import { commentDraftOf } from './comment-drafts'; // P4-B1; UX wave U5a: the pass's
 import { artifactViews } from '../../artifacts/registry'; // UX wave U5a
+import { takeEdits } from '../../artifacts/take-edits';
 import { createHistoryApi } from './history-api';
 import { documentMentions } from './mentions';
 
@@ -382,11 +382,10 @@ export class DocumentTabState {
   /**
    * X32's close guard: closing loses nothing once the host has every edit; edits in flight are waited for, then asked about.
    * P4-B1 (C8; X36's draft rule): an unsent comment typed in the document's compose card is asked about first.
-   * P4-B3 (its Decision Log 39): not when a move closes it (`moving`), since its card goes to the view the move keeps.
    * UX wave U5a: the comment is the artifact's pass's, which ends with its last view, so only the last view's close asks.
    */
-  closeGuard = async (ask?: CloseAsk): Promise<boolean> => {
-    const draft = ask?.moving || artifactViews(this.artifactId, this.machine) > 1 ? null : commentDraftOf(this.artifactId, this.machine); // P4-B3; UX wave U5a
+  closeGuard = async (): Promise<boolean> => {
+    const draft = artifactViews(this.artifactId, this.machine) > 1 ? null : commentDraftOf(this.artifactId, this.machine); // P4-B3; UX wave U5a
     if (draft && !this.deps.confirm('Discard your unsent comment?')) return false; // P4-B1
     const handle = this.current.handle;
     if (!handle || handle.state().unsaved === 0) return true;
@@ -408,6 +407,12 @@ export class DocumentTabState {
     });
     return saved || askToClose();
   };
+
+  /** Whether the tab holds edits the host has not acknowledged, now (the header follows with a delay, and only while drawn). */
+  unsaved = (): boolean => (this.current.handle?.state().unsaved ?? 0) > 0;
+
+  /** Puts the edits another tab of this document holds into this one's replica; false when it cannot take them. */
+  take = (from: DocumentTabState): boolean => takeEdits(this.current.handle, from.current.handle);
 
   /**
    * P4-B3 M5: the undo history of one of the document's tab bodies, made at its first editor and kept until the tab is

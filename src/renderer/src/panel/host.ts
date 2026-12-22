@@ -4,21 +4,23 @@
 // never React state, so a tab's live state survives visibility, collapse, session switches under a pin and re-renders;
 // `usePanelHost` carries only what React draws, with `version` bumped whenever the instance map changes.
 //
-// Refs are written only through C5's layout store: the shown session's list through the mounted host's `onChange`,
-// another session's through `updatePanelTabs`, the pins alone through `setPanelTabs(null, …)`. Nothing is written before
+// Refs are written only through C5's layout store, which says where each tab is: in a session's right sidebar or its main
+// area, shown or not (session tabs, 2026-12-22). A tool lives while some space holds it, so a move, a switch of sessions
+// and a hidden sidebar end nothing. An add lands in its session's space and never brings that space forward (Binding 6). Nothing is written before
 // C5's hydration: an `addTool` made earlier is a pending add, applied when `hydrated` turns true (the barrier), because
 // `hydrate` replaces the panel lists wholesale. UX wave U8b (M2): a write of refs maintains them and the store repairs
 // every scope it reaches; what is in view changes only by the store's `showSurfaceTab` and `hideSurfaces`, which this
 // host calls where its caller asked for a tab (`activate`, `selectTab`) or for none (`showSummary`).
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { PanelTabRef, Strip } from '@shared/ipc/schema/layout';
+import type { PanelTabRef } from '@shared/ipc/schema/layout';
+import { toMain } from '@shared/layout/spaces';
 import { currentTabRetention } from '../keymap/actions-runtime';
-import { quietly, useLayout, type LayoutState } from '../stores/layout';
-import { activeTab, foldEnded, sessionOfTab } from '../stores/layout-model'; // P4-B3x: foldEnded
+import { useLayout, type LayoutState, landedIn } from '../stores/layout';
+import { foldEnded } from '../stores/layout-model'; // P4-B3x: foldEnded
+import { heldToolIds, placeOfTab, sessionOfSpace, spaceKeys, toolRefs, type Place, type SpaceKey } from '../stores/spaces';
 import { useSessions } from '../stores/sessions';
 import { askEditorHostClose, clearEditorHost } from './editor-host'; // P3-G
-import type { PanelHostProps } from './host-slot';
 import { groupForOpen, sideGroups, surfaceRefs, surfaceScope, surfaceSession, surfaceTabs, type SideGroupName } from './surface-model';
 import type { PanelTool, PanelToolInit } from './tool';
 
@@ -33,9 +35,10 @@ export interface AddToolOptions<P> {
   // UX wave U8b (M3, decision 3): the group the open comes from, while the column has two (a strip's "+"). Without it the
   // tab goes where `groupForOpen` says: the group holding a tab of its tool, else the one holding the keyboard, else above.
   group?: SideGroupName;
+  // A new tab goes into this place instead (a row's "+", a pane back where it was); none: the end of the right sidebar.
+  at?: Place;
   // UX wave U7b (its execution document, Interfaces §F, "Not the person's act"; M6, decision 5): an agent or a mod asked,
-  // not the person, so a session this add brings to the front closes neither the page nor the Settings dialog. Kept on a
-  // queued add and on each queued open until the open is made (`activateIn`), however late that is.
+  // not the person. Kept on a queued add and on each queued open until the open is made.
   asked?: 'agent';
 }
 
@@ -61,47 +64,54 @@ export interface PendingAdd {
   pin: boolean;
   activate: boolean;
   group: SideGroupName | undefined;
+  at: AddToolOptions<unknown>['at'];
   asked: 'agent' | undefined;
   opens: QueuedOpen[]; // later single-instance calls that resolved to this reservation, in call order
 }
 
+export interface TabName { title: string; by: string; short: string }
+
 export interface PanelHostState {
   tools: Map<string, AnyTool>; // registration order
   titles: Record<string, string | null>; // setTitle suffixes by tab id
+  names: Record<string, TabName>; // by tab id: a tab called by its content rather than by its tool
   focus: Record<string, number>; // focusRequest by tab id
   closing: Set<string>;
   version: number; // bumped when the instance map changes
+  numbers: Record<string, number>; // by tab id: which of its space's tabs of one tool it is, from 1; kept through a move
 }
 
-const initialState = (): PanelHostState => ({ tools: new Map(), titles: {}, focus: {}, closing: new Set(), version: 0 });
+const initialState = (): PanelHostState => ({ tools: new Map(), titles: {}, names: {}, focus: {}, closing: new Set(), version: 0, numbers: {} });
 
 export const usePanelHost = create<PanelHostState>()(initialState);
 
 const instances = new Map<string, Instance>();
 const registrations = new Map<string, symbol>(); // the current registration of each tool id
 let pending: PendingAdd[] = [];
-let restoredLogs = new Set<string>();
 let barrierPassed = false; // the barrier runs once per module lifetime (an HMR reload of this file starts again)
 // A pending add whose reservation landed on another tab at the barrier (two scopes' reservations of one single-instance
-// tool meeting on one restored pin): its caller's id resolves to that tab.
+// tool meeting on one restored pin): its caller's id resolves to that tab, and a restored tab's id to the one that
+// replaced it there.
 const aliases = new Map<string, string>();
-const resolveId = (tabId: string): string => aliases.get(tabId) ?? tabId;
-let mounted: Pick<PanelHostProps, 'appSessionId' | 'onChange' | 'onTogglePinned'> | null = null;
+function resolveId(tabId: string): string {
+  const now = aliases.get(tabId);
+  return now === undefined ? tabId : resolveId(now);
+}
+// An open asked of a tool shown in every session for a session that is not on screen (Binding 6): made when that session's
+// space is shown, so nothing of the one on screen changes.
+let later = new Map<AppSessionId, { tabId: string; params: unknown; activate: boolean }[]>();
 
 const LOG_TOOL = 'log';
 
 const layout = () => useLayout.getState();
 const bump = () => usePanelHost.setState((s) => ({ version: s.version + 1 }));
 
-// The session the panel shows, as C5's region derives it: the focused pane's active tab's session (a file tab's
-// included). The one definition every module imports; `main` for a caller holding a layout state of its own.
-export const shownSession = (main: Strip = layout().main): AppSessionId | null => sessionOfTab(activeTab(main));
+// The session whose space is shown: the one definition every module imports.
+export const shownSession = (state: Pick<LayoutState, 'shown'> = layout()): AppSessionId | null => state.shown;
 
 const selectionOf = (appSessionId: AppSessionId | null): string | null =>
   appSessionId === null ? layout().panelActiveNoSession : (layout().panelBySession.get(appSessionId)?.activeTabId ?? null);
 
-// The active tab within the panel's visible context, which can remain a session's while a document is in main.
-// This is distinct from `shownSession`: a foreground document supplies no chat for floating or mark-up delivery.
 // UX wave U8b: the upper (or only) group's tab in view; none while the column is hidden.
 export const selectedPanelTabId = (state: LayoutState = layout()): string | null => surfaceTabs(state, surfaceSession(state))[0]?.id ?? null;
 
@@ -109,7 +119,9 @@ export const selectedPanelTabId = (state: LayoutState = layout()): string | null
 const known = (appSessionId: AppSessionId): boolean =>
   useSessions.getState().records.has(appSessionId) || (currentTabRetention()?.retains(appSessionId) ?? false);
 
-const allRefs = (state: LayoutState = layout()): PanelTabRef[] => [...state.panelPinned, ...[...state.panelBySession.values()].flatMap((s) => s.tabs)];
+// Every tool instance some space holds, in either place, each once.
+const allRefs = (state: LayoutState = layout()): PanelTabRef[] =>
+  [...new Map(spaceKeys(state).flatMap((key) => toolRefs(state, key)).map((ref) => [ref.id, ref])).values()];
 
 // ---- instances ---------------------------------------------------------------------------------------------------------
 
@@ -158,19 +170,21 @@ function disposeInstance(tabId: string): void {
   clearEditorHost({ surface: 'panel', tabId }); // P3-G: the tab's X32 registration lives until its instance goes
   usePanelHost.setState((s) => {
     const titles = { ...s.titles };
+    const names = { ...s.names };
     const focus = { ...s.focus };
     delete titles[tabId];
+    delete names[tabId];
     delete focus[tabId];
     const closing = new Set(s.closing);
     closing.delete(tabId);
-    return { titles, focus, closing, version: s.version + 1 };
+    return { titles, names, focus, closing, version: s.version + 1 };
   });
 }
 
 // The strip's label for a tab, which the header shows too for a tool that registers nothing (P3-G §D2.3): the tool's
 // title (a placeholder's tool id) and its `setTitle` suffix. A tab whose tool was unregistered while its veto kept it
 // reads the declaration it was created under.
-export function useTabLabel(tab: PanelTabRef): { tool: AnyTool | undefined; title: string; suffix: string | null } {
+export function useToolTitle(tab: PanelTabRef): { tool: AnyTool | undefined; title: string; suffix: string | null } {
   const registered = usePanelHost((s) => s.tools.get(tab.toolId));
   const created = usePanelHost((s) => (s.version >= 0 ? instanceOf(tab.id)?.tool : undefined));
   const tool = registered ?? created;
@@ -181,6 +195,13 @@ export function useTabLabel(tab: PanelTabRef): { tool: AnyTool | undefined; titl
 export function setTitle(tabId: string, suffix: string | null): void {
   if ((usePanelHost.getState().titles[tabId] ?? null) === suffix) return;
   usePanelHost.setState((s) => ({ titles: { ...s.titles, [tabId]: suffix } }));
+}
+
+/** Calls a tab by its content: `title` is drawn, `by` (who made it) is in its tooltip and accessible name, `short` stands for it in a tight row. */
+export function setName(tabId: string, name: TabName): void {
+  const now = usePanelHost.getState().names[tabId];
+  if (now !== undefined && now.title === name.title && now.by === name.by && now.short === name.short) return;
+  usePanelHost.setState((s) => ({ names: { ...s.names, [tabId]: name } }));
 }
 
 export function requestFocus(tabId: string): void {
@@ -200,15 +221,11 @@ function setClosing(tabId: string, on: boolean): void {
 
 // Writes one list: the pins alone (`null`) or a session's effective list, `fn` mapping it (the pins ride through). It
 // maintains the refs only (UX wave U8b, M2): the store repairs every scope the write reaches, and nothing comes into
-// view by it; the selection passed along is the current one, which the store does not read as a request. M3: refs added
-// for the lower group are written through the store with that group, which the mounted host's `onChange` cannot carry.
+// view by it; the selection passed along is the current one, which the store does not read as a request.
 function writeRefs(appSessionId: AppSessionId | null, fn: (refs: PanelTabRef[]) => PanelTabRef[], group: SideGroupName = 'upper'): void {
   const l = layout();
   const activeTabId = selectionOf(appSessionId);
-  const below = group === 'lower' ? { group } : undefined;
-  if (appSessionId === null) l.setPanelTabs(null, { tabs: fn(l.panelPinned), activeTabId }, below);
-  else if (!below && mounted && mounted.appSessionId === appSessionId && surfaceSession(layout()) === appSessionId) mounted.onChange({ tabs: fn(l.panelTabsOf(appSessionId)), activeTabId });
-  else l.updatePanelTabs(appSessionId, fn, below);
+  l.setPanelTabs(appSessionId, { tabs: fn(l.effectivePanelTabs(appSessionId)), activeTabId }, group === 'lower' ? { group } : undefined);
 }
 
 // UX wave U8b (M3, decision 3): where the keyboard is in the side column. `menu`: inside a menu drawn in a portal from a
@@ -232,50 +249,22 @@ function groupFor(target: AppSessionId | null, toolId: string, origin: SideGroup
   return groupForOpen(sideGroups(state, target), toolId, origin ?? keyboard.menu, keyboard.section);
 }
 
-// The writer for a change to the pins alone: the shown session's list when it has one, else the pins by themselves; no
-// session gains a list for it.
-function pinWriter(): AppSessionId | null {
-  const shown = surfaceSession(layout());
-  return shown !== null && layout().panelBySession.has(shown) ? shown : null;
-}
-
-// Where a ref lives: the pins, or one session's own list.
-function locate(tabId: string): { pinned: true } | { pinned: false; appSessionId: AppSessionId } | null {
-  const l = layout();
-  if (l.panelPinned.some((t) => t.id === tabId)) return { pinned: true };
-  for (const [appSessionId, state] of l.panelBySession) if (state.tabs.some((t) => t.id === tabId)) return { pinned: false, appSessionId };
+// The space that holds a tool instance (the shown one, for one shown in every session), and the place it stands in there.
+function locate(tabId: string): { key: SpaceKey; place: 'main' | 'side'; everywhere: boolean } | null {
+  const state = layout();
+  const everywhere = [...state.panelPinned, ...state.mainPins].some((ref) => ref.id === tabId);
+  for (const key of spaceKeys(state)) {
+    const place = placeOfTab(state, key, tabId);
+    if (place !== null) return { key, place, everywhere };
+  }
   return null;
 }
 
-// Removes refs from wherever each lives (the pins, or one session's own list); the store repairs every scope that showed
-// one (C8a's selection repair, now the store's `repairScope`).
-function removeRefs(ids: ReadonlySet<string>): void {
-  const owners = new Set<AppSessionId | null>();
-  for (const id of ids) {
-    const at = locate(id);
-    if (at) owners.add(at.pinned ? pinWriter() : at.appSessionId);
-  }
-  for (const owner of owners) writeRefs(owner, (refs) => refs.filter((t) => !ids.has(t.id)));
-}
-
-// W4: a tool added with `activate` is put on screen, so a hidden right panel (⌘⇧B) opens: the receipt's Review changes
-// otherwise added an invisible tab. Opened after the selection is written, so the collapsed → open focus request
-// (connectPanelHost) lands on the new tab. C10's attach opens it the same way (`sessions/attach.ts`).
-function reveal(): void {
-  if (layout().regions.panel.collapsed) layout().setPanel({ collapsed: false });
-}
-
-// Brings a tab of the target's scope into view (`@none`'s for `null`) in place of its group's; a session not on screen
-// is opened in the main area, so the panel follows. The host's one open of a session: when an agent asked for it, it
-// is not the person's act (`quietly`), and leaves a page or the Settings dialog open (UX wave U7b).
-function activateIn(target: AppSessionId | null, tabId: string, asked?: 'agent'): void {
-  layout().showSurfaceTab(target, tabId);
-  if (target !== null && surfaceSession(layout()) !== target) {
-    if (asked === 'agent') quietly(() => layout().openSession(target));
-    else layout().openSession(target);
-  }
-  if (target !== null || surfaceSession(layout()) === null) requestFocus(tabId);
-  reveal();
+// Brings a tool into view in its session's space, in the place it stands. The space itself is not brought forward (Binding
+// 6): what is on screen changes only when it is the one shown, which the tool may then take the keyboard in.
+function activateIn(target: AppSessionId | null, tabId: string): void {
+  layout().revealTab(target, tabId);
+  if (target === layout().shown) requestFocus(tabId);
 }
 
 // ---- tab ids -----------------------------------------------------------------------------------------------------------
@@ -291,8 +280,10 @@ function mintTabId(toolId: string): string {
 
 // ---- addTool -----------------------------------------------------------------------------------------------------------
 
-// The refs a single-instance lookup reads: the target's list plus the pins, never another session's list.
-const scopeRefs = (target: AppSessionId | null): PanelTabRef[] => (target === null ? layout().panelPinned : layout().panelTabsOf(target));
+// The refs a single-instance lookup reads: the target's space, in either place, with the ones shown in every session; never
+// another session's.
+const scopeRefs = (target: AppSessionId | null): PanelTabRef[] =>
+  target === null ? [...layout().panelPinned, ...layout().mainPins] : toolRefs(layout(), target);
 
 // The pre-hydration counterpart: a reservation in the same scope (targeting the same session unpinned, or any pin).
 const inPendingScope = (entry: PendingAdd, target: AppSessionId | null) => entry.pin || (target !== null && entry.appSessionId === target);
@@ -304,15 +295,37 @@ interface Add {
   pin: boolean;
   activate: boolean;
   group?: SideGroupName;
+  at?: AddToolOptions<unknown>['at'];
   asked?: 'agent';
 }
 
+// A tool shown in every session has one state for all of them, so an open for a session that is not on screen waits for it.
+const waitsFor = (ref: PanelTabRef, { target }: Add): AppSessionId | null => (ref.pinned && target !== layout().shown ? target : null);
+
 // Opens an existing single-instance tab: its state first when it has none, then `open`, then the call's activation.
 function retarget(ref: PanelTabRef, add: Add): string {
+  const session = waitsFor(ref, add);
+  if (session !== null) {
+    later.set(session, [...(later.get(session) ?? []), { tabId: ref.id, params: add.params, activate: add.activate }]);
+    return ref.id;
+  }
   const instance = ensureInstance(ref, add.tool, add.target);
   add.tool.open?.(instance.state, add.params);
-  if (add.activate) activateIn(add.target, ref.id, add.asked);
+  if (add.activate) activateIn(add.target, ref.id);
   return ref.id;
+}
+
+function openWaiting(shown: AppSessionId | null): void {
+  const opens = shown === null ? undefined : later.get(shown);
+  if (shown === null || opens === undefined) return;
+  later.delete(shown);
+  for (const { tabId, params, activate } of opens) {
+    const ref = toolRefs(layout(), shown).find((entry) => entry.id === resolveId(tabId));
+    const tool = ref && usePanelHost.getState().tools.get(ref.toolId);
+    if (!ref || !tool) continue;
+    tool.open?.(ensureInstance(ref, tool, shown).state, params); // one not drawn yet in this run has no state until now
+    if (activate) activateIn(shown, ref.id);
+  }
 }
 
 // One path for every add, now (after the barrier) or at the barrier: `id` is the reservation's when it was minted
@@ -321,7 +334,7 @@ function applyAdd(add: Add, id?: string, restored?: ReadonlySet<string>): string
   const { tool, target, params, pin, activate } = add;
   if (!tool.multiInstance) {
     const existing = scopeRefs(target).find((t) => t.toolId === tool.id);
-    if (existing && id !== undefined && restored?.has(existing.id) && !instances.has(existing.id)) return replaceRestored(existing, add, id);
+    if (existing && id !== undefined && restored?.has(existing.id) && !instances.has(existing.id) && waitsFor(existing, add) === null) return replaceRestored(existing, add, id);
     if (existing) return retarget(existing, add);
   } else if (tool.reuse) {
     // UX wave U6b-1 (Decision 21): a multi-instance tool may name the tab of its own an add re-targets
@@ -332,12 +345,11 @@ function applyAdd(add: Add, id?: string, restored?: ReadonlySet<string>): string
   const tabId = id ?? mintTabId(tool.id);
   const ref: PanelTabRef = { id: tabId, toolId: tool.id, pinned: pin };
   createInstance(ref, tool, { appSessionId: target, session: sessionRecord(target), instanceId: tabId, params });
-  // The tab is written (and, activated, in view) before its session is shown, so a synchronous reaction to that switch
-  // which adds the same single-instance tool finds this tab rather than making a second one. Without `activate` the tab
-  // joins the strip and replaces nothing (a plugin roster's passive add; UX wave U8b, M2, decision 2). With two groups
+  // Without `activate` the tab joins the strip and replaces nothing (a plugin roster's passive add; UX wave U8b, M2, decision 2). With two groups
   // it joins the one `groupFor` names (M3).
-  writeRefs(target, (refs) => [...refs, ref], groupFor(target, tool.id, add.group));
-  if (activate) activateIn(target, tabId, add.asked);
+  if (add.at === undefined) writeRefs(target, (refs) => [...refs, ref], groupFor(target, tool.id, add.group));
+  else layout().placeTab(target, toMain(ref), add.at, activate);
+  if (activate) activateIn(target, tabId);
   return tabId;
 }
 
@@ -347,8 +359,9 @@ function applyAdd(add: Add, id?: string, restored?: ReadonlySet<string>): string
 function replaceRestored(existing: PanelTabRef, add: Add, id: string): string {
   const ref: PanelTabRef = { id, toolId: add.tool.id, pinned: add.pin || existing.pinned };
   createInstance(ref, add.tool, { appSessionId: add.target, session: sessionRecord(add.target), instanceId: id, params: add.params });
-  writeRefs(existing.pinned ? pinWriter() : add.target, (refs) => refs.map((t) => (t.id === existing.id ? ref : t)));
-  if (add.activate) activateIn(add.target, id, add.asked);
+  layout().replaceTool(existing.id, ref);
+  aliases.set(existing.id, id);
+  if (add.activate) activateIn(add.target, id);
   return id;
 }
 
@@ -369,10 +382,12 @@ function addTool<P>(toolId: string, opts: AddToolOptions<P>): string {
       }
     }
     const id = mintTabId(toolId);
-    pending.push({ id, toolId, appSessionId: target, params: opts.params, pin, activate, group: opts.group, asked: opts.asked, opens: [] });
+    pending.push({ id, toolId, appSessionId: target, params: opts.params, pin, activate, group: opts.group, at: opts.at, asked: opts.asked, opens: [] });
     return id;
   }
-  return applyAdd({ tool, target, params: opts.params, pin, activate, group: opts.group, asked: opts.asked });
+  const id = applyAdd({ tool, target, params: opts.params, pin, activate, group: opts.group, at: opts.at, asked: opts.asked });
+  if (activate && opts.asked === undefined) landedIn(target); // the person's own, from a conversation shown as a guest
+  return id;
 }
 
 // ---- the barrier -------------------------------------------------------------------------------------------------------
@@ -381,7 +396,8 @@ function passBarrier(): void {
   barrierPassed = true;
   const l = layout();
   const restored = new Set(allRefs(l).map((t) => t.id));
-  restoredLogs = new Set(allRefs(l).flatMap((t) => (t.toolId === LOG_TOOL ? [t.id] : [])));
+  // A Log reads a file of the run it was opened in, so none comes back: gone from every space before anything is drawn.
+  l.removeTools(new Set(allRefs(l).flatMap((t) => (t.toolId === LOG_TOOL ? [t.id] : []))));
   const entries = pending;
   pending = [];
   for (const entry of entries) {
@@ -389,14 +405,12 @@ function passBarrier(): void {
     if (entry.appSessionId !== null && !known(entry.appSessionId)) continue;
     const tool = usePanelHost.getState().tools.get(entry.toolId);
     if (!tool) continue; // unregistered while it waited
-    const tabId = applyAdd({ tool, target: entry.appSessionId, params: entry.params, pin: entry.pin, activate: entry.activate, group: entry.group, asked: entry.asked }, entry.id, restored);
+    const tabId = applyAdd({ tool, target: entry.appSessionId, params: entry.params, pin: entry.pin, activate: entry.activate, group: entry.group, at: entry.at, asked: entry.asked }, entry.id, restored);
     if (tabId !== entry.id) aliases.set(entry.id, tabId);
     for (const queued of entry.opens) {
       if (queued.appSessionId !== null && !known(queued.appSessionId)) continue;
-      const instance = instances.get(tabId);
-      if (!instance) continue;
-      tool.open?.(instance.state, queued.params);
-      if (queued.activate) activateIn(queued.appSessionId, tabId, queued.asked);
+      const ref = allRefs().find((t) => t.id === tabId);
+      if (ref) retarget(ref, { tool, target: queued.appSessionId, params: queued.params, pin: false, activate: queued.activate, asked: queued.asked });
     }
   }
 }
@@ -422,12 +436,34 @@ export function lastInViewOf(appSessionId: AppSessionId | null, toolId: string):
   return id === undefined ? undefined : surfaceRefs(layout(), appSessionId).find((t) => t.id === id);
 }
 
-// Reconciliation: an instance whose ref is in no list (a removed session's, through C5's `dropSession`) is disposed
-// without `beforeClose`, since no ref remains for a veto to keep.
+// Reconciliation: an instance no space holds (a removed session's, through C5's `dropSession`) is disposed without
+// `beforeClose`, since no ref remains for a veto to keep.
 function reconcile(): void {
-  const live = new Set(allRefs().map((t) => t.id));
+  const live = heldToolIds(layout());
   for (const id of [...instances.keys()]) if (!live.has(id)) disposeInstance(id);
 }
+
+// Two tabs of one tool are told apart by a number, the lowest free one in the space as the tab comes to it, which it
+// keeps wherever it goes.
+function numberTools(state: LayoutState): void {
+  const { numbers } = usePanelHost.getState();
+  const next: Record<string, number> = {};
+  for (const key of spaceKeys(state)) {
+    const byTool = Map.groupBy(toolRefs(state, key), (ref) => ref.toolId);
+    for (const refs of byTool.values()) {
+      const taken = new Set(refs.flatMap((ref) => next[ref.id] ?? numbers[ref.id] ?? []));
+      for (const ref of refs) {
+        let number = next[ref.id] ?? numbers[ref.id];
+        for (let free = 1; number === undefined; free += 1) if (!taken.has(free)) taken.add((number = free));
+        next[ref.id] = number;
+      }
+    }
+  }
+  const ids = Object.keys(next);
+  if (ids.length !== Object.keys(numbers).length || ids.some((id) => numbers[id] !== next[id])) usePanelHost.setState({ numbers: next });
+}
+
+const HOLDERS = ['panelPinned', 'mainPins', 'panelBySession', 'panelHome', 'main', 'spaces'] as const;
 
 // The store-driven transitions: the barrier on `hydrated`'s false → true edge, reconciliation, and the collapsed → open
 // focus request. Mount once, after `persistLayout` has subscribed (the barrier's flush runs inside the hydration
@@ -435,54 +471,32 @@ function reconcile(): void {
 export function connectPanelHost(): () => void {
   const off = useLayout.subscribe((state, prev) => {
     if (state.hydrated && !prev.hydrated) passBarrier();
-    if (state.panelPinned !== prev.panelPinned || state.panelBySession !== prev.panelBySession) reconcile();
+    if (HOLDERS.some((key) => state[key] !== prev[key])) {
+      reconcile();
+      numberTools(layout()); // what the barrier wrote just above included
+    }
     noteInView(state, prev);
+    if (state.shown !== prev.shown) openWaiting(state.shown);
     // P4-B3x: not when the panel opens because an Expand that folded it ended: the dock hands the keyboard to the
     // session's composer (P4-B3's Decision Log 7), which a tool taking it here would undo.
-    if (prev.regions.panel.collapsed && !state.regions.panel.collapsed && !foldEnded(prev.main, state.main)) {
+    if (state.shown === prev.shown && prev.regions.panel.collapsed && !state.regions.panel.collapsed && !foldEnded(prev.main, state.main)) {
       const selected = selectedPanelTabId();
       if (selected !== null) requestFocus(selected);
     }
   });
-  // Connected after hydration (an HMR reload of this module): the barrier runs now, once, so the restored-Log set is
-  // captured and anything pending lands.
+  // Connected after hydration (an HMR reload of this module): the barrier runs now, once, and anything pending lands.
   if (layout().hydrated && !barrierPassed) passBarrier();
+  numberTools(layout());
   return off;
 }
 
-// ---- the restored-Log prune ----------------------------------------------------------------------------------------------
+// ---- showing in every session -------------------------------------------------------------------------------------------
 
-export const isRestoredLog = (tabId: string): boolean => restoredLogs.has(tabId);
-export const restoredLogIds = (): ReadonlySet<string> => restoredLogs;
-
-// Called by the host component with the tabs it is about to show: drops restored Log refs before the strip renders
-// them, written back once through `onChange`; the store moves every scope's view off them (a pruned pinned Log leaves
-// every session's list).
-export function pruneRestoredLogs(props: Pick<PanelHostProps, 'tabs' | 'activeTabId' | 'onChange'>): void {
-  const pruned = new Set(props.tabs.flatMap((t) => (restoredLogs.has(t.id) ? [t.id] : [])));
-  if (pruned.size === 0) return;
-  for (const id of pruned) restoredLogs.delete(id);
-  props.onChange({ tabs: props.tabs.filter((t) => !pruned.has(t.id)), activeTabId: props.activeTabId });
-}
-
-// ---- the mounted host ----------------------------------------------------------------------------------------------------
-
-// The host component's current props: the shown session's writer. Set from a layout effect.
-export function setMountedHost(props: Pick<PanelHostProps, 'appSessionId' | 'onChange' | 'onTogglePinned'> | null): void {
-  mounted = props;
-}
-
-// The pin glyph: C5 moves the ref between the lists; unpinning takes it out of every other session's list, whose views
-// the store repairs.
+// Shown in every session, in the place it stands, or in this one alone again (D-10).
 export function togglePinned(id: string): void {
   const tabId = resolveId(id);
-  const shown = surfaceSession(layout());
-  if (shown === null) return;
-  if (mounted && mounted.appSessionId === shown) mounted.onTogglePinned(tabId);
-  else {
-    const tab = layout().panelTabsOf(shown).find((t) => t.id === tabId);
-    if (tab) layout().setPanelTabPinned(shown, tabId, !tab.pinned);
-  }
+  const everywhere = [...layout().panelPinned, ...layout().mainPins].some((ref) => ref.id === tabId);
+  layout().setPanelTabPinned(layout().shown, tabId, !everywhere);
 }
 
 // ---- registration and the public surface ---------------------------------------------------------------------------------
@@ -505,7 +519,7 @@ export function registerPanelTool<S, P>(tool: PanelTool<S, P>): () => void {
     // rendered with the declaration it was created under); a ref with no instance goes as a placeholder does.
     const refs = allRefs().filter((t) => t.toolId === tool.id);
     const bare = new Set(refs.flatMap((t) => (instances.has(t.id) ? [] : [t.id])));
-    removeRefs(bare);
+    layout().removeTools(bare);
     for (const ref of refs) if (!bare.has(ref.id)) void panelHost.closeTab(ref.id);
   };
 }
@@ -519,17 +533,29 @@ export const panelHost = {
     const tabId = resolveId(id);
     const at = locate(tabId);
     if (!at) return;
-    const shown = surfaceSession(layout());
-    const owner = at.pinned ? shown : at.appSessionId;
-    layout().showSurfaceTab(owner, tabId);
-    if (focus && owner === shown) requestFocus(tabId);
-    if (focus) reveal(); // opening a collapsed panel itself requests focus; passive roster changes must not do so
+    const owner = sessionOfSpace(at.key);
+    if (focus) activateIn(owner, tabId); // passive roster changes open no hidden sidebar and take no keyboard
+    else if (at.place === 'side') layout().showSurfaceTab(owner, tabId);
+    else layout().revealTab(owner, tabId);
+  },
+  // Whether the tab may close, asked of the person where there is something to ask, and nothing ended by it.
+  async mayClose(id: string): Promise<boolean> {
+    const instance = instanceOf(id);
+    if (!instance) return true;
+    try {
+      const editor = askEditorHostClose({ surface: 'panel', tabId: instance.ref.id });
+      return (editor === null || (await editor)) && (await (instance.tool.mayClose?.(instance.state) ?? true));
+    } catch (error) {
+      console.error(`[panel] ${instance.tool.id} mayClose failed`, error);
+      return false;
+    }
   },
   closeTab(id: string): Promise<boolean> {
     const tabId = resolveId(id);
     const instance = instances.get(tabId);
+    const remove = () => layout().removeTools(new Set([tabId]), locate(tabId)?.key);
     if (!instance) {
-      removeRefs(new Set([tabId]));
+      remove();
       return Promise.resolve(true);
     }
     if (instance.closing) return instance.closing;
@@ -548,13 +574,29 @@ export const panelHost = {
         setClosing(tabId, false);
         return false;
       }
+      remove(); // reconciliation disposes it as the last space lets it go
       disposeInstance(tabId);
-      removeRefs(new Set([tabId]));
       return true;
     })();
     instance.closing = closing;
     setClosing(tabId, true);
     return closing;
+  },
+  // Lets go of what a session's own tools keep running with nothing in it, their tabs staying (`PanelTool.rest`), while
+  // `still` says that is wanted. False while one of them runs something.
+  async rest(session: AppSessionId, still: () => boolean): Promise<boolean> {
+    const answers = await Promise.all(toolRefs(layout(), session).filter((ref) => !ref.pinned).map(async ({ id }) => {
+      const instance = instances.get(id);
+      if (instance?.tool.rest === undefined || instance.closing) return true;
+      const ended = await instance.tool.rest(instance.state, still);
+      if (!ended || instances.get(id) !== instance) return ended;
+      const params = layout().panelParams[id];
+      disposeInstance(id);
+      if (params !== undefined) layout().setPanelParams(id, params); // what its return starts from
+      if (layout().shown === session) ensureShownInstances(toolRefs(layout(), session).filter((ref) => ref.id === id), session); // shown as it ended
+      return true;
+    }));
+    return answers.every(Boolean);
   },
   // Hides the side column for the shown scope (the cards show); its tabs and what each group shows are kept.
   showSummary(): void {
@@ -574,10 +616,9 @@ export function resetPanelHost(): void {
   instances.clear();
   registrations.clear();
   pending = [];
-  restoredLogs = new Set();
   barrierPassed = false;
   aliases.clear();
   lastInView.clear();
-  mounted = null;
+  later = new Map();
   usePanelHost.setState(initialState());
 }

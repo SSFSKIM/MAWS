@@ -11,7 +11,7 @@ import type { ProjectFold } from './view';
 
 export interface RowAt {
   id: AppSessionId;
-  kind: 'session' | 'listed'; // `listed`: another machine's, of which this window holds no record
+  kind: 'session' | 'listed' | 'draft'; // `listed`: another machine's, of which this window holds no record; `draft`: a chat not started yet
   nestedUnder: AppSessionId | null; // the parent it is drawn under
   depth: number; // 0 for a root, its parent's plus one below it
 }
@@ -48,6 +48,15 @@ export function nestRows(rows: readonly { id: AppSessionId }[], records: Records
 export interface Arranging {
   records: Records;
   leading: ReadonlySet<AppSessionId>; // started from this window, until its first turn ends (`sessions/spawned-here.ts`)
+  drafts?: readonly DraftAt[]; // the chats not started yet, before what works in their project (`drafts.ts`)
+}
+export interface DraftAt { id: AppSessionId; group: GroupKey }
+const draftRow = ({ id }: DraftAt): RowAt => ({ id, kind: 'draft', nestedUnder: null, depth: 0 });
+function withDrafts(groups: RowGroup[], drafts: readonly DraftAt[]): RowGroup[] {
+  const byGroup = Map.groupBy(drafts, (draft) => draft.group);
+  const of = (key: GroupKey) => (byGroup.get(key) ?? []).map(draftRow);
+  const listed = new Set(groups.map((group) => group.key));
+  return [...[...byGroup.keys()].filter((key) => !listed.has(key)).map((key) => ({ key, rows: of(key) })), ...groups.map((group) => ({ ...group, rows: [...of(group.key), ...group.rows] }))];
 }
 // A pin is the person's own order and a session just started what they look for, so both come before the rest that works.
 // They lead nothing that waits: the longest wait stays first.
@@ -74,17 +83,20 @@ function cut(groups: RowGroup[], limit: number, drawn: ReadonlySet<AppSessionId>
   return { groups: left.filter((group) => group.rows.length > 0), more: all.length - kept.size };
 }
 
-export interface ListAt { groups: RowGroup[]; more: number; any: boolean } // `any`: it holds a session, drawn or not
+export interface ListAt { groups: RowGroup[]; more: number; any: boolean } // `any`: it holds a row, drawn or not
 export type AttentionLists = Record<PlacementKey, ListAt>;
 
 /** The Attention view's five lists, by project; a closed one has no rows. What needs attention is never cut. `drawn`, the lists as they are held. */
 export function attentionLists(listings: Iterable<Listing>, { open, limits, drawn = null, ...arranging }: Arranging & { open: ReadonlySet<PlacementKey>; limits: ReadonlyMap<string, number>; drawn?: AttentionLists | null }): AttentionLists {
   const at = placements([...listings].filter((listing) => listing.inAttention));
+  const drafts = arranging.drafts ?? [];
   const list = (key: PlacementKey): ListAt => {
-    const any = at[key].length > 0;
+    const any = at[key].length > 0 || (key === 'working' && drafts.length > 0);
     if (!open.has(key)) return { groups: [], more: 0, any };
     const groups = byProject(at[key]).map((group) => ({ key: group.key, rows: nestRows(key === 'working' ? led(group.rows, arranging) : group.rows, arranging.records) }));
-    return { any, ...(key === 'attention' ? { groups, more: 0 } : cut(groups, limits.get(key) ?? LIST_FIRST, idsOf(drawn?.[key].groups.flatMap((group) => group.rows)))) };
+    if (key === 'attention') return { any, groups, more: 0 };
+    const listed = key === 'working' ? withDrafts(groups, drafts) : groups;
+    return { any, ...cut(listed, limits.get(key) ?? LIST_FIRST, idsOf(drawn?.[key].groups.flatMap((group) => group.rows))) };
   };
   return { attention: list('attention'), working: list('working'), snoozed: list('snoozed'), quiet: list('quiet'), completed: list('completed') };
 }
@@ -105,7 +117,7 @@ export function projectLists(listings: readonly Listing[], { sort, open, limits,
     const shown = cutRows(rows, limits.get(key) ?? LIST_FIRST, idsOf(drawn?.folds[key].rows));
     return { count: rows.length, rows: shown, more: rows.length - shown.length };
   };
-  return { top: [...waiting, ...first], more: working.length - first.length, folds: { snoozed: fold('snoozed'), quiet: fold('quiet'), completed: fold('completed') } };
+  return { top: [...waiting, ...(arranging.drafts ?? []).map(draftRow), ...first], more: working.length - first.length, folds: { snoozed: fold('snoozed'), quiet: fold('quiet'), completed: fold('completed') } };
 }
 
 /** What a search found in one project, in the order of the places and whole: a session is found wherever it is listed. */

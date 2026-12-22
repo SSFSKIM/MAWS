@@ -30,6 +30,7 @@ import { browser, connectBrowser, onShowRequest, raiseNotice, resetBrowser } fro
 import { Chrome, type ChromeProps } from './Chrome';
 import { accessibleDescription, accessibleText } from '../../../test-support/accessible-text';
 import { keyboardFocus } from '../../../test-support/keyboard-focus';
+import { showing } from '../../../test-support/spaces';
 
 // P5 O6 M2: the page's ids are addresses; main (installFakeMain) is asked and answers with the bare MAIN_A.
 const MAIN_A = 'app-a' as AppSessionId;
@@ -48,7 +49,7 @@ const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resol
 beforeEach(() => {
   resetBrowser();
   resetCovering();
-  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, main: LAYOUT_DEFAULTS.main, overviewOpen: false });
+  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), overviewOpen: false });
   suggest = () => ok({ suggestions: [] });
   copyScreenshot = () => ok({ copied: true });
   setViewport = () => ok();
@@ -452,7 +453,7 @@ describe('the address field', () => {
     };
     registerSlot('panelHost', () => <Chrome appSessionId={A} surface="panel" tab={tab()} tabs={[tab()]} owns />);
     useSessions.setState({ records: new Map([[A, record(A)]]) });
-    useLayout.setState({ main: mainShowing(A), panelPinned: [], panelBySession: new Map(), panelSurfaces: { version: 2, stacks: {}, pinnedTools: [], contexts: {} } });
+    useLayout.setState({ ...showing(mainShowing(A)), panelPinned: [], panelBySession: new Map(), panelSurfaces: { version: 2, stacks: {}, pinnedTools: [], contexts: {} } });
     // UX2 opens the region only for an actual surface; floating alone does not create a panel column.
     useLayout.getState().setPanelTabs(A, { tabs: [{ id: 'browser:chrome', toolId: 'browser', pinned: false }], activeTabId: 'browser:chrome' });
     useLayout.getState().showSurfaceTab(A, 'browser:chrome'); // UX wave U8b: a write of refs shows nothing
@@ -650,7 +651,7 @@ describe('the tab strip', () => {
   describe('the floating card’s pill', () => {
     const pill = () => screen.queryByRole('button', { name: 'Show session card' });
     beforeEach(() => {
-      useLayout.setState({ main: mainShowing(A), regions: { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, floating: true } } });
+      useLayout.setState({ ...showing(mainShowing(A)), regions: { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, floating: true } } });
       useFloatingCard.setState({ closed: true, column: null, columnDrag: null, pillHost: null });
     });
 

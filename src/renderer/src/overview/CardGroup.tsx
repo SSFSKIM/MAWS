@@ -8,7 +8,7 @@ interface CardGroupProps {
   group: Group;
   stop: AppSessionId | null;
   selected: AppSessionId | null;
-  onSelect(id: AppSessionId, split: boolean): void;
+  onSelect(id: AppSessionId, here: boolean): void;
   onKeyDown(id: AppSessionId, event: KeyboardEvent<HTMLButtonElement>): void;
 }
 
@@ -26,7 +26,7 @@ export function CardGroup({ group, stop, selected, onSelect, onKeyDown }: CardGr
           needs={needs}
           selected={id === selected}
           stop={id === stop}
-          onSelect={(split) => onSelect(id, split)}
+          onSelect={(here) => onSelect(id, here)}
           onKeyDown={(event) => onKeyDown(id, event)}
         />
       ))}

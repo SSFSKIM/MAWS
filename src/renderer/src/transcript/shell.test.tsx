@@ -136,14 +136,15 @@ describe('the transcript slot', () => {
     expect(ticks(useTranscriptStore.getState(), APP)).toBe(true);
   });
 
-  it('a path chip opens C5’s file tab; links keep the default layout.openExternal', async () => {
+  it('a path chip opens C5’s file tab in its session’s space; links keep the default layout.openExternal', async () => {
     const APP = at('app-shell-2' as AppSessionId);
     window.maws = fakeClient({ 'session.events': { events: history(), lastSeq: 3, complete: true } }).client as unknown as PreloadBridge;
     expect(registeredActions().openExternal).toBe(DEFAULT_ACTIONS.openExternal);
+    useLayout.getState().goTo(APP);
     render(<ShellTranscript appSessionId={APP} agentId={null} paneIndex={0} />);
     await waitFor(() => expect(document.querySelector('[data-chip="path"]')).toBeTruthy());
     fireEvent.click(document.querySelector<HTMLElement>('[data-chip="path"]')!);
     const pane = currentSet(useLayout.getState().main).panes[0];
-    expect(pane.tabs.find((tab) => tab.id === pane.activeTabId)).toMatchObject({ kind: 'file', path: 'src/a.ts', line: null, appSessionId: null, machine: TEST_MACHINE });
+    expect(pane.tabs.find((tab) => tab.id === pane.activeTabId)).toMatchObject({ kind: 'file', path: 'src/a.ts', line: null, appSessionId: APP, machine: TEST_MACHINE });
   });
 });

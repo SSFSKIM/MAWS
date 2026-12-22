@@ -634,19 +634,19 @@ test('the real composer stays beside the card at the transcript’s end, and ⌘
 
     // A launched replay reports the fixture's engine session id, so the record keeps its app id but no longer its
     // title (C4 files the transcript under a record of its own again): the rows are found by app id.
-    // I2: a plain click replaces the focused pane's session, ⌘-click opens a tab of its own
-    const openRow = async (id: string, opts: { newTab?: boolean } = {}) => (await sidebarRow(page, { appSessionId: id })).click(opts.newTab ? { modifiers: ['Meta'] } : {});
+    // Session tabs (2026-12-22), Bindings 4 and 5: a plain click goes to a session's own space, ⌘-click opens its live
+    // conversation as a tab of the space shown
+    const openRow = async (id: string, opts: { here?: boolean } = {}) => (await sidebarRow(page, { appSessionId: id })).click(opts.here ? { modifiers: ['Meta'] } : {});
     const main = page.locator('[data-region="main"]');
     const left = main.locator('[data-pane="0"]');
     const right = main.locator('[data-pane="1"]');
     const message = (paneLocator: typeof left) => paneLocator.getByRole('textbox', { name: 'Message' });
     await openRow(permissionId);
     await expect(message(left)).toBeVisible();
-    await openRow(countingId, { newTab: true });
+    await openRow(countingId, { here: true });
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('pane.split')?.click());
     await expect(right.locator(`[data-composer="${await addressed(page, countingId)}"]`)).toBeVisible();
-    await openRow(permissionId);
-    await expect(left.locator(`[data-composer="${await addressed(page, permissionId)}"]`)).toBeVisible();
+    await expect(left.locator(`[data-composer="${await addressed(page, permissionId)}"]`), 'the space’s own chat, left of it').toBeVisible();
 
     // the right pane's session is busy with a slow turn
     await message(right).click();

@@ -62,6 +62,25 @@ describe('the Attention view’s lists', () => {
   });
 });
 
+// session tabs, 2026-12-22: a chat not started yet that holds something is among the working sessions, so it is always reachable
+describe('drafts', () => {
+  const drafts = [{ id: id('newer'), group: 'orchard' as GroupKey }, { id: id('older'), group: 'orchard' as GroupKey }, { id: id('alone'), group: 'harbour' as GroupKey }];
+
+  it('come before what works in their project, and a project with nothing else in work is listed for them', () => {
+    const lists = attentionLists([listing('runs', 'working', { running: true }), listing('asks', 'attention', { why: 'blocked', since: 1 })], { ...plain, drafts, open: all });
+    expect(lists.working.groups.map(({ key, rows }) => [key, drawn(rows)])).toEqual([['harbour', ['alone']], ['orchard', ['newer', 'older', 'runs']]]);
+    expect(lists.working.groups[1]!.rows.map((row) => row.kind)).toEqual(['draft', 'draft', 'listed']);
+    expect(lists.attention.groups.flatMap(({ rows }) => drawn(rows)), 'and never among what waits').toEqual(['asks']);
+  });
+
+  it('in an open project come after what needs attention, and are never cut', () => {
+    const working = Array.from({ length: 30 }, (_, n) => listing(`w-${n}`, 'working', { activeAt: -n }));
+    const lists = projectLists([...working, listing('asks', 'attention', { why: 'blocked', since: 1 })], { ...plain, drafts: drafts.slice(0, 2), sort: 'recency', open: new Set() });
+    expect(drawn(lists.top).slice(0, 4)).toEqual(['asks', 'newer', 'older', 'w-0']);
+    expect(lists.more).toBe(11);
+  });
+});
+
 describe('side threads', () => {
   it('follow their parent where both are listed, the oldest first, and stand alone where it is not', () => {
     const known = records(record('parent'), threadOf('parent', 'late', { createdAt: '2026-12-02' }), threadOf('parent', 'early', { createdAt: '2026-12-01' }), threadOf('early', 'deep'), threadOf('elsewhere', 'orphan'));

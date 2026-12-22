@@ -344,6 +344,7 @@ export function sceneMain(root: string): SceneMain {
     'layout.list': () => ({ keys: [] }),
     'layout.get': () => ({ value: null }),
     'layout.set': () => undefined,
+    'layout.commit': () => undefined,
     'layout.setEnabledActions': () => undefined,
     'layout.quitWait': () => ({ waiting: null }),
     'layout.zoom': () => ({ factor: 1 }),

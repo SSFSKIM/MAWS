@@ -35,6 +35,7 @@ import { PluginsWidget } from './PluginsWidget';
 import { useReadLoads } from './read';
 import { SkillsWidget } from './SkillsWidget';
 import { accessibleDescription } from '../test-support/accessible-text';
+import { showing } from '../test-support/spaces';
 
 const BARE = 'app-new-chat' as AppSessionId;
 const ID = at(BARE);
@@ -92,7 +93,7 @@ afterEach(() => {
   useMachines.setState({ roster: 'unread', machines: new Map() });
   useSettings.setState({ state: null });
   useCustomizeProject.setState({ projectId: undefined });
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   delete (window as { maws?: unknown }).maws;
 });
 

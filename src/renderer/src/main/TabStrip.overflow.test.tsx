@@ -37,7 +37,7 @@ it('keeps a waiting session identifiable in All tabs and updates its status with
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(180);
   useSessions.setState({ records: new Map([[A, record(A, { title: { text: 'Release notes', source: 'user' }, unread: false })]]) });
   useAttention.getState().applyChanged({ appSessionId: A, items: [item(A, 'permission', '2026-12-21T00:00:00Z')] }, TEST_MACHINE);
-  useLayout.getState().openSession(A, { how: 'tab' });
+  useLayout.getState().openSession(A, { here: true });
   useLayout.getState().activateTab('diagnostics');
   render(<TabStrip pane={0} split={false} idPrefix="waiting" />);
   const user = userEvent.setup();
@@ -81,8 +81,8 @@ it('counts offscreen waiting marks, not requests or clipped titles, and follows 
   const scroll = layOutOverflow();
   useSessions.setState({ records: new Map([[A, record(A)], [B, record(B)]]) });
   useAttention.getState().applyChanged({ appSessionId: A, items: [item(A, 'permission', T0), item(A, 'question', T0)] }, TEST_MACHINE);
-  useLayout.getState().openSession(A, { how: 'tab' });
-  useLayout.getState().openSession(B, { how: 'tab' });
+  useLayout.getState().openSession(A, { here: true });
+  useLayout.getState().openSession(B, { here: true });
   useLayout.getState().activateTab('diagnostics');
   render(<TabStrip pane={0} split={false} idPrefix="count" />);
   const button = screen.getByRole('button', { name: 'All tabs' });
@@ -108,7 +108,7 @@ it('counts a remote listing’s waiting state before the record arrives, but nev
   const scroll = layOutOverflow();
   const appId = addressOf(OTHER_MACHINE, 'build' as AppSessionId);
   useSessions.setState({ listed: new Map([[appId, { ...remoteRow(OTHER_MACHINE, 'build', { state: 'waiting' }), appId }]]) });
-  useLayout.getState().openSession(appId, { how: 'tab' });
+  useLayout.getState().openSession(appId, { here: true });
   useLayout.getState().activateTab('diagnostics');
   render(<TabStrip pane={0} split={false} idPrefix="listed" />);
   const button = screen.getByRole('button', { name: 'All tabs' });

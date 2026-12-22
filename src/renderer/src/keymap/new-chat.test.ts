@@ -1,6 +1,7 @@
 // New chat (UX wave U13a; its plan's Interfaces §E, the section's O-01 "New chat" and ticket 497): one entry for every control,
-// which adds one tab after the tab in front, brings an empty chat back instead of making a second, closes the other empty
-// chats without the ordinary close's wait, and lets a late chat arrive unselected.
+// which brings an empty chat back instead of making a second, closes the other empty chats without the ordinary close's
+// wait, and lets a late chat arrive not shown. Since session tabs (2026-12-22) a chat is a space from the start, so a New
+// chat adds no tab beside another session's and takes none away.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -15,10 +16,11 @@ import { resetRemoteSpawn, spawnTargetOf } from '../sessions/remote-spawn';
 import { probeTool, resetPanelStores } from '../test-support/panel';
 import { registerFocusTarget, resetComposerStore, useComposerStore } from '../stores/composer';
 import { frontOf, useLayout } from '../stores/layout';
-import { allTabs } from '../stores/layout-model';
+import { HOME, spaceKeys } from '../stores/spaces';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { closeEmptyChat, createSession, newChat, registerEmptyChats, registerSessionCreator, runAction } from './actions-runtime';
+import { showing } from '../test-support/spaces';
 
 const P = at('proj-here' as ProjectId);
 const Q = at('proj-second' as ProjectId);
@@ -29,8 +31,11 @@ const [E, F, NEW, NEW2] = ['empty-1', 'empty-2', 'new-1', 'new-2'].map((id) => a
 const T0 = '2026-11-12T09:00:00.000Z';
 
 const sessionTab = (id: AppSessionId) => tabId({ kind: 'session', appSessionId: id });
-const open = (id: AppSessionId, opts?: { pane?: 0 | 1 }) => useLayout.getState().openTab({ kind: 'session', appSessionId: id }, opts);
+const open = (id: AppSessionId) => useLayout.getState().openSession(id);
 const panes = () => useLayout.getState().main.panes.map((p) => p.tabs.map((t) => t.id));
+/** The sessions that have a space, whatever is shown. */
+const kept = () => spaceKeys(useLayout.getState()).filter((key) => key !== HOME).sort();
+const of = (...ids: AppSessionId[]) => [...ids].sort();
 const front = () => frontOf(useLayout.getState());
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -66,7 +71,7 @@ beforeEach(() => {
     records: new Map(([[IN_P, P], [IN_P2, P], [IN_P3, P], [LOOSE, null], [ON_B, THERE]] as const).map(([id, projectId]) => [id, record(id, { projectId })])),
   });
   discard = async () => true;
-  disposers.push(registerEmptyChats({ isEmpty: (id) => empty.has(id), discard: (id) => discard(id) }));
+  disposers.push(registerEmptyChats({ isEmpty: (id) => empty.has(id), isBlank: (id) => empty.has(id), discard: (id) => discard(id) }));
 });
 afterEach(() => {
   disposers.splice(0).forEach((off) => off());
@@ -74,37 +79,39 @@ afterEach(() => {
   empty.clear();
   resetRemoteSpawn();
   resetComposerStore();
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
   useSessions.setState({ projects: new Map(), records: new Map(), unstarted: new Map() });
   useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
   delete (window as { maws?: PreloadBridge }).maws;
 });
 
 describe('a press of New chat (A2)', () => {
-  it('adds one tab right after the tab in front, in the current project, and the three stay', async () => {
+  it('makes one chat in the current project, alone in a space of its own, and the three others’ stay as they were', async () => {
     const creator = heldCreator();
     disposers.push(creator.off);
-    [IN_P, IN_P2, IN_P3].forEach((id) => open(id));
-    useLayout.getState().activateTab(sessionTab(IN_P2));
+    [IN_P, IN_P3, IN_P2].forEach((id) => open(id));
+    useLayout.getState().openTab({ kind: 'diagnostics' }); // beside IN_P2's chat
+    const beside = useLayout.getState().main;
     const press = newChat();
     await creator.answer(NEW);
     await expect(press).resolves.toBe(NEW);
     expect(creator.asked).toEqual([P]);
-    expect(panes()).toEqual([[IN_P, IN_P2, NEW, IN_P3].map(sessionTab)]);
+    expect(panes()).toEqual([[sessionTab(NEW)]]);
     expect(front()).toBe(sessionTab(NEW));
+    expect(kept()).toEqual(of(IN_P, IN_P2, IN_P3, NEW));
+    expect(useLayout.getState().spaces.get(IN_P2)?.main).toEqual(beside);
     expect(useSessions.getState().unstarted.get(NEW)).toMatchObject({ projectId: P });
   });
 
-  it('with a session in front whose project has no folder on this Mac, adds a chat with no project and keeps every tab', async () => {
+  it('with a session in front whose project has no folder on this Mac, adds a chat with no project and keeps every space', async () => {
     const creator = heldCreator();
     disposers.push(creator.off);
-    [IN_P, ON_B, IN_P3].forEach((id) => open(id));
-    useLayout.getState().activateTab(sessionTab(ON_B));
+    [IN_P, IN_P3, ON_B].forEach((id) => open(id));
     const press = newChat();
     await creator.answer(NEW);
     await press;
     expect(creator.asked).toEqual([null]);
-    expect(panes()).toEqual([[IN_P, ON_B, NEW, IN_P3].map(sessionTab)]);
+    expect(kept()).toEqual(of(IN_P, ON_B, IN_P3, NEW));
     expect(front()).toBe(sessionTab(NEW));
   });
 
@@ -147,19 +154,45 @@ describe('an empty chat (A3)', () => {
     expect(useComposerStore.getState().focusOnMount.has(E)).toBe(false);
   });
 
-  it('moves to the pane asked for when it sits in the other', async () => {
+  it('is brought back with its chat in view, whatever its space showed last', async () => {
     disposers.push(heldCreator().off);
-    open(IN_P);
     unstarted(E, P);
     open(E);
-    open(IN_P2, { pane: 1 });
-    await expect(newChat({ pane: 1, row: P })).resolves.toBe(E);
-    expect(panes()).toEqual([[sessionTab(IN_P)], [sessionTab(IN_P2), sessionTab(E)]]);
-    expect(useLayout.getState().main.focusedPane).toBe(1);
-    expect(front()).toBe(sessionTab(E));
+    open(IN_P);
+    useLayout.getState().openTab({ kind: 'diagnostics' }); // the control: another session's space is not the chat's
+    await expect(newChat()).resolves.toBe(E);
+    expect(useLayout.getState().shown).toBe(E);
+    expect(panes()).toEqual([[sessionTab(E)]]);
   });
 
-  it('gives its place to a new chat for another project: the new tab opens after it and takes the front, then it closes', async () => {
+  it.each([
+    ['a tab in its main area', () => useLayout.getState().openTab({ kind: 'file', path: '/r/notes.md', line: null, appSessionId: E, machine: TEST_MACHINE })],
+    ['a tool in its right sidebar', () => useLayout.getState().setPanelTabs(E, { tabs: [{ id: 'terminal:aaaaaaaa', toolId: 'terminal', pinned: false }], activeTabId: 'terminal:aaaaaaaa' })],
+    ['another session’s conversation', () => useLayout.getState().openSession(IN_P2, { here: true })],
+  ])('with %s beside it is somebody’s work: a press makes another chat and leaves it, and never closes it', async (_what, put) => {
+    const creator = heldCreator();
+    disposers.push(creator.off);
+    unstarted(E, P);
+    open(E);
+    put();
+    open(IN_P);
+    const press = newChat({ row: P });
+    await creator.answer(NEW);
+    await expect(press).resolves.toBe(NEW);
+    expect(kept()).toContain(E);
+    expect(useSessions.getState().unstarted.has(E)).toBe(true);
+  });
+
+  it('with a tool shown in every session in its space is still empty', async () => {
+    disposers.push(heldCreator().off);
+    useLayout.setState({ panelPinned: [{ id: 'tasks:aaaaaaaa', toolId: 'tasks', pinned: true }] });
+    unstarted(E, P);
+    open(E);
+    open(IN_P);
+    await expect(newChat({ row: P })).resolves.toBe(E);
+  });
+
+  it('goes when a new chat for another project is made: the new one is shown, then it closes', async () => {
     const creator = heldCreator();
     disposers.push(creator.off);
     open(IN_P);
@@ -169,12 +202,12 @@ describe('an empty chat (A3)', () => {
     await creator.answer(NEW);
     await press;
     expect(creator.asked).toEqual([P]);
-    expect(panes()).toEqual([[sessionTab(IN_P), sessionTab(NEW)]]);
+    expect(kept()).toEqual(of(IN_P, NEW));
     expect(front()).toBe(sessionTab(NEW));
     expect(useSessions.getState().unstarted.has(E)).toBe(false); // its discard answered true
   });
 
-  it('with a draft typed in it is not reused: a second chat opens and the first keeps its tab', async () => {
+  it('with a draft typed in it is not reused: a second chat opens and the first keeps its space', async () => {
     const creator = heldCreator();
     disposers.push(creator.off);
     unstarted(E, P);
@@ -183,7 +216,8 @@ describe('an empty chat (A3)', () => {
     const press = newChat({ row: P });
     await creator.answer(NEW);
     await press;
-    expect(panes()).toEqual([[sessionTab(E), sessionTab(NEW)]]);
+    expect(kept()).toEqual(of(E, NEW));
+    expect(front()).toBe(sessionTab(NEW));
     expect(useSessions.getState().unstarted.has(E)).toBe(true);
   });
 
@@ -192,12 +226,12 @@ describe('an empty chat (A3)', () => {
     disposers.push(creator.off);
     open(IN_P);
     const first = newChat();
-    const second = newChat({ pane: 1 });
+    const second = newChat({ row: Q });
     expect(second).toBe(first);
     await creator.answer(NEW);
     await expect(second).resolves.toBe(NEW);
     expect(creator.asked).toEqual([P]);
-    expect(allTabs(useLayout.getState().main).map((t) => t.id)).toEqual([sessionTab(IN_P), sessionTab(NEW)]);
+    expect(kept()).toEqual(of(IN_P, NEW));
   });
 
   it('every other empty chat closes as the press brings one forward, leaving one empty chat', async () => {
@@ -208,7 +242,7 @@ describe('an empty chat (A3)', () => {
     open(F);
     open(IN_P);
     await expect(newChat({ row: P })).resolves.toBe(E);
-    expect(panes()).toEqual([[sessionTab(E), sessionTab(IN_P)]]);
+    expect(kept()).toEqual(of(E, IN_P));
     expect(useSessions.getState().unstarted.has(F)).toBe(false);
   });
 
@@ -221,7 +255,7 @@ describe('an empty chat (A3)', () => {
     const press = newChat({ row: P });
     await creator.answer(NEW);
     await expect(press).resolves.toBe(NEW);
-    expect(panes()).toEqual([[sessionTab(E), sessionTab(NEW)]]);
+    expect(kept()).toEqual(of(E, NEW));
   });
 });
 
@@ -265,7 +299,7 @@ describe('where a press starts the chat', () => {
     expect(creator.asked).toEqual([null]);
     expect(useSessions.getState().unstarted.get(NEW)?.registry).toBeUndefined();
     expect(spawnTargetOf(NEW, null)).toBeNull();
-    expect(panes()).toEqual([[sessionTab(LOOSE), sessionTab(NEW)]]); // the registry project's empty chat gave its place
+    expect(kept()).toEqual(of(LOOSE, NEW)); // the registry project's empty chat gave its place
     empty.add(NEW); // nothing typed into it
     await expect(newChat({ row: machineKey(TEST_MACHINE) }), 'a machine’s row: the same place, no project').resolves.toBe(NEW);
     expect(creator.asked).toEqual([null]);
@@ -284,27 +318,27 @@ describe('a late chat (ticket 497, A4)', () => {
     expect(useComposerStore.getState().focusOnMount.has(NEW)).toBe(true);
   });
 
-  it('is added unselected after the tab now in front, and takes the keyboard when the person selects it', async () => {
+  it('gets its space without being shown when the person went elsewhere, and takes the keyboard when they go to it', async () => {
     const creator = heldCreator();
     disposers.push(creator.off);
-    open(IN_P);
     open(IN_P2);
-    useLayout.getState().activateTab(sessionTab(IN_P));
+    open(IN_P);
     const press = newChat();
-    open(IN_P3); // the person opened another tab during the wait
+    open(IN_P3); // the person went to another session during the wait
     await creator.answer(NEW);
     await press;
     expect(front()).toBe(sessionTab(IN_P3));
-    expect(panes()).toEqual([[IN_P, IN_P3, NEW, IN_P2].map(sessionTab)]);
+    expect(kept()).toEqual(of(IN_P, IN_P2, IN_P3, NEW));
     const focusFrame = vi.fn();
-    useLayout.getState().activateTab(sessionTab(NEW));
+    open(NEW);
+    expect(front()).toBe(sessionTab(NEW));
     disposers.push(registerFocusTarget(NEW, { focusEditor: vi.fn(), focusFrame, insertText: vi.fn() }));
     expect(focusFrame).toHaveBeenCalledTimes(1);
   });
 
   // UX wave U7b (M5, decision 11): the arrival rule compares what the person looks at (`placeOf`), a page and the
   // Settings dialog among it.
-  it('a page opened during the wait stays, and the chat arrives unselected behind it', async () => {
+  it('a page opened during the wait stays, and the chat arrives, not shown, behind it', async () => {
     const creator = heldCreator();
     disposers.push(creator.off);
     open(IN_P);
@@ -314,10 +348,10 @@ describe('a late chat (ticket 497, A4)', () => {
     await press;
     expect(useLayout.getState().destination).toEqual({ kind: 'projects' });
     expect(front()).toBe(sessionTab(IN_P));
-    expect(panes()).toEqual([[IN_P, NEW].map(sessionTab)]);
+    expect(kept()).toEqual(of(IN_P, NEW));
   });
 
-  it('the Settings dialog opened during the wait stays, and the chat arrives unselected', async () => {
+  it('the Settings dialog opened during the wait stays, and the chat arrives, not shown', async () => {
     const creator = heldCreator();
     disposers.push(creator.off);
     open(IN_P);
@@ -329,7 +363,7 @@ describe('a late chat (ticket 497, A4)', () => {
     expect(front()).toBe(sessionTab(IN_P));
   });
 
-  it('a chat asked for from a page that is still open when it arrives is selected and closes the page', async () => {
+  it('a chat asked for from a page that is still open when it arrives is shown and closes the page', async () => {
     const creator = heldCreator();
     disposers.push(creator.off);
     open(IN_P);
@@ -341,7 +375,7 @@ describe('a late chat (ticket 497, A4)', () => {
     expect(useLayout.getState().destination).toBeNull();
   });
 
-  it('closes no empty chat that is in front when it arrives, and none the person typed into meanwhile', async () => {
+  it('closes no empty chat that is shown when it arrives, and none the person typed into meanwhile', async () => {
     const creator = heldCreator();
     disposers.push(creator.off);
     unstarted(E, Q);
@@ -350,18 +384,18 @@ describe('a late chat (ticket 497, A4)', () => {
     open(F);
     open(IN_P);
     const press = newChat({ row: P });
-    useLayout.getState().activateTab(sessionTab(E)); // selected during the wait
+    open(E); // gone to during the wait
     empty.delete(F); // typed into during the wait
     await creator.answer(NEW);
     await press;
     expect(front()).toBe(sessionTab(E));
-    expect(panes()).toEqual([[E, NEW, F, IN_P].map(sessionTab)]);
+    expect(kept()).toEqual(of(E, NEW, F, IN_P));
     expect(useSessions.getState().unstarted.has(E)).toBe(true);
     expect(useSessions.getState().unstarted.has(F)).toBe(true);
     // the next press finds two empty chats of other projects and leaves one
     const next = newChat({ row: Q });
     await expect(next).resolves.toBe(E);
-    expect(allTabs(useLayout.getState().main).map((t) => t.id)).toEqual([E, NEW, F, IN_P].map(sessionTab)); // F is not empty, NEW is not marked empty
+    expect(kept()).toEqual(of(E, NEW, F, IN_P)); // F is not empty, NEW is not marked empty
   });
 });
 
@@ -376,99 +410,98 @@ describe('closing an empty chat for the person', () => {
     open(IN_P);
   };
 
-  it('takes the tab out of the strip before main answers: it cannot be selected and leaves no reopen entry; a discard that answers true drops its entry', async () => {
+  it('takes the space away before main answers, with nothing to reopen it by; a discard that answers true drops its entry', async () => {
     hold();
     setUp();
     closeEmptyChat(E);
-    expect(panes()).toEqual([[sessionTab(IN_P)]]);
-    useLayout.getState().activateTab(sessionTab(E));
-    expect(front()).toBe(sessionTab(IN_P));
+    expect(kept()).toEqual([IN_P]);
+    expect(useLayout.getState().recent).not.toContain(E); // neither ⌘W nor ⌃Tab goes back to it
     expect(useLayout.getState().main.closedTabs).toEqual([]);
     release(true);
     await settle();
     expect(useSessions.getState().unstarted.has(E)).toBe(false);
-    expect(panes()).toEqual([[sessionTab(IN_P)]]);
+    expect(kept()).toEqual([IN_P]);
   });
 
-  it('puts the tab back unselected, its entry kept, when main refuses', async () => {
+  it('puts the space back, not shown, its entry kept, when main refuses', async () => {
     hold();
     setUp();
     closeEmptyChat(E);
     release(false);
     await settle();
-    expect(panes()).toEqual([[sessionTab(IN_P), sessionTab(E)]]);
+    expect(kept()).toEqual(of(IN_P, E));
     expect(front()).toBe(sessionTab(IN_P));
     expect(useSessions.getState().unstarted.get(E)).toMatchObject({ projectId: Q });
   });
 
-  it('puts the tab back unselected when the discard throws, and says so in the log', async () => {
+  it('puts the space back, not shown, when the discard throws, and says so in the log', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     hold();
     setUp();
     closeEmptyChat(E);
     release(new Error('main went away'));
     await settle();
-    expect(panes()).toEqual([[sessionTab(IN_P), sessionTab(E)]]);
+    expect(kept()).toEqual(of(IN_P, E));
     expect(front()).toBe(sessionTab(IN_P));
-    expect(error).toHaveBeenCalledWith('[actions] discarding an empty chat failed; its tab is back', expect.any(Error));
+    expect(error).toHaveBeenCalledWith('[actions] discarding an empty chat failed; its space is back', expect.any(Error));
     error.mockRestore();
   });
 
   it.each([['refuses', false], ['throws', new Error('main went away')]] as const)('puts a pinned chat back pinned when main %s', async (_how, answer) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     hold();
-    setUp();
+    unstarted(E, Q);
+    open(E);
     useLayout.getState().togglePinned(sessionTab(E));
+    open(IN_P);
     closeEmptyChat(E);
-    expect(panes()).toEqual([[sessionTab(IN_P)]]);
+    expect(kept()).toEqual([IN_P]);
     release(answer);
     await settle();
-    expect(useLayout.getState().main.panes[0].tabs).toEqual([expect.objectContaining({ id: sessionTab(E), pinned: true }), expect.objectContaining({ id: sessionTab(IN_P), pinned: false })]);
     expect(front()).toBe(sessionTab(IN_P));
+    open(E);
+    expect(useLayout.getState().main.panes[0].tabs).toEqual([expect.objectContaining({ id: sessionTab(E), pinned: true })]);
     error.mockRestore();
   });
 
-  // the branch review (finding 3): only the tab leaves at once; the side tools go once main has said yes
-  it.each([['refuses', false], ['throws', new Error('main went away')], ['agrees', true]] as const)('keeps the chat’s side tools and their state until main agrees (main %s)', async (_how, answer) => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  // the branch review (finding 3), as session tabs changed it: a chat with a tool beside it is work, so it is not one that
+  // goes by itself, and the tool keeps running
+  it('leaves a chat with a tool beside it, the tool and its state untouched', async () => {
+    const asked = vi.fn(async () => true);
     resetPanelStores();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     disposers.push(connectPanelHost());
     const { tool, probe } = probeTool('t');
     disposers.push(registerPanelTool(tool));
-    hold();
+    discard = asked;
     setUp();
     const tab = panelHost.addTool('t', { appSessionId: E, activate: false });
     const state = instanceOf(tab)!.state;
     closeEmptyChat(E);
-    expect(panes()).toEqual([[sessionTab(IN_P)]]);
-    expect(probe.disposed, 'while main works').toEqual([]);
-    release(answer);
     await settle();
-    if (answer === true) {
-      expect(probe.disposed).toEqual([tab]);
-      expect(useLayout.getState().panelBySession.has(E)).toBe(false);
-    } else {
-      expect(probe.disposed).toEqual([]);
-      expect(instanceOf(tab)?.state).toBe(state);
-      expect(useLayout.getState().panelBySession.get(E)?.tabs.map((t) => t.id)).toEqual([tab]);
-      expect(panes()).toEqual([[sessionTab(IN_P), sessionTab(E)]]);
-    }
-    error.mockRestore();
+    expect(asked).not.toHaveBeenCalled();
+    expect(probe.disposed).toEqual([]);
+    expect(instanceOf(tab)?.state).toBe(state);
+    expect(useLayout.getState().panelBySession.get(E)?.tabs.map((t) => t.id)).toEqual([tab]);
+    expect(kept()).toEqual(of(IN_P, E));
   });
 
-  it('does nothing for a chat in front, a chat no longer empty, or a chat with no tab', () => {
+  it('does nothing for a chat that is shown, a chat no longer empty, a chat that is a tab in another space, or one with no space', () => {
     const asked = vi.fn(async () => true);
     discard = asked;
     unstarted(E, Q);
     unstarted(F, Q);
+    unstarted(NEW, Q);
+    open(NEW);
     open(F);
     open(E);
-    closeEmptyChat(E); // in front
+    useLayout.getState().openSession(NEW, { here: true });
+    closeEmptyChat(E); // shown
     empty.delete(F);
     closeEmptyChat(F); // typed into
-    closeEmptyChat(NEW2); // no tab
-    expect(panes()).toEqual([[sessionTab(F), sessionTab(E)]]);
+    closeEmptyChat(NEW); // a guest in E's space
+    closeEmptyChat(NEW2); // no space
+    expect(kept()).toEqual(of(E, F, NEW));
     expect(asked).not.toHaveBeenCalled();
   });
 });
