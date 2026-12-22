@@ -24,8 +24,8 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
   // The sidebar's own
   'sidebar-open': async (page) => {
     await leaveSidebar(page);
-    for (const list of ['Working', 'Snoozed', 'Completed'] as const) await openList(page, listHeading(page, list));
-    await openList(page, sidebarOf(page).getByRole('treeitem', { name: /^Quiet for 3 days, / }));
+    for (const list of ['Working', 'Snoozed', 'Completed'] as const) await openFold(listHeading(page, list));
+    await openFold(sidebarOf(page).getByRole('treeitem', { name: /^Quiet for 3 days, / }));
     await leaveSidebar(page);
   },
   'sidebar-foot': async (page) => {
@@ -62,25 +62,96 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
       await expect(listHeading(page, 'Snoozed')).toHaveAttribute('data-drop', 'true', { timeout: 500 });
     }).toPass({ timeout: 15_000 });
   },
-  'sidebar-projects': async (page) => {
+  'sidebar-search': async (page) => {
     await page.keyboard.press('Escape');
     await page.mouse.up();
-    await showView(page, 'Projects');
+    await sidebarOf(page).getByRole('searchbox').fill('re');
+    await leaveSidebar(page);
+  },
+  'sidebar-projects': async (page) => {
+    await showView(page, 'Projects'); // which clears the search
     await leaveSidebar(page);
   },
   'sidebar-project': async (page) => {
     await openProject(page, 'orchard');
-    for (const list of ['snoozed', 'completed']) await openList(page, sidebarOf(page).locator(`[data-tree-id="fold:${list}"]`));
+    for (const list of ['snoozed', 'completed']) await openFold(sidebarOf(page).locator(`[data-tree-id="fold:${list}"]`));
     await leaveSidebar(page);
   },
-  'sidebar-search': async (page) => {
-    await sidebarOf(page).getByRole('searchbox').fill('re');
-    await leaveSidebar(page);
+  // the Projects page and one project's list
+  'projects-grid': (page) => openGrid(page),
+  'projects-select': async (page) => {
+    await openGrid(page);
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    for (const name of ['studio', 'journal']) await page.getByRole('checkbox', { name: new RegExp(`^${name},`) }).click();
+    await away(page);
+  },
+  'projects-remove': async (page) => {
+    await openGrid(page);
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    for (const name of ['studio', 'journal']) await page.getByRole('checkbox', { name: new RegExp(`^${name},`) }).click();
+    await page.getByRole('button', { name: 'Remove from MAWS', exact: true }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+  },
+  'projects-left-out': async (page) => {
+    if (await page.getByRole('dialog').count()) await page.keyboard.press('Escape');
+    await openGrid(page);
+    const show = page.getByRole('button', { name: 'Show: Scratch projects' });
+    if (await show.count()) await show.click();
+    await away(page);
+  },
+  'projects-card-menu': async (page) => {
+    await openGrid(page);
+    await page.getByRole('button', { name: 'More: orchard' }).click();
+    await expect(page.getByRole('menu')).toBeVisible();
+  },
+  'projects-row-pointed': async (page) => {
+    if (await page.getByRole('menu').count()) await page.keyboard.press('Escape');
+    await openList(page);
+    await page.getByRole('grid', { name: 'Needs attention' }).getByRole('row').first().hover();
+  },
+  'projects-list': (page) => openList(page),
+  'projects-list-open': async (page) => {
+    await openList(page);
+    for (const name of [/^Quiet for 3 days/, /^Snoozed/]) {
+      const fold = page.locator('[data-project-list]').getByRole('button', { name });
+      if ((await fold.count()) > 0 && (await fold.getAttribute('aria-expanded')) === 'false') await fold.click();
+    }
+    await away(page);
+  },
+  'projects-status-asks': (page) => look(page, 0),
+  'projects-status-wrote': (page) => look(page, 1),
+  'projects-status-runs': async (page) => {
+    await openList(page);
+    await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().click();
+    await away(page);
   },
 };
+async function openGrid(page: Page) {
+  if (await page.getByRole('dialog').count()) await page.keyboard.press('Escape');
+  await page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name: 'Projects', exact: true }).click();
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  if (await cancel.count()) await cancel.click();
+  await expect(page.locator('[data-project-card]').first()).toBeVisible();
+  await away(page);
+}
+async function openList(page: Page) {
+  await openGrid(page);
+  await page.getByRole('button', { name: /^orchard,/ }).click();
+  await expect(page.locator('[data-project-list]')).toBeVisible();
+  await away(page);
+}
+async function look(page: Page, at: number) {
+  await openList(page);
+  await page.getByRole('grid', { name: 'Needs attention' }).getByRole('row').nth(at).click();
+  await expect(page.locator('[data-session-status]')).toBeVisible();
+  if (at === 1) await expect(page.locator('[data-session-status] [data-unread]'), 'its message, whole').toBeVisible();
+  await away(page);
+}
+/** The pointer over nothing, so no row is drawn pointed at. */
+const away = (page: Page) => page.mouse.move(720, 20);
 
 const leaveSidebar = (page: Page) => page.mouse.move(700, 600);
-async function openList(page: Page, heading: Locator): Promise<void> {
+async function openFold(heading: Locator): Promise<void> {
   if ((await heading.count()) > 0 && (await heading.getAttribute('aria-expanded')) !== 'true') await heading.click();
 }
 
@@ -93,6 +164,7 @@ async function photograph(maws: MawsLaunch, scene: string) {
     await resize(maws, width, height);
     for (const theme of ['light', 'dark'] as const) {
       value(await invoke(maws.page, 'settings.set', { theme }));
+      if (scene === 'projects-left-out') await maws.page.locator('[data-projects-scroll]').evaluate((element) => element.scrollTo(0, element.scrollHeight)); // the end of the page, at each size
       await maws.page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       await maws.page.screenshot({ path: join(OUT, `${SET}-${scene}-${size}-${theme}.png`), scale: 'css', animations: 'disabled' });
     }

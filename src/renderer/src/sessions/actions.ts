@@ -4,6 +4,7 @@
 // native directory chooser (`layout.pickFiles`). New chat (2026-10-01): ⌘N's `session.new` is registered with the
 // session creator in C5's runtime (`registerSessionCreator`), so it follows wherever a session can be made.
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import type { ProjectRecord } from '@shared/ipc/schema';
 import { registerSessionAction } from '../app/session-actions';
 import { ipc } from '../ipc/client';
 import { registerAddProject, registerProjectAction } from '../sidebar/project-actions';
@@ -19,9 +20,11 @@ import { displayTitle } from './title';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { selectOffline, useMachines } from '../stores/machines';
-import { reachableCheckouts, rowOfListed, rowProjects, selectOrgIndex, sessionsOfRow } from '../stores/org-projects';
-import { isRegistryRecord, locationAddress } from '../stores/registry'; // the project registry
-import { removeLocation } from '../sidebar/registry-acts';
+import { rowOfListed, rowProjects, selectOrgIndex, sessionsOfRow, type RowKey } from '../stores/org-projects';
+import { isRegistryRecord, locationAddress, type OrgProjectLocation } from '../stores/registry'; // the project registry
+import { cancelRemoval, removeLocation } from '../sidebar/registry-acts';
+import { sayUndoable } from '../triage/acts';
+import { placesStore, type Listing } from '../triage/places';
 
 const fail = (text: string) => toast({ level: 'danger', text, actions: [], dismissible: true });
 
@@ -32,7 +35,7 @@ function removeWorktree(appSessionId: AppSessionId): void {
 }
 
 // P5 O6 M5: a project's row is its org project's, spanning machines. Its actions reach the row's checkouts and sessions on
-// every machine that is up; a checkout on an offline machine stays as it is, and shows the row again when it returns.
+// every machine that is up; a checkout on an offline machine stays as it is, listed.
 const up = (machine: MachineRef) => !selectOffline(useMachines.getState(), machine);
 function rowOf(projectId: ProjectId) {
   const sessions = useSessions.getState();
@@ -42,40 +45,108 @@ function rowOf(projectId: ProjectId) {
   return { sessions, project, key: index.keyOf(project), index };
 }
 
-async function removeProject(projectId: ProjectId): Promise<void> {
-  const row = rowOf(projectId);
-  if (!row) return;
-  const { sessions, project, key, index } = row;
-  const name = index.orgs.get(key)?.name ?? project.name;
-  const checkouts = index.listed.has(key) ? reachableCheckouts(index, key, up) : [project];
-  // The project registry (Interfaces §I, design §6: "Remove from sidebar" removes the project's locations on every
-  // machine): each location of its project on a machine you own, hidden there now while that machine is up, else held
-  // by main and sent when it is next up; a checkout the registry does not name, as before.
+const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+interface Removal {
+  name: string;
+  records: ProjectRecord[]; // each folder on a machine that is up, which hides it itself
+  locations: OrgProjectLocation[]; // the registry's, by the machine that holds each
+  project: string | null; // their project's id
+  offline: string[]; // the machines whose folder stays, being off
+  sessions: number;
+}
+
+// Everything a project's row or card stands for, on every machine: folders the person added and ones discovery found alike,
+// or what was left of it would keep it in the lists.
+function removalOf(key: RowKey, listings: readonly Listing[]): Removal | null {
+  const index = selectOrgIndex(useSessions.getState(), ipc.localMachine);
+  const all = (index.projects.get(key) ?? []).filter((project) => !project.hidden);
+  if (all.length === 0) return null;
+  // The project registry (Interfaces §I, design §6): each location of its project on a machine you own, hidden there now
+  // while that machine is up, else held by main and sent when it is next up.
   const registered = index.orgs.get(key)?.registry;
-  const acting = registered?.locations.filter((l) => l.acts).map((location) => ({ ...location, project: registered.id })) ?? [];
-  const named = new Set(acting.map(locationAddress));
-  const linked = (machine: MachineRef) => machine === ipc.localMachine || useMachines.getState().machines.get(machine)?.state === 'up';
-  const count = sessionsOfRow(sessions, ipc.localMachine, key).filter((r) => !r.archived).length;
-  // W11 (I5): the project row's archive icon and the menu's "Remove from sidebar…"; nothing is deleted
+  const locations = registered?.locations.filter((location) => location.acts) ?? [];
+  const named = new Set(locations.map(locationAddress));
+  const own = all.filter((project) => !named.has(project.id) && !isRegistryRecord(project));
+  return {
+    name: index.orgs.get(key)?.name ?? all[0]!.name,
+    records: own.filter((project) => up(machineOf(project.id))),
+    locations,
+    project: registered?.id ?? null,
+    offline: [...new Set(own.filter((project) => !up(machineOf(project.id))).map((project) => nameOfMachine(machineOf(project.id))))],
+    sessions: listings.filter((listing) => listing.group === key && listing.inProject).length,
+  };
+}
+const nameOfMachine = (machine: MachineRef): string => useMachines.getState().machines.get(machine)?.name ?? machine;
+
+/**
+ * Takes projects out of MAWS, after one question for all of them: each folder is hidden on its own machine, with its
+ * sessions, and nothing on disk is touched. The toast's Undo adds every one of them again. False: declined, or nothing done.
+ */
+export async function removeProjects(keys: readonly RowKey[]): Promise<boolean> {
+  const listings = [...placesStore.getState().of.values()];
+  const removals = keys.flatMap((key) => removalOf(key, listings) ?? []);
+  if (removals.length === 0) return false;
+  const single = removals.length === 1 ? removals[0]!.name : null;
+  const sessions = removals.reduce((sum, { sessions: n }) => sum + n, 0);
+  const offline = [...new Set(removals.flatMap((removal) => removal.offline))];
   const yes = await confirm({
-    title: `Remove ${name} from the sidebar?`,
-    body: `Its ${count} ${count === 1 ? 'session stays' : 'sessions stay'} on disk and in the terminal. Show the project again from Hidden projects… at the end of the sidebar's list.`,
-    confirmLabel: 'Remove from sidebar',
+    title: `Remove ${single ?? counted(removals.length, 'project')} from MAWS?`,
+    body: [
+      sessions > 0 && `${single !== null ? 'Its' : 'Their'} ${counted(sessions, 'session')} ${sessions === 1 ? 'leaves' : 'leave'} the lists too.`,
+      `Nothing on disk is deleted, and you can add ${single !== null ? 'the' : 'a'} project again.`,
+      offline.length > 0 && `${single !== null ? 'Its folder' : 'A folder'} on ${offline.join(' and ')} stays listed while that machine is offline.`,
+    ].filter(Boolean).join(' '),
+    confirmLabel: 'Remove',
     destructive: false,
   });
-  if (!yes) return;
-  // each checkout is hidden on its own machine (`session.projects.remove` routes by the project's address)
-  for (const checkout of checkouts) {
-    if (named.has(checkout.id) || isRegistryRecord(checkout)) continue; // the registry's location: below, where you own its machine
-    const result = await ipc.invoke('session.projects.remove', { id: checkout.id });
-    if (!result.ok) fail(result.error.message);
+  if (!yes) return false;
+  const back: { name: string; add(): Promise<string | null> }[] = []; // the way back of each folder removed; what refused it, in words
+  let removed = 0;
+  for (const removal of removals) {
+    const before = back.length;
+    for (const project of removal.records) {
+      const result = await ipc.invoke('session.projects.remove', { id: project.id }); // routed by the project's address
+      if (!result.ok) fail(result.error.message);
+      else back.push({ name: removal.name, add: () => addAgain(project.directory, machineOf(project.id)) });
+    }
+    for (const location of removal.locations) {
+      const linked = location.machine === ipc.localMachine || useMachines.getState().machines.get(location.machine)?.state === 'up';
+      // the location's path and project, which another machine expects (panel 1, A2)
+      const answer = await removeLocation({ address: locationAddress(location), machine: location.machine, pid: location.pid, path: location.path, project: removal.project!, local: location.machine === ipc.localMachine, up: linked }, nameOfMachine(location.machine));
+      if (!answer.ok) fail(answer.words);
+      else back.push({ name: removal.name, add: () => (linked ? addAgain(location.path, location.machine) : letGo(location)) });
+    }
+    if (back.length > before) removed += 1;
   }
-  for (const location of acting) {
-    const machine = useMachines.getState().machines.get(location.machine)?.name ?? location.machine;
-    // the location's path and project, which another machine expects (panel 1, A2)
-    const answer = await removeLocation({ address: locationAddress(location), machine: location.machine, pid: location.pid, path: location.path, project: location.project, local: location.machine === ipc.localMachine, up: linked(location.machine) }, machine);
-    if (!answer.ok) fail(answer.words);
-  }
+  if (removed === 0) return false;
+  sayUndoable(`${single ?? counted(removed, 'project')} removed`, {
+    title: single ?? counted(removed, 'project'),
+    back: async () => {
+      for (const { name, add } of back) {
+        const refused = await add();
+        if (refused !== null) fail(`${name} was not brought back: ${refused}`);
+      }
+      return true;
+    },
+  });
+  return true;
+}
+async function addAgain(directory: string, machine: MachineRef): Promise<string | null> {
+  const result = await ipc.invoke('session.projects.add', { directory }, { machine });
+  return result.ok ? null : result.error.message;
+}
+// A removal that still waits for its machine
+async function letGo({ machine, pid }: OrgProjectLocation): Promise<string | null> {
+  const held = useSessions.getState().registry.removals.find((removal) => removal.machine === machine && removal.pid === pid);
+  if (held === undefined) return `${nameOfMachine(machine)} has it removed already`;
+  const answer = await cancelRemoval(held.id);
+  return answer.ok ? null : answer.words;
+}
+
+async function removeProject(projectId: ProjectId): Promise<void> {
+  const row = rowOf(projectId);
+  if (row) await removeProjects([row.key]);
 }
 
 // The UX wave, U9 (R2, S-02, A9): the project-wide acts stay this Mac's. "Archive sessions" walks this Mac's records only:

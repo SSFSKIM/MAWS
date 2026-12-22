@@ -630,6 +630,7 @@ export const LayoutKeySchema = z.union([
   z.literal('files.tree'), // UX wave U6b-1 (M3): FilesTreeSchema
   z.literal('window.zoom'), // UX wave U6b-5b: WindowZoomSchema, main's own key
   z.literal('btw.size'), // the owner, 2026-12-01: BtwSizeSchema
+  z.literal('projects.open'), // OpenProjectSchema; an older build never asks for it
   z.literal('taskBoard.view'), // the Task Board's B6 M4: BoardViewSchema (src/shared/task-board/view.ts), the board's list's filters and sort; an older build never asks for it
 ]);
 // P5 O8 M5 (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, "The People toggle"): the sidebar rows (org projects'
@@ -681,7 +682,9 @@ export type ZoomTo = z.infer<typeof ZoomToSchema>;
 export const DestinationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('customize'), view: z.enum(['mine', 'discover']), show: z.enum(['all', 'plugins', 'skills', 'connectors']) }),
   z.strictObject({ kind: z.literal('library') }),
-  z.strictObject({ kind: z.literal('projects') }),
+  // `project`: the group (a project's row key, or the chats with no project) whose list of sessions the page shows; absent,
+  // the grid. It is kept under a key of its own (`projects.open`), since the build before it reads this one strictly.
+  z.strictObject({ kind: z.literal('projects'), project: z.string().min(1).optional() }),
   // The Task Board's B3 M2 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18, Q1): the board, with the
   // task whose card it shows (null: the list), as Customize carries its view. A stored value of this kind is read by a
   // build before it as no page (this union is strict), and hydration falls back to the tabs.
@@ -689,6 +692,7 @@ export const DestinationSchema = z.discriminatedUnion('kind', [
 ]);
 export type Destination = z.infer<typeof DestinationSchema>;
 export const StoredDestinationSchema = z.strictObject({ version: z.literal(1), destination: DestinationSchema });   // key `destination`; absent: the tabs show
+export const OpenProjectSchema = z.strictObject({ version: z.literal(1), project: z.string().min(1) });   // key `projects.open`; absent: the Projects page shows its grid
 
 // UX wave U7b (M6, decision 3; Interfaces §F, "At hydration", and §G): a stored `main.tabs` read before its retired tabs
 // are dropped. The set that was showing (version 1's value is its own), that set's focused pane, and the tab its

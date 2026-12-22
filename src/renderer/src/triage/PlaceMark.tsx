@@ -4,7 +4,7 @@
 // one while it is open and nothing runs, a clock and a tick for what was put away.
 import type { ReactNode } from 'react';
 import { readable, useWhileShown } from '../app/shown';
-import { glyphFor, listedGlyph } from '../attention/glyph';
+import { glyphFor, listedGlyph, type Glyph } from '../attention/glyph';
 import { GlyphMark } from '../attention/GlyphMark';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
@@ -50,16 +50,28 @@ function drawn({ placed, running }: Listing, unknown: boolean): Drawn {
   }
 }
 
-export function PlaceMark({ listing, className = '' }: { listing: Listing; className?: string }) {
+function useDrawn(listing: Listing): { glyph: Glyph } | Drawn {
   const { id, placed } = listing;
   const record = useWhileShown(sessionsStore, (s) => s.records.get(id));
   const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, id));
   const word = useWhileShown(sessionsStore, (s) => s.listed.get(id)?.state);
   if (placed.why === 'blocked' && pending.length > 0) {
     const glyph = record !== undefined ? glyphFor(record, null, pending) : listedGlyph(word ?? 'waiting', pending);
-    if (glyph.tone !== 'faint' && glyph.char !== '⌁') return <GlyphMark glyph={{ ...glyph, pulse: false }} className={`w-4 shrink-0 ${className}`} />;
+    if (glyph.tone !== 'faint' && glyph.char !== '⌁') return { glyph };
   }
-  const { label, tone, art, spin } = drawn(listing, record?.held?.state === 'unknown');
+  return drawn(listing, record?.held?.state === 'unknown');
+}
+
+/** The mark in words, for a row's name and a session's status line. */
+export function usePlaceWord(listing: Listing): string {
+  const shown = useDrawn(listing);
+  return 'glyph' in shown ? shown.glyph.label : shown.label;
+}
+
+export function PlaceMark({ listing, className = '' }: { listing: Listing; className?: string }) {
+  const shown = useDrawn(listing);
+  if ('glyph' in shown) return <GlyphMark glyph={{ ...shown.glyph, pulse: false }} className={`w-4 shrink-0 ${className}`} />;
+  const { label, tone, art, spin } = shown;
   return (
     <span role="img" aria-label={label} className={`inline-grid w-4 shrink-0 place-items-center ${tone} ${className}`}>
       <Mark className={`size-3.5 ${spin === true ? 'animate-spin motion-reduce:animate-none' : ''}`}>{art}</Mark>
