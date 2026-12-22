@@ -1,8 +1,9 @@
 // What a session's mods draw beside the message box (`BesidePrompt`; the mod client repair, U4): a cell each, side by side
 // in the free gutter right of the box and standing on its foot, and the Boxes they place `absolute`, which float over the
-// conversation as far up as the place allows. One layer over the pane, which takes no room, no pointer and no key and is
-// not read out: its drawings are ornament by the engine's contract. It is cut at the message box and all that is stacked on
-// it, and gone while anything asks the person. Everything in it counts in one cell of the code font (d.ts BesidePrompt).
+// conversation as far up as the place allows. One layer over the pane, which takes no room and no key and is not read
+// out: its drawings are ornament by the engine's contract. Only what a `Client` painted there hears the pointer. It is cut
+// at the message box and all that is stacked on it, and gone while anything asks the person. Everything in it counts in
+// one cell of the code font (d.ts BesidePrompt).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { drawnTree, SurfaceTree, useSurfaceSite, type SurfaceNode } from '../../engine-surface';
@@ -107,7 +108,7 @@ export function BesidePrompt({ appSessionId }: { appSessionId: AppSessionId }) {
       {drawn !== null && !asking && (
         <SurfaceBoundary answer={drawn} name={`BesidePrompt ${INSTANCE}`} fallback={null}>
           {cells.map((cell, index) => (
-            <div key={index} data-beside-cell="" className="absolute bottom-0 w-max font-mono text-(length:--text-code) [&_[data-surface-place]]:max-w-none! [&_[data-surface-place]]:overflow-visible!">
+            <div key={index} data-beside-cell="" className="absolute bottom-0 w-max font-mono text-(length:--text-code) [&_[data-surface=client]_*]:pointer-events-auto [&_[data-surface-place]]:max-w-none! [&_[data-surface-place]]:overflow-visible!">
               <SurfaceTree tree={cell} site={{ appSessionId, component: 'BesidePrompt', instanceId: INSTANCE, client: ipc }} />
             </div>
           ))}

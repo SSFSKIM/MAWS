@@ -19,6 +19,8 @@ const BAND_ROWS = 12;
 const NO_MODES: readonly string[] = [];
 // Wrap intact when possible, but never let a plugin drawing exceed its toolbar's own width.
 const MODE_CLASS = 'inline-flex h-6 max-w-[min(16rem,100%)] min-w-0 shrink-0 items-center overflow-hidden px-1.5 text-ui-sm whitespace-nowrap text-fg-muted';
+// A mod's framed Button there is drawn as the toolbar's own: no frame, and its fill on hover alone.
+const MODE_BUTTONS = '[&_button.border]:border-transparent [&_button.border]:bg-transparent [&_button.border]:hover:bg-bg-hover';
 
 const HINT_CLASS = 'min-w-0 truncate px-3 text-ui-sm text-fg-faint';
 
@@ -68,7 +70,7 @@ export function PluginModeSlot({ appSessionId }: { appSessionId: AppSessionId })
       instanceId="session-mode"
       props={{ modes: NO_MODES }}
       frame={(tree) => (
-        <span aria-label={PLUGIN_SITES.mode} data-plugin-mode="" className={MODE_CLASS}>
+        <span aria-label={PLUGIN_SITES.mode} data-plugin-mode="" className={`${MODE_CLASS} ${MODE_BUTTONS}`}>
           {tree}
         </span>
       )}
