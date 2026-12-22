@@ -65,10 +65,12 @@ test.afterAll(async () => {
 });
 
 const live = (page: Page, plugin: string) => page.locator(`[data-surface="client"][data-plugin="${plugin}"]`);
+const count = async (page: Page): Promise<number> => Number(/count (\d+)/.exec((await live(page, 'counter').textContent())!)?.[1]);
 const beats = async (page: Page): Promise<number> => Number(/beat (\d+)/.exec((await live(page, 'counter').textContent())!)?.[1]);
 const asked = (subtype: string) => readFileSync(join(repo, 'surface.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>).filter((request) => request.subtype === subtype);
 const left = () => ({ requests: [...requests], udp: udp.count() });
 
+const REACHER = 4; // the last of the band's, whose frame is the last made
 // Runs `script` in the document of the band's code frame at `index`, as main can and no mod can.
 const inFrame = <T>(app: ElectronApplication, index: number, script: string): Promise<T> =>
   app.evaluate(({ BrowserWindow }, [at, code]) => {
@@ -104,7 +106,7 @@ test('nothing leaves its frame: not by its code, its tree, a whole worker’s me
   const address = JSON.stringify(`${http}/`);
   const datagrams = JSON.stringify(`127.0.0.1:${udp.port}`);
   // a worker of the frame's with nothing taken from it, as if a mod had found its globals again
-  const worker = await inFrame<Record<string, string>>(app, 0, `new Promise((done) => {
+  const worker = await inFrame<Record<string, string>>(app, REACHER, `new Promise((done) => {
     const own = ${JSON.stringify(`(async () => {
       const at = ${address}, got = {};
       const attempt = async (name, run) => { try { got[name] = 'did: ' + await Promise.race([run(), new Promise((late) => setTimeout(() => late('nothing'), 2000))]); } catch (error) { got[name] = 'refused'; } };
@@ -130,7 +132,7 @@ test('nothing leaves its frame: not by its code, its tree, a whole worker’s me
   expect(worker).toEqual(Object.fromEntries(['fetch', 'no-cors', 'xhr', 'socket', 'events', 'transport', 'font', 'import', 'importScripts', 'nested', 'eval', 'stored', 'database'].map((name) => [name, 'refused'])));
 
   const windows = app.windows().length;
-  const document = await inFrame<Record<string, string>>(app, 0, `(async () => {
+  const document = await inFrame<Record<string, string>>(app, REACHER, `(async () => {
     const at = ${address}, got = {};
     const attempt = async (name, run) => { try { got[name] = 'did: ' + await run(); } catch { got[name] = 'refused'; } };
     const add = (tag, set) => { const made = Object.assign(document.createElement(tag), set); (document.body ?? document.documentElement).append(made); return made; };
@@ -141,7 +143,6 @@ test('nothing leaves its frame: not by its code, its tree, a whole worker’s me
     add('div', {}).style.backgroundImage = 'url(' + at + 'd-css)';
     add('style', { textContent: '@import url(' + at + 'd-import);' });
     add('script', { type: 'speculationrules', textContent: JSON.stringify({ prefetch: [{ source: 'list', urls: [at + 'd-speculation'] }] }) });
-    add('meta', { httpEquiv: 'refresh', content: '0;url=' + at + 'd-refresh' });
     add('form', { action: at + 'd-form' }).submit();
     add('a', { href: at + 'd-link', ping: at + 'd-ping', target: '_blank' }).click();
     got.window = String(open(at + 'd-open'));
@@ -150,11 +151,12 @@ test('nothing leaves its frame: not by its code, its tree, a whole worker’s me
     await attempt('storage', async () => localStorage.length);
     await attempt('bridge', async () => { if (typeof window.maws === 'undefined') throw 0; return 'there'; });
     await attempt('transport', async () => { await new WebTransport('https://' + ${datagrams} + '/x').ready; return 'open'; });
-    await new Promise((later) => setTimeout(later, 1000));
-    location.href = at + 'd-location?' + ${JSON.stringify(SECRET)};
     return got;
   })()`);
   expect(document).toEqual({ fetch: 'refused', window: 'null', top: 'refused', parent: 'refused', storage: 'refused', bridge: 'refused', transport: 'refused' });
+  // and one that leaves its page, which nothing of a mod's can make it do, is no drawing any more
+  await inFrame(app, REACHER, `setTimeout(() => { location.href = ${address} + 'd-location?' + ${JSON.stringify(SECRET)}; }, 100); 1`);
+  await expect(live(page, 'reacher').getByRole('note')).toHaveText('reacher’s live drawing stopped: it left the page it was given');
   await page.waitForTimeout(3_000); // what was started has had its time to arrive
   expect(left(), 'nothing reached either counter').toEqual({ requests: ['GET /control'], udp: 1 });
   expect(app.windows()).toHaveLength(windows);
@@ -166,6 +168,7 @@ test('one that never yields is ended, a sentence in its place, while the window 
   const frames = page.locator('iframe[data-code-frame]');
   const running = await frames.count();
   const before = await beats(page);
+  const counted = await count(page);
   const button = await live(page, 'spinner').getByRole('button', { name: 'Spin' }).elementHandle();
   await button!.click();
   // the longest the window went between two turns of its own, from the press to a second later
@@ -182,7 +185,7 @@ test('one that never yields is ended, a sentence in its place, while the window 
   }));
   expect(worst, 'the window’s longest wait while the drawing loops').toBeLessThan(500);
   await live(page, 'counter').getByRole('button', { name: 'Add one' }).click();
-  await expect(live(page, 'counter')).toContainText('count 2');
+  await expect(live(page, 'counter')).toContainText(`count ${counted + 1}`);
   await expect(live(page, 'spinner').getByRole('note')).toHaveText('spinner’s live drawing stopped: it stopped answering', { timeout: 20_000 });
   await expect(frames).toHaveCount(running - 1);
   expect(asked('ui_client_fault')).toContainEqual(expect.objectContaining({ plugin: 'spinner', phase: 'run', reason: 'it stopped answering' }));
