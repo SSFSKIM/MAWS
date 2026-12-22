@@ -13,6 +13,7 @@
 // transcript either; this machine's opens the board at its task (the transcript actions' `openTaskBoard`), and another
 // machine's, another store's task with no board here, goes to nothing of a transcript.
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
+import { flushSync } from 'react-dom';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { localTaskOf, taskOfItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { ipc } from '../ipc/client';
@@ -33,18 +34,18 @@ const sayGone = () => useNotices.getState().toast({ level: 'info', text: GONE_CO
 /**
  * The sessions in front of the person: those whose transcript the person can see now. Whatever covers the shell covers
  * all of it, the floating card included: under a destination page the main area and the panel are invisible and inert
- * (`app/Shell.tsx`, `panel/PanelRegion.tsx`, both by `pageOpen`), and behind the Overview no session counts. Else the
- * open floating card's session (`openCardSession`), and each pane's active session tab while the main area is on screen
- * (a maximized or floating panel stands in its place, `panelInMain`), but a pane the split's card draws instead; and one
- * in view in the open right sidebar.
+ * (`app/Shell.tsx`, `panel/PanelRegion.tsx`, both by `pageOpen`), and behind the Overview none does but one in the right
+ * sidebar, which it does not cover. Else the open floating card's session (`openCardSession`), and each pane's active
+ * session tab while the main area is on screen (a maximized or floating panel stands in its place, `panelInMain`), but a
+ * pane the split's card draws instead; and one in view in the open right sidebar.
  */
 export function sessionsInFront(): AppSessionId[] {
   const layout = useLayout.getState();
-  if (pageOpen(layout) || layout.overviewOpen) return [];
+  if (pageOpen(layout)) return [];
   const seen = new Set<AppSessionId>();
-  const card = openCardSession(layout);
+  const card = layout.overviewOpen ? null : openCardSession(layout);
   if (card !== null) seen.add(card);
-  if (!panelInMain(layout.regions)) {
+  if (!layout.overviewOpen && !panelInMain(layout.regions)) {
     const set = currentSet(layout.main);
     const floated = floatingPane(set);
     set.panes.forEach((pane, index) => {
@@ -83,6 +84,9 @@ export function showWaiting(appSessionId: AppSessionId, attentionId: AttentionId
   }
   const question = questionOfItem(id);
   if (question !== null) return registeredActions().openSheet(appSessionId, question.questionId, question.session); // board 940: its own record
+  // The caller's visit is drawn first: a transcript the visit takes away (the session as a guest where the person came from)
+  // leaves, and one it brings is asked below, or waited for.
+  flushSync(() => {});
   const views = waitingViewsOf(appSessionId);
   if (views.length > 0) {
     // Every mounted transcript of the session shows it (two views of one session are rare: a split showing it twice);

@@ -480,6 +480,32 @@ describe('a way to a request from outside its transcript', () => {
     expect(keyboardRow()).toBeNull();
   });
 
+  // Session tabs, Binding 5: going from a space that shows the session as a guest to its own one draws its conversation
+  // again, and the request is shown in the conversation the visit brings, not in the one it takes away.
+  it('a visit from the space where it is a guest shows the request in its own space', async () => {
+    const showWaiting = await showWaitingOf();
+    const { question, prompt, second } = scene();
+    const HOST = at('app-host' as AppSessionId);
+    const Space = () => {
+      const shown = useLayout((s) => s.shown);
+      return <section data-pane={0} key={shown} aria-label={shown ?? ''}>{slot()}</section>;
+    };
+    act(() => useAttention.getState().applySnapshot([question, prompt, second], TEST_MACHINE));
+    act(() => useLayout.getState().openSession(HOST));
+    act(() => useLayout.getState().openSession(APP, { here: true }));
+    render(<Space />);
+    await waitFor(() => expect(end()?.querySelector('[data-request-card]')).not.toBeNull());
+    expect(openPrompt()).toContain('make check');
+    act(() => {
+      useLayout.getState().goToChat(APP);
+      showWaiting(APP, second.id);
+    });
+    await waitFor(() => expect(openPrompt()).toContain('make lint'));
+    expect(document.querySelector('section[data-pane]')?.getAttribute('aria-label')).toBe(APP);
+    await waitFor(() => expect(keyboardRow()).toBe('request-end'));
+    expect(toasts()).toEqual([]);
+  });
+
   // The review of M5 (its Important finding): a request remembered for a transcript not yet mounted belongs to the
   // navigation that asked for it. The person moving to another session, or any later call, lets it go.
   const OTHER = at('app-elsewhere' as AppSessionId);

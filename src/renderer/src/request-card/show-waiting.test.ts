@@ -65,6 +65,14 @@ describe('the sessions in front', () => {
   });
 });
 
+// The Overview covers the main area alone (session tabs, 2026-12-22)
+it('a session in the right sidebar is in front beside the Overview', () => {
+  useLayout.getState().openSession(A);
+  useLayout.getState().openSession(B, { here: { place: 'side' } });
+  useLayout.getState().setOverviewOpen(true);
+  expect(inFront()).toEqual([B]);
+});
+
 // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q12): a board item is in no
 // transcript; this machine's opens the board at its task through the transcript actions, before anything of a
 // transcript, and another machine's opens nothing here and says nothing
