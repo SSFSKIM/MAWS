@@ -1,0 +1,281 @@
+// A text field a mod draws, kept in step with the mod without losing a letter (docs/doperpowers/specs/
+// 2026-12-22-mod-client-repair-design.md, U1). The protocol never says which text a drawing answers, so one round trip is
+// open at a time: the text is sent, answered, and the place is drawn again after that answer (a probe that forces a fresh
+// evaluation, registry.ts); the value drawn then is the mod's answer to the text sent. What the person did meanwhile is
+// kept as steps and carried over onto it. No React here: ./field.ts binds it.
+//
+// The text shown is always `base` (what the mod is known to hold) with `steps` (the person's edits since) applied.
+import { SURFACE_VALUE_MAX } from '@shared/engine/surface';
+import { tick } from './order';
+
+/** One edit: what stood at `start` to `end` became `text`, positions in the text as it stood before the edit. */
+export interface Edit {
+  start: number;
+  end: number;
+  text: string;
+}
+// Enter is a step too: what comes after it belongs to the next change, never to that submit.
+type Step = Edit | 'enter';
+
+export interface FieldPorts {
+  /** Sends the text; true once a hook of the mod's has answered it, false when none ran or it was not sent. */
+  send(kind: 'change' | 'submit', text: string): Promise<boolean>;
+  /** The value a drawing evaluated after this call holds; undefined when it holds none. */
+  probe(): Promise<string | undefined>;
+  /** Whether the session rests, so that a send waits for its engine to wake. */
+  resting(): boolean;
+  /** Where the caret stands, or null while the field has no keyboard. */
+  caret(): number | null;
+}
+
+export interface FieldShown {
+  text: string;
+  refused: boolean; // past the wire's length: nothing is sent until an edit fits
+  caret: { at: number } | null; // where to put the caret after a drawing replaced the text; a new object each time
+}
+
+/** How long Enter waits for the open round trip before it submits the text as shown. */
+export const ENTER_CEILING_MS = 1000;
+
+const applied = (base: string, steps: readonly Step[]): string => {
+  let text = base;
+  for (const step of steps) if (step !== 'enter') text = text.slice(0, step.start) + step.text + text.slice(step.end);
+  return text;
+};
+
+/** The edit between two texts: from the real selection before it and the caret after it, else from the texts alone. */
+export function editOf(before: string, after: string, selection: { start: number; end: number } | null, caret: number | null): Edit {
+  if (selection !== null && caret !== null) {
+    const start = Math.min(selection.start, caret);
+    const end = before.length - (after.length - caret);
+    if (end >= start && before.slice(0, start) + after.slice(start, caret) + before.slice(end) === after) return { start, end, text: after.slice(start, caret) };
+  }
+  const shorter = Math.min(before.length, after.length);
+  let head = 0;
+  while (head < shorter && before[head] === after[head]) head += 1;
+  let tail = 0;
+  while (tail < shorter - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+  return { start: head, end: before.length - tail, text: after.slice(head, after.length - tail) };
+}
+
+// The steps and the caret as they stand on `base`, moved onto `drawn`: the same place when the lengths match, the end
+// when it was the end, else as far from the end; an edit that continues the one before it stays with it.
+function carried(base: string, drawn: string, steps: readonly Step[], caret: number | null): { steps: Step[]; caret: number | null } {
+  let from = base.length;
+  let to = drawn.length;
+  let last: { from: number; to: number } | null = null;
+  const place = (at: number): number => {
+    if (last !== null && at === last.from) return last.to;
+    if (at >= from) return to;
+    if (from === to || at === 0) return at;
+    return Math.max(0, to - (from - at));
+  };
+  const moved = steps.map((step): Step => {
+    if (step === 'enter') return step;
+    const end = place(step.end);
+    const start = last !== null && step.end === last.from ? Math.max(0, end - (step.end - step.start)) : Math.min(end, place(step.start));
+    from += step.text.length - (step.end - step.start);
+    to += step.text.length - (end - start);
+    last = { from: step.start + step.text.length, to: start + step.text.length };
+    return { start, end, text: step.text };
+  });
+  return { steps: moved, caret: caret === null ? null : place(caret) };
+}
+
+interface Trip {
+  kind: 'change' | 'submit';
+  resting: boolean; // the session rested when it was sent
+}
+
+export class FieldSync {
+  private base: string;
+  private steps: Step[] = [];
+  private refused: boolean;
+  private drawn: string | undefined; // the value of the last drawing that counted
+  private follows = false; // the value drawn has followed a change, echoed or rewritten: every fresh answer is then the mod's word
+  private answered = false; // the last round trip brought a value: the mod has seen the text shown
+  private trip: Trip | null = null;
+  private closedAt = 0;
+  private composing = false;
+  private held: (() => void) | null = null; // a round trip that closed while an input method was composing
+  private latest: { value: string | undefined; asked: number } | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private overdue = false;
+  private ports: FieldPorts | null = null;
+  private shown: FieldShown;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(value: string | undefined) {
+    this.drawn = value;
+    this.refused = (value?.length ?? 0) > SURFACE_VALUE_MAX;
+    this.base = this.refused ? '' : (value ?? '');
+    this.shown = { text: this.base, refused: this.refused, caret: null };
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+  snapshot = (): FieldShown => this.shown;
+
+  /** Binds the field to its place. The release sends what was typed and not yet sent. */
+  connect(ports: FieldPorts): () => void {
+    this.ports = ports;
+    this.advance();
+    return () => this.release();
+  }
+
+  /** The person changed the text to `next`, from the selection before the change and with the caret now standing there. */
+  edit(next: string, selection: { start: number; end: number } | null = null, caret: number | null = null): void {
+    const before = this.shown.text;
+    if (next.length > SURFACE_VALUE_MAX) {
+      this.refused = true;
+      this.show();
+      return;
+    }
+    this.refused = false;
+    if (next !== before) this.steps.push(editOf(before, next, selection, caret));
+    this.show();
+    this.advance();
+  }
+
+  /** An input method starts or ends composing: meanwhile nothing is sent and nothing replaces the text. */
+  compose(on: boolean): void {
+    this.composing = on;
+    if (on) return;
+    const held = this.held;
+    this.held = null;
+    held?.();
+    if (this.overdue) this.force();
+    this.advance();
+    this.take();
+  }
+
+  enter(): void {
+    if (this.refused || this.composing) return;
+    if (this.steps.at(-1) === 'enter' || (this.steps.length === 0 && this.trip?.kind === 'submit')) return; // a second tap on the same text
+    this.steps.push('enter');
+    this.advance();
+    if (this.steps.includes('enter')) this.timer ??= setTimeout(() => this.force(), ENTER_CEILING_MS);
+  }
+
+  /** A drawing of the place holds `value`; `asked` is when its ask was sent (order.ts). */
+  draw(value: string | undefined, asked: number = Number.POSITIVE_INFINITY): void {
+    this.latest = { value, asked };
+    this.take();
+  }
+
+  // An ordinary drawing: it counts only when nothing of the person's is on its way and it was asked after that settled.
+  private take(): void {
+    if (this.latest === null || this.latest.value === undefined || this.latest.asked <= this.closedAt) return;
+    if (this.trip !== null || this.composing || this.steps.length > 0) return;
+    const { value } = this.latest;
+    const unchanged = value === this.drawn && !(this.follows && this.answered);
+    this.drawn = value;
+    if (!unchanged && value !== this.base) this.replace(value);
+  }
+
+  private replace(value: string): void {
+    const long = value.length > SURFACE_VALUE_MAX;
+    const { steps, caret } = carried(this.base, value, this.steps, this.ports?.caret() ?? null);
+    this.base = long ? '' : value;
+    this.steps = long ? [] : steps;
+    this.refused = long;
+    this.show(long || caret === null ? null : { at: caret });
+  }
+
+  // Sends the next text there is, one round trip at a time.
+  private advance(): void {
+    if (this.trip !== null || this.composing || this.ports === null) return;
+    const next = this.next();
+    if (next !== null) void this.open(this.ports, next.kind, next.text);
+  }
+
+  // Takes the next text to send off the steps; the mod is then taken to hold it.
+  private next(): { kind: 'change' | 'submit'; text: string } | null {
+    const at = this.steps.indexOf('enter');
+    const text = applied(this.base, at < 0 ? this.steps : this.steps.slice(0, at));
+    if (text.length > SURFACE_VALUE_MAX) { // a rewrite made what was typed too long
+      this.steps = this.steps.filter((step) => step !== 'enter');
+      this.refused = true;
+      this.show();
+      return null;
+    }
+    const kind = at < 0 ? 'change' : 'submit';
+    this.steps = at < 0 ? [] : this.steps.slice(at + 1);
+    if (kind === 'change' && text === this.base) return null;
+    this.base = text;
+    return { kind, text };
+  }
+
+  private async open(ports: FieldPorts, kind: 'change' | 'submit', text: string): Promise<void> {
+    const trip: Trip = { kind, resting: ports.resting() };
+    this.trip = trip;
+    if (this.timer !== null && !this.steps.includes('enter')) this.disarm();
+    const answered = await ports.send(kind, text).catch(() => false);
+    const value = answered ? await ports.probe().catch(() => undefined) : undefined;
+    // text typed while the session rested, that its woken engine was not given: the mod no longer draws what it stood on
+    this.close(trip, value, !answered && trip.resting && !ports.resting());
+  }
+
+  private close(trip: Trip, value: string | undefined, dropped: boolean): void {
+    if (this.trip !== trip) return;
+    if (this.composing) {
+      this.held = () => this.close(trip, value, dropped);
+      return;
+    }
+    this.trip = null;
+    this.closedAt = tick();
+    this.answered = value !== undefined;
+    if (dropped) {
+      this.steps = [];
+      this.disarm();
+      this.drawn = this.latest?.value ?? this.drawn;
+      this.replace(this.drawn ?? '');
+      return;
+    }
+    if (value !== undefined) {
+      const news = value !== this.drawn;
+      if (trip.kind === 'change' && news) this.follows = true;
+      this.drawn = value;
+      if (value !== this.base && (news || this.follows)) this.replace(value);
+    }
+    this.advance();
+  }
+
+  // Enter waited long enough: the text up to it is submitted as shown, and the stuck round trip's answer no longer counts.
+  private force(): void {
+    this.disarm();
+    if (!this.steps.includes('enter')) return;
+    if (this.composing) {
+      this.overdue = true;
+      return;
+    }
+    this.trip = null;
+    this.advance();
+  }
+
+  private disarm(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    this.overdue = false;
+  }
+
+  private release(): void {
+    const ports = this.ports;
+    this.ports = null;
+    this.trip = null;
+    this.held = null;
+    this.disarm();
+    while (ports !== null && this.steps.length > 0) {
+      const next = this.next();
+      if (next === null) break;
+      ports.send(next.kind, next.text).catch(() => false);
+    }
+  }
+
+  private show(caret: FieldShown['caret'] = null): void {
+    this.shown = { text: applied(this.base, this.steps), refused: this.refused, caret };
+    for (const listener of this.listeners) listener();
+  }
+}
