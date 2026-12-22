@@ -223,7 +223,7 @@ describe('transcript surface adapters', () => {
   it('a call of its own line says whether it is open, and its answer from before stands for the same cell', () => {
     const b = builder(); b.turn('u'); b.toolUse('t', 'Bash', { command: 'pwd' }); b.result('t', 'out'); b.end(['u']);
     const { rows, turn } = setup(b); const row = find(rows, 'cell');
-    const [closed] = toolInputs(row, turn); const [open] = toolInputs({ ...row, expanded: true }, turn);
+    const [closed] = toolInputs({ ...row, expanded: false }, turn); const [open] = toolInputs({ ...row, expanded: true }, turn);
     expect([closed!.props.isExpanded, open!.props.isExpanded]).toEqual([false, true]);
     expect(parseTranscriptProps('ToolUse', closed!.props, open!.props)).toEqual(closed!.props);
     expect(withToolProps(open!, closed!.props)).toBe(open!.cell);

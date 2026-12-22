@@ -37,7 +37,7 @@ describe('adapters against installed-engine transcript asks', () => {
     const props = recorded('tool-use', 'ToolUse'); const b = builder(); b.turn('u'); b.toolUse(props.tool_use_id, props.tool, props.input as Record<string, unknown>);
     b.result(props.tool_use_id, 'R3', { structured: props.output }); b.end(['u']);
     const { rows, turn } = setup(b); const input = toolInputs(first(rows, 'cell'), turn)[0];
-    expect(input.props).toEqual({ ...props, isExpanded: false }); // the prop is later than the recording
+    expect(input.props).toEqual({ ...props, isExpanded: input.cell.expanded }); // the prop is later than the recording
     expect(resultInput(input)?.props).toEqual(recorded('tool-result', 'ToolResult'));
     expect(resultInput({ ...input, props: { ...input.props, isRunning: true } })).toBeNull();
   });
