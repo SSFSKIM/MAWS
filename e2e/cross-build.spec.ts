@@ -2075,8 +2075,9 @@ const pinnedIn = (stored: StoredSets | null) => Object.values(stored?.sets ?? {}
 // The ids of a split's row, in order (the same names in this build and in the ones before it)
 const paneIds = (page: Page, row: 'Left pane tabs' | 'Right pane tabs') => page.getByRole('tablist', { name: row, exact: true }).getByRole('tab').evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')));
 // A session's row in either build's sidebar. This build's sidebar has two views, which ./support/sidebar.ts drives; the
-// builds before it draw one tree: the project rows, a "Show more", and in an expanded project its sessions.
-async function sidebarRow(page: Page, match: { appSessionId: string }): Promise<Locator> {
+// builds before it draw one tree: the project rows, a "Show more", and in an expanded project its sessions, with those the
+// person hid under the project's own Hidden (`hidden`: the row is looked for there, and only there).
+async function sidebarRow(page: Page, match: { appSessionId: string }, { hidden = false } = {}): Promise<Locator> {
   const sidebar = sidebarOf(page);
   await expect(sidebar.getByRole('button', { name: 'Artifacts', exact: true, includeHidden: true }), 'the sidebar is drawn').toBeAttached({ timeout: 20_000 });
   if (await sidebar.getByRole('tab', { name: 'Projects', exact: true, includeHidden: true }).count()) return rowOfThisBuild(page, match);
@@ -2094,6 +2095,12 @@ async function sidebarRow(page: Page, match: { appSessionId: string }): Promise<
     if ((await line.getAttribute('aria-expanded')) !== 'true') await projectLine(line).click({ timeout: 1_000 });
     await expect(line).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
     row = line.locator(menuOf);
+    if (hidden) {
+      await expect(row, 'not among the project’s own').toHaveCount(0);
+      const own = sidebar.locator('[data-kind="hidden"]');
+      if ((await own.getAttribute('aria-expanded', { timeout: 1_000 })) !== 'true') await own.click({ timeout: 1_000 });
+      row = sidebar.locator(menuOf);
+    }
     const rest = line.locator('[data-tree-id^="more:"]');
     if (!await row.count() && await rest.count()) await rest.click({ timeout: 1_000 });
     await expect(row).toHaveCount(1, { timeout: 1_000 });
@@ -2552,9 +2559,7 @@ test('(triage, both ways) the sessions the peer hid are snoozed in this build; o
     const listed = value(await invoke(theirs.page, 'session.list', {})).sessions.find((record) => record.appId === id);
     expect(listed, `${peer.label} lists the session`).toBeDefined();
     expect(listed!.archived, 'and not as archived').toBe(false);
-    await sidebarRow(theirs.page, { appSessionId: id }); // its project opened
-    await sidebarOf(theirs.page).locator('[data-kind="hidden"]').click();
-    await expect(sidebarOf(theirs.page).locator(`[role="treeitem"][data-menu="session:${address}"]`), 'under its own Hidden, as it left it').toBeVisible();
+    await expect(await sidebarRow(theirs.page, { appSessionId: id }, { hidden: true }), 'under its own Hidden, as it left it').toBeVisible();
     expect(sidebarFolded(s.userData), 'the sidebar not folded before the peer folds it').not.toBe(true);
     await menu(theirs.maws.app, 'sidebar.toggle');
     await expect.poll(() => sidebarFolded(s.userData), { timeout: 10_000, message: `${peer.label} wrote its fold to layout.json` }).toBe(true);
