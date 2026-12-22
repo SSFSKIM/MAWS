@@ -900,10 +900,10 @@ const u6b4aCommands = {
 // window's zoom, its return to 100 % or its reading (`current`), answered with the factor; every app page hears a change.
 // Main's own, outside the wire's manifest
 const u6b5bCommands = {
+  'layout.zoom': { input: z.strictObject({ to: ZoomToSchema }), output: z.strictObject({ factor: z.number() }), owner: 'main' },
   // Mod client repair, U6: the page colour of the look the window wears, behind the page while it draws; null: MAWS's own.
   // Kept by nobody: a window opens in MAWS's own and is told again.
   'layout.ground': { input: z.strictObject({ color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable() }), output: z.strictObject({}), owner: 'main' },
-  'layout.zoom': { input: z.strictObject({ to: ZoomToSchema }), output: z.strictObject({ factor: z.number() }), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 // UX wave U6b-5b end
 

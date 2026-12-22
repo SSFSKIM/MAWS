@@ -58,11 +58,13 @@ function useTooHeavy(svg: string | undefined): boolean {
     if (svg === undefined || !/<animate|<set\b|animation|@keyframes/i.test(svg)) return;
     const start = performance.now();
     let frames = 0;
-    let handle = requestAnimationFrame(function count(now) {
+    let handle = 0;
+    const count = (now: number) => {
       frames += 1;
       if (now - start < WATCH_MS) handle = requestAnimationFrame(count);
       else if (!document.hidden && (now - start) / frames > SLOW_MS) setHeavy(svg);
-    });
+    };
+    handle = requestAnimationFrame(count);
     return () => cancelAnimationFrame(handle);
   }, [svg]);
   return svg !== undefined && heavy === svg;

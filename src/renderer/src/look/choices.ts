@@ -62,7 +62,7 @@ export function createLookChoices(client: MawsBridge, { writeDelayMs = 250 } = {
       const result = await client.invoke('layout.get', { key: KEY });
       if (!result.ok) {
         console.warn(`[look] layout.get ${KEY} failed`, result.error);
-        setTimeout(() => void read(), RETRY_MS);
+        setTimeout(ask, RETRY_MS);
         return;
       }
       const stored = result.value.value;
@@ -73,6 +73,9 @@ export function createLookChoices(client: MawsBridge, { writeDelayMs = 250 } = {
       if (early.length > 0) schedule();
     };
 
+    // a throw is a page with no bridge left: it is going away
+    const ask = () => void read().catch((error: unknown) => console.warn('[look] the choices were not read', error));
+
     return {
       known: false,
       off: new Set(),
@@ -80,7 +83,7 @@ export function createLookChoices(client: MawsBridge, { writeDelayMs = 250 } = {
       load() {
         if (reading) return;
         reading = true;
-        void read();
+        ask();
       },
       setOff: (mod, off) =>
         change((kept) => ({ ...kept, off: off ? new Set([...kept.off, mod]) : new Set([...kept.off].filter((name) => name !== mod)) })),
