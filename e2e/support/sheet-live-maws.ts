@@ -77,7 +77,7 @@ export function refuseOutsideTmp(paths: Record<string, string>): void {
   }
 }
 
-export const MAWS_PROJECTS = 28; // work folders p01..p28, one per session a scene starts
+export const MAWS_PROJECTS = 29; // work folders p01..p29, one per session a scene starts
 
 /**
  * The run's scratch root, by its real path, as C3's `scratchRoot`: made apart from its contents, so its removal

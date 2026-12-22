@@ -228,6 +228,9 @@ const RULES: Rule[] = [
   ['toolu_s16p_ask', () => textTurn('Asked with the built-in.')],
   ['QSM-S16Q ', () => toolTurn('toolu_s16q_ask', SHEET_TOOL, ask(Q.qq))],
   ['toolu_s16q_ask', () => holdOf('s16q')],
+  // 17: session R, MAWS's ask
+  ['QSM-S17 ', () => toolTurn('toolu_s17_ask', 'mcp__maws__ask', mawsAsk)],
+  ['toolu_s17_ask', () => textTurn('Ask answered.')],
   // 18: session V, a new chat set to MAWS's ask, which the flip serves the sheet (C7)
   ['QSM-S18 ', () => toolTurn('toolu_s18_ask', SHEET_TOOL, ask(Q.flip))],
   ['toolu_s18_ask', () => textTurn('Asked on the sheet.')],
@@ -1561,7 +1564,7 @@ test('scene 16: under a sminos that does not know the form: the built-in asks, n
   });
 });
 
-test('scene 17: the channel shows q1 and its outcome once (A.m)', async ({ w }) => {
+test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS asks with ask (A.m, A.n)', async ({ w }) => {
   await scene(w, 's17', async (note) => {
     const a = need(w, 'A');
     // the channel's project is sminos's id of the session's checkout, as MAWS's org-project join derives it
@@ -1581,7 +1584,25 @@ test('scene 17: the channel shows q1 and its outcome once (A.m)', async ({ w }) 
     });
     expect(forQ1.map((e) => (e as { kind?: string }).kind).sort(), 'one question entry and one answered entry for q1').toEqual(['answered', 'question']);
     note('channel', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind) });
-    // A.n, a session set to MAWS still asking with `ask`, ended at C7's flip: scene 18 holds what such a session gets now
+    // A.n: a session whose stored question tool is MAWS's is served `ask`, and no sheet, while C7's flip is held (the
+    // owner, 2026-12-23; the charter's Decision Log). Under the flip it is served the sheet, which scene 18 holds. Its
+    // launch is told by the proof alone: every launch's settings name the sminos home (#974)
+    const r = await startSession(w, 'R', 29, 'QSM-S17 Ask with MAWS’s ask.', { mawsTools: FULL_MAWS_TOOL_SET });
+    await show(w, r);
+    const form = w.page.locator('[data-region="main"] section.transcript-ask').last().locator('.transcript-ask-form [data-hover-ask]');
+    await expect(form, 'the ask in its form').toBeVisible({ timeout: TURN_MS });
+    const offered = toolNames(mainRequestsOf(w, r)[0]!).filter(isQuestionTool);
+    expect(offered, 'the maws session’s request offers ask').toContain('mcp__maws__ask');
+    expect(servedOf(w, r), 'its spawn: MAWS’s question tool, and no proof of a sheet').toEqual({ question: 'maws', proof: false });
+    await form.getByRole('radio', { name: 'Yes' }).click();
+    await form.getByRole('button', { name: 'Submit', exact: true }).click();
+    const answeredRequest = await until('the ask answered', TURN_MS, () => requestsOf(w, r).find((x) => tailOf(x).includes('toolu_s17_ask')) ?? null);
+    await idle(w, r);
+    // the answer the person chose, in the tool's result the model was sent
+    const result = messagesOf(answeredRequest.body).flatMap((x) => (Array.isArray(x.content) ? (x.content as { type?: string; tool_use_id?: string; content?: unknown }[]) : [])).find((b) => b.type === 'tool_result' && b.tool_use_id === 'toolu_s17_ask');
+    const resultText = textsOf(result?.content).join('\n');
+    expect(resultText, 'the chosen answer reached the model').toMatch(/\bYes\b/);
+    note('ask', { offered, served: servedOf(w, r), askResult: resultText.slice(0, 400), record: hasRecord(w, r) });
   });
 });
 
