@@ -5,10 +5,12 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { questionExtras } from '../../src/mawsd/question-seam';
 import { taskExtras } from '../../src/mawsd/task-store-seam';
 import { makeOrg, openRemote, startEndpoint, stopAll, type Fixture, type Org } from './sub-harness';
+
+vi.setConfig({ testTimeout: 30_000 }); // a case starts up to three endpoints, each with a real handshake
 
 const TASK = 'rl2.store-task';
 const QUESTION = 'rl2.store-question';
