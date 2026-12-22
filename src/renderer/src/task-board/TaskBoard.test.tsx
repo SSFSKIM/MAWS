@@ -764,7 +764,7 @@ describe('the card (K7, K11, K13, K14) and the tags (K17)', () => {
     expect(screen.getByRole('tab', { name: 'Closed' }).getAttribute('aria-selected')).toBe('true');
   });
 
-  it('Open pressed before the chosen card is read stays when the card reads closed (#1069); one chosen with no press shows Closed (P17)', async () => {
+  it('Open pressed before the chosen card is read stays when the card reads closed (MAWS ticket 1069); one chosen with no press shows Closed (P17)', async () => {
     wide();
     const done = pinTask({ id: 't8', state: 'done', updated: false, closed: { how: 'done', seq: 4, at: '2026-11-27T16:40:00.000Z', text: '' } });
     const selected = () => screen.getByRole('tab', { selected: true }).textContent;

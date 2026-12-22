@@ -625,7 +625,7 @@ export function TaskList(props: TaskListProps) {
     <Tabs.Root value={tab} onValueChange={(next) => onTab(next as BoardTab)} className="flex min-h-0 min-w-0 flex-1 flex-col text-ui text-fg" data-task-list="">
       <div className="flex h-10 flex-none items-center gap-0.5 px-2">
         {/* `onClick`: Radix tells no change for a press of the tab already shown, and that press is the person's choice too:
-            it holds where the chosen card, read after it, would have shown its own tab (#1069) */}
+            it holds where the chosen card, read after it, would have shown its own tab (MAWS ticket 1069) */}
         <Tabs.List aria-label={W.tabs} className="flex items-center gap-0.5">
           <Tabs.Trigger value="open" className={TAB} onClick={() => onTab('open')}>
             {W.open}
