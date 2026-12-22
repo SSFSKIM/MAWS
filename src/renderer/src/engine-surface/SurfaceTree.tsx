@@ -504,9 +504,12 @@ function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' 
   );
 }
 
+// The frame's page has no margin of its own, and (by its colour scheme) no ground of its own in the dark theme.
+const FRAME = '<!doctype html><style>body{margin:0}svg{display:block}</style>';
+
 function SvgNode({ node }: { node: Extract<SurfaceNode, { type: 'Svg' }> }) {
   const { source, alt, width, height, isInteractive } = node.props;
-  if (isInteractive) return <iframe data-surface="svg" sandbox="" srcDoc={source} title={alt} width={width} height={height} className="max-w-full border-0" />;
+  if (isInteractive) return <iframe data-surface="svg" sandbox="" srcDoc={`${FRAME}${source}`} title={alt} width={width} height={height} style={{ colorScheme: 'light' }} className="max-w-full border-0" />;
   return <img data-surface="svg" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(new TextDecoder().decode(new TextEncoder().encode(source)))}`} alt={alt} width={width} height={height} className="max-w-full" />;
 }
 

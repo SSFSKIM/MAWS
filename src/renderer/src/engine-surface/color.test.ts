@@ -34,7 +34,9 @@ describe.each([['light', light], ['dark', dark]])('a mod’s colours in the %s t
   });
 
   it('text in any colour reads on the page, and one that already does is as its mod wrote it', () => {
-    for (const color of ['#d97757', '#ffffff', '#000000', '#ffe08a', 'rgb(0,160,90)', 'hsl(60, 100%, 50%)', 'ansi256(226)', 'yellow', 'claude', 'warning', 'subtle']) reads(textStyle({ color }, PAGE, look).color as string);
+    for (const color of ['#d97757', '#ffffff', '#000000', '#ffe08a', 'rgb(0,160,90)', 'hsl(60, 100%, 50%)', 'ansi256(226)', 'yellow', 'claude', 'warning', 'subtle']) reads(textStyle({ color }, PAGE, look).color as string, page, 2.95);
+    const author = paperIn({ backgroundColor: '#d97757' }, PAGE, look);
+    expect(textStyle({ color: '#ffffff' }, author, look).color, 'the mod’s own pair').toBe('#ffffff');
     const kept = tokens === light ? '#333333' : '#dddddd';
     expect(textStyle({ color: kept }, PAGE, look).color).toBe(kept);
   });

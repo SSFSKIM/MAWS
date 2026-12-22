@@ -138,6 +138,10 @@ export function boxStyle(p: StyleProps, paper: Paper, look: Look, holds = false)
   return style;
 }
 
+// The least contrast of a colour the mod chose itself: its own choice stands, as in Claude Desktop, until it can hardly be
+// read. An ink MAWS chooses reads at the full 4.5.
+const GIVEN = 3;
+
 /** The colours a Text's own props name, before they are fitted to its ground. */
 const inkOf = (p: StyleProps, paper: Paper, look: Look): Paint | undefined => look.paint(p.color, 'ink') ?? paper.ink ?? undefined;
 
@@ -160,13 +164,13 @@ export function textStyle(p: StyleProps, paper: Paper, look: Look, nested = fals
   if (p.inverse === true) {
     const paint = fill ?? { css: 'var(--bg)', rgb: look.token('bg') };
     style.backgroundColor = ink?.css ?? 'var(--fg)';
-    style.color = look.on(paint, ground) ?? paint.css;
+    style.color = look.on(paint, ground, fill ? GIVEN : undefined) ?? paint.css;
     if (dim) style.opacity = 0.7;
   } else {
     style.backgroundColor = fill?.css;
     if (dim) style.color = look.on(ink ? faded(ink, 0.65) : { css: 'var(--fg-muted)', rgb: look.token('fg-muted') }, ground ?? look.token('bg'), 3);
-    else if (look.paint(p.color, 'ink')) style.color = look.on(ink, ground ?? look.token('bg'));
-    else if (fill?.rgb) style.color = look.on(ink, ground) ?? 'var(--fg)';
+    else if (look.paint(p.color, 'ink')) style.color = look.on(ink, ground ?? look.token('bg'), GIVEN);
+    else if (fill?.rgb) style.color = look.on(ink, ground, ink ? GIVEN : undefined) ?? 'var(--fg)';
   }
   const weight = oneOf(p.weight, Object.keys(WEIGHTS)) ?? (p.bold === true ? 'semibold' : undefined);
   if (weight !== undefined) style.fontWeight = WEIGHTS[weight];

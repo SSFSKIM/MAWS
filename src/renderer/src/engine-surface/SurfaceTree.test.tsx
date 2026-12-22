@@ -220,7 +220,8 @@ describe('SurfaceTree (R2)', () => {
     expect(image.src.startsWith('data:image/svg+xml')).toBe(true);
     const frame = screen.getByTitle('Live dot') as HTMLIFrameElement;
     expect(frame.getAttribute('sandbox')).toBe('');
-    expect(frame.getAttribute('srcdoc')).toBe(svg);
+    expect(frame.getAttribute('srcdoc')).toMatch(/^<!doctype html><style>/);
+    expect(frame.getAttribute('srcdoc')!.endsWith(svg)).toBe(true);
   });
 
   it('a Client draws MAWS native rather than a deferred-feature note', () => {
