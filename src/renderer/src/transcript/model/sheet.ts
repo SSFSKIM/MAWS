@@ -1,13 +1,15 @@
 // The question sheet's row (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §I; the composite's §8.1 and
-// S8): what the transcript alone shows of a call of the sminos tool in the sheet's form. Each call's own lines come from
+// S8): what the transcript alone shows of a call of the sminos tool that the sheet answered, whichever of the tool's two
+// forms it is in (`isSheetAnswered`; with no result yet, a call in the sheet's form). Each call's own lines come from
 // its input and its result's text (`callEntries`, X7); what one call's line needs from the rest of the transcript (that
 // a later call revised its question, a call withdrew it, a delivery's block answered or dismissed it) is kept per
 // transcript in `SheetIndex`, which the reducer feeds in the transcript's order. The reducer bumps the turn that holds a
 // question's line when that line's place or outcome moves, as `joinAnswers` does for today's tool. Pure.
 import type { SessionEvent } from '@shared/graph/events';
 import type { ToolUseId } from '@shared/graph/ids';
-import { callEntries, isSheetCall } from '@shared/sheet/call';
+import { callEntries } from '@shared/sheet/call';
 import type { SheetDelivery } from '@shared/sheet/delivery';
+import { isSheetAnswered, maySheetAnswer, nothingAsked } from '@shared/sheet/form';
 import { questionSentence, receiptCut, receiptOf } from '@shared/sheet/words';
 import { engineRefusalOf, resultText } from './cells';
 import { presentationOf } from './classify';
@@ -34,19 +36,20 @@ interface Occurrence {
 
 /** What one transcript knows of its sheet calls' questions, append-only along the lineage, as the reducer's `index` is. */
 export interface SheetIndex {
-  calls: Map<ToolUseId, unknown>; // a sheet call's input, by its tool use
+  calls: Map<ToolUseId, Event<'tool.use'>>; // the calls the sheet may answer, by their tool use
   current: Map<string, Occurrence>; // a question's id: its latest occurrence, which a revise, a withdrawal or a delivery reaches
   lines: Map<ToolUseId, Map<string, Occurrence>>; // a call's lines: the occurrence each of its ids is
 }
 
 export const emptySheetIndex = (): SheetIndex => ({ calls: new Map(), current: new Map(), lines: new Map() });
 
-/** Whether a tool use is a call in the sheet's form: the question presentation's tool, its input the sheet's (§2.1). */
-export const isSheetUse = (use: Event<'tool.use'>): boolean => presentationOf(use.toolName) === 'question' && isSheetCall(use.input);
+/** Whether a tool use is a sheet call (§2.1): the question presentation's tool, answered by the sheet; with no result, in its form. */
+export const isSheetUse = (use: Event<'tool.use'>, result: Event<'tool.result'> | null): boolean =>
+  presentationOf(use.toolName) === 'question' && isSheetAnswered(use.toolName, use.input, result === null ? null : { text: resultText(result.content), isError: result.isError });
 
-/** A sheet call seen: its input is kept for its result. */
+/** A call the sheet may answer, seen: kept for its result. */
 export function noteSheetCall(index: SheetIndex, use: Event<'tool.use'>): void {
-  if (isSheetUse(use)) index.calls.set(use.toolUseId, use.input);
+  if (presentationOf(use.toolName) === 'question' && maySheetAnswer(use.toolName, use.input)) index.calls.set(use.toolUseId, use);
 }
 
 /**
@@ -55,9 +58,9 @@ export function noteSheetCall(index: SheetIndex, use: Event<'tool.use'>): void {
  * moved line among them.
  */
 export function noteSheetResult(index: SheetIndex, result: Event<'tool.result'>): ToolUseId[] {
-  const input = index.calls.get(result.toolUseId);
-  if (input === undefined || result.isError) return [];
-  const { entries, withdrew } = callEntries(input, resultText(result.content));
+  const use = index.calls.get(result.toolUseId);
+  if (use === undefined || result.isError || !isSheetUse(use, result)) return [];
+  const { entries, withdrew } = callEntries(use.input, resultText(result.content));
   const touched = new Set<ToolUseId>();
   const own = index.lines.get(result.toolUseId) ?? new Map<string, Occurrence>();
   for (const entry of entries) {
@@ -126,7 +129,9 @@ export function sheetRowOf(use: Event<'tool.use'>, result: Event<'tool.result'> 
     const lines = entries.map((entry, at): SheetRowLine => ({ id: null, entry: entry.entry, header: entry.header, sentence: questionSentence(entry.question), revises: named(use.input, at), place: 'here', outcome: null }));
     return { ...base, state: 'error', lines, withdrew: [], notDone: null, error: engineRefusalOf(text) ?? text.trim() };
   }
-  const { result: read, entries, withdrew, notDone } = callEntries(use.input, result === null ? null : resultText(result.content));
+  const text = result === null ? null : resultText(result.content);
+  const unasked = text === null ? null : nothingAsked(text); // today's tool, given the sheet's form, asked none of it: the same as nothing done
+  const { result: read, entries, withdrew, notDone } = callEntries(use.input, unasked === null ? text : 'Nothing done.');
   const state: SheetRowData['state'] = result === null ? 'running' : read === null || read.form === 'unknown' ? 'unknown' : read.form === 'nothing' ? 'nothing' : 'done';
   const lines = entries.map((entry, at): SheetRowLine => {
     const occurrence = entry.id === null ? undefined : index?.lines.get(use.toolUseId)?.get(entry.id);
@@ -134,5 +139,5 @@ export function sheetRowOf(use: Event<'tool.use'>, result: Event<'tool.result'> 
     const outcome = place === 'here' && occurrence !== undefined ? outcomeOf(occurrence) : null;
     return { id: entry.id, entry: entry.entry, header: entry.header, sentence: questionSentence(entry.question), revises: named(use.input, at), place, outcome };
   });
-  return { ...base, state, lines, withdrew, notDone, error: null };
+  return { ...base, state, lines, withdrew, notDone: unasked === null ? notDone : unasked || null, error: null };
 }

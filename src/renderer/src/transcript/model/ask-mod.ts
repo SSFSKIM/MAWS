@@ -6,10 +6,9 @@
 // read back from the text the call returned, which for a blocking ask is the engine's own AskUserQuestion summary
 // (`"<question>"="<answer>"` per answered question, joined `, `; 2.1.300 `mapToolResultToToolResultBlockParam`).
 import type { ContentBlock } from '@shared/graph/events';
+import { ASYNC_RESULT } from '@shared/sheet/form';
 import { engineRefusalOf, resultText } from './cells';
 
-// What an async ask returns at once; its answer reaches the model later, in a message of its own.
-const ASYNC_RESULT = 'Your questions are waiting for the human; this call does not wait for them. Their answer will reach you in a later message that quotes each question. Go on with work that does not depend on it.';
 // The opening of the engine's refusal when the human declines the dialog, Esc and "Chat about this" alike; the ask mod
 // returns it as its deny, which the engine stores inside `<tool_use_error>`.
 const DECLINED = "The user doesn't want to proceed with this tool use.";
@@ -24,7 +23,7 @@ const NOTES = ' notes: ';
 export function askModAnswers(questions: readonly { question: string }[], result: { content: string | ContentBlock[]; isError: boolean }): Record<string, string> | null {
   const text = resultText(result.content);
   if (result.isError) return (engineRefusalOf(text) ?? text.trim()).startsWith(DECLINED) ? {} : null;
-  if (text.trim() === ASYNC_RESULT) return null;
+  if (text.trim().startsWith(ASYNC_RESULT)) return null; // notes follow it where the call was of the sheet's form (form.ts)
   return summaryAnswers(questions, text);
 }
 
