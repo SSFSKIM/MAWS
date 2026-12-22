@@ -124,7 +124,8 @@ export function connectLooks(client: MawsBridge): () => void {
     const look = await read(id);
     watch.asking = false;
     if (watched.get(id) !== watch) return;
-    if (watch.again || watch.since !== since) return soon(id, watch);
+    if (watch.since !== since) return soon(id, watch); // another engine's, or before a reload
+    if (watch.again) soon(id, watch); // what was read still stands meanwhile: a scene redrawn all the time is never waited out
     if (look === undefined) return;
     const left = watch.since + GRACE_MS - Date.now();
     if (look === null && left > 0 && useLooks.getState().looks.has(id)) return soon(id, watch, left);

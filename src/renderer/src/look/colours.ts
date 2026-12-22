@@ -126,6 +126,7 @@ export interface Colours {
   messages: MessageColours; // the four Desktop reads for messages with no `style`
 }
 export interface MessageColours {
+  'bg-user-message'?: string; // with its own words only: the token of the same name is read with the page's
   'text-user-message'?: string;
   'bg-assistant-message'?: string;
   'text-assistant-message'?: string;
@@ -151,8 +152,7 @@ export function namedColour(text: unknown, tokens: Tokens, messages: MessageColo
   const named = Object.hasOwn(NAMED, text) ? NAMED[text] : undefined;
   if (named) return token(...named);
   if ((MESSAGE_COLOURS as readonly string[]).includes(text)) {
-    if (text === 'bg-user-message') return token('bg-user-message');
-    return readColour(messages[text as keyof MessageColours] ?? '') ?? token(text.startsWith('bg-') ? 'bg-raised' : 'fg');
+    return readColour(messages[text as keyof MessageColours] ?? '') ?? token(text === 'bg-user-message' ? text : text.startsWith('bg-') ? 'bg-raised' : 'fg');
   }
   const [, part, role] = /^(fill|text|bg|on|border)-(accent|danger|success|warning|pro)$/.exec(text) ?? [];
   if (part === undefined || role === undefined) return readColour(text);
@@ -248,8 +248,12 @@ export function coloursOf(colors: unknown, mode: Mode, own: Tokens, code: Tokens
     const reads = (ink: Rgb | undefined, ground: Rgb) => contrastRatio(ink ?? fg, ground) >= LEAST;
     const [user, reply, said] = [given.get('text-user-message'), given.get('bg-assistant-message'), given.get('text-assistant-message')];
     const bubble = now('bg-user-message');
-    if (bubble && !reads(user, flatten(bubble, page))) set.set('bg-user-message', faded(fg, 0.06));
-    else if (user) messages['text-user-message'] = written(user);
+    if (bubble && user && reads(user, flatten(bubble, page))) {
+      messages['bg-user-message'] = written(bubble);
+      messages['text-user-message'] = written(user);
+    }
+    // /btw and a channel's entries write on the token in the page's own ink
+    if (bubble && !reads(undefined, flatten(bubble, page))) set.set('bg-user-message', faded(fg, 0.06));
     if ((reply || said) && reads(said, reply ?? page)) {
       if (reply) messages['bg-assistant-message'] = written(reply);
       if (said) messages['text-assistant-message'] = written(said);

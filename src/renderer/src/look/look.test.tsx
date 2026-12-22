@@ -20,6 +20,7 @@ import { LookHost } from './LookHost';
 import { LookLine } from './LookLine';
 import { useLooks, type Look } from './looks';
 import { ownTokens } from './own';
+import { ownPaletteDirective } from '../transcript/view/markdown/plugins';
 
 const A = 'app-a' as AppSessionId;
 const B = 'app-b' as AppSessionId;
@@ -151,6 +152,14 @@ describe('what keeps MAWS’s own colours', () => {
       for (const [token, value] of Object.entries(own)) expect(style.getPropertyValue(`--${token}`).trim(), token).toBe(value);
     }
   });
+});
+
+it('a plan’s diagram is drawn in MAWS’s own colours under a look, and as ever without one', () => {
+  render(page());
+  expect(ownPaletteDirective()).toBe('');
+  wearing([A, paper]);
+  const [, init] = /^\n%%\{init: (.*)\}%%$/.exec(ownPaletteDirective())!;
+  expect((JSON.parse(init!) as { themeVariables: Record<string, string> }).themeVariables).toMatchObject({ background: ownTokens('light').bg, textColor: ownTokens('light').fg });
 });
 
 describe('Undo', () => {

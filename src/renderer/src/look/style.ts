@@ -16,6 +16,8 @@ const BLACK: Rgb = { r: 0, g: 0, b: 0, alpha: 1 };
 const WHITE: Rgb = { r: 1, g: 1, b: 1, alpha: 1 };
 
 const FONTS: Record<string, string> = { sans: 'var(--font-ui)', serif: 'ui-serif, "New York", Georgia, serif', mono: 'var(--font-mono)', code: 'var(--font-mono)', cursive: '"Bradley Hand", "Snell Roundhand", cursive' };
+const MESSAGES = '.transcript-row:is([data-kind="user"],[data-kind="assistant_text"])';
+const HEADINGS = '.transcript-prose :is(h1,h2,h3,h4,h5,h6)';
 const WEIGHTS: Record<string, number> = { regular: 400, medium: 500, semibold: 600, bold: 700 };
 
 function fontOf(rule: Rule): string | null {
@@ -58,8 +60,8 @@ export function styleSheetOf(worn: Worn): string {
   const behind = scenic ? [BLACK, WHITE].map((under) => flatten({ ...page, alpha: 0.6 }, under)) : [page];
   const text = isRecord(style.Text) ? style.Text : {};
 
-  /** The colours of a box and its words, where the words read on it; nothing otherwise. */
-  const coloursOf = (rule: Rule, wordsOwn: unknown): string[] => {
+  /** The colours of a box and its words, where the words read on it, and nothing otherwise; `on`, what the words then lie on (`plain`: the box's own). */
+  const coloursOf = (rule: Rule, wordsOwn: unknown, plain: Rgb | null = null): { css: string[]; on: readonly Rgb[] } => {
     const ground = named(rule.backgroundColor);
     const fill = isRecord(rule.fill) ? rule.fill : {};
     const gradient = gradientOf(fill.gradient, named);
@@ -71,7 +73,7 @@ export function styleSheetOf(worn: Worn): string {
     const ink = said ?? (ground && ground.alpha > 0.5 && readColour(String(rule.backgroundColor)) ? inkOn(flatten(ground, page)) : null);
     const reads = (grounds: readonly Rgb[]) => grounds.every((colour) => contrastRatio(ink ?? fg, colour) >= LEAST);
     // a drawing cut in nine may have its own colour laid under the words alone; any other box's words lie on all of it
-    if (!reads(on) && !(slice && ground && reads(under))) return [];
+    if (!reads(on) && !(slice && ground && reads(under))) return { css: [], on: plain ? behind.map((lower) => flatten(plain, lower)) : behind };
     const edge = named(rule.borderColor);
     const width = within(rule.borderWidth, 0, 8) ? rule.borderWidth : edge ? 1 : null;
     const out: string[] = [];
@@ -95,9 +97,12 @@ export function styleSheetOf(worn: Worn): string {
       const shade = named(color);
       if (shade && within(x, -16, 16) && within(y, -16, 16) && within(blur, 0, 32)) out.push(slice ? `filter:drop-shadow(${x}px ${y}px ${blur / 2}px ${written(shade)})` : `box-shadow:${x}px ${y}px ${blur}px ${written(shade)}`);
     }
-    return out;
+    const laid = slice && ground && !reads(on);
+    return { css: out, on: ground || gradient || vector ? (laid ? under : on) : plain ? behind.map((lower) => flatten(plain, lower)) : on };
   };
 
+  const heading = isRecord(style.Heading) ? style.Heading : null;
+  const headingInk = named(heading?.color);
   const sheet: string[] = [];
   const add = (selector: string, declarations: readonly string[]) => declarations.length > 0 && sheet.push(`${selector}{${declarations.join(';')}}`);
   const message = (kind: 'user' | 'assistant_text', part: string, value: unknown, plain: Rule) => {
@@ -107,8 +112,9 @@ export function styleSheetOf(worn: Worn): string {
       const ending = (of: number) => [...'0123456789abcdef'].filter((_, digit) => digit % rules.length === of).map((digit) => `[data-turn-id$="${digit}"]`);
       const which = rules.length === 1 ? '' : index > 0 ? `:is(${ending(index).join(',')})` : `:not(${rules.flatMap((_, other) => (other === 0 ? [] : ending(other))).join(',')})`;
       const row = `.transcript-row[data-kind="${kind}"]${which}`;
-      const box = coloursOf(rule, text.color);
+      const { css: box, on } = coloursOf(rule, text.color, kind === 'user' ? readColour(all['bg-user-message'] ?? '') : null);
       add(`${row} ${part}`, [...typeOf({ ...text, ...rule }), ...shapeOf(rule), ...box, ...(within(rule.rotate, -3, 3) ? [`rotate:${kind === 'user' ? rule.rotate : Math.max(-1, Math.min(1, rule.rotate))}deg`] : [])]);
+      if (headingInk && on.every((ground) => contrastRatio(headingInk, ground) >= LEAST)) add(`${row} ${part} ${HEADINGS}`, [`color:${written(headingInk)}`]);
     });
   };
   message('user', '.transcript-user-bubble', style.UserMessage, messages['text-user-message'] ? { color: 'text-user-message', backgroundColor: 'bg-user-message' } : {});
@@ -116,18 +122,15 @@ export function styleSheetOf(worn: Worn): string {
     ...(messages['text-assistant-message'] && { color: 'text-assistant-message' }),
     ...(messages['bg-assistant-message'] && { backgroundColor: 'bg-assistant-message', radius: 16, paddingX: 16, paddingY: 12 }),
   });
-  if (isRecord(style.Heading)) {
-    const ink = named(style.Heading.color);
-    add('.transcript-row:is([data-kind="user"],[data-kind="assistant_text"]) .transcript-prose :is(h1,h2,h3,h4,h5,h6)', [...typeOf(style.Heading), ...(ink && behind.every((ground) => contrastRatio(ink, ground) >= LEAST) ? [`color:${written(ink)}`] : [])]);
-  }
+  if (heading) add(`${MESSAGES} ${HEADINGS}`, typeOf(heading));
   if (isRecord(style.ToolUse)) {
     const font = fontOf(style.ToolUse);
-    add('.transcript-row:is([data-kind="cell"],[data-kind="group"]):not(:has([data-own-look]))>*', [...(font ? [`font-family:${font}`] : []), ...shapeOf(style.ToolUse), ...coloursOf(style.ToolUse, undefined)]);
+    add('.transcript-row:is([data-kind="cell"],[data-kind="group"]):not(:has([data-own-look]))>*', [...(font ? [`font-family:${font}`] : []), ...shapeOf(style.ToolUse), ...coloursOf(style.ToolUse, undefined).css]);
   }
   if (sheet.length === 0) return '';
   // Code keeps the look's own page and ink, whatever its message is painted
   const kept = ['fg', 'fg-muted', 'accent', 'bg-hover'].flatMap((token) => (all[token] ? [`--${token}:${all[token]}`] : []));
-  add('.transcript-row .transcript-prose [data-streamdown="code-block"]', [...kept, 'color:var(--fg)', 'letter-spacing:normal', 'font-style:normal', 'font-weight:400']);
+  add(`${MESSAGES} .transcript-prose [data-streamdown="code-block"]:not([data-own-look] *)`, [...kept, 'color:var(--fg)', 'letter-spacing:normal', 'font-style:normal', 'font-weight:400']);
   return `@media screen and (not (prefers-contrast: more)){:root[data-look]{${sheet.join('')}}}`;
 }
 

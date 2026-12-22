@@ -34,7 +34,7 @@ export function veilOf(tokens: Tokens, glass: Glass | false | undefined, behind:
   const within = (value: unknown, most: number, own: number) => (typeof value === 'number' && value >= 0 && value <= most ? value : own);
   const blur = glass === false || glass === undefined ? 0 : within(asked.blur, 64, 16);
   const least = glass === false || glass === undefined ? 0 : within(asked.opacity, 1, 0.6);
-  const tint = readColour(asked.tint ?? '');
+  const tint = typeof asked.tint === 'string' ? readColour(asked.tint) : null;
   // a tint the words cannot be read on is not used
   const colour = tint && reads(tokens, { ...tint, alpha: 1 }, 1, [page]) && NEEDS.every(([word, floor]) => contrastRatio(readColour(tokens[word] ?? '') ?? page, tint) >= Math.min(floor, 3)) ? { ...tint, alpha: 1 } : page;
   if (behind === null) return { colour, opacity: Math.max(least, UNMEASURED), blur };

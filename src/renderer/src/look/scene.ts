@@ -108,6 +108,13 @@ export function still(source: string): string {
   return new XMLSerializer().serializeToString(root);
 }
 
+/** A drawing of several parts with nothing moving in any, each a picture like the one a scene usually is. */
+export function stillTree(node: SurfaceNode, held: boolean): SurfaceNode {
+  if (typeof node === 'string') return node;
+  if (node.type === 'Svg') return { ...node, props: { ...node.props, isInteractive: false, source: held ? still(node.props.source) : node.props.source } };
+  return 'children' in node && node.children ? ({ ...node, children: node.children.map((child) => stillTree(child, held)) } as SurfaceNode) : node;
+}
+
 export function sceneOf(worn: Worn): Scene | null {
   const { look, all, messages, refused } = worn;
   if (refused) return null;

@@ -9,7 +9,7 @@ import { SurfaceTree } from '../engine-surface/SurfaceTree';
 import { ipc } from '../ipc/client';
 import { useReducedMotion } from '../ui/disclosure';
 import { written } from './ink';
-import { still, svgUrl, useScene, type Scene } from './scene';
+import { still, stillTree, svgUrl, useScene, type Scene } from './scene';
 import { useVeil } from './veil';
 import { useWorn, type Worn } from './worn';
 
@@ -30,14 +30,15 @@ function Painted({ worn, scene }: { worn: Worn; scene: Scene }) {
   const heavy = useTooHeavy(scene.svg);
   const held = reduced || heavy;
   const picture = useMemo(() => (scene.svg === undefined ? null : svgUrl(held ? still(scene.svg) : scene.svg)), [scene.svg, held]);
+  const tree = useMemo(() => (scene.tree === undefined ? null : stillTree(scene.tree, held)), [scene.tree, held]);
   const veil = useVeil(worn.all, worn.look.scene?.glass, scene.colours, scene.svg);
   const colour = written({ ...veil.colour, alpha: veil.opacity });
   return (
     <div aria-hidden inert data-look-backdrop={held ? 'still' : ''} className="pointer-events-none absolute inset-0 -z-10 overflow-hidden" style={scene.background}>
       {picture !== null && <img src={picture} alt="" className="absolute inset-0 size-full object-fill" />}
-      {scene.tree && (
+      {tree !== null && (
         <div className="absolute inset-0 flex">
-          <SurfaceTree tree={scene.tree} site={{ appSessionId: worn.session, component: 'Theme', instanceId: 'backdrop', client: ipc }} />
+          <SurfaceTree tree={tree} site={{ appSessionId: worn.session, component: 'Theme', instanceId: 'backdrop', client: ipc }} />
         </div>
       )}
       {(veil.opacity > 0 || veil.blur > 0) && (

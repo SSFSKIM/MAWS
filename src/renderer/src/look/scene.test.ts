@@ -5,7 +5,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { PAPER, SKY } from '../../../../test/support/mod-look';
 import { contrastRatio, flatten, readColour } from './ink';
 import type { Look } from './looks';
-import { filling, sceneOf, still } from './scene';
+import { filling, sceneOf, still, stillTree } from './scene';
 import { styleSheetOf } from './style';
 import { veilOf } from './veil';
 import { wear } from './worn';
@@ -29,6 +29,8 @@ describe('a scene', () => {
     expect(held).not.toContain('<animate');
     expect(held).toContain('animation:none!important');
     expect(held).toContain('<rect');
+    const parts = sceneOf(worn({ scene: { tree: { type: 'Box', props: {}, children: [svg(MOVING), svg(MOVING)] }, glass: {} } }))!.tree!;
+    expect(JSON.stringify(stillTree(parts, true))).not.toContain('<animate');
   });
   it('is one picture where it is one drawing, and is drawn in its boxes otherwise', () => {
     expect(sceneOf(worn({ scene: { tree: { type: 'Box', props: {}, children: [svg(MOVING)] }, glass: {} } }))).toMatchObject({ svg: filling(MOVING), leftOut: false });
@@ -71,6 +73,7 @@ describe('the veil', () => {
   it('takes a look’s own frosting, but no tint its words are lost on', () => {
     const { all } = worn({});
     expect(veilOf(all, { blur: 4, opacity: 0.8 }, [readColour(all.bg!)!])).toMatchObject({ blur: 4, opacity: 0.8 });
+    expect(veilOf(all, { tint: 7 as never }, [readColour(all.bg!)!]).colour).toEqual(readColour(all.bg!));
     expect(veilOf(all, { tint: all.fg! }, [readColour(all.bg!)!]).colour).toEqual(readColour(all.bg!));
   });
 });
@@ -92,6 +95,26 @@ describe('the conversation’s rows', () => {
     expect(css).not.toContain('background-color');
     // over a scene anything may lie behind a row with no ground of its own
     expect(sheet({ AssistantMessage: { color: 'text-accent' } }, { ground: { color: 'surface-0' } })).not.toContain('color:#');
+  });
+  it('leave a plan’s code, and any other protected part’s, as MAWS draws it', () => {
+    const css = sheet({ Text: { fontSize: 18 } });
+    const code = css.split('}').find((rule) => rule.includes('code-block'))!;
+    expect(code).toContain(':not([data-own-look] *)');
+    expect(code).toContain('[data-kind="user"],[data-kind="assistant_text"]');
+  });
+  it('give a heading its colour only where it reads on its own message', () => {
+    const dark = { backgroundColor: 'text-primary', color: 'surface-1' };
+    const heading = (assistant: object) => sheet({ Heading: { color: 'text-primary' }, AssistantMessage: assistant }).includes('[data-kind="assistant_text"] :is(.transcript-answer,.transcript-commentary) .transcript-prose :is(h1');
+    expect(heading({ backgroundColor: 'surface-2' })).toBe(true);
+    expect(heading(dark)).toBe(false);
+  });
+  it('paint a bubble and its words together or neither, and leave the token to the page’s ink', () => {
+    const { light } = PAPER.inputs;
+    const pair = { inputs: { light: { ...light, 'bg-user-message': light['gray-900']!, 'text-user-message': light['gray-0']! } } };
+    const look = worn({ colors: pair });
+    expect(contrastRatio(readColour(look.all.fg!)!, flatten(readColour(look.all['bg-user-message']!)!, readColour(look.all.bg!)!))).toBeGreaterThanOrEqual(3);
+    expect(styleSheetOf(look)).toContain(`background-color:${light['gray-900']}`);
+    expect(sheet({ UserMessage: { radius: 2 } }, { colors: pair })).not.toContain('color:#');
   });
   it('take one rule of a list by their turn', () => {
     const css = sheet({ UserMessage: [{ radius: 1 }, { radius: 2 }] });

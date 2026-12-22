@@ -24,10 +24,11 @@ const CUES: Partial<Record<SessionEvent['kind'], string>> = {
 };
 const APART_MS = 120; // a burst of calls is one sound
 
+// Another session's look is another player: a cue still sounding goes with the session it was for
 export function LookSound({ worn }: { worn: Worn | null }) {
   const allowed = useSettings((s) => s.state?.settings.notifications.sound === true);
   const on = useLookChoices((s) => s.sound.on);
-  return worn && !worn.refused && worn.look.sound !== undefined && allowed && on ? <Heard worn={worn} /> : null;
+  return worn && !worn.refused && worn.look.sound !== undefined && allowed && on ? <Heard key={`${worn.session} ${worn.look.mod}`} worn={worn} /> : null;
 }
 
 const FRESH_MS = 10_000; // an event read back from the session's record is not one that just happened
