@@ -1,5 +1,8 @@
 // The panes' DOM handles: each pane's element id, and moving real focus into a pane (its active tab), which is what
 // pane-scoped chords follow (they bind to the element that holds focus, not to the remembered focused pane).
+import type { SideGroupName } from '../panel/surface-model';
+import { useLayout } from '../stores/layout';
+
 export const paneDomId = (index: 0 | 1) => `pane-${index}`;
 
 // A pane with no tab (W5: closing the last tab leaves pane 0 empty) takes focus on its first enabled control, the
@@ -13,9 +16,13 @@ export function focusPaneElement(index: 0 | 1): void {
   target?.focus();
 }
 
-/** The keyboard on the tab in view in the right sidebar; false when none is. */
+/** The right sidebar's group an element is in; null outside it. */
+export const sideGroupHolding = (element: Element): SideGroupName | null => (element.closest<HTMLElement>('[data-side-group]')?.dataset.sideGroup as SideGroupName | undefined) ?? null;
+
+/** The keyboard on the tab in view in the right sidebar, in the group used last where there are two; false when none is. */
 export function focusSideElement(): boolean {
-  const tab = document.querySelector<HTMLElement>('#region-panel [data-side-group] [role="tablist"] [role="tab"][aria-selected="true"]');
+  const tabIn = (group: string) => document.querySelector<HTMLElement>(`#region-panel [data-side-group${group}] [role="tablist"] [role="tab"][aria-selected="true"]`);
+  const tab = tabIn(`="${useLayout.getState().focusedGroup}"`) ?? tabIn('');
   tab?.focus();
   return tab !== null;
 }

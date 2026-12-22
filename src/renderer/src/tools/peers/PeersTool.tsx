@@ -25,9 +25,7 @@ import { PEERS_COPY } from './copy';
 import { PeerDrillIn, peerAlong } from './PeerDrillIn';
 import { ENDED_AT_FIRST, PeerList } from './PeerList';
 import { PeersIcon } from './PeersIcon';
-import { showPeers, touchPeers, usePeers } from './store';
-
-export const PEERS_TOOL_ID = 'peers';
+import { PEERS_TOOL_ID, showPeers, touchPeers, usePeers } from './store';
 
 // `peer`, a peer's target to open, is the drill-in's (M3); `appSessionId`, the session the selection belongs to, so a
 // pinned tab holding another session's view follows it first.

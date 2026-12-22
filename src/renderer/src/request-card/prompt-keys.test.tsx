@@ -666,40 +666,41 @@ describe('a prompt in the floating card, with nothing focused', () => {
   });
 });
 
+// Another session's chat in the main area, which asks too, and this one as a guest in the right sidebar.
+async function mountSide() {
+  const { prompt } = scene();
+  const b = builder();
+  b.turn('u9', 'Tidy the notes');
+  b.toolUse('b9', 'Bash', { command: 'make tidy' }, 'm9', 0);
+  const besideEvent = b.emit('permission.requested', permissionOf('ro', 'b9', 'make tidy'));
+  otherEvents = b.events;
+  requests.set(besideEvent.requestId, besideEvent);
+  const beside = itemFor(besideEvent as RequestEvent, OTHER, { summary: 'Bash: make tidy' });
+  busy();
+  const s = useSessions.getState();
+  const page = addressing.output('session.get').lift(record(bareOf(OTHER)), TEST_MACHINE)! as SessionRecord;
+  useSessions.setState({ records: new Map(s.records).set(OTHER, page), recordsVersion: s.recordsVersion + 1 });
+  useLayout.setState((l) => ({ ...showing({ ...l.main, panes: [{ tabs: [{ id: `session:${OTHER}`, kind: 'session', appSessionId: OTHER, pinned: false }], activeTabId: `session:${OTHER}` }], focusedPane: 0, splitRatio: 0.5 }, OTHER) }) as never);
+  act(() => useLayout.getState().openSession(APP, { here: { place: 'side' } }));
+  act(() => useAttention.getState().applySnapshot([prompt, beside], TEST_MACHINE));
+  render(
+    <QueryClientProvider client={queryClient}>
+      <section data-pane={0} aria-label="pane 0"><TranscriptSlot appSessionId={OTHER} /></section>
+      <div data-pane="side" aria-label="sidebar">
+        <TranscriptSlot appSessionId={APP} />
+        <Composer appSessionId={APP} paneIndex={1} />
+      </div>
+    </QueryClientProvider>,
+  );
+  const endIn = (name: string) => screen.getByLabelText(name).querySelector<HTMLElement>('[data-request-end]');
+  for (const name of ['pane 0', 'sidebar']) await waitFor(() => expect(endIn(name) && within(endIn(name)!).queryByRole('button', { name: 'Allow once' })).not.toBeNull());
+  arm();
+}
+
 // Session tabs (2026-12-22, Binding 4): a conversation in the right sidebar takes the keys of its own prompt, and a key
 // goes to the view that was used last, whichever session the space is of. The main area shows another session, which asks
 // too; the sidebar shows this one as a guest.
 describe('a prompt in the right sidebar beside another in the main area', () => {
-  async function mountSide() {
-    const { prompt } = scene();
-    const b = builder();
-    b.turn('u9', 'Tidy the notes');
-    b.toolUse('b9', 'Bash', { command: 'make tidy' }, 'm9', 0);
-    const besideEvent = b.emit('permission.requested', permissionOf('ro', 'b9', 'make tidy'));
-    otherEvents = b.events;
-    requests.set(besideEvent.requestId, besideEvent);
-    const beside = itemFor(besideEvent as RequestEvent, OTHER, { summary: 'Bash: make tidy' });
-    busy();
-    const s = useSessions.getState();
-    const page = addressing.output('session.get').lift(record(bareOf(OTHER)), TEST_MACHINE)! as SessionRecord;
-    useSessions.setState({ records: new Map(s.records).set(OTHER, page), recordsVersion: s.recordsVersion + 1 });
-    useLayout.setState((l) => ({ ...showing({ ...l.main, panes: [{ tabs: [{ id: `session:${OTHER}`, kind: 'session', appSessionId: OTHER, pinned: false }], activeTabId: `session:${OTHER}` }], focusedPane: 0, splitRatio: 0.5 }, OTHER) }) as never);
-    act(() => useLayout.getState().openSession(APP, { here: { place: 'side' } }));
-    act(() => useAttention.getState().applySnapshot([prompt, beside], TEST_MACHINE));
-    render(
-      <QueryClientProvider client={queryClient}>
-        <section data-pane={0} aria-label="pane 0"><TranscriptSlot appSessionId={OTHER} /></section>
-        <div data-pane="side" aria-label="sidebar">
-          <TranscriptSlot appSessionId={APP} />
-          <Composer appSessionId={APP} paneIndex={1} />
-        </div>
-      </QueryClientProvider>,
-    );
-    const endIn = (name: string) => screen.getByLabelText(name).querySelector<HTMLElement>('[data-request-end]');
-    for (const name of ['pane 0', 'sidebar']) await waitFor(() => expect(endIn(name) && within(endIn(name)!).queryByRole('button', { name: 'Allow once' })).not.toBeNull());
-    arm();
-  }
-
   it('⌘↩ in its composer allows it, and not the one in the main area', async () => {
     await mountSide();
     const box = within(screen.getByLabelText('sidebar')).getByRole('textbox', { name: 'Message', hidden: true });
@@ -714,6 +715,23 @@ describe('a prompt in the right sidebar beside another in the main area', () => 
     focusNothing();
     await press(document.body, ESCAPE);
     await waitFor(() => expect(answered()).toEqual([{ requestId, answer: DENY }]));
+  });
+});
+
+// The Overview lies over the main area alone, so a prompt in the sidebar beside it keeps its keys. With nothing focused the
+// keyboard is the Overview's (a row it lost), and answers no prompt.
+describe('a prompt in the right sidebar beside the open Overview', () => {
+  it('⌘↩ in its empty composer allows it; with nothing focused nothing is answered', async () => {
+    await mountSide();
+    act(() => useLayout.getState().setOverviewOpen(true));
+    focusNothing();
+    await press(document.body, CMD_ENTER);
+    await flush();
+    expect(answered()).toEqual([]);
+    const box = within(screen.getByLabelText('sidebar')).getByRole('textbox', { name: 'Message', hidden: true });
+    focusOn(box);
+    await press(box, CMD_ENTER);
+    await waitFor(() => expect(answered()).toMatchObject([{ requestId: 'rp' }]));
   });
 });
 

@@ -11,7 +11,7 @@ import { resetShellStores } from '../test-support/shell-stores';
 import { connectVisibility } from './visibility';
 import { connectWindowFocus } from '../app/window-active'; // ticket 979
 import { hideSideChild, showSideChild, useSidePane } from '../side/store'; // E3
-import { hideCardThread, showCardThread, useCommentCard } from '../side/card/store'; // P2-E1
+import { hideCardThread, showCardThread, showPeerThread, useCommentCard } from '../side/card/store'; // P2-E1
 import { closeCard, dockSplit, floatSplit, openCard, useFloatingCard } from '../shell/floating'; // P3-G; P4-B3: the split's
 import { resetRemoteReadMarks, useRemoteReadMarks } from '../lane-b/read-marks'; // P5 O7 M2
 import { heardReaderRows, resetReaderRows } from '../lane-b/reader-rows'; // P5 O8 M6a
@@ -438,6 +438,55 @@ describe('session visibility', () => {
     ]);
     useLayout.getState().goToChat(A); // a visit for the conversation itself
     expect(sent().at(-1)).toEqual({ appSessionId: A, visible: true });
+  });
+
+  it('views the chat that has the keyboard, following it from one chat of the sidebar to the other with the layout as it was', async () => {
+    const C = at('app-c' as AppSessionId);
+    useSessions.setState({ records: new Map([[A, record(A)], [B, record(B)], [C, record(C)]]) });
+    useLayout.getState().openSession(A);
+    useLayout.getState().openSession(B, { here: { place: 'side' } });
+    useLayout.getState().openSession(C, { here: { place: 'side', group: 'lower' } });
+    document.body.innerHTML = [A, B, C].map((id) => `<div data-conversation="${id}"><button>${id}</button></div>`).join('');
+    const focusIn = async (id: AppSessionId) => {
+      document.querySelector<HTMLElement>(`[data-conversation="${id}"] button`)!.focus();
+      await Promise.resolve();
+    };
+    const viewing = () => fake.invoked('attention.viewing').at(-1);
+    try {
+      await focusIn(B);
+      expect(viewing()).toEqual({ appSessionId: B });
+      await focusIn(C);
+      expect(viewing()).toEqual({ appSessionId: C });
+      await focusIn(A);
+      expect(viewing()).toEqual({ appSessionId: A });
+    } finally {
+      document.body.innerHTML = '';
+    }
+  });
+
+  // A thread in a tool is read where the tool stands: the Overview covers the main area, and not the right sidebar.
+  describe('a thread the Side or the Peers tool draws', () => {
+    const CHILD = at('app-child' as AppSessionId);
+    const draws = {
+      side: () => { showSideChild(A, CHILD); return () => hideSideChild(A, CHILD); },
+      peers: () => showPeerThread(CHILD),
+    };
+    it.each(['side', 'peers'] as const)('%s: not read under the Overview in the main area, kept mounted, and read in the sidebar beside it', (toolId) => {
+      useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
+      useLayout.getState().openSession(A);
+      const id = showSurface(A, toolId);
+      const stops = draws[toolId]();
+      const read = () => (sent() as { appSessionId: AppSessionId; visible: boolean }[]).findLast((entry) => entry.appSessionId === CHILD)?.visible;
+      const onScreen = () => (fake.invoked('attention.onScreen').at(-1) as { shown: AppSessionId[] }).shown;
+      useLayout.getState().setOverviewOpen(true);
+      expect([read(), onScreen().includes(CHILD)]).toEqual([true, true]);
+      useLayout.getState().setOverviewOpen(false);
+      useLayout.getState().moveTo(id, { place: 'main' });
+      expect(read()).toBe(true);
+      useLayout.getState().setOverviewOpen(true);
+      expect([read(), onScreen().includes(CHILD)]).toEqual([false, true]);
+      stops();
+    });
   });
 
   // E3: a side thread the Side pane draws counts as on screen while the panel is open beside its visible parent

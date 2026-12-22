@@ -1,7 +1,7 @@
 // Whether a press may answer a permission prompt at a transcript's end (UX wave U1b, Interfaces §F; decisions 7 and 18).
 // Two tests decide it. *Whose focus* (`promptFocused`): the prompt's own transcript row, the session's own composer in
-// the row's pane, or nothing with that pane holding the keyboard. *The guard* (`watchPrompt`): one per open card, watching
-// the card and its row of decision buttons, so a chord meant for what held the keyboard before the prompt could be seen
+// the row's pane, or nothing with that conversation the one keys act on. *The guard* (`watchPrompt`): one per open card,
+// watching the card and its row of decision buttons, so a chord meant for what held the keyboard before the prompt could be seen
 // answers nothing. Its times, each moved by the event named:
 // - `shownAt`: the watch starts, or the card passes from out of view to in view;
 // - `wholeAt`: the buttons' row passes from not wholly visible to wholly visible, also at a press that finds it whole
@@ -21,13 +21,10 @@
 // taken from the body, where overlays, menus and notices are portalled). An overlay's open and close are heard from the
 // `data-state` it toggles.
 import type { AppSessionId } from '@shared/graph/ids';
-import { focusedSession } from '../composer/ComposerAppKeys';
 import { useDictationStore } from '../composer/dictation/store';
 import { BUTTON_LIKE_INPUTS, OPEN_OVERLAY } from '../keymap/dispatcher';
+import { conversationWithKeyboard, underOverview } from '../session/in-view';
 import { useComposerStore } from '../stores/composer';
-import { useLayout } from '../stores/layout';
-import { currentSet } from '../stores/layout-model';
-import { sideInView } from '../stores/spaces';
 
 export const PROMPT_GRACE_MS = 400;
 
@@ -198,27 +195,11 @@ const isButtonOrLink = (element: Element) =>
 const COMPOSER_POPUP = '[data-key-sink="composer"] [role="listbox"], [data-key-sink="composer"][role="listbox"]';
 const HISTORY_LINE = '[aria-label="Prompt history"]';
 
-// The main pane a pane boundary stands for: its own index, or for the floating card's (`data-pane="card"`) the pane the
-// card stands for, which it names (`data-card-pane`: the panel's card the focused pane, the split's its floating pane).
-// So the shell's focused pane says which surface holds the keyboard, and at most one prompt takes a press from nothing:
-// the main pane the card stands for draws no session of its own while the card draws it (`main/Pane.tsx`).
-const paneOf = (pane: HTMLElement): string | undefined => (pane.dataset.pane === 'card' ? pane.dataset.cardPane : pane.dataset.pane);
-
-// Whether a press from nothing is for the conversation `pane` draws. In the right sidebar (`data-pane="side"`, session tabs,
-// 2026-12-22, Binding 4) it is when that conversation is the one keys act on; a main pane yields to one only while the
-// sidebar was used last.
-function takesPresses(pane: HTMLElement, appSessionId: AppSessionId): boolean {
-  if (pane.dataset.pane === 'side') return focusedSession() === appSessionId;
-  const layout = useLayout.getState();
-  if (layout.focusedPlace === 'side' && sideInView(layout).some((tab) => tab.kind === 'session')) return false;
-  return paneOf(pane) === String(currentSet(layout.main).focusedPane);
-}
-
 /**
  * Whether the keyboard is where a press may answer the prompt drawn in `row` (§F, "Whose focus"): on `row` itself, or
  * inside it on what is not a text field, a button or a link; in the session's own composer in `row`'s pane, while none of
- * the composer's lists or its history line shows and no dictation is live in it; or on nothing, with `row`'s pane the one
- * the shell says holds the keyboard (for the floating card, the main pane it stands for). Anything else is refused:
+ * the composer's lists or its history line shows and no dictation is live in it; or on nothing, with this conversation the
+ * one a key acts on (`conversationWithKeyboard`), so at most one prompt takes such a press. Anything else is refused:
  * another request's row, any other row, a child transcript, another field, another pane. A transcript outside a pane,
  * and a child transcript's end (`from: 'row'`, the architect's ruling of 2026-11-15 UTC: in one pane at most one end
  * takes the composer's and no focus's presses), has the first case only.
@@ -226,10 +207,10 @@ function takesPresses(pane: HTMLElement, appSessionId: AppSessionId): boolean {
 export function promptFocused(row: HTMLElement, appSessionId: AppSessionId, from: 'pane' | 'row' = 'pane'): boolean {
   // Overview is not an OPEN_OVERLAY: its own inspected article still takes request keys. The
   // transcript beneath it must not claim them, even while a disappearing row leaves focus on body.
-  if (useLayout.getState().overviewOpen) return false;
+  if (underOverview(row)) return false;
   const focused = document.activeElement;
   const pane = from === 'pane' ? row.closest<HTMLElement>('[data-pane]') : null;
-  if (focused === null || focused === document.body) return pane !== null && takesPresses(pane, appSessionId);
+  if (focused === null || focused === document.body) return pane !== null && conversationWithKeyboard() === appSessionId;
   if (row.contains(focused)) return focused === row || !(isTextEntry(focused) || isButtonOrLink(focused));
   if (pane === null) return false;
   const box = focused.closest<HTMLElement>('[data-key-sink="composer"]');

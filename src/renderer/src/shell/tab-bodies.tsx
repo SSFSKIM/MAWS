@@ -7,11 +7,12 @@
 //
 // Only what is in view is mounted, as before: a tab behind another, and every space not shown, has no body. Outside the
 // shell (a harness, a test of one part) there is no layer, and an outlet draws its body in place.
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { PanelTabRef, TabRef } from '@shared/ipc/schema/layout';
 import { toMain, type SpaceKey } from '@shared/layout/spaces';
 import { shownGroups } from '../panel/shown-groups';
+import { sideGroupHolding } from '../main/pane-dom';
 import { ShownProvider } from '../app/shown';
 import { mainAreaOnScreen } from '../app/shell-view';
 import { useWindowWidth } from '../app/regions';
@@ -135,10 +136,11 @@ function usePlaceShown(place: BodyPlace): boolean {
 
 function Body({ front: { space, place, tab } }: { front: Front }) {
   const shown = usePlaceShown(place);
-  // A press or the keyboard inside a body makes its place the focused one, and in the main area its pane.
-  const focus = () => {
+  // A press or the keyboard inside a body makes its place the focused one: in the main area its pane, in the sidebar its
+  // group.
+  const focus = (event: SyntheticEvent<HTMLElement>) => {
     const layout = useLayout.getState();
-    if (place === 'side') layout.focusPlace('side');
+    if (place === 'side') layout.focusPlace('side', sideGroupHolding(event.currentTarget) ?? 'upper');
     else if (layout.main.focusedPane !== place || layout.focusedPlace !== 'main') layout.focusPane(place);
   };
   // `data-pane`: the boundary a prompt's keys and a docked card's focus ask for, which the main area's panes are themselves

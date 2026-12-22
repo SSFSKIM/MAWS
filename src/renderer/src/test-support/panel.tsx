@@ -164,6 +164,7 @@ export function resetPanelStores(opts: { hydrated?: boolean } = {}): void {
     spaces: new Map(),
     recent: [A],
     focusedPlace: 'main',
+    focusedGroup: 'upper',
     mainPins: [],
     panelHome: [],
     panelPinned: [],

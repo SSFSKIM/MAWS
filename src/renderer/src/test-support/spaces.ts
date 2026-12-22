@@ -11,6 +11,6 @@ const sessionOf = (main: Strip): AppSessionId | null => {
 };
 
 /** The state that shows `main` as the space of `shown`: by default the session whose chat is in front in it, or the first one there; the home space with none. */
-export const showing = (main: Strip, shown: AppSessionId | null = sessionOf(main)): Pick<LayoutState, 'shown' | 'main' | 'spaces' | 'recent' | 'focusedPlace' | 'mainPins' | 'panelHome'> => ({
-  shown, main, spaces: new Map(), recent: shown === null ? [] : [shown], focusedPlace: 'main', mainPins: [], panelHome: [],
+export const showing = (main: Strip, shown: AppSessionId | null = sessionOf(main)): Pick<LayoutState, 'shown' | 'main' | 'spaces' | 'recent' | 'focusedPlace' | 'focusedGroup' | 'mainPins' | 'panelHome'> => ({
+  shown, main, spaces: new Map(), recent: shown === null ? [] : [shown], focusedPlace: 'main', focusedGroup: 'upper', mainPins: [], panelHome: [],
 });
