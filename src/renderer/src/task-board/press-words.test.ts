@@ -24,6 +24,12 @@ describe('drawnPress', () => {
     expect(drawnPress(press({ state: 'unknown' }), 'studio', undefined, null)).toEqual({ is: 'unknown', key: 'press-1', line: done });
   });
 
+  it('draws an act the hub never had as one not applied, once folded (H8)', () => {
+    expect(notAppliedWhy(press({ state: 'lost' }), 'studio')).toBe('Not applied: it never reached studio.');
+    expect(drawnPress(press({ state: 'lost' }), 'studio', undefined, null)).toBeNull();
+    expect(drawnPress(press({ state: 'lost' }), 'studio', 'folded', null)).toEqual({ is: 'not-applied', key: 'press-1', line: done, reason: 'Not applied: it never reached studio.' });
+  });
+
   it('draws nothing of an open press whose lines the host does not hold, nor of any `seen`', () => {
     expect(drawnPress(press({ state: 'waiting' }, null), 'studio', undefined, null)).toBeNull();
     const seen = seenLine({ key: KEY, task: 't7', seq: 4 });

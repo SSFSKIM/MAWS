@@ -61,7 +61,7 @@ export const BOARD_WORDS = {
   notSent: 'Not sent.', // own
   answerLost: 'The answer to what you sent was not received.', // own: no verdict came for the act, which may have been applied (on a closed card, the act that closed it)
   sendAgain: 'Send again', // own
-  refused: (why: string) => `Not sent: ${why}`, // own: a call the board refused whole; the note stays for a new press
+  refused: (why: string) => (why.endsWith(': nothing was sent.') ? why : `Not sent: ${why}`), // own: a call the board refused whole; the note stays for a new press
   notRead: 'Reading this task again before it can be sent.', // own (P21): a card not yet read on the present connection
   // K16: where no act can be sent, the reason in the buttons' place
   cannot: {
@@ -193,6 +193,17 @@ export const BOARD_WORDS = {
   allMacs: 'All Macs', // own (KS2): the Mac filter's first choice, and the control's words while it chooses none
   mac: 'Mac', // own: the Mac filter's name, in its accessible name once a Mac is chosen
   copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
+  // H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, sections 3 to 5). `age` null: under a minute
+  offline: (mac: string) => `${mac} is offline`, // since when is not known
+  offlineCopy: (mac: string, age: string | null) => `${mac} is offline · as of ${age === null ? 'just now' : `${age} ago`}`, // on a card of the Mac's
+  offlineTasks: (mac: string, age: string | null) => `${mac} is offline · its tasks as of ${age === null ? 'just now' : `${age} ago`}`, // at the list's head, where it speaks of several
+  loadingPart: (mac: string) => `Loading ${mac}’s tasks…`, // the hub's records of the Mac not all read yet
+  // The hub cannot be used, by its cause: `why` leads the list's line, the card's, and the one before anything was read
+  hubWhy: { unreachable: 'The hub can’t be reached', clock: 'This Mac’s clock is off, so the hub takes nothing from it', refused: 'The hub doesn’t accept this Mac’s sign-in' }, // the first is the design's; own: the other two
+  hubDown: (why: string, at: string) => `${why} · other Macs’ tasks as of ${at}`,
+  hubDownCard: (why: string, at: string) => `${why} · as of ${at}`,
+  hubDownAtStart: (why: string) => `${why}, so tasks on your other Macs aren’t shown.`,
+  hubDownActs: { unreachable: 'Nothing can be sent until the hub is back.', clock: 'Nothing can be sent until this Mac’s clock is right.', refused: 'Nothing can be sent until the hub accepts this Mac again.' }, // own: beside another Mac's acts, disabled meanwhile
   copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
   noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's tasks
   waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS4, KS5: the owner's F4
@@ -248,6 +259,7 @@ export const BOARD_WORDS = {
     'machine-gone': (mac: string) => `Not applied: ${mac} has not been heard from for 30 days.`, // own: the hub's end
     unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
     unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer. The task below is as ${mac} has it.`, // own: a receipt this build cannot read
+    neverArrived: (mac: string) => `Not applied: it never reached ${mac}.`, // own (H8): the hub refused it as it came in, or never had it
     cancelled: 'Not applied: taken back.', // own: the hub's `cancelled`, where the sent note could not go back into the field by itself
   },
   // The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, "The look", K60 to K66): a

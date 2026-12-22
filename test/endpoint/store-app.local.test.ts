@@ -6,13 +6,17 @@
 //
 // Its re-read is made every second, so a case that drops the feed's hints waits a second and not two minutes; its other
 // waits are the app's. "Closed" is the client closed as the app quits; "killed" a request that never left, the client
-// closed under it. Acceptance 5 (a link that lists no kind) and every other turn of the client's life are
+// closed under it. Acceptance 6's standings are read as a window reads them, from what the client tells it. Acceptance 5 (a link that lists no kind) and every other turn of the client's life are
 // src/main/store/store.test.ts's. Skipped without a build, as H3's is.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest';
-import type { StoreChange } from '@shared/store-client/window';
+import { boardPresses, copiedBoard } from '@shared/store-client/hosts/board';
+import { partCopyOf } from '@shared/store-client/parts';
+import { WindowCopy, type StoreChange } from '@shared/store-client/window';
+import { boardCounts } from '@shared/task-board/counts';
+import { awaited, awaiting } from '@shared/task-board/presses';
 import type { LocalHub } from '../../apps/desk-hub/test/support/local';
 import { ORG } from '../../apps/desk-hub/test/support/local';
 import { revokedDevice } from '../../apps/desk-hub/test/support/org';
@@ -22,7 +26,7 @@ import { orgFiles } from '../../src/main/org/files';
 import { wsSocket, type WebSocketLike } from '../../src/main/org/registry-feed';
 import { heldOrgSession, type SignedIn } from '../../src/main/org/session';
 import { STORE_ACTS_FILE } from '../../src/main/store/acts-file';
-import { createStore, MISS_COUNTS_MS, type Store, type StoreActInput } from '../../src/main/store/store';
+import { createStore, MISS_COUNTS_MS, NOT_CONNECTED, type Store, type StoreActInput } from '../../src/main/store/store';
 import { boardStep } from '../support/task-board-records';
 import { MAWSD, sleep, until, writeFakeTailnet } from './fleet-machine';
 import { startMiniflareHub } from './miniflare-hub';
@@ -70,7 +74,7 @@ async function machine(base: string, member: StoreMember, store: BoardStore): Pr
   return t;
 }
 
-type App = { store: Store; session: ReturnType<typeof heldOrgSession>; standing: { is: 'in' | 'out' }; changes: StoreChange[]; asked: string[]; knobs: { deaf: boolean; hang: boolean }; feeds: { open: number }; userData: string };
+type App = { store: Store; session: ReturnType<typeof heldOrgSession>; standing: { is: 'in' | 'out' }; changes: StoreChange[]; asked: string[]; knobs: { deaf: boolean; hang: boolean; down: boolean; records: Promise<void> | null }; feeds: { open: number }; userData: string; heard: Set<(change: StoreChange) => void> };
 
 /** The client as one start of the app on `member`'s Mac makes it, this machine `local`, over `userData`. */
 function start(member: StoreMember, local: string, userData: string): App {
@@ -81,7 +85,7 @@ function start(member: StoreMember, local: string, userData: string): App {
     stepUp: {},
     hub: { url: hub.url, headers: async () => ({ 'x-desk-standin-user': member.email }) },
   } as unknown as SignedIn;
-  const app = { session: heldOrgSession(signedIn), standing: { is: 'in' }, changes: [], asked: [], knobs: { deaf: false, hang: false }, feeds: { open: 0 }, userData } as unknown as App;
+  const app = { session: heldOrgSession(signedIn), standing: { is: 'in' }, changes: [], asked: [], knobs: { deaf: false, hang: false, down: false, records: null }, feeds: { open: 0 }, userData, heard: new Set() } as unknown as App;
   const lines: string[] = [];
   onTestFailed(() => void process.stdout.write(`--- the app's log\n${lines.join('\n')}\n`));
   app.store = createStore({
@@ -91,10 +95,15 @@ function start(member: StoreMember, local: string, userData: string): App {
     local,
     files: orgFiles({ userData, log: () => {} }),
     links: { linked: () => [], kinds: () => null, onChanged: () => () => {} },
-    emit: (change) => void app.changes.push(change),
+    emit: (change) => {
+      app.changes.push(change);
+      for (const listener of app.heard) listener(change);
+    },
     fetch: (async (url: string, init: RequestInit) => {
       const { pathname } = new URL(url);
       app.asked.push(`${init.method ?? 'GET'} ${pathname}`);
+      if (app.knobs.down) throw new Error('no route to the hub');
+      if (app.knobs.records !== null && pathname.endsWith('/records')) await app.knobs.records;
       if (app.knobs.hang && pathname.endsWith('/presses')) return new Promise<Response>(() => {});
       return fetch(url, init);
     }) as typeof fetch,
@@ -119,6 +128,20 @@ const task = (app: App, t: TaskMachine, id = 't1') => {
   return (read?.body as { task: Record<string, unknown> & { state: string; revision: number; outcomes: unknown[] } } | undefined)?.task;
 };
 const presses = (app: App, t: TaskMachine) => app.store.held().machines.find((m) => m.ref === t.ref)?.kinds.find((k) => k.kind === 'task')?.presses ?? [];
+/** What a window of the app holds of `t`'s tasks: how its row says each press stands (`awaiting`), and what it counts. */
+function windowOf(app: App, t: TaskMachine) {
+  const copy = new WindowCopy({ read: async () => app.store.held(), onChange: (listener) => (app.heard.add(listener), () => void app.heard.delete(listener)), log: () => {} });
+  copy.start();
+  const read = () => {
+    const mac = copy.machines().find((m) => m.ref === t.ref);
+    if (mac === undefined || mac.kinds.every((k) => k.kind !== 'task' || k.loading)) return null;
+    const { board } = copiedBoard(copy.records(t.ref, 'task'), partCopyOf(mac, 'task'));
+    const tasks = board.ok ? board.board.tasks : [];
+    const pressed = boardPresses(copy, t.ref);
+    return { says: awaiting(pressed, tasks).get('t1') ?? null, counts: boardCounts(tasks, awaited(pressed, tasks)), open: tasks.length };
+  };
+  return { copy, read, until: (says: string | null, open: number) => until(() => ((now) => (now?.says === says && now.open === open ? now : null))(read()), `the window at ${says ?? 'nothing'} with ${open} open`, 60_000) };
+}
 const kept = (app: App) => {
   const path = join(app.userData, 'org', STORE_ACTS_FILE);
   return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as { acts: Array<{ press: string; at: string }> }) : null;
@@ -224,6 +247,47 @@ describe.skipIf(!existsSync(MAWSD))('the app’s store client on the hub’s loc
     const untold = await until(() => ((now) => (now.length > 0 ? now : null))(third.store.held().untold), 'the act told', 60_000);
     expect(untold).toMatchObject([{ press: act!.press, lines: [unsent], fate: null }]); // the first refusal among them no more
     expect(t.acts()).toHaveLength(1);
+  });
+
+  it('6: a Done waits, is handed, and is applied before the copy says so, out of the window’s count throughout; one refused is counted again; with the hub out of reach none is sent', async () => {
+    const t = await machine('app-stands', owner, pinStore('done-current', 'before')); // t1 open and blocking, at revision 2
+    const app = start(owner, 'm-00000000000self', userDataOf());
+    const window = windowOf(app, t);
+    const ONE = { open: 1, blocking: 1 };
+    const NONE = { open: 0, blocking: 0 };
+    expect(await window.until(null, 1)).toMatchObject({ counts: ONE });
+
+    await t.machine.stop();
+    t.stage('done-current');
+    expect((await app.store.press(actOf(t, pinLine('done-current')))).sent).toBe('recorded');
+    expect(await window.until('waiting', 1)).toMatchObject({ counts: NONE });
+    t.hold();
+    await t.machine.start();
+    await t.at(); // the door has it and has not answered
+    expect(await window.until('handed', 1)).toMatchObject({ counts: NONE });
+    let release = () => {};
+    app.knobs.records = new Promise((resolve) => (release = resolve)); // the copy's read is slower than the press's
+    t.release();
+    expect(await window.until('applied', 1)).toMatchObject({ counts: NONE });
+    app.knobs.records = null;
+    release();
+    expect(await window.until(null, 0)).toMatchObject({ counts: NONE });
+
+    t.write(pinStore('done-stale', 'before')); // its asker opens it again, at a revision this Mac's press does not name
+    expect(await window.until(null, 1)).toMatchObject({ counts: ONE });
+    t.stage('done-stale');
+    const sent = await app.store.press(actOf(t, pinLine('done-stale')));
+    await until(() => presses(app, t).find((p) => sent.sent === 'recorded' && p.key === sent.press)?.standing.state === 'answered', 'the refusal', 60_000);
+    expect(await window.until(null, 1)).toMatchObject({ counts: ONE });
+
+    app.knobs.down = true;
+    await until(() => window.copy.connection().state === 'down', 'the hub out of reach', 60_000);
+    const posts = () => app.asked.filter((a) => a.startsWith('POST') && a.endsWith('/presses')).length;
+    const before = posts();
+    expect(await app.store.press(actOf(t, pinLine('done-current')))).toEqual({ sent: 'no', message: NOT_CONNECTED });
+    expect(posts()).toBe(before);
+    expect(window.read()).toMatchObject({ counts: ONE }); // what was last received stays, and counts
+    window.copy.stop();
   });
 
   it('3: a device removed from the org empties the windows and the file, while the app runs and at its next start; a sign-out does too', async () => {

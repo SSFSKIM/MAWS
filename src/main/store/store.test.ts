@@ -773,6 +773,20 @@ describe('a Mac whose link does not list the kind', () => {
   });
 });
 
+it('says, while the hub is down, what other Macs last said they send, and nothing where none sends', async () => {
+  const over = standInHub();
+  over.hub.instead = () => new Error('no route');
+  const rig = start(over, { says: [] });
+  await until(() => file()?.kinds[STUDIO]?.length === 0 && rig.store.held().connection.state === 'down', 'the hub down');
+  expect(rig.store.held().connection).not.toHaveProperty('kinds');
+  rig.says.kinds = ['task'];
+  rig.says.tell();
+  await until(() => rig.changes.some((c) => c.connection?.state === 'down' && c.connection.kinds?.includes('task')), 'the windows told');
+  rig.says.kinds = null; // its link down too: its last word stands
+  rig.says.tell();
+  expect(rig.store.held().connection).toMatchObject({ state: 'down', cause: 'unreachable', kinds: ['task'] });
+});
+
 it('keeps what a link said while the hub was down', async () => {
   const over = standInHub();
   over.hub.instead = () => new Error('no route');

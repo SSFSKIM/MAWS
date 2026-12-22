@@ -118,6 +118,6 @@ function PageBody({ destination }: { destination: Destination }) {
       return <Library />;
     case 'taskBoard':
       // the Task Board's B3 M2 (§18, Q1): the board at the task the page carries; a choice of another keeps it mounted
-      return <TaskBoardPage task={destination.task} />;
+      return <TaskBoardPage task={destination.task} machine={destination.machine} />;
   }
 }

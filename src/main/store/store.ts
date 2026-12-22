@@ -473,7 +473,12 @@ export function createStore(deps: StoreDeps): Store {
   let toldUntold = '[]';
   let toldRecords = new Map<string, Told>();
 
-  const connection = (): StoreConnection => run?.connection ?? (made === null ? { state: 'off' } : { state: 'connecting' });
+  const connection = (): StoreConnection => {
+    if (run === null) return made === null ? { state: 'off' } : { state: 'connecting' };
+    if (run.connection.state !== 'down') return run.connection;
+    const kinds = run.file.said();
+    return kinds.length === 0 ? run.connection : { ...run.connection, kinds };
+  };
 
   /** Every list of records a window is shown, by machine and kind. */
   function lists(machines: WindowMachine[]): Array<{ machine: string; kind: string; records: StoreRead[] }> {

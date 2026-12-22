@@ -112,6 +112,11 @@ export class ActsFile {
     return this.#kinds.get(machine) ?? null;
   }
 
+  /** Every kind some Mac said last that it sends. */
+  said(): string[] {
+    return [...new Set([...this.#kinds.values()].flat())].sort();
+  }
+
   heard(machine: string, kinds: readonly string[]): void {
     const before = this.#kinds.get(machine);
     if (before !== undefined && before.length === kinds.length && before.every((kind, i) => kind === kinds[i])) return;

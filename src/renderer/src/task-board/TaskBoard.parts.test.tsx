@@ -237,7 +237,7 @@ describe('a waiting press (S6; KS4, KS5; clause 4)', () => {
     render(<Surface parts={[studio([pressOf(done(), { state: 'waiting' })]), part(LOFT, [T3_LOFT])]} />);
     const row = rowOf('t7', STUDIO);
     expect(row.hasAttribute('data-task-waiting')).toBe(true);
-    expect(row.querySelector('[data-task-age]')!.textContent).toBe('Sent · waiting for studio');
+    expect(row.querySelector('[data-task-age]')!.textContent).toBe('Sent · waiting');
     expect(screen.getByRole('tab', { name: /Open/ }).textContent).toBe('Open2');
     expect(document.querySelector('[data-task-group="blocking"] h3')!.textContent).toBe('□Blocking0');
   });
@@ -357,7 +357,7 @@ describe('a row’s one status (fix round 2)', () => {
   it('says a newer waiting Done over an older press not applied, muted', () => {
     const older = pressOf(done('first try'), refused());
     render(<Surface parts={[studio([older, pressOf(done(), { state: 'waiting' })]), part(LOFT, [T3_LOFT])]} kept={folded(older)} />);
-    expect(status()).toEqual({ words: 'Sent · waiting for studio', flag: false, awaiting: true, accent: false });
+    expect(status()).toEqual({ words: 'Sent · waiting', flag: false, awaiting: true, accent: false });
     expect(screen.getByRole('tab', { name: /Open/ }).textContent).toBe('Open2');
   });
 

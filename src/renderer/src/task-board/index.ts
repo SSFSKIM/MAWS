@@ -12,3 +12,4 @@ export { TaskList, type BoardTab, type BoardUnreadableRead, type ListPart, type 
 export { StubCard, TaskCard, NOTE_MAX, type CardHost, type TaskAct, type TaskCardProps } from './TaskCard';
 export { TaskMarkdown, type TaskMarkdownProps } from './TaskMarkdown';
 export { BOARD_WORDS } from './copy';
+export { actWord, notAppliedWhy } from './press-words';

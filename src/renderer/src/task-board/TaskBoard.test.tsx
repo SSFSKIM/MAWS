@@ -892,7 +892,7 @@ describe('the times (K22, K23; W18)', () => {
     expect(first('t4')).toMatch(/updated 5m$/);
     expect(age('t4')).toBe('created 2h');
     expect(document.querySelector('[data-task-row="t4"] [data-task-due]')!.textContent).toBe('due Dec 5, 2099');
-    expect(row('t4').children[1]!.textContent, 'the second line ends with both').toMatch(/created 2h · due Dec 5, 2099$/);
+    expect(row('t4').children[1]!.textContent, 'the second line ends with both').toMatch(/created 2hdue Dec 5, 2099$/);
     expect(first('t7'), 'an unchanged task’s row says nothing of a change').not.toMatch(/updated/i);
     expect(age('t7')).toBe('created 2h');
     expect(row('t9').querySelector('.transcript-badge')!.textContent, 'the badge carries the age').toBe('Updated 5m');

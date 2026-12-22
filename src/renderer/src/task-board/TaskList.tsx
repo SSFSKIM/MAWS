@@ -45,6 +45,7 @@ export type BoardTab = 'open' | 'later' | 'closed';
 /** One machine's board as the list draws it (H7's S2); a mount of one board is one part with no machine. */
 export interface ListPart {
   machine: StoreMachine | null;
+  home?: true; // `BoardPart.home`
   board: BoardRead | null; // the open tasks as last read, or why they could not be; null before the first read
   trouble: 'unavailable' | 'failed' | null; // the last read was not had (the surface's services, or no answer); the board as it was stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
@@ -78,6 +79,7 @@ export interface TaskListProps {
   second: BoardMemory['second']; // K15's notes, by the task's key
   onCloseNote(key: string): void;
   now: number;
+  hubLine?: string | null; // H8: the hub cannot be used, which says how old every copy is, or why none is shown
 }
 
 const ROW = 'flex w-full min-w-0 flex-col rounded-sm px-2 py-[7px] text-left leading-[18px] text-fg no-underline outline-accent hover:bg-bg-hover focus-visible:outline-2 aria-[current=true]:bg-bg-active';
@@ -214,35 +216,32 @@ type WaitingWords = { lead: string; mac: string; tail: string };
  *  still needs them (`flag`, in the accent). */
 type RowStatus = { is: 'awaiting' | 'flag'; words: WaitingWords };
 
-// The row's second line: who asked, then the times, all one row of parts. Where it is too narrow the age gives way
-// first, wholly, then who asked; the due date and a Later row's day (B8's K47, a day of another year written with its
-// year) never shrink, so they stay whole on the list's edge.
-// H7 (KS1, KS4; ux-wave), on a board of several parts: a row's Mac first, the last to give way, then a line box (LINE)
-// and the dates. In the box the age gives way first, then the session's state word, each whole, then who asked. A task
+// The row's second line: a row's Mac where the row names one (H7's KS1, ux-wave), the last to give way, then a line box
+// (LINE) with who asked and the age, then the dates. In the box the age gives way first, then the session's state word,
+// each whole, then who asked; the due date and a Later row's day (B8's K47, a day of another year written with its year)
+// never shrink, so they stay whole on the list's edge.
+// H7 (KS4; ux-wave), on a board of several parts: a task
 // the owner already closed by a press says so in its age's place, muted, and a press of the owner's that still needs
 // them ("Not applied", "Not confirmed") in the accent: who asked gives way to those words, then the words' own Mac part
 // ("for ‹Mac›"), whole, since the row names its Mac already, then, last, the row's Mac name; the rest of the words is
-// never cut.
-function OpenSecond({ task, now, mac = null, status = null }: { task: BoardTask; now: number; mac?: string | null; status?: RowStatus | null }) {
+// never cut. H8: beside those words, and where the Mac cannot be asked (`stale`), no word for whether the session runs.
+function OpenSecond({ task, now, mac = null, status = null, stale = false }: { task: BoardTask; now: number; mac?: string | null; status?: RowStatus | null; stale?: boolean }) {
   const due = dueOf(task.due, now);
   const from = subagentOf(task);
   const day = laterDay(task, now); // B8's K47: a deferred task's day, after its due date
   const asked = joined([projectOf(task), askerName(task), from === null ? null : W.from(from)]);
-  const state = W.states[stateWord(task.target)];
-  const who = joined([asked, state]);
+  const state = stale || status !== null ? null : W.states[stateWord(task.target)];
   const dates = (
     <>
       {due !== null && (
-        <span className="flex-none tabular-nums">
-          <span aria-hidden="true"> · </span>
+        <span className="flex-none pl-2 tabular-nums">
           <span data-task-due="" data-over={due.over ? '' : undefined} className={due.over ? 'text-warning' : ''}>
             {due.text}
           </span>
         </span>
       )}
       {day !== null && (
-        <span className="flex-none tabular-nums">
-          <span aria-hidden="true"> · </span>
+        <span className="flex-none pl-2 tabular-nums">
           <span data-task-until="">{day.row}</span>
         </span>
       )}
@@ -268,7 +267,7 @@ function OpenSecond({ task, now, mac = null, status = null }: { task: BoardTask;
             so its least width is no floor of the box's */}
         <span className={`${LINE} flex-[1_1_0%]`} data-task-line="">
           <span className="w-0 grow truncate" data-task-who="">
-            {who}
+            {asked}
           </span>
           <span data-task-age="" data-task-awaiting={flag ? undefined : ''} data-task-flag={flag ? '' : undefined} className="contents tabular-nums">
             <span className={`flex-none pl-2 ${flag ? 'text-accent' : ''}`} data-task-awaiting-lead="">
@@ -292,32 +291,32 @@ function OpenSecond({ task, now, mac = null, status = null }: { task: BoardTask;
       </span>
     );
   }
-  if (mac !== null)
-    return (
-      <span className="flex min-w-0 items-baseline pl-[calc(var(--task-id)+6px)] text-ui-sm whitespace-pre text-fg-muted">
-        <MacName name={mac} />
-        <span className={`${LINE} min-w-0 flex-[1_1_0%]`} data-task-line="">
-          <span className="min-w-0 truncate" data-task-who="">
-            {asked}
-          </span>
-          <span className="flex-none" data-task-state="" data-task-whole="">
-            {asked === '' ? '' : ' · '}
-            {state}
-          </span>
-          <span className="ml-auto flex-none pl-2 tabular-nums" data-task-age="" data-task-whole="">
-            {W.createdAge(ageOf(task.createdAt, now))}
-          </span>
-        </span>
-        {dates}
-      </span>
-    );
+  const stands = state !== null && (
+    <span className="flex-none" data-task-state="" data-task-whole="">
+      {asked === '' ? '' : ' · '}
+      {state}
+    </span>
+  );
   return (
     <span className="flex min-w-0 items-baseline pl-[calc(var(--task-id)+6px)] text-ui-sm whitespace-pre text-fg-muted">
-      <span className="mr-2 min-w-0 truncate" data-task-who="">
-        {who}
-      </span>
-      <span data-task-age="" className="ml-auto min-w-0 shrink-[1000] truncate tabular-nums">
-        {W.createdAge(ageOf(task.createdAt, now))}
+      <MacName name={mac} />
+      <span className={`${LINE} min-w-0 flex-[1_1_0%]`} data-task-line="">
+        {mac === null ? (
+          <span className={`${LINE} min-w-0`} data-task-who="">
+            <span className="min-w-0 truncate">{asked}</span>
+            {stands}
+          </span>
+        ) : (
+          <>
+            <span className="min-w-0 truncate" data-task-who="">
+              {asked}
+            </span>
+            {stands}
+          </>
+        )}
+        <span className="ml-auto flex-none pl-2 tabular-nums" data-task-age="" data-task-whole="">
+          {W.createdAge(ageOf(task.createdAt, now))}
+        </span>
       </span>
       {dates}
     </span>
@@ -406,7 +405,7 @@ function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: numbe
           className="h-6 w-full min-w-0 rounded-sm border border-border-strong bg-bg px-1.5 text-ui-sm text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
         />
       </div>
-      <div data-task-toolbar-row="views" className="flex min-w-0 flex-wrap items-center gap-0.5">
+      <div data-task-toolbar-row="views" className="flex min-w-0 flex-wrap items-center">
         <ViewMenu control="project" name={W.project} chosen={filters.project} items={named(options.projects, filters.project)} onChoose={(project) => onView(withFilters(view, tab, { project }))} />
         <ViewMenu
           control="class"
@@ -485,26 +484,38 @@ export function ReadNote(props: { read: BoardUnreadableRead } | { trouble: 'unav
 // A part's lines at the list's head (H7's KS3, KS10, S17): nothing is kept of it, or its copy is behind and its tasks
 // switched off; and, beside other parts, that the read of the shown tab's tasks failed, whether or not a read of them
 // was had before. A board of one says a failed read in the list's place instead
-function partLines(part: ListPart, many: boolean, now: number, tab: BoardTab, filter: string | null): { ref: string; note: string; text: string; exact?: string }[] {
+function partLines(part: ListPart, many: boolean, now: number, tab: BoardTab, filter: string | null, hubDown: boolean): { ref: string; note: string; text: string; exact?: string }[] {
   const { machine, copy } = part;
   if (machine === null || (filter !== null && filter !== machine.ref)) return []; // a Mac filtered out says nothing over another's rows (ux-wave)
   const { ref, name } = machine;
   const lines: { ref: string; note: string; text: string; exact?: string }[] = [];
   if (copy !== null && copy.gone) lines.push({ ref, note: 'gone', text: W.partGone(name) });
   else if (copy !== null) {
-    if (copyBehind(copy, now)) lines.push(copy.listed === null ? { ref, note: 'behind', text: W.noCopy(name) } : { ref, note: 'behind', text: behindOf(name, copy.listed, now), exact: fullOf(copy.listed) });
+    // H8: the hub's one line stands for each copy's age; and an offline Mac's tasks that are not drawn have none to say
+    if (!hubDown && copyBehind(copy, now) && (copy.on || copy.reachable === undefined)) lines.push({ ref, note: 'behind', ...behindOf(name, copy, now, 'list') });
     if (!copy.on) lines.push({ ref, note: 'off', text: W.partOff(name) });
+    else if (part.board === null && part.trouble === null) lines.push({ ref, note: 'loading', text: W.loadingPart(name) });
   }
   const [read, trouble] = tab === 'closed' ? [part.closed, part.closedTrouble] : [part.board, part.trouble];
   if (many && ((read !== null && !read.ok) || (read === null && trouble !== null))) lines.push({ ref, note: 'unreadable', text: W.partUnreadable(name) });
   return lines;
 }
 
-/** H7's KS3: a copy's time as its line says it, "‹Mac› · copy from 2h ago". */
-export const behindOf = (mac: string, listed: string, now: number): string => (now - Date.parse(listed) < 60_000 ? W.copyJustNow(mac) : W.copyFrom(mac, ageOf(listed, now)));
+/** H7's KS3: how old a part's copy that is behind is, as its line says it, "‹Mac› · copy from 2h ago", with the time in
+ *  full; or, where the surface knows that the Mac cannot be reached (H8), "‹Mac› is offline · its tasks as of 2h ago". */
+export function behindOf(mac: string, copy: PartCopy, now: number, place: 'list' | 'card'): { text: string; exact?: string } {
+  const age = (at: string) => (now - Date.parse(at) < 60_000 ? null : ageOf(at, now));
+  if (copy.listed === null) return { text: W.noCopy(mac) };
+  if (copy.reachable !== undefined && copy.reachable !== true) {
+    const { since } = copy.reachable;
+    return since === null ? { text: W.offline(mac) } : { text: (place === 'list' ? W.offlineTasks : W.offlineCopy)(mac, age(since)), exact: fullOf(since) };
+  }
+  const listed = age(copy.listed);
+  return { text: listed === null ? W.copyJustNow(mac) : W.copyFrom(mac, listed), exact: fullOf(copy.listed) };
+}
 
 export function TaskList(props: TaskListProps) {
-  const { parts, machine = null, onMachine = () => {}, tab, onTab, view, onView, search, onSearch, chosen, onRow, hrefOf, second, onCloseNote, now } = props;
+  const { parts, machine = null, onMachine = () => {}, tab, onTab, view, onView, search, onSearch, chosen, onRow, hrefOf, second, onCloseNote, now, hubLine = null } = props;
   const many = parts.length > 1;
   const macs = many ? parts.flatMap((part) => (part.machine === null ? [] : [part.machine])) : null;
   const shown = listView(parts, view, search, machine); // every row and number of the three tabs, once
@@ -520,7 +531,8 @@ export function TaskList(props: TaskListProps) {
   // tag whose last task has gone must not read as an empty board with nothing to clear it
   const narrowed = (filters: BoardFilters) => Object.values(filters).some((value) => value !== null) || search.trim() !== '' || machine !== null;
 
-  const macOf = (row: { part: number }) => (many ? (parts[row.part]!.machine?.name ?? null) : null);
+  // H8: with one Mac chosen no row needs its name
+  const macOf = (row: { part: number }) => (many && machine === null ? (parts[row.part]!.machine?.name ?? null) : null);
   const rowOf = (row: TaskRow, second: ReactNode) => {
     const part = parts[row.part]!;
     const read = row.task.state === 'open' ? part.board : part.closed;
@@ -540,9 +552,15 @@ export function TaskList(props: TaskListProps) {
     const flag = part.flags?.get(row.task.id);
     const flagged = (lead: string): RowStatus => ({ is: 'flag', words: { lead, mac: '', tail: '' } });
     if (flag === 'not-confirmed') return flagged(W.notConfirmedRow);
-    if (row.awaiting !== null && name !== undefined) return { is: 'awaiting', words: row.awaiting === 'waiting' ? W.waitingRow(name) : row.awaiting === 'handed' ? W.handedRow(name) : W.appliedRow(name) };
+    if (row.awaiting !== null && name !== undefined) return { is: 'awaiting', words: row.awaiting === 'waiting' ? { ...W.waitingRow(name), ...(macOf(row) !== null && { mac: '' }) } : row.awaiting === 'handed' ? W.handedRow(name) : W.appliedRow(name) };
     if (flag === undefined) return null;
     return flagged(flag === 'not-applied' ? W.notAppliedRow : W.answerUnreadRow);
+  };
+
+  // H8: whether a row's Mac can be asked how its session stands; where not, the row says nothing of it
+  const staleOf = (row: TaskRow) => {
+    const { copy } = parts[row.part]!;
+    return copy !== null && (hubLine !== null || copyBehind(copy, now));
   };
 
   const headingsOf = (headings: readonly Heading[]) =>
@@ -558,7 +576,7 @@ export function TaskList(props: TaskListProps) {
           <span className="font-normal tracking-normal tabular-nums">{heading.count}</span>
         </h3>
         <ul aria-label={W.classes[heading.class]} className="m-0 flex list-none flex-col gap-px p-0">
-          {heading.rows.map((row) => rowOf(row, <OpenSecond task={row.task} now={now} mac={macOf(row)} status={statusOf(row)} />))}
+          {heading.rows.map((row) => rowOf(row, <OpenSecond task={row.task} now={now} mac={macOf(row)} status={statusOf(row)} stale={staleOf(row)} />))}
           {heading.stubs.map(stubRowOf)}
         </ul>
       </section>
@@ -633,7 +651,7 @@ export function TaskList(props: TaskListProps) {
   };
 
   const troubled = parts.filter((part) => part.trouble !== null && part.board !== null);
-  const heads = parts.flatMap((part) => partLines(part, many, now, tab, machine));
+  const heads = parts.flatMap((part) => partLines(part, many, now, tab, machine, hubLine !== null));
   // KS9: what a part could not draw, one line each at the list's foot
   const feet = parts.flatMap((part) => {
     if (part.machine === null) return [];
@@ -669,8 +687,13 @@ export function TaskList(props: TaskListProps) {
           {tabView.shown < tabView.total && <Hidden shown={tabView.shown} total={tabView.total} blocking={tabView.blockingHidden} onShowAll={tabView.shown > 0 ? showAll : null} />}
         </>
       )}
-      {(second.length > 0 || troubled.length > 0 || heads.length > 0) && (
-        <div className="flex flex-none flex-col gap-1.5 px-3 pb-1">
+      {(second.length > 0 || troubled.length > 0 || heads.length > 0 || hubLine !== null) && (
+        <div className="flex flex-none flex-col gap-1.5 px-4 pt-0.5 pb-2">
+          {hubLine !== null && (
+            <p role="status" data-task-hub="" className="m-0 text-ui-sm text-fg-muted">
+              {hubLine}
+            </p>
+          )}
           {heads.map((line) => (
             line.exact === undefined ? (
               <p key={`${line.ref}-${line.note}`} role="status" data-task-part={line.note} data-task-machine={line.ref} className="m-0 text-ui-sm text-fg-muted">

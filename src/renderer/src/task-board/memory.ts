@@ -405,7 +405,7 @@ export function recorded(memory: BoardMemory, key: string, at: string): BoardMem
 }
 
 /**
- * H7's M3 (S5, S7, S11): a store's press of the task at `at`, answered, folded once by its mark (`pressMark`); the
+ * H7's M3 (S5, S7, S11): a store's press of the task at `at`, answered (or `lost`, H8's, which is as not applied), folded once by its mark (`pressMark`); the
  * memory as it was where it is marked already, or not answered, or a `seen`, whose answer is never folded. Applied (an
  * undefer's `open` among it): marked, and nothing else changes. Not applied (any other verdict, a receipt this build
  * cannot read, a machine's refusal, the hub's end): marked, and the note its line sent goes back into the field where
@@ -417,7 +417,7 @@ export function recorded(memory: BoardMemory, key: string, at: string): BoardMem
  */
 export function fold(memory: BoardMemory, mark: string, at: string, press: StorePress<BoardActLine>): BoardMemory {
   const { standing } = press;
-  if (standing.state !== 'answered' || memory.presses?.[mark] !== undefined) return memory;
+  if ((standing.state !== 'answered' && standing.state !== 'lost') || memory.presses?.[mark] !== undefined) return memory;
   const line = press.lines?.[0] ?? null;
   const verdict = receiptOf(press); // the one reading the card and the counts make of it too
   if (line?.act === 'seen' || verdict?.act === 'seen') return memory;

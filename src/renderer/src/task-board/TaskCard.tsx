@@ -108,6 +108,7 @@ export interface TaskCardProps {
   since: number; // an agent's comment after this seq is new (K11)
   cannot: string | null; // why no act can be sent from here (K16), or null
   trouble: string | null; // why the last act was not sent, where it was not
+  paused?: string | null; // H8: why nothing can be sent just now; the acts stay drawn, disabled, and the field open
   unanswered?: boolean; // no verdict came for the act not sent (its answer may be lost after the door applied it)
   canReopen?: boolean; // B6's W19: the host says the door takes a reopen (`takesReopen`); a closed card then offers one
   canAttach?: boolean; // B7's Y23: the host stages files and says its connection takes them (`takesFiles`); an open card then offers Attach
@@ -229,7 +230,7 @@ function Times({ task, set }: { task: BoardTask; set: number | undefined }) {
   );
 }
 
-function History({ task, since, now, set, files, links, host, pressed = [], mac = '', onCancelPress }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; links: boolean; host: CardHost; pressed?: readonly OpenPress[]; mac?: string; onCancelPress?(press: string): void }) {
+function History({ task, since, now, set, files, links, host, pressed = [], mac = '', paused = false, onCancelPress }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; links: boolean; host: CardHost; pressed?: readonly OpenPress[]; mac?: string; paused?: boolean; onCancelPress?(press: string): void }) {
   const fileHost = useFileHost(host);
   const entries = historyOf(task, since, set, files, links);
   if (entries.length === 0 && pressed.length === 0) return null;
@@ -279,7 +280,7 @@ function History({ task, since, now, set, files, links, host, pressed = [], mac 
         </li>
       ))}
       {pressed.map((press) => (
-        <PressedEntry key={press.key} press={press} mac={mac} now={now} onCancel={onCancelPress} />
+        <PressedEntry key={press.key} press={press} mac={mac} now={now} paused={paused} onCancel={onCancelPress} />
       ))}
     </ol>
   );
@@ -288,7 +289,7 @@ function History({ task, since, now, set, files, links, host, pressed = [], mac 
 // H7's KS5: a comment, a deferral, a Move to Open or a reopen that waits at the hub, or that its Mac applied and the copy
 // does not show yet (M3), a line of the history: what the person did, where it stands in its time's place with a Take
 // back while it waits, and its note
-function PressedEntry({ press, mac, now, onCancel }: { press: OpenPress; mac: string; now: number; onCancel?(press: string): void }) {
+function PressedEntry({ press, mac, now, paused, onCancel }: { press: OpenPress; mac: string; now: number; paused: boolean; onCancel?(press: string): void }) {
   const { line } = press;
   const what = line.act === 'defer' ? W.deferredIt(line.until === null ? null : shortDayOf(line.until, now)) : line.act === 'undefer' ? W.movedToOpen : line.act === 'reopen' ? W.acted.reopen : W.acted.comment;
   const text = sentText(line);
@@ -301,7 +302,7 @@ function PressedEntry({ press, mac, now, onCancel }: { press: OpenPress; mac: st
           {standingWords(press, mac)}
         </span>
         {press.standing === 'waiting' && (
-          <button type="button" onClick={() => onCancel?.(press.key)} className={QUIET}>
+          <button type="button" disabled={paused} onClick={() => onCancel?.(press.key)} className={QUIET}>
             {W.cancel}
           </button>
         )}
@@ -314,7 +315,7 @@ function PressedEntry({ press, mac, now, onCancel }: { press: OpenPress; mac: st
 // H7's KS5, KS6: a done, a decline or a dismissal that waits at the hub, or that its Mac applied and the copy does not
 // show yet (M3), above the acts, with a Take back while it waits; and any press whose arrival is not known, in the acts'
 // place, with Send again
-function PressLine({ press, mac, onCancel, onAgain }: { press: OpenPress | UnknownPress; mac: string; onCancel?(press: string): void; onAgain?(press: string): void }) {
+function PressLine({ press, mac, paused = false, onCancel, onAgain }: { press: OpenPress | UnknownPress; mac: string; paused?: boolean; onCancel?(press: string): void; onAgain?(press: string): void }) {
   const text = sentText(press.line);
   return (
     <div data-task-press={press.key} data-task-press-is={press.is} className="flex flex-col gap-1 rounded-sm bg-bg px-2.5 py-2">
@@ -326,7 +327,7 @@ function PressLine({ press, mac, onCancel, onAgain }: { press: OpenPress | Unkno
           </span>
         )}
         {press.is === 'open' && press.standing === 'waiting' && (
-          <button type="button" onClick={() => onCancel?.(press.key)} className={`${SECONDARY} text-ui-sm`}>
+          <button type="button" disabled={paused} onClick={() => onCancel?.(press.key)} className={`${SECONDARY} text-ui-sm`}>
             {W.cancel}
           </button>
         )}
@@ -337,7 +338,7 @@ function PressLine({ press, mac, onCancel, onAgain }: { press: OpenPress | Unkno
           <p className="m-0 mr-auto text-ui-sm text-fg-muted" data-task-press-standing="">
             {W.notKnown}
           </p>
-          <button type="button" onClick={() => onAgain?.(press.key)} className={PRIMARY}>
+          <button type="button" disabled={paused} onClick={() => onAgain?.(press.key)} className={PRIMARY}>
             {W.sendAgain}
           </button>
         </div>
@@ -493,10 +494,20 @@ function tileOf(file: DraftFile): AttachingFile {
   return { ref: file.ref, name: file.name, state: 'refused', note };
 }
 
+// H8's section 5: why nothing can be sent just now, beside the acts it disables
+function Paused({ why }: { why: string | null }) {
+  if (why === null) return null;
+  return (
+    <p role="status" data-task-paused="" className="m-0 text-ui-sm text-fg-muted">
+      {why}
+    </p>
+  );
+}
+
 // A closed card's Reopen (B6's K26): the one-line field for the reason, which is the memory's note, and Reopen drawn as
 // Comment is. Drawn only for a new act: a Reopen pressed and not answered is offered again as it was by its own Send
 // again, the reason kept in the memory (P11)
-function Reopen({ task, memory, cannot, trouble, onNote, onAct }: Pick<TaskCardProps, 'task' | 'memory' | 'cannot' | 'trouble' | 'onNote' | 'onAct'>) {
+function Reopen({ task, memory, cannot, trouble, paused = null, onNote, onAct }: Pick<TaskCardProps, 'task' | 'memory' | 'cannot' | 'trouble' | 'paused' | 'onNote' | 'onAct'>) {
   return (
     <div className="flex flex-col gap-2.5 border-t border-border pt-3" data-task-reopen="">
       <input
@@ -514,8 +525,9 @@ function Reopen({ task, memory, cannot, trouble, onNote, onAct }: Pick<TaskCardP
       ) : (
         <>
           {trouble !== null && <p className="m-0 text-ui-sm text-fg-muted">{W.refused(trouble)}</p>}
+          <Paused why={paused} />
           <div className="flex items-center justify-end gap-2">
-            <button type="button" onClick={() => onAct('reopen')} className={SECONDARY}>
+            <button type="button" disabled={paused !== null} onClick={() => onAct('reopen')} className={SECONDARY}>
               {W.reopen}
             </button>
           </div>
@@ -657,18 +669,22 @@ function Deferred({ task, memory, current, canDefer, now, onAct }: Pick<TaskCard
   );
 }
 
-function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, canAttach = false, canDefer = false, canDismiss = false, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {}, holding, unknown, mac, fielded, tells, onCancelPress, onAgainPress }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen' | 'mac'> & { holding: readonly OpenPress[]; unknown: readonly UnknownPress[]; mac: string; fielded: boolean; tells: boolean }) {
+function Acts({ task, memory, host, current, cannot, trouble, paused = null, unanswered = true, canAttach = false, canDefer = false, canDismiss = false, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {}, holding, unknown, mac, fielded, tells, onCancelPress, onAgainPress }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen' | 'mac'> & { holding: readonly OpenPress[]; unknown: readonly UnknownPress[]; mac: string; fielded: boolean; tells: boolean }) {
   const choice = wakeChoice(task, memory, host.wakesMawsSessions);
   const pending = memory.pending;
   // an act out, or one pressed and waiting for its files: nothing is added to the draft or changed in it, but a file
   // may be taken out of a waiting one's draft, which lets that press go (§37)
   const locked = pending !== null || memory.queued !== null;
-  const busy = locked || !current;
+  const busy = locked || !current || paused !== null;
   const hasText = memory.note.length > 0; // whitespace is text, as the door reads it
   const chosen = memory.files.filter((file) => file.state !== 'refused').length;
   const sentence = askerSentence(task, choice.box);
   return (
     <div className="flex flex-col gap-2.5 border-t border-border pt-3" data-task-acts="">
+      {/* H8: what was sent stands above the field, which it does not part from its Comment button */}
+      {holding.map((press) => (
+        <PressLine key={press.key} press={press} mac={mac} paused={paused !== null} onCancel={onCancelPress} />
+      ))}
       {fielded && (
         <>
           <Attaching files={memory.files.map(tileOf)} onAdd={onAttach} onRemove={onDetach} words={W.attaching} offer={canAttach && chosen < DRAFT_FILES_MAX} disabled={locked} removable={pending === null}>
@@ -717,15 +733,17 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
           </div>
         </>
       )}
-      {holding.map((press) => (
-        <PressLine key={press.key} press={press} mac={mac} onCancel={onCancelPress} />
-      ))}
       {pending?.state === 'held' ? (
         <Waiting />
       ) : pending?.state === 'not-sent' ? (
         <NotSent lead={unanswered && cannot === null ? W.answerLost : W.notSent} why={cannot ?? trouble} onAgain={onAgain} />
       ) : unknown.length > 0 ? (
-        unknown.map((press) => <PressLine key={press.key} press={press} mac={mac} onAgain={onAgainPress} />)
+        <>
+          {unknown.map((press) => (
+            <PressLine key={press.key} press={press} mac={mac} paused={paused !== null} onAgain={onAgainPress} />
+          ))}
+          <Paused why={paused} />
+        </>
       ) : cannot !== null ? (
         <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
           {cannot}
@@ -738,6 +756,7 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
               {W.notRead}
             </p>
           )}
+          <Paused why={paused} />
           {/* KS5: while a done, a decline or a dismissal waits at the hub, Comment alone */}
           <div className={`flex flex-wrap items-center gap-2 ${holding.length > 0 ? 'justify-end' : ''}`}>
             {holding.length === 0 && (
@@ -798,7 +817,7 @@ export function TaskCard(props: TaskCardProps) {
 }
 
 function Card(props: TaskCardProps) {
-  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, links = false, mac = null, behind = null, label = null, presses = [], markOf, onCancelPress, onAgainPress, onClosePress } = props;
+  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, links = false, mac = null, behind = null, label = null, presses = [], paused = null, markOf, onCancelPress, onAgainPress, onClosePress } = props;
   // H7: the task's presses as the card draws them, on a machine's part
   const drawn = mac === null ? [] : presses.flatMap((press) => drawnPress(press, mac, markOf?.(press.key), task, now) ?? []);
   const opens = drawn.filter((press): press is OpenPress => press.is === 'open');
@@ -832,7 +851,7 @@ function Card(props: TaskCardProps) {
         <Times task={task} set={set} />
         <Behind behind={behind} />
       </div>
-      {task.state === 'open' && isDeferred(task) && <Deferred task={task} memory={memory} current={props.current} canDefer={props.canDefer && !held} now={now} onAct={props.onAct} />}
+      {task.state === 'open' && isDeferred(task) && <Deferred task={task} memory={memory} current={props.current && paused === null} canDefer={props.canDefer && !held} now={now} onAct={props.onAct} />}
       {refused && (
         <p role="status" data-task-stale="" className="m-0 rounded-sm border border-warning px-2.5 py-1.5 text-fg">
           {refusal}
@@ -842,7 +861,7 @@ function Card(props: TaskCardProps) {
         <PressNote key={press.key} press={press} memory={memory} fielded={fielded} onNote={props.onNote} onClose={onClosePress} />
       ))}
       <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} links={links ? (task.links ?? NO_LINKS) : NO_LINKS} />
-      <History task={task} since={since} now={now} set={set} files={files} links={links} host={host} pressed={opens.filter((press) => !closesTask(press.line))} mac={mac ?? ''} onCancelPress={onCancelPress} />
+      <History task={task} since={since} now={now} set={set} files={files} links={links} host={host} pressed={opens.filter((press) => !closesTask(press.line))} mac={mac ?? ''} paused={paused !== null} onCancelPress={onCancelPress} />
       {task.state === 'open' ? (
         <Acts {...props} holding={holding} unknown={unknown} mac={mac ?? ''} fielded={fielded} tells={tells} />
       ) : (
@@ -850,10 +869,10 @@ function Card(props: TaskCardProps) {
           <Closing task={task} now={now} reopenable={reopens} files={files} set={set} host={host} />
           {/* a closing pressed here may reach the copy before its receipt does: it stands until the press is answered */}
           {holding.map((press) => (
-            <PressLine key={press.key} press={press} mac={mac ?? ''} onCancel={onCancelPress} />
+            <PressLine key={press.key} press={press} mac={mac ?? ''} paused={paused !== null} onCancel={onCancelPress} />
           ))}
           {unknown.map((press) => (
-            <PressLine key={press.key} press={press} mac={mac ?? ''} onAgain={onAgainPress} />
+            <PressLine key={press.key} press={press} mac={mac ?? ''} paused={paused !== null} onAgain={onAgainPress} />
           ))}
           {reopenable && <Reopen {...props} />}
           {/* KS10: a machine's part that takes no act says why on its closed cards as on its open ones */}

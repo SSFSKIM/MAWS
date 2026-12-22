@@ -16,4 +16,13 @@ export const TASKS = {
   sessionCard: 'Tasks for you',
   moreName: (n: number) => `${n} more, on the Tasks page`,
   mentionName: (task: string, title: string) => `Open ${task}: ${title}`,
+  // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 4): the notice that an act on
+  // another Mac's task was not applied, told away from its card. `when`: of one pressed before MAWS last opened.
+  notApplied: (mac: string, what: string) => `Not applied on ${mac}: ${what}`,
+  notAppliedFrom: (act: string, when: string, mac: string, what: string) => `Your ${act} from ${when} was not applied on ${mac}: ${what}`,
+  changedBefore: (title: string, act: string | null) => `“${title}” changed before ${act === null ? 'it' : `your ${act}`} arrived.`,
+  answeredThere: (title: string) => `“${title}” was already answered there.`,
+  because: (title: string, why: string) => `“${title}” · ${why}`,
+  yesterday: 'yesterday',
+  pathElsewhere: (mac: string) => `This file is on ${mac}`, // own: a path link on a card of a Mac that is not reached now, or none of whose sessions is here
 } as const;
