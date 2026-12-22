@@ -8,12 +8,13 @@
 // bare machine.sock client, as the CLI does. O6's stand-in (B's app serving from main) is gone.
 // O6 M6's scene, in five phases, each asserted before the next (the O6 document's acceptance 3 and 5 to 8):
 //   1. Setup. One repository with `origin` set, whose main checkout A adds and whose linked worktree (on another branch)
-//      B adds; each profile seeds a session in its own checkout; B seeds one in a folder nobody adds; A adds a plain
-//      folder with a session in it. A's machines.list shows B up with B's ref (M3), and session.list naming B's ref is
+//      B adds; each profile seeds a session in its own checkout; B seeds one in a folder nobody adds, and adds an empty
+//      folder of its own; A adds a plain folder with a session in it. A's machines.list shows B up with B's ref (M3), and session.list naming B's ref is
 //      B's index.
 //   2. The sidebar. One `shared` row holds both checkouts' sessions, B's chipped `@standin-b` and A's chipped not at all
-//      (T1, P5 Decision Log 28); A's folder is a row of its own; B's machine row, `standin-b`, holds the session of the
-//      folder nobody added; hovering B's session names B.
+//      (T1, P5 Decision Log 28); A's folder is a row of its own, and so is B's; the folder nobody added is a temporary
+//      one, so the Projects view leaves it out and the Attention view lists its session under the folder's name; hovering
+//      B's session names B.
 //   3. The draft. B's `shared` session opened in A shows its transcript (B's engine config alone holds it); a draft typed
 //      into its composer is written to B's index; its Environment card shows B's branch, read by `git.watch` from B's
 //      mawsd over the link (the checkouts are `machine`-owned since P5 O3-E, so B's daemon alone answers them).
@@ -47,7 +48,7 @@ import { launchMaws, type MawsLaunch } from './support/launch';
 import { seedTranscripts } from './support/maws-tools';
 import { startProfileDaemon, type ProfileDaemon } from './support/profile-daemon';
 import { mainTabById, unfoldSessionCard } from './support/shell';
-import { showProjectList, sidebarOf } from './support/sidebar';
+import { openEveryList, openFolds, projectRow, showProjectList, showView, sidebarOf } from './support/sidebar';
 
 test.skip(process.env.MAWS_MACHINES_E2E !== '1', 'the two-machine scenes run under pnpm e2e:machines (MAWS_MACHINES_E2E=1)');
 test.setTimeout(360_000); // the UX wave, U9: step 4 waits out the minute a down link reads reconnecting
@@ -121,18 +122,19 @@ async function expanded(page: Page, key: string): Promise<void> {
     if ((await row.getAttribute('aria-expanded')) !== 'true') await row.locator('[data-project-line]').click();
     await expect(row).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
   }).toPass({ timeout: 15_000 });
+  await openFolds(page, row);
 }
-// Every session row of a machine as the sidebar draws it, and the Needs-you entries: its name, greying and status glyph.
-const rowsOfMachine = (page: Page, ref: MachineRef) =>
-  page.evaluate((prefix) => {
+// A session's row in the Attention view, where every session is on screen at once whatever its project (one project is open at a time)
+const listedRow = (page: Page, address: string) => sidebarOf(page).getByRole('tree', { name: 'Attention', exact: true }).locator(`[data-kind="session"][data-menu="session:${address}"]`);
+// Every session row of a machine as the Attention view draws it: its name, greying, marks and the list it is in.
+async function rowsOfMachine(page: Page, ref: MachineRef) {
+  await openEveryList(page);
+  return page.evaluate((prefix) => {
     const rows = Array.from(document.querySelectorAll<HTMLElement>(`[data-region="sidebar"] [data-kind="session"][data-menu^="session:${prefix}"]`));
-    const needs = Array.from(document.querySelectorAll<HTMLElement>(`[data-region="sidebar"] [data-needs-you^="${prefix}"]`));
-    const glyphs = (el: HTMLElement) => Array.from(el.querySelectorAll('[role="img"]'), (img) => img.getAttribute('aria-label'));
-    return {
-      rows: rows.map((el) => ({ id: el.dataset.menu, name: el.getAttribute('aria-label'), offline: el.dataset.offline ?? null, glyphs: glyphs(el) })).sort((x, y) => x.id!.localeCompare(y.id!)),
-      needsYou: needs.map((el) => el.getAttribute('aria-label')),
-    };
+    const marks = (el: HTMLElement) => Array.from(el.querySelectorAll('[role="img"]'), (img) => img.getAttribute('aria-label'));
+    return rows.map((el) => ({ id: el.dataset.menu, name: el.getAttribute('aria-label'), offline: el.dataset.offline ?? null, marks: marks(el), place: el.dataset.place ?? null })).sort((x, y) => x.id!.localeCompare(y.id!));
   }, `${ref}/`);
+}
 const composerOf = (page: Page) => page.locator('[data-region="main"]').getByRole('textbox', { name: 'Message' });
 const draftText = (draft: unknown) => JSON.stringify(draft ?? null);
 
@@ -164,13 +166,13 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
     return daemon.stop();
   };
   try {
-    // 1. Setup: the repository, its two checkouts on two branches, a folder B never adds and a plain folder A adds. The
+    // 1. Setup: the repository, its two checkouts on two branches, a folder B never adds, one it adds and a plain folder A adds. The
     // commit holds no file, so the index keeps the linked worktree a checkout of its own rather than folding it into the
     // main checkout (src/services/index/projects.ts, holdsHead).
     const shared = join(root, 'shared');
     const worktree = join(root, 'shared-b');
-    const [loose, notes] = ['loose-b', 'notes'].map((name) => join(root, name));
-    for (const dir of [shared, loose!, notes!]) mkdirSync(dir);
+    const [loose, onlyB, notes] = ['loose-b', 'only-b', 'notes'].map((name) => join(root, name));
+    for (const dir of [shared, loose!, onlyB!, notes!]) mkdirSync(dir);
     git(shared, 'init', '--quiet', '-b', A_BRANCH);
     git(shared, '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'the first commit');
     git(shared, 'remote', 'add', 'origin', ORIGIN);
@@ -188,6 +190,7 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
     const bShared = await indexed(onB(), bSeeded.shared);
     const bLoose = await indexed(onB(), bSeeded.loose);
     const bCheckout = await addProject(onB(), worktree, () => b.log());
+    const bFolder = await addProject(onB(), onlyB!, () => b.log());
 
     let a = await launchA(({ claudeConfigDir }) => {
       aSeeded = { shared: seedTranscripts(claudeConfigDir, shared, ['A’s shared session'])[0]!, notes: seedTranscripts(claudeConfigDir, notes!, ['A’s notes session'])[0]! };
@@ -211,9 +214,9 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
     expect(listedOnB).not.toContain(aSeeded.shared);
 
     const [bSharedAt, bLooseAt, aSharedAt, aNotesAt] = [addressOf(bRef, bShared.appId), addressOf(bRef, bLoose.appId), addressOf(aRef, aShared.appId), addressOf(aRef, aNotes.appId)];
-    const bMachineKey = `machine:${bRef}`;
+    const bFolderKey = bFolder.org!.key;
 
-    await test.step('2. the sidebar: one row per org project across machines, a folder’s own row, B’s machine row', async () => {
+    await test.step('2. the sidebar: one row per org project across machines, a folder’s own row, and the folder nobody added in the Attention view alone', async () => {
       await expanded(a.page, sharedKey);
       await expect(projectRowByKey(a.page, sharedKey)).toHaveAttribute('aria-label', 'shared');
       const bRow = sessionRowIn(a.page, sharedKey, bSharedAt);
@@ -227,12 +230,17 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
       await expect(projectRowByKey(a.page, aFolder.org!.key)).toHaveAttribute('aria-label', 'notes');
       await expect(sessionRowIn(a.page, aFolder.org!.key, aNotesAt), 'A’s folder is a row of its own').toBeVisible();
 
-      await expanded(a.page, bMachineKey);
-      await expect(projectRowByKey(a.page, bMachineKey)).toHaveAttribute('aria-label', B_NAME);
-      await expect(sessionRowIn(a.page, bMachineKey, bLooseAt), 'B’s machine row holds the session of the folder nobody added').toBeVisible();
+      await expect(projectRowByKey(a.page, bFolderKey), 'B’s folder is a row too').toHaveAttribute('aria-label', 'only-b');
+      await expect(projectRow(a.page, 'loose-b'), 'the temporary folder nobody added is no row').toHaveCount(0);
+      await expect(projectRowByKey(a.page, `machine:${bRef}`), 'and its session makes B no row of its own').toHaveCount(0);
+      await openEveryList(a.page);
+      await expect(listedRow(a.page, bLooseAt), 'its session is in the Attention view').toBeVisible();
+      await expect(listedRow(a.page, bLooseAt), 'under the folder’s name').toHaveAccessibleDescription(/\bloose-b\b/);
+      await expect(listedRow(a.page, bLooseAt).locator('[data-machine-chip]')).toHaveText(`@${B_NAME}`);
       expect((await b.request<{ projects: Project[] }>('session.projects.list')).projects.find((p) => p.directory === realpathSync(loose!))).toMatchObject({ discovered: true });
 
       const card = a.page.locator('[data-hover-card]');
+      await expanded(a.page, sharedKey);
       await expect(async () => {
         await a.page.mouse.move(700, 400);
         await bRow.hover();
@@ -263,7 +271,7 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
 
     await test.step('4. the departure: B reconnecting for a minute, its rows live and its tab’s pane kept under a status line; then greyed while A’s stay as they were; B comes back within 5 s, whole', async () => {
       const aBefore = await rowsOfMachine(a.page, aRef);
-      expect(aBefore.rows.map((r) => r.id).sort()).toEqual([`session:${aNotesAt}`, `session:${aSharedAt}`].sort());
+      expect(aBefore.map((r) => r.id).sort()).toEqual([`session:${aNotesAt}`, `session:${aSharedAt}`].sort());
 
       const { exitedAt } = await stopB(b); // B's daemon stops cleanly (SIGTERM); its hosts are ended after its exit
       await expect.poll(() => stateOf(a.page, bRef), { timeout: 2_000 }).toBe('down');
@@ -276,26 +284,28 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
       await expect(linkWords(a.page, 'line')).toHaveAttribute('data-link-phase', 'reconnecting');
       await expect(linkWords(a.page, 'middle'), 'no words in the pane’s place').toHaveCount(0);
       await expect(composerOf(a.page), 'the pane is kept, its draft in the composer').toHaveText(DRAFT);
-      await expect(sessionRowIn(a.page, sharedKey, bSharedAt), 'B’s rows are not greyed while it reconnects').toHaveAttribute('aria-label', 'B’s shared session');
-      await expect(sessionRowIn(a.page, bMachineKey, bLooseAt)).toHaveAttribute('aria-label', 'B’s loose session');
-      await expect(projectRowByKey(a.page, bMachineKey)).toHaveAttribute('aria-label', B_NAME);
-      await expect(sessionRowIn(a.page, sharedKey, bSharedAt).locator('[data-machine-chip]')).toHaveText(`@${B_NAME}`);
+      await expect(listedRow(a.page, bSharedAt), 'B’s rows are not greyed while it reconnects').toHaveAttribute('aria-label', 'B’s shared session');
+      await expect(listedRow(a.page, bLooseAt)).toHaveAttribute('aria-label', 'B’s loose session');
+      await expect(listedRow(a.page, bSharedAt).locator('[data-machine-chip]')).toHaveText(`@${B_NAME}`);
+      await showView(a.page, 'Projects');
+      await expect(projectRowByKey(a.page, bFolderKey)).toHaveAttribute('aria-label', 'only-b');
       await expect(tab, 'B’s open tab stays').toBeVisible();
       // the title's own element: the tab's status glyph (an idle one) is in the faint tone whatever the link does
       await expect(tab.getByText('B’s shared session', { exact: true }), 'its title not in the disabled token').not.toHaveClass(/\btext-fg-faint\b/);
-      expect(await rowsOfMachine(a.page, aRef), 'A’s rows, statuses and Needs-you entries are as they were').toEqual(aBefore);
+      expect(await rowsOfMachine(a.page, aRef), 'A’s rows, their marks and their lists are as they were').toEqual(aBefore);
 
       // Past the minute, offline: B's rows and tab grey and the line says so, over the same pane
       const offlineAt = Date.parse(down.since) + REMOTE_ACT_PENDING_MS;
-      await expect(sessionRowIn(a.page, sharedKey, bSharedAt), 'B’s rows grey past the minute').toHaveAttribute('aria-label', `B’s shared session${OFFLINE}`, { timeout: Math.max(0, offlineAt - Date.now()) + 5_000 });
-      await expect(sessionRowIn(a.page, bMachineKey, bLooseAt)).toHaveAttribute('aria-label', `B’s loose session${OFFLINE}`);
-      await expect(projectRowByKey(a.page, bMachineKey), 'B’s machine row greys with its machine').toHaveAttribute('aria-label', `${B_NAME}${OFFLINE}`);
+      await expect(listedRow(a.page, bSharedAt), 'B’s rows grey past the minute').toHaveAttribute('aria-label', `B’s shared session${OFFLINE}`, { timeout: Math.max(0, offlineAt - Date.now()) + 5_000 });
+      await expect(listedRow(a.page, bLooseAt)).toHaveAttribute('aria-label', `B’s loose session${OFFLINE}`);
+      await expect(listedRow(a.page, bSharedAt).locator('[data-machine-chip]')).toHaveText('offline');
+      await showView(a.page, 'Projects');
+      await expect(projectRowByKey(a.page, bFolderKey), 'the row of B’s folder alone greys with its machine').toHaveAttribute('aria-label', `only-b${OFFLINE}`);
       await expect(projectRowByKey(a.page, sharedKey), 'the shared row has A’s checkout, so stays live').toHaveAttribute('aria-label', 'shared');
-      await expect(sessionRowIn(a.page, sharedKey, bSharedAt).locator('[data-machine-chip]')).toHaveText('offline');
       await expect(tab.locator('span.text-fg-faint', { hasText: 'B’s shared session' }), 'its title in the disabled token (T5)').toBeVisible();
       await expect(linkWords(a.page, 'line'), 'the status line says B is offline').toHaveText(`${B_NAME} is offline`); // the word cut (W25): the fact, not how it comes back
       await expect(composerOf(a.page), 'over the same pane').toHaveText(DRAFT);
-      expect(await rowsOfMachine(a.page, aRef), 'A’s rows, statuses and Needs-you entries are as they were').toEqual(aBefore);
+      expect(await rowsOfMachine(a.page, aRef), 'A’s rows, their marks and their lists are as they were').toEqual(aBefore);
       await expect(invoke(a.page, 'session.list', {}, bRef)).rejects.toThrow(/host_unavailable/);
 
       // While B is down, B's engine config gains a session; B's daemon starts again over its profile and comes back as a
@@ -305,16 +315,18 @@ test('two machines in one sidebar by org project; one leaving reads reconnecting
       const servingAt = b.readyAt;
       expect((await b.request<{ ref: MachineRef }>('machine.identity')).ref, 'B’s ref survives its restart').toBe(bRef);
       await expect.poll(() => stateOf(a.page, bRef), { timeout: 15_000 }).toBe('up');
-      await expect(sessionRowIn(a.page, sharedKey, bSharedAt)).toHaveAttribute('aria-label', 'B’s shared session', { timeout: 15_000 });
+      await expect(listedRow(a.page, bSharedAt)).toHaveAttribute('aria-label', 'B’s shared session', { timeout: 15_000 });
       const liveAt = Date.now();
       expect(liveAt - servingAt, 'B’s rows live within 5 s of its services answering').toBeLessThanOrEqual(5_000);
-      await expect(sessionRowIn(a.page, bMachineKey, bLooseAt)).toHaveAttribute('aria-label', 'B’s loose session');
-      await expect(projectRowByKey(a.page, bMachineKey)).toHaveAttribute('aria-label', B_NAME);
+      await expect(listedRow(a.page, bLooseAt)).toHaveAttribute('aria-label', 'B’s loose session');
+      for (const at of [bSharedAt, bLooseAt]) await expect(sidebarOf(a.page).locator(`[data-kind="session"][data-menu="session:${at}"]`), 'no duplicate').toHaveCount(1);
+      await showProjectList(a.page);
+      await expect(projectRowByKey(a.page, bFolderKey)).toHaveAttribute('aria-label', 'only-b');
+      await expect(projectRowByKey(a.page, bFolderKey)).toHaveCount(1);
       expect((await machinesOf(a.page)).find((m) => m.ref === bRef)).toMatchObject({ state: 'up', generation: 2 });
       const bLater = await indexed(onB(), later);
-      await expect(sessionRowIn(a.page, bMachineKey, addressOf(bRef, bLater.appId)), 'the session seeded while B was down is listed').toBeVisible({ timeout: 15_000 });
-      for (const at of [bSharedAt, bLooseAt]) await expect(sidebarOf(a.page).locator(`[data-kind="session"][data-menu="session:${at}"]`), 'no duplicate').toHaveCount(1);
-      await expect(sidebarOf(a.page).locator(`[data-kind="project"][data-tree-id="p:${bMachineKey}"]`)).toHaveCount(1);
+      await openEveryList(a.page);
+      await expect(listedRow(a.page, addressOf(bRef, bLater.appId)), 'the session seeded while B was down is listed').toBeVisible({ timeout: 15_000 });
       await expect(linkWords(a.page, 'line'), 'the kept tab is B’s session again, no line above it').toHaveCount(0);
       await expect(composerOf(a.page), 'its draft still in the composer').toHaveText(DRAFT);
       expect(await rowsOfMachine(a.page, aRef)).toEqual(aBefore);

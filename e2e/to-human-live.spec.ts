@@ -82,7 +82,7 @@ import { forwardingScript, spentUnder } from './support/live-budget';
 import { promptsEnded, sessionJournal, writtenPrompts } from './support/live-turns';
 import { a15Line, a15Reading, installedEngine } from './support/p1-live';
 import { mountedTabs, sideColumn } from './support/shell';
-import { newChatIn, sidebarRow } from './support/sidebar';
+import { newChatIn, showView, sidebarRow, waitingRow } from './support/sidebar';
 import { expectNewChatInFront } from './support/screen-reader-only';
 
 const TRIAL = process.env.MAWS_U2B_TRIAL === '1';
@@ -610,16 +610,17 @@ test('U2b trial: the mod draws the view of a session MAWS runs, nothing twice, a
       await maws!.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 900));
     });
 
-    await step('jump', 'the must-read’s Needs-you row lands on its text, in sight', async () => {
+    await step('jump', 'the must-read’s row under Needs attention lands on its text, in sight', async () => {
       const item = value(await invoke(page, 'attention.list', undefined)).find((i) => i.appSessionId === id && i.kind === 'essential_unread' && i.state === 'pending');
       expect(item, 'a must-read item for the session').toBeDefined();
       await newSession(page); // away from the session, so the jump opens it
       await page.mouse.move(700, 450);
       const address = await addressed(page, id);
-      await page.getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${id}"], [data-needs-you="${address}"]`).first().click();
+      await showView(page, 'Attention');
+      await waitingRow(page, address, 'Must read').click();
       // the must-read as the mod draws it, not the person's own prompt that asked for it
       await expect(paneOf(page).locator('[data-plugin-drawn]').getByText(MUST_READ, { exact: false }).first(), 'the jump’s target in sight').toBeInViewport({ timeout: 20_000 });
-      line('jump: the Needs-you row opened the session and the must-read the mod draws is in the viewport');
+      line('jump: the row under Needs attention opened the session and the must-read the mod draws is in the viewport');
     });
 
     await step('links', 'the path link and the artifact mention inside mod-drawn messages: what each opens', async () => {

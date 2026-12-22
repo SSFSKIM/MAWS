@@ -44,7 +44,7 @@
 //
 // The question sheet's C3 M6 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md, "The look") added launch
 // 17 and the `qs-` scenes: the built look of the sheet's surfaces for the owner's first sight of them, the carried
-// draft's card and the calm Needs you row first. Master has no sheet, so the scenes have no before. One launch alone:
+// draft's card and the calm row under Needs attention first. Master has no sheet, so the scenes have no before. One launch alone:
 //
 //   WORDS_OUT=$HOME/maws-words/qs WORDS_ONLY='qs-*' pnpm shots:words
 //
@@ -5741,23 +5741,6 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
     });
     await reset(page);
 
-    // ---- the archive sheet (W146) of a session on this Mac: what archiving does in its shortest words on M4
-    await shot(page, m4Meta('m4-archive-sheet', 'W146', 'The archive sheet', 'Right-click a session in the sidebar, Archive', 'The sheet’s paragraph: on M4 “Stops it and hides it. Find it again under Archived sessions.”; master’s sentence on the engine process, the project, the transcript and the worktree', ['sessions', 'sidebar']), async () => {
-      await closeOverlays(page);
-      const row = await sidebarRow(page, { appSessionId: idOf('archive') });
-      await row.click({ button: 'right' });
-      await page.getByRole('menuitem', { name: M4_WORDS.archive, exact: true }).click();
-      await expect(page.getByRole('dialog').first()).toBeVisible({ timeout: 10_000 });
-      await pointerAside(page);
-    }, {
-      check: async () => {
-        const sheet = page.getByRole('dialog').first();
-        if (m4Cut()) await inView(sheet.getByText(M4_WORDS.archiveBody.m4, { exact: true }), 'the sheet’s paragraph');
-        else await inView(sheet.getByText(new RegExp(`^${literal(M4_WORDS.archiveBody.master)}`)), 'master’s paragraph');
-      },
-      after: () => closeOverlays(page),
-    });
-
     // ---- the worktrees window (W155): a linked worktree no session uses, with nothing under it on M4
     const worktrees = () => page.getByRole('dialog').first().locator('ul[aria-label="Worktrees"]');
     const spare = () => worktrees().locator(':scope > li').filter({ hasText: orphan }).first();
@@ -5820,8 +5803,8 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
     await reset(page);
 
     // ---- a start under way (P523), in Session info's Refresh line, one of the M3 surfaces the dialogs' spinner reaches:
-    // Refresh pressed on a session nothing runs, its launch held by the engine binary that writes nothing. Last, since the
-    // start ends refused once the host gives up on it.
+    // Refresh pressed on a session nothing runs, its launch held by the engine binary that writes nothing. Last with the
+    // archive sheet, since each start ends refused once the host gives up on it.
     const gesture = () => surface(page, 'session-info').locator('[data-dormant-gesture]').first();
     await shot(page, m4Meta('m4-session-info-starting', 'P523', 'Session info while a start runs', 'A session nothing runs, View › More surfaces › Session info, Refresh pressed (its launch held: the engine binary writes nothing)', 'The Refresh line while the start runs: on M4 the quiet spinner named Starting… in the button’s place; master’s words “Starting…”', ['tools/session-info', 'widgets', 'panel']), async () => {
       await closeOverlays(page);
@@ -5835,6 +5818,30 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
         if (m4Cut()) await inView(gesture().getByRole('progressbar', { name: M4_WORDS.starting, exact: true }), 'the quiet spinner');
         else await inView(gesture().locator('[role="status"]').filter({ hasText: new RegExp(`^${literal(M4_WORDS.starting)}$`) }), 'master’s Starting…');
       },
+    });
+    await reset(page);
+
+    // ---- the archive sheet (W146) of a session on this Mac: what archiving does in its shortest words on M4. The sheet
+    // asks only over work under way, so its session is one whose start is held, as the scene above holds its own.
+    await shot(page, m4Meta('m4-archive-sheet', 'W146', 'The archive sheet', 'Session info’s Refresh pressed on a session nothing runs (its launch held), then right-click it in the sidebar, Archive', 'The sheet’s paragraph: on M4 “Stops it and hides it. Find it again under Archived sessions.”; master’s sentence on the engine process, the project, the transcript and the worktree', ['sessions', 'sidebar']), async () => {
+      await closeOverlays(page);
+      await opened('archive');
+      await sideSurface(app, page, 'session-info');
+      const refresh = gesture().getByRole('button', { name: M4_WORDS.refresh, exact: true });
+      await refresh.click();
+      await expect(refresh, 'its start is under way').toHaveCount(0);
+      const row = await sidebarRow(page, { appSessionId: idOf('archive') });
+      await row.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: M4_WORDS.archive, exact: true }).click();
+      await expect(page.getByRole('dialog').first()).toBeVisible({ timeout: 10_000 });
+      await pointerAside(page);
+    }, {
+      check: async () => {
+        const sheet = page.getByRole('dialog').first();
+        if (m4Cut()) await inView(sheet.getByText(M4_WORDS.archiveBody.m4, { exact: true }), 'the sheet’s paragraph');
+        else await inView(sheet.getByText(new RegExp(`^${literal(M4_WORDS.archiveBody.master)}`)), 'master’s paragraph');
+      },
+      after: () => closeOverlays(page),
     });
   } finally {
     await maws.cleanup();
@@ -8462,15 +8469,15 @@ test('board 815: tooltips the keyboard reaches', async () => {
 // which runs it with this Node whatever PATH the shell has and refuses a Send on demand. Every scene reaches its state by
 // the steps of e2e/support/sheet-look.ts, which e2e:lane-a's two built-look cases take and assert:
 //   sheet   the pin's `batch` record (q1 and q3 the main conversation's, q2 the subagent reviewer's) beside the two calls
-//           that asked q1 and q3: Needs you, the waiting card, the side sheet at q2, q1's draft carried over its
+//           that asked q1 and q3: its row under Needs attention, the waiting card, the side sheet at q2, q1's draft carried over its
 //           rewrite, q3's Send refused, then queued;
 //   rows    the same record seeded as its own and made one call's, beside that call: its row at rest, then its receipts;
 //   forms   a transcript alone: calls that added two questions, revised both, did nothing, and were refused whole.
-// The records are seeded when their scenes begin, as the cases seed theirs, so Needs you holds the one session the case's
+// The records are seeded when their scenes begin, as the cases seed theirs, so Needs attention holds the one session the case's
 // picture holds. The scenes run in order and build on each other; a step that ran already leaves the state as it was.
 // ======================================================================================================================
 const QS_IDS = ['qs-needs-you-calm', 'qs-waiting-card', 'qs-side-sheet', 'qs-carried-draft', 'qs-refused-send', 'qs-queued-stopped', 'qs-row-rest', 'qs-row-receipts', 'qs-row-forms'];
-test('the question sheet: the calm Needs you row, the waiting card, the side sheet, a carried draft, a refused Send, the row’s lines and head lines', async () => {
+test('the question sheet: the calm row under Needs attention, the waiting card, the side sheet, a carried draft, a refused Send, the row’s lines and head lines', async () => {
   test.setTimeout(600_000);
   if (!QS_IDS.some(wanted)) return;
   const repo = makeRepo('orbit');
@@ -8514,7 +8521,7 @@ test('the question sheet: the calm Needs you row, the waiting card, the side she
     // ---- the sheet session: its record seeded now, as the case seeds it ------------------------------------------------
     look.seedSheetRecord(maws.sminosHome);
     await expect.poll(() => items(SESSIONS.sheet), { timeout: 15_000, message: 'the sheet session’s three questions waiting' }).toBe(3);
-    await shot(page, meta('qs-needs-you-calm', 'Needs you, a session whose waiting items are all sheet questions', 'The sheet session’s record seeded; no session opened yet', 'The sidebar’s Needs you row of the stopped session: its mark in the calm info tone, where every row today uses the warning tone', ['attention', 'sidebar']), async () => {
+    await shot(page, meta('qs-needs-you-calm', 'Needs attention, a session whose waiting items are all sheet questions', 'The sheet session’s record seeded; no session opened yet', 'The stopped session’s row under Needs attention in the sidebar: its mark in the calm info tone, where every row today uses the warning tone', ['attention', 'sidebar']), async () => {
       await reset(page);
     }, { check: () => look.calmRow(page, sid.sheet!) });
     await shot(page, meta('qs-waiting-card', 'The “Waiting for you” card with the sheet’s question lines', 'The sheet session opened, its cards shown', 'Three lines, each the calm question mark, the sentence that asks and its age; the subagent’s with “from reviewer”; nothing opened in the side column', ['request-card', 'attention', 'panel']), async () => {

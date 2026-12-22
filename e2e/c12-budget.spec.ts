@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT } from './support/launch';
-import { projectRow, sidebarRow } from './support/sidebar';
+import { projectRow, showProjectList, sidebarRow } from './support/sidebar';
 import { CLOCK } from './support/clock'; // L129
 
 test.skip(process.env.MAWS_C12_E2E !== '1', 'the budget replay runs under pnpm e2e:c12 (MAWS_C12_E2E=1)');
@@ -63,6 +63,7 @@ test('a release reads idle and marked, offers resume on Send; over budget with n
     const main = page.locator('[data-region="main"]');
     const banner = page.locator('[data-banner-host]').getByRole('status').filter({ hasText: 'Memory budget exceeded' });
     value(await invoke(page, 'settings.set', { engine: { statefulMcpServers: ['c12-kernel'] } }));
+    await showProjectList(page);
     await expect(projectRow(page, 'MAWS')).toBeVisible(); // the stub's records are in
     const row = await sidebarRow(page, RELEASED_TITLE); // W11: its project expanded here
     await expect(row).toBeVisible();
@@ -72,8 +73,9 @@ test('a release reads idle and marked, offers resume on Send; over budget with n
     const mark = row.getByText('released', { exact: true });
     await expect(mark).toBeVisible();
     await expect(mark).toHaveAttribute('title', new RegExp(`^Released at ${CLOCK} to stay under the 2 GB memory budget · Send resumes it$`));
-    await expect(row.getByRole('img', { name: 'Idle' })).toBeVisible(); // the idle glyph: no failed or exited glyph
-    await expect(row.getByRole('img', { name: 'Unread', exact: true })).toHaveCount(0); // not the hover control “Mark unread”
+    await expect(row.getByRole('img', { name: 'Quiet', exact: true })).toBeVisible(); // the mark of a session of days ago with nothing to say: no failed or exited one
+    await expect(row, 'and nothing in it needs the person').not.toHaveAttribute('data-place', 'attention');
+    expect(value(await invoke(page, 'session.list', {})).sessions.find((session) => session.appId === RELEASED)?.unread, 'the release does not mark it unread').toBe(false);
     // W5: the Overview floats over the main area from the toolbar's button rather than showing as the first tab.
     const overview = main.getByRole('dialog', { name: 'Overview' });
     const overviewButton = page.getByRole('banner').getByRole('button', { name: /^Overview/ });
@@ -83,8 +85,7 @@ test('a release reads idle and marked, offers resume on Send; over budget with n
     // the word cut (W107): an idle card draws no activity line; its glyph names the state
     await expect(card.getByRole('img', { name: /^Idle(, unread)?$/ })).toBeVisible();
     await expect(card.getByTestId('card-activity')).toHaveCount(0);
-    // No Needs-you item. W5 has no Needs-you list: what waits is counted on the project's row (◐N) and the Overview
-    // button, and both count nothing.
+    // Nothing waits: the project's row and the Overview button count nothing.
     await expect(projectRow(page, 'MAWS').locator('[aria-label$=" waiting"]')).toHaveCount(0);
     await expect(overviewButton).toHaveAccessibleName('Overview');
     expect(value(await invoke(page, 'attention.list', undefined))).toEqual([]);

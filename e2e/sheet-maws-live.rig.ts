@@ -57,7 +57,7 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { offersTool, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
 import { processesNaming } from './support/processes';
-import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/sheet-look';
+import { cardOf, sheetWaitingRow, rowLines, sheetRows, sheetTool } from './support/sheet-look';
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
@@ -553,8 +553,8 @@ async function openCard(w: World, sess: Session, id: string): Promise<void> {
     await expect(cardOf(w.page, id), `the side sheet at ${id}`).toBeFocused({ timeout: 15_000 });
     return;
   }
-  // a subagent's call has no row in the main transcript: the sheet opens from the session's line under Needs you
-  await (await needsYouRow(w.page, sess.appId)).click({ timeout: 30_000 });
+  // a subagent's call has no row in the main transcript: the sheet opens from the session's row under Needs attention
+  await (await sheetWaitingRow(w.page, sess.appId)).click({ timeout: 30_000 });
   await expect(cardOf(w.page, id), `the side sheet with ${id}`).toBeVisible({ timeout: 15_000 });
 }
 
