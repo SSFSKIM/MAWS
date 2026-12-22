@@ -150,9 +150,10 @@ export class SessionSurface {
     }
   }
 
-  // The conversation was cleared: its placed rows went with it, which the engine does not say.
+  // The conversation was cleared: its placed rows went with it, which the engine does not say. Told with none held here
+  // too: a window may still draw the rows of an engine before this one.
   conversationReset(): void {
-    if (this.rows.length > 0) this.place([]);
+    this.place([]);
   }
 
   private place(rows: PlacedRow[]): void {

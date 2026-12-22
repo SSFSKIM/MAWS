@@ -112,6 +112,14 @@ describe('rows a mod placed', () => {
     expect(await call('session.ui.held')).toMatchObject({ placed: [] });
     transport.exit(0);
   });
+
+  it('go from a window that still draws an earlier engine’s, though this one has placed none', async () => {
+    const { surfaceEvents, transport } = await attached();
+    transport.push({ type: 'conversation_reset', new_conversation_id: '44444444-4444-4444-8444-444444444444', session_id: 's', uuid: 'reset' });
+    await settle();
+    expect(surfaceEvents()).toEqual([{ name: 'session.ui.placed', appSessionId: 'app-s', rows: [] }]);
+    transport.exit(0);
+  });
 });
 
 describe("a mod's notifications", () => {
