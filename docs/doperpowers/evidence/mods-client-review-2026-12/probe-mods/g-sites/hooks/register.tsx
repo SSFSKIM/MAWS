@@ -1,7 +1,9 @@
 import type { Register } from 'claude-code'
 export const register: Register = on => {
-  on('session.start', async ($, e, next) => { for (const n of ['g-place', 'g-out']) await $.command.register({ name: n, description: `probe ${n}` }); await $.command.register({ name: 'g-colored', description: 'a command whose row the mod draws' }); return next(e) })
+  on('session.start', async ($, e, next) => { for (const n of ['g-place', 'g-out', 'g-append']) await $.command.register({ name: n, description: `probe ${n}` }); await $.command.register({ name: 'g-colored', description: 'a command whose row the mod draws' }); return next(e) })
   on('command.run', { command: 'g-place' }, async $ => { const r = await $.ui.place({ id: 'note1' }); return { text: 'placed: ' + JSON.stringify(r) } })
+  on('command.run', { command: 'g-append' }, async ($: any) => { try { const r = await $.session.append({ component: 'note', props: { text: 'hi' }, text: 'APPENDED fallback text' }); return { text: 'append: ' + JSON.stringify(r).slice(0, 200) } } catch (x) { return { text: 'append threw ' + String(x) } } })
+  on('ui.render', { plugin: 'g-sites', component: 'note' } as any, ($: any, e: any) => { const { Text } = $.ui.resolve(e); return <Text color="success">APPENDED ROW drawn {e.props.text}</Text> })
   on('command.run', { command: 'g-out' }, async () => ({ text: 'command output text' }))
   on('ui.render', { component: 'Placed' }, ($, e, next) => { if (e.props.plugin !== $.plugin.name) return next(e); const { Box, Text, Button } = $.ui.resolve(e); return <Box borderStyle="round" paddingX={1}><Text color="success">PLACED ROW drawn by g-sites</Text></Box> })
   on('ui.render', { component: 'AbovePrompt' }, ($, e) => { const { Box, Text, Button } = $.ui.resolve(e); return <Box gap="sm"><Text color="success">BAND g-sites</Text><Text dimColor>cols {e.props.bodyColumns}</Text><Button key="hide" onPress={() => $.ui.toast('band button pressed')}>Press</Button></Box> })

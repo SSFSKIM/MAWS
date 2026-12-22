@@ -41,9 +41,13 @@ MAWS Staging build of `ux-renewal` at 9f67c07983 (two commits behind its head), 
 | Code | highlighted, no line numbers; diff is highlighted source, not a diff view |
 | Markdown with a link and a table; Svg still and interactive | works |
 | Image | nothing drawn, not even its words |
+| Tool rows (`ToolUse`) and groups (`ToolGroup`) around the native row | drawn, once the person has unfolded them |
+| `ToolResult` | the probe's mark did not appear on an unfolded grouped Bash call; a lone tool call was not tried |
+| `AgentRow` label | not drawn |
+| `$.ui.ask` | a card in the composer, answered; it says "Plugin", not which mod asks |
 | Client | not run; the pane shows "<mod> has not drawn here yet" in its place |
 | Toast | works, named by mod |
-| Status | not visible with the conversation in front |
+| Status | not visible with the conversation in front: it is a line inside the folded Connectors card, and a muted line while a turn runs |
 | Log | a notice row, works |
 | Copy, prompt fill, prompt read | works |
 | Prompt paint | not painted (the composer has no such answer); Selection answers nothing |
@@ -54,3 +58,37 @@ MAWS Staging build of `ux-renewal` at 9f67c07983 (two commits behind its head), 
 | Pane background colour, asked columns | ignored |
 | Several panes | one tab each, reading "Plugin pane · <title>": the title is cut to nothing at the default width and unselected tabs are identical icons |
 | Pane whose hook throws, hangs, answers a bad tree or 3000 rows | "<mod> has not drawn here yet" for ever, with no reason |
+
+## Lifecycle
+| Checked | Result |
+|---|---|
+| Two sessions, each with its band and pane | each keeps its own |
+| Reload plugins | band and pane stay |
+| The session's engine stops (a stop here; MAWS also stops it after 15 idle minutes, read in code) | every mod drawing goes: band, transcript marks and pane; the tab closes. They come back at the next message, the pane only if the mod opens it again |
+| A new chat before its first message | no mod drawings |
+| 760 wide, and dark colours forced on the page | the band and pane reflow and stay readable |
+| Hidden or background windows, other machines, a session started in a terminal, screen reader | not run. Other machines are refused in code (`remote-unavailable.ts`); a terminal's session has no engine MAWS holds |
+
+## Typing a secret into cua's `/secret` field (the real mod, a throwaway value `correct-horse`)
+The field redraws with dots after each letter. MAWS puts the redraw in the field even when newer letters have been typed, so letters are lost, and it stores what is left without a word.
+
+| Delay between letters | Stored |
+|---|---|
+| 120 ms | `correct-horse` |
+| 60 ms | `crrect-horse` |
+| none | `co-horse` |
+
+The Mac was under heavy load (about 300), which makes the loss more likely. An ordinary field whose mod keeps the text unchanged lost nothing.
+Each letter also reaches MAWS's own session journal readably, one `ui_input` frame per keystroke (file mode 0600, kept up to 30 days or 20 launches): `c`, `co`, `•r`, `••r`, `•••e` and so on.
+
+## Real mods
+| Mod | Seen |
+|---|---|
+| doperpowers | its button is drawn in the composer row; not pressed |
+| to-human, antigravity, code-mode, case-study, tool-placement, prompt-autosave | in the session for one plain turn with nothing wrong seen; whether each loaded was not checked, and a plain turn exercises little of them |
+| cua | the pane and field draw; the loss above |
+| sminos | the Threads pane opens, empty; rows with threads not seen |
+| Example `band` | drawn, text and button touching |
+| Examples `pane`, `tool-call` | the pane works; the tool-call status is out of sight |
+| Example `menu` | nothing |
+| Example `look` | no colours change, and its reason is a status line out of sight |
