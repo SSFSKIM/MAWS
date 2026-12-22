@@ -971,6 +971,13 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     fake.fire('fs.sessionChanged', { summary: { ...found, size: found.size + 10 }, appSessionId: record.appId }); // a later record's re-seed keeps it
     await applied();
     expect(last()).toMatchObject({ phase: 'waiting', pendingRequests: 1 });
+    // the turn over, what it left running: the engine's record of the process says so, and says when that ends
+    src.setBridged(record.appId, { running: false, pending: 0, tool: null });
+    expect(last()).not.toHaveProperty('background');
+    fake.fire('fs.heldChanged', { sessionId: found.sessionId, appSessionId: record.appId, held: { state: 'shell', since: null, what: null } });
+    expect(last()).toMatchObject({ phase: 'idle', background: { waiting: 0 } });
+    fake.fire('fs.heldChanged', { sessionId: found.sessionId, appSessionId: record.appId, held: { state: 'idle', since: null, what: null } });
+    expect(last()).not.toHaveProperty('background');
     src.setBridged(record.appId, null);
     expect(last()).toMatchObject({ phase: 'foreign', activity: null, pendingRequests: 0 });
     index.sessions.applyEngineStatus(record.appId, { holder: { kind: 'self' } });

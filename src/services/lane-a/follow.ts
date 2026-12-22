@@ -18,6 +18,11 @@
 //   under it; once settled with nothing under it open, read once more and closed for good, its ledger kept. A parent
 //   that cannot be read is tried again only when the listing changes its own entry or names a new agent under it. A
 //   parent no entry names any more (its nested agents' entries went or moved) rests, its ledger kept, until one does.
+// - An agent that may wait on work of its own (./jobs.ts, "An agent that waits") is followed the same way, nested agents
+//   or none, for what its transcript alone says: whether a turn is open there, and which of its commands still run. That
+//   is each one the engine says waits, and each one not known to have ended which the bridge says does not run: open
+//   while it runs or waits, and, once its loop has stopped with nothing under it, read again when its listing entry
+//   changes. Until its first read lands the agent is not called over.
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
 import type { AgentMeta, DerivedAgent, LaneAAgent } from '@shared/lane-a/agents';
 import type { BridgeAgents } from './agents';
@@ -30,6 +35,7 @@ export interface FollowDeps {
   locate(): Promise<string | null>; // the main transcript's path now
   bridge: BridgeAgents; // the state stream's, held by the driver
   origin(): string | null; // the holder whose bridge child those agents are, as the driver probed it
+  idle?(): boolean; // the engine's own record of the session says that nothing runs in it
   listing?(): Promise<SubagentEntry[]>; // `fs.subagents`; a rejection is a failed read
   pollMs: number;
   backoff(): { next(): number }; // a fresh backoff for a run of failed listings
@@ -58,6 +64,11 @@ const str = (value: unknown): string | null => (typeof value === 'string' && val
 const parentOf = (e: DerivedAgent): string | null => str(e.meta.parentAgentId) ?? str(e.spawn?.parentAgentId);
 const keyOf = ({ agentId, transcriptPath, runId, meta }: SubagentEntry): string => JSON.stringify([agentId, transcriptPath, runId, meta]); // the host's own change key
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+// Whether the agent's own transcript is worth reading for itself: it waits by the engine's word, or no word ended it and
+// the bridge says that it does not run. One the bridge has no record of keeps what the other files say.
+const mayWait = (e: DerivedAgent, runs: boolean | undefined): boolean =>
+  e.waiting !== undefined || (runs === false && (e.status === 'running' || e.status === 'unknown' || (e.status === 'exited' && e.evidence === 'bridge')));
 
 export class SessionFollow {
   readonly main: TranscriptJobs;
@@ -107,6 +118,11 @@ export class SessionFollow {
   /** The bridge's map changed: a read at once (joining one in flight), then a derivation. */
   bridgeChanged(): void {
     void this.read();
+  }
+
+  /** What the engine's record says of the session changed. */
+  heldChanged(): void {
+    this.update(false);
   }
 
   /** The engine host's `fs.subagentsChanged` for the session: the whole listing. */
@@ -234,11 +250,12 @@ export class SessionFollow {
     if (this.stopped) return;
     const inputs = JSON.stringify([
       this.main.version,
-      [...this.parents.values()].filter((p) => p.held).map((p) => [p.id, p.jobs.version]),
+      [...this.parents.values()].map((p) => [p.id, p.readable, p.held ? p.jobs.version : null, p.held && p.jobs.ledger.atRest]),
       this.deps.bridge.version,
       this.deps.origin(),
       this.listingVersion,
       this.running,
+      this.deps.idle?.() === true,
     ]);
     if (inputs !== this.inputs) {
       this.inputs = inputs;
@@ -251,7 +268,8 @@ export class SessionFollow {
   private derive(): void {
     const parents = new Map<string, Ledger | null>();
     for (const p of this.parents.values()) parents.set(p.id, p.held ? p.jobs.ledger : null);
-    const { subagents, jobs } = derive(this.main.ledger, { metas: this.metas, bridge: this.deps.bridge.list(), parents, sessionRunning: this.running });
+    const unread = new Set([...this.listed.keys()].filter((id) => (this.parents.get(id)?.readable ?? null) === null));
+    const { subagents, jobs } = derive(this.main.ledger, { metas: this.metas, bridge: this.deps.bridge.list(), parents, sessionRunning: this.running, unread, idle: this.deps.idle?.() === true });
     this.entries = new Map(subagents.map((e) => [e.agentId, e]));
     const origin = this.deps.origin();
     this.current = { subagents: subagents.map((e) => this.withStart(e, parents)), jobs, ...(origin !== null && { origin }) };
@@ -277,6 +295,10 @@ export class SessionFollow {
       if (nested === undefined) under.set(parent, [e]);
       else nested.push(e);
     }
+    const bridge = new Map((this.deps.bridge.list() ?? []).map((a) => [a.agentId, a.running]));
+    const own = [...this.entries.values()].filter((e) => this.listed.has(e.agentId) && mayWait(e, bridge.get(e.agentId)));
+    for (const e of own) if (!under.has(e.agentId)) under.set(e.agentId, []);
+    const followed = new Set(own.map((e) => e.agentId));
     for (const p of this.parents.values()) {
       if (under.has(p.id)) continue;
       if (p.reading) {
@@ -300,16 +322,20 @@ export class SessionFollow {
       const named = p.again ? ids : ids.filter((n) => !p.children.has(n));
       p.again = false;
       p.children = new Set(ids); // one that left and comes back is named again
-      const open = nested.some((n) => n.status === 'running' || (ENDED.includes(n.status) && !settled(n, this.entries)));
-      const own = this.entries.get(id);
-      const done = !open && own !== undefined && settled(own, this.entries);
+      const self = followed.has(id) ? this.entries.get(id)! : null;
+      const open = self?.status === 'running' || nested.some((n) => n.status === 'running' || (ENDED.includes(n.status) && !settled(n, this.entries)));
+      const entry = this.entries.get(id);
+      const done = !open && entry !== undefined && settled(entry, this.entries);
       if (p.readable === null || named.length > 0) {
         // it became a parent, or a new entry names it: read, as when it first became one
         p.closed = p.final = false;
         void this.readParent(p, done, true);
       } else if (p.readable === false) {
         if (this.keyOfParent(id) !== p.key) void this.readParent(p, done, true);
-      } else if (!p.closed) {
+      } else if (self !== null && self.status !== 'running' && this.keyOfParent(id) !== p.key) {
+        void this.readParent(p, false, true); // its loop stopped, and its entry says something new: it may have woken
+      } else if (!p.closed || open) {
+        p.closed = false; // an agent started again after its end: read as any other
         p.open = open;
         if (!done) p.final = false;
         else if (p.final) p.closed = true;

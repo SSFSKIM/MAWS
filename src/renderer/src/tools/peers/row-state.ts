@@ -11,7 +11,7 @@ import type { SessionDigest } from '@shared/ipc/schema';
 import { peerStateOf, type Peer, type PeerState } from '@shared/peers/model';
 import { calmWaiting, type WaitingTone } from '../../attention/derive';
 import { isSheetItem } from '@shared/attention/sheet-item';
-import { listedStateOf } from '../../sessions/listed-state';
+import { isInBackground, listedStateOf } from '../../sessions/listed-state';
 import type { ListedSession } from '../../stores/sessions';
 import { PEERS_COPY } from './copy';
 
@@ -45,7 +45,7 @@ function liveStateOf(peer: Peer, digest: SessionDigest | undefined, listed: List
     case 'waiting':
       return 'waiting';
     case 'idle':
-      return 'idle';
+      return isInBackground(digest) ? 'working' : 'idle';
   }
   // exited, failed or foreign (no process here and no bridge driving it), or no digest: a listing of another machine
   if (listed !== undefined) {

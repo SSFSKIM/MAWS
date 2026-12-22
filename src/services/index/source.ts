@@ -1371,7 +1371,7 @@ export class IndexSessionSource implements SessionSource {
       cost: null,
       childAgents: { active: 0, done: 0 },
       pendingRequests: 0,
-      ...(bridged && bridgedDigest(bridged)), // P5 O9 M6
+      ...(bridged && bridgedDigest(bridged, record.held)), // P5 O9 M6
     });
   }
 

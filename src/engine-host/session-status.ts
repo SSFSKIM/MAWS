@@ -14,6 +14,7 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { InitializeResponse, McpStatusResponse, ReloadPluginsResponse } from '@shared/wire/control';
 import type { CronRecord } from '@shared/engine/session-state-store'; // P5 O2 M2
 import { browserHoldOf, CRON_TOOLS, sessionCronsOf, WorkState, type BrowserEntry, type CronRead, type LaunchKind } from './work-state'; // P5 O2 M2; P5 O17 M7: the browser entry
+import { WaitingAgents } from './waiting-agents';
 import { CHECKED_CALL_CAPABILITY, isTellPlugin, isTellServer } from '@shared/maws/tell'; // the direct tell
 
 export const HELD_PEER_MESSAGE_TTL_MS = 5 * 60_000;
@@ -92,7 +93,8 @@ export class SessionStatusTracker {
   private mcpReports = 0;
   private mcpAsks = 0;
   private mcpApplied = 0;
-  backgroundTasks: EngineSessionStatus['backgroundTasks'] = [];
+  backgroundTasks: EngineSessionStatus['backgroundTasks'] = []; // the tasks that run, then the agents that wait
+  private readonly waiting = new WaitingAgents();
   heldPeerMessages: EngineSessionStatus['heldPeerMessages'] = [];
   published: EngineSessionStatus['published'] = undefined; // P5 E312: the last code_change_published
   private created: readonly CreatedPull[] = []; // the pull requests it created, each on its own
@@ -216,14 +218,19 @@ export class SessionStatusTracker {
     if (Array.isArray(input.background_tasks)) {
       // The UX wave's U8b (M5): the Stop's entries name no starter, so a task keeps the one the last listing named
       const starters = new Map(this.backgroundTasks.flatMap((t) => (t.parentTaskId === undefined ? [] : [[t.taskId, t.parentTaskId] as const])));
-      this.backgroundTasks = list(input.background_tasks).map((t) => {
+      const running = list(input.background_tasks).map((t) => {
         const taskId = String(t.id) as TaskId;
         const parentTaskId = starters.get(taskId);
         return { taskId, taskType: String(t.type), description: String(t.description ?? ''), ambient: t.ambient === true, ...(parentTaskId !== undefined && { parentTaskId }) };
       });
+      this.tasksRun(running); // the entries name no agent that waits
       this.work.tasksChanged();
     }
     this.record();
+  }
+
+  private tasksRun(running: EngineSessionStatus['backgroundTasks']): void {
+    this.backgroundTasks = [...running, ...this.waiting.among(running)];
   }
 
   // O16 M5 (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md, Interfaces §F): the reap's three unknowns
@@ -383,13 +390,21 @@ export class SessionStatusTracker {
       case 'informational':
         if (typeof frame.content === 'string' && /classifier/i.test(frame.content)) this.observeLocalLane(frame, at); // the engine's own classifier lane and its billing notice (§19)
         return;
-      case 'background_tasks_changed':
-        this.backgroundTasks = list(frame.tasks).map((t) => ({
+      case 'task_started':
+      case 'task_updated':
+      case 'task_notification':
+        if (this.waiting.observe(frame)) this.tasksRun(this.backgroundTasks.filter((t) => t.waiting !== true));
+        return;
+      case 'background_tasks_changed': {
+        const running = list(frame.tasks).map((t) => ({
           taskId: String(t.task_id) as TaskId, taskType: String(t.task_type), description: String(t.description ?? ''), ambient: t.ambient === true,
           ...(typeof t.parent_task_id === 'string' && t.parent_task_id.length > 0 && { parentTaskId: t.parent_task_id as TaskId }), // the UX wave's U8b (M5)
         }));
+        this.waiting.listing(running, frame.waiting_task_ids);
+        this.tasksRun(running);
         this.work.tasksChanged(); // P5 O2 M2
         return;
+      }
       case 'peer_message_hold':
         this.peerMessageHold(frame, at);
         return;

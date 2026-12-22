@@ -8,7 +8,7 @@ import { ATTENTION_HEADINGS } from '@shared/attention/headings';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionRecord } from '@shared/graph/session';
 import type { SessionDigest } from '@shared/ipc/schema';
-import { isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
+import { isInBackground, isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
 import type { ListedSession } from '../stores/sessions';
 import { isActionable, waits } from '@shared/attention/kinds';
 import { isSheetItem } from '@shared/attention/sheet-item';
@@ -17,6 +17,9 @@ import { BOARD_HEADING, isBoardItem } from '@shared/attention/board-item'; // th
 export type Glyph = { char: string; tone: 'accent' | 'warning' | 'info' | 'danger' | 'faint'; label: string; pulse: boolean };
 
 const glyph = (char: string, tone: Glyph['tone'], label: string, pulse = false): Glyph => ({ char, tone, label, pulse });
+
+/** A session whose turn is over while commands or agents of its own go on, as its mark and its lines say it. */
+export const IN_BACKGROUND = 'Working in the background';
 
 const TROUBLE: Partial<Record<AttentionItem['kind'], string>> = {
   error: 'Needs you: error',
@@ -50,6 +53,7 @@ export function glyphFor(record: SessionRecord, digest: SessionDigest | null, pe
       return glyph('✕', 'danger', 'Failed');
   }
   if (digest?.phase === 'exited') return glyph('✓', 'faint', 'Done');
+  if (isInBackground(digest)) return glyph('●', 'accent', IN_BACKGROUND, true); // its turn is over, and it is not
   return idleGlyph(record);
 }
 
