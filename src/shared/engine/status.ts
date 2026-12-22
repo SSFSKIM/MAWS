@@ -80,7 +80,9 @@ export const EngineSessionStatusSchema = z.strictObject({
   // R2 (additive X6): present while MAWS is attached to the engine as the remote surface "desktop" (`ui_attach`
   // answered, until `ui_detach` or the exit), naming the client it attached as; absent otherwise, and on an engine
   // without `ui_surface_v1`. The renderer asks the render sites only while it is present.
-  uiSurface: z.strictObject({ clientId: z.string() }).optional(),
+  // The mod client repair's U2, both absent from an earlier host: `places`, the components `session.ui.renderSite` asks
+  // there; `textWithheld`, that it keeps none of the text a person types into a mod's field or the message box, or selects.
+  uiSurface: z.strictObject({ clientId: z.string(), places: z.array(z.string()).optional(), textWithheld: z.literal(true).optional() }).optional(),
   // P5 O2 M2 start (additive X6): the background work the process holds beyond `backgroundTasks`, as the engine host reads
   // it (src/engine-host/work-state.ts): the session's crons as its last Stop listed them with its durable ones (the
   // project's scheduled-tasks file, P5 Decision Log 46), and why its work cannot be read

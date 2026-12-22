@@ -22,7 +22,7 @@ import type { C3_ENGINE_COMMANDS, O10_ENGINE_COMMANDS /* P5 O10 */ } from '@shar
 import type { SessionEvent } from '@shared/graph/events'; // UX wave, ticket 777
 import { utf8Length } from '@shared/graph/history-window'; // UX wave, ticket 777
 import type { C3_SESSION_COMMANDS, E8_SESSION_COMMANDS, O10_SESSION_COMMANDS /* P5 O10 M8 */, O7M8_SESSION_COMMANDS /* P5 O7 M8 */, P2C_SESSION_COMMANDS /* P2-C */, P5O2_SESSION_COMMANDS /* P5 O2 M2 */, R2_SESSION_COMMANDS, TELL_SESSION_COMMANDS /* the direct tell */, U4A_SESSION_COMMANDS /* UX wave U4a */, EventsSnapshot } from '@shared/ipc/schema/session';
-import { SURFACE_CLIENT_ID } from '@shared/engine/surface'; // R2
+import { notAskedMessage, RENDER_SITE_ONLY, SURFACE_CLIENT_ID, type ClientAddress } from '@shared/engine/surface'; // R2
 import { binaryInfoOf, createBinaryProbe, PROBE_BOUND_MS, type BinaryCheck } from './binary-info';
 import { TESTED_ENGINE_VERSION } from './engine-compat'; // W13
 import * as controls from './controls';
@@ -53,7 +53,7 @@ import { IndexStoreEraseError } from './store/index-store';
 import { FileSessionStateStore } from './store/file-session-state-store';
 import { queueTransaction } from './store/queue-transaction';
 import { MAX_LINE_CHARS, spawnEngine, type EngineTransport } from './transport';
-import { renderAnswerOf, rosterOf } from './surface-wire'; // R2
+import { renderAnswerOf, rosterOf, textRunsOf } from './surface-wire'; // R2
 // C4 start
 import { agentSlice, messageOf, SEAM_READING, UNKNOWN_CURSOR, type HistoryPage, type HistoryRequest } from './fs/follow'; // perf-under-load M12's review: SEAM_READING, UNKNOWN_CURSOR
 // C4 end
@@ -134,11 +134,14 @@ export const R2_DEADLINE_SHAPES: Record<R2Command, DeadlineShape> = {
   'session.ui.scroll': 'bounded', 'session.ui.panes': 'bounded', 'session.ui.paneShow': 'bounded', 'session.ui.paneFocus': 'bounded', 'session.ui.close': 'bounded',
   'session.ui.promptEdit': 'bounded', 'session.ui.answer': 'immediate',
   'session.ui.renderSite': 'bounded', // UX wave U2b: as session.ui.render
+  // the mod client repair's U2: the first three touch the host's own memory, or one flushed write
+  'session.ui.held': 'immediate', 'session.ui.claimNotification': 'immediate', 'session.ui.reply': 'immediate',
+  'session.ui.draftEdit': 'bounded', 'session.ui.clientModule': 'bounded', 'session.ui.clientPress': 'bounded', 'session.ui.clientMessage': 'bounded', 'session.ui.clientFault': 'bounded',
 };
 // The UX wave, U2b (docs/doperpowers/plans/2026-11-15-ux-wave-U2b-to-human-view.md, Interfaces §E): the sites
 // `session.ui.renderSite` asks, which the wire's closed set of `session.ui.render` does not name. The host checks a
 // component against this list where the ask runs; anything else is refused before it reaches the engine.
-export const RENDER_SITE_COMPONENTS: readonly string[] = ['TurnDuration'];
+export const RENDER_SITE_COMPONENTS: readonly string[] = RENDER_SITE_ONLY;
 
 // E8: `session.reloadSkills`, an operation like its plugins sibling. The `plugins.*` and `marketplaces.*` reads are one
 // CLI run each under the bridge's 10 s deadline (accepted, E8 M1); their mutations are operations of the plugin runner.
@@ -398,6 +401,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     session.on('queue', (queue) => wire.stream?.queue(queue));
     session.on('brokerItems', (items) => wire.stream?.brokerItems(items));
     session.on('catalog', (catalog) => wire.stream?.catalog(catalog));
+    session.on('surface', (push) => wire.stream?.surface(push)); // the mod client repair's U2: a hidden row makes none
     // the owner's observation set 4: the catalogue takes a prestart's list at its initialize, not at its reveal, so a New
     // chat's picker lists, before Send, what the engine it will run on lists (the list is no session's own state)
     const prestartKey = catalogueKey(plan.engineVersion, plan.gateway, { env: plan.env, cwd: plan.cwd, flagEnv: plan.flagSettings.env });
@@ -462,6 +466,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       session.on('brokerItems', (items) => stream.brokerItems(items));
       session.on('catalog', (catalog) => stream.catalog(catalog)); // C7: session.catalogChanged
       session.on('checkpoint', (checkpoint) => stream.checkpoint(checkpoint)); // P5 O15 M2b (§L)
+      session.on('surface', (push) => stream.surface(push)); // the mod client repair's U2
       session.on('models', (list) => updateModels(spec.appSessionId, list)); // C10
       session.on('paneShow', (request) => emit('maws.pane.show', request)); // E1: relayed to every window
       session.on('artifactCapture', (request) => emit('maws.artifact.capture', request)); // E2: the capture requests main answers
@@ -1079,6 +1084,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // one control round trip each on the session's attached client, the host adding the surface and the client id;
   // `session.ui.answer` is immediate (the answer's flushed write).
   const handleR2 = <N extends R2Command>(name: N, handler: (input: CommandInput<N>) => Promise<CommandOutput<N>>) => on(name, handler);
+  const clientAddress = ({ plugin, component, instanceId, client, module }: ClientAddress) => ({ plugin, component, instance_id: instanceId, client, module });
   const attached = (id: string): { session: EngineSession; client: ControlClient; address: { surface: 'desktop'; client_id: string } } => {
     const { session, client } = ready(id);
     if (!session.surface.attached) throw new HostCommandError({ code: 'internal', message: `session ${id} has no engine surface (the engine did not advertise ui_surface_v1)` });
@@ -1094,28 +1100,30 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // UX wave U2b: a render of a site outside the wire's closed set, checked against the host's own list
   handleR2('session.ui.renderSite', async (input) =>
     bounded(async () => {
-      if (!RENDER_SITE_COMPONENTS.includes(input.component)) throw new HostCommandError({ code: 'invalid_input', message: `session.ui.renderSite does not ask ${input.component}: this engine host asks ${RENDER_SITE_COMPONENTS.join(', ')}` });
+      if (!RENDER_SITE_COMPONENTS.includes(input.component)) throw new HostCommandError({ code: 'invalid_input', message: notAskedMessage(input.component, RENDER_SITE_COMPONENTS) });
       return render(input);
     }),
   );
-  handleR2('session.ui.press', async ({ appSessionId, plugin, handle, key, href }) =>
+  handleR2('session.ui.press', async ({ appSessionId, plugin, handle, key, href, pressId }) =>
     bounded(async () => {
       const { session, client, address } = attached(appSessionId);
       session.markUsed(); // C12: a press is the human's use
-      const answer = await controls.uiPress(client, { plugin, handle, ...(key !== undefined && { key }), ...(href !== undefined && { href }), ...address });
+      const answer = await controls.uiPress(client, { plugin, handle, ...(key !== undefined && { key }), ...(href !== undefined && { href }), ...(pressId !== undefined && { press_id: pressId }), ...address });
       return { handled: answer.handled, element: answer.element ?? null };
     }),
   );
-  handleR2('session.ui.input', async ({ appSessionId, plugin, handle, kind, value, key, component, instanceId }) =>
+  handleR2('session.ui.input', async ({ appSessionId, plugin, handle, kind, value, key, site, instanceId, ...asked }) =>
     bounded(async () => {
+      const component = site ?? asked.component; // `site`: a place the closed `component` does not name
       const { session, client, address } = attached(appSessionId);
       session.markUsed();
       const answer = await controls.uiInput(client, { plugin, handle, kind, value, ...(key !== undefined && { key }), ...(component !== undefined && { component }), ...(instanceId !== undefined && { instance_id: instanceId }), ...address });
       return { handled: answer.handled, element: answer.element ?? null, value: answer.value ?? null };
     }),
   );
-  handleR2('session.ui.select', async ({ appSessionId, plugin, handle, value, key, component, instanceId }) =>
+  handleR2('session.ui.select', async ({ appSessionId, plugin, handle, value, key, site, instanceId, ...asked }) =>
     bounded(async () => {
+      const component = site ?? asked.component;
       const { session, client, address } = attached(appSessionId);
       session.markUsed();
       const answer = await controls.uiSelect(client, { plugin, handle, value, ...(key !== undefined && { key }), ...(component !== undefined && { component }), ...(instanceId !== undefined && { instance_id: instanceId }), ...address });
@@ -1169,6 +1177,54 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       throw new HostCommandError({ code: 'invalid_input', message: error instanceof Error ? error.message : String(error) });
     }
   });
+  // The mod client repair's U2: what arrived while no window was listening; the one claim of a notification; the answer to
+  // a request `session.ui.asked` carried
+  handleR2('session.ui.held', async ({ appSessionId }) => sessionOf(appSessionId).surface.held);
+  handleR2('session.ui.claimNotification', async ({ appSessionId, id }) => ({ claimed: sessionOf(appSessionId).surface.claim(id) }));
+  handleR2('session.ui.reply', async ({ appSessionId, requestId, answer }) => {
+    try {
+      return { outcome: await sessionOf(appSessionId).replySurface(requestId as RequestId, answer) };
+    } catch (error) {
+      throw new HostCommandError({ code: 'invalid_input', message: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  // A live edit of the message box with its answer. A command of its own: a host that knows it withholds the text from its
+  // journal, one of an earlier build answers `unknown_command`.
+  handleR2('session.ui.draftEdit', async ({ appSessionId, text, cursor, key, by }) =>
+    bounded(async () => {
+      const { client, address } = attached(appSessionId);
+      const answer = await controls.uiPromptEdit(client, { text, cursor, ...(key && { key }), by, ...address });
+      return { text: answer.text ?? text, cursor: answer.cursor ?? cursor, runs: textRunsOf(answer.decorations ?? []), superseded: answer.superseded === true, unheard: answer.unheard === true };
+    }),
+  );
+  handleR2('session.ui.clientModule', async ({ appSessionId, plugin }) =>
+    bounded(async () => {
+      const { hash, runtime, modules, limits, files, ...answer } = await controls.uiClientModule(attached(appSessionId).client, { plugin });
+      const { nodes, depth, chars, values, dataDepth } = limits;
+      return {
+        plugin: answer.plugin, hash, runtime, limits: { nodes, depth, chars, values, dataDepth },
+        modules: modules.map(({ module, entry, component }) => ({ module, entry, component })), files: files.map(({ key, source }) => ({ key, source })),
+      };
+    }),
+  );
+  handleR2('session.ui.clientPress', async ({ appSessionId, element, event, ...at }) =>
+    bounded(async () => {
+      const { session, client } = attached(appSessionId);
+      session.markUsed();
+      const answer = await controls.uiClientPress(client, { ...clientAddress(at), element, event });
+      return { handled: answer.handled, reached: answer.reached ?? null };
+    }),
+  );
+  handleR2('session.ui.clientMessage', async ({ appSessionId, data, ...at }) =>
+    bounded(async () => {
+      const { client, address } = attached(appSessionId);
+      const answer = await controls.uiMessage(client, { ...clientAddress(at), data: data ?? null, ...address });
+      return { handled: answer.handled, ...(answer.props !== undefined && { props: answer.props }) };
+    }),
+  );
+  handleR2('session.ui.clientFault', async ({ appSessionId, phase, reason, ...at }) =>
+    bounded(async () => ({ handled: (await controls.uiClientFault(attached(appSessionId).client, { ...clientAddress(at), phase, reason })).handled })),
+  );
   // R2 end
 
   // E8 start: plugin and marketplace management (E8 execution document, M1; Interfaces "X2: plugins.*, marketplaces.*,

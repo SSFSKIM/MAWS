@@ -128,6 +128,15 @@ export const grades = {
   'session.ui.close': 'converse',
   'session.ui.promptEdit': { floor: 'converse', byEffect: true }, // a text edit at the floor; a keyed edit is forwarded with what it triggers unknown
   'session.ui.answer': 'converse', // the attached surface's copy and prompt read, fill and suggest answers; nothing executes
+  // the mod client repair's U2
+  'session.ui.held': 'view',
+  'session.ui.claimNotification': 'converse', // takes it from every other window
+  'session.ui.reply': 'converse', // as session.ui.answer
+  'session.ui.draftEdit': { floor: 'converse', byEffect: true }, // as session.ui.promptEdit
+  'session.ui.clientModule': 'view',
+  'session.ui.clientPress': { floor: 'converse', byEffect: true }, // as session.ui.press; so is a message, which runs the plugin's hook
+  'session.ui.clientMessage': { floor: 'converse', byEffect: true },
+  'session.ui.clientFault': 'converse',
   'session.reloadSkills': 'manage',
   'session.steer.cancel': 'converse',
   'session.steer.sendNow': 'converse', // UX wave U4a (decision 4): carries no content; ends the running turn, as session.interrupt may

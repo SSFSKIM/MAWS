@@ -3,7 +3,8 @@
 // flight, stops asking a site no plugin hooks until the next invalidate, and forgets a session's answers when its
 // surface goes.
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RenderSiteOnly } from '@shared/engine/surface';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import { status } from '../../../../test/support/builders';
@@ -180,8 +181,8 @@ describe('a site of a session on another machine', () => {
 // such sites draw MAWS's own from then on, asking nothing again until its surface goes. A status whose plugins were
 // observed anew re-asks the session's mounted sites as an invalidation does (check 1's C4: a reload may push nothing).
 describe('the second command, and the re-ask after a reload (M5)', () => {
-  function Line({ client, instanceId = 'u1~turn' }: { client: FakeClient['client']; instanceId?: string }) {
-    const answer = useSurfaceSite({ appSessionId: ID, component: 'TurnDuration', instanceId, props: { word: 'Worked', durationMs: 1000, isExpanded: true }, client });
+  function Line({ client, component = 'TurnDuration', instanceId = 'u1~turn' }: { client: FakeClient['client']; component?: RenderSiteOnly; instanceId?: string }) {
+    const answer = useSurfaceSite({ appSessionId: ID, component, instanceId, props: { word: 'Worked', durationMs: 1000, isExpanded: true }, client });
     return <p data-testid={instanceId}>{answer ? (answer.hooked ? textOf(answer.tree) || 'empty' : 'unhooked') : 'none'}</p>;
   }
   // what main reports, to the store and to the connection: the surface on or gone, and when the plugins were observed
@@ -213,6 +214,47 @@ describe('the second command, and the re-ask after a reload (M5)', () => {
     report(false);
     report(true); // a surface again: it may be another engine host's
     expect(fake.pending('session.ui.renderSite')).toBe(2);
+  });
+
+  // The mod client repair's U2: a host one build back knows the command and not every place of this one's
+  it('a host that refuses one place is asked no more for that one, and still for the places it knows', async () => {
+    attach(true);
+    render(<><Line client={fake.client} component="Placed" instanceId="p-1" /><Line client={fake.client} /></>);
+    await act(() => fake.fail('session.ui.renderSite', 'session.ui.renderSite does not ask Placed: this engine host asks TurnDuration', 'invalid_input'));
+    await act(() => fake.reply('session.ui.renderSite', { tree: { type: 'Text', children: ['line'] }, props: {}, rewritten: false, hooked: true }));
+    expect(screen.getByTestId('p-1').textContent).toBe('unhooked');
+    expect(screen.getByTestId('u1~turn').textContent).toBe('line');
+    invalidate(fake);
+    expect(fake.pending('session.ui.renderSite')).toBe(1);
+    expect(fake.invoked('session.ui.renderSite').at(-1)).toMatchObject({ component: 'TurnDuration' });
+  });
+
+  it('a bad request is no word on the place: it is said, and asked again at the next invalidate', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    attach(true);
+    render(<Line client={fake.client} component="Placed" instanceId="p-1" />);
+    await act(() => fake.fail('session.ui.renderSite', 'instanceId: Too big', 'invalid_input'));
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining('instanceId: Too big'));
+    invalidate(fake);
+    expect(fake.pending('session.ui.renderSite')).toBe(1);
+    warned.mockRestore();
+  });
+
+  it('an invalidate that names instances re-asks those alone, and lets the others’ answers in flight land', async () => {
+    attach(true);
+    render(<><Line client={fake.client} /><Line client={fake.client} instanceId="u2~turn" /></>);
+    act(() => invalidateSession(ID, [{ component: 'TurnDuration', instanceId: 'u1~turn' }, { component: 'TurnDuration', instanceId: 'not mounted' }]));
+    const answer = (text: string) => act(() => fake.reply('session.ui.renderSite', { tree: { type: 'Text', children: [text] }, props: {}, rewritten: false, hooked: true }));
+    await answer('stale');
+    await answer('two');
+    expect(screen.getByTestId('u1~turn').textContent).toBe('none');
+    expect(screen.getByTestId('u2~turn').textContent).toBe('two');
+    expect(fake.pending('session.ui.renderSite')).toBe(1);
+    await answer('one');
+    expect(screen.getByTestId('u1~turn').textContent).toBe('one');
+    act(() => fake.event('session.eventBatch', { appSessionId: ID, events: [{ id: `${ID}:L:12:0`, sessionId: 's', seq: 12, launchId: 'L', at: '2026-12-22T10:00:00.000Z', parentToolUseId: null, agentId: null, kind: 'plugin.invalidate', event: 'ui.render', instances: [{ component: 'TurnDuration', instanceId: 'u2~turn' }] } as never] }));
+    expect(fake.pending('session.ui.renderSite')).toBe(1);
+    expect(fake.invoked('session.ui.renderSite').at(-1)).toMatchObject({ instanceId: 'u2~turn' });
   });
 
   // Panel finding 2: the engine host leaving ready takes the session's status along (the shell's `engine.hostState`

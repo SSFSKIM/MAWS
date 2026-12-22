@@ -274,7 +274,7 @@ export function questionInput(row: RowOf<'question'>, turn: TurnState | undefine
   if (row.id === revealed) return null;
   const use = turn?.events.find((e) => e.kind === 'tool.use' && e.toolUseId === row.toolUseId);
   const metadata = object(object(use?.kind === 'tool.use' ? use.input : null).metadata);
-  return { instanceId: row.toolUseId, props: { tool: 'AskUserQuestion', questions: engineQuestionsOf(row.questions), ...(typeof metadata.source === 'string' && { metadataSource: metadata.source }) } };
+  return { instanceId: row.toolUseId, props: { tool: 'AskUserQuestion', tool_use_id: row.toolUseId, questions: engineQuestionsOf(row.questions), ...(typeof metadata.source === 'string' && { metadataSource: metadata.source }) } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

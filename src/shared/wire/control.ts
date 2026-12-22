@@ -399,10 +399,10 @@ export type GetBinaryVersionResponse = z.infer<typeof GetBinaryVersionResponseSc
 
 export interface UiViewportWire { columns: number; rows: number; isFullscreen?: boolean }
 export interface UiKeyedWire { plugin: string; key: string; top: number; bottom: number }
-export interface UiAttachRequest { surface: 'desktop'; client_id: string; viewport?: UiViewportWire; answers?: string[] }
+export interface UiAttachRequest { surface: 'desktop'; client_id: string; viewport?: UiViewportWire; answers?: string[]; draws?: string[] }
 export interface UiDetachRequest { client_id: string }
 export interface UiRenderRequest { surface: 'desktop'; client_id: string; component: string; instance_id: string; props: Record<string, unknown>; viewport?: UiViewportWire; content_rows?: number; keyed?: UiKeyedWire[] }
-export interface UiPressRequest { plugin: string; handle: number; key?: string; href?: string; surface: 'desktop'; client_id: string }
+export interface UiPressRequest { plugin: string; handle: number; key?: string; href?: string; press_id?: string; surface: 'desktop'; client_id: string }
 export interface UiInputRequest { plugin: string; handle: number; kind: 'change' | 'submit'; value: string; key?: string; component?: string; instance_id?: string; surface: 'desktop'; client_id: string }
 export interface UiSelectRequest { plugin: string; handle: number; value: string; key?: string; component?: string; instance_id?: string; surface: 'desktop'; client_id: string }
 export interface UiPanesRequest { client_id: string }
@@ -412,6 +412,13 @@ export interface UiCloseRequest { id: string; surface: 'desktop'; client_id: str
 export interface UiScrollRequest { component: string; instance_id: string; offset: number; by: number; body_rows: number; content_rows: number; keyed?: UiKeyedWire[]; surface: 'desktop'; client_id: string }
 export interface UiFocusRequest { component: string; instance_id: string; is_held: boolean; element: { plugin: string; key: string } | null; by: 'person' | 'auto'; surface: 'desktop'; client_id: string }
 export interface UiPromptEditRequest { text: string; cursor: number; key?: { key: string; ctrl?: true; shift?: true; meta?: true }; by: 'person' | 'app'; surface: 'desktop'; client_id: string }
+// Where a `Client` node sits (its address), and what happened in it (2.1.337's `ui_client_module`, `ui_client_press`,
+// `ui_message` and `ui_client_fault`). A press names no surface; a message under component `Theme` is a click on the backdrop.
+export interface UiClientAddressWire { plugin: string; component: string; instance_id: string; client: string; module: string }
+export interface UiClientModuleRequest { plugin: string }
+export interface UiClientPressRequest extends UiClientAddressWire { element: string; event: { type: string; kind?: string; value?: string } }
+export interface UiMessageRequest extends UiClientAddressWire { data: unknown; surface: 'desktop'; client_id: string }
+export interface UiClientFaultRequest extends UiClientAddressWire { phase: string; reason: string }
 
 export const UiAttachResponseSchema = z.looseObject({ surfaces: z.array(z.string()).optional() }); // `{surfaces:["desktop"]}`
 export const UiDetachResponseSchema = z.looseObject({ detached: z.boolean().optional(), surfaces: z.array(z.string()).optional() });
@@ -422,6 +429,7 @@ export const UiRenderResponseSchema = z.looseObject({
   rewritten: z.boolean().optional(),
   hooked: z.boolean().optional(),
   client_modules: z.record(z.string(), z.string()).optional(),
+  drawn_by: z.array(z.string()).optional(),
 });
 export type UiRenderResponse = z.infer<typeof UiRenderResponseSchema>;
 // `{handled:true, element:"press"}`, `{handled:false}` for a handle no element holds; input and select add `value`
@@ -431,6 +439,7 @@ export const UiInputResponseSchema = z.looseObject({ handled: z.boolean(), eleme
 export const UiPaneWireSchema = z.looseObject({
   id: z.string(), title: z.string(), plugin: z.string(),
   close_on_escape: z.boolean().optional(), hold_toasts: z.boolean().optional(), rows: z.number().int().optional(), columns: z.number().int().optional(),
+  placement: z.string().optional(), background_color: z.string().optional(),
 });
 export type UiPaneWire = z.infer<typeof UiPaneWireSchema>;
 export const UiPanesResponseSchema = z.looseObject({
@@ -444,17 +453,39 @@ export const UiCloseResponseSchema = z.looseObject({ closed: z.boolean() });
 // `{moved:true, offset:13}`; `follow_end` while the window still follows its end; `deny` says why nothing moved
 export const UiScrollResponseSchema = z.looseObject({ moved: z.boolean(), offset: z.number().int().optional(), deny: z.string().optional(), follow_end: z.boolean().optional() });
 export const UiFocusResponseSchema = z.looseObject({ moved: z.boolean(), element: z.looseObject({ plugin: z.string(), key: z.string() }).nullish(), deny: z.string().optional() });
-// `{text, cursor}`, the box as the engine adopted it (pass3/mods-surface-prompt-access seq 19); `runs` when a hook painted it
-export const UiPromptEditResponseSchema = z.looseObject({ text: z.string().optional(), cursor: z.number().optional(), runs: z.array(z.unknown()).optional() });
+// `{text, cursor}`, the box to show: the request's own or a hook's rewrite (pass3/mods-surface-prompt-access seq 19);
+// `decorations` when one painted it; `superseded` when a newer edit came first, this one never raised; `unheard` when no
+// hook hears `prompt.edit`, so the client may report less often until an answer without it or an invalidate
+const UiTextRunWireSchema = z.looseObject({
+  start: z.number().int().nonnegative(), end: z.number().int(), color: z.string().optional(), backgroundColor: z.string().optional(),
+  dimColor: z.boolean().optional(), bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(), strikethrough: z.boolean().optional(),
+});
+export type UiTextRunWire = z.infer<typeof UiTextRunWireSchema>;
+export const UiPromptEditResponseSchema = z.looseObject({ text: z.string().optional(), cursor: z.number().optional(), decorations: z.array(UiTextRunWireSchema).optional(), superseded: z.boolean().optional(), unheard: z.boolean().optional() });
+// The surface modules of a plugin; `reached`, the argument the element's own handler runs with (absent: a hook withheld
+// the press); `props`, the Client's next ones when a hook answered them
+export const UiClientModuleResponseSchema = z.looseObject({
+  plugin: z.string(), hash: z.string(), runtime: z.string(),
+  modules: z.array(z.looseObject({ module: z.string(), entry: z.string(), component: z.string() })),
+  limits: z.looseObject({ nodes: z.number(), depth: z.number(), chars: z.number(), values: z.number(), dataDepth: z.number() }),
+  files: z.array(z.looseObject({ key: z.string(), source: z.string() })),
+});
+export const UiClientPressResponseSchema = z.looseObject({ handled: z.boolean(), reached: z.record(z.string(), z.unknown()).optional() });
+export const UiMessageResponseSchema = z.looseObject({ handled: z.boolean(), props: z.unknown().optional() });
+export const UiClientFaultResponseSchema = z.looseObject({ handled: z.boolean() });
 
 // The engine's requests to a client whose attach named them under `answers`, each `{subtype, surface, client_id, …}`
 // (pass3/mods-surface-copy seq 19, mods-surface-prompt-access seq 22, 27, 36); unanswered for 5 s, the engine resolves
 // the plugin's call as refused (`no-clipboard`, the empty box, not filled, not shown).
-export const UiCopyRequestSchema = z.looseObject({ subtype: z.literal('ui_copy'), text: z.string(), plugin: z.string().optional() });
+export const UiCopyRequestSchema = z.looseObject({ subtype: z.literal('ui_copy'), text: z.string(), plugin: z.string().optional(), answers_press: z.string().optional() });
 export const UiPromptReadRequestSchema = z.looseObject({ subtype: z.literal('ui_prompt_read') });
-export const UiPromptFillRequestSchema = z.looseObject({ subtype: z.literal('ui_prompt_fill'), text: z.string(), mode: z.enum(['replace', 'append', 'insert']).optional() });
+export const UiPromptFillRequestSchema = z.looseObject({ subtype: z.literal('ui_prompt_fill'), text: z.string(), mode: z.enum(['replace', 'append', 'insert']).optional(), cursor: z.number().int().nonnegative().optional(), decorations: z.array(UiTextRunWireSchema).optional(), answers_press: z.string().optional() });
 export const UiPromptSuggestRequestSchema = z.looseObject({ subtype: z.literal('ui_prompt_suggest'), text: z.string() });
-export const SURFACE_REQUEST_SUBTYPES = ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_suggest'] as const;
+// `$.ui.selection`, asked of every client that named it, and `$.ui.view`: an agent's transcript (the `task_id` of its
+// task), or the main conversation where `agent_id` is absent, asked only of the client whose press raised it
+export const UiReadSelectionRequestSchema = z.looseObject({ subtype: z.literal('ui_read_selection') });
+export const UiViewRequestSchema = z.looseObject({ subtype: z.literal('ui_view'), plugin: z.string().optional(), agent_id: z.string().optional(), answers_press: z.string().optional() });
+export const SURFACE_REQUEST_SUBTYPES = ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_suggest', 'ui_read_selection', 'ui_view'] as const;
 export type SurfaceRequestSubtype = (typeof SURFACE_REQUEST_SUBTYPES)[number];
 export const isSurfaceRequest = (subtype: string): subtype is SurfaceRequestSubtype => (SURFACE_REQUEST_SUBTYPES as readonly string[]).includes(subtype);
 // R2 end

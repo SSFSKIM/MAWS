@@ -60,12 +60,13 @@ const schemas = {
   // UX wave U2b (the execution document, §E): a thought is drawn through the site with `isSummary`, as the engine draws one
   // (`cli.pretty.js` of 2.1.322, line 923794; check 1's C2 recorded the site taking it from a surface)
   AssistantMessage: z.strictObject({ text: z.string(), isFirstOfReply: z.boolean(), isSummary: z.boolean().optional(), ...viewport }),
-  ToolUse: CallSchema.extend({ tool_use_id: z.string(), ...viewport }),
-  ToolResult: z.strictObject({ tool_use_id: z.string(), tool: z.string(), output: z.unknown(), isErrored: z.boolean(), ...viewport }),
-  ToolGroup: z.strictObject({ calls: z.array(CallSchema), isActive: z.boolean(), isExpanded: z.boolean(), ...viewport }),
+  // `isExpanded` on a call and its result, `isCallsOnly` on a group: absent where the surface does not say
+  ToolUse: CallSchema.extend({ tool_use_id: z.string(), isExpanded: z.boolean().optional(), ...viewport }),
+  ToolResult: z.strictObject({ tool_use_id: z.string(), tool: z.string(), output: z.unknown(), isErrored: z.boolean(), isExpanded: z.boolean().optional(), ...viewport }),
+  ToolGroup: z.strictObject({ calls: z.array(CallSchema), isActive: z.boolean(), isExpanded: z.boolean(), isCallsOnly: z.boolean().optional(), ...viewport }),
   CommandOutput: z.strictObject({ command: z.string(), args: z.string(), text: z.string(), isErrored: z.boolean(), ...viewport }),
   AskUserQuestion: z.strictObject({
-    tool: z.string(), metadataSource: z.string().optional(),
+    tool: z.string(), metadataSource: z.string().optional(), tool_use_id: z.string().optional(),
     questions: z.array(QuestionSchema).min(1).max(4).refine((questions) => new Set(questions.map((question) => question.question)).size === questions.length),
   }),
 } satisfies Record<TranscriptSite, z.ZodType>;
@@ -82,11 +83,11 @@ export interface TurnDurationProps { word: string; durationMs: number; isExpande
 const READ_ONLY: { [C in TranscriptSite]: readonly (keyof TranscriptProps[C])[] } = {
   UserMessage: ['origin', 'isExpanded', 'task', 'from', 'onScreen'],
   AssistantMessage: ['isSummary', 'onScreen'],
-  ToolUse: ['tool_use_id', 'onScreen'],
-  ToolResult: ['tool_use_id', 'tool', 'isErrored', 'onScreen'],
-  ToolGroup: ['onScreen'],
+  ToolUse: ['tool_use_id', 'isExpanded', 'onScreen'],
+  ToolResult: ['tool_use_id', 'tool', 'isErrored', 'isExpanded', 'onScreen'],
+  ToolGroup: ['isCallsOnly', 'onScreen'],
   CommandOutput: ['command', 'args', 'isErrored', 'onScreen'],
-  AskUserQuestion: [],
+  AskUserQuestion: ['tool_use_id'],
 };
 
 // Immutable structured props contain scalar fields only. Compare by value, not JSON key order,

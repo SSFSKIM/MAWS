@@ -7,10 +7,11 @@
 // never marks its site unhooked (the invalidate may say a plugin hooks it now), so the re-ask it queued still runs. The
 // answers live in a small store React reads; the bookkeeping is module state. UX wave U2b (the execution document, §E
 // and §F): a site the wire's closed set does not name (`RENDER_SITE_ONLY`: the turn's line) is asked through
-// `session.ui.renderSite`; an engine host of an earlier build answers `unknown_command`, after which that session's such
-// sites are drawn as MAWS's own without asking again until its surface goes.
+// `session.ui.renderSite`; an engine host of an earlier build answers `unknown_command`, or refuses the one site its list
+// lacks (`placesRefused`), after which that session's such sites are drawn as MAWS's own without asking again until its
+// surface goes. The mod client repair's U2: an invalidate that names instances re-asks those alone.
 import { create } from 'zustand';
-import { isRenderSiteOnly, type AskedSite, type RenderAnswer, type SurfaceGeometry, type SurfaceViewport } from '@shared/engine/surface';
+import { isRenderSiteOnly, placesRefused, type AskedSite, type RenderAnswer, type SurfaceGeometry, type SurfaceViewport } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { remoteUnavailableOf } from '../lane-b/remote-unavailable'; // P5 O7 M8
@@ -38,6 +39,7 @@ interface Entry extends SiteAddress {
   geometry?: SurfaceGeometry;
   inFlight: boolean;
   again: boolean; // asked while in flight: ask once more when it lands
+  stale: number; // invalidations that named this instance
   mounts: number;
 }
 
@@ -53,7 +55,7 @@ export const useSurfaceAnswers = create<SurfaceAnswers>()(() => ({ answers: new 
 const entries = new Map<string, Entry>();
 const generations = new Map<AppSessionId, number>(); // invalidations seen per session
 const generationOf = (appSessionId: AppSessionId): number => generations.get(appSessionId) ?? 0;
-const renderSiteUnknown = new Set<AppSessionId>(); // UX wave U2b: sessions whose engine host answered `unknown_command` to `session.ui.renderSite`
+const sitesRefused = new Map<AppSessionId, ReadonlySet<AskedSite>>(); // the sites a session's engine host has said `session.ui.renderSite` does not ask there
 const NATIVE = (props: Record<string, unknown>): SiteAnswer => ({ tree: null, hooked: false, props, rewritten: false });
 
 const propsKeyOf = (props: Record<string, unknown>, viewport: SurfaceViewport | undefined): string => JSON.stringify([props, viewport ?? null]);
@@ -83,34 +85,36 @@ async function ask(key: string): Promise<void> {
   // hooked it (the stock rendering), nothing asked. UX wave U2b: nor `session.ui.renderSite`, nor by a host that has
   // said it does not know it.
   const named = isRenderSiteOnly(entry.component);
-  if (remoteUnavailableOf(entry.appSessionId, named ? 'session.ui.renderSite' : 'session.ui.render') !== null || (named && renderSiteUnknown.has(entry.appSessionId))) {
+  if (remoteUnavailableOf(entry.appSessionId, named ? 'session.ui.renderSite' : 'session.ui.render') !== null || sitesRefused.get(entry.appSessionId)?.has(entry.component)) {
     store(key, NATIVE(entry.props));
     return;
   }
   entry.inFlight = true;
   entry.again = false;
-  const { appSessionId, component, instanceId, props, propsKey, viewport } = entry;
+  const { appSessionId, component, instanceId, props, propsKey, viewport, stale } = entry;
   const generation = generationOf(appSessionId);
+  const current = () => generation === generationOf(appSessionId) && stale === entry.stale;
   const input = { appSessionId, instanceId, props, ...entry.geometry, ...(viewport && { viewport }) };
   const result = isRenderSiteOnly(component) ? await entry.client.invoke('session.ui.renderSite', { ...input, component }) : await entry.client.invoke('session.ui.render', { ...input, component });
   entry.inFlight = false;
   if (entries.get(key) !== entry) return; // unmounted meanwhile
-  if (!result.ok && named && result.error.code === 'unknown_command') {
-    // UX wave U2b: an engine host of an earlier build; the site draws MAWS's own, always, and so does every such site
-    // of the session's
-    renderSiteUnknown.add(appSessionId);
+  const refused = !result.ok && isRenderSiteOnly(component) ? placesRefused(component, result.error) : [];
+  if (refused.length > 0) {
+    // UX wave U2b: an engine host of an earlier build; the site draws MAWS's own, always, and so does every other it
+    // does not ask
+    sitesRefused.set(appSessionId, new Set([...(sitesRefused.get(appSessionId) ?? []), ...refused]));
     store(key, NATIVE(props));
   } else if (result.ok) {
     // A response belongs to the process, invalidation and props that asked it. Old props may still tell us
     // whether the component is hooked, but may never replace a newer row's drawing.
-    if (generation === generationOf(appSessionId)) {
+    if (current()) {
       useSurfaceAnswers.setState((s) => ({ hooked: new Map(s.hooked).set(hookKey(appSessionId, component), result.value.hooked) }));
       if (propsKey === entry.propsKey) store(key, { ...answerOf(result.value), asked: props });
     }
   } else {
     console.warn(`[engine-surface] ${component} ${instanceId} not drawn: ${result.error.message}`);
     // A failed/timed-out ask is settled, not still pending. Keep hook knowledge so a later invalidate retries.
-    if (generation === generationOf(appSessionId) && propsKey === entry.propsKey) store(key, { tree: null, hooked: true, props, rewritten: false });
+    if (current() && propsKey === entry.propsKey) store(key, { tree: null, hooked: true, props, rewritten: false });
   }
   if (entry.again) void ask(key);
 }
@@ -121,7 +125,7 @@ export function retainSite(client: MawsBridge, address: SiteAddress): () => void
   const key = siteKey(address);
   let entry = entries.get(key);
   if (!entry) {
-    entry = { ...address, client, props: {}, propsKey: '', viewport: undefined, inFlight: false, again: false, mounts: 0 };
+    entry = { ...address, client, props: {}, propsKey: '', viewport: undefined, inFlight: false, again: false, stale: 0, mounts: 0 };
     entries.set(key, entry);
   }
   entry.mounts += 1;
@@ -149,8 +153,20 @@ export function setSiteProps(address: SiteAddress, props: Record<string, unknown
 }
 
 // The engine says every tree it drew for the session may be stale: every mounted instance of it is asked again, and
-// sites answered unhooked may be hooked now.
-export function invalidateSession(appSessionId: AppSessionId): void {
+// sites answered unhooked may be hooked now. With `instances`, that is true of those alone.
+export function invalidateSession(appSessionId: AppSessionId, instances?: readonly { component: string; instanceId: string }[]): void {
+  if (instances) {
+    const named = new Set(instances.map(({ component }) => hookKey(appSessionId, component as AskedSite)));
+    useSurfaceAnswers.setState((s) => ({ hooked: new Map([...s.hooked].filter(([key, hooked]) => !named.has(key) || hooked)) }));
+    for (const { component, instanceId } of instances) {
+      const key = siteKey({ appSessionId, component: component as AskedSite, instanceId });
+      const entry = entries.get(key);
+      if (!entry) continue;
+      entry.stale += 1;
+      void ask(key);
+    }
+    return;
+  }
   generations.set(appSessionId, generationOf(appSessionId) + 1);
   useSurfaceAnswers.setState((s) => ({ hooked: new Map([...s.hooked].filter(([key, hooked]) => !key.startsWith(`${appSessionId}\u0000`) || hooked)) }));
   for (const [key, entry] of entries) if (entry.appSessionId === appSessionId) void ask(key);
@@ -161,7 +177,7 @@ export function invalidateSession(appSessionId: AppSessionId): void {
 export function forgetSession(appSessionId: AppSessionId): void {
   const prefix = `${appSessionId}\u0000`;
   generations.delete(appSessionId);
-  renderSiteUnknown.delete(appSessionId); // a later attach may be to another engine host
+  sitesRefused.delete(appSessionId); // a later attach may be to another engine host
   for (const [key, entry] of entries) if (entry.appSessionId === appSessionId) entries.delete(key);
   useSurfaceAnswers.setState((s) => ({
     answers: new Map([...s.answers].filter(([key]) => !key.startsWith(prefix))),
@@ -170,16 +186,16 @@ export function forgetSession(appSessionId: AppSessionId): void {
 }
 
 // UX wave U2b (panel finding 2): the session's surface went without a word of its own (its engine host left ready, which
-// takes its status along): its host's `unknown_command` was that host's, and a later attach may be to another.
+// takes its status along): its host's refusals were that host's, and a later attach may be to another.
 export function forgetRenderSiteRefusal(appSessionId: AppSessionId): void {
-  renderSiteUnknown.delete(appSessionId);
+  sitesRefused.delete(appSessionId);
 }
 
 // Tests.
 export function resetSurfaceRegistry(): void {
   entries.clear();
   generations.clear();
-  renderSiteUnknown.clear();
+  sitesRefused.clear();
   useSurfaceAnswers.setState({ answers: new Map(), hooked: new Map() });
 }
 
