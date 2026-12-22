@@ -149,24 +149,19 @@ export function sayArchived(id: AppSessionId, title: string): void {
 const isCompleted = (id: AppSessionId): boolean => placesStore.getState().of.get(id)?.placed.place === 'completed';
 
 /**
- * Archives the session at once where nothing of it is live. While it runs or may run, or where the service finds a live
- * process this window took to be at rest, the existing sheet asks first: archiving ends that process. A session drawn as
- * completed is archived only once the completion is made and still holds.
+ * Archives the session at once, its process with it, where nothing is under way in it. Where something is, or that cannot
+ * be told, the sheet asks first: the engine host decides, in the step that ends the process. A session drawn as completed
+ * is archived only once the completion is made and still holds.
  */
 export async function archive(id: AppSessionId): Promise<boolean> {
   const title = titleOf(id);
   const completed = isCompleted(id);
   const pending = underway.get(id);
   if (pending !== undefined && (!(await pending) || (completed && !isCompleted(id)))) return false;
-  const ask = () => {
-    openDialog({ kind: 'archive', appSessionId: id });
-    return false;
-  };
-  if (inputOf(id)?.running !== false) return ask();
-  const answer = await archiveSession(id, { onlyIfIdle: true });
+  const answer = await archiveSession(id, { unlessWorking: true });
   if (!('archived' in answer)) {
-    if (answer.live) return ask();
-    fail('error' in answer ? answer.error : answer.skipped);
+    if (answer.live) openDialog({ kind: 'archive', appSessionId: id });
+    else fail('error' in answer ? answer.error : answer.skipped);
     return false;
   }
   sayArchived(id, title);

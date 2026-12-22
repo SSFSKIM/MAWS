@@ -884,6 +884,22 @@ describe('session service', () => {
       expect(h.host.calledWith('session.stop')).toEqual([]);
       expect(h.index.sessions.get(resumed.appId)!.archived).toBe(false);
     });
+
+    it('unlessWorking ends a process that only waits with the archive, and stops nothing where the engine host finds work', async () => {
+      h.trustDirectory(h.work);
+      const { appId } = h.index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xa4), directory: h.work })).record;
+      await h.service.startSession(appId, { message: null, options: {} });
+      await h.settled(appId);
+      const live = h.host.table.get(appId)!;
+      h.host.setStatus({ ...live, keepAlive: ['background_tasks'] });
+      expect(await h.service.archive(appId, { unlessWorking: true })).toEqual({ status: 'skipped_live', holder: { kind: 'self' } });
+      expect(h.index.sessions.get(appId)!.archived).toBe(false);
+      expect(h.host.table.get(appId)!.process).toBe('ready');
+      h.host.setStatus({ ...live, keepAlive: [] });
+      expect(await h.service.archive(appId, { unlessWorking: true })).toEqual({ archived: true });
+      expect(h.host.calledWith('session.stop')).toEqual([1, 2].map(() => ({ appSessionId: appId, reason: 'archive', ifIdle: true })));
+      expect(h.index.sessions.get(appId)!.archived).toBe(true);
+    });
   });
 
   // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3 "Guards" and phase 1): custody is held for

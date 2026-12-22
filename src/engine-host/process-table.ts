@@ -57,7 +57,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { BudgetState } from '@shared/ipc/schema/engine';
 import type { ClientRef } from '@shared/ipc/client'; // P5 O2 M2
-import { defaultBudgetKiB, evaluate, EXITED_ROWS_MAX, type BudgetPolicy, type BudgetVerdict } from './budget';
+import { defaultBudgetKiB, evaluate, EXITED_ROWS_MAX, onlyWaits, type BudgetPolicy, type BudgetVerdict } from './budget';
 import type { ReleaseTarget, ReleaseVerdict } from './release-gate'; // MAWS #974
 import type { AdoptedEngine, AdoptedHome } from './adopted-home'; // MAWS #1131
 import { IdleRelease, type IdleReleasePolicy, type InterestAttention } from './idle-release'; // P5 O2 M2; M14: InterestAttention
@@ -803,6 +803,14 @@ export class ProcessTable {
       if (this.asking.get(session) === asked) this.asking.delete(session);
     });
     return asked;
+  }
+
+  // Whether archiving the session now would end nothing but its process: read at once with the process tree afresh, so the
+  // caller stops it in the same step (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Stored state").
+  onlyWaits(session: EngineSession): boolean {
+    if (session.lifecycle === 'exited') return true;
+    this.descendantsNow(session);
+    return onlyWaits(session.status());
   }
 
   // MAWS #974: the person archived or deleted the session (`session.stop`, archive). A mark sminos may still be making
