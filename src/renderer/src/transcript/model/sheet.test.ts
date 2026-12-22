@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SheetDelivery } from '@shared/sheet/delivery';
+import { ASYNC_RESULT } from '@shared/sheet/form';
 import { isPersistentRow, rowsOf, withAllExpanded } from './derive';
 import { rowId } from './keys';
 import { applyEvents, createState } from './reduce';
@@ -212,5 +213,77 @@ describe('a sheet call’s row, from the transcript alone', () => {
     expect(folded.filter((row) => row.kind === 'sheet').map((row) => row.id)).toEqual([rowId.sheet(tool('toolu_three')), rowId.sheet(tool('toolu_withdraw'))]);
     expect(isPersistentRow(sheetOf(b, 'toolu_three'))).toBe(true);
     expect(serializeRows([sheetOf(b, 'toolu_three')])).toBe('Asked 3 questions\n- q4 **Clash rule** Which one should the import keep?\n- q5 **Notices** Which notices should the printed sheet carry?\n- q6 **Season dates** → Withdrawn');
+  });
+});
+
+// The tool answers a call in either of its forms, whichever of the two tools serves (doperpowers PR 967): the result says
+// which one did, and the row is that one's.
+describe('a call in the form of the tool that did not answer it', () => {
+  const TODAY = { questions: THREE.ask.map((asked) => ({ options: [], multiSelect: false, ...asked })) };
+  const CHANGE = "This session's questions now go on the question sheet: this call returned at once; the answers reach you in a later message, so go on with what does not depend on them.";
+  const NO_SHEET = 'This session has no question sheet now: its questions have no ids, and none can be revised or withdrawn.';
+  const questions = (b: Builder) => rows(b).filter((row): row is Extract<Row, { kind: 'question' }> => row.kind === 'question');
+
+  it('today’s form, answered by the sheet, is the sheet call’s row through a revise, an answer and a withdrawal, and no question row', () => {
+    const drawn = (input: unknown, result: string) => {
+      const b = builder();
+      call(b, 'toolu_asked', input, result);
+      call(b, 'toolu_revise', { ask: [entry('Which notices, in what order?', { id: 'q5', header: 'Notices', options: options('Tides', 'Works') })], withdraw: ['q6'] }, 'Revised q5 (revision 2). Withdrew q6.');
+      delivered(b, 'u-answer', [block({ answered: [answer('q4', 1, [2])] })]);
+      expect(questions(b)).toEqual([]);
+      return sheets(b);
+    };
+    const crossed = drawn(TODAY, `Added q4, q5, q6.\n${CHANGE}`);
+    expect(crossed).toEqual(drawn(THREE, 'Added q4, q5, q6.'));
+    expect(lines(crossed[0]!)).toEqual([['q4', 'here', 'Keep the longer route'], ['q5', 'revised_below', null], ['q6', 'here', 'withdrawn']]);
+    expect(sheetHead(crossed[0]!)).toBe('Asked 3 questions');
+  });
+
+  it('today’s form draws no row in the moment before its result says who answered, then one; a form waiting on the person, a call that waits, and a turn that ended without the result draw the question', () => {
+    const asked = (input: Record<string, unknown>) => {
+      const b = builder();
+      b.turn('u1');
+      b.toolUse('toolu_asked', TOOL, input);
+      return b;
+    };
+    const b = asked(TODAY);
+    expect([...questions(b), ...sheets(b)]).toEqual([]);
+    const state = withAllExpanded(reduce(b));
+    expect(rowsOf({ ...state, ui: { ...state.ui, waitingForms: new Set([tool('toolu_asked')]) } }).filter((row) => row.kind === 'question')).toHaveLength(1);
+    b.result('toolu_asked', `Added q4, q5, q6.\n${CHANGE}`);
+    expect([questions(b).length, sheets(b).length]).toEqual([0, 1]);
+    const today = asked(TODAY);
+    today.result('toolu_asked', ASYNC_RESULT);
+    expect([questions(today).length, sheets(today).length]).toEqual([1, 0]);
+    expect(questions(asked({ ...TODAY, async: false }))).toHaveLength(1);
+    const ended = asked(TODAY);
+    ended.end(['u1']);
+    expect(questions(ended)).toHaveLength(1);
+  });
+
+  it('today’s form, denied under the sheet, stays a question row with its refusal', () => {
+    const b = builder();
+    call(b, 'toolu_denied', TODAY, '<tool_use_error>InputValidationError: AskUserQuestion failed</tool_use_error>', { isError: true });
+    expect(sheets(b)).toEqual([]);
+    expect(questions(b)).toMatchObject([{ error: 'InputValidationError: AskUserQuestion failed' }]);
+  });
+
+  it('the sheet’s form, answered by today’s tool, is its question row, which its delivery answers by the words it asked', () => {
+    const b = builder();
+    const input = { ask: [entry('Two are free. Which port?', { context: 'Two are free.', options: [{ label: '80', recommended: true }, { label: '8080' }] }), entry('In words?'), entry('Which parts?', { header: 'Parts', options: options('A', 'B') })] };
+    call(b, 'toolu_asked', input, `${ASYNC_RESULT}\n${NO_SHEET}\nNot asked: entry 2, it has no options, and a question takes 2 to 4 here; ask it so, or in your own text.`);
+    expect(sheets(b)).toEqual([]);
+    const port = 'Two are free.\n\nTwo are free. Which port?';
+    expect(questions(b)).toMatchObject([{ id: rowId.question(tool('toolu_asked')), answers: null, error: null, questions: [{ question: port, header: 'Which port?', options: [{ label: '80 (Recommended)' }, { label: '8080' }] }, { question: 'Which parts?', header: 'Parts' }] }]);
+    b.emit('user.message', { messageUuid: uuid('u-answer'), content: 'The human responded.', isReplay: false, isSynthetic: true, origin: 'task-notification', bash: null, arrival: [{ class: 'answer', tool: 'sminos', call: 'toolu_asked', summary: `Your questions have been answered: "${port}"="80 (Recommended)", "Which parts?"="B". You can now continue with these answers in mind.`, answers: null, dismissed: false }] });
+    expect(questions(b)[0]!.answers).toEqual({ [port]: '80 (Recommended)', 'Which parts?': 'B' });
+    expect(rows(b).flatMap((row) => (row.kind === 'notice' ? [row.text] : []))).toEqual(['answered: Which port? → 80 (Recommended) · Parts → B']);
+  });
+
+  it('the sheet’s form, of which today’s tool asked nothing, says so on each entry, and why', () => {
+    const b = builder();
+    call(b, 'toolu_asked', { ask: [entry('In words?')], withdraw: ['q4'] }, `Nothing asked.\n${NO_SHEET}\nNot asked: entry 1, it has no options.\nNot done: q4 stands as it was.`);
+    expect(questions(b)).toEqual([]);
+    expect(sheetOf(b, 'toolu_asked')).toMatchObject({ state: 'nothing', withdrew: [], notDone: 'Not asked: entry 1, it has no options. Not done: q4 stands as it was.', lines: [{ id: null, place: 'refused' }] });
   });
 });

@@ -43,6 +43,8 @@ import { headRole, opensTurn } from './head'; // UX wave U3; U4a
 import { NOTICE } from './copy'; // UX wave U3
 import { SHEET_ROW, sheetDeliveryWords } from './copy'; // the question sheet's C3 M5; C5, the ring's words
 import { isSheetUse, sheetRowOf } from './sheet'; // the question sheet's C3 M5
+import { isSheetCall } from '@shared/sheet/call'; // the tool's two forms, and which of the two answered
+import { askedOfSheetCall, maySheetAnswer } from '@shared/sheet/form';
 import { isSheetRing, sheetDeliveriesOf } from '@shared/engine/arrival-schema'; // the question sheet's C3 M5; C5, the ring
 import { answeredWords } from './answered'; // UX wave U3
 import { INTERRUPT_CUT, parseInterruptCut } from '@shared/lane-a/interrupt-cut'; // P5 O9
@@ -328,7 +330,6 @@ type Item =
   | { kind: 'subagents'; group: SubagentGroup }
   | { kind: 'steer'; row: RowOf<'user'> } // a prompt folded into this turn: a persistent row at its delivery position (W1)
   | { kind: 'ask' | 'delivery'; toolUseId: ToolUseId } // E1: a `maws` call's row, filled once its result and events are seen
-  | { kind: 'sheet'; toolUseId: ToolUseId } // the question sheet's C3 M5: a call in the sheet's form, filled once its result is seen
   | { kind: 'later'; row: () => Row } // E7: a message or listing row, filled once the turn's results and agents are known
   | { kind: 'artifact'; toolUseId: ToolUseId } // E2: as E1's, for an artifact call
   | { kind: 'browser_action'; toolUseId: ToolUseId } // E4c: as E2's, for a browser tool call
@@ -339,7 +340,7 @@ type Item =
 type CallQuestions = (call: string) => ReadonlyArray<{ question: string; header?: string }> | null;
 
 interface SubagentGroup { id: RowId; at: string; apiMessageId: string | null; refs: SubagentRef[]; statuses: Map<TaskId, SubagentStatus>; lastTool: Map<TaskId, string | null>; phases: Map<TaskId, string> /* a workflow's phase, by its own task */; ended: boolean /* P5 O9: made before the session's process exited (TurnState.agentsEndedAt) */ }
-interface Pending { kind: 'question' | 'plan'; use: Event<'tool.use'>; answers: Record<string, string> | null; outcome: RowOf<'plan'>['outcome']; feedback: string | null; requestId: RequestId | null; error: string | null /* E1: the engine's refusal */ }
+interface Pending { kind: 'question' | 'plan'; use: Event<'tool.use'>; result?: Event<'tool.result'> /* a question's: what today's tool asked of a call in the sheet's form (questionsOfCall) */; answers: Record<string, string> | null; outcome: RowOf<'plan'>['outcome']; feedback: string | null; requestId: RequestId | null; error: string | null /* E1: the engine's refusal */ }
 
 // E1 start: what a turn's events say about one `ask` call (its capsule) and one `send_file` call (its delivery row). The
 // call opens the record; its tool result and the `maws.*` events the host's journal adds refine it; the disk path, which
@@ -682,11 +683,10 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         } else if (presentation === 'message') { // P4-R7: a cell's record too, for the call that turns out refused
           messageCalls.set(event.toolUseId, { use: event, result: null, safeguard: 'not_evaluated', elapsedSeconds: 0, humanDecision: false, backgroundTaskId: null, backgroundDone: false });
           items.push({ kind: 'message', toolUseId: event.toolUseId });
-        } else if (isSheetUse(event)) { // the question sheet's C3 M5 (§I, S9): a call in the sheet's form is no question row
-          sheetCalls.set(event.toolUseId, { use: event, result: null });
-          items.push({ kind: 'sheet', toolUseId: event.toolUseId });
         } else {
-          pendingRows.set(event.toolUseId, { kind: presentation, use: event, answers: null, outcome: null, feedback: null, requestId: null, error: null });
+          // the question sheet's C3 M5 (§I, S9): a call the sheet answers is no question row; its result settles which it is
+          if (isSheetUse(event, null)) sheetCalls.set(event.toolUseId, { use: event, result: null });
+          else pendingRows.set(event.toolUseId, pendingOf(presentation, event));
           items.push({ kind: 'request', toolUseId: event.toolUseId });
         }
         break;
@@ -700,13 +700,20 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         if (group && ref && event.isError) group.statuses.set(ref.taskId, 'finished_with_errors');
         const agentId = record(event.structured).agentId;
         if (typeof agentId === 'string') agentIds.set(event.toolUseId, agentId as AgentId);
+        // the question sheet's C3 M5: either form of the tool may have been answered by the other's (`isSheetAnswered`), so the
+        // result says whether the call is the sheet's, whatever its input's form said before
+        const question = sheetCalls.get(event.toolUseId)?.use ?? pendingRows.get(event.toolUseId)?.use;
+        if (question !== undefined && isSheetUse(question, event)) {
+          pendingRows.delete(event.toolUseId);
+          sheetCalls.set(event.toolUseId, { use: question, result: event });
+        } else if (sheetCalls.delete(event.toolUseId)) pendingRows.set(event.toolUseId, pendingOf('question', question!));
         const pending = pendingRows.get(event.toolUseId);
+        if (pending?.kind === 'question') pending.result = event;
         // DC9 start: the ask mod's tool keeps no structured answers, so they are read from its result's text, where the
         // human's decline is the engine's refusal inside `<tool_use_error>`: an empty answer map (Skipped), not an error
         const askMod = pending !== undefined && isAskModTool(pending.use.toolName);
         if (askMod && pending.answers === null) {
-          const questions = record(pending.use.input).questions;
-          pending.answers = askModAnswers(Array.isArray(questions) ? questions.map(record).map((q) => ({ question: str(q.question) })) : [], event);
+          pending.answers = askModAnswers(questionsOfCall(pending.use, event), event);
         }
         // DC9 end
         if (pending?.kind === 'question' && pending.answers === null && !askMod /* DC9 */) {
@@ -729,8 +736,6 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         if (artifact) resultOfArtifact(artifact, event);
         const browserAction = browserActions.get(event.toolUseId); // E4c
         if (browserAction) browserAction.result = event;
-        const sheetCall = sheetCalls.get(event.toolUseId); // the question sheet's C3 M5
-        if (sheetCall) sheetCall.result = event;
         break;
       }
       case 'tool.safeguard': {
@@ -962,7 +967,9 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         break;
       }
       case 'request': {
-        const row = requestOrHistoricalRow(pendingRows.get(item.toolUseId)!, turn.id, state);
+        const sheetCall = sheetCalls.get(item.toolUseId); // the question sheet's C3 M5
+        const pending = pendingRows.get(item.toolUseId);
+        const row = sheetCall !== undefined ? sheetRowOf(sheetCall.use, sheetCall.result, turn.id, state?.index.sheet ?? null) : pending === undefined || isUnsettled(pending, turn, state) ? null : requestOrHistoricalRow(pending, turn.id, state);
         if (row) resolved.push({ kind: 'row', row });
         break;
       }
@@ -974,11 +981,6 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         resolved.push({ kind: 'row', row: deliveryRow(deliveries.get(item.toolUseId)!, turn.id, context) });
         break;
       // E1 end
-      case 'sheet': { // the question sheet's C3 M5
-        const call = sheetCalls.get(item.toolUseId)!;
-        resolved.push({ kind: 'row', row: sheetRowOf(call.use, call.result, turn.id, state?.index.sheet ?? null) });
-        break;
-      }
       case 'later': // E7
         resolved.push({ kind: 'row', row: item.row() });
         break;
@@ -1356,15 +1358,33 @@ function subagentRow(group: SubagentGroup, turnId: TurnId, exited: boolean): Row
   return { id: group.id, turnId, at: group.at, kind: 'subagent', agents: group.refs, sentence, status, ...phases, ...(exited && { exited: true as const }), overflow: Math.max(0, group.refs.length - 4) };
 }
 
+const pendingOf = (kind: Pending['kind'], use: Event<'tool.use'>): Pending => ({ kind, use, answers: null, outcome: null, feedback: null, requestId: null, error: null });
+
+/**
+ * A call in today's form whose tool is not known yet: running, asking without waiting (the default, answered at once),
+ * with no form for the person. The sheet may answer it, a different row, so none is drawn until its result says which.
+ */
+function isUnsettled(pending: Pending, turn: TurnState, state: TranscriptState | null): boolean {
+  const { use, result } = pending;
+  return turn.state === 'open' && result === undefined && !isSheetCall(use.input) && maySheetAnswer(use.toolName, use.input) && record(use.input).async !== false && state?.ui.waitingForms?.has(use.toolUseId) !== true;
+}
+
+/** The questions a question call asked: its input's, or, where today's tool answered a call in the sheet's form, those it made of it. */
+function questionsOfCall(use: Event<'tool.use'>, result: Event<'tool.result'> | undefined): RowOf<'question'>['questions'] {
+  if (isSheetCall(use.input)) return result === undefined ? [] : askedOfSheetCall(use.input, resultText(result.content));
+  const { questions } = record(use.input);
+  return Array.isArray(questions) ? questions.map(record).map((q) => ({
+    question: str(q.question), header: str(q.header), multiSelect: q.multiSelect === true,
+    options: Array.isArray(q.options) ? q.options.map(record).map((o) => ({ label: str(o.label), description: typeof o.description === 'string' ? o.description : null, preview: typeof o.preview === 'string' ? o.preview : null })) : [],
+  })) : [];
+}
+
 function requestOrHistoricalRow(pending: Pending, turnId: TurnId, state: TranscriptState | null): Row | null {
   const { use } = pending;
   const input = record(use.input);
   const waiting = state?.ui.waitingForms?.has(use.toolUseId) === true ? { waiting: true as const } : {}; // UX wave U1b (§B, rule 2)
   if (pending.kind === 'question') {
-    const questions = Array.isArray(input.questions) ? input.questions.map(record).map((q) => ({
-      question: str(q.question), header: str(q.header), multiSelect: q.multiSelect === true,
-      options: Array.isArray(q.options) ? q.options.map(record).map((o) => ({ label: str(o.label), description: typeof o.description === 'string' ? o.description : null, preview: typeof o.preview === 'string' ? o.preview : null })) : [],
-    })) : [];
+    const questions = questionsOfCall(use, pending.result);
     // UX wave U1b (§B, the answer's join): an asynchronous question's own result answers nothing; its delivery, joined
     // by the call wherever it landed, reads as the blocking call's result would (a refusal: a decline, an empty map)
     const delivered = pending.answers === null ? state?.index.answers.get(use.toolUseId) : undefined;
@@ -1676,8 +1696,8 @@ function callQuestions(turn: TurnState | null, state: TranscriptState | null, ca
   const owner = turn?.events.some((event) => event.kind === 'tool.use' && event.toolUseId === call) ? turn : state?.turns.get(state.index.toolUses.get(call) ?? ('' as TurnId));
   const use = owner?.events.find((event): event is Event<'tool.use'> => event.kind === 'tool.use' && event.toolUseId === call);
   if (use === undefined) return null;
-  const questions = record(use.input).questions;
-  return Array.isArray(questions) ? questions.map(record).filter((q) => typeof q.question === 'string').map((q) => ({ question: str(q.question), header: str(q.header) })) : [];
+  const result = owner?.events.find((event): event is Event<'tool.result'> => event.kind === 'tool.result' && event.toolUseId === call);
+  return questionsOfCall(use, result).filter((q) => q.question !== '');
 }
 
 // UX wave U3 (decision 10); U1c: the consents an "Approve and retry" message carries, in order, for its rows.
