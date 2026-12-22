@@ -891,13 +891,18 @@ describe('session service', () => {
       await h.service.startSession(appId, { message: null, options: {} });
       await h.settled(appId);
       const live = h.host.table.get(appId)!;
-      h.host.setStatus({ ...live, keepAlive: ['background_tasks'] });
+      h.host.reserve(appId, { ...live, keepAlive: ['background_tasks'] });
       expect(await h.service.archive(appId, { unlessWorking: true })).toEqual({ status: 'skipped_live', holder: { kind: 'self' } });
       expect(h.index.sessions.get(appId)!.archived).toBe(false);
       expect(h.host.table.get(appId)!.process).toBe('ready');
-      h.host.setStatus({ ...live, keepAlive: [] });
+      h.host.reserve(appId, { ...live, keepAlive: [] });
+      h.host.stopExits = false; // it may still run: nothing is hidden until its end is known
+      expect(await h.service.archive(appId, { unlessWorking: true })).toEqual({ status: 'skipped_live', holder: { kind: 'self' } });
+      expect(h.index.sessions.get(appId)!.archived).toBe(false);
+      h.host.stopExits = true;
+      h.host.reserve(appId, { ...live, keepAlive: [] });
       expect(await h.service.archive(appId, { unlessWorking: true })).toEqual({ archived: true });
-      expect(h.host.calledWith('session.stop')).toEqual([1, 2].map(() => ({ appSessionId: appId, reason: 'archive', ifIdle: true })));
+      expect(h.host.calledWith('session.stop')).toEqual([1, 2, 3].map(() => ({ appSessionId: appId, reason: 'archive', unlessWorking: true })));
       expect(h.index.sessions.get(appId)!.archived).toBe(true);
     });
   });

@@ -810,7 +810,7 @@ export class ProcessTable {
   onlyWaits(session: EngineSession): boolean {
     if (session.lifecycle === 'exited') return true;
     this.descendantsNow(session);
-    return onlyWaits(session.status());
+    return !session.queue.ringWaits() && onlyWaits(session.status()); // the queue: a message accepted that no status tells of yet
   }
 
   // MAWS #974: the person archived or deleted the session (`session.stop`, archive). A mark sminos may still be making

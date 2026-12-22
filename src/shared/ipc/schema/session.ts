@@ -147,9 +147,10 @@ const c3Commands = {
   // engine host reads it from the start (a disk-backed session's newest, unbounded window; ignored otherwise)
   'session.events': host(input({ afterSeq: z.number().int().nullable(), limit: z.number().int().positive().nullable(), before: EventIdSchema.optional(), agentId: AgentIdSchema.optional(), seek: MessageUuidSchema.optional(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).optional(), provisional: z.literal(true).optional() }), EventsSnapshotSchema),
   // W7: `ifIdle` stops only while the process could end without losing work (`canYield`, decided in the host in the same
-  // step as the stop); otherwise nothing happens and the answer says `skipped`. With `archive` a message
-  // waiting in its queue holds it too
-  'session.stop': host(input({ reason: z.enum(['stop', 'archive']), ifIdle: z.boolean().optional() }), z.strictObject({ exited: z.boolean(), code: z.number().int().nullable(), signal: z.string().nullable(), skipped: z.literal(true).optional() })),
+  // step as the stop); otherwise nothing happens and the answer says `skipped`. `unlessWorking`, a
+  // person's archive: stops only a process that waits for the next prompt, decided and answered alike; a message waiting
+  // in its queue holds it too, and a host of a build before it refuses the input rather than judge by less
+  'session.stop': host(input({ reason: z.enum(['stop', 'archive']), ifIdle: z.boolean().optional(), unlessWorking: z.literal(true).optional() }), z.strictObject({ exited: z.boolean(), code: z.number().int().nullable(), signal: z.string().nullable(), skipped: z.literal(true).optional() })),
   'session.pendingRequest': host(input({ requestId: RequestIdSchema }), z.strictObject({ event: SessionEventSchema.nullable() })),
   'session.catalog': host(input({}), CatalogSchema),
   // the composer: sends, the app queue, steer, interrupt, answers, `!` and `#`
