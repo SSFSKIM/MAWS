@@ -18,6 +18,7 @@ import { ArtifactUpdateInputSchema, HISTORICAL_ARTIFACT_UPDATE } from '@shared/m
 // E4c start (frozen since the browser tools left the server, P1 A-54)
 import { browserCallOf, browserToolResultSchemaOf, isBrowserToolName, parseBrowserToolArguments, type BrowserToolName, type BrowserWaitReason } from '@shared/maws/browser';
 // E4c end
+import { isDeepStrictEqual } from 'node:util'; // RL2's request-bound answer (sameRequest)
 import type { ControlRequestFrame, ControlResponseFrame } from '@shared/wire/frames';
 import { compact, stringOrNull, type Attribution, type EventSink } from './normalizer-support';
 import { isStopCallbackId } from './host-hooks'; // P5 O2 M2
@@ -39,6 +40,7 @@ export interface InboundEntry {
   agentId: AgentId | null;
   mcp: McpCall | null; // E1: a `tools/call` of the `maws` server (kind 'mcp'), else null
   join?: true; // board ticket 1120: the engine's plugin join question (`pluginJoinOf`)
+  request: ControlRequestFrame['request']; // what it asked, compared with the same id sent again (`sameRequest`)
 }
 // E1: one call of the `maws` server, remembered by its raw name and arguments (as the wire carried them) until the host's
 // answer; `admitted` whether the arguments parse with the tool's input schema, decided once at the call (residue 1:
@@ -55,6 +57,12 @@ export interface McpCall {
   admitted: boolean;
 }
 export type InboundTable = Map<RequestId, InboundEntry>;
+
+// RL2's request-bound answer: whether the engine, sending a request id again, asked the same thing. The broker (is the item
+// it holds still the request?) and the normaliser (does the redelivery need an event of its own?) must agree on it.
+export function sameRequest(a: ControlRequestFrame['request'], b: ControlRequestFrame['request']): boolean {
+  return isDeepStrictEqual(a, b);
+}
 // E1 M2: the asks whose `maws.ask.opened` was emitted and that are not yet answered or cancelled; an answer or a
 // cancellation yields its event only for one of them.
 export type OpenAsks = Set<string>;
@@ -67,8 +75,8 @@ export const CLEAR_AND_IMPLEMENT_MESSAGE = 'Plan approved; MAWS is clearing cont
 export function mapInboundRequest(inbound: InboundTable, frame: ControlRequestFrame, out: EventSink, attribution: Attribution, openAsks: OpenAsks = new Set() /* E1 */, fromSubagent: (toolUseId: ToolUseId | null) => boolean = () => false): void {
   const requestId = frame.request_id as RequestId;
   const request = frame.request;
-  const remember = (entry: Omit<InboundEntry, 'parentToolUseId' | 'agentId' | 'mcp'> & { mcp?: McpCall }, agentId: AgentId | null = attribution.agentId) =>
-    inbound.set(requestId, { ...entry, mcp: entry.mcp ?? null, parentToolUseId: attribution.parentToolUseId, agentId });
+  const remember = (entry: Omit<InboundEntry, 'parentToolUseId' | 'agentId' | 'mcp' | 'request'> & { mcp?: McpCall }, agentId: AgentId | null = attribution.agentId) =>
+    inbound.set(requestId, { ...entry, request, mcp: entry.mcp ?? null, parentToolUseId: attribution.parentToolUseId, agentId });
   switch (request.subtype) {
     case 'can_use_tool': {
       const req = CanUseToolRequestSchema.parse(request) as z.infer<typeof CanUseToolRequestSchema> & Record<string, unknown>;

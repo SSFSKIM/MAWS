@@ -12,11 +12,10 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, AppSessionId, AttentionId, RequestId, SessionId, ToolUseId } from '@shared/graph/ids';
 import type { RequestAnswer } from '@shared/engine/answers';
 import { CanUseToolRequestSchema, PermissionUpdateSchema, type PermissionUpdate } from '@shared/wire/control';
-import { isDeepStrictEqual } from 'node:util'; // RL2's request-bound answer: a request sent again, compared with the accepted one
 import { ControlRequestFrameSchema, type ControlRequestFrame } from '@shared/wire/frames';
 import { toolCallOf } from '@shared/maws/rpc';
 import { isEngineConfirm } from '@shared/engine/engine-confirm'; // board ticket 1120: settled at its write
-import { CLEAR_AND_IMPLEMENT_MESSAGE } from './normalizer-controls';
+import { CLEAR_AND_IMPLEMENT_MESSAGE, sameRequest } from './normalizer-controls';
 import type { ControlClient } from './rpc';
 
 // The dialog kinds `initialize` declares (§4.1): we render exactly these, so a request for any other kind is never
@@ -74,8 +73,8 @@ interface Entry extends BrokerItem {
   hold?: ReturnType<typeof setTimeout>;
   // RL2's request-bound answer: the journal row whose frame this item is, the row its
   // `*.requested` event's id names (`origin`); moved to the row of the same request sent again unchanged (the stream's
-  // pending event is the latest), and null once it came again changed or arrived where no row is known, so no event is
-  // this item's. A bound answer is written only on the item of the event it names (`answer`'s `origin`).
+  // pending event is the latest), and null once it came again changed (`accept`) or arrived where no row is known, so no
+  // event is this item's. A bound answer is written only on the item of the event it names (`answer`'s `origin`).
   origin: number | null;
   // RL2's request-bound answer: restored by an adopter's fold and not yet listed by its re-initialize's answer nor sent
   // again, so the engine is not yet known to hold it (D49's `stale` is that answer's omission)
@@ -181,13 +180,22 @@ export class PermissionBroker {
   }
 
   // An inbound request that needs a human. Hook callbacks and unknown subtypes are not broker items; a request id
-  // seen before (a re-delivery) is ignored. Board ticket 1120: `quiet`, a request MAWS answers itself at once: it is
+  // seen before (a re-delivery) is ignored, unless it asks something else than the restored item pending under it, which no
+  // engine evidence confirmed (`unconfirmed`): the engine holds this request, not that one, so a new item takes its place,
+  // with this frame's content and origin. Any other held item sent again changed keeps its first content, and no event is
+  // its any more (`origin`). Board ticket 1120: `quiet`, a request MAWS answers itself at once: it is
   // listed nowhere (no list is published for it) unless that answer's write fails, when it waits for the person as any
   // other; `holdMs`, one waiting quietly for that long for MAWS's answer, listed pending once the hold ends unanswered.
   // RL2's request-bound answer: `origin`, the journal row the frame arrived in (absent: none known); `unconfirmed`, an
   // adopter's request from before its re-initialize (one the fold restores is so already).
   accept(req: ControlRequestFrame, opts: { quiet?: boolean; holdMs?: number; origin?: number; unconfirmed?: boolean } = {}): void {
-    if (this.items.has(req.request_id) || this.tombstones.has(req.request_id)) return;
+    if (this.tombstones.has(req.request_id)) return;
+    const held = this.items.get(req.request_id);
+    if (held !== undefined) {
+      if (sameRequest(held.request.request, req.request)) return;
+      held.origin = null;
+      if (held.unconfirmed !== true || held.attention.state !== 'pending' || held.answering) return;
+    }
     const shaped = shapeOf(req);
     if (!shaped) return;
     const at = this.now();
@@ -286,13 +294,13 @@ export class PermissionBroker {
         break;
       case 'control_request': {
         const redelivered = this.items.get(String(f.request_id));
-        if (redelivered?.stale === true && this.restoringAt === null) redelivered.stale = false; // D49: the engine delivered it again, so it holds it
-        if (redelivered !== undefined) {
-          if (this.restoringAt === null && this.redeliveryAsked) delete redelivered.unconfirmed;
-          // RL2's request-bound answer: the item's event is the latest one sent for it only when that is unchanged
-          const again = ControlRequestFrameSchema.safeParse(f);
-          const held = ControlRequestFrameSchema.safeParse(redelivered.request); // a live item holds the frame as it was read
-          redelivered.origin = again.success && held.success && isDeepStrictEqual(again.data, held.data) && seq !== undefined ? seq : null;
+        const again = redelivered === undefined ? null : ControlRequestFrameSchema.safeParse(f);
+        if (redelivered !== undefined && again?.success) {
+          if (sameRequest(redelivered.request.request, again.data.request)) {
+            if (this.restoringAt === null) redelivered.stale = false; // D49: the engine delivered it again, so it holds it
+            if (this.restoringAt === null && this.redeliveryAsked) delete redelivered.unconfirmed;
+            redelivered.origin = seq ?? null; // RL2's request-bound answer: its event is the latest one sent for it
+          } else this.accept(again.data, { origin: seq, unconfirmed: !this.redeliveryAsked }); // here, at its own row's event, whenever the session dispatches it
         }
         const request = (f.request ?? {}) as { subtype?: unknown; tool_use_id?: unknown; input?: { tool_use_id?: unknown }; message?: unknown };
         if (request.subtype === 'hook_callback') changed = this.confirm(request.tool_use_id ?? request.input?.tool_use_id, at);

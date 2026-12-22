@@ -41,7 +41,8 @@ export interface StderrItem { text: string; hseq?: number }
 
 export interface EngineTransport {
   readonly pid: number | null;
-  frames: AsyncIterable<TransportItem>; // parsed stdout lines, in order
+  // Parsed stdout lines, in order. RW6 (experimental): `drained`, whether every one received has been processed (AsyncQueue)
+  frames: AsyncIterable<TransportItem> & { readonly drained?: boolean };
   stderr: AsyncIterable<StderrItem>; // one line per item
   // Abort discards a queued frame; a partially written frame closes stdin and reports stalled_write for cleanup.
   // RW6 (experimental): `immediate`, a write handed on now or rejected, never held for a connection nor resent after a
@@ -190,6 +191,12 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
     if (this.done) return;
     this.done = true;
     for (const waiter of this.waiters.splice(0)) waiter({ value: undefined, done: true });
+  }
+
+  // The consumer has finished with every item pushed: a `for await` asks for the next one only once its body is done with
+  // the last, so it is waiting here exactly when nothing is buffered, handed over or in its body. False once ended.
+  get drained(): boolean {
+    return this.waiters.length > 0;
   }
 
   [Symbol.asyncIterator](): AsyncIterator<T> {

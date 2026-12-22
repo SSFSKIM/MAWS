@@ -475,6 +475,51 @@ describe('a turn-bound Stop’s hold', () => {
     expect(t.stops).toEqual([ID]);
     expect(heldAtWrite).toEqual([1]);
   });
+
+  // The turn is aborted (the engine's own doing, or a terminal's Esc) while a bound Stop saves its pause: that Stop has
+  // taken no hold and is then refused, so the abort takes its own as if no Stop were pressed
+  it('leaves an abort that lands before its handoff to take the hold: nothing rings after the refusal', async () => {
+    const t = setup();
+    await t.session.start();
+    await flush();
+    const turn = await personTurn(t);
+    await tell(t.sheet, ['k-main-0001']);
+    let release!: () => void;
+    let holding = true;
+    const save = t.store.saveQueue.bind(t.store);
+    t.store.saveQueue = async (id, queue) => {
+      if (holding && queue.paused) {
+        holding = false;
+        await new Promise<void>((done) => (release = done));
+      }
+      await save(id, queue);
+    };
+    const refused = t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: t.plan.launchId, turnId: t.session.status().turn!.id } }).catch((error: unknown) => error);
+    await flush();
+    t.transport.push(result([turn], aborted));
+    await flush();
+    expect(ringsOf(t.transport)).toEqual([]); // the Stop, not yet refused, still keeps the ringer
+    release();
+    expect(await refused).toMatchObject({ ipcError: { issues: { refusal: 'stale-stop' } } });
+    await flush();
+    expect(t.stops).toEqual([ID]);
+    expect([...t.sheet.of(ID).hold]).toEqual(['k-main-0001']);
+    expect(ringsOf(t.transport)).toEqual([]);
+  });
+
+  it('an abort after its handoff is the Stop’s: one hold, taken at the write', async () => {
+    const t = setup();
+    await t.session.start();
+    await flush();
+    const turn = await personTurn(t);
+    await t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: t.plan.launchId, turnId: t.session.status().turn!.id } });
+    await tell(t.sheet, ['k-new-00001']); // told after the Stop, so not the Stop's to hold
+    t.transport.push(result([turn], aborted));
+    await flush();
+    await flush();
+    expect(t.stops).toEqual([ID]);
+    expect(t.sheet.of(ID).hold.size).toBe(0);
+  });
 });
 
 describe('the task review’s fix wave 1, in a session', () => {

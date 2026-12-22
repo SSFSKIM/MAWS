@@ -2061,6 +2061,29 @@ describe('RW6: a bound Stop owes nothing, waits behind nothing and trusts no tur
     await t.session.exited;
   });
 
+  // One read of the pipe can carry the withdrawal's answer, more output, then A's end and B's start: the Stop goes on from
+  // the answer while the rest is still being processed, so what the session shows is not yet what the engine said
+  it('refuses, writing nothing, while output received with the withdrawal’s answer is still being processed, for any length of it', async () => {
+    for (const between of [0, 1, 2, 5, 10, 20, 40]) {
+      const t = setup({ responder: defaultResponder({ interrupt: () => ({ response: { still_queued: [] } }), cancel_async_message: () => null }) });
+      await t.session.start();
+      const a = await turn(t, 'turn A', 'lc-a');
+      const steer = await t.session.steer('also this', { priority: 'next' });
+      const stopping = t.session.interrupt({ cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: t.plan.launchId, turnId: a.id } }).then(() => 'stopped', (error: unknown) => error);
+      for (let i = 0; i < 50 && t.transport.requestsOf('cancel_async_message').length === 0; i += 1) await flush();
+      t.transport.answer('cancel_async_message', { cancelled: false }); // taken: B is the steer's
+      for (let i = 0; i < between; i += 1) t.transport.push({ type: 'tool_progress', tool_use_id: 'toolu_x', tool_name: 'Bash', parent_tool_use_id: null, elapsed_time_seconds: i, uuid: `tp-${i}`, session_id: 's' });
+      end(t, a.messageUuid);
+      t.transport.push({ type: 'command_lifecycle', command_uuid: steer.messageUuid, state: 'started', uuid: 'lc-b', session_id: 's' });
+      expect(await stopping, `${between} between`).toMatchObject(STALE);
+      expect(t.transport.requestsOf('interrupt')).toEqual([]);
+      await flush();
+      expect(t.session.status().turn?.id).not.toBe(a.id);
+      t.transport.exit(0);
+      await t.session.exited;
+    }
+  });
+
   it('refuses, writing nothing, while the session host’s transport could not hand the write on now (a reconnect, its replay)', async () => {
     const t = setup({ transport: { holder: HOLDER }, responder: defaultResponder({ interrupt: () => ({ response: { still_queued: [] } }) }) });
     await t.session.start();

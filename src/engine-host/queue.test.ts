@@ -2658,6 +2658,121 @@ describe('a turn-bound Stop refused part-way (RW1 delayed controls)', () => {
     expect(t.cancels).toEqual([r1, r2]);
   });
 
+  // Two bound Stops on one turn (the button pressed twice as it ends): the pause is theirs together, so it goes when the
+  // last of them is refused, whichever took it, and stays when either did something that keeps it
+  const twice = async (between: (t: Awaited<ReturnType<typeof harness>>) => Promise<unknown> = async () => {}, secondStands?: () => void) => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.send('waiting');
+    const b = binding();
+    const land = gateNextSave(t.store);
+    const written: string[] = [];
+    const first = t.queue.stop({ hold: true, stands: b.stands }, async () => void written.push('first'));
+    await flush();
+    await between(t);
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    t.h.cancelAnswer = gate; // the second waits at the withdrawal of a ring, past the first's end
+    const second = t.queue.stop({ hold: true, stands: secondStands ?? b.stands }, async () => void written.push('second'));
+    b.ended();
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    land();
+    const firstEnd = await first.catch((error: Error) => error.message);
+    go();
+    const secondEnd = await second.catch((error: Error) => error.message);
+    return { t, written, ends: [firstEnd, secondEnd] };
+  };
+
+  it('pressed twice as the turn ends, both refused: the pause goes with the last, and the waiting message is sent once', async () => {
+    const { t, written, ends } = await twice();
+    expect(ends).toEqual([STALE, STALE]);
+    expect(written).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: false, pauseReason: null });
+    expect(t.writes.map((w) => w.message.content)).toEqual(['waiting']);
+    expect(await t.store.loadQueue(ID)).toMatchObject({ paused: false, pauseReason: null });
+    expect(t.queue.stopOwns()).toBe(false);
+  });
+
+  it('pressed twice, with the person’s own pause between, or the second written: the pause stays and nothing is sent', async () => {
+    const paused = await twice((t) => t.queue.setPaused(true));
+    expect(paused.ends).toEqual([STALE, STALE]);
+    expect(paused.t.writes).toEqual([]);
+    expect(paused.t.queue.state).toMatchObject({ paused: true, entries: [{ content: 'waiting', state: 'queued' }] });
+
+    const wrote = await twice(undefined, () => {}); // bound to what stands still
+    expect(wrote.ends).toEqual([STALE, undefined]);
+    expect(wrote.written).toEqual(['second']);
+    expect(wrote.t.writes).toEqual([]);
+    expect(wrote.t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting', state: 'queued' }] });
+  });
+
+  // The hold's deadline can win against a cancel still out: whatever that cancel then answers settles the refused Stop
+  const pastDeadline = async (cancelled: boolean) => {
+    const t = await harness({ holdAllDeadlineMs: 1 });
+    t.h.turn = true;
+    await t.queue.send('waiting');
+    const a = (await t.queue.steer('steer a', { priority: 'next' })).messageUuid;
+    await t.queue.steer('steer b', { priority: 'next' });
+    const b = binding();
+    let answer!: () => void;
+    t.h.cancelAnswer = new Promise<void>((resolve) => (answer = resolve));
+    t.h.cancelFor = () => cancelled;
+    const save = t.store.saveQueue.bind(t.store);
+    let landGiveback!: () => void;
+    const landed = new Promise<void>((resolve) => (landGiveback = resolve));
+    let gaveBack = false;
+    vi.spyOn(t.store, 'saveQueue').mockImplementation(async (id, queue) => {
+      if (!gaveBack && rowsOf(t.rows, 'giveback').length > 0) {
+        gaveBack = true; // steer b's giveback, saved once `landGiveback` is called
+        await landed;
+      }
+      await save(id, queue);
+    });
+    const written = t.writes.length; // the two steers
+    const stopping = t.queue.stop({ hold: true, stands: b.stands }, async () => {});
+    for (let i = 0; i < 200 && !gaveBack; i += 1) await new Promise((r) => setTimeout(r, 1));
+    expect(gaveBack).toBe(true);
+    expect(t.cancels).toEqual([a]);
+    b.ended();
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    return { t, stopping, answer, landGiveback, sent: () => t.writes.slice(written).map((w) => w.message.content) };
+  };
+
+  it('a steer withdrawn past the hold’s deadline, before the Stop is refused, stays held: nothing is sent', async () => {
+    const { t, stopping, answer, landGiveback, sent } = await pastDeadline(true);
+    answer(); // steer a's cancel succeeds while steer b's giveback is saved
+    await flush();
+    await flush();
+    landGiveback();
+    await expect(stopping).rejects.toThrow(STALE);
+    await flush();
+    expect(sent()).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting', state: 'queued' }, { content: 'steer a', state: 'queued' }] });
+  });
+
+  it('a steer withdrawn after the Stop was refused stays held; one the engine had taken holds nothing, and the pause goes', async () => {
+    const held = await pastDeadline(true);
+    held.landGiveback();
+    await expect(held.stopping).rejects.toThrow(STALE);
+    held.answer();
+    await flush();
+    await flush();
+    expect(held.sent()).toEqual([]);
+    expect(held.t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting' }, { content: 'steer a' }] });
+
+    const taken = await pastDeadline(false);
+    taken.landGiveback();
+    await expect(taken.stopping).rejects.toThrow(STALE);
+    expect(taken.t.queue.isPaused).toBe(true); // the withdrawal is still out
+    taken.answer();
+    await flush();
+    await flush();
+    expect(taken.t.queue.state).toMatchObject({ paused: false, pauseReason: null });
+    expect(taken.sent()).toEqual(['waiting']);
+  });
+
   it('the last check is asked at the write', async () => {
     const t = await harness();
     t.h.turn = true;

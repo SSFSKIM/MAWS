@@ -401,8 +401,9 @@ export class EngineSession {
   // the newest reload (its ask's token at or below this) is no evidence
   private sheetEvidenceFloor = 0;
   private mcpReading = false;
-  // M4 fix wave 1: Stops accepted whose `interrupt()` has not returned. A Stop owns the session from its acceptance, before
-  // the owed interrupt's save and the queue's own count; the queue's `stopOwns()` carries it on to the interrupted turn's end
+  // M4 fix wave 1: Stops that took the sheet's hold and whose `interrupt()` has not returned: a plain Stop from its
+  // acceptance, before the owed interrupt's save and the queue's own count, a turn-bound one from its handoff (RW6). The
+  // queue carries a Stop on to the interrupted turn's end (`stopOwns()`, `awaitsStoppedTurn`)
   private stopsAccepted = 0;
   // RW6 (turn-bound Stop): output was lost (a host gap, live or in the fold) since the last turn the engine
   // was seen to start, so the turn this session shows, or its showing none, may be stale; no bound Stop stands meanwhile
@@ -590,9 +591,16 @@ export class EngineSession {
   }
 
   // The question sheet's C5, M4 (§V): a Stop owns the session from its acceptance in `interrupt()` until the turn it
-  // interrupted ends (the queue's part, from its own count on)
+  // interrupted ends (the queue's part, from its own count on, a turn-bound Stop's steps before its handoff included)
   private stopOwns(): boolean {
     return this.stopsAccepted > 0 || this.queue.stopOwns();
+  }
+
+  // A main-lane end's part in the sheet's hold, read before the queue is given that end: an aborted one that no message
+  // preempted and no Stop's hold accounts for takes the hold, as a Stop does. A turn-bound Stop not yet at its handoff has
+  // taken none and may still be refused (RW6), so an abort then is not its.
+  private holdAtAbort(aborted: boolean, endedForMessage: boolean): void {
+    if (aborted && !endedForMessage && this.stopsAccepted === 0 && !this.queue.awaitsStoppedTurn) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
   }
 
   // The question sheet's C5, M4 (§V): a moment the tables of "When MAWS rings" name; the ringer reads its predicate
@@ -657,12 +665,17 @@ export class EngineSession {
     const client = this.readyClient();
     const presented = opts.presented;
     this.checkPresented(presented);
-    if (presented === undefined) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
-    this.stopsAccepted += 1;
+    let holds = 0;
+    const takeHold = () => {
+      this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+      this.stopsAccepted += 1;
+      holds += 1;
+    };
+    if (presented === undefined) takeHold();
     try {
-      return await (presented === undefined ? this.interruptAccepted(client, opts) : this.interruptBound(client, opts, presented));
+      return await (presented === undefined ? this.interruptAccepted(client, opts) : this.interruptBound(client, opts, presented, takeHold));
     } finally {
-      this.stopsAccepted -= 1;
+      this.stopsAccepted -= holds;
       this.considerRing();
     }
   }
@@ -686,32 +699,34 @@ export class EngineSession {
   // binding. No owed interrupt (D12) is saved or touched: an adopter sends the owed one unbound, at whatever turn then
   // runs, and the generation and late request id stay an unbound Stop's. A Stop lost to a crash between its write and its
   // answer is the op ledger's `in-progress`, an outcome unknown, never retried. The queue asks the binding at each of its
-  // steps (`stands`), and at the last (`write`) the handoff too: nothing the engine said waits unread behind a write in
-  // flight, and the write cannot fail before it reaches the transport, so the sheet's hold, taken in that same
-  // synchronous stretch, is a written Stop's. The write is the transport's next, never resent after a reconnect
-  // (OutboundWriter.immediate). Left: output the engine wrote that this process has not read yet, which no check here
+  // steps (`stands`), and at the last (`write`) the handoff too: nothing the engine said waits unprocessed, behind a write
+  // in flight or in the transport's stream, and the write cannot fail before it reaches the transport, so the sheet's
+  // hold, taken in that same synchronous stretch, is a written Stop's. The write is the transport's next, never resent after a reconnect
+  // (OutboundWriter.immediate). Left: output the engine wrote that this process has not read whole yet, which no check here
   // can see; the interrupt request itself names no turn, so it stops whatever turn the engine runs when it lands.
-  private async interruptBound(client: ControlClient, opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }, presented: PresentedStop): Promise<{ stillQueued: string[]; cancelled: string[] }> {
+  private async interruptBound(client: ControlClient, opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }, presented: PresentedStop, takeHold: () => void): Promise<{ stillQueued: string[]; cancelled: string[] }> {
     this.markUsed(); // C12
     const stands = (phase: StopPhase) => {
       this.checkPresented(presented);
       if (phase === 'write') this.checkHandoff(client);
     };
     const response = await this.queue.stop({ hold: opts.holdEngineQueued === true, stands }, () => {
-      this.opts.sheet?.stopAccepted(this.spec.appSessionId); // the question sheet's C5, M4: at the handoff
+      takeHold(); // the question sheet's C5, M4: at the handoff
       return interrupt(client, { reason: 'user-cancel', cancel_queued: opts.cancelEngineQueued }, { onIssued: (requestId) => this.writer?.immediate(requestId) });
     });
     return { stillQueued: [...response.still_queued], cancelled: [...(response.cancelled ?? [])] };
   }
 
   // RW6: the write's own preconditions, read in the stretch that writes it: this process ready and serving (not frozen for
-  // a handover, which refuses the write), its writer idle with no frame read and held behind a write (the engine may have
-  // ended the turn there), and its transport able to hand the write on now (a session host's connection attached), so the
-  // interrupt neither waits behind another write nor fails before it is handed on
+  // a handover, which refuses the write), its writer idle with no frame read and held behind a write, every frame the
+  // transport handed on processed (one read of the pipe can hold a withdrawal's answer, which this Stop went on from, and
+  // the turn's end after it), since the engine may have ended the turn in either, and its transport able to hand the write
+  // on now (a session host's connection attached), so the interrupt neither waits behind another write nor fails before it
+  // is handed on
   private checkHandoff(client: ControlClient): void {
     const writer = this.writer;
     if (this.processState !== 'ready' || this.client !== client || this.frozen || writer === null) throw staleStop('the session was not ready to take it');
-    if (writer.busy || this.held.length > 0) throw staleStop('the engine had output not yet read, so that turn may have ended');
+    if (writer.busy || this.held.length > 0 || this.transport?.frames.drained === false) throw staleStop('the engine had output not yet read, so that turn may have ended');
     if (this.transport?.writable?.() === false) throw staleStop('the session host\'s connection was being re-established, so that turn may have ended'); // its replay unread
   }
 
@@ -2484,7 +2499,7 @@ export class EngineSession {
   // lifecycle (the queue's settling), while the ring keeps the session busy until then (M5's fix wave 2).
   private quietTurnEnded(end: QuietTurnEnd): void {
     const aborted = end.terminalReason === 'aborted_streaming' || end.terminalReason === 'aborted_tools';
-    if (aborted && !end.endedForMessage && !this.stopOwns()) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+    this.holdAtAbort(aborted, end.endedForMessage);
     this.ringer?.turnEnded(end.userMessageUuids, end.numTurns, aborted);
     void this.queue.onQuietTurnEnded().catch((error: unknown) => this.log(`queue's turn end not saved: ${messageOf(error)}`));
   }
@@ -2503,7 +2518,7 @@ export class EngineSession {
         // is given the event) and no message preempted takes the hold, as a Stop does; then the ring's end, if it is the
         // ring's turn; the ringer considers again once the queue has had the end
         const aborted = event.terminalReason === 'aborted_streaming' || event.terminalReason === 'aborted_tools';
-        if (aborted && event.endedForMessage !== true && !this.stopOwns()) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+        this.holdAtAbort(aborted, event.endedForMessage === true);
         this.ringer?.turnEnded(event.userMessageUuids, event.numTurns, aborted);
         // the queue first: while a host sequence (clear and implement) still holds the session, it releases nothing
         // P5 O16 M3: an adopted process's turn ends before its re-initialize wait for it (nothing can be written yet)
