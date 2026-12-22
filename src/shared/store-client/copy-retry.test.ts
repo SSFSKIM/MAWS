@@ -14,7 +14,8 @@ const read = (id: string): StoreRead => ({ envelope: { v: 1, kind: 'task', id, w
 
 /** A hub of two machines, whose reads fail as `fail` says and are written down as they are asked. */
 function stand() {
-  const state = { hold: (_what: string): Promise<unknown> | null => null, asked: [] as string[], fail: (_what: string): Error | null => null, refs: [A, B], tasks: ['t1'], presses: [] as StorePressSummary[], fate: { key: 'press-0001', state: 'handed' } as PressFate };
+  const none = () => null;
+  const state = { hold: none as (what: string) => Promise<unknown> | null, asked: [] as string[], fail: none as (what: string) => Error | null, refs: [A, B], tasks: ['t1'], presses: [] as StorePressSummary[], fate: { key: 'press-0001', state: 'handed' } as PressFate };
   let hear: ((text: string) => void) | null = null;
   const ask = async <T,>(what: string, answer: T): Promise<T> => {
     state.asked.push(what);
