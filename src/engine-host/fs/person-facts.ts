@@ -5,8 +5,10 @@
 //
 // Who said what is the backfill's own reading of each row (`recordToEvents`), the events the transcript is drawn from:
 // a teammate's report without an origin, a steer written as an attachment and the bridge's rows are told apart there and
-// nowhere else. What the file says and no event does is added here: an SDK session writes no `turn_duration`, so its
-// turn ends at the answer that asks for no tool.
+// nowhere else. What the file says and no event does is added here. An SDK session writes no `turn_duration`: its turn
+// ends at an answer that asks for no tool, unless the turn goes on from there, as it does when a Stop hook sends it on.
+// So such an answer is the turn's last only once a later row says so, and until then it is told as one that may not be
+// (`answer`).
 //
 // Everything before the person's newest prompt is settled by it, so a reading starts from the tail and goes back only
 // until it holds one, and then follows the file as it grows. What it cannot settle it says so (`unsure`, `errorUnsure`).
@@ -25,12 +27,12 @@ type FileHandle = Awaited<ReturnType<typeof open>>;
 type Moment = { uuid: MessageUuid; at: string };
 interface Standing {
   promptAt: string | null; promptUuid: string | null; addressed: Moment | null; told: Moment | null; error: Moment | null; failure: Moment | null;
-  turn: 'person' | 'other' | 'unseen'; calls: ReadonlySet<string>;
+  turn: 'person' | 'other' | 'unseen'; answer: Moment | null; stopped: boolean; unseenEnd: string | null; calls: ReadonlySet<string>;
 }
 
 // A session quiet this long is placed by its age whatever was said to the person in it, so only one written to since is
 // read back to their prompt (the spec's three days, and one more for a clock or a zone). An error that stands outranks
-// its age, so an older one is still searched for a failure.
+// its age, so an older one is still searched for a failure; and one that a program started is read back at any age.
 export const DEEP_READ_AGE_MS = 4 * 86_400_000;
 // How far back a reading looks for the person's newest prompt. A session that wrote more than this without a word of
 // theirs is unsure of what lies before.
@@ -57,6 +59,8 @@ export class FactFold {
   private failure: Moment | null = null; // of the open turn, which goes on if the engine answers after it
   // Whose the open turn is, and whether an answer of its own ended it: the next answer without a new opener is still its.
   private turn: 'person' | 'other' | 'unseen' = 'unseen';
+  private answer: Moment | null = null; // the open turn's newest answer that asked for no tool, while the turn may go on from it
+  private stopped = false; // the Stop hooks ran after that answer and none sent the turn on
   private calls: ReadonlySet<string> = new Set(); // the messages to the person whose result is not in
   private before: Standing | null = null; // as it stood when the last turn opened, which a local command gives back
   private from: string | null = null; // the first row's time
@@ -113,6 +117,7 @@ export class FactFold {
     if (this.from === null && typeof record.timestamp === 'string') this.from = record.timestamp;
     for (const event of recordToEvents(record, this.ctx)) this.event(event, record);
     if (record.type === 'assistant') this.reply(record);
+    else if (record.type === 'system' && record.subtype === 'stop_hook_summary') this.stopped = this.answer !== null && !addsContext(record);
     this.oriented ||= this.ctx.running || this.ctx.idle;
   }
 
@@ -122,9 +127,13 @@ export class FactFold {
    */
   facts(script: boolean, stamp: string, failuresRead: boolean): PersonFacts {
     const before = this.settled ? null : (this.from ?? stamp); // no row further up is later than this
+    const answer = this.turn === 'person' && !script ? this.answer : null;
+    const unseenEnd = this.turn === 'unseen' && this.answer !== null ? this.answer.at : this.unseenEnd;
     return PersonFactsSchema.parse({
-      v: PERSON_FACTS_VERSION, promptAt: this.promptAt, presentAt: this.presentAt, addressed: script ? this.told : this.addressed, error: this.failure ?? this.error,
-      unsure: this.promptAt !== null ? null : (this.unseenEnd ?? before), script,
+      v: PERSON_FACTS_VERSION, promptAt: this.promptAt, presentAt: this.presentAt, error: this.failure ?? this.error,
+      addressed: script ? this.told : this.stopped && answer !== null ? answer : this.addressed,
+      unsure: this.promptAt !== null ? null : (unseenEnd ?? before), script,
+      ...(answer !== null && !this.stopped && { answer }),
       ...(before !== null && !this.failed && !failuresRead && { errorUnsure: before }),
     });
   }
@@ -132,15 +141,17 @@ export class FactFold {
   private event(event: SessionEvent, record: TranscriptRecord): void {
     switch (event.kind) {
       case 'turn.started':
-        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, addressed: this.addressed, told: this.told, error: this.error, failure: this.failure, turn: this.turn, calls: this.calls };
+        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, addressed: this.addressed, told: this.told, error: this.error, failure: this.failure, turn: this.turn, answer: this.answer, stopped: this.stopped, unseenEnd: this.unseenEnd, calls: this.calls };
         this.calls = new Set();
+        this.answerStands();
         this.failureStands();
         if (startedByPerson(event, record)) this.prompted(event.at, event.userMessageUuid);
         else this.turn = this.oriented ? 'other' : 'unseen';
         return;
       case 'user.message':
         if (event.origin === 'interrupt-marker') {
-          this.turn = 'other'; // whoever stopped it was there; what follows is no answer of the turn's
+          this.turn = 'other'; // whoever stopped it was there; what follows is no answer of the turn's, nor was the last its end
+          this.wentOn();
           this.calls = new Set();
         } else if ((event.origin === 'human' && !event.isSynthetic) || event.arrival?.some((entry) => answersPerson(entry))) {
           // a prompt, or a steer, whose answer is the end of the turn it joined
@@ -155,7 +166,11 @@ export class FactFold {
           Object.assign(this, this.before);
           this.presentAt = event.at;
         } else if (this.failure !== null) this.failureStands();
-        else if (!event.isError) this.ended(event.id as string, event.at);
+        else if (this.answer !== null) this.answerStands(); // at the answer's own time: its end says nothing more to them
+        else if (!event.isError) this.ended({ uuid: event.id as string as MessageUuid, at: event.at });
+        return;
+      case 'hook.finished':
+        this.wentOn(); // a hook's feedback, which the agent answers in the same turn
         return;
       case 'tool.use':
         if (isMessageTool(event.toolName) && messageCallText(event.input) !== null) this.calls = new Set([...this.calls, event.toolUseId]);
@@ -176,12 +191,13 @@ export class FactFold {
   private reply(record: TranscriptRecord): void {
     if (typeof record.uuid !== 'string' || typeof record.timestamp !== 'string') return;
     if (record.isApiErrorMessage === true) {
+      this.wentOn();
       this.failure ??= { uuid: record.uuid as MessageUuid, at: record.timestamp };
       return;
     }
     if (isNoResponseMarker(record)) return;
     this.answered();
-    if (!GOES_ON.has((record.message as { stop_reason?: unknown } | undefined)?.stop_reason)) this.ended(record.uuid, record.timestamp);
+    if (!GOES_ON.has((record.message as { stop_reason?: unknown } | undefined)?.stop_reason)) this.answer = { uuid: record.uuid as MessageUuid, at: record.timestamp };
   }
 
   // What was said to them before their prompt is settled by it, as a failure is, and it tells more than a command did.
@@ -194,12 +210,25 @@ export class FactFold {
     this.promptUuid = uuid;
     this.presentAt = null;
     this.addressed = this.told = this.error = this.failure = null;
+    this.wentOn();
     this.turn = 'person';
   }
 
   // The engine wrote an answer of the turn after its error, so the turn did not end there. An earlier turn's stands.
   private answered(): void {
     this.failure = null;
+    this.wentOn();
+  }
+
+  // The turn did not end at its last answer: that one is no word to the person. A message they were sent stays one.
+  private wentOn(): void {
+    this.answer = null;
+    this.stopped = false;
+  }
+
+  private answerStands(): void {
+    if (this.answer !== null) this.ended(this.answer);
+    this.wentOn();
   }
 
   // The turn is over, or gave way to another: nothing of its own can follow its error.
@@ -208,9 +237,9 @@ export class FactFold {
     this.failure = null;
   }
 
-  private ended(uuid: string, at: string): void {
-    if (this.turn === 'unseen') this.unseenEnd = at;
-    if (this.turn === 'person' && at !== this.addressed?.at) this.addressed = { uuid: uuid as MessageUuid, at };
+  private ended(end: Moment): void {
+    if (this.turn === 'unseen') this.unseenEnd = end.at;
+    if (this.turn === 'person' && end.at !== this.addressed?.at) this.addressed = end;
   }
 }
 
@@ -224,9 +253,14 @@ function startedByPerson(event: Extract<SessionEvent, { kind: 'turn.started' }>,
   return kind === undefined || kind === 'human';
 }
 
-// The person's answer to a question left for later comes back in a turn of the engine's own: it is their word all the same.
+// Stop hooks that gave the agent words of theirs: it goes on to answer them, so their end is not the turn's.
+const addsContext = ({ hookAdditionalContext: words }: TranscriptRecord): boolean => Array.isArray(words) && words.length > 0;
+
+// The person's answer to a question left for later comes back in a turn of the engine's own: it is their word all the
+// same. Questions they only dismissed were not answered, and a sheet may bring back nothing but such ones.
 function answersPerson(entry: NonNullable<Extract<SessionEvent, { kind: 'user.message' }>['arrival']>[number]): boolean {
-  return entry.class === 'answer' ? !entry.dismissed : entry.class === 'sheet';
+  if (entry.class === 'answer') return !entry.dismissed;
+  return entry.class === 'sheet' && entry.deliveries.some(({ answered }) => answered.length > 0);
 }
 
 // ---- the reader ------------------------------------------------------------------------------------------------------
@@ -234,8 +268,9 @@ function answersPerson(entry: NonNullable<Extract<SessionEvent, { kind: 'user.me
 export interface FactsSource { path: string; size: number; mtimeMs: number; dev: number; ino: number; entrypoint: string | null; root: string | null }
 
 // `first`: the first prompt's row, once the file's head holds one; `headRead`, how much of the head was searched for it.
-// `from` and `offset` bound the whole lines the fold read.
-interface Kept { dev: number; ino: number; fold: FactFold; from: number; offset: number; first: string | null; headRead: number }
+// `from` and `offset` bound the whole lines the fold read, and `mark` is the bytes just before `offset`: a file that no
+// longer holds them there was written anew, not added to.
+interface Kept { dev: number; ino: number; fold: FactFold; from: number; offset: number; mark: Buffer; first: string | null; headRead: number }
 
 /** Reads each transcript's facts, and follows the ones that grow from where the last reading ended. */
 export class PersonFactsReader {
@@ -250,25 +285,36 @@ export class PersonFactsReader {
     const { path, size } = source;
     const id = sessionIdOf(path);
     const known = this.kept.get(path);
-    if (known !== undefined && known.dev === source.dev && known.ino === source.ino && known.offset <= size) {
+    if (known !== undefined && known.dev === source.dev && known.ino === source.ino && known.offset <= size && (await holds(file, known, tail, size))) {
       known.offset = (await foldRange(file, known.fold, known.offset, size)).to;
+      known.mark = markOf(known.offset, tail, size) ?? NO_MARK;
       this.keep(path, known);
       if (known.fold.settled) return factsOf(source, known, head, false);
     }
     const start = size - tail.length;
     const fold = new FactFold(id, start === 0);
     const read = eachLine(tail, start > 0, (line) => readLine(fold, line));
-    const entry: Kept = { dev: source.dev, ino: source.ino, fold, from: start + read.from, offset: start + read.to, first: null, headRead: 0 };
+    const entry: Kept = { dev: source.dev, ino: source.ino, fold, from: start + read.from, offset: start + read.to, mark: NO_MARK, first: null, headRead: 0 };
     let failuresRead = false;
+    if (!entry.fold.settled && head.length >= start && this.windows.some((window) => window >= size)) {
+      // the summary's two windows hold the whole file between them
+      const whole = new FactFold(id, true);
+      entry.offset = eachLine(Buffer.concat([head.subarray(0, start), tail]), false, (line) => readLine(whole, line)).to;
+      entry.fold = whole;
+      entry.from = 0;
+    }
     if (!entry.fold.settled) {
       await this.enter();
       try {
-        if (this.now() - source.mtimeMs < DEEP_READ_AGE_MS) await this.toPrompt(file, id, size, tail.length, entry);
+        // Whose a session is does not go stale: a program's is left out of the person's lists at any age, and only its
+        // newest prompt says that nobody took it up. Reading back to that takes what a search for a failure would.
+        if (this.now() - source.mtimeMs < DEEP_READ_AGE_MS || scripted(source.entrypoint)) await this.toPrompt(file, id, size, tail.length, entry);
         else failuresRead = await this.toFailure(file, id, size, tail.length, entry);
       } finally {
         this.leave();
       }
     }
+    entry.mark = markOf(entry.offset, tail, size) ?? NO_MARK;
     this.keep(path, entry);
     return factsOf(source, entry, head, failuresRead);
   }
@@ -346,6 +392,26 @@ function firstPrompt(id: SessionId, head: Buffer): string | null {
     first = fold.newestPrompt;
   });
   return first;
+}
+
+const NO_MARK = Buffer.alloc(0);
+const MARK_BYTES = 256;
+
+// The bytes that end at `offset`, copied out of the file's tail; null where the tail does not reach them.
+function markOf(offset: number, tail: Buffer, size: number): Buffer | null {
+  const end = offset - (size - tail.length);
+  return end <= 0 ? null : Buffer.from(tail.subarray(Math.max(0, end - MARK_BYTES), end));
+}
+
+// Whether the file still holds, just before where its reading stands, what stood there.
+async function holds(file: FileHandle, { offset, mark }: Kept, tail: Buffer, size: number): Promise<boolean> {
+  if (mark.length === 0) return true;
+  const from = offset - mark.length;
+  const inTail = from - (size - tail.length);
+  if (inTail >= 0) return mark.equals(tail.subarray(inTail, inTail + mark.length));
+  const bytes = Buffer.alloc(mark.length);
+  const { bytesRead } = await file.read(bytes, 0, mark.length, from);
+  return bytesRead === mark.length && mark.equals(bytes);
 }
 
 const sessionIdOf = (path: string): SessionId => basename(path, '.jsonl') as SessionId;
