@@ -24,6 +24,7 @@ import { onUpdate, type Doc } from '@artifacts/yjs';
 import type { ArtifactEditorProps } from '../../artifacts/registry';
 import { LIBRARY_COPY } from '../../library/copy';
 import { useLibraryList, useLibraryRow } from '../../library/store';
+import { useRegion } from '../../panel/region';
 import { useRegionMarkupSurface } from '../../markup/surface';
 import { sendToSubject, useSendToAction } from '../../delivery/header'; // P4-B5
 import { useEditorHost } from '../../panel/editor-host';
@@ -74,6 +75,7 @@ function useDeckCount(session: DeckSession | null, count: (doc: Doc) => number):
 }
 
 function DeckBody({ artifactId, machine, state, scope, visible, onShown, compact }: DeckEditorBodyProps & { compact: boolean }) {
+  const region = useRegion(compact ? 'panel' : 'main'); // where the tab stands now, which its layout goes by
   const snapshot = useSyncExternalStore(state.subscribe, state.snapshot);
   const rowRead = useLibraryRow(artifactId, machine);
   const row = rowRead.value;
@@ -101,7 +103,7 @@ function DeckBody({ artifactId, machine, state, scope, visible, onShown, compact
   const target = useArtifactCommentTarget(artifactId, machine);
   // P4-B2 (D16): X36's draft rule, as the document's (Comment asks draft() first, the tab's close guard reads it), the host
   // id the tab state's, so the guard knows its card
-  const comments = useDocumentComments({ artifactId, machine, ...(target ?? NO_TARGET), title, mode: scope.surface === 'main' ? 'tab' : 'panel', visible, holdReplica: state.hold, artifactKind: 'presentation', hostId: state.commentHostId }); // UX wave U5a: X36's draft rule is every card host's
+  const comments = useDocumentComments({ artifactId, machine, ...(target ?? NO_TARGET), title, mode: region === 'main' ? 'tab' : 'panel', visible, holdReplica: state.hold, artifactKind: 'presentation', hostId: state.commentHostId }); // UX wave U5a: X36's draft rule is every card host's
 
   const placement = useMemo(() => (row ? { ...(row.designSystemId && { designSystemId: row.designSystemId }), ...(row.spaceId && { spaceId: row.spaceId }) } : null), [row]);
   const system = useDeckSystem(placement, machine);
@@ -164,7 +166,7 @@ function DeckBody({ artifactId, machine, state, scope, visible, onShown, compact
         system={system}
         systemUnread={systemUnread}
         readOnly={snapshot.document?.readOnly ?? false}
-        compact={compact}
+        compact={region === 'panel'}
         onToolbarHost={setToolbarElement}
         onStage={onStage}
         onDrawn={onDrawn}

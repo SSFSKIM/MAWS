@@ -17,6 +17,7 @@ import { countDesignChanges } from '@artifacts/design/history';
 import type { DeckSession } from '@artifacts/slides/editor/session';
 import type { ArtifactEditorProps } from '../../artifacts/registry';
 import { useLibraryList, useLibraryRow } from '../../library/store';
+import { useRegion } from '../../panel/region';
 import { useRegionMarkupSurface } from '../../markup/surface';
 import { sendToSubject, useSendToAction } from '../../delivery/header'; // P4-B5
 import { useEditorHost } from '../../panel/editor-host';
@@ -50,6 +51,7 @@ function useRail(session: DeckSession | null) {
 }
 
 function DesignBody({ artifactId, machine, state, scope, visible, onShown, compact }: DesignEditorBodyProps & { compact: boolean }) {
+  const region = useRegion(compact ? 'panel' : 'main'); // where the tab stands now, which its layout goes by
   const snapshot = useSyncExternalStore(state.subscribe, state.snapshot);
   const row = useLibraryRow(artifactId, machine).value;
   const title = row?.title ?? 'Design';
@@ -72,7 +74,7 @@ function DesignBody({ artifactId, machine, state, scope, visible, onShown, compa
   // shown, to the design's own context, as the document's and the deck's (P3-F1); not offered only while that is unread
   const target = useArtifactCommentTarget(artifactId, machine);
   // P4-B2 (D16): X36's draft rule and the tab state's card host id, as the deck's
-  const comments = useDocumentComments({ artifactId, machine, ...(target ?? NO_TARGET), title, mode: scope.surface === 'main' ? 'tab' : 'panel', visible, holdReplica: state.hold, artifactKind: 'design', hostId: state.commentHostId }); // UX wave U5a: X36's draft rule is every card host's
+  const comments = useDocumentComments({ artifactId, machine, ...(target ?? NO_TARGET), title, mode: region === 'main' ? 'tab' : 'panel', visible, holdReplica: state.hold, artifactKind: 'design', hostId: state.commentHostId }); // UX wave U5a: X36's draft rule is every card host's
   // M4: the history over the tab's api and replica, the pill counting the design's projection
   const handle = snapshot.handle;
   const history = useMemo(() => (state.designHistory && handle ? { api: state.designHistory, handle, countChanges: countDesignChanges } : undefined), [state.designHistory, handle]);
@@ -124,7 +126,7 @@ function DesignBody({ artifactId, machine, state, scope, visible, onShown, compa
         assetUrl={assetUrl}
         system={system}
         readOnly={snapshot.document?.readOnly ?? false}
-        compact={compact}
+        compact={region === 'panel'}
         uploadAsset={uploadAsset}
         artifactId={artifactId}
         importAsset={importAsset}

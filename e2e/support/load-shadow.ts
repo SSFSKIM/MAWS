@@ -20,7 +20,7 @@
 import { expect, type Page } from '@playwright/test';
 import { probeDelta, type LoadConfig } from '../../test/support/load';
 import { evictedAfter, followingAfter, INDEX_EVICT_REQUEST_FILE, readyAfter, releasedAfter, writeRequest, type ReadEntry, type Ready, type ReleaseLine } from '../../test/support/load-release';
-import { DIAG_FOLLOW_RELEASE_MS, buildLoad, eventFollowStep, launchScene, type Scene, type SceneSession } from './load-scene';
+import { DIAG_FOLLOW_RELEASE_MS, buildLoad, eventFollowStep, launchScene, wayTo, type Scene, type SceneSession } from './load-scene';
 import type { LoadPages } from './load-pages';
 import { probeLines } from './load-scratch';
 import { mainTabById } from './shell';
@@ -120,7 +120,7 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   const hostLines = () => probeLines(scene.probeDir) as unknown as ReleaseLine[];
   const select = async (s: SceneSession) => {
     await expect(async () => {
-      await mainTabById(scene.page, `session:${s.address}`).click({ timeout: 2 * SEC });
+      await (await wayTo(scene.page, s)).click({ timeout: 2 * SEC });
       await expect(mainTabById(scene.page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
     }).toPass({ timeout: 30 * SEC });
   };

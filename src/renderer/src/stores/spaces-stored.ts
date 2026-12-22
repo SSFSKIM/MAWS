@@ -119,6 +119,8 @@ export function fromStored(index: StoredSpaces | null, values: ReadonlyMap<Space
     state = withScopes(state, [[session, { stack: side.stack, activeTabId: side.activeTabId, lower: side.lower }]]);
     state = settled(state, key);
   }
+  // the home space was in front: it is again
+  if (index !== null && index.shown === null) return showing({ ...state, recent: index.recent.filter(known) }, null);
   const wanted = index === null ? shownElse : index.shown;
   const recent = (index?.recent ?? []).filter(known);
   const shown = wanted !== null && known(wanted) ? wanted : (recent[0] ?? null);
@@ -170,7 +172,7 @@ export function joinOlder(state: Held, changes: OlderChanges, known: (session: A
     if ((tab.kind === 'session' || tab.kind === 'agent') && !known(tab.appSessionId)) continue;
     const key = ownerAmong(tab, known) ?? front;
     if (tab.kind === 'session') next = opened(next, tab.appSessionId);
-    else if (placeOfTab(next, key, tab.id) === null) next = placed(withSpace(next, key), key, tab, { place: 'main', index: Number.MAX_SAFE_INTEGER }, changes.front?.id === tab.id);
+    else if (placeOfTab(next, key, tab.id) === null && !(tab.kind === 'file' && showsFile(next, key, { file: tab.path }))) next = placed(withSpace(next, key), key, tab, { place: 'main', index: Number.MAX_SAFE_INTEGER }, changes.front?.id === tab.id);
   }
   return front === shownKey(next) ? next : visit(next, front);
 }

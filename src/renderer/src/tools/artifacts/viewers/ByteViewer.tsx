@@ -56,6 +56,7 @@ import type { ArtifactOpenAt } from '../../../artifacts/open-at';
 import type { ArtifactEditor, ArtifactEditorProps, ArtifactEditorTarget } from '../../../artifacts/registry';
 import { startArtifactSession } from '../../../artifacts/session-context';
 import { ipc } from '../../../ipc/client';
+import { useRegion } from '../../../panel/region';
 import { openArtifactCopy } from '../../../lane-b/open-copy';
 import { toastFailure } from '../../../library/dialogs';
 import { exportArtifact, saveArtifactCopy, savesCopy, useExportFormats } from '../../../library/export';
@@ -173,6 +174,7 @@ function ByteViewer({ kind, artifactId, machine, state, scope, visible, onShown 
   // (the shell's reading, which a sheet over the main area is in and the tab's `visible` is not), the Artifacts tool's while its host says so
   const onScreen = useTabOnScreen(scope.tabId);
   const fileInView = scope.surface === 'main' ? onScreen : visible;
+  const region = useRegion(scope.surface);
   useEffect(() => connectors?.setVisible(pageShown), [connectors, pageShown]);
   useEffect(() => () => connectors?.setVisible(false), [connectors]);
   useEffect(() => {
@@ -301,7 +303,7 @@ function ByteViewer({ kind, artifactId, machine, state, scope, visible, onShown 
         )}
         {connectors && connectorSheet && visible && <ArtifactConnectorsSheet tab={connectors} artifact={row ?? null} />}
         {kind === 'html' && (
-          <CommentCardHost hostId={hostId} host="artifact-page" mode={scope.surface === 'panel' ? 'panel' : 'tab'} layout="anchored" accepts={accepts} frame={cardFrame} visible={visible} restoreFocus={restoreFocus} subject={artifactId} /* UX wave U5a: the page's pass */ />
+          <CommentCardHost hostId={hostId} host="artifact-page" mode={region === 'panel' ? 'panel' : 'tab'} layout="anchored" accepts={accepts} frame={cardFrame} visible={visible} restoreFocus={restoreFocus} subject={artifactId} /* UX wave U5a: the page's pass */ />
         )}
       </div>
     </div>

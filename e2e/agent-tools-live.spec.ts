@@ -38,6 +38,7 @@ import { addressed } from './support/address';
 import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { latencyBudgets } from './support/latency';
 import { chargeOf } from './support/p1-live';
+import { showChat } from './support/chat';
 import { sidebarRow } from './support/sidebar';
 import { openSurface, sideColumn, sideTab, surface } from './support/shell';
 
@@ -626,8 +627,8 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
       expect(keys).toEqual([key]);
       expect(drillRows).not.toBeNull();
       expect(drillRows).toBe(tabRows);
-      // back to the session's main tab for the steps below
-      await (await sidebarRow(page, { appSessionId: record.appId })).click();
+      // back to the session's chat for the steps below
+      await showChat(page, record.appId);
     });
 
     await step('iii', 'a child’s permission renders inline and Allow lets it finish', async () => {

@@ -10,20 +10,22 @@ import { focusTabElement } from '../main/pane-dom';
 import { openedByPerson } from './transfer';
 
 export function reopenTab(): void {
-  const back = useLayout.getState().reopenClosed();
-  if (back === null) return;
-  const { tab } = back;
   const layout = useLayout.getState();
+  const closed = layout.main.closedTabs.at(-1);
+  if (closed === undefined) return;
   const space = shownKey(layout);
-  const held = tab.kind === 'tool' ? fileOfTab(layout.panelParams[tab.id]) : null;
-  const key = tab.kind === 'file' ? tab.id : held === null ? null : fileKey(machineFor(sessionOfSpace(space)), held.file);
+  const held = closed.tab.kind === 'tool' ? fileOfTab(closed.params) : null;
+  const key = closed.tab.kind === 'file' ? closed.tab.id : held === null ? null : fileKey(machineFor(sessionOfSpace(space)), held.file);
+  // before it comes back: two views of a file in one space are repaired at once, which would take away the one that returns
   if (key !== null) {
-    const others = heldFiles(layout).filter((file) => file.space === space && file.key === key && file.tabId !== tab.id);
-    for (const { tabId, files } of others) {
+    for (const { space: where, key: file, tabId, files } of heldFiles(layout)) {
+      if (where !== space || file !== key || tabId === closed.tab.id) continue;
       if (files === null) layout.closeTab(tabId, { remember: false });
       else layout.removeTools(new Set([tabId]));
     }
-    openedByPerson(tab, false); // U6e (decision 19)
   }
-  focusTabElement(tab.id);
+  const back = layout.reopenClosed();
+  if (back === null) return;
+  if (key !== null) openedByPerson(back.tab, false); // U6e (decision 19)
+  focusTabElement(back.tab.id);
 }

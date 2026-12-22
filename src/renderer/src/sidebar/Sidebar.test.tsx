@@ -19,7 +19,7 @@ import { registerEmptyChats, registerSessionCreator } from '../keymap/actions-ru
 import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { resetRemoteSpawn, spawnTargetOf } from '../sessions/remote-spawn'; // the project registry's M11
 import { SessionDialogs } from '../sessions/SessionDialogs';
-import { digest, project, record, remoteRow, status } from '../../../../test/support/builders';
+import { digest, item as attentionItem, project, record, remoteRow, status } from '../../../../test/support/builders';
 import { registerRemoteOpener } from '../sessions/remote-openers'; // P5 O8 M2
 import { registerGatewayActions } from '../gateway/actions'; // UX wave U7b: the gear's real handler
 import { useAttention } from '../stores/attention';
@@ -988,6 +988,28 @@ describe('a press on a session’s row', () => {
     act(() => void fireEvent.click(document.querySelector(`[data-testid="sidebar-tree"] [data-menu="session:${HERE()}"]`)!));
     expect(useLayout.getState().shown).toBe(HERE());
     expect(tabs()).toEqual([`session:${HERE()}`, 'diagnostics']);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${HERE()}`);
+  });
+
+  const NO_REQUEST = { requestId: null, toolUseId: null, taskId: null, agentId: null };
+  it.each(['error', 'interrupted', 'held_peer_message', 'essential_unread'] as const)('a click on one that asks nothing (%s) shows its space as it was left', (kind) => {
+    act(() => {
+      useLayout.getState().openTab({ kind: 'diagnostics' });
+      useLayout.getState().openSession(OTHER());
+      useAttention.setState({ bySession: new Map([[HERE(), [attentionItem(HERE(), kind, '2026-12-22T09:00:00.000Z', kind === 'held_peer_message' ? {} : { request: NO_REQUEST })]]]) });
+    });
+    act(() => void fireEvent.click(document.querySelector(`[data-testid="sidebar-tree"] [data-menu="session:${HERE()}"]`)!));
+    expect(useLayout.getState().shown).toBe(HERE());
+    expect(activeTab(useLayout.getState().main)?.id).toBe('diagnostics');
+  });
+
+  it('a click on one that asks, with an older failure before the question, uncovers its conversation', () => {
+    act(() => {
+      useLayout.getState().openTab({ kind: 'diagnostics' });
+      useLayout.getState().openSession(OTHER());
+      useAttention.setState({ bySession: new Map([[HERE(), [attentionItem(HERE(), 'error', '2026-12-22T09:00:00.000Z', { request: NO_REQUEST }), attentionItem(HERE(), 'question', '2026-12-22T10:00:00.000Z')]]]) });
+    });
+    act(() => void fireEvent.click(document.querySelector(`[data-testid="sidebar-tree"] [data-menu="session:${HERE()}"]`)!));
     expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${HERE()}`);
   });
 });

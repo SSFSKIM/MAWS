@@ -947,9 +947,9 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
         });
 
       // A reload of A's window: the tab comes back from the layout and re-attaches to the shell under its label.
-      type Panel = { tabs: { id: string; toolId: string }[] } | null;
+      type Space = { side: { tabs: { id: string; toolId: string }[] } } | null;
       await expect
-        .poll(async () => ((await invoke<{ value: Panel }>(page, 'layout.get', { key: `panel.${address}` })).value?.tabs ?? []).map((tab) => [tab.id, tab.toolId]), {
+        .poll(async () => ((await invoke<{ value: Space }>(page, 'layout.get', { key: `space.${address}` })).value?.side.tabs ?? []).map((tab) => [tab.id, tab.toolId]), {
           timeout: 30_000,
           message: 'the Terminal tab reaches the layout under the shell’s label',
         })

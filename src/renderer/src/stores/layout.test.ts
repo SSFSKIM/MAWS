@@ -471,6 +471,7 @@ describe('the page and the Settings dialog', () => {
   function opened() {
     const store = createLayoutStore();
     const s = () => store.getState();
+    store.setState({ hydrated: true });
     s().openSession(A);
     s().openSession(B, { here: true });
     s().openSession(C, { here: true });
@@ -489,7 +490,6 @@ describe('the page and the Settings dialog', () => {
     ['openSession of the one shown', (s) => s().openSession(A)],
     ['openSession here', (s) => s().openSession(at('app-e' as AppSessionId), { here: true })],
     ['goToChat', (s) => s().goToChat(B)],
-    ['goBackFrom', (s) => s().goBackFrom(A)],
     ['moveTo', (s) => s().moveTo(`session:${B}`, { place: 'side' })],
     ['activateTab', (s) => s().activateTab(`session:${A}`)],
     ['activateTab of the tab in front', (s) => s().activateTab(`session:${C}`)],
@@ -517,6 +517,7 @@ describe('the page and the Settings dialog', () => {
     ['togglePinned', (s) => s().togglePinned(`session:${A}`)],
     ['setSplitRatio', (s) => s().setSplitRatio(0.3)],
     ['dropSession', (s) => s().dropSession(A)],
+    ['goBackFrom, for a session archived from the page', (s) => s().goBackFrom(A)],
     ['refreshTabTitles', (s) => s().refreshTabTitles()],
   ];
   for (const [name, act] of keeps) {

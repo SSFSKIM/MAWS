@@ -101,7 +101,7 @@ import { addressed } from './address';
 import { invoke, value } from './c7-replay';
 import { REPO_ROOT } from './launch';
 import type { LoadPages } from './load-pages';
-import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ, RETENTION, buildLoad, engineIdOf, eventFollowStep, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
+import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ, RETENTION, buildLoad, engineIdOf, eventFollowStep, launchScene, retentionSession, wayTo, type Scene, type SceneSession } from './load-scene';
 import { probeLines, resetCheckout } from './load-scratch';
 import { menu } from './menu';
 import { mainTabById } from './shell';
@@ -432,10 +432,9 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   const declared = new Set(bundles.flatMap((bundle) => [...declaredNames(bundle)]));
   const bundleNames = Object.fromEntries(FOLLOW_CLASSES.map((name) => [name, declared.has(name)])); // the owners' rows can name it
   const hostLines = () => probeLines(scene.probeDir) as unknown as ReleaseLine[];
-  const longTab = mainTabById(scene.page, `session:${longest.address}`);
   const select = async (s: SceneSession) => {
     await expect(async () => {
-      await mainTabById(scene.page, `session:${s.address}`).click({ timeout: 2 * SEC });
+      await (await wayTo(scene.page, s)).click({ timeout: 2 * SEC });
       await expect(mainTabById(scene.page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
     }).toPass({ timeout: 30 * SEC });
     await scene.page.mouse.move(700, 20);
@@ -518,7 +517,7 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
         eviction = { ...evicted, quietMs: Date.now() - evicted.at };
       }
     }
-    const { ms, clickAt, liveAt } = await clickToLive(scene.page, longTab, longest.address);
+    const { ms, clickAt, liveAt } = await clickToLive(scene.page, await wayTo(scene.page, longest), longest.address);
     await scene.page.mouse.move(700, 20);
     const back = await ready(clickAt); // a follow still reading would make the next cycle's release another one
     await sleep(1_500); // a probe period past the wake or read-through, so the engine host's lines hold the switch's reads
@@ -690,7 +689,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
         for (let i = 0; i < SWITCHES; i += 1) {
           const to = i % 2 === 0 ? resumed : shownOne;
           const before = (await scene.reader.counters()) ?? {};
-          const clickMs = await scene.reader.clickToPaint(mainTabById(scene.page, `session:${to.address}`), `[data-region="main"] [data-composer="${to.address}"]`);
+          const clickMs = await scene.reader.clickToPaint(await wayTo(scene.page, to), `[data-region="main"] [data-composer="${to.address}"]`);
           const after = (await scene.reader.counters()) ?? {};
           const timer = (k: string) => round((after[k] ?? 0) - (before[k] ?? 0));
           await sleep(1_500); // the switch's own work settled before the probe's round trip
@@ -763,7 +762,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     // taken the turn's end (the composer no longer offers Stop)
     const shownEngine = streamers.get('shown')!;
     await expect(async () => {
-      await mainTabById(scene.page, `session:${shownOne.address}`).click({ timeout: 2 * SEC });
+      await (await wayTo(scene.page, shownOne)).click({ timeout: 2 * SEC });
       await expect(mainTabById(scene.page, `session:${shownOne.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
     }).toPass({ timeout: 30 * SEC });
     const stop = scene.page.locator(`[data-region="main"] [data-composer="${shownOne.address}"]`).getByRole('button', { name: 'Stop', exact: true });

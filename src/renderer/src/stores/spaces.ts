@@ -334,7 +334,7 @@ export function placed<S extends Held>(state: S, key: SpaceKey, tab: TabRef, to:
     const next = tab.pinned && tab.kind === 'tool' ? withPins({ ...state, mainPins: [...state.mainPins, toSide(tab)] }) : state;
     const inserted = writeMain(next, key, (main) =>
       model.isOpen(main, tab.id)
-        ? model.moveTab(main, tab.id, paneFor(main, to.pane), to.index ?? Number.MAX_SAFE_INTEGER)
+        ? model.moveTab(main, tab.id, paneFor(main, to.pane, tab.id), to.index ?? Number.MAX_SAFE_INTEGER)
         : model.insertTab(main, tab, { pane: to.pane, index: to.index, activate }));
     return settled(inserted, key);
   }
@@ -345,12 +345,15 @@ export function placed<S extends Held>(state: S, key: SpaceKey, tab: TabRef, to:
   const next = row?.[to.index ?? 0];
   const at = next === undefined ? list.length : list.findIndex((entry) => entry.id === next.id);
   // in a home space with nothing else open it stands in the main area instead (`settled`)
-  const written = settled(writeSide(state, key, [...list.slice(0, at), ref, ...list.slice(at)], to.group), key);
+  const side = writeSide(state, key, [...list.slice(0, at), ref, ...list.slice(at)], to.group);
+  const below = to.group === 'lower' && sideGroups(side, sessionOfSpace(key)).lower === null; // the group a drop below makes
+  const written = settled(below ? movedGroup(side, sessionOfSpace(key), tab.id, 'lower') : side, key);
   return activate ? reveal(written, key, tab.id) : written;
 }
 
-// The pane a move names; the other of one pane is the one the move makes ("Open in split").
-const paneFor = (main: Strip, target: model.PaneTarget | undefined): 0 | 1 => (typeof target === 'number' ? target : target === 'other' ? ((main.panes.length === 2 ? 1 - main.focusedPane : 1) as 0 | 1) : main.focusedPane);
+// The pane a move of tab `id` within the main area names: `other` is the one it does not stand in, made when there is one ("Open in split").
+const paneFor = (main: Strip, target: model.PaneTarget | undefined, id: string): 0 | 1 =>
+  typeof target === 'number' ? target : target === 'other' ? (model.locateTab(main, id)?.pane === 1 ? 0 : 1) : main.focusedPane;
 
 // The tabs a group's row draws, less the one being moved.
 function rowOf(state: Held, key: SpaceKey, group: SideGroupName, id: string): readonly PanelTabRef[] {
@@ -379,7 +382,7 @@ export function moved<S extends Held>(state: S, id: string, to: Place, key: Spac
   const tab = tabOf(state, key, id);
   if (from === null || tab === null || moveRefusal(state, id, to.place, key) !== null) return state;
   if (from === 'main' && to.place === 'main') {
-    return writeMain(state, key, (main) => model.moveTab(main, id, paneFor(main, to.pane), to.index ?? Number.MAX_SAFE_INTEGER));
+    return writeMain(state, key, (main) => model.moveTab(main, id, paneFor(main, to.pane, id), to.index ?? Number.MAX_SAFE_INTEGER));
   }
   if (from === 'side' && to.place === 'side') return movedAlong(state, key, id, to);
   // The tab in front on the right comes to the main area when what leaves it (the chat; anything, in the home space) leaves it empty.
@@ -463,7 +466,7 @@ export function reopened<S extends Held>(state: S, key: SpaceKey): { state: S; e
   const next = writeMain(state, key, () => rest);
   if (placeOfTab(next, key, entry.tab.id) !== null) return { state: reveal(next, key, entry.tab.id), entry };
   const tab = entry.tab.kind === 'tool' ? { ...entry.tab, pinned: false } : entry.tab;
-  const to: Place = entry.place === 'main' ? { place: 'main', pane: entry.pane < rest.panes.length ? entry.pane : 0, index: entry.index } : { place: 'side', index: entry.index };
+  const to: Place = entry.place === 'main' ? (entry.pane < rest.panes.length ? { place: 'main', pane: entry.pane, index: entry.index } : { place: 'main', pane: 0 }) : { place: 'side', index: entry.index };
   return { state: placed(next, key, tab, to), entry };
 }
 
