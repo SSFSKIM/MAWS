@@ -324,9 +324,10 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-thinking { padding: 2px 0 8px; }
 /* UX wave U2 (decision 12): inside a run a thought line has the run's own 6 px above and below */
 .transcript-group .transcript-thinking { padding: 6px 0; }
+.transcript-thinking .transcript-chevron { opacity: 0.75; } /* trailing its label, as a run line's does */
 .transcript-thinking-text {
   max-height: 140px;
-  margin: 6px 0 0 19px;
+  margin: 6px 0 0;
   padding-inline-start: 12px;
   border-inline-start: 1px solid var(--border-strong);
   overflow: auto;
