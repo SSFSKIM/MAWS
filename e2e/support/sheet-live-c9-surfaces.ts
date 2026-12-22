@@ -168,7 +168,7 @@ export async function watchSheet(page: Page): Promise<{ seen(): Promise<{ at: st
   await page.evaluate((empty) => {
     const seen: { at: string; cards: string[] }[] = [];
     const read = () => {
-      const cards = [...document.querySelectorAll<HTMLElement>('article[data-sheet-question], [data-sheet-outcome]')].map((el) => `${el.dataset.sheetOutcome === undefined ? 'question' : 'outcome'} ${el.innerText.replace(/\s+/g, ' ').trim()}`);
+      const cards = Array.from(document.querySelectorAll<HTMLElement>('article[data-sheet-question], [data-sheet-outcome]'), (el) => `${el.dataset.sheetOutcome === undefined ? 'question' : 'outcome'} ${el.innerText.replace(/\s+/g, ' ').trim()}`);
       if (document.body.innerText.includes(empty)) cards.push(empty);
       if (JSON.stringify(cards) !== JSON.stringify(seen.at(-1)?.cards)) seen.push({ at: new Date().toISOString(), cards });
     };
