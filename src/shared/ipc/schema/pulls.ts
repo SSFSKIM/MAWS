@@ -78,6 +78,9 @@ export const PullListSchema = z.strictObject({
 });
 export type PullList = z.infer<typeof PullListSchema>;
 
+export const PullStandSchema = PullRefSchema.extend({ state: PullStateSchema }).strict();
+export type PullStand = z.infer<typeof PullStandSchema>;
+
 export const PullCheckSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
@@ -210,6 +213,8 @@ export const commands = {
   // The open pull requests, or those finished last, of every project's repository. `also`: the repositories of projects
   // on other machines, which this Mac has no folder to read them from. `again`: the person asked, whatever is held.
   'pulls.list': main(z.strictObject({ finished: z.boolean(), also: z.array(RepositoryNameSchema).max(100), again: z.boolean() }), readOf(PullListSchema)),
+  // What each of these stands at, for the marks on their sessions' rows; one GitHub gave no answer for is left out
+  'pulls.states': main(z.strictObject({ pulls: z.array(PullRefSchema).max(100) }), readOf(z.array(PullStandSchema))),
   'pulls.read': main(PullRefSchema.extend({ again: z.boolean() }).strict(), readOf(PullViewSchema)),
   // The files as of `head` against `base`; `moved`: the pull request has another of either now, and its files are not these
   'pulls.files': main(ComparedSchema, readOf(z.strictObject({ files: z.array(PullFileSchema), more: z.number().int().nonnegative(), moved: z.boolean() }))),

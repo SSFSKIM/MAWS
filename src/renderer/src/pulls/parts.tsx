@@ -30,10 +30,13 @@ export const Unread = ({ words, busy, again, className }: { words: string; busy:
   <p className={className}>{words} <button type="button" disabled={busy} onClick={again} className={LINK}>{VIEW.tryAgain}</button></p>
 );
 
+export interface Likely { id: AppSessionId; note: string }
+
 export interface PullUi {
   view: PullView; // as shown: at the commit the view stays at
   fresh: boolean; // newer commits arrived: nothing is merged or approved until they are looked at
   author: Author;
+  likely: readonly Likely[]; // those offered first where it asks which session
   send(ask: Ask): void; // into a session's message box, asking which where nothing says
   session: AppSessionId | null; // the one it goes to unasked
 }

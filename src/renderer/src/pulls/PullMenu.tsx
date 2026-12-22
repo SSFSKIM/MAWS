@@ -20,7 +20,7 @@ type Open = 'edit' | 'labels' | 'reviewers' | 'bases' | 'review' | 'tell' | { tr
 const onThisMac = (id: AppSessionId): boolean => machineOf(id) === ipc.localMachine;
 
 export function PullMenu() {
-  const { view, fresh, author } = usePullUi();
+  const { view, fresh, author, likely } = usePullUi();
   const [open, setOpen] = useState<Open | null>(null);
   const [making, setMaking] = useState(false);
   const pull = { repository: view.repository, number: view.number };
@@ -89,7 +89,7 @@ export function PullMenu() {
       {open === 'edit' && <EditSheet view={view} onClose={close} />}
       {(open === 'labels' || open === 'reviewers' || open === 'bases') && <ChoiceSheet key={open} view={view} of={open} onClose={close} />}
       {open === 'review' && <ReviewSheet view={view} onClose={close} />}
-      {open === 'tell' && <ChooseSession key={pullKey(pull)} title={SHEET.tellTitle} first={author.guess === null ? [] : [author.guess]} note={VIEW.guess} only={onThisMac} onClose={close} onPick={(id) => { close(); void setTell(pull, id); }} />}
+      {open === 'tell' && <ChooseSession key={pullKey(pull)} title={SHEET.tellTitle} first={likely} only={onThisMac} onClose={close} onPick={(id) => { close(); void setTell(pull, id); }} />}
       {open !== null && typeof open === 'object' && <TrustSheet from={open.trust} head={open.head} onClose={close} onTrust={() => { close(); void worktree(open.head, true); }} />}
     </>
   );

@@ -20,6 +20,7 @@ import { queryClient } from '../../ipc/query';
 import { machineFor } from '../../ipc/machine';
 import { entryOf, useGit } from '../../stores/git';
 import { prStateKey, refreshPrState, scmStatusKey, usePrState, useScmStatus } from '../../tools/scm/queries';
+import { openPullUrl } from '../../pulls/open';
 import { openTerminal } from '../../tools/terminal';
 import { Tip } from '../../ui/tip';
 import { SUMMARY_COPY } from '../copy';
@@ -154,7 +155,7 @@ function PrRow({ appSessionId, directory, branch }: { appSessionId: AppSessionId
           )}
           {line.kind === 'pr' && (
             <>
-              <button type="button" className={INLINE_LINK} onClick={() => openExternal(line.url)}>
+              <button type="button" className={INLINE_LINK} onClick={(event) => (!event.metaKey && openPullUrl(appSessionId, line.url)) || openExternal(line.url)}>
                 {SUMMARY_COPY.prNumber(line.number)}
               </button>
               {line.details && ` · ${line.details}`}

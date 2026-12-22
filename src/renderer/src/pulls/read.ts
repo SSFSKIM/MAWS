@@ -8,6 +8,7 @@ import { pullKey } from '@shared/graph/pull-request';
 import type { CommandOutput } from '@shared/ipc/schema';
 import type { PullView } from '@shared/ipc/schema/pulls';
 import { ipc } from '../ipc/client';
+import { useShown } from '../app/shown';
 import { useCommand } from '../ipc/query';
 
 export const EVERY_MS = 60_000;
@@ -42,11 +43,14 @@ function pace(key: string, view: PullView | null | undefined): number {
   return Date.now() - (began.get(key) ?? 0) < COMPUTING_FOR_MS ? COMPUTING_MS : EVERY_MS;
 }
 
-export const useView = ({ repository, number }: PullRef) =>
-  useCommand('pulls.read', { repository, number, again: false }, {
+export const useView = ({ repository, number }: PullRef) => {
+  const enabled = useShown(); // a tab in a sidebar that is hidden, or under a page, reads nothing
+  return useCommand('pulls.read', { repository, number, again: false }, {
     ...SHOWN,
+    enabled,
     refetchInterval: ({ state }) => pace(pullKey({ repository, number }), (state.data as ReadAnswer | undefined)?.value),
   });
+};
 
 /** The person asked for it: past what is held. */
 export async function readAgain(client: ReturnType<typeof useQueryClient>, pull: PullRef): Promise<void> {

@@ -6,6 +6,10 @@ const some = (count: number, one: string, many = `${one}s`) => `${count} ${count
 export const nameOf = (pull: { repository: string; number: number }): string => `${pull.repository.slice(pull.repository.indexOf('/') + 1)} #${pull.number}`;
 export const short = (oid: string): string => oid.slice(0, 7);
 
+/** A row's mark: the pull request of its session that is open, or how many are. */
+export const markWords = (pulls: readonly { repository: string; number: number }[], state: 'open' | 'draft'): string =>
+  pulls.length === 1 ? `Pull request ${nameOf(pulls[0]!)}, ${state}` : `${pulls.length} open pull requests`;
+
 const METHOD: Record<MergeMethod, string> = { merge: 'Merge', squash: 'Squash and merge', rebase: 'Rebase and merge' };
 
 export const PULLS = {
@@ -55,6 +59,7 @@ export const PULLS = {
 } as const;
 
 export const VIEW = {
+  kind: 'Pull request',
   region: (name: string) => `Pull request ${name}`,
   close: 'Close',
   onGitHub: 'Open on GitHub',
@@ -153,6 +158,7 @@ export const VIEW = {
   posting: 'Posting',
   inBox: 'It is in the message box. Edit it, then send.',
   guess: 'Works on this branch',
+  here: 'This tab’s session',
   noSession: 'No session',
 } as const;
 

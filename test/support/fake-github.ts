@@ -106,7 +106,7 @@ const find = (state: FakeState, owner: unknown, name: unknown) => {
 function query(state: FakeState, document: string, variables: Json): FakeAnswer {
   const operation = /^query (\w+)/.exec(document)![1]!;
   const rateLimit = { cost: 1, ...state.rate };
-  if (operation === 'List' || operation === 'Required' || operation === 'Tell') {
+  if (operation === 'List' || operation === 'Required' || operation === 'States' || operation === 'Tell') {
     const data: Json = { rateLimit, viewer: { login: state.viewer } };
     const errors: Json[] = [];
     for (let i = 0; `o${i}` in variables; i += 1) {
@@ -118,7 +118,8 @@ function query(state: FakeState, document: string, variables: Json): FakeAnswer 
       }
       const { name, repo } = found;
       if (operation !== 'List') {
-        data[`r${i}`] = { pullRequest: pullNode(state, name, repo, repo.pulls.find(({ number }) => number === variables[`p${i}`])!) };
+        const one = repo.pulls.find(({ number }) => number === variables[`p${i}`]);
+        data[`r${i}`] = { pullRequest: one === undefined ? null : pullNode(state, name, repo, one) };
         continue;
       }
       const open = document.includes('states: [OPEN]');

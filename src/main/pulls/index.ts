@@ -64,6 +64,7 @@ export function startPulls({ register, emit, view, invoke, send, file, captured,
   const pictures = new PullPictures(env);
 
   register('pulls.list', ({ finished, also, again }) => reads.list(finished, also, again));
+  register('pulls.states', ({ pulls }) => reads.states(pulls));
   register('pulls.read', ({ repository, number, again }) => {
     tells.lookedAt({ repository, number }); // a page reads it only while the person has it on screen
     return reads.view({ repository, number }, again);

@@ -2,11 +2,11 @@
 // can be merged and what is in the way, then its parts, and at the foot one box for words to the session or to GitHub.
 // It works from about 390 to 900 px wide wherever it is placed, and reads GitHub only while it is on screen.
 import { Tabs } from 'radix-ui';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AppSessionId } from '@shared/graph/ids';
 import { pullKey, pullUrl, type PullRef } from '@shared/graph/pull-request';
-import type { PullList } from '@shared/ipc/schema/pulls';
+import type { PullList, PullView as View } from '@shared/ipc/schema/pulls';
 import { dateFormats } from '@shared/app/date-format';
 import { useNow } from '../app/use-now';
 import { openSessionTab } from '../projects/open';
@@ -43,29 +43,42 @@ export interface PullViewProps {
   pull: PullRef;
   projects?: PullList['projects']; // this Mac's projects and their repositories, as the list answered them: a session on its branch is found by them
   onClose?: () => void;
+  beside?: AppSessionId | null; // in a session's space: that session, offered first where nothing says whose it is
+  reading?: Reading; // in a tab, which has no body behind another: where the reader was in it
+  onRead?: (read: Pick<View, 'repository' | 'number' | 'title' | 'state'>) => void;
 }
+/** The commit a reader stays at (as it was shown), and how far down they are. */
+export interface Reading { at: View | null; top: number }
 
 /** Keyed by its pull request, so what one view stays at is never another's. */
 export function PullView(props: PullViewProps) {
   return <One key={pullKey(props.pull)} {...props} />;
 }
 
-function One({ pull, projects = NO_PROJECTS, onClose }: PullViewProps) {
+function One({ pull, projects = NO_PROJECTS, onClose, beside = null, reading, onRead }: PullViewProps) {
   const { data, isPending, error } = useView(pull);
   usePullsChanged();
   const authors = useAuthors(projects);
-  const [at, setAt] = useState(data?.value ?? null); // what is on screen: it stays at its commit until the person moves it
+  const [at, setAt] = useState(reading?.at ?? data?.value ?? null); // what is on screen: it stays at its commit until the person moves it
   const [asking, setAsking] = useState<Ask | null>(null);
   const [pictures] = useState(() => new Set<string>());
   const latest = data?.value ?? null;
   const held = useMemo(() => (latest === null ? null : hold(at, latest)), [at, latest]);
   if (held !== null && !held.moved && at !== latest) setAt(latest);
 
+  useEffect(() => reading && stay(reading, { at }), [reading, at]);
+  const scroller = useCallback((element: HTMLDivElement | null) => { if (element !== null && reading !== undefined) element.scrollTop = reading.top; }, [reading]);
+  const [title, state] = [latest?.title, latest?.state];
+  useEffect(() => {
+    if (title !== undefined && state !== undefined) onRead?.({ repository: pull.repository, number: pull.number, title, state });
+  }, [title, state, pull.repository, pull.number, onRead]);
+
   const ui = useMemo<PullUi | null>(() => {
     if (held === null) return null;
     const author = authorIn(authors, held.shown);
-    return { view: held.shown, fresh: held.moved, author, session: author.made, send: (ask) => (author.made === null ? setAsking(ask) : sendAsk(author.made, held.shown, ask)) };
-  }, [held, authors]);
+    const likely = [...(author.guess === null ? [] : [{ id: author.guess, note: VIEW.guess }]), ...(beside === null || beside === author.guess ? [] : [{ id: beside, note: VIEW.here }])];
+    return { view: held.shown, fresh: held.moved, author, likely, session: author.made, send: (ask) => (author.made === null ? setAsking(ask) : sendAsk(author.made, held.shown, ask)) };
+  }, [held, authors, beside]);
 
   const trouble = data?.trouble ?? null;
   const stale = trouble !== null || error !== null ? <Stale words={trouble !== null ? troubleWords(trouble) : error!.message} readAt={data?.readAt ?? null} pull={pull} /> : null;
@@ -80,7 +93,7 @@ function One({ pull, projects = NO_PROJECTS, onClose }: PullViewProps) {
         <div className="px-5 pt-3">{isPending ? <QuietSpinner label={PULLS.reading} /> : stale}</div>
       </section>
     );
-  const { view, author } = ui;
+  const { view, author, likely } = ui;
   return (
     <PullContext.Provider value={ui}>
       <section aria-label={VIEW.region(nameOf(view))} data-pull={pullKey(view)} className="flex h-full min-h-0 min-w-0 flex-col bg-bg text-ui text-fg">
@@ -90,7 +103,7 @@ function One({ pull, projects = NO_PROJECTS, onClose }: PullViewProps) {
             <button type="button" onClick={() => setAt(latest)} className={SECONDARY}>{VIEW.showThem}</button>
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+        <div ref={scroller} onScroll={reading && ((event) => stay(reading, { top: event.currentTarget.scrollTop }))} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
           <div className="mx-auto w-full max-w-[820px] px-5 pt-4 pb-6">
             {stale}
             <div className="flex items-center gap-x-3 text-ui-sm text-fg-muted">
@@ -121,12 +134,14 @@ function One({ pull, projects = NO_PROJECTS, onClose }: PullViewProps) {
           </div>
         </div>
         {asking !== null && (
-          <ChooseSession title={SHEET.whichSession} first={author.guess === null ? [] : [author.guess]} note={VIEW.guess} onClose={() => setAsking(null)} onPick={(id) => { setAsking(null); sendAsk(id, view, asking); }} />
+          <ChooseSession title={SHEET.whichSession} first={likely} onClose={() => setAsking(null)} onPick={(id) => { setAsking(null); sendAsk(id, view, asking); }} />
         )}
       </section>
     </PullContext.Provider>
   );
 }
+
+const stay = (reading: Reading, to: Partial<Reading>): void => void Object.assign(reading, to);
 
 const Out = ({ pull }: { pull: PullRef }) => <NamedGlyph label={VIEW.onGitHub} onClick={() => void openPull(pull)}><OutIcon className="size-4" /></NamedGlyph>;
 const Close = ({ onClose }: { onClose(): void }) => <NamedGlyph label={VIEW.close} shortcut="Esc" onClick={onClose}><CloseIcon className="size-4" /></NamedGlyph>;

@@ -3,10 +3,10 @@
 // and where GitHub gives no newer answer the last stands with what stood in the way. The page asks while it is on
 // screen, and nothing here asks by itself.
 import { pullKey, type PullRef } from '@shared/graph/pull-request';
-import type { PullChoice, PullFile, PullList, PullRow, PullTrouble, PullView } from '@shared/ipc/schema/pulls';
+import type { PullChoice, PullFile, PullList, PullRow, PullStand, PullTrouble, PullView } from '@shared/ipc/schema/pulls';
 import { record, type Gh, type GraphEnd, type GraphError } from './gh';
-import { checksOf, missingOf, nodesOf, pageOf, rowOf, viewOf } from './parse';
-import { BASES_QUERY, HEAD_QUERY, LABELS_QUERY, listQuery, MORE_CHECKS_QUERY, MORE_THREADS_QUERY, ownerOf, requiredQuery, REVIEWERS_QUERY, variablesOf, VIEW_QUERY } from './queries';
+import { checksOf, missingOf, nodesOf, pageOf, rowOf, stateOf, viewOf } from './parse';
+import { BASES_QUERY, HEAD_QUERY, LABELS_QUERY, listQuery, MORE_CHECKS_QUERY, MORE_THREADS_QUERY, ownerOf, requiredQuery, REVIEWERS_QUERY, statesQuery, variablesOf, VIEW_QUERY } from './queries';
 
 export const HELD_MS = 15_000; // an answer younger than this serves another ask
 const COMPUTING_HELD_MS = 3_000; // while GitHub is still working out whether it can be merged
@@ -44,6 +44,7 @@ export class PullReads {
   private readonly views = new Map<string, Kept<PullView>>();
   private readonly fileSets = new Map<string, FileSet>();
   private readonly told = new Map<string, PullRow['verdict']>(); // a row's checks by name, while nothing of it moved
+  private readonly stands = new Map<string, { state: PullStand['state']; at: number }>(); // a merged one stays so, and is not asked about again
   private readonly inFlight = new Map<string, Promise<unknown>>();
   // when an act on a pull request last ended, and how many have: a read begun before it is neither held nor joined
   private readonly acted = new Map<string, number>();
@@ -153,6 +154,34 @@ export class PullReads {
     this.told.clear();
     for (const [key, verdict] of held) this.told.set(key, verdict);
     return rows.map((row) => { const verdict = held.get(stamp(row)); return verdict === undefined ? row : { ...row, verdict: { ...verdict, state: row.verdict.state, review: row.verdict.review } }; });
+  }
+
+  states(pulls: readonly PullRef[]): Promise<Read<PullStand[]>> {
+    return this.join(`states:${this.era}:${pulls.map(pullKey).join()}`, async () => {
+      const [began, era] = [this.now(), this.era];
+      const due = pulls.filter((pull) => {
+        const kept = this.stands.get(pullKey(pull));
+        return kept === undefined || (kept.state !== 'merged' && began - kept.at >= HELD_MS);
+      });
+      const fresh = new Map<string, PullStand['state']>();
+      let trouble: PullTrouble | null = null;
+      if (due.length > 0) {
+        const { query, variables } = statesQuery(due);
+        const end = await this.deps.gh.read(query, variables);
+        if (end.ok) due.forEach((pull, i) => {
+          const state = stateOf(record(record(end.data[`r${i}`])?.pullRequest) ?? {});
+          if (state === null) return;
+          fresh.set(pullKey(pull), state);
+          if (era === this.era) this.stands.set(pullKey(pull), { state, at: began });
+        });
+        else trouble = end.trouble;
+      }
+      const value = pulls.flatMap(({ repository, number }): PullStand[] => {
+        const state = fresh.get(pullKey({ repository, number })) ?? this.stands.get(pullKey({ repository, number }))?.state;
+        return state === undefined ? [] : [{ repository, number, state }];
+      });
+      return { value: trouble !== null && value.length === 0 ? null : value, readAt: trouble === null ? iso(began) : null, trouble };
+    });
   }
 
   view(ref: PullRef, again: boolean): Promise<Read<PullView>> {
@@ -282,6 +311,8 @@ export class PullReads {
       this.acted.set(pullKey(pull), this.era);
       const kept = this.views.get(pullKey(pull));
       if (kept !== undefined) kept.old = true;
+      const stand = this.stands.get(pullKey(pull));
+      if (stand !== undefined && stand.state !== 'merged') stand.at = Number.NEGATIVE_INFINITY;
     }
     for (const kept of this.lists.values()) kept.old = true;
   }

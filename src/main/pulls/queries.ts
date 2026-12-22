@@ -77,6 +77,19 @@ export function requiredQuery(pulls: readonly PullRef[]): { query: string; varia
   return { query: `query Required(${heads.join(', ')}) {\n  ${RATE}\n  ${parts.join('\n  ')}\n}`, variables };
 }
 
+// Whether each is open, a draft or over, and nothing else of it.
+export function statesQuery(pulls: readonly PullRef[]): { query: string; variables: Record<string, unknown> } {
+  const variables: Record<string, unknown> = {};
+  const heads: string[] = [];
+  const parts = pulls.map(({ repository, number }, i) => {
+    const { owner, name } = ownerOf(repository);
+    Object.assign(variables, { [`o${i}`]: owner, [`n${i}`]: name, [`p${i}`]: number });
+    heads.push(`$o${i}: String!, $n${i}: String!, $p${i}: Int!`);
+    return `r${i}: repository(owner: $o${i}, name: $n${i}) { pullRequest(number: $p${i}) { state isDraft } }`;
+  });
+  return { query: `query States(${heads.join(', ')}) {\n  ${RATE}\n  ${parts.join('\n  ')}\n}`, variables };
+}
+
 const REMARK = 'id author { login } createdAt body url isMinimized';
 const COMMENTS = `pageInfo { hasPreviousPage startCursor } nodes { ${REMARK} }`;
 const THREADS = `pageInfo { hasNextPage endCursor } nodes {

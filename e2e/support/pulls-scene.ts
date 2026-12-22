@@ -29,7 +29,7 @@ export const MAKER = 'own-tabs'; // the session whose engine created `fernhill/o
 
 const SESSIONS: (SeedSession & { branch?: string })[] = [
   { project: 'orchard', title: MAKER, standing: 'open', ago: 4 * MIN, says: 'Opened the pull request.', branch: 'own-tabs' },
-  { project: 'orchard', title: 'agent-rows', standing: 'open', ago: 22 * MIN, says: 'The rows are in.', branch: 'agent-rows' },
+  { project: 'orchard', title: 'agent-rows', standing: 'open', ago: 22 * MIN, says: 'The rows are in: https://github.com/fernhill/orchard/pull/131. They go on top of [the session tabs](https://github.com/fernhill/orchard/pull/128).', branch: 'agent-rows' },
   { project: 'orchard', title: 'transcript-index', standing: 'open', ago: 50 * MIN, says: 'Ready to merge.', branch: 'transcript-index' },
   { project: 'harbour', title: 'tide-model', standing: 'open', ago: 40 * MIN, says: 'The faster one holds up.', branch: 'tide-model' },
   { project: 'harbour', title: 'chart-tiles', standing: 'open', ago: 1 * HOUR, says: 'Still measuring.', branch: 'chart-tiles' },
@@ -119,6 +119,7 @@ export interface PullsScene {
   github<T>(use: (state: FakeState) => T): T;
   pull(name: string, number: number): FakePull;
   calls(): string[]; // `query List`, `mutation …`, or the path of a read
+  opened(): string[]; // the addresses the app handed to the browser, which gets none of them
   folder(project: string): string;
   stop(): void;
 }
@@ -155,7 +156,7 @@ export function pullsScene(): PullsScene {
   };
 
   return {
-    env: { HOME: home, PATH, MAWS_GH: gh, MAWS_MACHINE_NAME: 'workbench', MAWS_SESSION_SOURCE: 'index', MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1' },
+    env: { HOME: home, PATH, MAWS_GH: gh, MAWS_MACHINE_NAME: 'workbench', MAWS_SESSION_SOURCE: 'index', MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_OPEN_LOG: join(root, 'open.log') },
     prepare: ({ shellHome, claudeConfigDir }) => {
       for (const file of ['.zshrc', '.bash_profile']) appendFileSync(join(shellHome, file), `export PATH='${PATH}'\n`);
       profile = seedAttentionProfile({ home, config: claudeConfigDir, sessions: SESSIONS });
@@ -195,6 +196,7 @@ export function pullsScene(): PullsScene {
       const { argv, input } = JSON.parse(line) as { argv: string[]; input: string };
       return argv[1] === 'graphql' ? /^(?:query|mutation)[ {]*\w+/.exec((JSON.parse(input) as { query: string }).query)![0] : argv.at(-1)!;
     }),
+    opened: () => !existsSync(join(root, 'open.log')) ? [] : readFileSync(join(root, 'open.log'), 'utf8').trim().split('\n').flatMap((line) => (line.startsWith('openExternal ') ? [line.slice('openExternal '.length)] : [])),
     folder: (project) => join(home, 'code', project),
     stop: () => {
       profile?.stop();

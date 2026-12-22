@@ -1,5 +1,5 @@
 // Pull requests in the app, over a stand-in `gh` (support/pulls-scene.ts): the app's own service, router and page
-// (docs/doperpowers/specs/2026-12-22-pull-requests-design.md, acceptance 1 to 3, 5 to 9 and 11). Each case has a launch.
+// (docs/doperpowers/specs/2026-12-22-pull-requests-design.md, acceptance 1 to 3, 5 to 9, 11 and 12). Each case has a launch.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -8,7 +8,8 @@ import { invoke, value } from './support/c7-replay';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { composer } from './support/prestart';
 import { MAKER, pullsScene, type PullsScene } from './support/pulls-scene';
-import { sidebarOf } from './support/sidebar';
+import { mainTab, mainTabs, sideColumn, sideTab, sideTabNames } from './support/shell';
+import { showView, sidebarOf, sidebarRow } from './support/sidebar';
 
 test.setTimeout(180_000);
 
@@ -118,5 +119,48 @@ test('a stranger’s words are drawn inertly, and their work is opened here only
     await expect(page.getByRole('dialog', { name: 'Open this work here?' })).toContainText('It comes from passer-by/relay.');
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
     expect(existsSync(join(scene.folder('relay'), '.claude')), 'nothing was made').toBe(false);
+  });
+});
+
+test('a pull request in a message opens beside the chat, once, and its session’s row is marked while it is open', async () => {
+  await run(async ({ page, scene, maker }) => {
+    const [first, second] = [/^#131 Show running agents under the message box · orchard #131, open$/, /^#128 Let every session keep its own tabs · orchard #128, open$/];
+    await (await sidebarRow(page, 'agent-rows')).click();
+    const chat = page.locator('[data-region="main"]');
+    await chat.getByRole('link', { name: 'https://github.com/fernhill/orchard/pull/131' }).click();
+    await expect(sideTab(page, first)).toHaveAttribute('aria-selected', 'true');
+    const view = sideColumn(page).getByRole('region', { name: 'Pull request orchard #131' });
+    await expect(view.getByText('1 of 3 checks failed')).toBeVisible();
+    await expect(composer(page), 'the chat is where it was').toBeVisible();
+
+    await chat.getByRole('link', { name: 'the session tabs' }).click();
+    await expect(sideTab(page, second)).toHaveAttribute('aria-selected', 'true');
+    await chat.getByRole('link', { name: 'https://github.com/fernhill/orchard/pull/131' }).click();
+    await expect(sideTab(page, first)).toHaveAttribute('aria-selected', 'true');
+    expect(await sideTabNames(page, 'upper'), 'brought forward, not opened again').toHaveLength(2);
+    expect(scene.opened()).toEqual([]);
+    await chat.getByRole('link', { name: 'the session tabs' }).click({ modifiers: ['Meta'] });
+    await expect.poll(() => scene.opened()).toEqual(['https://github.com/fernhill/orchard/pull/128']);
+    await expect(sideTab(page, first)).toHaveAttribute('aria-selected', 'true');
+
+    // the main area is as good a place for it, and it stays the one tab there
+    await sideTab(page, second).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to main space', exact: true }).click();
+    await expect(chat.getByRole('region', { name: 'Pull request orchard #128' })).toBeVisible();
+    await mainTabs(page).getByRole('tab').first().click();
+    await chat.getByRole('link', { name: 'the session tabs' }).click();
+    await expect(mainTab(page, second)).toHaveAttribute('aria-selected', 'true');
+    expect(await sideTabNames(page, 'upper')).toHaveLength(1);
+
+    // merged from the tab, it marks its session's row no more
+    await showView(page, 'Attention');
+    const mark = (await sidebarRow(page, { appSessionId: maker as never })).getByRole('img', { name: 'Pull request orchard #128, open' });
+    await expect(mark).toBeVisible();
+    await expect(sidebarOf(page).getByRole('img', { name: /^Pull request / }), 'a link an agent mentions makes no claim').toHaveCount(1);
+    await chat.getByRole('button', { name: 'Merge', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Squash and merge' }).click();
+    await told(page, '#128 merged into main.');
+    await expect(mark).toHaveCount(0);
+    await expect(mainTab(page, /^#128 .* · orchard #128, merged$/)).toBeVisible();
   });
 });

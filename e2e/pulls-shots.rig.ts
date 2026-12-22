@@ -9,7 +9,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { clearToasts } from './support/maws-tools';
-import { pullsScene } from './support/pulls-scene';
+import { MAKER, pullsScene } from './support/pulls-scene';
+import { sideColumn, sideTab } from './support/shell';
+import { showView, sidebarRow } from './support/sidebar';
 
 const OUT = process.env.PULLS_OUT ?? '';
 const ONLY = process.env.PULLS_ONLY?.split(',') ?? null;
@@ -63,6 +65,42 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
     for (const title of ['Read older pages', 'Use the faster', 'Show running']) await page.getByRole('checkbox', { name: new RegExp(`^Select ${title}`) }).click();
     await page.getByRole('button', { name: 'Merge the ready ones' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
+  },
+  // In a session, whose message names two. The width a person gives the sidebar is kept, so the narrow one is taken last.
+  'tab-beside': async (page) => {
+    await closeAll(page);
+    await (await sidebarRow(page, 'agent-rows')).click();
+    await showView(page, 'Attention');
+    const chat = page.locator('[data-region="main"]');
+    await chat.getByRole('link', { name: 'the session tabs' }).click();
+    await chat.getByRole('link', { name: 'https://github.com/fernhill/orchard/pull/131' }).click();
+    await expect(viewOf(page).getByRole('heading', { name: 'Show running agents under the message box' })).toBeVisible();
+    await away(page);
+  },
+  'tab-beside-390': async (page) => {
+    const handle = page.getByRole('separator', { name: 'Resize right panel' });
+    await handle.focus();
+    for (let i = 0; i < 90 && (await viewOf(page).evaluate((element) => element.clientWidth)) > 391; i += 1) await page.keyboard.press('ArrowRight');
+    await sideTab(page, /^#128 /).click();
+    await viewOf(page).getByRole('tab', { name: /^Conversation/ }).click();
+    await away(page);
+  },
+  'tab-beside-280': async (page) => {
+    const handle = page.getByRole('separator', { name: 'Resize right panel' });
+    await handle.focus();
+    for (let i = 0; i < 90 && Number(await handle.getAttribute('aria-valuenow')) > 281; i += 1) await page.keyboard.press('ArrowRight');
+    await viewOf(page).getByRole('tab', { name: /^Overview/ }).click();
+    await away(page);
+  },
+  'tab-main': async (page) => {
+    await sideTab(page, /^#131 /).click();
+    await sideTab(page, /^#131 /).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to main space', exact: true }).click();
+    await expect(sideColumn(page)).toBeVisible();
+    await away(page);
+  },
+  'row-mark': async (page) => {
+    await (await sidebarRow(page, MAKER)).getByRole('img', { name: /^Pull request / }).hover();
   },
 };
 

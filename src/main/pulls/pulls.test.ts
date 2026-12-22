@@ -133,6 +133,37 @@ describe('the list', () => {
   });
 });
 
+describe('what the marks on sessions’ rows are read from', () => {
+  it('is one request for all of them, and none for those that were merged or read moments ago', async () => {
+    const state = github({ [ATLAS]: repository([pull({ number: 1 }), pull({ number: 2, draft: true }), pull({ number: 3, state: 'MERGED', mergedAt: '2026-12-22T09:30:00Z' }), pull({ number: 4, state: 'CLOSED' })]) });
+    const { reads, operations, calls } = over(state);
+    const asked = [at(1), at(2), at(3), at(4), at(9), at(1, 'harbor/hidden')];
+    expect((await reads.states(asked)).value).toEqual([{ ...at(1), state: 'open' }, { ...at(2), state: 'draft' }, { ...at(3), state: 'merged' }, { ...at(4), state: 'closed' }]);
+    await reads.states([at(1), at(3)]);
+    expect(operations(), 'held').toEqual(['States']);
+    clock += 60_000;
+    await reads.states([at(3)]);
+    expect(operations(), 'merged for good').toEqual(['States']);
+    state.repositories[ATLAS]!.pulls[0]!.state = 'MERGED';
+    expect((await reads.states([at(1), at(3)])).value).toEqual([{ ...at(1), state: 'merged' }, { ...at(3), state: 'merged' }]);
+    expect(calls.at(-1)!.input).not.toContain('"p1"');
+  });
+
+  it('is read afresh after an act, and stays as it was last known while GitHub cannot be asked', async () => {
+    const state = one({});
+    let down = false;
+    const { reads } = over(state, () => (down ? { code: 1, stdout: '', stderr: 'gh: Bad gateway (HTTP 502)\n' } : null));
+    await reads.states([at(7)]);
+    state.repositories[ATLAS]!.pulls[0]!.draft = true;
+    reads.forget([at(7)]);
+    expect((await reads.states([at(7)])).value).toEqual([{ ...at(7), state: 'draft' }]);
+    down = true;
+    clock += 60_000;
+    const end = await reads.states([at(7)]);
+    expect([end.value, end.trouble?.kind]).toEqual([[{ ...at(7), state: 'draft' }], 'offline']);
+  });
+});
+
 describe('an answer that does not come', () => {
   const trouble = async (state: FakeState, answered?: (call: GhCall) => FakeAnswer | null, name = ATLAS) => (await over(state, answered).reads.view(at(7, name), false)).trouble?.kind;
 

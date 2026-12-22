@@ -14,6 +14,7 @@ import { CHOICE, FIELD, PRIMARY } from '../sessions/ui';
 import { useSessions } from '../stores/sessions';
 import { QuietSpinner } from '../ui/spinner';
 import { act, say, tellOutcome } from './acts';
+import type { Likely } from './parts';
 import { bulkWords, EFFECT, MENU, nameOf, outcomeWords, PULLS, RESULT, SHEET, short, TOLD, troubleWords, VIEW } from './copy';
 
 const Oid = ({ oid }: { oid: string }) => <span className="font-mono text-code text-fg">{short(oid)}</span>;
@@ -228,7 +229,7 @@ export function ChoiceSheet({ view, of, onClose }: { view: PullView; of: 'labels
 }
 
 /** Which session: those that could be meant, the likely ones first. `local`: this Mac's alone. */
-export function ChooseSession({ title, first, note, only, onPick, onClose }: { title: string; first: readonly AppSessionId[]; note?: string; only?: (id: AppSessionId) => boolean; onPick(id: AppSessionId): void; onClose(): void }) {
+export function ChooseSession({ title, first, only, onPick, onClose }: { title: string; first: readonly Likely[]; only?: (id: AppSessionId) => boolean; onPick(id: AppSessionId): void; onClose(): void }) {
   const [like, setLike] = useState('');
   const records = useSessions((s) => s.records);
   const digests = useSessions((s) => s.digests);
@@ -239,7 +240,8 @@ export function ChooseSession({ title, first, note, only, onPick, onClose }: { t
       [...records.values()]
         .filter((record) => !record.archived && (only?.(record.appId) ?? true))
         .map((record) => ({ id: record.appId, title: displayTitle(record), folder: record.directory.split('/').at(-1) ?? '', at: lastActivity(record, digests.get(record.appId)) }))
-        .sort((a, b) => Number(first.includes(b.id)) - Number(first.includes(a.id)) || b.at - a.at),
+        .map((each) => ({ ...each, place: first.findIndex(({ id }) => id === each.id) }))
+        .sort((a, b) => (a.place === -1 ? first.length : a.place) - (b.place === -1 ? first.length : b.place) || b.at - a.at),
     [records, digests, first, only],
   );
   const wanted = like.trim().toLowerCase();
@@ -253,7 +255,7 @@ export function ChooseSession({ title, first, note, only, onPick, onClose }: { t
             <li key={each.id}>
               <button type="button" onClick={() => onPick(each.id)} className="flex min-h-9 w-full cursor-default items-center gap-2 rounded-sm px-2 text-left outline-focus -outline-offset-2 hover:bg-bg-hover focus-visible:outline-2">
                 <span className="min-w-0 flex-1 truncate">{each.title}</span>
-                <span className="shrink-0 text-ui-sm text-fg-muted">{first.includes(each.id) && note !== undefined ? note : [each.folder, each.at === 0 ? '' : dateFormats().age(Math.max(0, now - each.at))].filter(Boolean).join(' · ')}</span>
+                <span className="shrink-0 text-ui-sm text-fg-muted">{first[each.place]?.note ?? [each.folder, each.at === 0 ? '' : dateFormats().age(Math.max(0, now - each.at))].filter(Boolean).join(' · ')}</span>
               </button>
             </li>
           ))}

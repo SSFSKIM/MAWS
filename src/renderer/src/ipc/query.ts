@@ -71,6 +71,7 @@ export const QUERY_COMMANDS = [
   'browser.extensions.actions', // cua #90: the extensions action bar's list
   // Pull requests in the app: GitHub's own answers
   'pulls.list',
+  'pulls.states',
   'pulls.read',
   'pulls.files',
   'pulls.patch',

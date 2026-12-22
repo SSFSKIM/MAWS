@@ -69,7 +69,7 @@ export interface PendingAdd {
   opens: QueuedOpen[]; // later single-instance calls that resolved to this reservation, in call order
 }
 
-export interface TabName { title: string; by: string; short: string }
+export interface TabName { title: string; by: string; short?: string; icon?: AnyTool['icon'] }
 
 export interface PanelHostState {
   tools: Map<string, AnyTool>; // registration order
@@ -197,10 +197,10 @@ export function setTitle(tabId: string, suffix: string | null): void {
   usePanelHost.setState((s) => ({ titles: { ...s.titles, [tabId]: suffix } }));
 }
 
-/** Calls a tab by its content: `title` is drawn, `by` (who made it) is in its tooltip and accessible name, `short` stands for it in a tight row. */
+/** Calls a tab by its content: `title` is drawn, `by` (who made it) is in its tooltip and accessible name, `short`, or else its icon, stands for it in a tight row, and `icon` for its tool's. */
 export function setName(tabId: string, name: TabName): void {
   const now = usePanelHost.getState().names[tabId];
-  if (now !== undefined && now.title === name.title && now.by === name.by && now.short === name.short) return;
+  if (now !== undefined && now.title === name.title && now.by === name.by && now.short === name.short && now.icon === name.icon) return;
   usePanelHost.setState((s) => ({ names: { ...s.names, [tabId]: name } }));
 }
 
