@@ -70,9 +70,16 @@ export const useSessionCreatorRegistered = (): boolean => creators.useEnabled('c
 // before calling (the Library's card, on a Space's folder); it stands in for the read at the call.
 export type ViewedPlace = ReturnType<typeof viewedPlace>;
 export async function createSession(projectId: ProjectId | null, opts: { pane?: 0 | 1 | 'focused'; location?: Location; registry?: string; front?: ViewedPlace } = {}): Promise<AppSessionId | null> {
+  const front = opts.front ?? viewedPlace(useLayout.getState());
+  const appSessionId = await makeChat(projectId, opts);
+  if (appSessionId !== null) showChat(appSessionId, front, opts.pane); // C12
+  return appSessionId;
+}
+
+/** A chat made with no tab of its own, for a start that stays where the person is (a project's list); `showChat` opens it. */
+export async function makeChat(projectId: ProjectId | null, opts: { location?: Location; registry?: string } = {}): Promise<AppSessionId | null> {
   const creator = creators.get('create') as SessionCreator | undefined;
   if (!creator) return null; // C12
-  const front = opts.front ?? viewedPlace(useLayout.getState());
   let appSessionId: AppSessionId | null;
   try {
     appSessionId = await (opts.location ? creator(projectId, opts.location) : creator(projectId));
@@ -82,13 +89,17 @@ export async function createSession(projectId: ProjectId | null, opts: { pane?: 
   }
   if (appSessionId === null) return null; // C12
   useSessions.getState().addUnstarted(appSessionId, { projectId, createdAt: new Date().toISOString(), ...(opts.registry !== undefined && { registry: opts.registry }) });
+  return appSessionId;
+}
+
+/** Opens an unstarted chat's tab: in front while the person still looks at `front`, else unselected. */
+export function showChat(appSessionId: AppSessionId, front: ViewedPlace, pane: 0 | 1 | 'focused' = 'focused'): void {
   // W9 (H3): the new tab's composer takes the keyboard as it mounts, so typing goes on without a click (Claude Desktop's
   // and T3's new thread); marked as the tab opens, before anything could render its composer
   markFocusOnMount(appSessionId);
   const tab: TabTarget = { kind: 'session', appSessionId };
-  if (viewedPlace(useLayout.getState()) === front) useLayout.getState().openTab(tab, { pane: opts.pane ?? 'focused' });
+  if (viewedPlace(useLayout.getState()) === front) useLayout.getState().openTab(tab, { pane });
   else useLayout.getState().openTab(tab, { activate: false });
-  return appSessionId; // C12
 }
 
 // ---- New chat (UX wave U13a: its section's rule 6, O-01 "New chat"; the plan's Interfaces §E) ------------------------------
@@ -115,7 +126,7 @@ export function registerEmptyChats(port: EmptyChats): () => void {
 
 export interface NewChatOptions {
   pane?: 0 | 1;
-  row?: RowKey;
+  row?: RowKey | null; // null: with no project; left out: the place in front's
 }
 
 // Where a chat for a row starts: in its folder on this Mac that is not hidden; else, for a registry project, on a
@@ -167,7 +178,7 @@ function bringForward(appSessionId: AppSessionId, pane: 0 | 1 | undefined): void
 }
 
 async function pressNewChat({ pane, row }: NewChatOptions): Promise<AppSessionId | null> {
-  const place = placeOf(row ?? currentRow());
+  const place = placeOf(row === undefined ? currentRow() : row);
   const found = emptyChatsOfStrip();
   const same = found.find((id) => isFor(id, place));
   if (same !== undefined) {

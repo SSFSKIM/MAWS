@@ -56,9 +56,10 @@ import { COMPACTING_SESSION } from '../transcript/model/copy'; // UX wave U3b (M
 import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { SidebarInteractionContext } from './interaction';
 import { CARD } from './copy';
+import { requestWords } from '../triage/copy';
 import type { Listing } from '../triage/places';
 import { PlaceMark, usePlaceWord } from '../triage/PlaceMark';
-import { useListing } from '../triage/use-places';
+import { useGroupNames, useListing } from '../triage/use-places';
 import { SIDE_COPY } from '../side/copy'; // E3
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { headingOf } from '@shared/attention/headings'; // the Task Board's B3 M3
@@ -324,13 +325,10 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
         {resting === null ? <NamedGlyphMark glyph={glyph} /> : <RestingMark listing={resting} />}
         <h3 className="m-0 line-clamp-2 min-w-0 text-ui leading-[18px] font-semibold break-words">{displayTitle(record)}</h3>
       </div>
-      <p data-testid="hover-meta" className="m-0 text-fg-muted tabular-nums">
+      <WhereLine listing={placed} machine={machine} now={now}>
         {atRest && resting !== null && <RestingWord listing={resting} more={meta !== ''} />}
         {meta}
-      </p>
-      <p data-testid="hover-machine" className={`m-0 truncate ${machine.offline ? 'text-fg-faint' : 'text-fg-muted'}`}>
-        {machineLine(machine, now)}
-      </p>
+      </WhereLine>
       <Owners appId={appSessionId} />
       <ReachLine address={appSessionId} />
       {place &&
@@ -407,13 +405,10 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
         {resting === null ? <NamedGlyphMark glyph={glyph} /> : <RestingMark listing={resting} />}
         <h3 className="m-0 line-clamp-2 min-w-0 text-ui leading-[18px] font-semibold break-words">{listedTitle(listed)}</h3>
       </div>
-      <p data-testid="hover-meta" className="m-0 text-fg-muted tabular-nums">
+      <WhereLine listing={placed} machine={machine} now={now}>
         {atRest && resting !== null && <RestingWord listing={resting} more={meta !== ''} />}
         {meta}
-      </p>
-      <p data-testid="hover-machine" className={`m-0 truncate ${machine.offline ? 'text-fg-faint' : 'text-fg-muted'}`}>
-        {machineLine(machine, now)}
-      </p>
+      </WhereLine>
       <Owners appId={appId} />
       <ReachLine address={appId} />
       {waiting === null ? (
@@ -423,7 +418,7 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
           <TaskPreview item={waiting.oldest} />
         </div>
       ) : (
-        <p data-testid="hover-wants" className="m-0 line-clamp-3 break-words">{waiting.oldest.summary}</p>
+        <p data-testid="hover-wants" className="m-0 line-clamp-3 break-words">{requestWords(waiting.oldest)}</p>
       )}
     </div>
   );
@@ -456,12 +451,38 @@ function Owners({ appId }: { appId: AppSessionId }) {
   );
 }
 
-// The machine's line: its name (W70: not how it is reached); offline, when it was last seen; or that it removed this
-// device.
+// Where it is and how old, on one line: its project, its machine when that is another, and what `children` say. A
+// machine that cannot be reached says so on a line of its own.
+function WhereLine({ listing, machine, now, children }: { listing: Listing | undefined; machine: MachineMark; now: number; children: ReactNode }) {
+  const nameOf = useGroupNames();
+  const project = listing === undefined ? null : nameOf(listing.group);
+  const unreachable = machine.offline || machine.refusal !== null;
+  return (
+    <div className="flex flex-col gap-2 text-fg-muted">
+      <p className="m-0 flex min-w-0 gap-1 tabular-nums">
+        {project !== null && project !== machine.name && (
+          <>
+            <span data-testid="hover-project" className="min-w-0 truncate">{project}</span>
+            <span aria-hidden>·</span>
+          </>
+        )}
+        {!machine.local && !unreachable && (
+          <>
+            <span data-testid="hover-machine" className="min-w-0 truncate">{machine.name}</span>
+            <span aria-hidden>·</span>
+          </>
+        )}
+        <span data-testid="hover-meta" className="shrink-0">{children}</span>
+      </p>
+      {unreachable && <p data-testid="hover-machine" className="m-0 truncate text-fg-faint">{machineLine(machine, now)}</p>}
+    </div>
+  );
+}
+
+// The line of a machine that cannot be reached: offline, when it was last seen; or that it removed this device.
 function machineLine(machine: MachineMark, now: number): string {
   if (machine.refusal === 'removed') return removedWords(machine.name);
-  if (machine.offline) return [machine.name, 'offline', lastSeen(machine.since, now)].filter(Boolean).join(' · ');
-  return machine.name;
+  return [machine.name, machine.offline && 'offline', machine.offline && lastSeen(machine.since, now)].filter(Boolean).join(' · ');
 }
 
 // The share of the context window from which the second line names it (W69): below, it is not worth a look.

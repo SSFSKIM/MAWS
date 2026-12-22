@@ -166,12 +166,27 @@ async function resize(maws: MawsLaunch, width: number, height: number) {
   await maws.app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]!.setContentSize(size.width, size.height), { width, height });
   await maws.page.waitForFunction((want) => Math.abs(window.innerWidth - want) < 2, width);
 }
+// what a scene keeps the pointer on: a resize takes it off, so it is put back before each picture
+const POINTED: Record<string, (page: Page) => Promise<void>> = {
+  'sidebar-hover': async (page) => {
+    const row = sidebarOf(page).locator('[data-kind="session"]').nth(1);
+    await away(page);
+    await row.hover();
+    await expect(page.locator('[data-hover-card]').first()).toBeVisible();
+    await expect(row.getByRole('button', { name: /^Snooze/ })).toBeVisible();
+  },
+  'projects-row-pointed': async (page) => {
+    await away(page);
+    await page.getByRole('grid', { name: 'Needs attention' }).getByRole('row').first().hover();
+  },
+};
 async function photograph(maws: MawsLaunch, scene: string) {
   for (const [size, width, height] of [['wide', 1440, 900], ['narrow', 900, 720]] as const) {
     await resize(maws, width, height);
     for (const theme of ['light', 'dark'] as const) {
       value(await invoke(maws.page, 'settings.set', { theme }));
       if (scene === 'projects-left-out') await maws.page.locator('[data-projects-scroll]').evaluate((element) => element.scrollTo(0, element.scrollHeight)); // the end of the page, at each size
+      await POINTED[scene]?.(maws.page);
       await maws.page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       await maws.page.screenshot({ path: join(OUT, `${SET}-${scene}-${size}-${theme}.png`), scale: 'css', animations: 'disabled' });
     }

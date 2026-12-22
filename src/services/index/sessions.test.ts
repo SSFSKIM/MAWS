@@ -145,6 +145,13 @@ describe('session records in the index', () => {
 
   // W11 (I1): a launched session has a title before its transcript is summarised, and after a `/clear` once the next
   // message's summary arrives; between the two it is empty (the renderer reads "New chat").
+  it("a first prompt an older build took from the engine's word for no content goes when the transcript is read again", () => {
+    const s = summary({ customTitle: null, aiTitle: null, firstPrompt: '(no content)' });
+    index.sessions.upsertFromSummary(s);
+    const { record } = index.sessions.upsertFromSummary({ ...s, firstPrompt: null });
+    expect(record.title).toEqual({ text: '', source: 'none' });
+  });
+
   describe('the first prompt seeded at launch', () => {
     it('titles the record until the first summary with a prompt overwrites it; a summary without one keeps it', () => {
       const { record } = index.sessions.createForLaunch({ ...LAUNCH, firstPrompt: 'Fix the  drag handle' });

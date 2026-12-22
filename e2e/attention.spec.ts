@@ -11,6 +11,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { addProjects, seedAttentionProfile, type AttentionProfile, type SeedSession } from './support/attention-profile';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, type MawsLaunch } from './support/launch';
+import { composer } from './support/prestart';
 import { listHeading, showView, sidebarOf } from './support/sidebar';
 
 const MIN = 60_000;
@@ -91,6 +92,16 @@ test('who needs the person, from the transcripts, and the same counts on every s
       await expect(list.getByRole('grid', { name: 'Needs attention' }).getByRole('row')).toHaveCount(3);
       await expect(list.getByRole('grid', { name: 'Working' }).getByRole('row')).toHaveCount(2);
 
+      // A start that needs an answer opens its chat, which asks it and holds the words (no folder here is trusted yet)
+      await page.getByRole('textbox', { name: 'Start a session in orchard' }).fill('Tidy the shed');
+      await page.keyboard.press('Enter');
+      const card = page.getByRole('group', { name: 'Trust this folder?' });
+      await expect(card).toBeVisible({ timeout: 20_000 });
+      await card.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(composer(page)).toHaveText('Tidy the shed');
+      await page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name: 'Projects', exact: true }).click();
+      await orchard.click();
+
       // Looking at a session beside the list reads nothing; opening it does, and it moves once another is shown
       await list.getByRole('grid', { name: 'Needs attention' }).getByRole('row', { name: /wrote-to-you/ }).click();
       await expect(page.locator('[data-session-status] [data-unread]')).toContainText('Ready to try.');
@@ -102,6 +113,13 @@ test('who needs the person, from the transcripts, and the same counts on every s
       await page.mouse.move(700, 400);
       await placed(page, 'wrote-to-you').toBe('working');
       await placed(page, 'asks-first').toBe('attention');
+
+      // A row's own acts stay under the pointer while its card is open
+      const pointed = row(page, 'wrote-again');
+      await pointed.hover();
+      await expect(page.getByRole('dialog', { name: 'wrote-again' })).toBeVisible();
+      for (const act of [/^Snooze/, /^Complete/]) await expect(pointed.getByRole('button', { name: act })).toBeVisible();
+      await page.mouse.move(700, 400);
 
       // Moved to Working unread, it stays there; what waits for an answer is refused, and says why
       await row(page, 'wrote-again').click({ button: 'right' });

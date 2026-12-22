@@ -293,6 +293,21 @@ describe('an empty New chat at a relaunch', () => {
     }
   });
 
+  // The attention sidebar: a session started from a project's list has no tab until its start needs one
+  it('gives a chat whose first message never went, and which no list shows, its tab back unselected', async () => {
+    const disconnect = await relaunch('index');
+    try {
+      await act(async () => {
+        useLayout.setState({ hydrated: true });
+        useSessions.setState({ loaded: true });
+      });
+      const unsent = kept[holding.findIndex(([what]) => what === 'a held first message')]!;
+      expect(allTabs(useLayout.getState().main).map((t) => t.id)).toEqual([tabId({ kind: 'session', appSessionId: at(unsent.appSessionId) })]);
+    } finally {
+      act(() => disconnect());
+    }
+  });
+
   it('discards nothing in launch mode scenario', async () => {
     const disconnect = await relaunch('scenario');
     try {

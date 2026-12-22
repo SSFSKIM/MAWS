@@ -28,6 +28,7 @@ import type { LaunchedBy, Lineage, SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
 import { inChatFolder } from '@shared/machine/chat-folder';
 import { branchName } from '@shared/sessions/branch';
+import { isNoContent } from '@shared/wire/transcript';
 import type { Holder, TranscriptSummary } from '@shared/wire/store';
 import type { Db, Value } from './db';
 import { NOT_CLEARED } from './drafts';
@@ -544,13 +545,15 @@ export class SessionStore {
             };
       // Board 940 (§3, "The first prompt and the titles", "The family"): carried across on a continued row
       const carried = existing !== null && this.hasJoined(existing.app_id);
+      // an older build could take the engine's word for a message with no content as the first prompt: it is none
+      const heldPrompt = isNoContent(existing?.first_prompt) ? null : (existing?.first_prompt ?? null);
       const facts: Record<string, Value> = {
         ...located,
         branch,
         custom_title: summary.customTitle,
         ai_title: summary.aiTitle,
         // W11 (I1): a summary read before the first prompt reached the file keeps the prompt seeded at launch
-        first_prompt: summary.firstPrompt ?? existing?.first_prompt ?? null,
+        first_prompt: summary.firstPrompt ?? heldPrompt,
         engine_version: summary.engineVersion ?? existing?.engine_version ?? null,
         transcript_path: summary.transcriptPath,
         transcript_size: summary.size,
@@ -565,7 +568,7 @@ export class SessionStore {
         ...(phase2 && { described_session_id: null }), // board 940: the row describes its own engine session again
       };
       if (carried && existing !== null) {
-        facts.first_prompt = existing.first_prompt ?? summary.firstPrompt ?? null;
+        facts.first_prompt = heldPrompt ?? summary.firstPrompt;
         facts.custom_title = summary.customTitle ?? existing.custom_title;
         facts.ai_title = summary.aiTitle ?? existing.ai_title;
         facts.root_uuid = existing.root_uuid ?? summary.rootUuid ?? null;

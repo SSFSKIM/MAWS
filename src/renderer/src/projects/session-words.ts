@@ -6,16 +6,17 @@ import { previewLine } from '@shared/owner/preview';
 import { dateFormats } from '@shared/app/date-format';
 import { readable, useWhileShown } from '../app/shown';
 import { nowClock } from '../app/use-now';
-import { waitingItem } from '../attention/derive';
+import { heldLine, waitingItem } from '../attention/derive';
 import { displayTitle, listedTitle, NEW_CHAT } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
-import { heldWords, rowWake } from '../triage/copy';
+import { heldWords, requestWords, rowWake } from '../triage/copy';
 import type { Listing } from '../triage/places';
 
 const sessionsStore = readable(useSessions);
 const attentionStore = readable(useAttention);
 const LINE_MAX = 300;
+const WORKING = 'Working';
 
 export const useTitle = (id: AppSessionId): string =>
   useWhileShown(sessionsStore, (s) => {
@@ -29,12 +30,16 @@ export function useLine({ id, placed, running }: Listing): string | null {
   const asked = useWhileShown(attentionStore, (s) => {
     const pending = selectPendingOf(s, id);
     const item = placed.why === 'error' ? pending.find((one) => one.kind === 'error') : waitingItem(pending)?.oldest;
-    return item !== undefined && isActionable(item) ? item.summary : null;
+    return item !== undefined && isActionable(item) ? requestWords(item) : null;
   });
   const said = useWhileShown(sessionsStore, (s) => {
     const digest = s.digests.get(id);
-    if (placed.why === 'blocked') return heldWords(s.records.get(id)?.held?.what);
-    return (running ? digest?.activity : null) ?? digest?.lastAssistantLine ?? null;
+    const record = s.records.get(id);
+    if (placed.why === 'blocked') return heldWords(record?.held?.what);
+    const last = digest?.lastAssistantLine ?? null;
+    if (!running) return last;
+    // as the Overview says it; of a session a terminal runs, with no bridge, only where it runs is known
+    return digest?.activity ?? last ?? (record === undefined ? null : heldLine(record)) ?? WORKING;
   });
   const waits = placed.place === 'attention' && (placed.why === 'blocked' || placed.why === 'error');
   const line = (waits ? asked : null) ?? said;

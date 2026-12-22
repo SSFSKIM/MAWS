@@ -42,7 +42,10 @@ export const LIST = {
   agents: (n: number) => `${many(n, 'subagent')} running`,
   start: (name: string) => `Start a session in ${name}`,
   startChat: 'Start a chat with no project',
-  startNow: 'Open a new chat',
+  startNow: 'Start',
+  nothing: 'Write a message first',
+  startFull: 'Open in the full composer',
+  notStarted: 'The session was not started',
   startNowhere: 'No machine with this project can be reached now',
 } as const;
 
