@@ -221,7 +221,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     const record = view.record(digest.appSessionId);
     const policy = deps.settings().notifications;
     if (!record || record.archived || record.holder.kind !== 'self' || !policy.enabled || !policy.kinds.turnFinished) return;
-    if (isAway(view.triage(digest.appSessionId), record.person, (deps.now ?? Date.now)())) return; // snoozed or completed: only a wait is told
+    if (isAway(view.triage(digest.appSessionId), record.person, (deps.now ?? Date.now)(), view.attention(digest.appSessionId), record.held)) return; // snoozed or completed: only a wait is told
     post({ appSessionId: digest.appSessionId, attentionId: null, body: digest.lastAssistantLine ?? 'Turn finished' });
   };
   const counts = (items: readonly AttentionItem[]) => items.some((i) => waits(i) && isActionable(i));

@@ -7,7 +7,7 @@ import { ProjectIdSchema } from '../../graph/ids';
 import { CoversSchema, TriageSchema } from '../../triage/state';
 import type { CommandSpec } from './common';
 
-const SessionKeySchema = z.string().min(1).max(200);
+const SessionKeySchema = z.string().min(1).max(200).refine((key) => !key.startsWith('unbound:'));
 const RevisionSchema = z.number().int().positive();
 
 // `revision` counts the session's acts, whoever made them; `undoable`, whether the act before this one is kept to go back to.
@@ -17,9 +17,9 @@ export type TriageEntry = z.infer<typeof TriageEntrySchema>;
 export const commands = {
   'triage.list': { input: z.void(), output: z.strictObject({ entries: z.array(TriageEntrySchema) }), owner: 'machine' },
   // `covers`: what the acting window showed of the session, which the act does not come back for. An act that already
-  // holds changes nothing (`changed` false).
+  // holds changes nothing (`changed` false). `standing`: the revision the window sees still holding, or none.
   'triage.act': {
-    input: z.strictObject({ session: SessionKeySchema, state: z.enum(['snoozed', 'completed', 'open']), until: z.iso.datetime().nullable(), covers: CoversSchema }),
+    input: z.strictObject({ session: SessionKeySchema, state: z.enum(['snoozed', 'completed', 'open']), until: z.iso.datetime().nullable(), covers: CoversSchema, standing: RevisionSchema.nullable().optional() }),
     output: z.strictObject({ entry: TriageEntrySchema, changed: z.boolean() }),
     owner: 'machine',
   },

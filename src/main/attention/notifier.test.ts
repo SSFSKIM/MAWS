@@ -339,6 +339,15 @@ describe('dock badge', () => {
     expect(posted()).toHaveLength(1);
     expect(posted()[0].options.body).toBe('All tests pass.');
   });
+  it('announces a turn that addressed the person after completion', () => {
+    const h = harness();
+    h.view.putTriage(CHARTER, { state: 'completed', until: null, at: STARTED, covers: COVERS_NOTHING });
+    h.view.putDigest(digest(CHARTER, { phase: 'working', turnStartedAt: T }));
+    h.view.putRecord(record(CHARTER, { person: { v: 1, promptAt: null, presentAt: null, addressed: { at: T, uuid: 'm' as never }, error: null, unsure: null, script: false } }));
+    h.view.putDigest(digest(CHARTER, { turnStartedAt: T, lastTurnEndedAt: '2026-09-28T10:01:00Z' }));
+    expect(posted()).toHaveLength(1);
+  });
+
   // The attention sidebar: a session put away is quiet about its finished turns, and as loud as any about a wait
   it.each([
     ['snoozed', { state: 'snoozed', until: null }, 0],

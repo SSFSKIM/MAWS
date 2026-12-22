@@ -23,7 +23,8 @@ export interface Handover { id: string; path: string; sessionId: SessionId; act:
 
 export interface HandoverDeps {
   directory: Promise<string>;
-  ready(): boolean; // what an act covers can be read: this run's discovery and the holders are in the index
+  ready(): number | null; // the discovery generation whose facts and holders are ready; null while they are not
+  onPass(generation: number): void;
   known(sessionId: SessionId): boolean;
   handed(id: string): boolean;
   apply(handover: Handover): void; // commits the act with the file's id
@@ -78,7 +79,14 @@ export class Handovers {
   }
 
   private async pass(): Promise<void> {
-    if (this.stopped || !this.deps.ready()) return;
+    const generation = this.deps.ready();
+    if (this.stopped || generation === null) return;
+    const current = () => !this.stopped && this.deps.ready() === generation;
+    await this.readFolder(current);
+    if (current()) this.deps.onPass(generation);
+  }
+
+  private async readFolder(current: () => boolean): Promise<void> {
     const directory = await this.deps.directory;
     let names: string[];
     try {
@@ -94,6 +102,7 @@ export class Handovers {
       if (id === undefined) continue; // one being written, or nobody's
       const path = join(directory, name);
       const handover = await this.open(id, path);
+      if (!current()) return;
       if (handover === 'gone') continue;
       if (handover === null) {
         this.log(`${name} is not a hand-over this build reads, and is dropped`);
@@ -103,7 +112,7 @@ export class Handovers {
     }
     found.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
     for (const handover of found) {
-      if (this.stopped) return;
+      if (!current()) return;
       if (!this.deps.handed(handover.id)) {
         if (this.deps.known(handover.sessionId)) this.deps.apply(handover);
         else if (this.now() - handover.at < HANDOVER_KEPT_MS) continue; // its transcript may be on its way
@@ -127,8 +136,7 @@ export class Handovers {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'gone';
       if (error instanceof SyntaxError) return null;
-      this.once(path, `${path} could not be read: ${error instanceof Error ? error.message : String(error)}`);
-      return 'gone'; // read again at the next pass
+      throw error; // retry before saying the folder was read
     }
   }
 
