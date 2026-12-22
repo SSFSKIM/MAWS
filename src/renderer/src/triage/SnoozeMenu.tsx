@@ -21,6 +21,8 @@ export function openSnoozeMenu(id: AppSessionId, anchor: HTMLElement | { x: numb
   useSnoozeMenu.setState({ open: { id, at: { x: at.x, y: at.y, width: at.width, height: at.height }, from: returnTo === undefined ? (anchor instanceof HTMLElement ? anchor : null) : returnTo, ...(onSnoozed && { onSnoozed }) } });
 }
 export const useSnoozeMenuFor = (): AppSessionId | null => useSnoozeMenu((s) => s.open?.id ?? null);
+/** Whether it is open for this session, for a row that is drawn as acted on while it is. */
+export const useSnoozeMenuOpen = (id: AppSessionId): boolean => useSnoozeMenu((s) => s.open?.id === id);
 const close = () => useSnoozeMenu.setState({ open: null });
 
 const ITEM = 'flex h-7 w-full cursor-default items-center gap-4 rounded-sm px-2 text-left outline-none select-none hover:bg-bg-hover focus:bg-bg-hover';

@@ -1,35 +1,31 @@
-// The sidebar tree's keyboard model (§5.1 as amended 2026-10-01, W11; residue *Accessibility*): the visible tree items
-// in order, and what a key does to them. Roving focus: one item is the tab stop; ArrowUp and ArrowDown move between
-// visible items; ArrowRight expands a project or steps into it, ArrowLeft collapses it or steps out of a child to its
-// project; Enter opens a session (or toggles a project); Space toggles a project; Enter or Space on a "Show more" reveals
-// the rest of its project's sessions (up to the cap), or on the list's own the rest of the projects. Home and End go to
-// the ends. UX wave U7, O-16: a project's Hidden row toggles on Enter and Space, opens on ArrowRight (or steps into its
-// rows when open) and closes on ArrowLeft (or steps to its project when closed); its rows step out to it.
+// The keyboard over the sidebar's lists (§5.1; docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The
+// sidebar"): the headings and rows on screen in one order, and what a key does to them. One item is the tab stop;
+// ArrowUp and ArrowDown move over headings and rows alike, Home and End go to the ends; ArrowRight opens a heading or
+// steps into it, ArrowLeft closes it or steps out of a row to its parent; Enter and Space toggle a heading and press
+// "Show more". A session row answers its own Enter, and its acts' keys, itself (`RowShell.tsx`).
 import { createContext, useContext } from 'react';
+import { createStore, useStore, type StoreApi } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ProjectKey } from './derive';
+import type { AttentionFold, ProjectFold } from './view';
 
 export type TreeNode =
-  | { id: string; kind: 'session'; appSessionId: AppSessionId; parent: string }
-  | { id: string; kind: 'listed'; appSessionId: AppSessionId; parent: string } // P5 O8 M2: its row's own Enter activates it
-  | { id: string; kind: 'project'; key: ProjectKey; expanded: boolean }
-  | { id: string; kind: 'more'; key: ProjectKey | null; parent: string | null } // key null: the project list's own
-  | { id: string; kind: 'hidden'; key: ProjectKey; expanded: boolean; parent: string }; // UX wave U7, O-16: "Hidden · N"
+  | { id: string; kind: 'row'; session: AppSessionId; parent: string }
+  | { id: string; kind: 'head'; expanded: boolean; parent: string | null } // one of the four lists, a project, or a list folded inside either
+  | { id: string; kind: 'more'; parent: string | null };
 
 export const sessionNodeId = (appSessionId: AppSessionId) => `s:${appSessionId}`;
 export const projectNodeId = (key: ProjectKey) => `p:${key}`;
-export const moreNodeId = (key: ProjectKey | null) => (key === null ? 'more-projects' : `more:${key}`);
-export const hiddenNodeId = (key: ProjectKey) => `hidden:${key}`;
+export const listNodeId = (list: AttentionFold) => `list:${list}`;
+export const foldNodeId = (fold: ProjectFold) => `fold:${fold}`; // one project is open at a time
+export const moreNodeId = (list: string) => `more:${list}`;
+export const MORE_PROJECTS = 'more-projects';
+export const ARCHIVED = 'archived';
 
-export type TreeCommand =
-  | { kind: 'focus'; id: string }
-  | { kind: 'open'; appSessionId: AppSessionId }
-  | { kind: 'toggle'; key: ProjectKey }
-  | { kind: 'more'; key: ProjectKey | null }
-  | { kind: 'hidden'; key: ProjectKey };
+export type TreeCommand = { kind: 'focus' | 'toggle' | 'more'; id: string };
 
-export function treeCommand(nodes: TreeNode[], id: string, key: string): TreeCommand | null {
-  const index = nodes.findIndex((n) => n.id === id);
+export function treeCommand(nodes: readonly TreeNode[], id: string, key: string): TreeCommand | null {
+  const index = nodes.findIndex((node) => node.id === id);
   if (index === -1) return null;
   const node = nodes[index];
   const focus = (at: number): TreeCommand | null => (nodes[at] ? { kind: 'focus', id: nodes[at].id } : null);
@@ -43,36 +39,50 @@ export function treeCommand(nodes: TreeNode[], id: string, key: string): TreeCom
     case 'End':
       return focus(nodes.length - 1);
     case 'ArrowRight':
-      if (node.kind === 'hidden') return node.expanded ? focus(index + 1) : { kind: 'hidden', key: node.key };
-      if (node.kind !== 'project') return null;
-      return node.expanded ? focus(index + 1) : { kind: 'toggle', key: node.key };
+      if (node.kind !== 'head') return null;
+      return node.expanded ? focus(index + 1) : { kind: 'toggle', id };
     case 'ArrowLeft':
-      if (node.kind === 'project') return node.expanded ? { kind: 'toggle', key: node.key } : null;
-      if (node.kind === 'hidden' && node.expanded) return { kind: 'hidden', key: node.key };
+      if (node.kind === 'head' && node.expanded) return { kind: 'toggle', id };
       return node.parent === null ? null : { kind: 'focus', id: node.parent };
     case 'Enter':
-      if (node.kind === 'session') return { kind: 'open', appSessionId: node.appSessionId };
-      if (node.kind === 'listed') return null;
-      if (node.kind === 'hidden') return { kind: 'hidden', key: node.key };
-      return node.kind === 'project' ? { kind: 'toggle', key: node.key } : { kind: 'more', key: node.key };
     case ' ':
-      if (node.kind === 'project') return { kind: 'toggle', key: node.key };
-      if (node.kind === 'hidden') return { kind: 'hidden', key: node.key };
-      return node.kind === 'more' ? { kind: 'more', key: node.key } : null;
+      return node.kind === 'row' ? null : { kind: node.kind === 'head' ? 'toggle' : 'more', id };
     default:
       return null;
   }
 }
 
-// What a tree item needs from the sidebar: whether it is the tab stop, whether it is the selected session, and how to
-// report that it took focus.
-export interface TreeContextValue {
+/**
+ * Where the keyboard goes when the item it was on has left its place: the next row of the same list, else the one before
+ * it there, else what follows, else what precedes. `before`, the items as they were; null with nothing left.
+ */
+export function neighbourOf(before: readonly TreeNode[], now: readonly TreeNode[], id: string): string | null {
+  const at = before.findIndex((node) => node.id === id);
+  if (at === -1) return null;
+  const still = new Set(now.map((node) => node.id));
+  const near = (from: readonly TreeNode[]) => from.filter((node) => node.id !== id && still.has(node.id));
+  const [after, ahead] = [near(before.slice(at + 1)), near(before.slice(0, at)).reverse()];
+  const beside = (list: TreeNode[]) => list.find((node) => node.kind === 'row' && node.parent === before[at].parent);
+  return (beside(after) ?? beside(ahead) ?? after[0] ?? ahead[0] ?? null)?.id ?? null;
+}
+
+// What a row reads of the list it is in, each by its own selector: the keyboard moving renders the two rows it moves
+// between and no other.
+export interface TreeMarks {
   tabStop: string | null;
   selected: AppSessionId | null;
-  onFocusItem(id: string): void;
-  onPick?(id: AppSessionId): void; // P5 O8 M2: a listed row selected with no opener for its lane
-  // UX wave U7, O-16: a tree row's Hide or Unhide; true when the sidebar then places the keyboard
-  onHideAct?(id: AppSessionId, hide: boolean): boolean;
+  menuFor: AppSessionId | null; // the row whose context menu is open
 }
-export const TreeContext = createContext<TreeContextValue>({ tabStop: null, selected: null, onFocusItem: () => {} });
+export interface TreeContextValue {
+  marks: StoreApi<TreeMarks>;
+  onFocusItem(id: string): void;
+  onPick(id: AppSessionId): void; // a listed row selected with no opener for its lane
+  stay(id: AppSessionId): void; // acted on from the keyboard: the row stays in its place until it is left
+  onLeave(id: AppSessionId): void; // the pointer left the row
+  onDrag(id: AppSessionId | null): void;
+}
+export const createTreeMarks = () => createStore<TreeMarks>(() => ({ tabStop: null, selected: null, menuFor: null }));
+const nothing = () => {};
+export const TreeContext = createContext<TreeContextValue>({ marks: createTreeMarks(), onFocusItem: nothing, onPick: nothing, stay: nothing, onLeave: nothing, onDrag: nothing });
 export const useTree = () => useContext(TreeContext);
+export const useTreeMark = <T,>(select: (marks: TreeMarks) => T): T => useStore(useTree().marks, select);

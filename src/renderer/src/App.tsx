@@ -37,7 +37,8 @@ import { usePeople } from './stores/people'; // P5 O8 M5
 import { connectTriageUndo } from './triage/acts';
 import { SnoozeMenuHost } from './triage/SnoozeMenu';
 import { connectTriage } from './triage/store';
-import { connectHidden } from './stores/hidden'; // UX wave U7, O-16
+import { connectTakeHidden } from './sidebar/take-hidden';
+import { useSidebarView } from './sidebar/view';
 import { connectTranscript } from './transcript/shell'; // C6
 // C8a start
 import { registerSlot } from './app/slots';
@@ -238,7 +239,8 @@ export function App() {
   useEffect(() => void usePeople.getState().load(), []); // P5 O8 M5: the sidebar's People toggles, read once
   useEffect(() => connectTriage(ipc), []); // the attention sidebar: what the person did with each session
   useEffect(() => connectTriageUndo(), []);
-  useEffect(() => connectHidden(), []); // UX wave U7, O-16: the sidebar's hidden sessions, read once and looked at as sessions change
+  useEffect(() => connectTakeHidden(ipc), []); // what an earlier build hid from its sidebar, once, as snoozed
+  useEffect(() => void useSidebarView.getState().load(), []); // how the person left the sidebar
   // Tool registration is the panel host's line (ruling O2). Never unregistered: a registration's disposer closes the
   // tool's tabs, which StrictMode's effect replay would do on every mount.
   useEffect(() => {

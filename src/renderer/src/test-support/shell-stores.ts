@@ -7,14 +7,14 @@ import { AttentionItemSchema } from '@shared/graph/attention';
 import { SessionRecordSchema } from '@shared/graph/session';
 import { ProjectRecordSchema, SessionDigestSchema, type SessionDigest } from '@shared/ipc/schema';
 import { compileAddressing } from '@shared/machine/address';
-import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
+import { LAYOUT_DEFAULTS, SIDEBAR_VIEW_DEFAULT } from '@shared/ipc/schema/layout';
 import { projectReveal } from '../sidebar/reveal';
 import { useAttention } from '../stores/attention';
 import { useShellView } from '../app/shell-view';
 import { useLayout } from '../stores/layout';
 import { EMPTY_REGISTRY } from '../stores/registry';
 import { useSessions } from '../stores/sessions';
-import { resetHidden } from '../stores/hidden'; // UX wave U7, O-16
+import { useSidebarView } from '../sidebar/view';
 import { resetPlaces } from '../triage/places'; // the attention sidebar
 import { useShownHolds } from '../triage/shown';
 import { useTriage } from '../triage/store';
@@ -84,7 +84,7 @@ export function resetShellStores(): void {
   useTriage.setState({ loaded: true, unavailable: false, entries: new Map(), acting: new Map(), gone: new Set() }); // the attention sidebar: nothing done with any session
   useShownHolds.setState({ holds: new Map(), left: new Map() });
   resetPlaces();
-  resetHidden(); // UX wave U7, O-16: nothing hidden, and the key not read yet
+  useSidebarView.setState({ state: SIDEBAR_VIEW_DEFAULT });
   useSessions.getState().applyRegistry(EMPTY_REGISTRY, TEST_MACHINE); // the project registry's M11: signed out, no registry record
   // P5 O6 M4: the store's per-machine reconciliation (revisions, tombstones) is no state `setState` reaches, and a
   // suite's earlier writes would refuse a later one's lower revisions.
