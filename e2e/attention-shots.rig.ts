@@ -3,7 +3,8 @@
 //   scripts/e2e-build.sh plain
 //   ATTENTION_OUT=/absolute/empty/folder ATTENTION_SET=dense pnpm exec playwright test -c playwright.attention.config.ts
 // ATTENTION_ONLY names scenes to take, comma-separated. The profile, the engine config home and the home are scratch.
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addProjects, seedAttentionProfile, type AttentionProfile } from './support/attention-profile';
@@ -132,7 +133,33 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
     await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().click();
     await away(page);
   },
+  // a row on its way to Snoozed, in a list with none
+  'projects-drop': async (page) => {
+    await openList(page, 'canvas');
+    const row = (await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().boundingBox())!;
+    await page.mouse.move(row.x + 60, row.y + row.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(row.x + 72, row.y + row.height / 2, { steps: 4 });
+    const heading = page.locator('[data-project-list]').getByRole('button', { name: /^Snoozed/ });
+    await expect(async () => {
+      const at = (await heading.boundingBox())!;
+      await page.mouse.move(at.x + 60, at.y + at.height / 2, { steps: 6 });
+      await page.mouse.move(at.x + 90, at.y + at.height / 2, { steps: 6 });
+      await expect(heading).toHaveAttribute('data-drop', 'true', { timeout: 500 });
+    }).toPass({ timeout: 15_000 });
+  },
+  // the first wait of a project comes while the pointer is in its list: no row moves, and the corner says so
+  'projects-new': async (page) => {
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await openList(page, 'canvas');
+    await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().hover();
+    failNow('Snap to grid while dragging several shapes that do not share an edge');
+    await expect(page.getByText('1 new', { exact: true })).toBeVisible({ timeout: 20_000 });
+  },
 };
+const DENSE_ONLY = new Set(['projects-drop', 'projects-new']); // of a project the other set does not have
+let failNow: (title: string) => void = () => {};
 async function openGrid(page: Page) {
   if (await page.getByRole('dialog').count()) await page.keyboard.press('Escape');
   await page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name: 'Projects', exact: true }).click();
@@ -141,9 +168,9 @@ async function openGrid(page: Page) {
   await expect(page.locator('[data-project-card]').first()).toBeVisible();
   await away(page);
 }
-async function openList(page: Page) {
+async function openList(page: Page, project = 'orchard') {
   await openGrid(page);
-  await page.getByRole('button', { name: /^orchard,/ }).click();
+  await page.getByRole('button', { name: new RegExp(`^${project},`) }).click();
   await expect(page.locator('[data-project-list]')).toBeVisible();
   await away(page);
 }
@@ -216,6 +243,14 @@ test(`attention: ${SET}`, async () => {
       prepare: ({ shellHome, claudeConfigDir }) => {
         for (const file of ['.zshrc', '.bash_profile']) appendFileSync(join(shellHome, file), `export PATH='${PATH}'\n`);
         profile = seedAttentionProfile({ home, config: claudeConfigDir, set: SET });
+        failNow = (title) => {
+          const id = profile!.ids.get(title)!;
+          const folders = join(claudeConfigDir, 'projects');
+          const file = readdirSync(folders).map((name) => join(folders, name, `${id}.jsonl`)).find((path) => existsSync(path))!;
+          const at = new Date().toISOString();
+          const row = { parentUuid: null, uuid: randomUUID(), timestamp: at, isSidechain: false, sessionId: id, cwd: profile!.directories.find((path) => path.endsWith('canvas')), version: '2.1.337', entrypoint: 'cli', type: 'assistant', isApiErrorMessage: true, error: 'server_error', message: { id: 'msg_failed', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'API Error: 529 Overloaded' }], stop_reason: 'stop_sequence' } };
+          appendFileSync(file, `${JSON.stringify(row)}\n`);
+        };
       },
     });
     try {
@@ -225,7 +260,7 @@ test(`attention: ${SET}`, async () => {
       await expect.poll(async () => value(await invoke(maws.page, 'triage.list', undefined)).entries.length, { timeout: 30_000, message: 'the hand-over files are applied' }).toBeGreaterThan(0);
       await clearToasts(maws.page);
       for (const [name, draw] of Object.entries(SCENES)) {
-        if (ONLY !== null && !ONLY.includes(name)) continue;
+        if ((ONLY !== null && !ONLY.includes(name)) || (SET !== 'dense' && DENSE_ONLY.has(name))) continue;
         await draw(maws.page);
         await photograph(maws, name);
       }

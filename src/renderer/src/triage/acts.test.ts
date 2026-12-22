@@ -168,7 +168,7 @@ describe('completing twice', () => {
   });
 
   it('archives nothing when the completion still on its way is refused', async () => {
-    let refuse = (_: unknown) => {};
+    let refuse!: (answer: unknown) => void;
     answer('triage.act', () => new Promise((resolve) => (refuse = resolve)));
     const first = completeOrArchive(ID);
     const second = completeOrArchive(ID);
