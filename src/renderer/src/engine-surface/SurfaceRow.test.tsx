@@ -5,6 +5,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { useSessions } from '../stores/sessions';
+import { OwnPart } from '../ui/own-look';
 import { invalidateSession, resetSurfaceRegistry, restSession } from './registry';
 import { SurfaceRow } from './SurfaceRow';
 
@@ -49,6 +50,27 @@ describe('a row at rest whose text went on after its last answer', () => {
     act(() => { useSessions.setState({ engine: new Map() }); restSession(ID); });
     render(<Row text="half and the rest" />);
     expect(screen.getByRole('button', { name: 'half and the rest' })).toBeTruthy();
+  });
+});
+
+describe('a row whose own drawing holds a card of MAWS’s', () => {
+  const Card = ({ card }: { card: boolean }) => (
+    <SurfaceRow appSessionId={ID} component="ToolGroup" instanceId="run" props={{ calls: [], isActive: false, isExpanded: true }} client={fake.client}>
+      {() => <SurfaceRow appSessionId={null} component="ToolUse" instanceId="call" props={{ tool: 'Bash', input: {}, output: null, isErrored: false, isRunning: false } as never}>{() => (card ? <OwnPart>Approve</OwnPart> : <p>a call</p>)}</SurfaceRow>}
+    </SurfaceRow>
+  );
+  const over = { type: 'Box', props: { position: 'absolute', top: 0, backgroundColor: 'claude' }, children: ['over it'] };
+  it('is drawn on by its mod as the question card is, while the card stands there', async () => {
+    const view = render(<Card card={false} />);
+    await reply({ tree: { type: 'Box', children: [native, over] }, props: {}, hooked: true, rewritten: false });
+    const box = () => screen.getByText('over it').closest<HTMLElement>('[data-surface="box"]')!;
+    expect(box().style.position).toBe('absolute');
+    view.rerender(<Card card />);
+    expect(box().style.position).toBe('');
+    expect(box().closest('[data-beside-card]')).toBeTruthy();
+    expect(screen.getByText('Approve').closest('[data-beside-card]')).toBeNull();
+    view.rerender(<Card card={false} />);
+    expect(box().style.position).toBe('absolute');
   });
 });
 

@@ -6,9 +6,24 @@ import { status } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
 import { resetSurfaceRegistry } from '../../engine-surface';
+import { invalidateSession } from '../../engine-surface/registry';
 import { useSessions } from '../../stores/sessions';
 import { dockCard, resetDockedCards } from '../docked/registry';
 import { besideCells, besideColumns, BesidePrompt } from './BesidePrompt';
+
+const frames = vi.hoisted(() => [] as { sent: { type: string }[]; gone: boolean }[]);
+vi.mock('../../client-frame/host', () => ({
+  CodeFrame: class {
+    frame = { sent: [] as { type: string }[], gone: false };
+    constructor() {
+      frames.push(this.frame);
+    }
+    send = (message: { type: string }) => this.frame.sent.push(message);
+    handled = () => true;
+    settled = () => Promise.resolve();
+    end = () => void (this.frame.gone = true);
+  },
+}));
 
 const BARE = 'app-beside' as AppSessionId;
 const ID = at(BARE);
@@ -48,6 +63,26 @@ describe('beside the message box', () => {
     expect(besideCells({ type: 'Box', props: {}, children: [{ type: 'Text', props: { size: 'title', bold: true }, children: ['a'] }] })).toEqual([
       { type: 'Box', props: { mono: true, flexShrink: 0 }, children: [{ type: 'Text', props: { bold: true }, children: ['a'] }] },
     ]);
+  });
+
+  it('the live drawings of several cells all run, drawn again or not', async () => {
+    const live = (plugin: string) => ({ type: 'Client', props: { key: 'pet', module: 'pet.tsx' }, client: { plugin } });
+    let tree: unknown = { type: 'Box', children: [live('one'), live('two')] };
+    fake = fakeClient({
+      'session.ui.renderSite': () => ({ tree, props: {}, rewritten: false, hooked: true, clientModules: { one: 'h', two: 'h' } }),
+      'session.ui.clientModule': ({ plugin }: { plugin: string }) => ({ plugin, hash: 'h', runtime: 'r', modules: [], limits: { nodes: 9, depth: 9, chars: 9, values: 9, dataDepth: 9 }, files: [] }),
+    });
+    pane();
+    await act(async () => {});
+    expect(frames.map(({ sent, gone }) => [sent[0]?.type, gone])).toEqual([['mount', false], ['mount', false]]);
+    tree = { type: 'Box', children: [live('one'), live('two'), { type: 'Text', children: ['more'] }] };
+    act(() => invalidateSession(ID));
+    await act(async () => {});
+    expect(frames.map(({ gone }) => gone)).toEqual([false, false]);
+    tree = { type: 'Box', children: [live('two')] };
+    act(() => invalidateSession(ID));
+    await act(async () => {});
+    expect(frames.map(({ gone }) => gone)).toEqual([true, false]);
   });
 
   it('tells the mods the room there is, draws what fits unread and unpressable, and nothing while a card asks', async () => {

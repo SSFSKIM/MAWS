@@ -127,5 +127,8 @@ describe('the elements of the mod client repair (U1)', () => {
     expect(card.hover).toEqual({ backgroundColor: 'claude' });
     expect(card.children[1]!.props).toEqual({ borderStyle: 'round', flexDirection: 'column', padding: 0 });
     expect(card.children[1]!.children[1]!.type).toBe('fragment');
+    const apart = { type: 'Box', props: { gap: 500, rowGap: 500, columnGap: 'xl' } };
+    const spaced = aroundCard(parseTree({ ...apart, children: [own, { ...apart, children: ['x'] }] })!) as typeof card;
+    expect([spaced.props, spaced.children[1]!.props]).toEqual([{ gap: 4, rowGap: 4, columnGap: 'xl', flexDirection: 'column', padding: 0 }, { gap: 4, rowGap: 4, columnGap: 'xl', overflow: 'hidden' }]);
   });
 });

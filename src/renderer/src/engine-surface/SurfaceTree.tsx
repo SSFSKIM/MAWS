@@ -12,7 +12,7 @@
 // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, R4): a path chip in Code and Markdown
 // opens the file through the registered opener for this surface's session (`SiteFiles`), in a composer site and a pane as
 // inside a transcript row; the chip's own click carries the line, ⌘ and the keyboard, so the capture handler is not given it.
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { NamedGlyph } from '../ui/glyph';
 import { SPINNER } from '../ui/spinner';
 import { Tip } from '../ui/tip';
@@ -44,6 +44,7 @@ interface SurfaceContextValue {
   engine: ReactNode; // MAWS's own drawing of the site, for an `engine` node
   look: Look;
   asked: number | undefined; // when this drawing was asked for (order.ts)
+  nearCard: boolean; // one of MAWS's cards stands in it, or may
 }
 const RowHover = createContext(false);
 const PaperContext = createContext<Paper>(PAGE);
@@ -80,38 +81,41 @@ function sayUndrawn(site: Site, tree: SurfaceNode): void {
   console.debug(`[engine-surface] ${site.component} ${site.instanceId} holds what MAWS does not draw: ${fresh.join(', ')}`);
 }
 
-export function SurfaceTree({ tree, site, engine = null }: { tree: SurfaceNode; site: Site; engine?: ReactNode }) {
+/** `whole`: the place's whole drawing, where `tree` is one part of it. `holdsCard`: `engine` holds a card of MAWS's. */
+export function SurfaceTree({ tree, site, engine = null, whole = tree, holdsCard = false }: { tree: SurfaceNode; site: Site; engine?: ReactNode; whole?: SurfaceNode; holdsCard?: boolean }) {
   const look = useLook();
   const { appSessionId, component, instanceId, client } = site;
   useEffect(() => sayUndrawn({ appSessionId, component, instanceId, client }, tree), [tree, appSessionId, component, instanceId, client]);
-  useEffect(() => keepClients({ appSessionId, component, instanceId }, new Set(clientsIn(tree))), [tree, appSessionId, component, instanceId]);
-  const aroundOne = component === 'AskUserQuestion';
-  const drawn = aroundOne ? aroundCard(tree) : tree;
+  useEffect(() => keepClients({ appSessionId, component, instanceId }, new Set(clientsIn(whole))), [whole, appSessionId, component, instanceId]);
+  const asks = component === 'AskUserQuestion';
+  const aroundOne = asks || (holdsCard && firstEngineNode(tree) !== null);
+  const drawn = useMemo(() => (aroundOne ? aroundCard(tree) : tree), [tree, aroundOne]);
+  const nativeNode = firstEngineNode(drawn);
   const node = <Node key={identityOf(drawn) ?? 'root'} node={drawn} />;
   return (
-    <SurfaceContext.Provider value={{ site, engine, look, asked: askedAt(tree), nativeNode: firstEngineNode(drawn) }}>
-      {/* a scrolling place is bounded by its scroller; around the question card each Box of the mod's own is (aroundCard) */}
-      {isPlain(drawn) ? node : <div data-surface-place={aroundOne || component === 'Pane' || component === 'AbovePrompt' ? 'open' : 'cut'}>{node}</div>}
+    <SurfaceContext.Provider value={{ site, engine, look, asked: askedAt(tree), nearCard: aroundOne, nativeNode }}>
+      {/* a scrolling place is bounded by its scroller; beside the question card each thing of the mod's own is (Children) */}
+      {isPlain(drawn) ? node : <div data-surface-place={(asks && nativeNode !== null) || component === 'Pane' || component === 'AbovePrompt' ? 'open' : 'cut'}>{node}</div>}
     </SurfaceContext.Provider>
   );
 }
 
 function Children({ nodes, inline }: { nodes: SurfaceNode[]; inline: boolean }) {
-  const { look } = useSurface();
+  const { look, nearCard, nativeNode } = useSurface();
   const paper = useContext(PaperContext);
   const keys = childKeys(nodes);
+  const holds = (child: SurfaceNode) => firstEngineNode(child) === nativeNode;
+  const besideCard = nearCard && nativeNode !== null && nodes.some(holds);
   return (
     <>
-      {nodes.map((child, index) =>
+      {nodes.map((child, index) => {
+        const key = keys[index];
+        const bounded = besideCard && !holds(child) && !(typeof child !== 'string' && child.type === 'engine');
         // a Box wraps each string in a Text, as core does
-        typeof child === 'string' && !inline ? (
-          <span key={keys[index]} style={textStyle({}, paper, look)}>
-            {child}
-          </span>
-        ) : (
-          <Node key={keys[index]} node={child} inline={inline} />
-        ),
-      )}
+        const drawn = typeof child === 'string' && !inline ? <span key={key} style={textStyle({}, paper, look)}>{child}</span> : <Node key={key} node={child} inline={inline} />;
+        // whatever it is (a formula can draw far outside its line), it paints in its own place and not over the card (surface.css)
+        return bounded ? <div key={key} data-beside-card="" data-flow="column">{drawn}</div> : drawn;
+      })}
     </>
   );
 }
@@ -234,7 +238,7 @@ function TextNode({ node, inline }: { node: Styled; inline: boolean }) {
 function ClientNode({ node }: { node: Extract<SurfaceNode, { type: 'Client' }> }) {
   const surface = useSurface();
   return (
-    <ClientRegion site={surface.site} node={node}>
+    <ClientRegion site={surface.site} node={node} besideCard={surface.nearCard}>
       {(tree, site) => (
         <SurfaceContext.Provider value={{ ...surface, site, engine: null, nativeNode: null, asked: askedAt(tree) }}>
           <RowHover.Provider value={false}>

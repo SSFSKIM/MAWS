@@ -109,7 +109,7 @@ export function BesidePrompt({ appSessionId }: { appSessionId: AppSessionId }) {
         <SurfaceBoundary answer={drawn} name={`BesidePrompt ${INSTANCE}`} fallback={null}>
           {cells.map((cell, index) => (
             <div key={index} data-beside-cell="" className="absolute bottom-0 w-max font-mono text-(length:--text-code) [&_[data-surface=client]_*]:pointer-events-auto [&_[data-surface-place]]:max-w-none! [&_[data-surface-place]]:overflow-visible!">
-              <SurfaceTree tree={cell} site={{ appSessionId, component: 'BesidePrompt', instanceId: INSTANCE, client: ipc }} />
+              <SurfaceTree tree={cell} whole={drawn.tree!} site={{ appSessionId, component: 'BesidePrompt', instanceId: INSTANCE, client: ipc }} />
             </div>
           ))}
         </SurfaceBoundary>

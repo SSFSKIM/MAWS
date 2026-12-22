@@ -401,11 +401,13 @@ const leaves = (props: StyleProps): boolean => Object.entries(props).some(([name
 export const isPlain = (tree: SurfaceNode): boolean =>
   typeof tree === 'string' || tree.type === 'engine' || ((tree.type === 'fragment' || tree.type === 'Text' || tree.type === 'span' || tree.type === 'b' || tree.type === 'Link') && tree.children.every(isPlain));
 
-// Around the question card a mod's Boxes may order and colour what is theirs, and nothing that could hide, cut, squeeze,
-// move or cover the card: the engine refuses most of these there, and MAWS's card does not rest on its word.
+// Around one of MAWS's cards (a question, a blocked call's approval) a mod's Boxes may order and colour what is theirs,
+// and nothing that could hide, cut, squeeze, move or cover the card: the engine refuses most of these there, and MAWS's
+// card does not rest on its word. What else stands beside it is held to its own box as it is drawn (SurfaceTree.tsx).
 const AROUND_A_CARD: ReadonlySet<string> = new Set(['position', 'top', 'left', 'right', 'bottom', 'anchor', 'display', 'blur', 'mono', 'overflow', 'overflowX', 'overflowY', 'width', 'height', 'minWidth', 'minHeight', 'flexWrap', 'borderDimColor']);
 const plainBox = (props: StyleProps): StyleProps => Object.fromEntries(Object.entries(props).filter(([name, value]) => !AROUND_A_CARD.has(name) && !(typeof value === 'number' && value < 0)));
 const INSET = /^(margin|padding)/;
+const ROOM = /^(margin|padding)|gap$/i;
 /** `outermost` is the one Box around the card that may keep some room about it: many could narrow it to nothing. */
 export function aroundCard(tree: SurfaceNode, outermost = true): SurfaceNode {
   if (typeof tree === 'string' || !('children' in tree) || tree.type === 'Button') return tree;
@@ -414,15 +416,15 @@ export function aroundCard(tree: SurfaceNode, outermost = true): SurfaceNode {
   const children = tree.children!.map((child) => aroundCard(child, outermost && !holds));
   if (!box) return { ...tree, children } as SurfaceNode;
   const props = plainBox(tree.props);
+  // no more room between or about things than reads as a gap
+  for (const name of Object.keys(props)) if (ROOM.test(name) && typeof props[name] === 'number') props[name] = Math.min(props[name], 4);
   if (holds) {
     // the card takes its place's width: nothing stands beside it
     for (const name of Object.keys(props)) if (name === 'alignItems' || name === 'alignSelf' || INSET.test(name)) delete props[name];
     props.flexDirection = 'column';
     props.padding = outermost && Object.keys(tree.props).some((name) => INSET.test(name)) ? 'sm' : 0;
   } else {
-    // one of the mod's own: bounded, with no more room about it than reads as a gap
-    props.overflow = 'hidden';
-    for (const name of Object.keys(props)) if (INSET.test(name) && typeof props[name] === 'number') props[name] = Math.min(props[name], 4);
+    props.overflow = 'hidden'; // one of the mod's own
   }
   return { ...tree, props, children, ...(tree.hover && { hover: plainBox(tree.hover) }) };
 }

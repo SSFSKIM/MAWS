@@ -1,5 +1,7 @@
 // R2: each element of the desktop surface's table as SurfaceTree draws it, and what each sends the engine, over a fake
 // X2 bridge (the trees as 2.1.287 answered them in pass3/mods-surface-*).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -446,6 +448,36 @@ describe('everything of the desktop surface’s table', () => {
     expect(around.style).toMatchObject({ display: 'flex', position: '', filter: '', height: '', width: '', overflow: '', flexDirection: 'column', alignItems: '', backgroundColor: MOD.black });
     expect(screen.getByText('MAWS own')).toBeTruthy();
     expect(document.querySelector('[data-surface-place]')!.getAttribute('data-surface-place')).toBe('open');
+  });
+
+  it('whatever stands beside the question card is held to its own box, and the card to none', () => {
+    const own = { type: 'engine', ref: 0 };
+    const beside = [
+      'words', { type: 'Text', children: ['a text'] }, { type: 'Markdown', props: { text: '$\\smash{\\rule[-20em]{60em}{20em}}$' } }, { type: 'Code', props: { source: 'code' } },
+      { type: 'Svg', props: { source: '<svg/>', alt: 'svg' } }, { type: 'Image', props: { source: { png: '' }, columns: 4, rows: 2, alt: 'image' } }, { type: 'Link', props: { href: 'https://example.com', label: 'link' } },
+      { type: 'Client', props: { key: 'c', module: 'm' }, client: { plugin: 'p' } }, { type: 'Button', props: { key: 'b', label: 'button' }, press }, { type: 'Input', props: { key: 'f' }, press },
+      box(['boxed'], { position: 'absolute', top: 3 }),
+    ];
+    for (const raw of [box([...beside, box([own, ...beside])]), { type: 'Later', children: [own, ...beside] }]) {
+      draw(raw, 'AskUserQuestion');
+      const card = screen.getByText('MAWS own');
+      expect(card.closest('[data-beside-card]')).toBeNull();
+      // at each step from the card out to its place, all that is not on that path
+      let steps = 0;
+      for (let at: Element = card; !at.matches('[data-surface-place]'); at = at.parentElement!)
+        for (const sibling of at.parentElement!.children) if (sibling !== at) {
+          steps += 1;
+          expect(sibling.hasAttribute('data-beside-card'), sibling.outerHTML.slice(0, 80)).toBe(true);
+        }
+      expect(steps).toBe(raw.type === 'Box' ? beside.length * 2 : beside.length);
+      cleanup();
+    }
+    expect(readFileSync(join(__dirname, 'surface.css'), 'utf8')).toMatch(/\[data-beside-card\] \{[^}]*contain: paint;/);
+  });
+
+  it('a question its mod draws itself is held to its place as any drawing', () => {
+    draw({ type: 'Markdown', props: { text: 'mine' } }, 'AskUserQuestion');
+    expect(document.querySelector('[data-surface-place]')!.getAttribute('data-surface-place')).toBe('cut');
   });
 
   it('a hover follows the nearest keyed Box, and a scope lights its whole group, its mod’s alone, until its element goes', () => {

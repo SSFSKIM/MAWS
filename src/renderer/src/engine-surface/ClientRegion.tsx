@@ -29,14 +29,14 @@ export function keyOf(event: { key: string; code: string; ctrlKey: boolean; shif
   if (KEYS[event.key] === undefined && [...key].length !== 1) return null; // Escape and Tab leave it; the rest are no key of a module's
   return { key, ...(event.ctrlKey && { ctrl: true }), ...(event.shiftKey && { shift: true }), ...(event.altKey && { meta: true }) };
 }
-/** The height it keeps beside MAWS's question card: what its mod declared, within bounds. */
+/** The height it keeps beside a card of MAWS's: what its mod declared, within bounds. */
 export const rowsBesideCard = (declared: unknown): number => (typeof declared === 'number' ? Math.min(20, Math.max(1, declared)) : 6);
 const BUTTONS = ['left', 'middle', 'right'] as const;
 const heldButton = (buttons: number): PointerInput['button'] => (buttons & 1 ? 'left' : buttons & 4 ? 'middle' : buttons & 2 ? 'right' : undefined);
 
 type ClientNode = Extract<SurfaceNode, { type: 'Client' }>;
 
-export function ClientRegion({ site, node, children }: { site: Site; node: ClientNode; children: (tree: SurfaceNode, site: Site) => ReactNode }) {
+export function ClientRegion({ site, node, besideCard, children }: { site: Site; node: ClientNode; besideCard: boolean; children: (tree: SurfaceNode, site: Site) => ReactNode }) {
   const { client, appSessionId, component, instanceId } = site;
   const { key, module, props, width, height, flexGrow, autoFocus } = node.props;
   const { plugin } = node.client;
@@ -117,8 +117,8 @@ export function ClientRegion({ site, node, children }: { site: Site; node: Clien
   const style: CSSProperties = {
     display: 'flex', flexDirection: 'column', position: 'relative', boxSizing: 'border-box', minWidth: 0, minHeight: '1lh', maxWidth: '100%', overflow: 'clip',
     width: cells(width, 'ch'), height: cells(height, 'lh'), flexGrow, flexShrink: 1,
-    // beside MAWS's question card it has one height, whatever it draws, so that it cannot move the card
-    ...(component === 'AskUserQuestion' && { height: `${rowsBesideCard(height)}lh`, flexGrow: 0, flexShrink: 0 }),
+    // beside a card of MAWS's it has one height, whatever it draws, so that it cannot move the card
+    ...(besideCard && { height: `${rowsBesideCard(height)}lh`, flexGrow: 0, flexShrink: 0 }),
   };
   return (
     <div
