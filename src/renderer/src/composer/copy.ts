@@ -38,3 +38,10 @@ export const PATH_REFUSAL = {
 // The markers of running work under the composer: each one's name and tooltip, in the panels' words for its kind
 const running = (one: string) => (n: number) => `${n} ${n === 1 ? one : `${one}s`} running`;
 export const RUNNING_MARKERS = { agent: running('agent'), shell: running('shell'), monitor: running('monitor'), workflow: running('workflow'), other: running('task') };
+
+// The mods' status line in the row under the composer (mod client repair, U3): the line's name, which says it whole at
+// any width, and its list's
+export const MOD_STATUS = {
+  name: (plugin: string, text: string, more: number) => `Status from ${plugin}: ${text}${more > 0 ? `, and ${more} more` : ''}`,
+  list: 'Status from mods',
+};

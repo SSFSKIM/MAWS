@@ -1,11 +1,16 @@
 // What the person does to a plugin's drawing, sent to the engine through X2 (R2): an element is named by the `plugin`
 // and `handle` its latest drawing carried, with its `key`, site and instance so a field redrawn while typed in is
 // re-resolved; the engine runs the plugin's own handler and answers whether one ran. A failure is logged, never thrown
-// at the person: the drawing simply stays as it was until the plugin redraws it.
+// at the person: the drawing simply stays as it was until the plugin redraws it. Mod client repair, U3: each answers
+// whether the engine ran it; one on an element of a resting drawing goes by wake.ts instead, and nothing about the
+// keyboard or the window is told to an engine that has gone.
 import { isRenderSiteOnly, type AskedSite, type ScrollSite, type SurfaceElement, type SurfaceGeometry } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { IpcError, IpcErrorCode } from '@shared/ipc/errors';
 import type { MawsBridge } from '@shared/ipc/schema';
+import { isResting, restedNode } from './registry';
 import type { Press } from './tree';
+import { actResting, typeResting, type Sent } from './wake';
 
 export interface Site {
   appSessionId: AppSessionId;
@@ -18,38 +23,51 @@ export interface Site {
 // address it).
 const resolvedBy = (site: Site) => (isRenderSiteOnly(site.component) ? {} : { component: site.component, instanceId: site.instanceId });
 
-const warn = (what: string) => (result: { ok: boolean; error?: { message: string } }) => {
+const warn = (what: string, result: { ok: boolean; error?: { message: string } }): void => {
   if (!result.ok) console.warn(`[engine-surface] ${what} not sent: ${result.error?.message ?? 'unknown error'}`);
 };
+const NOT_SENT: ReadonlySet<IpcErrorCode> = new Set(['invalid_input', 'unknown_command', 'forbidden_sender', 'host_unavailable']);
+async function handled(what: string, asked: Promise<{ ok: true; value: { handled: boolean } } | { ok: false; error: IpcError }>): Promise<Sent> {
+  const result = await asked;
+  warn(what, result);
+  return result.ok ? (result.value.handled ? 'ran' : 'none') : NOT_SENT.has(result.error.code) ? 'unsent' : 'unknown';
+}
+const ran = async (sent: Promise<Sent>): Promise<boolean> => (await sent) === 'ran';
 
-export function press(site: Site, element: Press, key: string, href?: string): void {
-  void site.client.invoke('session.ui.press', { appSessionId: site.appSessionId, plugin: element.plugin, handle: element.handle, key, ...(href !== undefined && { href }) }).then(warn(`press on ${key}`));
+export function press(site: Site, element: Press, key: string, href?: string): Promise<boolean> {
+  const send = ({ plugin, handle }: Press) => handled(`press on ${key}`, site.client.invoke('session.ui.press', { appSessionId: site.appSessionId, plugin, handle, key, ...(href !== undefined && { href }) }));
+  const rested = restedNode(element);
+  return rested ? actResting(site.client, site, rested, { kind: 'press', href }, send) : ran(send(element));
 }
 
-export function input(site: Site, element: Press, key: string, kind: 'change' | 'submit', value: string): void {
-  void site.client
-    .invoke('session.ui.input', { appSessionId: site.appSessionId, plugin: element.plugin, handle: element.handle, kind, value, key, ...resolvedBy(site) })
-    .then(warn(`${kind} of ${key}`));
+export function input(site: Site, element: Press, key: string, kind: 'change' | 'submit', value: string): Promise<boolean> {
+  const send = ({ plugin, handle }: Press) =>
+    handled(`${kind} of ${key}`, site.client.invoke('session.ui.input', { appSessionId: site.appSessionId, plugin, handle, kind, value, key, ...resolvedBy(site) }));
+  const rested = restedNode(element);
+  if (!rested) return ran(send(element));
+  return kind === 'change' ? typeResting(site.client, site, rested, value, send) : actResting(site.client, site, rested, { kind: 'submit', value }, send);
 }
 
-export function select(site: Site, element: Press, key: string, value: string): void {
-  void site.client
-    .invoke('session.ui.select', { appSessionId: site.appSessionId, plugin: element.plugin, handle: element.handle, value, key, ...resolvedBy(site) })
-    .then(warn(`pick in ${key}`));
+export function select(site: Site, element: Press, key: string, value: string): Promise<boolean> {
+  const send = ({ plugin, handle }: Press) => handled(`pick in ${key}`, site.client.invoke('session.ui.select', { appSessionId: site.appSessionId, plugin, handle, value, key, ...resolvedBy(site) }));
+  const rested = restedNode(element);
+  return rested ? actResting(site.client, site, rested, { kind: 'pick', value }, send) : ran(send(element));
 }
 
 // The keyboard moved in a scrolling site (the band, a pane): held or let go, and the element now holding it.
 export async function focus(site: Site & { component: ScrollSite }, isHeld: boolean, element: SurfaceElement | null, by: 'person' | 'auto' = 'person'): Promise<{ moved: boolean; element: SurfaceElement | null; deny: string | null } | null> {
+  if (isResting(site)) return null;
   const result = await site.client.invoke('session.ui.focus', { appSessionId: site.appSessionId, component: site.component, instanceId: site.instanceId, isHeld, element, by });
-  if (!result.ok) { warn('focus')(result); return null; }
+  if (!result.ok) { warn('focus', result); return null; }
   return result.value;
 }
 
 // The person scrolled a site: its window in rows of the line height, and the move.
 export async function scroll(site: Site & { component: ScrollSite }, window: { offset: number; by: number; bodyRows: number } & SurfaceGeometry): Promise<{ offset: number | null; followEnd: boolean } | null> {
+  if (isResting(site)) return null;
   const result = await site.client.invoke('session.ui.scroll', { appSessionId: site.appSessionId, component: site.component, instanceId: site.instanceId, ...window });
   if (!result.ok) {
-    warn('scroll')(result);
+    warn('scroll', result);
     return null;
   }
   return { offset: result.value.offset, followEnd: result.value.followEnd };

@@ -6,7 +6,7 @@
 // line under the frame, the tree or the hint a hook wrote.
 import { useRef } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import { SurfaceSite } from '../../engine-surface';
+import { BandNothingDrawn, SurfaceSite } from '../../engine-surface';
 import { useCells } from '../../engine-surface/cells';
 import type { SiteAnswer } from '../../engine-surface';
 
@@ -27,6 +27,7 @@ export function PluginBand({ appSessionId, working }: { appSessionId: AppSession
         component="AbovePrompt"
         instanceId="above-prompt"
         props={props}
+        engine={(answer) => <BandNothingDrawn appSessionId={appSessionId} answer={answer} />}
         frame={(tree) => (
           <section aria-label={PLUGIN_SITES.band} data-plugin-band="" className="flex max-h-[calc(12lh+1rem)] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-bg-raised px-3 py-2 text-ui text-fg">
             {tree}

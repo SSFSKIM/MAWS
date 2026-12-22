@@ -1,4 +1,4 @@
-import { useLayoutEffect, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import type { ScrollSite, SurfaceElement } from '@shared/engine/surface';
 import { focus as sendFocus, type Site } from './actions';
 
@@ -11,12 +11,15 @@ const elementOf = (target: HTMLElement | null): SurfaceElement | null => {
 const controlOf = (target: HTMLElement | null): HTMLElement | null => target?.matches('button, input, select') ? target : target?.querySelector<HTMLElement>('input, select, button') ?? null;
 
 // Native focus reaches us after it moved. Reconcile the engine's answer without turning the correction (or a push)
-// into another person gesture. A newer gesture, push, site identity or unmount invalidates every older reply.
-export function useSiteFocus(ref: RefObject<HTMLDivElement | null>, site: Site & { component: ScrollSite }): void {
+// into another person gesture. A newer gesture, push, site identity or unmount invalidates every older reply. A resting
+// drawing's site follows nothing (U3): the next engine hears where the keyboard is once it has drawn the site.
+export function useSiteFocus(ref: RefObject<HTMLDivElement | null>, site: Site & { component: ScrollSite }, resting = false): void {
   const { client, appSessionId, component, instanceId } = site;
+  const woke = useRef(false);
+  useLayoutEffect(() => { if (resting) woke.current = true; }, [resting]);
   useLayoutEffect(() => {
     const container = ref.current;
-    if (!container) return;
+    if (!container || resting) return;
     // PaneBody is the panel's keyboard entry stop; the band has its own stop.
     const host = container.closest<HTMLElement>('[data-plugin-pane]') ?? container;
     const address = { client, appSessionId, component, instanceId };
@@ -72,11 +75,13 @@ export function useSiteFocus(ref: RefObject<HTMLDivElement | null>, site: Site &
     });
     // The panel may have taken the keyboard while its first render answer was still in flight.
     if (host === document.activeElement) take(host, null);
+    else if (woke.current && host.contains(document.activeElement)) request(true, document.activeElement as HTMLElement, null, 'person');
+    woke.current = false;
     return () => {
       generation += 1;
       off();
       host.removeEventListener('focusin', onFocus);
       host.removeEventListener('focusout', onBlur);
     };
-  }, [ref, client, appSessionId, component, instanceId]);
+  }, [ref, client, appSessionId, component, instanceId, resting]);
 }
