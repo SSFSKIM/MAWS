@@ -17,6 +17,14 @@ export const REASON_COPY = {
   band: (why: string) => `A mod’s drawing here failed: ${why}`,
 } as const;
 
+// A mod's own live drawing (U5; client-instance.ts), when it is not there
+export const CLIENT_COPY = {
+  ended: (plugin: string, reason: string) => `${plugin}’s live drawing stopped: ${reason}`,
+  asleep: (plugin: string) => `${plugin}’s live drawing runs again when the session starts`,
+  noCode: 'the mod has no code loaded for it',
+  undrawable: 'it drew what MAWS cannot draw',
+} as const;
+
 // An act on the drawing of a session at rest (U3; wake.ts)
 const DONE = { press: 'pressed', submit: 'sent', pick: 'picked', type: 'sent' } as const;
 export const WAKE_COPY = {

@@ -561,6 +561,7 @@ describe('layout value shapes', () => {
       'layout.frameFile': 'main', // UX wave U6b-2: a file frame's token, issued to the asking page
       'layout.releaseFrame': 'main', // UX wave U6b-2: its release by that page
       'layout.sealedFrame': 'main', // the Task Board's B7: a sealed frame's token, for a document the page hands
+      'layout.codeFrame': 'main', // the mod client repair's U5: a code frame's token, for the modules the page hands
       'layout.openInApps': 'main', // UX wave U6b-4a: the apps Open in lists
       'layout.openIn': 'main', // UX wave U6b-4a: the hand-off, after main's files.admit
       'layout.zoom': 'main', // UX wave U6b-5b: the window's zoom, stepped, returned to 100 % or read

@@ -13,6 +13,12 @@
 [data-flow]:not([data-gap]) > button + button { margin-left: var(--space); }
 [data-flow="column"]:not([data-gap]) > button + button { margin-left: 0; margin-top: var(--space); }
 
+/* A mod's live drawing keeps to its region. One that grows has the pane's whole height to grow into. */
+[data-surface="client"] { contain: layout paint; outline-offset: -2px; touch-action: none; }
+[data-surface-site="Pane"] > [data-surface-content]:has([data-surface="client"]) { display: flex; flex-direction: column; height: 100%; }
+[data-surface-site="Pane"] > [data-surface-content]:has([data-surface="client"]) > [data-surface-place] { display: flex; flex: 1 0 auto; flex-direction: column; }
+[data-surface-site="Pane"] > [data-surface-content]:has([data-surface="client"]) > [data-surface-place] > * { flex: 1 0 auto; }
+
 /* A blur is decoration: none where the person asked for less of it, or on paper. */
 @media (prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active), print {
   [data-surface-place] { --surface-blur: none; }

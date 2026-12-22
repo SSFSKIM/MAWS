@@ -126,12 +126,14 @@ const fragment = (children: SurfaceNode[]): SurfaceNode => ({ type: 'fragment', 
 
 // Desktop's bounds on a drawn tree (c95e4d2cf:395-397).
 const LIMITS = { nodes: 2000, depth: 32, chars: 262_144 };
+export type TreeLimits = typeof LIMITS;
 
 interface Budget {
   nodes: number;
   chars: number;
   pictures: number; // base64 characters, apart from the text's
   undrawn: Set<string>;
+  limits: TreeLimits;
 }
 
 // Notes what of a node MAWS does not draw, by the table of ./interface.ts: an element, a property, a hover's property;
@@ -189,10 +191,10 @@ function node(raw: unknown, depth: number, budget: Budget, above: Set<object>): 
 
 function built(raw: unknown, depth: number, budget: Budget, above: Set<object>): SurfaceNode | null {
   budget.nodes += 1;
-  if (budget.nodes >= LIMITS.nodes || depth >= LIMITS.depth) return null;
+  if (budget.nodes >= budget.limits.nodes || depth >= budget.limits.depth) return null;
   if (typeof raw === 'string') {
     budget.chars += raw.length;
-    return budget.chars < LIMITS.chars ? raw : null;
+    return budget.chars < budget.limits.chars ? raw : null;
   }
   if (typeof raw === 'number') return String(raw);
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || above.has(raw)) return fragment([]);
@@ -201,7 +203,7 @@ function built(raw: unknown, depth: number, budget: Budget, above: Set<object>):
   const props = typeof record.props === 'object' && record.props !== null ? (record.props as Record<string, unknown>) : {};
   if (typeof type === 'string' && type !== 'engine') note(type, props, record.hover, budget);
   budget.chars += JSON.stringify(type === 'Image' ? { ...props, source: null } : props).length + (record.hover ? JSON.stringify(record.hover).length : 0);
-  if (budget.chars >= LIMITS.chars) return null;
+  if (budget.chars >= budget.limits.chars) return null;
   const nested = new Set(above).add(raw);
   const kids = (): SurfaceNode[] | null => {
     const list = Array.isArray(record.children) ? record.children : [];
@@ -297,9 +299,9 @@ function defined<T extends Record<string, unknown>>(record: T): Partial<T> {
 }
 
 // The tree to draw, or null when it is past the bounds (the site then draws MAWS's own, as for an `engine` answer).
-export function parseTree(raw: unknown): SurfaceNode | null {
+export function parseTree(raw: unknown, limits: TreeLimits = LIMITS): SurfaceNode | null {
   const undrawn = new Set<string>();
-  const tree = node(raw, 1, { nodes: 0, chars: 0, pictures: 0, undrawn }, new Set());
+  const tree = node(raw, 1, { nodes: 0, chars: 0, pictures: 0, undrawn, limits }, new Set());
   if (tree !== null && typeof tree !== 'string' && undrawn.size > 0) leftOut.set(tree, [...undrawn]);
   return tree;
 }

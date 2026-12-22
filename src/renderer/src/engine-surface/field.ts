@@ -59,9 +59,9 @@ export function useSyncedField(site: Site, node: Field, asked: number | undefine
       },
       probe: async () => {
         const { site, node } = address.current;
-        return fieldValue(await probeSite(site), node.press.plugin, node.props.key);
+        return fieldValue(await (site.within ? site.within.probe() : probeSite(site)), node.press.plugin, node.props.key);
       },
-      resting: () => isResting(address.current.site),
+      resting: () => address.current.site.within?.resting() ?? isResting(address.current.site),
       caret: () => (control && document.activeElement === control ? { start: control.selectionStart ?? 0, end: control.selectionEnd ?? 0 } : null),
     });
     const place = siteKey(address.current.site);

@@ -3,12 +3,13 @@ import type { ScrollSite, SurfaceElement } from '@shared/engine/surface';
 import { focus as sendFocus, type Site } from './actions';
 
 // Geometry keys also address Markdown; only these nodes belong to the focus ring.
-const focusControl = ':is([data-surface="button"], [data-surface="input"], [data-surface="select"])';
+// A mod's live drawing is one stop, as the engine counts it, while it listens for keys; what it draws names no plugin.
+const focusControl = ':is([data-surface="button"], [data-surface="input"], [data-surface="select"], [data-surface="client"][tabindex="0"])';
 const elementOf = (target: HTMLElement | null): SurfaceElement | null => {
   const element = target?.closest(`[data-plugin][data-key]${focusControl}`);
   return element ? { plugin: element.getAttribute('data-plugin')!, key: element.getAttribute('data-key')! } : null;
 };
-const controlOf = (target: HTMLElement | null): HTMLElement | null => target?.matches('button, input, select, textarea') ? target : target?.querySelector<HTMLElement>('input, textarea, select, button') ?? null;
+const controlOf = (target: HTMLElement | null): HTMLElement | null => target?.matches('button, input, select, textarea, [data-surface="client"]') ? target : target?.querySelector<HTMLElement>('input, textarea, select, button') ?? null;
 
 // Native focus reaches us after it moved. Reconcile the engine's answer without turning the correction (or a push)
 // into another person gesture. A newer gesture, push, site identity or unmount invalidates every older reply. A resting

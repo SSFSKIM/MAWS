@@ -60,6 +60,7 @@
   "host.status",
   "layout.captureChords",
   "layout.captureRegion",
+  "layout.codeFrame",
   "layout.frameFile",
   "layout.get",
   "layout.list",

@@ -7,13 +7,16 @@
 // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J5, J6): a sealed frame's token is
 // one more kind of token in the same table, marked `sealed`, owned, bounded and released as any; `sealedOf` is what the
 // request filter asks of a host, beside `ownerOf`.
+// The mod client repair's U5 (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md): a code frame's token answers at several names (`code`),
+// its document and its scripts, whose addresses hold the token, so what is fixed is made once the token is drawn.
 import { randomBytes } from 'node:crypto';
 import { FRAME_TOKEN, type FramedKind } from '@shared/files/framed';
 import type { ClientRef } from '@shared/ipc/client';
 import type { ByteSource } from './source';
 
-// Per page: the viewer keeps at most 20 entries that are not mounted, so only a fault in the window reaches it.
-export const FRAME_TOKENS_MAX = 32;
+// Per page: the viewer keeps at most 20 entries that are not mounted and the mods' frames are at most 16
+// (src/renderer/src/engine-surface/client-frames.ts), so only a fault in the window reaches it.
+export const FRAME_TOKENS_MAX = 48;
 
 // Fixed at issue: `name` is the file's base name, the one path the token answers (L3); `csp` is null for a PDF and the
 // store's frame policy otherwise.
@@ -24,6 +27,7 @@ export interface FrameFixed {
   csp: string | null;
   source: ByteSource;
   sealed?: true; // a sealed frame's document, handed by its page (B7); absent for a file a session's path names
+  code?: ReadonlyMap<string, { mime: string; source: ByteSource }>; // U5: a code frame's scripts, by name, beside its document
 }
 
 export interface FrameToken extends FrameFixed {
@@ -35,7 +39,7 @@ export interface FrameToken extends FrameFixed {
 export interface FrameTokens {
   // 'full': the page holds the bound; 'gone': the page has ended. Either way nothing is recorded, and the source is the
   // caller's to close.
-  issue(owner: ClientRef, contentsId: number, fixed: FrameFixed): FrameToken | 'full' | 'gone';
+  issue(owner: ClientRef, contentsId: number, fixed: FrameFixed | ((token: string) => FrameFixed)): FrameToken | 'full' | 'gone';
   get(token: string): FrameToken | null;
   // undefined: no token's shape (an artifact's id); null: a token nobody holds; else the owning web contents' id
   ownerOf(host: string): number | null | undefined;
@@ -89,7 +93,7 @@ export function createFrameTokens(random: () => string = drawToken): FrameTokens
       if (page.tokens.size >= FRAME_TOKENS_MAX) return 'full';
       let token = random();
       while (!FRAME_TOKEN.test(token) || !/[a-f]/.test(token) || byToken.has(token)) token = random();
-      const issued: FrameToken = { ...fixed, token, owner, contentsId };
+      const issued: FrameToken = { ...(typeof fixed === 'function' ? fixed(token) : fixed), token, owner, contentsId };
       byToken.set(token, issued);
       page.tokens.add(token);
       return issued;

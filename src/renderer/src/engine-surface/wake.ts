@@ -260,6 +260,39 @@ async function start(client: MawsBridge, { appSessionId }: SiteAddress): Promise
   }
 }
 
+/** An act on a mod's live drawing (U5; client-instance.ts) in a resting place: the drawing is still the one pressed, so only its engine is waited for. Answers whether that one draws the place now; `wanted` says whether the act still stands. */
+export async function wakePlace(client: MawsBridge, address: SiteAddress, act: Act['kind'], wanted: () => boolean): Promise<boolean> {
+  const key = siteKey(address);
+  useWaking.setState((s) => new Set([...s, key]), true);
+  const give = (why: string | null): boolean => {
+    if (!places.get(key)?.waiting.some(isAct)) useWaking.setState((s) => new Set([...s].filter((other) => other !== key)), true);
+    if (why !== null && wanted()) tell(WAKE_COPY.notDone(act, why));
+    return why === null;
+  };
+  const why = isLive(address) ? null : await start(client, address);
+  if (why !== null) return give(why);
+  return give(await new Promise<string | null>((settle) => {
+    let seenLive = false;
+    const lookAgain = () => {
+      if (!wanted()) return end(WAKE_COPY.gone);
+      if (!isLive(address)) return seenLive ? end(WAKE_COPY.stopped) : undefined;
+      seenLive = true;
+      const { answers, hooked } = useSurfaceAnswers.getState();
+      if (hooked.get(hookKey(address.appSessionId, address.component)) === false) return end(WAKE_COPY.gone);
+      const answer = answers.get(key);
+      if (answer !== undefined) end(answer.failed ?? null);
+    };
+    const offs = [useSurfaceAnswers.subscribe(lookAgain), useSessions.subscribe(lookAgain)];
+    const late = setTimeout(() => end(WAKE_COPY.late), WAKE_MS);
+    const end = (reason: string | null) => {
+      clearTimeout(late);
+      for (const off of offs) off();
+      settle(reason);
+    };
+    lookAgain();
+  }));
+}
+
 /** Words typed into a field of a resting drawing: kept, the field's last text, until an engine draws the field again. */
 export function typeResting(client: MawsBridge, address: SiteAddress, node: PressNode, value: string, send: Send): Promise<boolean> {
   const held = places.get(siteKey(address));

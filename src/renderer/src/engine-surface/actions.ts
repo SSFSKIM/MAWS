@@ -10,7 +10,7 @@ import type { IpcError, IpcErrorCode } from '@shared/ipc/errors';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { isUnsent } from '@shared/ipc/unsent';
 import { isResting, restedNode } from './registry';
-import type { Press } from './tree';
+import type { Press, SurfaceNode } from './tree';
 import { actResting, supersede, typeResting, type Sent } from './wake';
 
 export interface Site {
@@ -18,6 +18,14 @@ export interface Site {
   component: AskedSite; // UX wave U2b: a site asked through `session.ui.renderSite` too (the turn's line), which no field's re-resolution names
   instanceId: string;
   client: MawsBridge;
+  within?: Within; // U5: this is a mod's live drawing in that place, whose elements' handlers run in its frame
+}
+// What an element of a live drawing (client-instance.ts) does with an act, in place of the engine's handles.
+export type WithinEvent = { type: 'press' } | { type: 'input'; kind: 'change' | 'submit'; value: string } | { type: 'select'; value: string };
+export interface Within {
+  act(element: Press, key: string, event: WithinEvent): Promise<boolean>;
+  probe(): Promise<SurfaceNode | null>;
+  resting(): boolean;
 }
 
 // The site a field's re-resolution names: one of the wire's closed set, else none (the element's plugin and handle still
@@ -37,6 +45,7 @@ async function handled(what: string, asked: Promise<{ ok: true; value?: { handle
 const ran = async (sent: Promise<Sent>): Promise<boolean> => (await sent) === 'ran';
 
 export function press(site: Site, element: Press, key: string, href?: string): Promise<boolean> {
+  if (site.within) return site.within.act(element, key, { type: 'press' });
   const send = ({ plugin, handle }: Press) => handled(`press on ${key}`, site.client.invoke('session.ui.press', { appSessionId: site.appSessionId, plugin, handle, key, ...(href !== undefined && { href }) }));
   const rested = restedNode(element);
   if (rested) return actResting(site.client, site, rested, { kind: 'press', href }, send);
@@ -45,6 +54,7 @@ export function press(site: Site, element: Press, key: string, href?: string): P
 }
 
 export function input(site: Site, element: Press, key: string, kind: 'change' | 'submit', value: string): Promise<boolean> {
+  if (site.within) return site.within.act(element, key, { type: 'input', kind, value });
   const send = ({ plugin, handle }: Press) =>
     handled(`${kind} of ${key}`, site.client.invoke('session.ui.input', { appSessionId: site.appSessionId, plugin, handle, kind, value, key, ...resolvedBy(site) }));
   const rested = restedNode(element);
@@ -56,6 +66,7 @@ export function input(site: Site, element: Press, key: string, kind: 'change' | 
 }
 
 export function select(site: Site, element: Press, key: string, value: string): Promise<boolean> {
+  if (site.within) return site.within.act(element, key, { type: 'select', value });
   const send = ({ plugin, handle }: Press) => handled(`pick in ${key}`, site.client.invoke('session.ui.select', { appSessionId: site.appSessionId, plugin, handle, value, key, ...resolvedBy(site) }));
   const rested = restedNode(element);
   if (rested) return actResting(site.client, site, rested, { kind: 'pick', value }, send);

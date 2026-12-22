@@ -31,11 +31,16 @@
 //   released as any token. Main reads nothing of the document; the request filter lets a sealed frame reach the public
 //   network (`sealedOf`, ../../render/policies.ts).
 //
+// - The mod client repair's U5 (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md): `layout.codeFrame` issues
+//   the asking page a token for modules it was handed, served from memory with the document and the worker that run them
+//   (src/shared/client-frame/serve.ts) under a policy with no network at all.
+//
 // Main writes no token to a log and names a frame by its session, never by its path; the one exception is the e2e seam
 // (`seam`, under MAWS_E2E=1), whose `frame-entry` lines the request filter's `frame-decision` lines are walked against.
 import { randomBytes } from 'node:crypto';
 import { mkdir, open, unlink, type FileHandle } from 'node:fs/promises';
 import { join, posix } from 'node:path';
+import { CODE_FRAME_NAME, codeFrameFiles, codeFramePolicy } from '@shared/client-frame/serve';
 import { framedKindOf, frameUrl, type FramedKind } from '@shared/files/framed';
 import type { AppSessionId } from '@shared/graph/ids';
 import { HostCommandError } from '@shared/host/runtime';
@@ -96,11 +101,11 @@ export function startFileFrames(deps: FileFramesDeps): { tokens: FrameTokens; re
 
   // The token recorded for the asking page, if it still lives and holds fewer than the bound; else `fixed.source` is closed
   // and the command fails with main's words.
-  async function record(command: 'layout.frameFile' | 'layout.sealedFrame', client: ClientRef, fixed: FrameFixed): Promise<FrameToken> {
+  async function record(command: 'layout.frameFile' | 'layout.sealedFrame' | 'layout.codeFrame', client: ClientRef, fixed: FrameFixed | ((token: string) => FrameFixed)): Promise<FrameToken> {
     const page = deps.page(client);
     const issued = page === null ? 'gone' : tokens.issue(client, page.id, fixed);
     if (issued !== 'full' && issued !== 'gone') return issued;
-    await fixed.source.close();
+    if (typeof fixed !== 'function') await fixed.source.close();
     return issued === 'full' ? fail('invalid_input', `${command}: too many file frames in this window`) : fail('internal', `${command}: the window that asked has gone`);
   }
 
@@ -175,6 +180,16 @@ export function startFileFrames(deps: FileFramesDeps): { tokens: FrameTokens; re
     const source = memorySource(new TextEncoder().encode(html));
     const issued = await record('layout.sealedFrame', client, { name: SEALED_FRAME_NAME, framed: 'html', mime: SEALED_FRAME_TYPE, csp: SEALED_FRAME_POLICY, source, sealed: true });
     return { token: issued.token, url: frameUrl(issued.token, SEALED_FRAME_NAME) };
+  });
+  // The mod client repair's U5: a code frame's document and scripts, held as the page handed them (the schema bounds them)
+  deps.register('layout.codeFrame', async ({ files }, { client }) => {
+    const issued = await record('layout.codeFrame', client, (token) => {
+      const encoder = new TextEncoder();
+      const code = new Map([...codeFrameFiles(token, files)].map(([name, { mime, text }]) => [name, { mime, source: memorySource(encoder.encode(text)) }] as const));
+      const document = code.get(CODE_FRAME_NAME)!;
+      return { name: CODE_FRAME_NAME, framed: 'html', csp: codeFramePolicy(token), ...document, code };
+    });
+    return { token: issued.token, url: frameUrl(issued.token, CODE_FRAME_NAME) };
   });
   deps.register('layout.releaseFrame', ({ token }, { client }) => {
     if (!tokens.release(token, client)) fail('invalid_input', 'layout.releaseFrame: no frame of this window');

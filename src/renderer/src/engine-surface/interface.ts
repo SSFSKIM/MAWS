@@ -46,7 +46,7 @@ export const PROPS: Readonly<Record<string, Table>> = {
   Progress: drawn('label value max valueText color'),
   Svg: drawn('source alt width height isInteractive'),
   Image: { ...drawn('source columns rows alt'), ...out('it addresses a swap of the picture, the terminal’s alone', 'key') },
-  Client: { ...out(LATER('U5'), 'key module props width height flexGrow'), ...claimed(draws.ClientFocus, 'U5', 'autoFocus') },
+  Client: { ...drawn('key module props width height flexGrow'), ...claimed(draws.ClientFocus, 'U5', 'autoFocus') },
   Shader: claimed(draws.Shader, 'U6', 'module values'),
 };
 
@@ -100,9 +100,8 @@ export const CALLS: Table = {
 };
 
 export const EVENTS: Table = {
-  ...drawn('ui.render ui.press ui.input ui.select ui.focus ui.scroll prompt.fill prompt.suggest'),
+  ...drawn('ui.render ui.press ui.input ui.select ui.focus ui.scroll ui.message ui.fault prompt.fill prompt.suggest'),
   ...out(LATER('U4'), 'prompt.edit'),
-  ...out(LATER('U5'), 'ui.message ui.fault'),
   ...out(LATER('U6'), 'ui.pointer'),
   ...out('the message box asks no mod for rows', 'prompt.autocomplete'),
   ...out(TERMINAL, 'ui.key ui.tip'),

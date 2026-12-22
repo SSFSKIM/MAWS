@@ -51,7 +51,7 @@ const borderOf = (p: StyleProps): CSSProperties | undefined => (typeof p.borderS
 
 const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T | undefined => (typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : undefined);
-const cells = (value: unknown, unit: 'ch' | 'lh'): string | undefined => {
+export const cells = (value: unknown, unit: 'ch' | 'lh'): string | undefined => {
   if (num(value) !== undefined) return `${value as number}${unit}`;
   return typeof value === 'string' && /^\d+(\.\d+)?%$/.test(value) ? value : undefined;
 };

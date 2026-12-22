@@ -9,13 +9,15 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { connectModSaid, dropPast, forgetSaid, saidByPast } from './mod-said';
+import { dropClients } from './client-instance';
+import { usePaneRosters } from './pane-roster';
 import { dropWaiting } from './wake';
 import { useSurfaceViewport } from './viewport';
 import { assistantDrawingKey, useAssistantDrawings } from './assistant-drawings';
 import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
-import { forgetRenderSiteRefusal, forgetSession, hookKey, invalidateSession, retainSite, restSession, setSiteProps, siteKey, stillTrue, useSurfaceAnswers, wokenSession, type SiteAnswer } from './registry';
+import { forgetRenderSiteRefusal, forgetSession, hookKey, invalidateSession, isResting, retainSite, restSession, setSiteProps, siteKey, stillTrue, useSurfaceAnswers, wokenSession, type SiteAnswer } from './registry';
 
 const attachedNow = (status: EngineSessionStatus | undefined): boolean => status?.process === 'ready' && status.uiSurface !== undefined;
 
@@ -92,6 +94,7 @@ export function connectEngineSurface(client: MawsBridge = ipc): () => void {
   };
   const forget = (id: AppSessionId) => {
     dropWaiting((address) => address.appSessionId === id);
+    dropClients((site) => site.appSessionId === id);
     forgetSession(id);
     forgetSaid(id);
     clearInk(id);
@@ -148,7 +151,11 @@ export function connectEngineSurface(client: MawsBridge = ipc): () => void {
     }
   });
   const offSaid = connectModSaid(client);
+  // U5: a pane closed ends its live drawings, on screen or not; one of a session at rest waits for the next engine to open it
+  const offPanes = usePaneRosters.subscribe(({ rosters }) =>
+    dropClients((site) => site.component === 'Pane' && observed.has(site.appSessionId) && !isResting(site) && rosters.get(site.appSessionId)?.panes.some((pane) => pane.id === site.instanceId) === false));
   return () => {
+    offPanes();
     offSaid();
     offSessions();
     offRemoved();

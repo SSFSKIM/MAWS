@@ -15,6 +15,7 @@ import { BrowserTabIdSchema } from '../../browser/tab';
 import { addressOf, isAddress } from '../../machine/address';
 import { MachineRefSchema, type MachineRef } from '../../machine/ref';
 import { OrgKeySchema } from '../../machine/org-key'; // P5 O6 M5
+import { FRAME_FILES_MAX, FRAME_SOURCES_MAX } from '../../client-frame/protocol'; // the mod client repair's U5
 import { FRAME_TOKEN } from '../../files/framed'; // UX wave U6b-2
 import { SEALED_DOCUMENT_MAX } from '../../sealed-frame/policy'; // the Task Board's B7 (M4): a sealed frame's document
 
@@ -866,6 +867,20 @@ const b7Commands = {
   'layout.sealedFrame': { input: z.strictObject({ document: SealedDocumentSchema }), output: z.strictObject({ token: FrameTokenSchema, url: z.string() }), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 // The Task Board's B7 end
+// The mod client repair's U5 start (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md): a code frame. The page
+// hands main the modules a mod's live drawings run, each under the key its importers name, and main answers a token whose
+// address serves the document that runs them in a worker with no network; released with `layout.releaseFrame`, as any.
+const u5Commands = {
+  'layout.codeFrame': {
+    input: z.strictObject({
+      files: z.array(z.strictObject({ key: z.string().min(1).max(4096), source: z.string() })).min(1).max(FRAME_FILES_MAX)
+        .refine((files) => files.reduce((sum, { source }) => sum + source.length, 0) <= FRAME_SOURCES_MAX, `at most ${FRAME_SOURCES_MAX} characters together`),
+    }),
+    output: z.strictObject({ token: FrameTokenSchema, url: z.string() }),
+    owner: 'main',
+  },
+} as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+// The mod client repair's U5 end
 // UX wave U6b-4a start (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4a-open-in.md, Interfaces §A): "Open in". The apps
 // found installed on this Mac, in the menu's order (Terminal and Finder always), and the hand-off of a file (at a line) or
 // of the session's working folder to one of them. Main launches with the path the daemon admits (`files.admit`), never
@@ -909,6 +924,7 @@ export const commands = {
   ...u6eCommands, // UX wave U6e: Open File…
   ...u6b2Commands, // UX wave U6b-2
   ...b7Commands, // the Task Board's B7: a sealed frame
+  ...u5Commands, // the mod client repair's U5: a code frame
   ...u6b4aCommands, // UX wave U6b-4a: Open in
   ...u6b5bCommands, // UX wave U6b-5b: zoom
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;

@@ -6,8 +6,9 @@
 // naming the element by the `plugin` and `handle` its drawing carried (actions.ts); a Link opens through the app's link
 // handling (`layout.openExternal`); Code and Markdown draw through the transcript's own markdown renderer (Code as a
 // fenced block; numbered, as a diff or cut at the edge, SurfaceCode.tsx draws it); an Svg is a `data:` image, or a frame with `sandbox=""` when
-// it asks to be interactive; `engine` draws MAWS's own drawing of the site (`engine`, given by the site). A Client
-// element requires client JavaScript, deferred in R3: it draws MAWS native instead.
+// it asks to be interactive; `engine` draws MAWS's own drawing of the site (`engine`, given by the site). A Client is the
+// mod's own live drawing (U5: ClientRegion.tsx), whose tree these same elements draw, its acts going to its frame
+// (`site.within`) and its controls naming no plugin, since the engine's focus ring counts it as one.
 // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, R4): a path chip in Code and Markdown
 // opens the file through the registered opener for this surface's session (`SiteFiles`), in a composer site and a pane as
 // inside a transcript row; the chip's own click carries the line, ⌘ and the keyboard, so the capture handler is not given it.
@@ -19,6 +20,8 @@ import { parseArtifactLink } from '@shared/artifacts/link'; // P4-B4
 import { SURFACE_VALUE_MAX } from '@shared/engine/surface';
 import { endsSelection, Markdown, openArtifactMention, registeredActions, useRegisteredActions } from '../transcript';
 import { NO_ACTIONS, TranscriptActionsProvider } from '../transcript/view/context';
+import { ClientRegion } from './ClientRegion';
+import { clientIn, keepClients } from './client-instance';
 import { press as sendPress, select as sendSelect, type Site } from './actions';
 import { useLook, type Look } from './color';
 import { behindFields, useSyncedField, type Control } from './field';
@@ -37,7 +40,7 @@ export const SURFACE_COPY = {
 
 interface SurfaceContextValue {
   site: Site;
-  nativeNode: Extract<SurfaceNode, { type: 'engine' | 'Client' }> | null;
+  nativeNode: Extract<SurfaceNode, { type: 'engine' }> | null;
   engine: ReactNode; // MAWS's own drawing of the site, for an `engine` node
   look: Look;
   asked: number | undefined; // when this drawing was asked for (order.ts)
@@ -55,6 +58,9 @@ const openExternal = (site: Site, url: string) =>
   void site.client.invoke('layout.openExternal', { url }).then((result) => {
     if (!result.ok) console.warn(`[engine-surface] could not open ${url}: ${result.error.message}`);
   });
+
+// How the engine's focus ring and a plugin's scroll find an element; nothing for one inside a live drawing.
+const named = (site: Site, plugin: string, key: string, autoFocus?: boolean) => (site.within ? {} : { 'data-plugin': plugin, 'data-key': key, 'data-autofocus': autoFocus || undefined });
 
 const CONTROL = 'shrink-0 items-center rounded-sm text-ui-sm outline-accent focus-visible:outline-2';
 const RAISED = 'border border-border-strong bg-bg-raised hover:bg-[color-mix(in_srgb,var(--fg)_6%,var(--bg-raised))]';
@@ -78,11 +84,12 @@ export function SurfaceTree({ tree, site, engine = null }: { tree: SurfaceNode; 
   const look = useLook();
   const { appSessionId, component, instanceId, client } = site;
   useEffect(() => sayUndrawn({ appSessionId, component, instanceId, client }, tree), [tree, appSessionId, component, instanceId, client]);
+  useEffect(() => keepClients({ appSessionId, component, instanceId }, new Set(clientsIn(tree))), [tree, appSessionId, component, instanceId]);
   const aroundOne = component === 'AskUserQuestion';
   const drawn = aroundOne ? aroundCard(tree) : tree;
   const node = <Node key={identityOf(drawn) ?? 'root'} node={drawn} />;
   return (
-    <SurfaceContext.Provider value={{ site, engine, look, asked: askedAt(tree), nativeNode: firstEngineNode(drawn) ?? firstClientNode(drawn) }}>
+    <SurfaceContext.Provider value={{ site, engine, look, asked: askedAt(tree), nativeNode: firstEngineNode(drawn) }}>
       {/* a scrolling place is bounded by its scroller; around the question card each Box of the mod's own is (aroundCard) */}
       {isPlain(drawn) ? node : <div data-surface-place={aroundOne || component === 'Pane' || component === 'AbovePrompt' ? 'open' : 'cut'}>{node}</div>}
     </SurfaceContext.Provider>
@@ -115,6 +122,8 @@ function Children({ nodes, inline }: { nodes: SurfaceNode[]; inline: boolean }) 
 const identityOf = (node: SurfaceNode): string | null =>
   typeof node !== 'string' && node.type === 'Box' && (typeof node.props.key === 'string' || typeof node.props.key === 'number')
     ? `box:${node.props.key}`
+    : typeof node !== 'string' && node.type === 'Client'
+    ? `client:${node.client.plugin}:${node.props.key}`
     : typeof node !== 'string' && (node.type === 'Button' || node.type === 'Input' || node.type === 'Select' || (node.type === 'Markdown' && node.press)) && node.props.key !== undefined
     ? `el:${node.press!.plugin}:${node.props.key}`
     : null;
@@ -155,6 +164,7 @@ function Node({ node, inline = false }: { node: SurfaceNode; inline?: boolean })
     case 'Image':
       return <ImageNode node={node} />;
     case 'Client':
+      return <ClientNode node={node} />;
     case 'engine':
       return <NativeNode node={node} />;
   }
@@ -220,22 +230,33 @@ function TextNode({ node, inline }: { node: Styled; inline: boolean }) {
   );
 }
 
-// There is exactly one native placement: the first engine node, or, with no engine node, the first Client.
-// A Client is a fallback, not a second native slot (one persistent row host cannot mount in two places).
-function firstClientNode(tree: SurfaceNode): Extract<SurfaceNode, { type: 'Client' }> | null {
-  if (typeof tree === 'string') return null;
-  if (tree.type === 'Client') return tree;
-  if ('children' in tree && tree.type !== 'Button' && tree.type !== 'Link') {
-    for (const child of tree.children) {
-      const client = firstClientNode(child);
-      if (client !== null) return client;
-    }
-  }
-  return null;
+// Every live drawing a tree holds, by its mod and key.
+function clientsIn(tree: SurfaceNode, found: string[] = []): string[] {
+  if (typeof tree === 'string') return found;
+  if (tree.type === 'Client') found.push(clientIn(tree.client.plugin, tree.props.key));
+  else if ('children' in tree) for (const child of tree.children ?? []) clientsIn(child, found);
+  return found;
 }
 
+// A mod's live drawing stands on what its region stands on; no hover of a row around it is its own.
+function ClientNode({ node }: { node: Extract<SurfaceNode, { type: 'Client' }> }) {
+  const surface = useSurface();
+  return (
+    <ClientRegion site={surface.site} node={node}>
+      {(tree, site) => (
+        <SurfaceContext.Provider value={{ ...surface, site, engine: null, nativeNode: null, asked: askedAt(tree) }}>
+          <RowHover.Provider value={false}>
+            <Node node={tree} />
+          </RowHover.Provider>
+        </SurfaceContext.Provider>
+      )}
+    </ClientRegion>
+  );
+}
+
+// There is exactly one native placement, the first engine node: one persistent row host cannot mount in two places.
 // MAWS's own drawing keeps its own type and ink inside a mod's Boxes, and its own ground where theirs would not show it.
-function NativeNode({ node }: { node: Extract<SurfaceNode, { type: 'engine' | 'Client' }> }) {
+function NativeNode({ node }: { node: Extract<SurfaceNode, { type: 'engine' }> }) {
   const { engine, nativeNode, look } = useSurface();
   const paper = useContext(PaperContext);
   if (node !== nativeNode) return null;
@@ -273,7 +294,7 @@ function ButtonNode({ node }: { node: Extract<SurfaceNode, { type: 'Button' }> }
   const latest = useRef(node); // a press may wait behind what was typed, over a drawing or two
   useLayoutEffect(() => void (latest.current = node));
   const [busy, onClick] = usePress(() => behindFields(site, () => sendPress(site, latest.current.press, key)));
-  const held = { 'data-surface': 'button', 'data-plugin': node.press.plugin, 'data-key': key, 'data-autofocus': autoFocus || undefined, 'aria-busy': busy || undefined, onClick, onMouseEnter: group?.onMouseEnter, onMouseLeave: group?.onMouseLeave };
+  const held = { 'data-surface': 'button', ...named(site, node.press.plugin, key, autoFocus), 'aria-busy': busy || undefined, onClick, onMouseEnter: group?.onMouseEnter, onMouseLeave: group?.onMouseLeave };
   const quiet = look.on({ css: 'var(--fg-muted)', rgb: look.token('fg-muted') }, paper.ground);
   if (role === 'dismiss') {
     return (
@@ -367,7 +388,7 @@ function InputNode({ node }: { node: Extract<SurfaceNode, { type: 'Input' }> }) 
     },
   };
   return (
-    <label data-surface="input" data-tall={tall ? '' : undefined} data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} style={{ color }} className={`inline-flex min-w-0 max-w-full gap-1.5 text-ui-sm ${tall ? 'items-start' : 'items-center'}`}>
+    <label data-surface="input" data-tall={tall ? '' : undefined} {...named(site, node.press.plugin, key, node.props.autoFocus)} style={{ color }} className={`inline-flex min-w-0 max-w-full gap-1.5 text-ui-sm ${tall ? 'items-start' : 'items-center'}`}>
       {label && <span className={`min-w-0 truncate${tall ? ' pt-1' : ''}`}>{label}</span>}
       {tall ? (
         <textarea {...control} ref={ref as RefObject<HTMLTextAreaElement | null>} rows={rows} className={`${FIELD} flex-1 resize-y py-1`} />
@@ -393,7 +414,7 @@ function SelectNode({ node }: { node: Extract<SurfaceNode, { type: 'Select' }> }
   const field = usePick(value ?? options[0]!.value);
   const color = useQuiet();
   return (
-    <label data-surface="select" data-plugin={node.press.plugin} data-key={key} data-autofocus={node.props.autoFocus || undefined} style={{ color }} className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-ui-sm">
+    <label data-surface="select" {...named(site, node.press.plugin, key, node.props.autoFocus)} style={{ color }} className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-ui-sm">
       {label && <span className="min-w-0 truncate">{label}</span>}
       <select
         value={field.value}

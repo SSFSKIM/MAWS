@@ -12,7 +12,7 @@ import { useSurfaceAttached, useSurfaceHooked, useSurfaceSite } from './site';
 import { SurfaceBoundary } from './SurfaceBoundary';
 import { Resting } from './SurfaceSite';
 import { SurfaceTree } from './SurfaceTree';
-import { drawsEngine, firstEngineRef, hasInk, type SurfaceNode } from './tree';
+import { drawsEngine, firstEngineRef, hasInk } from './tree';
 
 export interface SurfaceRowProps<C extends TranscriptSite> {
   appSessionId: AppSessionId | null;
@@ -37,7 +37,6 @@ function equal(a: unknown, b: unknown): boolean {
   const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
   return Object.keys(left).length === Object.keys(right).length && Object.keys(left).every((key) => Object.hasOwn(right, key) && equal(left[key], right[key]));
 }
-const hasClient = (tree: SurfaceNode | null): boolean => tree !== null && typeof tree !== 'string' && (tree.type === 'Client' || ('children' in tree && tree.type !== 'Button' && tree.children.some(hasClient)));
 
 export function SurfaceRow<C extends TranscriptSite>({ appSessionId, component, instanceId, props, enabled = true, children, placeholder = '…', onlyRewrites = false, frameInkOnly = false, drawingOnly = false, onRewrite, onInk, client = ipc }: SurfaceRowProps<C>) {
   const attached = useSurfaceAttached(appSessionId);
@@ -74,7 +73,7 @@ export function SurfaceRow<C extends TranscriptSite>({ appSessionId, component, 
 
   const tree = accepted?.tree ?? null;
   const ink = hasInk(tree);
-  const slot = firstEngineRef(tree) !== null || hasClient(tree);
+  const slot = firstEngineRef(tree) !== null;
   const nativeOnly = accepted === null || drawsEngine(tree) || (frameInkOnly && slot && !ink);
   const pending = useInitialPending(active && drawn.pending && !drawingOnly, `${appSessionId}:${component}:${instanceId}`);
   const concealed = !drawingOnly && (pending || (!nativeOnly && !slot));
