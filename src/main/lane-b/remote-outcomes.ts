@@ -15,7 +15,7 @@
 // (released, or opening) is resumed by the act that needs it.
 import { isRefusalReason } from '../../../apps/org-protocol/src/index.ts';
 import { NOT_KEPT_REFUSAL } from '@shared/files/outside';
-import { STALE_STOP } from '@shared/ipc/schema/session'; // RW1, experimental
+import { STALE_STOP } from '@shared/ipc/schema/session'; // RW1
 import { ipcError, IPC_ERROR_CODES, type IpcErrorCode } from '@shared/ipc/errors';
 import { ACT_WORDS, failureWords, refusalWords } from '@shared/ipc/remote-unavailable';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
@@ -57,6 +57,11 @@ export const REMOTE_GAPS: Readonly<Partial<Record<ControlKey, string>>> = {
  */
 export function refusalResult(name: CommandName, machine: string, code: string): CommandResult<CommandName> {
   const today = code === 'offline' ? failure('host_unavailable', `Not sent: ${machine} is offline`) : code === 'not-sent' ? failure('host_unavailable', `Not sent: ${machine} never received it`) : refusalError(name, machine, { code });
+  if (name === 'session.answer') {
+    if (code === 'not-offered') return failure('internal', `Not answered: update MAWS on ${machine} to verify this request`, { refusal: code });
+    // Keep the reason for the adapter: a refusal after acknowledgement can be an older engine host.
+    if (code === 'unavailable') return failure('host_unavailable', `Not answered: the session on ${machine} is unavailable`, { refusal: code });
+  }
   if (today.ok || ACT_WORDS[name] === undefined) return today;
   return failure(today.error.code, refusalWords(name, machine, code), { refusal: code });
 }
@@ -80,7 +85,7 @@ export function outcomeAsResult(name: CommandName, machine: string, outcome: Act
       // UX wave U6f (decision 4): the services' ledger kept no answer for this operation, so the adapter asks afresh;
       // the word survives the projection, whatever words the act has
       if (refusal === NOT_KEPT_REFUSAL) return failure('internal', said, { refusal: NOT_KEPT_REFUSAL });
-      // RW1 (experimental): a bound Stop the engine host refused before its write; the adapter words it (its words are the host's)
+      // RW1: a bound Stop the engine host refused before its write; the adapter words it (its words are the host's)
       if (refusal === STALE_STOP) return failure('internal', said, { refusal: STALE_STOP });
       if (ACT_WORDS[name] !== undefined && isRefusalReason(refusal)) {
         const mode = typeof issues.mode === 'string' ? { mode: issues.mode } : undefined;
@@ -96,14 +101,21 @@ export function outcomeAsResult(name: CommandName, machine: string, outcome: Act
     case 'not-sent':
       return refusalResult(name, machine, 'not-sent');
     case 'unknown':
+      if (name === 'session.answer') return unconfirmedAnswer(machine);
       // P5 O7 M5c: a channel-bound act (a page's lease) whose channel ended with a copy out: it may have run
       if (outcome.reason === 'channel-lost') return failure('host_unavailable', `${name}: the connection to ${machine} ended before it answered; it is unknown whether it ran`);
       return failure('timeout', isMessage(name) ? `${machine} took the message but its answer was lost; check the transcript` : `${machine} took the request but its answer was lost`);
   }
 }
 
+// Unknown does not mean a failed write. A new approval would have a different operation id.
+function unconfirmedAnswer(machine: string): CommandResult<CommandName> {
+  return failure('timeout', `It’s unclear whether ${machine} received your answer. Check the session before acting again.`, { refusal: 'answer-unconfirmed' });
+}
+
 /** The renderer's answer at the pending bound, for an act the channel carried whose outcome hasn't come. */
 export function pendingResult(name: CommandName, machine: string): CommandResult<CommandName> {
+  if (name === 'session.answer') return unconfirmedAnswer(machine);
   return failure('timeout', isMessage(name) ? `${machine} took the message but hasn’t confirmed it; check the transcript` : `${machine} took the request but hasn’t confirmed it`);
 }
 

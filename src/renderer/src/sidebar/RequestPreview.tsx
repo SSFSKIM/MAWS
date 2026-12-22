@@ -15,6 +15,8 @@ import type { Slots } from '../app/slots';
 import { useNow } from '../app/use-now';
 import { answerSession, useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
 import { useLayout } from '../stores/layout';
+import { unconfirmedOf, useAttention } from '../stores/attention'; // RW1
+import { CARD_WORDS } from '../request-card/copy'; // RW1
 import { useSessions } from '../stores/sessions';
 import { waits } from '@shared/attention/kinds';
 import { itemAge } from './derive';
@@ -68,6 +70,8 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
   const projectName = useSessions((s) => (record?.projectId ? (s.projects.get(record.projectId)?.name ?? null) : null));
   const now = useNow();
   const [delivery, setDelivery] = useState<Delivery>('idle');
+  // RW1: an answer main could not confirm, this preview's or the card's, held by the request's item: no second answer here
+  const unconfirmed = useAttention((s) => s.deliveries.get(item.id))?.phase === 'unconfirmed';
 
   const heading = headingOf(item);
   const shown = request ? describe(request) : { title: item.summary, input: null };
@@ -90,9 +94,13 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
   const answer = async (value: RequestAnswer) => {
     if (request?.kind !== 'permission.requested') return;
     setDelivery('sending');
-    const result = await answerSession({ ...item, request: { ...item.request, requestId: request.requestId } }, value); // the request this preview shows
+    // the request this preview shows, and (RW1) the exact event, which an answer on another machine is held to
+    const result = await answerSession({ ...item, request: { ...item.request, requestId: request.requestId } }, value, undefined, request.id);
+    // RW1: main could not tell whether it was applied: said as the card says it, and answered no more for this request
+    const notConfirmed = unconfirmedOf(result);
+    if (notConfirmed !== null) useAttention.getState().holdUnconfirmed(item, notConfirmed);
     // A delivered answer retires the item, and with it this card; anything else leaves the request where it was.
-    setDelivery(result.ok && result.value.outcome === 'delivered' ? 'idle' : 'not_delivered');
+    setDelivery(notConfirmed !== null ? 'idle' : result.ok && result.value.outcome === 'delivered' ? 'idle' : 'not_delivered');
   };
 
   return (
@@ -139,7 +147,12 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
           {workingFolder(record).cwd}
         </p>
       )}
-      {canAnswer && <p className="m-0 text-fg-muted">Approve applies to this request only.</p>}
+      {canAnswer && !unconfirmed && <p className="m-0 text-fg-muted">Approve applies to this request only.</p>}
+      {unconfirmed && (
+        <p role="alert" className="m-0 text-warning">
+          {CARD_WORDS.unconfirmed}. {CARD_WORDS.unconfirmedReview}.
+        </p>
+      )}
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -148,13 +161,13 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
         >
           Open session
         </button>
-        {delivery === 'not_delivered' && <span className="text-danger">Not delivered</span>}
+        {delivery === 'not_delivered' && !unconfirmed && <span className="text-danger">Not delivered</span>}
         {canAnswer && (
           <div className="ml-auto flex items-center gap-1.5">
             <Tip content={POINTER_ONLY.deny} description={POINTER_ONLY.deny}>
               <button
                 type="button"
-                disabled={delivery === 'sending'}
+                disabled={delivery === 'sending' || unconfirmed}
                 onPointerDown={onPointerDown}
                 onClick={(event) => byPointer(event) && void answer({ kind: 'permission', decision: 'deny' })}
                 className="rounded-sm border border-border-strong px-2.5 py-1 text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint"
@@ -165,7 +178,7 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
             <Tip content={POINTER_ONLY.approve} description={POINTER_ONLY.approve}>
               <button
                 type="button"
-                disabled={delivery === 'sending'}
+                disabled={delivery === 'sending' || unconfirmed}
                 onPointerDown={onPointerDown}
                 onClick={(event) => byPointer(event) && void answer({ kind: 'permission', decision: 'allow', scope: 'once' })}
                 className="rounded-sm border border-fg bg-fg px-2.5 py-1 text-bg outline-accent hover:bg-fg-muted focus-visible:outline-2 disabled:bg-fg-faint"

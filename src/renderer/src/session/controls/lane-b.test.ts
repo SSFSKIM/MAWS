@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { QueueEntry } from '@shared/engine/session-state-store';
-import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
+import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Availability } from '@shared/ipc/schema/session';
 import { digest, humanTurn, item, record, status, T0 } from '../../../../../test/support/builders';
@@ -382,7 +382,7 @@ describe('lane B on another machine', () => {
     ]);
   });
 
-  // RW6 (experimental turn-bound Stop): a Stop this page cannot bind (no status held for the session, or one not ready:
+  // RW6 (turn-bound Stop): a Stop this page cannot bind (no status held for the session, or one not ready:
   // a new page, a link down, a launch starting) is refused here and never invoked, so main never sends it unbound
   it('refuses a Stop whose turn this page has not shown, invoking nothing', async () => {
     remoteRecord(); // a record and no status: a page that has shown no launch
@@ -566,5 +566,46 @@ describe('lane B’s sendNow under the serving host', () => {
     expect(result.ok).toBe(false);
     expect(!result.ok && result.error.message).toBe(HOST_UPDATING);
     expect(fake.invoked('session.steer.sendNow')).toEqual([]);
+  });
+});
+
+// RW1 delayed approval: an answer to a lane B session on another machine names the exact `*.requested` event the person
+// answered (`presentedEventId`), so main binds it to that event and never to a replacement under the same request id. With
+// no such event the answer fails closed, sending nothing; a session on this Mac sends today's answer whatever is named.
+describe('lane B’s answer names the event it was given on', () => {
+  const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
+  const ALLOW: RequestAnswer = { kind: 'permission', decision: 'allow', scope: 'once' };
+  const SHOWN = 'app-r:L1:7:0' as EventId;
+  beforeEach(() => resetRemoteLaneBStore());
+
+  it('carries the exact event on another machine', async () => {
+    const fake = fakeClient({ 'session.answer': { outcome: 'delivered' } });
+    const port = laneBControls(record(REMOTE), { appSessionId: REMOTE, client: fake.client, remote: { state: remoteSessionState(REMOTE) } });
+    expect(await port.answer(item(REMOTE, 'permission', T0), ALLOW, SHOWN)).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    expect(fake.invoked('session.answer')).toEqual([{ appSessionId: REMOTE, requestId: `req-${REMOTE}`, answer: ALLOW, presentedEventId: SHOWN }]);
+  });
+
+  it.each([
+    ['no event named', undefined],
+    ['no event shown', null],
+    ['an event of no launch', 'evt-perm' as EventId],
+  ])('fails closed on another machine with %s, sending nothing', async (_name, presented) => {
+    for (const state of [remoteSessionState(REMOTE), null]) {
+      const fake = fakeClient({ 'session.answer': { outcome: 'delivered' } });
+      const port = laneBControls(record(REMOTE), { appSessionId: REMOTE, client: fake.client, remote: { state } });
+      expect(await port.answer(item(REMOTE, 'permission', T0), ALLOW, presented)).toMatchObject({ ok: false });
+      expect(fake.invoked('session.answer')).toEqual([]);
+    }
+  });
+
+  it('sends today’s answer on this Mac, naming no event', async () => {
+    const fake = fakeClient({ 'session.answer': { outcome: 'delivered' } });
+    const port = laneBControls(null, { appSessionId: APP, client: fake.client });
+    await port.answer(item(APP, 'permission', T0), ALLOW, SHOWN);
+    await port.answer(item(APP, 'permission', T0), ALLOW);
+    expect(fake.invoked('session.answer')).toEqual([
+      { appSessionId: APP, requestId: `req-${APP}`, answer: ALLOW },
+      { appSessionId: APP, requestId: `req-${APP}`, answer: ALLOW },
+    ]);
   });
 });

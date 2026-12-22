@@ -7,6 +7,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { CommandName } from '@shared/ipc/schema';
 import { validateCommandInput } from '@shared/ipc/validate';
+import { requestDigestOf } from '@shared/host/request-digest';
+import { REQUEST_BOUND_ANSWER_CAPABILITY } from '@shared/ipc/schema/session';
+import { ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
 import { OFFERS } from '../../src/endpoint/offers';
 import { act, done, makeOrg, openRemote, startEndpoint, stopAll, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote } from './sub-harness';
 import { fakeServices } from './fake-services';
@@ -173,7 +177,7 @@ describe('`session.answer` from another machine', () => {
   });
 });
 
-// RW1's delayed controls, the experimental turn-bound Stop (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md,
+// RW1's delayed controls, the turn-bound Stop (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md,
 // "Delayed controls"; Process ownership, Compatibility): a Stop that names the launch and the live turn its window showed
 // (`presented`) runs only while both stand at the engine host, which checks them at its claim and again at its write. The
 // endpoint takes it only for an identified turn and hands it only to an engine host whose welcome lists
@@ -250,6 +254,108 @@ describe('a bound `session.interrupt` from another machine', () => {
     expect(await act(a, admitted)).toBe('ok');
     expect(await done(a, admitted, from)).toMatchObject({ state: 'done' });
     expect(stopped).toEqual([ACTS['session.interrupt']]);
+  });
+});
+
+// RL2's request-bound answer: an answer that names the `*.requested` event its window showed
+// (`presentedEventId`) is delivered only while that event is the pending request's own at the engine host's claim. The
+// request digest alone binds the request id and its input, which an engine reusing the id (a relaunch raising the same call
+// again, a later request under the same id) repeats; the event id is the session's own and is never repeated. The endpoint
+// hands a bound answer only to an engine host whose welcome lists `engine.requestBoundAnswer`, and never unbound in its place.
+describe('a request-bound `session.answer` from another machine', () => {
+  const permission = { kind: 'permission', decision: 'allow', scope: 'once' };
+
+  it('is listed under its exact names: the endpoint’s RL2 capability and the engine host’s', () => {
+    expect(REQUEST_BOUND_ANSWER_CAPABILITY).toBe('rl2.request-bound-answer');
+    expect(ENDPOINT_CAPABILITIES).toContain(REQUEST_BOUND_ANSWER_CAPABILITY);
+    expect(ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY).toBe('engine.requestBoundAnswer');
+  });
+
+  it('is a schema the registry holds; the row still refuses a plan’s mode with a binding', () => {
+    const bound = at({ requestId: 'r1', answer: permission, presentedEventId: `${APP}:L1:3:0` });
+    expect(validateCommandInput('session.answer', bound).ok).toBe(true);
+    expect(validateCommandInput('session.answer', { ...bound, presentedEventId: '' }).ok).toBe(false);
+    expect(OFFERS.commands['session.answer'].accepts?.(bound)).toBe(true);
+    const planWithMode = at({ requestId: 'r1', answer: { kind: 'plan', outcome: 'implement', feedback: null, mode: 'acceptEdits' }, presentedEventId: `${APP}:L1:3:0` });
+    expect(OFFERS.commands['session.answer'].accepts?.(planWithMode)).toBe(false);
+  });
+
+  /** A live session with a permission request pending, A's channel, and an answer to it sealed for the session now. */
+  async function asking(options: { hostLists?: (capability: string) => boolean } = {}) {
+    const services = fakeServices();
+    if (options.hostLists) services.engineHostLists = options.hostLists;
+    const f = await startEndpoint(org, started, { services });
+    const s = f.host.add(APP);
+    f.spine.set(APP, s.engineSessionId);
+    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: ['@machine'] }, APP);
+    const shown = f.host.request(APP, 'permission', 'r1');
+    const a = await openRemote(f, org.a1, org.A);
+    /** The answer as the device sends it now: the session's context and the digest of the pending request now. */
+    const answer = (presentedEventId?: string) =>
+      a.device.action({
+        machine: f.ref,
+        action: 'session.answer',
+        args: at({ requestId: 'r1', answer: permission, ...(presentedEventId === undefined ? {} : { presentedEventId }) }),
+        session: APP,
+        context: { lane: 'B' as const, launchId: s.launchId, engineSessionId: s.engineSessionId! },
+        requestDigest: requestDigestOf(APP, f.host.session(APP).requests.get('r1')!)!,
+      });
+    return { f, s, a, shown, answer };
+  }
+
+  it('answers the request it was pressed on, the binding reaching the engine host', async () => {
+    const { f, a, shown, answer } = await asking();
+    const action = answer(shown.id);
+    const from = a.inbox.length;
+    expect(await act(a, action)).toBe('ok');
+    expect(await done(a, action, from)).toEqual({ state: 'done', result: { outcome: 'delivered' } });
+    expect(f.host.answered).toEqual([`${APP} r1`]);
+    expect(f.host.calls.find((c) => c.name === 'host.op')?.input).toMatchObject({ name: 'session.answer', input: { presentedEventId: shown.id } });
+  });
+
+  it('delivers nothing once a relaunch raised the same request id with the same input, though its digest and context are the session’s now', async () => {
+    const { f, a, shown, answer } = await asking();
+    // the approval was pressed on launch 0's request; the session relaunched and the engine asked the same call again
+    f.host.setItems(APP, []);
+    f.host.relaunch(APP);
+    const again = f.host.request(APP, 'permission', 'r1');
+    expect(again.id).not.toBe(shown.id);
+    expect(requestDigestOf(APP, again)).toEqual(requestDigestOf(APP, shown));
+    const action = answer(shown.id);
+    const from = a.inbox.length;
+    expect(await act(a, action)).toBe('ok');
+    expect(await done(a, action, from)).toEqual({ state: 'refused', reason: 'digest-mismatch' }); // the engine host's claim
+    expect(f.host.answered).toEqual([]);
+  });
+
+  // the claim's rule wherever the pending event came from: the real broker ignores an id it has seen within a launch, so
+  // this stands for any later event the host holds for the id, not an engine path observed within one launch
+  it('delivers nothing to a later request event held under the same id with the same input', async () => {
+    const { f, a, shown, answer } = await asking();
+    f.host.setItems(APP, []); // answered elsewhere (this Mac's own window), and a new ask held under the same id
+    const again = f.host.request(APP, 'permission', 'r1');
+    expect(again.id).not.toBe(shown.id);
+    const action = answer(shown.id);
+    const from = a.inbox.length;
+    expect(await act(a, action)).toBe('ok');
+    expect(await done(a, action, from)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    expect(f.host.answered).toEqual([]);
+  });
+
+  it('is never handed to an engine host that does not list the binding, which would deliver it unbound', async () => {
+    const { f, a, shown, answer } = await asking({ hostLists: (capability) => capability !== ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY });
+    const action = answer(shown.id);
+    const from = a.inbox.length;
+    expect(await act(a, action)).toBe('ok');
+    expect(await done(a, action, from)).toEqual({ state: 'refused', reason: 'unavailable' });
+    expect(ran(f, 'session.answer')).toBe(false);
+    expect(f.host.answered).toEqual([]);
+    // the unbound answer of an older device goes to that host as before
+    const legacy = answer();
+    const later = a.inbox.length;
+    expect(await act(a, legacy)).toBe('ok');
+    expect(await done(a, legacy, later)).toEqual({ state: 'done', result: { outcome: 'delivered' } });
+    expect(f.host.answered).toEqual([`${APP} r1`]);
   });
 });
 

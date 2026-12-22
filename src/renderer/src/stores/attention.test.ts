@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { CommandResult } from '@shared/ipc/schema';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, EventId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { item, record, remoteRow } from '../../../../test/support/builders';
 import { ev } from '../../../../test/support/events';
@@ -514,7 +514,7 @@ describe('a card’s delivery', () => {
   const prompt = item('s1', 'permission', '2026-09-28T09:01:00Z', { id: 'att-prompt' as never, request: { requestId: 'req-p' as never, toolUseId: 'toolu_p' as never, taskId: null, agentId: null } });
   const ANSWERS: RequestAnswer = { kind: 'question', answers: { 'Which file?': 'a.ts' } };
   const DENY: RequestAnswer = { kind: 'permission', decision: 'deny', message: '' };
-  type Sent = { item: AttentionItem; answer: RequestAnswer; settle: (result: CommandResult<'session.answer'>) => void };
+  type Sent = { item: AttentionItem; answer: RequestAnswer; presented: EventId | null | undefined; settle: (result: CommandResult<'session.answer'>) => void };
   let sent: Sent[] = [];
   let terminalOnly = false;
   let off: () => void = () => {};
@@ -522,7 +522,7 @@ describe('a card’s delivery', () => {
     sent = [];
     terminalOnly = false;
     off = connectAnswers({
-      send: (item, answer) => new Promise((settle) => sent.push({ item, answer, settle })),
+      send: (item, answer, presented) => new Promise((settle) => sent.push({ item, answer, presented, settle })),
       terminalOnly: () => terminalOnly,
     });
   };
@@ -588,6 +588,19 @@ describe('a card’s delivery', () => {
     expect(await retried).toBe('write_failed');
     expect(store.getState().deliveries.get(prompt.id)).toEqual({ phase: 'failed', detail: null, answer: DENY });
     expect(sent.map((s) => s.answer)).toEqual([DENY, DENY]);
+  });
+
+  // RW1 delayed approval: the answer goes with the event the person was shown, and a failure keeps that event beside the
+  // answer, so a Retry sends both as they were, whatever the item's request reads by then (its id names the request alone)
+  it('sends the event the answer was given on, and a failed write keeps it for the Retry', async () => {
+    connect();
+    const store = listed(prompt);
+    const shown = 'app-r:L1:7:0' as EventId;
+    const failed = store.getState().deliver(prompt, DENY, shown);
+    sent[0]!.settle({ ok: false, error: { code: 'invalid_input', message: 'the request changed' } });
+    expect(await failed).toBe('write_failed');
+    expect(store.getState().deliveries.get(prompt.id)).toEqual({ phase: 'failed', detail: 'the request changed', answer: DENY, presented: shown });
+    expect(sent.map((s) => s.presented)).toEqual([shown]);
   });
 
   it('answered elsewhere says so for NOT_PENDING_MS, by a timer of its own, then the card closes; one the terminal alone answers goes back to pending', async () => {
@@ -734,5 +747,156 @@ describe('the test reset and an answer left in flight', () => {
   it('a later case answering the same request still sends it', () => {
     void useAttention.getState().deliver(asked, ANSWERS);
     expect(sent).toBe(1);
+  });
+});
+
+// RW1 delayed approval: an item's id is `${app}:${requestId}`, which a replacement (a later launch asking again) reuses. A
+// read of the request is the incarnation's it was made for: it goes when its item leaves every list or comes back as another
+// incarnation (another `createdAt`), including through another machine's feed snapshot that never says the list empty; a
+// read still out then lands nowhere. A failed, sent or unconfirmed answer, a draft and a box's text are the incarnation's too.
+describe('a request id a replacement reuses', () => {
+  const R = addressOf(OTHER_MACHINE, 'r1' as AppSessionId);
+  const ID = `${R}:req-1` as AttentionItem['id'];
+  const first = item(R, 'permission', '2026-12-21T09:00:00.000Z', { id: ID, request: { requestId: 'req-1' as never, toolUseId: 'toolu_1' as never, taskId: null, agentId: null } });
+  const replacement = { ...first, createdAt: '2026-12-21T09:05:00.000Z', stateChangedAt: '2026-12-21T09:05:00.000Z' };
+  const shownFirst = ev('permission.requested', { id: 'r1:L1:7:0' as never, requestId: 'req-1' as never, toolName: 'Bash', input: { command: 'ls' } });
+  const shownReplacement = ev('permission.requested', { id: 'r1:L2:3:0' as never, requestId: 'req-1' as never, toolName: 'Bash', input: { command: 'ls' } });
+  const feed = (store: ReturnType<typeof createAttentionStore>, ...items: AttentionItem[]) => store.getState().applyRemote({ machine: OTHER_MACHINE, items, greyed: false });
+  const read = async (store: ReturnType<typeof createAttentionStore>, fake: ReturnType<typeof fakeClient>, of: AttentionItem, event: unknown) => {
+    const load = store.getState().loadRequest(fake.client, of);
+    await fake.reply('attention.request', { event });
+    await load;
+  };
+
+  it('a successful read goes when the item leaves the list, and the next incarnation reads its own', async () => {
+    const store = createAttentionStore();
+    const fake = fakeClient();
+    store.getState().applyChanged({ appSessionId: R, items: [first] }, OTHER_MACHINE);
+    await read(store, fake, first, shownFirst);
+    store.getState().applyChanged({ appSessionId: R, items: [] }, OTHER_MACHINE);
+    expect(store.getState().requests.has(ID)).toBe(false);
+    store.getState().applyChanged({ appSessionId: R, items: [replacement] }, OTHER_MACHINE);
+    await read(store, fake, replacement, shownReplacement);
+    expect(store.getState().requests.get(ID)).toBe(shownReplacement);
+    expect(fake.invoked('attention.request')).toHaveLength(2);
+  });
+
+  it('a feed snapshot replacing the item in place drops the old read; an unchanged snapshot keeps it and asks nothing', async () => {
+    const store = createAttentionStore();
+    const fake = fakeClient();
+    feed(store, first);
+    await read(store, fake, first, shownFirst);
+    feed(store, { ...first }); // the same incarnation, said again as a new object
+    await store.getState().loadRequest(fake.client, { ...first });
+    expect(store.getState().requests.get(ID)).toBe(shownFirst);
+    expect(fake.invoked('attention.request')).toHaveLength(1);
+    feed(store, replacement); // never said empty in between
+    expect(store.getState().requests.has(ID)).toBe(false);
+    await read(store, fake, replacement, shownReplacement);
+    expect(store.getState().requests.get(ID)).toBe(shownReplacement);
+    feed(store, { ...replacement });
+    await store.getState().loadRequest(fake.client, replacement);
+    expect(fake.invoked('attention.request')).toHaveLength(2);
+  });
+
+  it('a read still out when its incarnation is replaced lands nowhere; the replacement asks its own', async () => {
+    const store = createAttentionStore();
+    const fake = fakeClient();
+    feed(store, first);
+    const stale = store.getState().loadRequest(fake.client, first);
+    feed(store, replacement);
+    const fresh = store.getState().loadRequest(fake.client, replacement);
+    expect(fake.pending('attention.request')).toBe(2); // not the old read shared
+    await fake.reply('attention.request', { event: shownFirst }, 0);
+    await stale;
+    expect(store.getState().requests.has(ID)).toBe(false);
+    await fake.reply('attention.request', { event: shownReplacement });
+    await fresh;
+    expect(store.getState().requests.get(ID)).toBe(shownReplacement);
+  });
+
+  it('a read still out when its item leaves lands nowhere', async () => {
+    const store = createAttentionStore();
+    const fake = fakeClient();
+    feed(store, first);
+    const stale = store.getState().loadRequest(fake.client, first);
+    feed(store);
+    await fake.reply('attention.request', { event: shownFirst });
+    await stale;
+    expect(store.getState().requests.has(ID)).toBe(false);
+  });
+
+  it('a view another writer seeded (a lane A mirror) is not the store’s read and stands', () => {
+    const store = createAttentionStore();
+    store.setState({ requests: new Map([[ID, shownFirst]]) });
+    store.getState().applyMirrored({ appSessionId: R, items: [first] }, OTHER_MACHINE);
+    store.getState().applyMirrored({ appSessionId: R, items: [replacement] }, OTHER_MACHINE);
+    expect(store.getState().requests.get(ID)).toBe(shownFirst);
+  });
+
+  describe('its answer', () => {
+    type Sent = { item: AttentionItem; presented: EventId | null | undefined; settle: (result: CommandResult<'session.answer'>) => void };
+    let sent: Sent[] = [];
+    let off: () => void = () => {};
+    const ALLOW: RequestAnswer = { kind: 'permission', decision: 'allow', scope: 'once' };
+    beforeEach(() => {
+      sent = [];
+      off = connectAnswers({ send: (item, _answer, presented) => new Promise((settle) => sent.push({ item, presented, settle })), terminalOnly: () => false });
+    });
+    afterEach(() => off());
+    const unconfirmed: CommandResult<'session.answer'> = { ok: false, error: { code: 'internal', message: 'Not confirmed on r1', issues: { refusal: 'answer-unconfirmed' } } };
+
+    it('a failed answer, a draft and a box’s text of the old incarnation are gone at the replacement, which is answered with its own event', async () => {
+      const store = createAttentionStore();
+      feed(store, first);
+      store.getState().setTextDraft(ID, 'no');
+      const failed = store.getState().deliver(first, ALLOW, shownFirst.id);
+      sent[0]!.settle({ ok: false, error: { code: 'internal', message: 'link down' } });
+      expect(await failed).toBe('write_failed');
+      feed(store, replacement);
+      expect(store.getState().deliveries.has(ID)).toBe(false); // no Retry of the old answer
+      expect(store.getState().textDrafts.has(ID)).toBe(false);
+      const answered = store.getState().deliver(replacement, ALLOW, shownReplacement.id);
+      sent[1]!.settle({ ok: true, value: { outcome: 'delivered' } });
+      expect(await answered).toBe('delivered');
+      expect(sent.map((s) => s.presented)).toEqual([shownFirst.id, shownReplacement.id]);
+    });
+
+    it.each([false, true])('a sent answer, or one still out, does not stand for the replacement (empty snapshot in between: %s)', async (empty) => {
+      const store = createAttentionStore();
+      feed(store, first);
+      const out = store.getState().deliver(first, ALLOW, shownFirst.id);
+      if (empty) feed(store);
+      feed(store, replacement);
+      const answered = store.getState().deliver(replacement, ALLOW, shownReplacement.id);
+      expect(sent).toHaveLength(2);
+      sent[0]!.settle({ ok: true, value: { outcome: 'delivered' } });
+      expect(await out).toBe('delivered');
+      expect(store.getState().deliveries.get(ID)).toEqual({ phase: 'answering' }); // the old outcome writes nothing on it
+      sent[1]!.settle({ ok: true, value: { outcome: 'delivered' } });
+      expect(await answered).toBe('delivered');
+      expect(store.getState().deliveries.get(ID)).toEqual({ phase: 'sent' });
+      feed(store, { ...replacement, createdAt: '2026-12-21T09:09:00.000Z' });
+      const third = store.getState().deliver({ ...replacement, createdAt: '2026-12-21T09:09:00.000Z' }, ALLOW, 'r1:L3:1:0' as EventId);
+      expect(sent).toHaveLength(3);
+      sent[2]!.settle({ ok: true, value: { outcome: 'delivered' } });
+      await third;
+    });
+
+    it('an answer main could not confirm is held unconfirmed: no Retry, nothing sent again, the item left listed', async () => {
+      const store = createAttentionStore();
+      feed(store, first);
+      const answered = store.getState().deliver(first, ALLOW, shownFirst.id);
+      sent[0]!.settle(unconfirmed);
+      expect(await answered).toBe('unconfirmed');
+      expect(store.getState().deliveries.get(ID)).toEqual({ phase: 'unconfirmed', detail: 'Not confirmed on r1' });
+      expect(await store.getState().deliver(first, ALLOW, shownFirst.id)).toBe('unconfirmed');
+      expect(sent).toHaveLength(1);
+      expect(store.getState().bySession.get(R)).toEqual([first]);
+      feed(store, replacement); // a new prompt: its own, and answerable
+      expect(store.getState().deliveries.has(ID)).toBe(false);
+      void store.getState().deliver(replacement, ALLOW, shownReplacement.id);
+      expect(sent).toHaveLength(2);
+    });
   });
 });

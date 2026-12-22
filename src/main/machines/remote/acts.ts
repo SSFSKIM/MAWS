@@ -33,12 +33,17 @@
 //   as `act` builds it, all are signed at once (the step-up sheet lists them all), and each is then entered and sent only
 //   when its caller says (`SignedAct.send`), so a caller sends them in its order and stops at a failure. A signed act's
 //   window runs from the confirmation; one sent past it is refused `stale`, never sent.
+// - RW1 delayed approval: a capability in COPY_ONLY names a field of the act's own args that
+//   an older peer can't read, and nothing of its ledger. It is judged at every copy (the first, a reseal), but a query,
+//   which carries only the opId to the same executor, goes without it: an answer a copy of which went out before its
+//   peer rolled back is asked about there, never resealed, and settled by that executor's ledger alone.
 import { base64urlEncode, isAction, MESSAGE_MAX_BYTES, NONCE_BYTES, OP_HORIZON_S, type Action, type ActionContext, type DeviceMessage, type EndpointMessage, type Executor, type RefusalReason, type RequestDigest } from '../../../../apps/org-protocol/src/index.ts';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SignedIn } from '../../org/session';
 import { fromWire, needsCodec, toWire } from '@shared/host/json-bytes';
 import { BYTES_CAPABILITY } from './bytes';
 import { peerTakesExecutor } from './capabilities';
+import { REQUEST_BOUND_ANSWER_CAPABILITY } from '@shared/ipc/schema/session';
 import type { RemoteTiming } from './timing';
 
 export interface ActRequest {
@@ -113,6 +118,8 @@ type Entry = {
   executor: Executor;
   /** P5 O7 M5a: what the peer must list beyond the executor's capability: `requires`, and `rl2.bytes` for tagged args. */
   needs: string[];
+  /** Of `needs`, what only a copy of the act carries (COPY_ONLY): not asked of a query's peer. */
+  copyOnly: string[];
   /** P5 O7 M5c: `ActRequest.oneChannel`; `strayed` once the channel it was made on ended. */
   oneChannel: boolean;
   strayed: boolean;
@@ -145,6 +152,8 @@ type Entry = {
 const random = (bytes: number) => base64urlEncode(crypto.getRandomValues(new Uint8Array(bytes)));
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const encoder = new TextEncoder();
+/** `requires` that name a field of the act's args alone (the module's header): required of each copy, never of a query. */
+const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY]);
 /** Whether the channel would carry the act: its `act` message, as `Channel.send` measures it, within the message limit. */
 const fits = (action: Action) => encoder.encode(JSON.stringify({ t: 'act', action })).length <= MESSAGE_MAX_BYTES;
 
@@ -283,6 +292,7 @@ export class ActTable {
       opCreated: action.opCreated,
       executor: request.executor ?? executorOf(request.action),
       needs: [...(request.requires === undefined ? [] : [request.requires]), ...(tagged ? [BYTES_CAPABILITY] : [])],
+      copyOnly: request.requires !== undefined && COPY_ONLY.has(request.requires) ? [request.requires] : [],
       oneChannel: request.oneChannel === true,
       strayed: request.oneChannel === true && !this.#deps.current(),
       mode: request.stepUp ?? 'if-asked',
@@ -343,6 +353,7 @@ export class ActTable {
       opCreated: op.opCreated,
       executor: op.executor,
       needs: [],
+      copyOnly: [],
       oneChannel: false,
       strayed: false,
       mode: 'never',
@@ -406,7 +417,7 @@ export class ActTable {
       for (const entry of [...this.#entries.values()]) {
         if (entry.settled || entry.signing) continue;
         if (!entry.outstanding) this.#trySend(entry);
-        else if (entry.ambiguous && !entry.acked && !entry.signed && !entry.oneChannel && this.#inWindow(entry)) this.#transmit(entry, true);
+        else if (entry.ambiguous && !entry.acked && !entry.signed && !entry.oneChannel && this.#inWindow(entry) && this.#takes(entry, 'copy')) this.#transmit(entry, true);
         else this.#query(entry);
       }
     } finally {
@@ -568,10 +579,17 @@ export class ActTable {
     return Math.min(entry.windowFrom + this.#deps.timing.ACT_FRESH_MS, entry.sendBy ?? Infinity);
   }
 
-  /** Whether the current channel's peer reads `entry`'s executor and lists what it needs; else the act settles (see the header). */
-  #offered(entry: Entry): boolean {
+  /** Whether the current channel's peer reads `entry`'s executor and lists what a copy of it, or a query of it, needs. */
+  #takes(entry: Entry, kind: 'copy' | 'query'): boolean {
     const capabilities = this.#deps.peerCapabilities();
-    if (capabilities === null || (peerTakesExecutor(entry.executor, capabilities) && entry.needs.every((needed) => capabilities.includes(needed)))) return true;
+    if (capabilities === null) return true;
+    const needs = kind === 'copy' ? entry.needs : entry.needs.filter((needed) => !entry.copyOnly.includes(needed));
+    return peerTakesExecutor(entry.executor, capabilities) && needs.every((needed) => capabilities.includes(needed));
+  }
+
+  /** `#takes`, else the act settles (see the header). */
+  #offered(entry: Entry, kind: 'copy' | 'query'): boolean {
+    if (this.#takes(entry, kind)) return true;
     this.#settle(entry, entry.outstanding ? { state: 'unknown', reason: 'not-offered' } : { state: 'refused', reason: 'not-offered' });
     return false;
   }
@@ -579,7 +597,7 @@ export class ActTable {
   /** One copy on the current channel: the act as built or signed, or (`reseal`) with a fresh nonce; `created` now unless signed. */
   #transmit(entry: Entry, reseal: boolean): void {
     this.#clearTimers(entry);
-    if (!this.#offered(entry)) return;
+    if (!this.#offered(entry, 'copy')) return;
     if (!entry.signed) entry.action = { ...entry.action, ...(reseal ? { nonce: random(NONCE_BYTES) } : {}), created: new Date(this.#deps.now()).toISOString() };
     if (!this.#send({ t: 'act', action: entry.action })) {
       if (!entry.outstanding) this.#armWindow(entry);
@@ -599,7 +617,7 @@ export class ActTable {
     this.#clearTimers(entry);
     this.#progress(entry, 'unknown');
     if (this.#deps.now() - Date.parse(entry.opCreated) > OP_HORIZON_S * 1000) return this.#settle(entry, { state: 'unknown', reason: 'expired' });
-    if (!this.#deps.current() || !this.#offered(entry)) return;
+    if (!this.#deps.current() || !this.#offered(entry, 'query')) return;
     if (this.#send({ t: 'query', opId: entry.opId, opCreated: entry.opCreated, executor: entry.executor })) entry.querying = true;
   }
 

@@ -77,12 +77,12 @@ const input = <S extends z.ZodRawShape>(shape: S) => z.strictObject({ appSession
 export const PresentedStopSchema = z.strictObject({ launchId: z.string(), turnId: EventIdSchema.nullable() });
 export type PresentedStop = z.infer<typeof PresentedStopSchema>;
 /**
- * RW1 (EXPERIMENTAL, not an approved contract): the RL2 capability of an endpoint that takes a Stop bound to an identified
+ * RW1: the RL2 capability of an endpoint that takes a Stop bound to an identified
  * turn (`presented` with a turnId) and hands it only to an engine host that checks it; a device sends a bound Stop only
  * where its peer listed it, carried as the act's `requires` so a later channel's older peer refuses it, never unbound.
  */
 export const TURN_BOUND_STOP_CAPABILITY = 'rl2.turn-bound-stop';
-/** RW1 (experimental): the refusal of a bound Stop whose launch or turn no longer stands, the engine host's (issues.refusal) and main's. */
+/** RW1: the refusal of a bound Stop whose launch or turn no longer stands, the engine host's (issues.refusal) and main's. */
 export const STALE_STOP = 'stale-stop';
 const host = <I extends z.ZodType, O extends z.ZodType>(i: I, o: O) => ({ input: i, output: o, owner: 'engine-host' as const });
 const read = <O extends z.ZodType>(o: O) => host(input({}), o); // a structured read answers the typed response of the same name
@@ -187,7 +187,11 @@ const c3Commands = {
   // what the window showed when Stop was pressed (PresentedStopSchema). Only the renderer's port for a session on another
   // machine sends it, and only main's remote lane B adapter reads it (src/main/lane-b/remote.ts), which sends it to no machine
   'session.interrupt': host(input({ cancelEngineQueued: z.boolean(), holdEngineQueued: z.boolean().optional(), presented: PresentedStopSchema.optional() }), z.strictObject({ stillQueued: z.array(z.string()), cancelled: z.array(z.string()) })),
-  'session.answer': host(input({ requestId: RequestIdSchema, answer: RequestAnswerSchema }), z.strictObject({ outcome: z.enum(['delivered', 'not_pending', 'write_failed']) })),
+  // RL2's request-bound answer (REQUEST_BOUND_ANSWER_CAPABILITY): `presentedEventId`, the
+  // `*.requested` event the answer's window showed. Only main's remote lane B adapter sends it, to another machine, whose
+  // engine host delivers the answer only while that event is the pending request's own at its `host.op` claim (ops.ts);
+  // an answer without it is the unbound answer it was before
+  'session.answer': host(input({ requestId: RequestIdSchema, answer: RequestAnswerSchema, presentedEventId: EventIdSchema.optional() }), z.strictObject({ outcome: z.enum(['delivered', 'not_pending', 'write_failed']) })),
   'session.bash': host(input({ command: z.string().min(1) }), z.strictObject({ commandUuid: MessageUuidSchema })),
   'session.memoryAppend': host(input({ text: z.string().min(1).max(65_536) /* 64 KiB: the synchronous commit stays bounded (M5 re-review) */, target: MemoryTargetSchema }), z.strictObject({ path: z.string(), created: z.boolean() })),
   // mutations
@@ -617,6 +621,15 @@ export type StartOptions = z.infer<typeof StartOptionsSchema>;
 // The minor is M14's own: no shipped build has it, and M14 takes the next free minor when it merges master.
 export const SPECULATIVE_ACQUIRE_MINOR = 79;
 export const SPECULATIVE_ACQUIRE_CAPABILITY = 'rl2.speculative-acquire';
+/**
+ * RL2's request-bound answer: the capability of an endpoint that
+ * takes `session.answer`'s `presentedEventId` and hands it only to an engine host that checks it at its claim
+ * (`engine.requestBoundAnswer`), refusing it `unavailable`, unrun, where its engine host does not. A request id and its
+ * input can recur (a relaunch asking the same call again), so the digest alone can bind an answer to a request its sender
+ * never saw; the event id is the session's own. A device sends a bound answer only where its peer listed this, and never
+ * sends it unbound in its place.
+ */
+export const REQUEST_BOUND_ANSWER_CAPABILITY = 'rl2.request-bound-answer';
 
 // What a delete meant to move and what it has moved, in move order (the transcript last).
 export const DeletionManifestSchema = z.strictObject({

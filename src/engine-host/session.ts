@@ -17,6 +17,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid, RequestId } from '@shared/graph/ids';
 import { HostCommandError } from '@shared/host/runtime'; // RW1: a stale Stop's refusal
 import { STALE_STOP, type PresentedStop } from '@shared/ipc/schema/session'; // RW1
+import { liveEventIdOf } from '@shared/graph/event-id'; // RL2's request-bound answer
 import { HANDOVER_REINIT_FAILED, type AutoModeRefusalCode, type ExitCause, type PermissionMode } from '@shared/graph/enums';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { Effort, LaunchSpec } from '@shared/engine/launch-spec';
@@ -320,6 +321,9 @@ export class EngineSession {
   // P5 O16 M3c fix wave 1: the originating request events the adoption's fold read, by request id (it tells none), so a
   // restored broker item's request is still known to `session.pendingRequest` (lane B's digest check, its presentation)
   private readonly restored = new Map<string, SessionEvent>();
+  // RL2's request-bound answer: the journal row of each inbound frame read live, by the frame itself, so a
+  // request dispatched later (held through the handshake) is accepted with its own row
+  private readonly rowOf = new WeakMap<object, number>();
   private journalClosed = false;
   private lastEventSeq = 0;
   private lastStatusSignature = '';
@@ -400,7 +404,7 @@ export class EngineSession {
   // M4 fix wave 1: Stops accepted whose `interrupt()` has not returned. A Stop owns the session from its acceptance, before
   // the owed interrupt's save and the queue's own count; the queue's `stopOwns()` carries it on to the interrupted turn's end
   private stopsAccepted = 0;
-  // RW6 (experimental turn-bound Stop): output was lost (a host gap, live or in the fold) since the last turn the engine
+  // RW6 (turn-bound Stop): output was lost (a host gap, live or in the fold) since the last turn the engine
   // was seen to start, so the turn this session shows, or its showing none, may be stale; no bound Stop stands meanwhile
   private turnUnsure = false;
 
@@ -645,8 +649,8 @@ export class EngineSession {
   // The question sheet's C5, M4 (§V): the Stop is accepted here, once the process is ready and before anything is saved,
   // paused, withdrawn or written: the sheet's hold takes what is owed now, in this synchronous stretch. The ringer
   // considers again once the Stop's withdrawal is over, whether the interrupt was answered or failed.
-  // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"; an
-  // experimental, unapproved contract): a Stop `presented` with the launch and turn its window showed is refused
+  // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"):
+  // a Stop `presented` with the launch and turn its window showed is refused
   // (`stale-stop`) unless both still stand, before it is accepted, and at each of the queue's steps (`interruptBound`).
   // RW6: its sheet hold is taken only at its handoff, so a bound Stop refused before its write holds nothing.
   async interrupt(opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean; presented?: PresentedStop }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
@@ -678,7 +682,7 @@ export class EngineSession {
     throw staleStop('the turn you stopped had already ended');
   }
 
-  // RW6 (experimental turn-bound Stop; RW1's delayed controls): the unbound Stop's path without its two hazards to a
+  // RW6 (turn-bound Stop; RW1's delayed controls): the unbound Stop's path without its two hazards to a
   // binding. No owed interrupt (D12) is saved or touched: an adopter sends the owed one unbound, at whatever turn then
   // runs, and the generation and late request id stay an unbound Stop's. A Stop lost to a crash between its write and its
   // answer is the op ledger's `in-progress`, an outcome unknown, never retried. The queue asks the binding at each of its
@@ -761,11 +765,34 @@ export class EngineSession {
     }
   }
 
-  async answer(requestId: RequestId, answer: RequestAnswer): Promise<'delivered' | 'not_pending' | 'write_failed'> {
+  // RL2's request-bound answer: `presentedEventId`, the request event the answer was given on; written
+  // only while that event is the broker item's own (`answersBound`), checked again by the broker at the write.
+  async answer(requestId: RequestId, answer: RequestAnswer, opts: { presentedEventId?: string } = {}): Promise<'delivered' | 'not_pending' | 'write_failed'> {
     this.markUsed(); // C12
+    let origin: { origin?: number } = {};
+    if (opts.presentedEventId !== undefined) {
+      const seq = this.boundSeq(requestId, opts.presentedEventId);
+      if (seq === null) return 'not_pending';
+      origin = { origin: seq };
+    }
     const item = this.broker.item(requestId);
-    if (answer.kind !== 'plan' || answer.outcome !== 'clear_and_implement' || item?.kind !== 'plan' || item.attention.state !== 'pending') return this.broker.answer(requestId, answer);
-    return this.clearAndImplement.stage((item.request.request.input as { plan?: unknown } | undefined)?.plan, () => this.broker.answer(requestId, answer));
+    if (answer.kind !== 'plan' || answer.outcome !== 'clear_and_implement' || item?.kind !== 'plan' || item.attention.state !== 'pending') return this.broker.answer(requestId, answer, origin);
+    return this.clearAndImplement.stage((item.request.request.input as { plan?: unknown } | undefined)?.plan, () => this.broker.answer(requestId, answer, origin));
+  }
+
+  // RL2's request-bound answer: whether `eventId` names the request event of the broker's
+  // item for `requestId`, the one whose frame it accepted (this launch's, at its journal row), while that item is pending
+  // and the engine is known to hold it (PermissionBroker.boundOrigin). `host.op`'s claim requires it besides the stream's
+  // pending event being that same event.
+  answersBound(requestId: RequestId, eventId: string): boolean {
+    return this.boundSeq(requestId, eventId) !== null;
+  }
+
+  private boundSeq(requestId: RequestId, eventId: string): number | null {
+    const at = liveEventIdOf(eventId);
+    if (at === null || at.launchId !== this.plan.launchId || !eventId.startsWith(`${this.spec.appSessionId}:`)) return null;
+    const origin = this.broker.boundOrigin(requestId);
+    return origin !== null && origin === at.seq ? origin : null;
   }
 
   // R2: the renderer's answer to one of the engine's requests to the surface (`session.ui.answer`).
@@ -1947,7 +1974,7 @@ export class EngineSession {
 
   private dispose(left: Outstanding): void {
     const client = this.client!;
-    for (const { request: req } of left.inbound) {
+    for (const { request: req, seq } of left.inbound) {
       const requestId = req.request_id as RequestId;
       switch (req.request.subtype) {
         case 'mcp_message': {
@@ -1967,7 +1994,7 @@ export class EngineSession {
         case 'can_use_tool':
         case 'elicitation':
         case 'request_user_dialog':
-          this.broker.accept(req); // pending already when the fold restored it; the engine's redelivery is the same id (D49)
+          this.broker.accept(req, { origin: seq, unconfirmed: true }); // pending already when the fold restored it; the engine's redelivery is the same id (D49). RL2's request-bound answer: its row; the re-initialize says whether the engine holds it
           break;
         case 'ui_copy':
         case 'ui_prompt_read':
@@ -2224,7 +2251,8 @@ export class EngineSession {
       }
       this.settleOwedInterrupt(frame); // P5 O16 M2
       if (this.outstanding !== null) this.observeStop(frame); // P5 O16 M3: the barrier holds the Stop's dispatch, not its evidence
-      this.broker.observe(item.frame);
+      if (typeof item.frame === 'object' && item.frame !== null) this.rowOf.set(item.frame, row.seq); // RL2's request-bound answer
+      this.broker.observe(item.frame, row.seq);
       this.bashMode.observe(item.frame);
       this.observeReloadAnswer(frame); // board ticket 1120: before `observe` settles the request it answers
       this.client?.observe(item.frame);
@@ -2392,14 +2420,17 @@ export class EngineSession {
         // names it, and otherwise held from every list for its grace
         const join = pluginJoinOf(req.request);
         const loaded = join !== null && this.isLoaded(join);
-        this.broker.accept(req, join === null ? {} : loaded ? { quiet: true } : { holdMs: JOIN_GRACE_MS });
+        const origin = this.rowOf.get(req); // RL2's request-bound answer: the row the frame arrived in
+        this.broker.accept(req, { ...(join === null ? {} : loaded ? { quiet: true } : { holdMs: JOIN_GRACE_MS }), ...(origin === undefined ? {} : { origin }) });
         if (loaded) void this.answerJoin(req.request_id as RequestId, join);
         return;
       }
       case 'elicitation':
-      case 'request_user_dialog':
-        this.broker.accept(req);
+      case 'request_user_dialog': {
+        const origin = this.rowOf.get(req); // RL2's request-bound answer
+        this.broker.accept(req, origin === undefined ? {} : { origin });
         return;
+      }
       // R2: the engine's requests to the attached surface, for the renderer to answer
       case 'ui_copy':
       case 'ui_prompt_read':
@@ -2786,7 +2817,7 @@ class JournalWriteFailed extends Error {
 
 const NO_SERVERS: ReadonlySet<string> = new Set(); // C12
 
-// RW1/RW6 (experimental): a bound Stop's refusal, no interrupt written; main words it as unconfirmed, never as a turn that
+// RW1/RW6: a bound Stop's refusal, no interrupt written; main words it as unconfirmed, never as a turn that
 // ended, since some refusals here are only a turn this host cannot vouch for, and its message is never shown
 function staleStop(message: string): HostCommandError {
   return new HostCommandError({ code: 'internal', message, issues: { refusal: STALE_STOP } });

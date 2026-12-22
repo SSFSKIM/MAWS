@@ -164,12 +164,13 @@ describe('acts', () => {
   it('seals an answer with the request digest drawn from the pending request it reads; a request no longer pending answers `not_pending` with no act', async () => {
     const l = lab();
     await live(l);
+    l.link.peers.push('rl2.request-bound-answer');
     l.link.answers.set('session.pendingRequest', (input) => ({ ok: true, output: { event: input.requestId === 'req-1' ? permission : null } }));
     l.link.onAct = settleWith({ state: 'done', result: { outcome: 'delivered' } });
     const answer = { kind: 'permission', decision: 'allow', scope: 'once' };
-    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'req-1', answer })).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    expect(await l.cmd('session.answer', { appSessionId: APP, presentedEventId: permission.id, requestId: 'req-1', answer })).toEqual({ ok: true, value: { outcome: 'delivered' } });
     expect(l.link.acts[0].request).toMatchObject({ action: 'session.answer', requestDigest: requestDigestOf(APP, permission), args: { appSessionId: APP, requestId: 'req-1', answer } });
-    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'req-gone', answer })).toEqual({ ok: true, value: { outcome: 'not_pending' } });
+    expect(await l.cmd('session.answer', { appSessionId: APP, presentedEventId: permission.id, requestId: 'req-gone', answer })).toEqual({ ok: true, value: { outcome: 'not_pending' } });
     expect(l.link.acts).toHaveLength(1);
   });
 
@@ -385,7 +386,7 @@ describe('a Stop bound to what the window showed', () => {
   const running = (launch: string, seq: number) => ({ ...statusOf(APP, launch), engineState: 'running', turn: turnOf(launch, seq) });
   const stop = (launch: string, seq: number | null) => ({ appSessionId: APP, cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: launch, turnId: seq === null ? null : `${APP}:${launch}:${seq}:0` } });
   const STOPPED = { state: 'done' as const, result: { stillQueued: [], cancelled: [] } };
-  const BOUND = 'rl2.turn-bound-stop'; // the experimental turn-bound Stop's endpoint capability
+  const BOUND = 'rl2.turn-bound-stop'; // the turn-bound Stop's endpoint capability
   /** A lab whose machine's endpoint lists the turn-bound Stop (`peers`: what its current channel's `h2` listed). */
   const boundLab = (peers = ['rl2.executor.machine', BOUND]) => {
     const l = lab();
@@ -531,13 +532,14 @@ describe('sends', () => {
   it('sends one at a time: the next act is made only at the one before’s outcome; an interrupt and an answer never wait; past eight waiting, refused', async () => {
     const l = lab();
     await live(l);
+    l.link.peers.push('rl2.request-bound-answer');
     l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: permission } }));
     const first = l.cmd('session.send', { appSessionId: APP, content: 'one' });
     const second = l.cmd('session.steer', { appSessionId: APP, content: 'two', priority: 'next' });
     await vi.advanceTimersByTimeAsync(0);
     expect(l.link.acts.map((a) => a.request.action)).toEqual(['session.send']);
     const interrupting = l.cmd('session.interrupt', { appSessionId: APP, cancelEngineQueued: false });
-    const answering = l.cmd('session.answer', { appSessionId: APP, requestId: 'req-1', answer: { kind: 'permission', decision: 'deny' } });
+    const answering = l.cmd('session.answer', { appSessionId: APP, presentedEventId: permission.id, requestId: 'req-1', answer: { kind: 'permission', decision: 'deny' } });
     await vi.advanceTimersByTimeAsync(0);
     expect(l.link.acts.map((a) => a.request.action)).toEqual(['session.send', 'session.interrupt', 'session.answer']);
     l.link.acts[1].settle({ state: 'done', result: { stillQueued: [], cancelled: [] } });
@@ -640,6 +642,7 @@ describe('sends', () => {
 describe('the substitutes', () => {
   it('answers `attention.request` from `session.pendingRequest` over the link', async () => {
     const l = lab();
+    l.link.peers.push('rl2.request-bound-answer');
     l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: permission } }));
     expect(await l.cmd('attention.request', { appSessionId: APP, requestId: 'req-1' })).toEqual({ ok: true, value: { event: permission } });
     expect(l.link.calls.at(-1)).toEqual({ name: 'session.pendingRequest', input: { appSessionId: APP, requestId: 'req-1' } });
@@ -2285,4 +2288,103 @@ describe('the outside acts (`rl2.outside-files`)', () => {
     expect(l.link.calls.filter((c) => c.name.startsWith('files.'))).toEqual([]);
     expect(l.base).toEqual([]);
   });
+});
+
+// RW1 delayed approval: the event in the original card is the subject. A replacement can reuse both
+// the request id and all the input that the request digest covers.
+describe('a remote answer to the presented request', () => {
+  const bound = 'rl2.request-bound-answer';
+  const args = { appSessionId: APP, requestId: 'req-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presentedEventId: permission.id };
+  const delivered = { state: 'done' as const, result: { outcome: 'delivered' } };
+  const open = async () => {
+    const l = lab();
+    l.link.peers.push(bound);
+    const sub = await live(l);
+    l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: permission } }));
+    l.link.onAct = settleWith(delivered);
+    return { ...l, sub };
+  };
+
+  it('never acquires a replacement for a defunct request, even through a legacy caller', async () => {
+    const l = await open();
+    l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: { ...statusOf(APP, 'L1'), process: 'exited' } });
+    l.link.onAct = settleWith({ state: 'refused', reason: 'unavailable' });
+    for (const input of [args, { appSessionId: APP, requestId: args.requestId, answer: args.answer }]) {
+      expect(await l.cmd('session.answer', input)).toMatchObject({ ok: false });
+      expect(l.link.acts).toEqual([]);
+    }
+  });
+
+  it.each(['L1', 'L2'])('never approves the same input on a replacement request in %s', async (launch) => {
+    const l = await open();
+    l.sub.sink.subbed('snapshot', { epoch: launch, seq: 0 });
+    l.sub.sink.snapshot({ epoch: launch, seq: 0 }, { status: statusOf(APP, launch) });
+    const replacement = { ...permission, id: `${APP}:${launch}:42:0` as SessionEvent['id'], seq: 42 };
+    expect(requestDigestOf(APP, replacement)).toEqual(requestDigestOf(APP, permission));
+    l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: replacement } }));
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('rejects a previous launch even when the pending read would still return its old event', async () => {
+    const l = await open();
+    l.sub.sink.subbed('snapshot', { epoch: 'L2', seq: 0 });
+    l.sub.sink.snapshot({ epoch: 'L2', seq: 0 }, { status: statusOf(APP, 'L2') });
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
+    expect(l.link.calls.some(c => c.name === 'session.pendingRequest')).toBe(false);
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('does not turn a delayed read of the original event into authority after a launch change', async () => {
+    const l = await open();
+    l.link.answers.set('session.pendingRequest', () => {
+      l.sub.sink.subbed('snapshot', { epoch: 'L2', seq: 0 });
+      l.sub.sink.snapshot({ epoch: 'L2', seq: 0 }, { status: statusOf(APP, 'L2') });
+      return { ok: true, output: { event: permission } };
+    });
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('keeps the exact event, digest and launch checks on the act across reconnection', async () => {
+    const l = await open();
+    expect(await l.cmd('session.answer', args)).toEqual({ ok: true, value: delivered.result });
+    expect(l.link.acts.map(a => a.request)).toMatchObject([{ action: 'session.answer', args, context: { launchId: 'L1', engineSessionId: `eng-${APP}` }, requestDigest: requestDigestOf(APP, permission), requires: bound }]);
+  });
+
+  it('does not use an older endpoint or a different adapter for the answer', async () => {
+    const l = await open();
+    l.link.peers = ['rl2.executor.machine'];
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(l.link.acts).toEqual([]);
+    expect(await l.cmd('session.answer', args, OTHER)).toMatchObject({ ok: false });
+    expect(l.base).toEqual([]);
+  });
+
+  it('refuses an unbound native answer rather than inferring presentation from a fresh read', async () => {
+    const l = await open();
+    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: args.requestId, answer: args.answer })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-presented' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('does not report an older host on an unaccepted endpoint refusal', async () => {
+    const l = await open();
+    l.link.onAct = settleWith({ state: 'refused', reason: 'unavailable' });
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { code: 'host_unavailable', issues: { refusal: 'unavailable' } } });
+  });
+
+  it('does not retry an accepted act unbound if the engine host lacks the check', async () => {
+    const l = await open();
+    l.link.onAct = (act) => { act.move('accepted'); act.settle({ state: 'refused', reason: 'unavailable' }); };
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'host-older' } } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+});
+
+it('routes a plain answer for a socket profile to the connection manager, but never a lost RL2 binding', async () => {
+  const l = lab();
+  const plain = { appSessionId: APP, requestId: 'req-1', answer: { kind: 'permission', decision: 'deny' } };
+  expect(await l.cmd('session.answer', plain, OTHER)).toEqual({ ok: true, value: 'base' });
+  expect(await l.cmd('session.answer', { ...plain, presentedEventId: permission.id }, OTHER)).toMatchObject({ ok: false });
+  expect(l.base).toEqual(['session.answer']);
 });

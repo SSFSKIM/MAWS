@@ -29,6 +29,8 @@ import { hover, unhover } from '../test-support/pointing'; // board 939
 import { formatAgo } from '@shared/app/date-format';
 import { registerSlot, resetSlots } from '../app/slots';
 import { RequestCard } from '../request-card/RequestCard';
+import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session'; // RW1
+import { remoteSessionState } from '../lane-b/test-support/remote-session'; // RW1
 import { askItemFor, askOpened } from '../request-card/test-requests';
 import { applyAskEvents, resetAskSheets } from '../tools/maws/ask/store';
 import { registerTranscriptActions } from '../transcript/view/registry'; // the Task Board's B3 M3
@@ -620,6 +622,46 @@ describe('request preview', () => {
     expect(fake.invoked('session.answer')).toEqual([
       { appSessionId: bareIdOf('Charter + research'), requestId: 'req-synthetic-read-9a1d4262', answer: { kind: 'permission', decision: 'deny' } },
     ]);
+  });
+
+  // RW1 delayed approval: on a lane B session another machine runs, the preview's answer names the exact event it shows
+  it('on another machine, Approve names the event the preview shows', async () => {
+    withMain();
+    const REMOTE = addressOf(OTHER_MACHINE, 'app-remote' as AppSessionId);
+    applyRemoteSession(remoteSessionState(REMOTE));
+    try {
+      const request = { ...requests['req-synthetic-read-9a1d4262']!, id: 'app-remote:L1:7:0' } as SessionEvent;
+      render(<RequestPreview item={{ ...readAttention.items[0]!, appSessionId: REMOTE }} request={request} placement="hover" paneIndex={null} />);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Approve' }));
+      await waitFor(() => expect(fake.invoked('session.answer')).toHaveLength(1));
+      expect(fake.invoked('session.answer')[0]).toMatchObject({ requestId: 'req-synthetic-read-9a1d4262', presentedEventId: 'app-remote:L1:7:0' });
+    } finally {
+      resetRemoteLaneBStore();
+    }
+  });
+
+  // RW1: main could not tell whether the preview's answer was applied: said so, its answers disabled, and held by the
+  // request's item so no other placement offers it again
+  it('on another machine, an answer main could not confirm leaves no second answer here', async () => {
+    fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    const REMOTE = addressOf(OTHER_MACHINE, 'app-remote' as AppSessionId);
+    applyRemoteSession(remoteSessionState(REMOTE));
+    try {
+      const request = { ...requests['req-synthetic-read-9a1d4262']!, id: 'app-remote:L1:7:0' } as SessionEvent;
+      const asked = { ...readAttention.items[0]!, appSessionId: REMOTE };
+      render(<RequestPreview item={asked} request={request} placement="hover" paneIndex={null} />);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Approve' }));
+      await act(() => fake.fail('session.answer', 'Not confirmed on the other machine', 'host_unavailable', { refusal: 'answer-unconfirmed' }));
+      expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm the answer');
+      expect(screen.queryByText('Not delivered')).toBeNull();
+      expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByRole('button', { name: 'Deny' }) as HTMLButtonElement).disabled).toBe(true);
+      expect(useAttention.getState().deliveries.get(asked.id)).toEqual({ phase: 'unconfirmed', detail: 'Not confirmed on the other machine' });
+      expect(fake.invoked('session.answer')).toHaveLength(1);
+    } finally {
+      resetRemoteLaneBStore();
+    }
   });
 
   // The branch panel's finding 4 (ruled, fail closed): the hover card offers no Approve for a fetch by a user's HTTP

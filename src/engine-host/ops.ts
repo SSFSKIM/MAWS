@@ -11,7 +11,9 @@
 //   - else, in the same turn as the claim: the action's context against the session now (`context`: an action sealed
 //     before a resume, a new launch, or a `/clear`, a new engine session id), a Stop's `presented` launch and turn too
 //     (`context`, RW1), and an answer's request digest against the broker's pending item (`digest-mismatch`, a missing
-//     digest included);
+//     digest included), and a bound answer's `presentedEventId` against that item's own event id, exactly: the stream's
+//     pending event, and the event of the frame the broker accepted for a request the engine is known to hold
+//     (`digest-mismatch` too; RL2's request-bound answer);
 //   - the claim is fsynced, the command runs through the host's own handler, and its answer (`{ok, value}` or
 //     `{ok: false, error}`, a throw included: it was tried) is kept and returned.
 // `host.artifactOp {opId, opCreated, member, device, fingerprint, target, name, input}` (P5 O7 M5a;
@@ -56,6 +58,10 @@ export type OpsDeps = {
   status(appSessionId: string): { launchId: string; engineSessionId: string | null; turnId?: string | null } | null;
   /** The originating event of a pending request (the broker's item), or null. */
   pending(appSessionId: string, requestId: string): SessionEvent | null;
+  /** RL2's request-bound answer: whether `eventId` is the request event of the broker's item for
+   * `requestId`, the one whose frame it accepted, while the engine is known to hold it (EngineSession.answersBound).
+   * Absent, no bound answer runs. */
+  bound?(appSessionId: string, requestId: string, eventId: string): boolean;
   log?(line: string): void;
 };
 
@@ -94,7 +100,7 @@ export function opCommands(deps: OpsDeps): {
     const begun = ledger.begin(opId, opCreated, { member, device, fingerprint, target: appSessionId, name, context }, () => {
       const now = deps.status(appSessionId);
       if (now === null || now.launchId !== context.launchId || now.engineSessionId !== context.engineSessionId) return 'context';
-      // RW1's delayed controls (experimental): a Stop bound to what its window showed, claimed only while that launch and
+      // RW1's delayed controls: a Stop bound to what its window showed, claimed only while that launch and
       // that exact turn stand (null: none open, never "any turn"); a status that does not say its turn fails closed. The
       // session's own check runs again before its write
       const presented = name === 'session.interrupt' ? (checked.value as CommandInput<'session.interrupt'>).presented : undefined;
@@ -103,6 +109,14 @@ export function opCommands(deps: OpsDeps): {
         const requestId = (checked.value as { requestId: string }).requestId;
         const pending = deps.pending(appSessionId, requestId);
         if (!sameDigest(requestDigest, pending === null ? null : requestDigestOf(appSessionId, pending))) return 'digest-mismatch';
+        // RL2's request-bound answer: a request id and its input can recur (a relaunch asking the same call
+        // again, a later ask under a reused id), which the digest cannot tell apart; the event the answer's window showed
+        // must be the pending item's own: the event the stream holds for the id, and the event of the frame the broker
+        // accepted (a frame sent again under the id with another input is the stream's latest event, never the broker's
+        // item), for an item the engine is known to hold (not restored and unconfirmed, not stale). The handler checks the
+        // broker again at its write, so nothing runs on another item whatever happens between
+        const presentedEventId = (checked.value as CommandInput<'session.answer'>).presentedEventId;
+        if (presentedEventId !== undefined && (pending?.id !== presentedEventId || deps.bound?.(appSessionId, requestId, presentedEventId) !== true)) return 'digest-mismatch';
       }
       return null;
     });

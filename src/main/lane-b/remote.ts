@@ -17,9 +17,9 @@
 //   lowered them); an answer carries DX6's request digest over the pending request read with `session.pendingRequest`. A
 //   `machine` act (`session.acquire`) carries neither a session nor a context: the machine places it by its args. An
 //   engine-host act on a session with no `ready` status (released, opening, or its launch `exited` with the row kept)
-//   resumes it first, `session.acquire` unless one is out, and is sealed with the first `ready` status the resumed launch
-//   delivers; never a Stop, which is sealed for the launch its window showed and, bound to its turn, goes only to an
-//   endpoint that takes the binding (RW1, experimental: `stopContext`). One whose launch is
+//   resumes it first (never a Stop, never an answer), `session.acquire` unless one is out, and is sealed with the first `ready`
+//   status the resumed launch delivers. A Stop is sealed for the launch its window showed and, bound to its turn, goes only to
+//   an endpoint that takes the binding (RW1: `stopContext`); an answer likewise for its request event. One whose launch is
 //   `starting` or `initializing` waits for its `ready`. An act on a session no tab holds is refused `not-open`. Step-up is the link's `if-asked`. The Peers spec (§8, §9): a send's or a steer's `resume` is judged at that
 //   resume, at the act's turn, and never crosses to the machine: `never` refuses it `not-running`, `standing` reads where the
 //   thread stands first and refuses it ended or unread; a launch already on its way, or a resume another act has out, is
@@ -110,10 +110,11 @@ import type { MessageChannelMain } from 'electron';
 import type { OpenAnswer } from '@shared/client/port';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
 import { requestDigestOf } from '@shared/host/request-digest';
+import { liveEventIdOf } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
-import { PROJECT_ACTS_CAPABILITY, RESUME_REFUSED, SPECULATIVE_ACQUIRE_CAPABILITY, STALE_STOP, TURN_BOUND_STOP_CAPABILITY, type PresentedStop, type Resume } from '@shared/ipc/schema/session';
+import { PROJECT_ACTS_CAPABILITY, REQUEST_BOUND_ANSWER_CAPABILITY, RESUME_REFUSED, SPECULATIVE_ACQUIRE_CAPABILITY, STALE_STOP, TURN_BOUND_STOP_CAPABILITY, type PresentedStop, type Resume } from '@shared/ipc/schema/session';
 import { ENGINE_MODELS_CAPABILITY } from '@shared/ipc/schema/engine'; // the UX wave (obs 4)
 import { failureWords, REMOTE_NEEDS } from '@shared/ipc/remote-unavailable';
 import { validateCommandOutput } from '@shared/ipc/validate';
@@ -435,6 +436,8 @@ export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) =
     if (name === 'session.interrupt' && Object.hasOwn((input ?? {}) as object, 'presented')) {
       return { ok: false, error: ipcError('host_unavailable', failureWords(name, 'its machine isn’t connected'), { refusal: 'unreachable' }) };
     }
+    // A request observed over RL2 must not reach an adapter that cannot bind the answer.
+    if (name === 'session.answer' && Object.hasOwn((input ?? {}) as object, 'presentedEventId')) return failure('host_unavailable', 'Not answered: the machine isn’t connected', { refusal: 'unreachable' });
     // Peers: a send's `resume` is this adapter's to judge; a machine reached another way decides no resume on a send, and
     // its host may be older than the field
     const result = await base(machine, name, SENDS.has(name) ? withoutResume(input) : input, ctx);
@@ -899,7 +902,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
   }
 
   /**
-   * RW1/RW6 (experimental): the refusal of a bound Stop the engine host would not write, after this device's check passed.
+   * RW1/RW6: the refusal of a bound Stop the engine host would not write, after this device's check passed.
    * Its refusal does not say the turn ended: the host also refuses when it cannot tell (output unread or lost, a session
    * not ready, a transport reconnecting, a status naming no turn), so it is worded as unconfirmed, its own words never
    * shown. One refused at its claim (`context`) touched nothing; one refused at a later step of its stop (`stale-stop`)
@@ -912,7 +915,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
 
   /**
    * RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"; Process
-   * ownership, Compatibility; the turn-bound Stop is EXPERIMENTAL, not an approved contract): the live context a Stop is
+   * ownership, Compatibility): the live context a Stop is
    * sealed with, or why it is not sent. A Stop never resumes a session (nothing runs to stop): a launch on its way to
    * `ready` is waited for, as before, and none is refused `not-live`. A Stop `presented` with the launch and turn its window
    * showed is refused `stale-stop` once this device has seen either go (a successor launch, the turn's end or a later
@@ -936,10 +939,14 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     return context;
   }
 
+  function requestChanged(link: RemoteLink): CommandResult<CommandName> {
+    return failure('internal', `Not answered: the request changed on ${link.name}. Review the current request.`, { refusal: 'request-changed' });
+  }
+
   /** An engine-host act on the session's live launch, resuming it first when it has none. */
   async function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number): Promise<CommandResult<CommandName>> {
     const app = lane.session.state.app;
-    // the Peers rule is judged here alone and never crosses to the machine; a Stop's binding (RW1, experimental) is judged
+    // the Peers rule is judged here alone and never crosses to the machine; a Stop's binding (RW1) is judged
     // here first and goes with it, for the engine host to judge again (`stopContext`)
     const { resume, presented, ...unbound } = asked as Fields & { resume?: Resume; presented?: PresentedStop };
     const fields: Fields = name === 'session.interrupt' && presented !== undefined ? { ...unbound, presented } : unbound;
@@ -949,6 +956,16 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       const stopped = await stopContext(link, lane, presented, deadline);
       if ('ok' in stopped) return stopped;
       context = stopped;
+    // RW1 delayed controls. Event ids are assigned to a particular row of a
+    // particular launch. Request ids and the same tool/input digest can recur after replacement.
+    // No ready launch means there is no known live request: never start a process to answer one.
+    const answering = name === 'session.answer';
+    if (answering) {
+      if (context === null) return failure('internal', `Not answered: the session isn’t ready on ${link.name}`, { refusal: 'not-live' });
+      if (typeof fields.presentedEventId !== 'string' || !fields.presentedEventId) return failure('invalid_input', 'Not answered: open the request to review it again', { refusal: 'not-presented' });
+      if (liveEventIdOf(fields.presentedEventId)?.launchId !== context.launchId) return requestChanged(link);
+      const peers = link.peerCapabilities();
+      if (peers !== null && !peers.includes(REQUEST_BOUND_ANSWER_CAPABILITY)) return refusalResult(name, link.name, 'not-offered');
     }
     // U9: a pane's request died with the launch that asked it, so its answer resumes nothing and acquires nothing. U4b: a
     // waiting message lives only in a live launch (the queue abandons every pending steer at the process's exit), so
@@ -972,13 +989,18 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       context = resumedTo;
     }
     let requestDigest: NonNullable<ReturnType<typeof requestDigestOf>> | undefined;
-    if (name === 'session.answer') {
+    if (answering) {
       const read = await dispatchOverLink(link, 'session.pendingRequest', { appSessionId: app, requestId: fields.requestId });
       if (!read.ok) return read;
       const event = (read.value as { event: SessionEvent | null }).event;
       if (event === null) return { ok: true, value: { outcome: 'not_pending' } } as CommandResult<CommandName>;
+      // The read spans a round trip. Do not rebind to the newly current event or launch.
+      const current = lane.session.context();
+      if (event.id !== fields.presentedEventId || current?.launchId !== context.launchId || current.engineSessionId !== context.engineSessionId) {
+        return requestChanged(link);
+      }
       const digest = requestDigestOf(app, event);
-      if (digest === null) return failure('internal', `${name}: the request on ${link.name} has no digest to answer it by`);
+      if (digest === null || digest.request !== fields.requestId) return failure('internal', `${name}: the request on ${link.name} has no digest to answer it by`);
       requestDigest = digest;
     }
     // One bound from the act's turn: what the resume (or the request's read) spent is not given back, so an act made at
@@ -992,10 +1014,10 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     const blocks = uploads && (link.peerCapabilities() === null || peerLists(link, 'rl2.upload-blocks'));
     if (uploads && !blocks) deps.log(`lane B: session.send on ${link.name}/${app}: its endpoint lists no rl2.upload-blocks; the uploads go as their mentions alone`);
     const since = lane.session.openings(); // the opening the act is made under: a receipt heard after a later one is asked of the machine
-    // U9: judged at each transmission, as the uploads' capability is; RW1 (experimental): a bound Stop's, so a channel's
+    // U9: judged at each transmission, as the uploads' capability is; RW1: a bound Stop's, so a channel's
     // older endpoint after a reconnect or a rollback refuses it `not-offered` rather than run it unbound
     const bound = name === 'session.interrupt' && presented !== undefined;
-    const needs = bound ? TURN_BOUND_STOP_CAPABILITY : REMOTE_NEEDS[name];
+    const needs = bound ? TURN_BOUND_STOP_CAPABILITY : answering ? REQUEST_BOUND_ANSWER_CAPABILITY : REMOTE_NEEDS[name];
     const make = async (args: Fields, requires: boolean) => {
       const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: deadline, ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
       const accepted = acceptance(handle);
@@ -1004,7 +1026,10 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       // U4b (decision 14): the endpoint accepted it and the engine host then refused it `unavailable`, which a host has no
       // handler for: an earlier host still serving the session; the endpoint's own `unavailable` comes in place of the `ack`
       const refused = result.ok ? null : (result.error.issues as { refusal?: unknown } | undefined)?.refusal;
-      // RW1 (experimental): likewise a bound Stop the endpoint accepted and then would not hand to its engine host, which
+      if (answering && accepted.seen() && (refused === 'unavailable' || refused === 'malformed')) {
+        return failure('host_unavailable', `Not answered: the session host on ${link.name} couldn’t check this request. Check its MAWS version.`, { refusal: 'host-older' });
+      }
+      // RW1: likewise a bound Stop the endpoint accepted and then would not hand to its engine host, which
       // does not check the binding (`unavailable`), or that an older engine host refused for the field (`malformed`)
       const older = (name === 'session.steer.sendNow' && refused === 'unavailable') || (bound && (refused === 'unavailable' || refused === 'malformed'));
       return older && accepted.seen() ? refusalResult(name, link.name, 'host-older') : result;

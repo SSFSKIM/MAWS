@@ -28,6 +28,11 @@ import { launchRows } from './restore';
 import { SHEET_RING } from '@shared/maws/sheet-ring';
 import { SheetOwed } from '../sheet-ring';
 import { ENGINE_MOD_FLOOR_NOTICE_KEY, modFloorNotice } from '../engine-compat'; // board ticket 1115
+import type { RequestId } from '@shared/graph/ids';
+import { OpLedger } from '@shared/host/op-ledger';
+import { requestDigestOf } from '@shared/host/request-digest';
+import { opCommands } from '../ops';
+import { SessionStream } from '../session-stream';
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 async function until(check: () => boolean, what: string, ms = 5_000): Promise<void> {
@@ -367,7 +372,7 @@ describe('an adopted session, fix wave 1', () => {
     await a.session.exited;
   });
 
-  // RW6 (experimental turn-bound Stop): the turn the fold last saw open before a gap may have ended in it, so a Stop bound
+  // RW6 (turn-bound Stop): the turn the fold last saw open before a gap may have ended in it, so a Stop bound
   // to it is refused, nothing written, until the engine is seen to start a turn again; without the gap it is written
   it('a gap the fold reads leaves no turn a bound Stop can stand on until a fresh one starts', async () => {
     const turnRows = (w: JournalWriter) => {
@@ -826,6 +831,110 @@ describe('an adopted sheet launch whose journal holds a started ring', () => {
     expect(a.logs.filter((line) => line.startsWith('sheet ring: ended'))).toEqual(['sheet ring: ended stopped']);
     expect([...sheet.of(spec.appSessionId).hold]).toEqual([]);
     expect(await store.loadSheetHold(spec.appSessionId)).toEqual([]);
+    a.transport.exit(0);
+    await a.session.exited;
+  });
+});
+
+// RL2's request-bound answer on an adopted launch: a bound answer runs only on a broker item
+// the engine is known to hold. A restored item stays unconfirmed until the re-initialize's answer lists it (or the engine
+// sends it again), and one that answer omits is stale (D49): the engine may have dropped it, so a bound answer to either is
+// refused at the claim and never written, and no session grant is kept for it; a listed one is answered as a live one is.
+// The stream and `host.op` are wired as ipc.ts wires them. A local, unbound answer to a stale card clears it as before.
+describe('a request-bound answer on an adopted session', () => {
+  function bound(a: ReturnType<typeof adopter>, plan: LaunchPlan) {
+    const stream = new SessionStream({
+      appSessionId: spec.appSessionId, launchId: plan.launchId, sessionId: plan.sessionId, journalPath: a.journal.path, emit: () => true, batchMs: 1,
+      retired: (requestId) => a.session.requestRetired(requestId), restored: (requestId) => a.session.restoredRequest(requestId),
+    });
+    a.session.on('events', (batch) => stream.events(batch));
+    a.session.on('brokerItems', (items) => stream.brokerItems(items));
+    const context = { launchId: plan.launchId, engineSessionId: 'eng-adopted' };
+    const ops = opCommands({
+      ledger: OpLedger.open(dir, 'ops.jsonl'),
+      handler: (name) => (name === 'session.answer' ? async (input) => {
+        const { requestId, answer, presentedEventId } = input as { requestId: string; answer: never; presentedEventId?: string };
+        return { outcome: await a.session.answer(requestId as RequestId, answer, presentedEventId === undefined ? {} : { presentedEventId }) };
+      } : undefined),
+      status: () => context,
+      pending: (_id, requestId) => stream.pendingRequest(requestId as RequestId),
+      bound: (_id, requestId, eventId) => a.session.answersBound(requestId as RequestId, eventId),
+    });
+    let n = 0;
+    const answer = (requestId: string, scope: 'once' | 'session', bind = true) => {
+      const event = stream.pendingRequest(requestId as RequestId);
+      if (event === null) throw new Error(`nothing pending for ${requestId}`);
+      return ops.op({
+        opId: `op-adopted-bound-${String(++n).padStart(3, '0')}`, opCreated: new Date().toISOString(), member: 'm-a', device: 'd-a', fingerprint: `fp-${n}`, name: 'session.answer', context,
+        input: { appSessionId: spec.appSessionId, requestId, answer: { kind: 'permission', decision: 'allow', scope }, ...(bind ? { presentedEventId: event.id } : {}) },
+        requestDigest: requestDigestOf(spec.appSessionId, event)!,
+      } as never, { client: {} } as never);
+    };
+    return { stream, answer };
+  }
+  const written = (a: ReturnType<typeof adopter>, id: string) => responses(a.transport).filter((r) => r.response.request_id === id);
+
+  it('refuses a bound answer to a restored card the re-initialize omitted, writing nothing and keeping no grant, and runs one it listed', async () => {
+    const plan = planOf();
+    predecessor(plan, (w) => {
+      w.row('in', permission('e-stale'));
+      w.row('in', permission('e-held'));
+    });
+    const store = new MemorySessionStateStore();
+    const a = adopter(plan, {}, store, { responder: { initialize: () => null } });
+    const b = bound(a, plan);
+    await a.session.start();
+    a.caughtUp();
+    await until(() => a.transport.requestsOf('initialize').length === 1, 'the re-initialize');
+    const initializeId = a.transport.requestsOf('initialize')[0]!.request_id;
+    a.transport.push({ type: 'control_response', response: { subtype: 'success', request_id: initializeId, response: INIT_RESPONSE, pending_permission_requests: [permission('e-held')] } }, 1);
+    await until(() => a.session.lifecycle === 'ready', 'ready');
+    expect(await b.answer('e-stale', 'session')).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    expect(written(a, 'e-stale')).toEqual([]);
+    expect(store.grants.get(spec.appSessionId)?.allow ?? []).toEqual([]);
+    expect(await b.answer('e-held', 'session')).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    expect(written(a, 'e-held')).toHaveLength(1);
+    expect(store.grants.get(spec.appSessionId)?.allow.length).toBe(1); // the listed card's session rule
+    // the handoff checks again: a bound answer handed to the session itself on the stale card is not written either
+    expect(await a.session.answer('e-stale' as never, { kind: 'permission', decision: 'allow', scope: 'session' } as never, { presentedEventId: b.stream.pendingRequest('e-stale' as never)!.id })).toBe('not_pending');
+    expect(written(a, 'e-stale')).toEqual([]);
+    // the unbound answer (this Mac's own card, an older device) clears the stale card as before (D49)
+    expect(await b.answer('e-stale', 'once', false)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    expect(written(a, 'e-stale')).toHaveLength(1);
+    a.transport.exit(0);
+    await a.session.exited;
+  });
+
+  it('refuses a bound answer to a restored card while the re-initialize has not yet said what the engine holds', async () => {
+    const plan = planOf();
+    predecessor(plan, (w) => w.row('in', permission('e-held')));
+    const a = adopter(plan, {}, undefined, { responder: { initialize: () => null } });
+    const b = bound(a, plan);
+    await a.session.start();
+    a.caughtUp();
+    await until(() => a.transport.requestsOf('initialize').length === 1, 'the re-initialize');
+    expect(await b.answer('e-held', 'once')).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    expect(written(a, 'e-held')).toEqual([]);
+    a.transport.exit(0);
+    await a.session.exited;
+  });
+
+  it('runs a bound answer on a restored card the engine sent again after the re-initialize, on the event it sent it under', async () => {
+    const plan = planOf();
+    predecessor(plan, (w) => w.row('in', permission('e-held')));
+    const a = adopter(plan, {}, undefined, { responder: { initialize: () => null } });
+    const b = bound(a, plan);
+    await a.session.start();
+    a.caughtUp();
+    await until(() => a.transport.requestsOf('initialize').length === 1, 'the re-initialize');
+    const initializeId = a.transport.requestsOf('initialize')[0]!.request_id;
+    a.transport.push({ type: 'control_response', response: { subtype: 'success', request_id: initializeId, response: INIT_RESPONSE } }, 1); // lists nothing
+    await until(() => a.session.lifecycle === 'ready', 'ready');
+    const restored = b.stream.pendingRequest('e-held' as never)!;
+    a.transport.push(permission('e-held'), 2); // the engine's redelivery: it holds the request
+    await until(() => b.stream.pendingRequest('e-held' as never)?.id !== restored.id, 'the redelivered event');
+    expect(await b.answer('e-held', 'once')).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    expect(written(a, 'e-held')).toHaveLength(1);
     a.transport.exit(0);
     await a.session.exited;
   });

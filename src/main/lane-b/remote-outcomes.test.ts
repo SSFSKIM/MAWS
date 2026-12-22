@@ -89,3 +89,12 @@ describe('the link and the overlay', () => {
     }
   });
 });
+
+it('marks an unconfirmed approval separately from a refusal so Retry cannot start a fresh operation', () => {
+  for (const result of [pendingResult('session.answer', 'mini'), ...['expired','closed','channel-lost'].map(reason => outcomeAsResult('session.answer', 'mini', { state: 'unknown', reason }))]) {
+    expect(result).toMatchObject({ ok: false, error: { issues: { refusal: 'answer-unconfirmed' } } });
+  }
+  for (const result of [outcomeAsResult('session.answer', 'mini', { state: 'not-sent' }), outcomeAsResult('session.answer', 'mini', { state: 'refused', reason: 'offline' })]) {
+    expect(result).not.toMatchObject({ error: { issues: { refusal: 'answer-unconfirmed' } } });
+  }
+});

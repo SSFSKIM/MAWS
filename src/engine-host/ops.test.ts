@@ -151,6 +151,38 @@ describe('host.op', () => {
     expect(await h.op(op({ opId: 'op-answer-0000004', name: 'session.answer', input: answer, requestDigest: digest }), CTX)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
   });
 
+  // RL2's request-bound answer: `presentedEventId` names the `*.requested` event the answer's
+  // window showed. A request id the engine reused (a relaunch re-raising the same call, a later request under the same id)
+  // with the same input draws the same digest, so the digest alone would deliver the answer to a request its sender never
+  // saw: the claim compares the pending item's own event id too, exactly, under the digest's refusal
+  it('refuses an answer bound to another request event `digest-mismatch` though its digest matches, and runs one bound to the pending event', async () => {
+    const shown = { ...PENDING, id: 'app-1:launch-1:3:0' } as unknown as SessionEvent;
+    let pending: SessionEvent | null = { ...shown, id: 'app-1:launch-1:9:0' } as unknown as SessionEvent; // the same id and input, raised again
+    let held = true; // the broker's item is that event's, and the engine is known to hold it (EngineSession.answersBound)
+    const h = ops({ pending: (id, requestId) => (id === 'app-1' && requestId === 'rq-1' ? pending : null), bound: (id, requestId, eventId) => held && id === 'app-1' && requestId === 'rq-1' && eventId === pending?.id });
+    const digest = requestDigestOf('app-1', shown)!;
+    expect(requestDigestOf('app-1', pending!)).toEqual(digest); // what the digest cannot tell apart
+    const bound = (opId: string, presentedEventId: string) => op({ opId, name: 'session.answer', input: { appSessionId: 'app-1', requestId: 'rq-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presentedEventId }, requestDigest: digest });
+    expect(await h.op(bound('op-bound-00000001', shown.id), CTX)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    expect(h.ran).toEqual([]);
+    expect(h.opQuery({ opId: 'op-bound-00000001', opCreated: iso(Date.now()), tombstoneIfAbsent: false })).toEqual({ state: 'not-received' });
+    pending = null; // nothing pending: refused as before
+    expect(await h.op(bound('op-bound-00000002', shown.id), CTX)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    pending = shown;
+    // the stream's pending event, but not the broker's item's, or one the engine is not known to hold: refused as well
+    held = false;
+    expect(await h.op(bound('op-bound-00000006', shown.id), CTX)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    expect(h.ran).toEqual([]);
+    held = true;
+    expect(await h.op(bound('op-bound-00000003', shown.id), CTX)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    expect(h.ran).toEqual([{ name: 'session.answer', input: expect.objectContaining({ requestId: 'rq-1', presentedEventId: shown.id }) }]);
+    // the binding does not stand in for the digest: a bound answer with none is refused as an unbound one is
+    expect(await h.op(op({ opId: 'op-bound-00000004', name: 'session.answer', input: { appSessionId: 'app-1', requestId: 'rq-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presentedEventId: shown.id } }), CTX)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    // an empty binding is no binding the schema takes
+    expect(await h.op(bound('op-bound-00000005', ''), CTX)).toEqual({ state: 'refused', reason: 'malformed' });
+    expect(h.ran).toHaveLength(1);
+  });
+
   it('runs only an engine-host command on a session it has a handler for (`unavailable`), with an input its schema takes (`malformed`)', async () => {
     const h = ops();
     expect(await h.op(op({ name: 'session.update', input: { appSessionId: 'app-1', patch: {} } }), CTX)).toEqual({ state: 'refused', reason: 'unavailable' }); // main's
@@ -512,10 +544,13 @@ describe('through the engine host’s handlers (a replayed session)', () => {
     expect(await host.call('host.op', answer('op-answer-00000001', { requestDigest: { ...digest, tool: 'Read' } }))).toEqual({ state: 'refused', reason: 'digest-mismatch' });
     expect(await host.call('host.op', answer('op-answer-00000002', { context: { ...context, launchId: 'an-earlier-launch' } }))).toEqual({ state: 'refused', reason: 'context' });
     expect(await host.call('host.op', answer('op-answer-00000003', { context: { ...context, engineSessionId: 'before-a-clear' } }))).toEqual({ state: 'refused', reason: 'context' });
-    const delivered = await host.call('host.op', answer('op-answer-00000004'));
+    // RL2's request-bound answer: bound to an event the session did not raise for this request, refused as a
+    // digest that differs; bound to the event the session raised for it (its broker item's), delivered
+    expect(await host.call('host.op', answer('op-answer-00000005', { input: { ...input, presentedEventId: `${requested.id}-earlier` } }))).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    const delivered = await host.call('host.op', answer('op-answer-00000004', { input: { ...input, presentedEventId: requested.id } }));
     expect(delivered).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
     // The reseal is answered from the ledger: run again, the broker would say `not_pending`.
-    expect(await host.call('host.op', answer('op-answer-00000004'))).toEqual(delivered);
+    expect(await host.call('host.op', answer('op-answer-00000004', { input: { ...input, presentedEventId: requested.id } }))).toEqual(delivered);
     await vi.waitFor(() => expect(host.events(id).some((e) => e.kind === 'turn.ended')).toBe(true), { timeout: 5_000 });
     expect(host.events(id).filter((e) => e.kind === 'permission.resolved')).toHaveLength(1);
     expect(await host.call('host.opQuery', { opId: 'op-answer-00000004', opCreated: iso(Date.now()), tombstoneIfAbsent: true })).toMatchObject({ state: 'done', member: 'm-a', target: id, name: 'session.answer' });
