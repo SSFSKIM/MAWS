@@ -19,7 +19,7 @@ import { createLayoutStore } from '../stores/layout';
 import { heldTabs } from '../stores/spaces';
 import { createMachinesStore, selectOffline } from '../stores/machines';
 import { createSessionsStore } from '../stores/sessions';
-import { connectShell } from './events';
+import { ASK_AGAIN_MS, connectShell } from './events';
 import { queryClient } from './query';
 import { prStateKey, refreshPrState, scmStatusKey } from '../tools/scm/queries';
 import { useNotices } from '../stores/notices';
@@ -42,8 +42,10 @@ const SAVED_TABS = { version: 1, ...EMPTY_TAB_SET, panes: [{ tabs: [{ id: 'sessi
 
 const newStores = () => ({ sessions: createSessionsStore(), attention: createAttentionStore(), layout: createLayoutStore(), machines: createMachinesStore() });
 
-function setup(batchMs = 0, { machines = [LOCAL_ENTRY], tabs = SAVED_TABS }: { machines?: MachineState[] | null; tabs?: unknown } = {}) {
+// `unlisted`: the sessions main has that its lists leave out (archived ones), by the id it is asked for; it has no other.
+function setup(batchMs = 0, { machines = [LOCAL_ENTRY], tabs = SAVED_TABS, unlisted = {} }: { machines?: MachineState[] | null; tabs?: unknown; unlisted?: Record<string, ReturnType<typeof record>> } = {}) {
   const fake = fakeClient({
+    'session.get': ({ appSessionId }: { appSessionId: string }) => unlisted[appSessionId] ?? null,
     'layout.list': { keys: ['main.tabs'] },
     'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? tabs : null }),
     ...(machines === null ? {} : { 'machines.list': { machines } }),
@@ -247,6 +249,52 @@ describe('shell event subscription', () => {
     await fake.reply('session.digests', { digests: [digest('a')] });
     await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
     expect(stores.layout.getState().shown).toBeNull();
+    expect(tabIds(stores)).toEqual([`session:${A}`]);
+  });
+
+  // The list main answers leaves archived sessions out. Their spaces are kept for their return, over a restart too.
+  it('keeps the space of an archived session at the start, holding its record, and drops the one main does not have', async () => {
+    const { fake, stores } = setup(0, { unlisted: { gone: { ...record('gone'), archived: true } } });
+    const kept = at('gone' as AppSessionId);
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    expect(tabIds(stores)).toEqual([`session:${A}`, `session:${kept}`]);
+    expect(stores.sessions.getState().records.get(kept)?.archived).toBe(true);
+    fake.event('session.changed', { record: record('gone'), cause: 'update', revision: 2 }); // unarchived
+    expect(stores.sessions.getState().records.get(kept)?.archived).toBe(false);
+    fake.event('session.removed', { appSessionId: 'gone', revision: 3 });
+    expect(tabIds(stores)).toEqual([`session:${A}`]);
+  });
+
+  it.each(['host_unavailable', 'timeout', 'internal'] as const)('starts without waiting for a session’s answer, and keeps the space of one nobody could answer for (%s)', async (code) => {
+    const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? SAVED_TABS : null }), 'machines.list': { machines: [LOCAL_ENTRY] } });
+    const stores = newStores();
+    connectShell(pageClient(fake), stores, { batchMs: 0 });
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    const every = [`session:${A}`, `session:${at('gone' as AppSessionId)}`];
+    expect([fake.pending('session.get'), tabIds(stores)]).toEqual([1, every]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      await fake.fail('session.get', 'no answer', code);
+      expect(tabIds(stores)).toEqual(every);
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS); // asked again, and answered: main has no such session
+      await fake.reply('session.get', null);
+      expect(tabIds(stores)).toEqual([`session:${A}`]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops the space of a session that is removed before main has answered for it', async () => {
+    const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? SAVED_TABS : null }), 'machines.list': { machines: [LOCAL_ENTRY] } });
+    const stores = newStores();
+    connectShell(pageClient(fake), stores, { batchMs: 0 });
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(fake.pending('session.get')).toBe(1));
+    fake.event('session.removed', { appSessionId: 'gone', revision: 2 });
+    expect(tabIds(stores)).toEqual([`session:${A}`]);
+    await fake.reply('session.get', { ...record('gone'), archived: true }); // read before the removal
     expect(tabIds(stores)).toEqual([`session:${A}`]);
   });
 
@@ -779,6 +827,29 @@ describe('the shell per machine', () => {
     expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`].sort()); // each session's tab in its own space
   });
 
+  it('keeps the space of another machine’s archived session once that machine has loaded', async () => {
+    const { fake, stores } = setup(0, { machines: [LOCAL_ENTRY, other('connecting', 0)], tabs: sessionTabs(A, onB('b1'), onB('b9')), unlisted: { b9: { ...record('b9'), archived: true } } });
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, other('up', 1)] });
+    await answerOther(fake, [record('b1')], 5);
+    expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`, `session:${onB('b9')}`].sort());
+    expect(stores.sessions.getState().records.get(onB('b9'))?.archived).toBe(true);
+  });
+
+  it.each([['closed', true], ['busy', true], ['grade', false]])('a refusal of another machine’s session says it is gone only when it is about the session (%s)', async (refusal, kept) => {
+    const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? sessionTabs(A, onB('b9')) : null }), 'machines.list': { machines: [LOCAL_ENTRY, other('connecting', 0)] } });
+    const stores = newStores();
+    const disconnect = connectShell(pageClient(fake), stores, { batchMs: 0 });
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, other('up', 1)] });
+    await answerOther(fake, [], 5);
+    await fake.fail('session.get', 'refused', 'internal', { refusal });
+    expect(tabIds(stores).includes(`session:${onB('b9')}`)).toBe(kept);
+    disconnect();
+  });
+
   it('hydrates once the roster has answered or failed: a down machine’s tab and a failed roster’s are kept, a machine no longer listed loses its tabs', async () => {
     const down = setup(0, { machines: null, tabs: sessionTabs(A, onB('b9')) });
     await answerSnapshots(down.fake);
@@ -938,7 +1009,7 @@ describe('the org rows', () => {
     expect(stores.machines.getState().loaded.has(OTHER_MACHINE)).toBe(false);
     fake.event('org.rows.changed', rowsOf());
     expect(stores.machines.getState().loaded.has(OTHER_MACHINE)).toBe(true);
-    expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`].sort()); // b1 listed, b9 known to nobody
+    await vi.waitFor(() => expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`].sort())); // b1 listed, b9 known to nobody, its machine asked
   });
 
   it('hydrates against the rows: a listed tab of a machine already loaded is kept, an unknown one dropped', async () => {

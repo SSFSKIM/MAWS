@@ -596,11 +596,11 @@ function withOwnFiles<S extends Held>(state: S, session: AppSessionId, keep: (ta
 
 /**
  * A session's space and its tabs in every other space, gone. `keep` answers what of the space must outlive it (unsaved
- * work), in the main area's kinds, which the home space takes. The next space shown is the one shown before.
+ * work), in the main area's kinds, which the home space takes. The next space shown is the one shown before, of those not `passed` over.
  */
-export function withoutSession<S extends Held>(state: S, session: AppSessionId, keep: (tab: TabRef) => TabRef | null = () => null): S {
+export function withoutSession<S extends Held>(state: S, session: AppSessionId, keep: (tab: TabRef) => TabRef | null = () => null, passed?: (session: AppSessionId) => boolean): S {
   const saved = [...model.allTabs(stripOfSpace(state, session) ?? EMPTY_STRIP), ...sideOf(state, session).map(toMain)].flatMap((tab) => keep(tab) ?? []);
-  const left = state.shown === session ? visit(state, before(state, session)) : state;
+  const left = state.shown === session ? visit(state, before(state, session, passed)) : state;
   const spaces = new Map(left.spaces);
   spaces.delete(session);
   const panelBySession = new Map(left.panelBySession);

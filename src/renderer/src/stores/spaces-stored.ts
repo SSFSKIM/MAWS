@@ -196,12 +196,10 @@ const opened = (state: Held, session: AppSessionId): Held =>
  * front. `side`: the side columns, a session's own already. The one column's folding was undone by the end of the float it was
  * for, so a space without that float has it open. No tab is dropped.
  */
-export function firstStart(strip: Strip, columns: Held, remembered: AppSessionId | null, known: (session: AppSessionId) => boolean): Held {
+export function firstStart(strip: Strip, side: Held, remembered: AppSessionId | null, known: (session: AppSessionId) => boolean): Held {
   // A session whose side tabs were all closed has no list left, only what its column last showed, which its space keeps
-  // (hidden, for one); a gone session's goes.
-  const { stacks } = columns.panelSurfaces;
-  const left = Object.keys(stacks).filter((scope) => scope !== NO_SESSION_SCOPE) as AppSessionId[];
-  const side: Held = left.every(known) ? columns : { ...columns, panelSurfaces: { ...columns.panelSurfaces, stacks: Object.fromEntries(Object.entries(stacks).filter(([scope]) => scope === NO_SESSION_SCOPE || known(scope as AppSessionId))) } };
+  // (hidden, for one).
+  const left = Object.keys(side.panelSurfaces.stacks).filter((scope) => scope !== NO_SESSION_SCOPE) as AppSessionId[];
   const ownerOf = (tab: TabRef) => ownerAmong(tab, known);
   const inFront = model.activeTab(strip);
   const others = model.allTabs(strip).map(ownerOf);
