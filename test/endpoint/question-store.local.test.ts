@@ -18,7 +18,7 @@
 // A clause, or a part of one, that needs a seam only H2's double has is seen there alone, as the Acceptance says (the
 // cause before a list's answer and after a link's end, a file the hub no longer holds); so is a press whose standing
 // rests on a spawner's bridge, which needs a session MAWS runs (test/endpoint/question-press.test.ts).
-import { createHash, createHmac } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -525,68 +525,46 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     expect(JSON.stringify(pushed)).not.toContain('Meanwhile');
   });
 
-  it('6: nothing of a private session leaves', async () => {
+  it('6: a private session’s sheet is sent to its owners as any other’s, its files, notice and push with it, a member who is not one is served nothing of it, and one whose keeper has no record here is not sent', async () => {
     const P = fixtureSession('references'); // the record's storage session
-    const K = session(0x601); // the session that keeps it, private
+    const K = session(0x601); // the session that keeps it, private, the machine's owner's
     const N = session(0x602); // a sheet whose keeper the endpoint holds no record of
-    const Z = session(0x603); // a public sheet, on the copy throughout
-    const q = await machine('question-private', [held(K, { access: 'private' }), held(Z)], (m) => {
+    const Z = session(0x603); // another member's sheet, on the same machine
+    const q = await machine('question-private', [held(K, { access: 'private' }), held(Z, { owners: [other.id] })], (m) => {
       m.seed('references', undefined, (state) => ({ ...calm(state), keeper: K, keeperGen: 1 }));
       m.seed('answer-applied', N);
-      m.seed('answer-applied', Z, (state) => askedAll(storedQuestion(1, 'Public', 'A public question?'))(calm(state)));
+      m.seed('answer-applied', Z, (state) => askedAll(storedQuestion(1, 'Theirs', 'Another member’s question?'))(calm(state)));
     });
-    await copyWhen(q, (c) => c.records.has(Z), 'the public sheet on the copy');
+    await copyWhen(q, (c) => c.records.has(Z), 'the other member’s sheet on their copy', other);
     await settled(q);
     const from = hub.pushes.length;
     // the private session asks a question with references
     const asked = fixtureState('references').questions[0]! as { question: string; header: string; references: Array<{ sha256: string }> };
     q.rewrite(P, (state) => ({ ...state, questions: [asked], nextId: 2 }));
-    const counting = await copyWhen(q, (c) => c.kind?.private === 1, 'the private count');
-    expect([...counting.records.keys()]).toEqual([Z]); // the public sheet survives beside the absence
-    expect(openOf(counting.records.get(Z)).map((x) => x.question)).toEqual(['A public question?']);
-    await settled(q);
-    const sent = q.proxy.uploaded(); // the settled capture, frozen before it is searched
-    const secrets = [P, K, asked.question, asked.header, ...asked.references.map((r) => r.sha256)];
-    const absentN = [N, (fixtureState('answer-applied').questions[0] as { question: string }).question];
-    for (const text of [...secrets, ...absentN]) expect(sent, text).not.toContain(text);
-    expect(sent).toContain(Z);
-    // the count is of its waiting questions, for its owners, under QS8's keyed id (computed here with Node's own HMAC,
-    // from the secret on disk), and not the unkeyed digest's prefix
-    const secretFile = JSON.parse(readFileSync(join(q.fleet.profile, 'mawsd', 'endpoint', 'question-secret.json'), 'utf8')) as { secret: string };
-    const keyed = createHmac('sha256', Buffer.from(secretFile.secret, 'hex')).update(`${P}\nq1`).digest('hex').slice(0, 32);
-    const unkeyed = createHash('sha256').update(`${P}\nq1`).digest('hex').slice(0, 32);
-    expect(keyed).not.toBe(unkeyed);
-    const lastList = JSON.parse(q.proxy.bodies.filter((b) => b.path === '/machine/store/list').at(-1)!.body) as { status: { private: unknown } };
-    expect(lastList.status.private).toEqual([{ owners: [owner.id], count: 1, notices: [keyed] }]);
-    expect(sent).not.toContain(unkeyed);
-    // one push, a private count naming the machine and the kind alone
-    const pushed = await settledPushes(q, from);
-    expect(deliveries(from)).toEqual({ store: 1, phone: 0 });
-    // H5's M6: and the owner's count, the private question and the public one
-    expect(pushed).toEqual([{ to: 'store', payload: { v: 1, store: 'private', machine: q.ref, name: q.fleet.name, kind: KIND, count: 1, waiting: 2 } }]);
-
-    // The control: the same sheet under the session made public is sent, its reference's body served, and the same
-    // search finds each string
-    const mark = q.proxy.bodies.length;
-    q.put(held(K));
-    await copyWhen(q, (c) => c.records.has(P) && c.records.has(Z), 'the public sheet on the copy');
-    await settled(q);
-    const controlled = q.proxy.uploaded(mark);
-    for (const text of secrets) expect(controlled, text).toContain(text);
+    const copy = await copyWhen(q, (c) => c.records.has(P), 'the private session’s sheet on its owner’s copy');
+    expect([...copy.records.keys()]).toEqual([P]);
+    expect(copy.records.get(P)!.envelope.whose).toMatchObject({ of: 'session', session: K, owners: [owner.id] });
+    expect(openOf(copy.records.get(P)).map((x) => x.question)).toEqual([asked.question]);
     const file = storeFilePath(q.ref, asked.references[0]!.sha256 as Hex64, { kind: KIND, record: P });
-    await until(async () => (await owner.appFetch(file)).status === 200, 'the reference’s body served while public');
-    // turned private again after its sheet was sent: the index names it no more, and its reference's body is not served
-    q.put(held(K, { access: 'private' }));
-    const gone = await copyWhen(q, (c) => c.kind?.form === 'whole' && !c.kind.records.some((r) => r.id === P) && c.kind.private === 1, 'the sheet gone from the index');
-    expect([...gone.records.keys()]).toEqual([Z]);
-    expect((await owner.appFetch(file)).status).toBe(404);
+    await until(async () => (await owner.appFetch(file)).status === 200, 'the reference’s body served to the owner');
+    // one push on the store's road, with the owner's count; the older road still does not list the session
+    expect(await settledPushes(q, from)).toEqual([notice(q, P, 'q1', asked.header, 1, K)]);
+    expect(deliveries(from)).toEqual({ store: 1, phone: 0 });
 
-    // the sheet whose keeper the endpoint holds no record of was neither sent nor counted; the same search finds it once
-    // sminos reports that session
+    // the other member: their own sheet alone in the index, and the private one's record and file answered as absent
+    const theirs = await copyOf(other, q);
+    expect([...theirs.records.keys()]).toEqual([Z]);
+    const byId = await other.appFetch(storeRecordsPath(q.ref), { body: { v: 1, kind: KIND, ids: [P] } });
+    expect(byId).toMatchObject({ status: 200, body: { records: [] } });
+    expect((await other.appFetch(file)).status).toBe(404);
+
+    // the sheet whose keeper the endpoint holds no record of was not sent; the same search finds it once sminos reports
+    // that session
+    const absentN = [N, (fixtureState('answer-applied').questions[0] as { question: string }).question];
     for (const text of absentN) expect(q.proxy.uploaded(), text).not.toContain(text);
     const before = q.proxy.bodies.length;
     q.put(held(N));
-    await copyWhen(q, (c) => c.records.has(N) && c.records.has(Z) && c.kind?.private === 1, 'the reported sheet on the copy');
+    await copyWhen(q, (c) => c.records.has(N) && c.records.has(P), 'the reported sheet on the copy');
     await settled(q);
     for (const text of absentN) expect(q.proxy.uploaded(before), text).toContain(text);
   });
@@ -851,23 +829,16 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     expect(q.puts()).toEqual([]);
     q.put(held(R, { owners: [owner.id] }));
 
-    // pressed, then the session turned private before the press is handed: it waits with nothing staged and no door run,
-    // and is applied once the session is public again
+    // pressed while the machine is off, the session private by its return: applied once, as for any other session
     await q.fleet.stop();
     const mine = await picture(owner, 1);
     const privateKey = await press(owner, q, R, [mine.line], { bytes: mine.bytes });
     q.fleet.members.set(R, held(R, { owners: [owner.id], access: 'private' }));
     await q.fleet.start();
-    await until(() => q.log().includes(`the store's press ${privateKey} waits (door)`), () => `the press waiting on a private session:\n${q.log()}`);
-    await stillWaits(owner, q, privateKey);
-    expect((await fate(owner, q, privateKey)).state).toBe('handed');
-    expect(q.staged(R)).toEqual([]);
-    expect(q.puts()).toEqual([]);
-    q.put(held(R, { owners: [owner.id] }));
     expect(receipt(await answered(owner, q, privateKey))).toMatchObject({ sheet: 'appended', lines: 1 });
     expect(q.staged(R)).toHaveLength(1);
 
-    // appended before the daemon was killed, the session made private before the press is handed again: answered
+    // appended before the daemon was killed: handed again, it is answered
     // `appended`, and its line's verdict sent as the step gives it, never `expired`
     const line = await answer(q, R, 2);
     q.hold('print');
@@ -875,7 +846,6 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     await until(() => q.pressFile(R).some((l) => l.key === line.key), 'the door appended');
     await q.fleet.kill();
     q.release('print');
-    q.fleet.members.set(R, held(R, { owners: [owner.id], access: 'private' }));
     await q.fleet.start();
     expect(receipt(await answered(owner, q, killed))).toEqual({ sheet: 'appended', lines: 1 });
     expect(q.puts().filter((r) => r.stdin.includes(line.key))).toHaveLength(1); // no second put
@@ -884,7 +854,6 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     q.step(R, judged);
     await until(async () => verdicts(await fate(owner, q, killed))[line.key] !== undefined, 'the verdict sent');
     expect(await fate(owner, q, killed)).toMatchObject({ receipt: { sheet: 'appended', lines: 1 }, verdicts: judged });
-    q.put(held(R, { owners: [owner.id] }));
 
     // the switch at 0 after a sync: the hub drops the copy, and a press is switched off
     await copyWhen(q, (c) => c.records.has(R), 'the sheet on the copy again');

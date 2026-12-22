@@ -139,9 +139,9 @@ export type StoreView = {
   /** The inbox (store-inbox.ts): each press's row, its text while it is open, and each upload. */
   presses: Array<{ key: string; member: string; state: string; press: string | null; lines: string[]; answer: string | null; goes: number | null }>;
   uploads: Array<{ member: string; sha256: string; held: number }>;
-  /** The notices' ledger (store-notices.ts): each id with the record it was met on (null for a private count's), and
-   * the kinds that have their baseline. */
-  notices: Array<{ kind: string; notice: string; record: string | null }>;
+  /** The notices' ledger (store-notices.ts): each id with the record it was met on, and the
+   * kinds that have their baseline. */
+  notices: Array<{ kind: string; notice: string; record: string }>;
   baselines: string[];
   now: number;
   alarm: number | null;

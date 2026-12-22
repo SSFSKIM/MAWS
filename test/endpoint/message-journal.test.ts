@@ -38,7 +38,7 @@ const SESSION = '5e0c1f2a-1111-4111-8111-111111111111';
 const SECOND = '6f1d2e3b-4444-4444-8444-444444444444';
 const writer = (session: string) => `mini/${session}`;
 const ASK = 'Tests pass. ***Can I push to main?*** The diff is small.';
-const NEWS = { news: true, private: false };
+const NEWS = true;
 
 function host(seq: number, over: Partial<Record<string, unknown>> = {}, session: unknown = SESSION, project = PROJECT): HostMessage {
   const event: Record<string, unknown> = { kind: 'message', writer: writer(typeof session === 'string' ? session : SESSION), seq, text: `Message ${seq}.`, from: 'release-train', ts: new Date(T0 - 60_000).toISOString(), src: `toolu_${seq}`, ...over };
@@ -228,7 +228,7 @@ describe('a message never changes', () => {
 });
 
 describe('the notice, decided once', () => {
-  it('is kept where the message is news, public and bold-italic, with its alias, and read back the same', async () => {
+  it('is kept where the message is news and bold-italic, with its alias, and read back the same', async () => {
     const w = await world();
     w.journal.take(host(1, { text: ASK }), NEWS, T0);
     w.journal.take(host(2, { text: ASK, from: '' }), NEWS, T0);
@@ -238,13 +238,12 @@ describe('the notice, decided once', () => {
     expect(w.open().streams()[0]!.messages.map((m) => m.notice)).toEqual(notices());
   });
 
-  it('is none for a message taken as not news, or under a private session, and stays none after a restart', async () => {
+  it('is none for a message taken as not news, and stays none when it comes again as news and after a restart', async () => {
     const w = await world();
-    w.journal.take(host(1, { text: ASK }), { news: false, private: false }, T0);
-    w.journal.take(host(2, { text: ASK }), { news: true, private: true }, T0);
-    expect(w.journal.streams()[0]!.messages.map((m) => m.notice)).toEqual([null, null]);
-    w.journal.take(host(2, { text: ASK }), NEWS, T0);
-    expect(w.open().streams()[0]!.messages.map((m) => m.notice)).toEqual([null, null]);
+    w.journal.take(host(1, { text: ASK }), false, T0);
+    expect(w.journal.streams()[0]!.messages.map((m) => m.notice)).toEqual([null]);
+    w.journal.take(host(1, { text: ASK }), NEWS, T0);
+    expect(w.open().streams()[0]!.messages.map((m) => m.notice)).toEqual([null]);
   });
 });
 
@@ -280,7 +279,7 @@ describe('the mark', () => {
     expect(w.open().mark()).toBe(w.journal.mark());
     expect(seqs(w.open())).toEqual([[PROJECT, writer(SESSION), [1, 3]]]);
     // sminos's resend brings it again, by then not news: taken once, with no notice, the same in memory and on disk
-    expect(w.journal.take(host(2, { text: ASK }), { news: false, private: false }, T0)).toBe(true);
+    expect(w.journal.take(host(2, { text: ASK }), false, T0)).toBe(true);
     const live = w.journal.streams()[0]!.messages;
     const reopened = w.open().streams()[0]!.messages;
     expect(reopened).toEqual(live);

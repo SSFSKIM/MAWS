@@ -16,8 +16,7 @@
 //     keys, so the older road's rule would keep the subscription, and the browser it reaches is no longer the one that
 //     proved itself (each accepted state drops such a subscription, `dropEnded`; a sign-out does not); and only while
 //     that passkey's relying party is one of the store's sites now, as a session holds (a site taken away by a deploy
-//     sends its subscriptions nothing, and quiets nothing on the older road, though they are kept); a private count
-//     goes to the members its owner set names, a task's only to those who own the machine;
+//     sends its subscriptions nothing, and quiets nothing on the older road, though they are kept);
 //   - a `notify` whose cause is a question or a message, from a connection that said `store-ready`, while the store is
 //     on, is left unsent by the older road to an owner who has such a subscription reading that kind (the machine sends
 //     that cause only for a kind it syncs to the store on that link); any other `notify` goes as before;
@@ -28,7 +27,6 @@
 import { isStorePushCall, STORE_KINDS, type MemberId, type NotifyCause, type OrgState, type StorePush } from 'org-protocol';
 import type { PushSubscriptionRecord } from '../protocol/identity';
 import type { Result } from './registry';
-import { ownersOnly } from './store-copy';
 import type { StoreReport } from './store-gate';
 
 /** How many subscriptions a member keeps, of either road: enough for a person's phones, tablets and browsers. */
@@ -203,10 +201,10 @@ export class StorePushes {
 
   /**
    * What a Store's report announces for machine `ref` (its `name` and `owners` as the head reads them, `members` the
-   * members the head lists): a push of each notice to the store subscriptions of the members who may read its record,
-   * and one of each member's private count. Planned in the step that judged the head; sent after (`push`).
+   * members the head lists): a push of each notice to the store subscriptions of the members who may read its record.
+   * Planned in the step that judged the head; sent after (`push`).
    */
-  plan(machine: { ref: string; name: string; owners: readonly MemberId[] }, members: ReadonlySet<MemberId>, report: Pick<StoreReport, 'notices' | 'privates'>): PlannedPush[] {
+  plan(machine: { ref: string; name: string; owners: readonly MemberId[] }, members: ReadonlySet<MemberId>, report: Pick<StoreReport, 'notices'>): PlannedPush[] {
     const planned: PlannedPush[] = [];
     const passkey = this.passkeys(true);
     const add = (to: readonly MemberId[], kind: string, payload: StorePush) => {
@@ -217,10 +215,6 @@ export class StorePushes {
     for (const n of report.notices) {
       const from = n.alias === undefined ? {} : { alias: n.alias };
       add(n.whose === 'machine' ? machine.owners : n.whose, n.kind, { ...head, store: 'notice', kind: n.kind, record: n.record, notice: n.notice, line: n.line, session: n.session, ...from });
-    }
-    for (const p of report.privates) {
-      if (ownersOnly(p.kind) && !machine.owners.includes(p.member)) continue;
-      add([p.member], p.kind, { ...head, store: 'private', kind: p.kind, count: p.count });
     }
     return planned;
   }
@@ -237,11 +231,11 @@ export class StorePushes {
    * moving neither the head nor the certificates. Every fetch begins before this first waits; never again, whatever came
    * of it.
    */
-  async deliver(prepared: readonly ReadyPush[], report: Pick<StoreReport, 'notices' | 'privates'>): Promise<void> {
+  async deliver(prepared: readonly ReadyPush[], report: Pick<StoreReport, 'notices'>): Promise<void> {
     const passkey = this.passkeys(true);
     const still = prepared.filter((p) => this.chosen(p, passkey));
     const done = await this.wire.deliver(still);
-    console.log(JSON.stringify({ desk: 'registry', event: 'store-push', notices: report.notices.length, privates: report.privates.length, ...done, moved: prepared.length - still.length }));
+    console.log(JSON.stringify({ desk: 'registry', event: 'store-push', notices: report.notices.length, ...done, moved: prepared.length - still.length }));
   }
 
   /** Whether `p`'s subscription is still a store subscription of the same member, device and keys, reading its kind, its

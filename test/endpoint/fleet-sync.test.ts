@@ -23,6 +23,9 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+/** Owners that resolve to no member: a session under them is not sent, and its thread is cut from the channels. */
+const NOBODY = ['nobody'];
+
 /** Fast clocks: a burst settles in 20 ms, a state-only change waits far longer than a test. */
 const TIMING = { settleMs: 20, churnMs: 60_000, channelMs: 3_600_000, arrivalMs: 80, linkWaitMs: 150, rowsMs: 60_000, steadyMs: 90_000 };
 
@@ -35,8 +38,8 @@ async function machine(options: MachineOptions = {}) {
   const hub = options.hub ?? new StoreHub();
   const records = options.records ?? new FakeRecords();
   const source = options.source ?? new FakeSource();
-  /** `gate`: where set, the owner lookup awaits it (a head read still pending); `calls`: the lookups begun. */
-  const owners: { value: string[]; gate: Promise<void> | null; calls: number } = { value: options.owners ?? [OWNER], gate: null, calls: 0 };
+  /** `gate`: where set, the owner lookup awaits it (a head read still pending); `calls`: the lookups begun; `head`: moved, a lookup begun before stands no more. */
+  const owners: { value: string[]; gate: Promise<void> | null; calls: number; head: number } = { value: options.owners ?? [OWNER], gate: null, calls: 0, head: 0 };
   const lines: string[] = [];
   const start = (on = options.on ?? true, projection?: number) => {
     let d: ReturnType<typeof daemon> | null = null;
@@ -46,7 +49,8 @@ async function machine(options: MachineOptions = {}) {
           records,
           machineOwners: () => {
             owners.calls += 1;
-            return { owners: (owners.gate ?? Promise.resolve()).then(() => owners.value), stands: () => true };
+            const { head, value } = owners; // the head it began under, and that head's owners
+            return { owners: (owners.gate ?? Promise.resolve()).then(() => (owners.head === head ? owners.value : value)), stands: () => owners.head === head };
           },
           kept: keptIn(() => d?.state.current ?? null),
           now: options.now ?? Date.now,
@@ -107,8 +111,8 @@ describe('acceptance 1: sessions and channels reach the hub, and stay', () => {
   });
 });
 
-describe('acceptance 2: a session that ends or turns private leaves at the next sync', () => {
-  it('drops both from the copy, and counts the private one for its owner', async () => {
+describe('acceptance 2: a session that ends, or whose owners resolve to no one, leaves at the next sync', () => {
+  it('drops both from the copy', async () => {
     const m = await machine();
     standard(m);
     const { d } = m.start();
@@ -117,11 +121,10 @@ describe('acceptance 2: a session that ends or turns private leaves at the next 
     await until(() => sessionsHeld(m.hub).length === 3, 'the sessions held');
     m.source.rows = m.source.rows.filter((r) => (r as { session: string }).session !== sid(1));
     m.records.drop(sid(1));
-    m.records.put(member(2, { state: 'stopped', access: 'private', channels: [cid(1), cid(2)] }));
+    m.records.put(member(2, { state: 'stopped', owners: NOBODY, channels: [cid(1), cid(2)] }));
     await until(() => sessionsHeld(m.hub).length === 1, 'the two gone from the copy');
     expect(sessionsHeld(m.hub).map((r) => r.envelope.id)).toEqual([sid(3)]);
-    expect(m.hub.list(SESSION_KIND)!.status.private).toEqual([{ owners: [OWNER], count: 1, notices: [] }]);
-    // the channel records follow: the private thread named in none
+    // the channel records follow: the thread not sent named in none
     await until(() => !JSON.stringify(channelsHeld(m.hub)).includes(tid(2)), 'the channels cut');
   });
 });
@@ -163,13 +166,13 @@ describe('acceptance 3 and 5: one channel, two machines; a stale copy brings no 
   });
 });
 
-describe('acceptance 4: nothing of a private session leaves, nothing of a session with other owners reaches the machine’s readers', () => {
+describe('acceptance 4: a private session is its owner’s like any other, and nothing of a session with other owners reaches the machine’s readers', () => {
   /** Session 1 is lead of channel 1, wrote a pin there, is the target of a request this machine wrote, owns a devcloud host of the pool, and spawned session 2. */
   function fiveRoles(m: Awaited<ReturnType<typeof machine>>, owners: string[] = ['@machine']) {
     m.records.put(member(1, { owners, channels: [cid(1)] }));
     m.records.put(member(2, { owners: ['@machine'], channels: [cid(1)] }));
     m.source.rows = [
-      // the works-on line and the summary its own session's (sminos 1.89.0 names their writer), so sent while public (F3)
+      // the works-on line and the summary its own session's (sminos 1.89.0 names their writer), so sent (F3)
       row(1, { alias: 'secret-alias', charge: 'secret works-on', charge_age: null, summary: { doing: 'secret summary' }, channels: [cid(1)], owners }),
       row(2, { channels: [cid(1)], origin: { kind: 'sminos-spawn', spawnerSession: sid(1) } }),
     ];
@@ -183,22 +186,27 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
   }
   const SECRETS = [sid(1), tid(1), 'secret-alias', 'secret works-on', 'secret summary'];
 
-  it('from the sync after it turns private, the bytes uploaded hold none of its ids, alias, works-on line or summary', async () => {
+  it('turned private, it is still its owner’s: its record, the channel that names it and the session it spawned are as they were', async () => {
     const m = await machine();
     fiveRoles(m);
+    m.records.put(member(1, { access: 'private', channels: [cid(1)] }));
     const { d } = m.start();
     m.records.link();
     d.connect();
     await until(() => sessionsHeld(m.hub).length === 2 && channelsHeld(m.hub).length === 1, 'both held');
     await d.idle();
-    for (const word of SECRETS) expect(uploaded(m.hub)).toContain(word); // the control: the search finds them before the turn
-    const before = m.hub.seen.length;
-    m.records.put(member(1, { access: 'private', channels: [cid(1)] }));
-    await until(() => sessionsHeld(m.hub).length === 1 && !JSON.stringify(channelsHeld(m.hub)).includes(tid(1)), 'the private session cut');
+    const sent = sessionsHeld(m.hub).find((r) => r.envelope.id === sid(1))!;
+    expect(sent.envelope.whose).toEqual({ of: 'session', session: sid(1), project: 'work', owners: [OWNER] });
+    for (const word of SECRETS) expect(JSON.stringify(sent), word).toContain(word);
+    expect(JSON.stringify(channelsHeld(m.hub))).toContain(tid(1));
+    expect(bodyOf<SessionBody>(sessionsHeld(m.hub).find((r) => r.envelope.id === sid(2))!).row.origin).toEqual({ kind: 'sminos-spawn', spawnerSession: sid(1) });
+    expect(m.hub.list(SESSION_KIND)!.status.private).toEqual([]);
+    // its access moves no stamp: a session's record holds nothing of it
+    const lists = m.hub.calls('list').length;
+    m.records.put(member(1, { channels: [cid(1)] }));
+    await sleep(100);
     await d.idle();
-    const after = JSON.stringify(m.hub.seen.slice(before).map((s) => s.body));
-    for (const word of SECRETS) expect(after).not.toContain(word);
-    expect(bodyOf<SessionBody>(sessionsHeld(m.hub)[0]!).row.origin).toEqual({ kind: 'sminos-spawn', spawnerSession: null });
+    expect(m.hub.calls('list')).toHaveLength(lists);
   });
 
   it('a session one member owns, on a machine two own: its record is its owner’s, and neither the channels nor its spawned session name it', async () => {
@@ -319,6 +327,27 @@ describe('what M2 proves beyond the acceptance', () => {
     expect({ fresh: m.source.freshCalls, shows: m.source.channelCalls.length, door: m.source.doorCalls }).toEqual(asked);
   });
 
+  it('a stamp whose owner lookup was overtaken by a head that dropped an owner answers null, and the next one is another', async () => {
+    const m = await machine({ owners: [OWNER, OTHER].sort() });
+    standard(m);
+    const { reader } = m.start();
+    m.records.link();
+    const before = await reader!.sessionStamp();
+    expect(before).not.toBeNull();
+    let release!: () => void;
+    m.owners.gate = new Promise((resolve) => (release = resolve));
+    const pending = reader!.sessionStamp();
+    // the head moves while the lookup waits: OTHER owns the machine no more
+    m.owners.head += 1;
+    m.owners.value = [OWNER];
+    m.owners.gate = null;
+    release();
+    expect(await pending).toBeNull(); // not `before`, under which a batch naming OTHER would go on
+    const after = await reader!.sessionStamp();
+    expect(after).not.toBeNull();
+    expect(after).not.toBe(before);
+  });
+
   it('a read while sminos restates answers null, and the hub’s copy stands', async () => {
     const m = await machine();
     standard(m);
@@ -392,12 +421,12 @@ describe('what M2 proves beyond the acceptance', () => {
     m.source.rows = [row(1, { state: 'working', channels: [cid(1), cid(3)] }), row(2, { state: 'stopped', channels: [cid(1), cid(2)] }), row(3, { released: true, thread: null })];
     m.source.unshowable.add(cid(3));
     m.records.put(member(1, { state: 'working', channels: [cid(1), cid(3)] }));
-    m.records.put(member(2, { state: 'stopped', access: 'private', channels: [cid(1), cid(2)] }));
+    m.records.put(member(2, { state: 'stopped', owners: NOBODY, channels: [cid(1), cid(2)] }));
     await until(() => !JSON.stringify(channelsHeld(m.hub)).includes(tid(2)), 'the lost thread cut');
     expect(channelsHeld(m.hub).map((r) => r.envelope.id)).toEqual([cid(1)]);
   });
 
-  it('a session turned private between the listing’s read and the step is in no record of that read', async () => {
+  it('a session whose owners resolve to no one between the listing’s read and the step is in no record of that read', async () => {
     const m = await machine();
     m.records.put(member(1));
     m.records.put(member(2));
@@ -409,7 +438,7 @@ describe('what M2 proves beyond the acceptance', () => {
     m.source.gate = held.promise;
     const read = reader!.readSessions();
     await until(() => m.source.freshCalls === 1, 'the listing begun');
-    m.records.members.set(sid(2), member(2, { access: 'private' })); // no telling: the step reads the records as they are
+    m.records.members.set(sid(2), member(2, { owners: NOBODY })); // no telling: the step reads the records as they are
     held.open();
     const answer = await read;
     expect(answer?.form === 'whole' && answer.records.map((r) => r.envelope.id)).toEqual([sid(1)]);
@@ -654,7 +683,7 @@ describe('fleet-kept.json, kept as store-synced.json is', () => {
 describe('M2’s review', () => {
   const holdsThread = (hub: StoreHub, thread: string) => JSON.stringify(channelsHeld(hub)).includes(thread);
 
-  it('a pass stamped while a session was private, held behind an older ask across two turns, sends nothing of its public moment under that stamp', async () => {
+  it('a pass stamped while a session was withheld, held behind an older ask across two turns, sends nothing of the moment it was sendable under that stamp', async () => {
     const m = await machine({ timing: { rowsMs: 1 } }); // no rows in hand serve a later ask
     standard(m);
     const { d, reader } = m.start();
@@ -669,10 +698,10 @@ describe('M2’s review', () => {
     const asking = reader!.ask().catch(() => {});
     await until(() => m.source.freshCalls === synced + 1, 'the older ask begun');
     const before = m.source.freshCalls;
-    // private: the channel pass is stamped now and waits behind the older ask
-    m.records.put(member(2, { state: 'stopped', access: 'private', channels: [cid(1), cid(2)] }));
+    // withheld: the channel pass is stamped now and waits behind the older ask
+    m.records.put(member(2, { state: 'stopped', owners: NOBODY, channels: [cid(1), cid(2)] }));
     await sleep(60);
-    // public again; the older ask answers, and the next ask (at the public moment) is held in its turn
+    // sendable again; the older ask answers, and the next ask (at that moment) is held in its turn
     m.records.put(member(2, { state: 'stopped', channels: [cid(1), cid(2)] }));
     m.source.rows = m.source.rows.map((r) => ((r as { session: string }).session === sid(2) ? { ...(r as object), alias: 'back-again' } : r)); // a list unlike the last sent
     const second = gate();
@@ -681,15 +710,15 @@ describe('M2’s review', () => {
     first.open();
     await until(() => m.source.freshCalls > before, 'the next ask begun');
     m.source.gate = null;
-    // a session list made from that public moment would be held at the hub while the session turns private again, so the
-    // pass the turn asks for comes only after it: the public moment equals what is held, so only a read moved on to it
-    // from a stamp taken while private would make one
+    // a session list made from that moment would be held at the hub while the session is withheld again, so the pass the
+    // turn asks for comes only after it: that moment equals what is held, so only a read moved on to it from a stamp
+    // taken while withheld would make one
     const list = m.hub.hold('list');
     second.open();
     await asking;
     const reached = await Promise.race([list.reached.then(() => true), sleep(300).then(() => false)]);
     const from = m.hub.seen.length;
-    m.records.put(member(2, { state: 'stopped', access: 'private', channels: [cid(1), cid(2)] }));
+    m.records.put(member(2, { state: 'stopped', owners: NOBODY, channels: [cid(1), cid(2)] }));
     await sleep(60);
     list.release();
     await sleep(100);
@@ -770,38 +799,38 @@ describe('M2’s review', () => {
     second.d.connect();
     await until(() => channelsHeld(m.hub).length === 2 && sessionsHeld(m.hub).length === 4, 'both follow-ups read after the restart');
   });
-  it('a replacement link’s pass is not given the generation of the old link’s stamp, finished during a public turn', async () => {
+  it('a replacement link’s pass is not given the generation of the old link’s stamp, finished while the session was sendable', async () => {
     const m = await machine({ timing: { rowsMs: 1 } });
     standard(m);
-    const turn = (access: 'private' | null) => m.records.put(member(2, { state: 'stopped', channels: [cid(1), cid(2)], ...(access === null ? {} : { access }) }));
-    turn('private');
+    const turn = (withheld: boolean) => m.records.put(member(2, { state: 'stopped', channels: [cid(1), cid(2)], ...(withheld ? { owners: NOBODY } : {}) }));
+    turn(true);
     const { d } = m.start();
     m.records.link();
     d.connect();
-    await until(() => sessionsHeld(m.hub).length === 2, 'the private state synced');
+    await until(() => sessionsHeld(m.hub).length === 2, 'the state with it withheld synced');
     await d.idle();
     // the old link's session pass: its stamp waits on an owner lookup held from here
     const old = gate();
     m.owners.gate = old.promise;
     const begun = m.owners.calls;
-    turn(null);
+    turn(false);
     await until(() => m.owners.calls > begun, 'the old pass’s owner lookup');
-    turn('private');
+    turn(true);
     m.owners.gate = null;
-    // a replacement link, on a hub holding nothing: the held private list is sent, and its answer asks for records
+    // a replacement link, on a hub holding nothing: the held list without it is sent, and its answer asks for records
     const list = m.hub.hold('list', SESSION_KIND);
     m.hub.wipe();
     d.drop();
     d.connect();
     await list.reached;
-    // public while the old stamp call finishes; the delayed read for the private stamp comes after it
-    turn(null);
+    // sendable while the old stamp call finishes; the delayed read for the stamp taken while withheld comes after it
+    turn(false);
     old.open();
     await sleep(30);
     const records = m.hub.hold('records', SESSION_KIND);
     list.release();
-    await Promise.race([records.reached, sleep(300)]); // a read moved on to the public moment uploads its records
-    turn('private');
+    await Promise.race([records.reached, sleep(300)]); // a read moved on to the sendable moment uploads its records
+    turn(true);
     await sleep(60);
     records.release();
     await sleep(100);
@@ -834,12 +863,12 @@ describe('M2’s review', () => {
 
 describe('MAWS #1070: a read is bound to its stamp (kind.ts, on `read`), across an enrollment change too', () => {
   // A read answers from the moment its stamp marked, or null: the engine checks only that the stamp is the same again
-  // before it sends, so a session private at the stamp, public at the read and private again by that check would pass.
+  // before it sends, so a session withheld at the stamp, sendable at the read and withheld again by that check would pass.
   // An enrollment change drops what the reader holds; the first frame told after it must still move the read's N.
-  it('session: a session that turns public between the stamp and the read, the first telling since the change, makes the read null', async () => {
+  it('session: a session that comes to be sendable between the stamp and the read, the first telling since the change, makes the read null', async () => {
     const m = await machine();
     m.records.put(member(1));
-    m.records.put(member(2, { access: 'private' }));
+    m.records.put(member(2, { owners: NOBODY }));
     m.source.rows = [row(1), row(2)];
     const { reader } = m.start();
     m.records.link();
@@ -850,9 +879,9 @@ describe('MAWS #1070: a read is bound to its stamp (kind.ts, on `read`), across 
     expect(await reader!.readSessions()).toBeNull();
   });
 
-  it('channel: a channel only a private session lists, the session turning public between the stamp and the read, makes the read null', async () => {
+  it('channel: a channel only a withheld session lists, the session coming to be sendable between the stamp and the read, makes the read null', async () => {
     const m = await machine();
-    m.records.put(member(1, { access: 'private', channels: [cid(1)] }));
+    m.records.put(member(1, { owners: NOBODY, channels: [cid(1)] }));
     m.source.rows = [row(1, { channels: [cid(1)] })];
     m.source.shows.set(cid(1), shown(cid(1), 'parser', [tid(1)]));
     const { reader } = m.start();

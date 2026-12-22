@@ -11,7 +11,7 @@ import type { StoreKind } from '../store/kind';
 import { channelPresses } from './press';
 import type { FleetReader } from './reader';
 
-const OFF_READ = { form: 'whole' as const, status: { on: false, set: null, private: [] }, records: [] };
+const OFF_READ = { form: 'whole' as const, status: { on: false, set: null }, records: [] };
 
 const clip = (text: unknown, max: number, fallback: string): string => (typeof text === 'string' && text !== '' ? text.slice(0, max) : fallback);
 const bodyOf = (record: { body: unknown }): Record<string, unknown> => (typeof record.body === 'object' && record.body !== null ? (record.body as Record<string, unknown>) : {});

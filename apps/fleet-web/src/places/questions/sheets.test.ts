@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { StoreIndexKind, StoreRead } from 'org-protocol';
 import { questionBody } from '@shared/sheet/store';
 import { pinModel } from '../../../../../src/renderer/src/sheet/test-support/pin';
-import type { CopiedPress, MachineCopy } from '../../store/copy';
+import type { CopiedPress, MachineCopy } from '@shared/store-client/copy';
 import { copiedSheets, otherSheets, sheetAt, sheetParts } from './sheets';
 
 const M = 'm-0123456789abcdef';

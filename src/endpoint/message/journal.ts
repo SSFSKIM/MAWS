@@ -267,10 +267,10 @@ export class MessageJournal {
   }
 
   /**
-   * Takes one `host` message where MS4 admits it. `news` and `private`: MS6's two tests, the caller's; with either against
-   * it the message is kept with no notice. False where it was passed by, held already, not kept, or could not be written.
+   * Takes one `host` message where MS4 admits it. `news`: MS6's test, the caller's; a message that is none is kept with no
+   * notice. False where it was passed by, held already, not kept, or could not be written.
    */
-  take(message: HostMessage, is: { news: boolean; private: boolean }, now: number): boolean {
+  take(message: HostMessage, news: boolean, now: number): boolean {
     if (!this.readable()) return false;
     const held = this.#held!;
     const { event } = message;
@@ -303,7 +303,7 @@ export class MessageJournal {
     const said = typeof event.ts === 'string' ? Date.parse(event.ts) : NaN;
     const at = new Date(Number.isFinite(said) && said <= now ? said : now).toISOString();
     const from = cutUnits(fromRaw, MESSAGE_FROM_MAX);
-    const found = is.news && !is.private ? this.#notice(place.text) : null;
+    const found = news ? this.#notice(place.text) : null;
     const journaled: JournaledMessage = {
       project: place.project,
       writer,

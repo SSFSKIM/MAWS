@@ -16,7 +16,7 @@ import { pinModel } from '../../../../src/renderer/src/sheet/test-support/pin';
 import { pinTask } from '../../../../src/renderer/src/task-board/test-support/pin';
 import type { Route } from '../addresses';
 import { ShellContext } from '../shell/context';
-import type { LiveCopy, MachineCopy } from '../store/copy';
+import type { LiveCopy, MachineCopy } from '@shared/store-client/copy';
 import { QuestionsPlace } from './questions/QuestionsPlace';
 import { PlacesState } from './state';
 import { TasksPlace } from './tasks/TasksPlace';

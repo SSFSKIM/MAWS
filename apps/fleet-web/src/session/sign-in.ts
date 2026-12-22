@@ -16,7 +16,7 @@
 // An ending the hub could not be reached for leaves the record marked unconfirmed, so the next start ends it again; until
 // then the page says this browser is still signed in at the hub, never the plain sign-in.
 import { generateSigningKey, signStoreSession, STORE_CERT_MAX_MS, STORE_CLOCK_MS, type CertifiedKey, type MemberId, type PressCertificate, type SigningKey, type StoreSession } from 'org-protocol';
-import { StoreRefused, type StoreClient } from '../store/client';
+import { StoreRefused, type StoreClient } from '@shared/store-client/client';
 import { committed, done, FLEET_DB, openFleet } from './idb';
 
 export type FleetSession = { member: MemberId; device: string; until: string; key: SigningKey; certified: CertifiedKey };

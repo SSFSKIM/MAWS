@@ -21,6 +21,7 @@ import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SideExchange } from '@shared/side/question';
 import { Icon, IconButton } from '../app/IconButton';
+import { useWindowWidth } from '../app/regions';
 import { FIELD } from '../sessions/ui';
 import { liveThinkingLabel } from '../transcript/model/copy';
 import { duration } from '../transcript/model/time';
@@ -96,6 +97,7 @@ function WaitingLine({ parent, exchange, className }: { parent: AppSessionId; ex
 function useOnScreen(parent: AppSessionId, placement: BtwCardPlacement): boolean {
   const panes = useSidePane((s) => s.panes);
   useFloatingCard((s) => s.closed); // drawn again when the floating card opens or closes, which `visibleSessions` reads
+  useWindowWidth(); // and when the window's width moves, which it reads for a sheet over main
   const onScreen = useLayout((layout) => visibleSessions(layout, new Map([[parent, null as never]]), true, sideChildrenShown({ panes })).has(parent));
   return placement === 'flow' || onScreen;
 }

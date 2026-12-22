@@ -148,6 +148,8 @@
     "src/renderer/src/channel/copy.ts", // P5 O8 M7a Task 3: the channel spec reads the tab's own words
     "src/renderer/src/sessions/share/copy.ts", // P5 O8 M6b Task 3: the share spec reads the sheet's own words
     "src/renderer/src/sidebar/registry-copy.ts", // the project registry's M11: the registry spec reads the page's own words
+    "src/renderer/src/sheet/host.ts", // the hosted store's H8: src/shared/store-client/hosts/ answers these two interfaces, types alone
+    "src/renderer/src/task-board/host.ts",
     "src/renderer/src/sheet/copy.ts", // the question sheet's C3 M4: the lane A spec reads the sheet's own words
     "src/renderer/src/task-board-app/copy.ts", // the Task Board's B3 M2: the lane A spec reads the app's words around the board
     "src/renderer/src/task-board/copy.ts", // the Task Board's B3 M5: the live run reads the board's own words

@@ -4,7 +4,7 @@
 // holds" from the kind's directory, looked at without a read.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { recordDigest, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, STORE_WAITS_MAX, type StoreList, type StoreListAnswer, type StorePrivate, type StoreRecordsCall } from 'org-protocol';
+import { recordDigest, STORE_OWNERS_MAX, STORE_RECORDS_MAX, STORE_WAITS_MAX, type StoreList, type StoreListAnswer, type StoreRecordsCall, type StoreWaits } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { answers, listOf, prepare, waitsOf } from '../../src/endpoint/store/list';
@@ -281,14 +281,14 @@ describe('a record too large, a list too long, a read that failed, a file that c
     d.connect();
     await until(() => mirrors(hub, kind), 'the first sync');
     await d.idle();
-    kind.privates = Array.from({ length: STORE_PRIVATE_MAX + 1 }, (_, i): StorePrivate => ({ owners: [i.toString(16).padStart(32, '0')], count: 1, notices: [] }));
+    kind.waits = Array.from({ length: STORE_WAITS_MAX + 1 }, (_, i): StoreWaits => ({ owners: [i.toString(16).padStart(32, '0')], count: 1 }));
     kind.write('t2', task({ title: 'Ship it' }));
     kind.changed();
     await sleep(300);
     expect(lists(hub)).toBe(1);
     expect(kind.reads).toBeGreaterThan(2);
     expect(d.lines.filter((l) => l.includes('makes no list'))).toHaveLength(1);
-    kind.privates = [];
+    kind.waits = undefined;
     await until(() => mirrors(hub, kind), 'the list once the read is within its bounds');
   });
 
@@ -976,7 +976,7 @@ describe('Fleet View FV2’s branch review: nothing goes from a read the source 
   // a backoff no test waits out: what happens at once is not a failed pass
   const slow = { retry: { firstMs: 60_000, capMs: 60_000 } };
 
-  it('a record turned private between the list’s answer and its upload is not sent, and a fresh pass lists and sends the new read at once', async () => {
+  it('a record withdrawn between the list’s answer and its upload is not sent, and a fresh pass lists and sends the new read at once', async () => {
     const { hub, kind, start } = await world();
     kind.write('t1', task());
     kind.write('t2', task({ title: 'Ship it', owners: [OWNER] }));
@@ -984,15 +984,13 @@ describe('Fleet View FV2’s branch review: nothing goes from a read the source 
     const d = start({ timing: slow });
     d.connect();
     await held.reached;
-    // t2 turns private while the list is on its way: it leaves the read and is counted (no watch tells of it)
+    // t2 leaves the read while the list is on its way (no watch tells of it)
     kind.remove('t2');
-    kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
     held.release();
     await until(() => mirrors(hub, kind) && Object.keys(hubHolds(hub, kind)).length === 1, 'the hub holding the new read');
     await d.idle();
     expect(sentRecords(hub).map((r) => r.id)).toEqual(['t1']);
     expect(listed(hub)).toEqual(['t1']);
-    expect(hub.list('test')?.status.private).toEqual(kind.privates);
     expect(kind.reads).toBe(2);
     expect(d.lines.some((l) => l.includes('tried again'))).toBe(false);
   });
@@ -1113,21 +1111,19 @@ describe('MAWS #1070: a file is fenced by the stamp once it is open, immediately
     return () => fired;
   }
 
-  it('a record turned private between its file opening and the PUT sends nothing of the file, and a fresh pass lists the new read at once', async () => {
+  it('a record withdrawn between its file opening and the PUT sends nothing of the file, and a fresh pass lists the new read at once', async () => {
     const { hub, kind, start } = await world();
     kind.file('f1.png', 'a picture');
     kind.write('t1', task({ files: ['f1.png'], owners: [OWNER] }));
     kind.write('t2', task({ title: 'Ship it' }));
     const fired = atFence(kind, () => {
       kind.remove('t1');
-      kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
     });
     const d = start({ timing: slow });
     d.connect();
     await until(() => fired() && mirrors(hub, kind) && Object.keys(hubHolds(hub, kind)).length === 1, 'the hub holding the new read');
     await d.idle();
     expect(hub.calls('bytes-put')).toHaveLength(0);
-    expect(hub.list('test')?.status.private).toEqual(kind.privates);
     expect(kind.reads).toBe(2);
     expect(d.lines.some((l) => l.includes('tried again'))).toBe(false);
   });
@@ -1185,13 +1181,11 @@ describe('MAWS #1070: a file is fenced by the stamp once it is open, immediately
     kind.unopenable.delete('f1.png');
     const fired = atFence(kind, () => {
       kind.remove('t1');
-      kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
     });
     await until(() => fired() && Object.keys(hubHolds(hub, kind)).length === 0, 'the hub holding the new read');
     await sleep(300); // the holes' retry, were one left
     await d.idle();
     expect(hub.calls('bytes-put')).toHaveLength(0);
-    expect(hub.list('test')?.status.private).toEqual(kind.privates);
   });
 });
 
@@ -1201,7 +1195,7 @@ describe('MAWS #1081: a list the hub answers stale-list or list-reused goes agai
   const slow = { retry: { firstMs: 60_000, capMs: 60_000 } };
 
   for (const refused of ['stale-list', 'list-reused'] as const) {
-    it(`a record turned private between a list and its ${refused} answer is not named by the list sent again`, async () => {
+    it(`a record withdrawn between a list and its ${refused} answer is not named by the list sent again`, async () => {
       const { hub, kind, start } = await world();
       kind.write('t1', task());
       kind.write('t2', task({ title: 'Ship it', owners: [OWNER] }));
@@ -1210,15 +1204,13 @@ describe('MAWS #1081: a list the hub answers stale-list or list-reused goes agai
       const d = start({ timing: slow });
       d.connect();
       await held.reached;
-      // t2 turns private while the list is on its way, and no watch tells of it
+      // t2 leaves the read while the list is on its way, and no watch tells of it
       kind.remove('t2');
-      kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
       held.release();
       await until(() => mirrors(hub, kind) && Object.keys(hubHolds(hub, kind)).length === 1, 'the hub holding the new read');
       await d.idle();
       expect(hub.calls('list')[0].status).not.toBe(200);
       expect(named(hub)).toEqual([['t1']]);
-      expect(hub.list('test')?.status.private).toEqual(kind.privates);
       expect(hub.calls('records').flatMap((s) => (s.body as StoreRecordsCall).records.map((r) => r.envelope.id))).toEqual(['t1']);
       expect(d.lines.some((l) => l.includes('tried again'))).toBe(false);
     });
@@ -1280,7 +1272,7 @@ describe('MAWS #1081: a list the hub answers stale-list or list-reused goes agai
 
 describe('H5’s M6: a status’s `waits`', () => {
   const member = (n: number) => n.toString(16).padStart(32, '0');
-  const read = (on: boolean, waits?: Array<{ owners: string[]; count: number }>) => ({ form: 'whole' as const, status: { on, set: null, private: [], ...(waits === undefined ? {} : { waits }) }, records: [] });
+  const read = (on: boolean, waits?: Array<{ owners: string[]; count: number }>) => ({ form: 'whole' as const, status: { on, set: null, ...(waits === undefined ? {} : { waits }) }, records: [] });
 
   it('is one entry an owner set, the set’s tallies summed, none of 0, in the order of the sets’ names; none past STORE_WAITS_MAX sets', () => {
     expect(waitsOf([])).toEqual([]);

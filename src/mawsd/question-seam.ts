@@ -56,7 +56,7 @@ export async function sheetStamps(home: string): Promise<Array<[string, string]>
 /**
  * The path of `refs/<sha256>` in a record listed that holds it as a regular file whose bytes are that hash, under a root,
  * a record and a `refs` that are each a real directory, never a link; null: none. A file under the name with other bytes
- * is passed over for the next record's: any record is searched, a private one among them, and the engine checks only the
+ * is passed over for the next record's: any record is searched, one the kind does not send among them, and the engine checks only the
  * length of what it sends. The engine opens the path again to send it: a file replaced between this check and that
  * read is sent as it is then. A candidate past `max` bytes (the store's file bound) is passed over unread, and none is
  * read past it.

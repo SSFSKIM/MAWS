@@ -19,7 +19,7 @@ import { fleetReading } from '../places/fleet/data';
 import { GLYPH_BUTTON, NamedGlyph } from '../../../../src/renderer/src/ui/glyph';
 import type { PlacesState } from '../places/state';
 import type { PushController, PushState } from '../push/push';
-import type { LiveCopy } from '../store/copy';
+import type { LiveCopy } from '@shared/store-client/copy';
 import type { Route } from '../addresses';
 import { ShellContext, type ShellReads } from './context';
 import { NOTIFY, SHELL } from './copy';
