@@ -4,7 +4,7 @@ import { MessageUuidSchema } from '../graph/ids';
 // What a transcript says between its session and the person (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md,
 // "The facts it needs"; src/engine-host/fs/person-facts.ts). `v`, the rule that read it: a summary without these facts, or
 // with an older rule's, is read again, so an index an older build wrote to is made whole at the next scan.
-export const PERSON_FACTS_VERSION = 2;
+export const PERSON_FACTS_VERSION = 3;
 const MomentSchema = z.strictObject({ uuid: MessageUuidSchema, at: z.string() });
 export const PersonFactsSchema = z.strictObject({
   v: z.number().int(),

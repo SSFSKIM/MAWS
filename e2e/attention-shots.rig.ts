@@ -77,6 +77,13 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
     for (const list of ['snoozed', 'completed']) await openFold(sidebarOf(page).locator(`[data-tree-id="fold:${list}"]`));
     await leaveSidebar(page);
   },
+  // the setting that puts /complete and /snooze in the person's terminals, off
+  'settings-terminal': async (page) => {
+    await sidebarOf(page).getByRole('button', { name: 'Settings', exact: true }).click();
+    const row = page.locator('[data-settings-row="sessions.terminalActs"]');
+    await row.scrollIntoViewIfNeeded();
+    await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+  },
   // the Projects page and one project's list
   'projects-grid': (page) => openGrid(page),
   'projects-select': async (page) => {

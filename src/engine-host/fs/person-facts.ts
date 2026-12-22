@@ -24,7 +24,7 @@ import { createBackfillContext, isNoResponseMarker, recordToEvents, type Backfil
 type FileHandle = Awaited<ReturnType<typeof open>>;
 type Moment = { uuid: MessageUuid; at: string };
 interface Standing {
-  promptAt: string | null; promptUuid: string | null; addressed: Moment | null; error: Moment | null; failure: Moment | null;
+  promptAt: string | null; promptUuid: string | null; addressed: Moment | null; told: Moment | null; error: Moment | null; failure: Moment | null;
   turn: 'person' | 'other' | 'unseen'; calls: ReadonlySet<string>;
 }
 
@@ -52,6 +52,7 @@ export class FactFold {
   private promptUuid: string | null = null;
   private presentAt: string | null = null;
   private addressed: Moment | null = null;
+  private told: Moment | null = null; // of what addressed them, the newest message: all there is where a program prompted
   private error: Moment | null = null; // of a turn that is over: only the person's prompt ends it
   private failure: Moment | null = null; // of the open turn, which goes on if the engine answers after it
   // Whose the open turn is, and whether an answer of its own ended it: the next answer without a new opener is still its.
@@ -122,7 +123,7 @@ export class FactFold {
   facts(script: boolean, stamp: string, failuresRead: boolean): PersonFacts {
     const before = this.settled ? null : (this.from ?? stamp); // no row further up is later than this
     return PersonFactsSchema.parse({
-      v: PERSON_FACTS_VERSION, promptAt: this.promptAt, presentAt: this.presentAt, addressed: this.addressed, error: this.failure ?? this.error,
+      v: PERSON_FACTS_VERSION, promptAt: this.promptAt, presentAt: this.presentAt, addressed: script ? this.told : this.addressed, error: this.failure ?? this.error,
       unsure: this.promptAt !== null ? null : (this.unseenEnd ?? before), script,
       ...(before !== null && !this.failed && !failuresRead && { errorUnsure: before }),
     });
@@ -131,7 +132,7 @@ export class FactFold {
   private event(event: SessionEvent, record: TranscriptRecord): void {
     switch (event.kind) {
       case 'turn.started':
-        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, addressed: this.addressed, error: this.error, failure: this.failure, turn: this.turn, calls: this.calls };
+        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, addressed: this.addressed, told: this.told, error: this.error, failure: this.failure, turn: this.turn, calls: this.calls };
         this.calls = new Set();
         this.failureStands();
         if (startedByPerson(event, record)) this.prompted(event.at, event.userMessageUuid);
@@ -162,11 +163,11 @@ export class FactFold {
       case 'tool.result':
         if (!this.calls.has(event.toolUseId)) return;
         this.calls = new Set([...this.calls].filter((call) => call !== event.toolUseId));
-        if (!event.isError) this.addressed = { uuid: event.messageUuid ?? (event.id as string as MessageUuid), at: event.at };
+        if (!event.isError) this.told = this.addressed = { uuid: event.messageUuid ?? (event.id as string as MessageUuid), at: event.at };
         return;
       case 'assistant.block.complete':
         if (event.block.type === 'text' && typeof event.block.text === 'string' && MARK.test(event.block.text) && marksOf(event.block.text, event).length > 0) {
-          this.addressed = { uuid: event.messageUuid, at: event.at };
+          this.told = this.addressed = { uuid: event.messageUuid, at: event.at };
         }
         return;
     }
@@ -192,7 +193,7 @@ export class FactFold {
     this.promptAt = at;
     this.promptUuid = uuid;
     this.presentAt = null;
-    this.addressed = this.error = this.failure = null;
+    this.addressed = this.told = this.error = this.failure = null;
     this.turn = 'person';
   }
 

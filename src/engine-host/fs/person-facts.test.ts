@@ -288,6 +288,13 @@ describe('script sessions', () => {
     expect((await read([user('Summarise this'), said('Here.')])).script).toBe(false);
     expect((await read(rows.map((r) => ({ ...r, entrypoint: 'sdk-ts' })))).script).toBe(false);
   });
+  it('address the person by their messages alone: the turn’s end answers the program that prompted it', async () => {
+    const rows = [user('Summarise this'), said('Here.')].map(sdk);
+    expect((await read(rows)).addressed).toBeNull();
+    expect((await read([...rows, typed('And the rest?'), said('All of it.')])).addressed).not.toBeNull();
+    const taken = result('t1', 'sent');
+    expect((await read([user('Summarise this'), calls('mcp__to-human__message', { text: 'Come and see' }, 't1'), taken, said('Here.')].map(sdk))).addressed?.at).toBe(taken.timestamp);
+  });
 });
 
 describe('a reading that begins inside the file', () => {
