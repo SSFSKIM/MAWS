@@ -5,7 +5,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { useSessions } from '../stores/sessions';
-import { invalidateSession, resetSurfaceRegistry } from './registry';
+import { invalidateSession, resetSurfaceRegistry, restSession } from './registry';
 import { SurfaceRow } from './SurfaceRow';
 
 const ID = 'r3-rows' as AppSessionId;
@@ -23,6 +23,34 @@ const reply = (value: unknown) => act(() => fake.reply('session.ui.render', valu
 function Row({ id = 'a', text = 'native', enabled = true }: { id?: string; text?: string; enabled?: boolean }) {
   return <SurfaceRow appSessionId={ID} component="AssistantMessage" instanceId={id} props={{ ...props, text }} enabled={enabled} client={fake.client}>{(p) => <button>{p.text}</button>}</SurfaceRow>;
 }
+
+// Mod client repair, U3
+describe('a row of a session at rest', () => {
+  const leave = () => act(() => { useSessions.setState({ engine: new Map() }); restSession(ID); });
+  it('keeps the mod’s mark, though it was scrolled away before or after, and draws a row never marked as its own at once', async () => {
+    const view = render(<><Row /><Row id="b" text="second" /></>);
+    await reply(answer({ type: 'Box', children: [native, { type: 'Text', children: ['mark a'] }] }));
+    await reply(answer({ type: 'Box', children: [native, { type: 'Text', children: ['mark b'] }] }));
+    view.rerender(<Row />); // b scrolled away while it ran
+    leave();
+    expect(screen.getByText('mark a')).toBeTruthy();
+    view.rerender(<><Row /><Row id="b" text="second" /><Row id="c" text="third" /></>);
+    expect(screen.getByText('mark b')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'third' }).closest('[inert]')).toBeNull();
+    expect(fake.pending('session.ui.render')).toBe(0);
+  });
+});
+
+describe('a row at rest whose text went on after its last answer', () => {
+  it('shows its text as it is, not as the mod last had it', async () => {
+    const view = render(<Row text="half" />);
+    await reply(answer(native, { rewritten: true, props: { ...props, text: 'half' } }));
+    view.unmount();
+    act(() => { useSessions.setState({ engine: new Map() }); restSession(ID); });
+    render(<Row text="half and the rest" />);
+    expect(screen.getByRole('button', { name: 'half and the rest' })).toBeTruthy();
+  });
+});
 
 describe('SurfaceRow outcomes', () => {
   it('draws native before hook knowledge, while disabled, and when no plugin hooks the component', async () => {

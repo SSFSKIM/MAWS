@@ -1,7 +1,7 @@
 // R2: the render instances' registry and its React hook (registry.ts, site.ts): a site asks only while its session is
 // attached, asks again when its props change and when the engine invalidates the session's trees, keeps one ask in
-// flight, stops asking a site no plugin hooks until the next invalidate, and forgets a session's answers when its
-// surface goes.
+// flight, stops asking a site no plugin hooks until the next invalidate, and lets a session's drawings rest when its
+// surface goes (mod client repair, U3; acting on them is wake.test.tsx's).
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
@@ -9,7 +9,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { useSessions } from '../stores/sessions';
-import { forgetSession, invalidateSession, resetSurfaceRegistry } from './registry';
+import { forgetSession, invalidateSession, resetSurfaceRegistry, useSurfaceAnswers } from './registry';
 import { connectEngineSurface, useSurfaceSite } from './site';
 import { textOf } from './tree';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
@@ -97,16 +97,53 @@ describe('the render registry (R2)', () => {
     expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=0');
   });
 
-  it('forgets the session’s answers when its status no longer carries the surface, and asks afresh at the next attach', async () => {
+  it('keeps the last drawing while the session rests, asking nothing, until the next engine answers', async () => {
     attach(true);
-    render(<Band client={fake.client} />);
+    const view = render(<Band client={fake.client} />);
     await act(() => fake.reply('session.ui.render', band(0)));
     act(() => fake.event('session.status', { appSessionId: ID, status: status(ID, { process: 'exited' }) }));
     attach(false);
-    expect(screen.getByTestId('band').textContent).toBe('none');
-    act(() => fake.event('session.status', { appSessionId: ID, status: { ...status(ID), uiSurface: { clientId: 'maws-main' } } }));
+    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=0');
+    view.rerender(<Band client={fake.client} isWorking />);
+    view.unmount();
+    render(<Band client={fake.client} />); // left and come back to
+    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=0');
+    expect(fake.invoked('session.ui.render')).toHaveLength(1);
     attach(true);
     expect(fake.invoked('session.ui.render')).toHaveLength(2);
+    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=0');
+    await act(() => fake.reply('session.ui.render', band(7)));
+    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=7');
+  });
+
+  it('a drawing nobody was looking at when the engine went rests too; the next engine not hooking the place ends it', async () => {
+    attach(true);
+    const first = render(<Band client={fake.client} />);
+    await act(() => fake.reply('session.ui.render', band(3)));
+    first.unmount();
+    attach(false);
+    render(<Band client={fake.client} />);
+    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=3');
+    attach(true);
+    await act(() => fake.reply('session.ui.render', UNHOOKED));
+    expect(screen.getByTestId('band').textContent).toBe('unhooked');
+    attach(false);
+    expect(useSurfaceAnswers.getState().resting.size).toBe(0);
+  });
+
+  it('a site no plugin hooked is asked again of the next engine, and an archived or removed session keeps nothing', async () => {
+    attach(true);
+    render(<Band client={fake.client} />);
+    await act(() => fake.reply('session.ui.render', UNHOOKED));
+    attach(false);
+    expect(screen.getByTestId('band').textContent).toBe('none');
+    attach(true);
+    expect(fake.pending('session.ui.render')).toBe(1);
+    await act(() => fake.reply('session.ui.render', band(1)));
+    attach(false);
+    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=1');
+    act(() => fake.event('session.removed', { appSessionId: ID, revision: 9 }));
+    expect(screen.getByTestId('band').textContent).toBe('none');
   });
 });
 
