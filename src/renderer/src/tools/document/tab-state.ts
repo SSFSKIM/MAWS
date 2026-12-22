@@ -381,7 +381,6 @@ export class DocumentTabState {
   /**
    * X32's close guard: closing loses nothing once the host has every edit; edits in flight are waited for, then asked about.
    * P4-B1 (C8; X36's draft rule): an unsent comment typed in the document's compose card is asked about first.
-   * P4-B3 (its Decision Log 39): not when a move closes it (`moving`), since its card goes to the view the move keeps.
    * UX wave U5a: the comment is the artifact's pass's, which ends with its last view, so only the last view's close asks.
    */
   closeGuard = async (): Promise<boolean> => {

@@ -16,7 +16,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTabRef } from '@shared/ipc/schema/layout';
 import { toMain } from '@shared/layout/spaces';
 import { currentTabRetention } from '../keymap/actions-runtime';
-import { useLayout, type LayoutState } from '../stores/layout';
+import { useLayout, type LayoutState, landedIn } from '../stores/layout';
 import { foldEnded } from '../stores/layout-model'; // P4-B3x: foldEnded
 import { heldToolIds, placeOfTab, sessionOfSpace, spaceKeys, toolRefs, type Place, type SpaceKey } from '../stores/spaces';
 import { useSessions } from '../stores/sessions';
@@ -366,7 +366,9 @@ function addTool<P>(toolId: string, opts: AddToolOptions<P>): string {
     pending.push({ id, toolId, appSessionId: target, params: opts.params, pin, activate, group: opts.group, at: opts.at, asked: opts.asked, opens: [] });
     return id;
   }
-  return applyAdd({ tool, target, params: opts.params, pin, activate, group: opts.group, at: opts.at, asked: opts.asked });
+  const id = applyAdd({ tool, target, params: opts.params, pin, activate, group: opts.group, at: opts.at, asked: opts.asked });
+  if (activate && opts.asked === undefined) landedIn(target); // the person's own, from a conversation shown as a guest
+  return id;
 }
 
 // ---- the barrier -------------------------------------------------------------------------------------------------------

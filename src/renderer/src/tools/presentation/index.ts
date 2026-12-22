@@ -41,7 +41,5 @@ export function registerPresentationEditor(deps: (machine: MachineRef) => DeckTa
     createState: (target) => new DeckTabState(target, deps(target.machine)),
     dispose: (state) => state.dispose(),
     moved: (state, target) => state.moveTo(target.surface), // P4-B3: the e2e seam reports the surface it is on
-    // P4-B2 (D16; the review's P1): a move onto a view already showing the deck hands that view the compose card and its
-    // unsent comment, as the document's does (P4-B3 Decision Log 39), so the close guard's `moving` skip loses nothing
   });
 }
