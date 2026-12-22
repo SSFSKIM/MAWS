@@ -23,6 +23,8 @@ import { TouchFact } from '../../ui/touch-fact'; // ticket 815
 import { queueOnly, restingRows, withPlacedRows, withQueueTail } from '../model/derive';
 import { answerActionsOf, compactionLaunchesOf, discardedBranchOf } from '../model/answer-actions'; // UX wave U3b
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
+import { withModRows } from '../model/placed'; // mod client repair, U4
+import { usePlacedRows } from '../../engine-surface/placed'; // mod client repair, U4
 import type { CellId, Row, RowId, RowKind, TurnId } from '../model/rows';
 import type { TranscriptSource } from '../source/types';
 import { DEFAULT_ACTIONS } from './default-actions';
@@ -32,7 +34,7 @@ import { keepInPlace } from './keep-in-place'; // board ticket 789
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
 import { recordTranscriptScroll, scrollSignature, takeTranscriptCarry, type TranscriptScroll } from './scroll-carry'; // P4-B3
 import { RowView } from './rows/Row';
-import { useSourcePages } from './source-pages'; // the long-transcript window
+import { useMoreAbove, useSourcePages } from './source-pages'; // the long-transcript window; mod client repair, U4: `useMoreAbove`
 import { useTranscriptWaiting, WaitingViewProvider } from './waiting-view'; // UX wave U1b
 import { END_ROW } from '../model/keys'; // UX wave U1b
 import { useBrowserActivityAttachment } from './rows/BrowserActivity'; // E13
@@ -97,6 +99,7 @@ const ESTIMATES: Record<RowKind, number> = {
   gap: 36, // P5 O7 M2: one bar
   notice: 32, // UX wave U3: one line, as a message's
   activity: 40, // UX wave U3b (Interfaces §E): the divider's, whose type and height it has
+  mod_row: 32, // mod client repair, U4: a line
 };
 // UX wave U3b (ruled R15): an answer's action row is 20 px with 8 px under it, 12 of them in the answer's own bottom
 // padding, so an answer that carries one is 16 px taller.
@@ -940,8 +943,17 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     const start = startAt(merged, loaded);
     return start === null ? NO_ROWS : start === 0 ? merged : merged.slice(start);
   }, [merged, startAt, loaded]);
+  // Mod client repair, U4: the rows the session's mods placed, after the folds, so a folded message's row stays in sight;
+  // the store's events, which say where, are read when the rows change, as the rows are
+  const modPlaced = usePlacedRows(variant === 'session' && presentation !== 'local' && source.key ? (source.key as AppSessionId) : null);
+  const moreAbove = useMoreAbove(source);
+  const whole = loaded && !moreAbove && startAt === undefined;
+  const marked = useMemo(
+    () => withModRows(shown, mirrored ? queued : shown, modPlaced.length === 0 ? undefined : useTranscriptStore.getState().entries[storeKey]?.state, modPlaced, whole),
+    [shown, queued, mirrored, modPlaced, whole, storeKey],
+  );
   // UX wave U3b (M4; decisions 16 and 17): while the session compacts, its row at the end, the last projection
-  const rows = useMemo(() => compactingRow(shown, compacting) as Row[], [shown, compacting]);
+  const rows = useMemo(() => compactingRow(marked, compacting) as Row[], [marked, compacting]);
   // UX wave U3b (decision 12, Interfaces §C): which drawn answers carry Copy, Fork from here and the time, placed once per
   // change of the list and published to the rows through this mount's store; a rewound branch's rows are skipped, revealed
   // or not (the branch panel's finding 1); in the to-human view, told the rows before its fold, so a closed stretch's head

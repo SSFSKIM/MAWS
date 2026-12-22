@@ -69,6 +69,7 @@ export const rowId = {
   // UX wave U2b (Interfaces §C): a stretch's line in the to-human view where MAWS draws it, closed (`› working record`)
   // or open (`‹ fold to report`, under its last row): two rows, so each keeps its own place in the list
   recordFold: (stretch: string, open: boolean) => row(`record-fold:${open ? 'open' : 'closed'}:${stretch}`),
+  modRow: (requestId: string) => row(`mod-row:${requestId}`), // mod client repair, U4: a row a mod placed, by the engine's request id for it
 };
 
 export const cellId = {

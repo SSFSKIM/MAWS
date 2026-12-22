@@ -22,7 +22,7 @@ import { liveMarkedRowIds, mirrorRows } from './mirror';
 const KINDS: Record<Row['kind'], true> = {
   time: true, user: true, assistant_text: true, divider: true, group: true, cell: true, receipt: true, subagent: true, agent_message: true, thinking: true, plan: true, question: true, sheet: true,
   request_slot: true, error: true, gap: true, boundary: true, bash: true, notice: true, local_command: true, ask: true, delivery: true, side_thread: true, agent_list: true, artifact: true,
-  browser_action: true, browser_activity: true, record_fold: true, to_human: true, activity: true,
+  browser_action: true, browser_activity: true, record_fold: true, to_human: true, activity: true, mod_row: true,
 };
 
 const lane = (state: TranscriptState) => withUi(state, { ...state.ui, ownerLane: true, noTurnFold: true, version: state.ui.version + 1, global: state.ui.global + 1 });
