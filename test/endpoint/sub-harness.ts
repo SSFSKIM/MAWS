@@ -690,6 +690,8 @@ export type StartOptions = {
   projectsSource?: EndpointOptions['projectsSource'];
   /** The question sheet's C6.1: the index's bindings the endpoint reads (`EndpointOptions.sheetBindings`); none, never ready. */
   sheetBindings?: EndpointOptions['sheetBindings'];
+  /** The hosted store's H8 (T1): the kinds' sources and switches as `mawsd`'s seams hand them over; none, no kind of the store. */
+  store?: Pick<EndpointOptions, 'tasks' | 'question'>;
 };
 
 export async function startEndpoint(org: Org, started: Fixture[], options: StartOptions = {}): Promise<Fixture> {
@@ -747,6 +749,7 @@ export async function startEndpoint(org: Org, started: Fixture[], options: Start
     ...(options.acquireWithinMs === undefined ? {} : { acquireWithinMs: options.acquireWithinMs }),
     ...(options.projectsSource === undefined ? {} : { projectsSource: options.projectsSource }),
     ...(options.sheetBindings === undefined ? {} : { sheetBindings: options.sheetBindings }),
+    ...options.store,
   });
   records.bindLaneA(endpoint.rl10.members);
   await endpoint.start(services);

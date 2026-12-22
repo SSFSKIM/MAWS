@@ -1554,7 +1554,15 @@ export class Endpoint implements EndpointModule {
   /** The machine as RL2's `h2` signs it, while it serves channels: it speaks for its ref, its state sound. */
   #identity(): MachineIdentity | null {
     if (this.#stopped || this.#services === null || this.#key === null || !this.#speaks || this.#state?.refusing !== null || this.#org?.ready !== true) return null;
-    return { ref: this.#services.machine.ref, key: this.#key, build: this.#options.build ?? 'unknown', capabilities: ENDPOINT_CAPABILITIES.filter((c) => !this.#withheld.has(c) && (c !== 'rl2.sheet-cards' || this.sheetCardsOffered())) };
+    return { ref: this.#services.machine.ref, key: this.#key, build: this.#options.build ?? 'unknown', capabilities: ENDPOINT_CAPABILITIES.filter((c) => !this.#withheld.has(c) && this.#lists(c)) };
+  }
+
+  /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
+  #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
+    if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends
+    if (capability === 'rl2.store-question') return this.#options.question?.on ?? false;
+    return true;
   }
 
   #listener(env: Record<string, string | undefined>): DirectListener {
