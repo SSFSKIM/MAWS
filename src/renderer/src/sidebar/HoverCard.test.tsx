@@ -630,7 +630,18 @@ describe('what a session wants, on its card', () => {
 
   it('says that it waits where it runs, with what for', async () => {
     withMain();
-    expect(await wants({ held: { state: 'waiting', since: iso(HOUR), what: 'permission prompt' }, holder: { kind: 'terminal', pid: 1 } })).toBe('Waiting for you where it runs: permission prompt');
+    expect(await wants({ held: { state: 'waiting', since: iso(HOUR), what: 'permission prompt' }, holder: { kind: 'terminal', pid: 1 } })).toBe('Asks for your permission, where it runs');
+  });
+  it('says what a background job needs in the job’s own words', async () => {
+    withMain();
+    expect(await wants({ held: { state: 'blocked', since: iso(HOUR), what: 'the release date' }, holder: { kind: 'background_job', pid: 1 } as never })).toBe('Waits for you where it runs: the release date');
+  });
+  it('has the row’s own mark where nothing runs: a tick is what the person completed', async () => {
+    withMain();
+    await wants({ person: person({ addressed: { uuid: 'a' as never, at: iso(HOUR) } }), unread: true });
+    const card = screen.getByRole('dialog', { name: 'One' });
+    expect(within(card).getByRole('img', { name: 'Wrote to you' })).toBeTruthy();
+    expect(within(card).queryByRole('img', { name: /^(Done|Idle)/ })).toBeNull();
   });
   it('says that its last turn stopped on an error', async () => {
     withMain();

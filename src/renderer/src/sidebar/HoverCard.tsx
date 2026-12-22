@@ -56,6 +56,8 @@ import { COMPACTING_SESSION } from '../transcript/model/copy'; // UX wave U3b (M
 import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { SidebarInteractionContext } from './interaction';
 import { CARD } from './copy';
+import type { Listing } from '../triage/places';
+import { PlaceMark, usePlaceWord } from '../triage/PlaceMark';
 import { useListing } from '../triage/use-places';
 import { SIDE_COPY } from '../side/copy'; // E3
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
@@ -302,8 +304,10 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
   const bridged = useLaneAState(appSessionId)?.bridge === 'live'; // P5 O9 M5
   const compacting = useCompactingSince(appSessionId) !== null; // UX wave U3b (M4)
   const atRest = useContext(OpenedByKeyboard);
+  const placed = useListing(appSessionId);
   if (!record) return null;
   const glyph = glyphFor(record, digest, pending, listing);
+  const resting = placed !== undefined && isResting(glyph) ? placed : null;
   const waiting = waitingItem(pending);
   const place = placeOf(record);
   const working = digest?.phase === 'working' || digest?.phase === 'starting';
@@ -312,15 +316,16 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
   const doing = compacting ? COMPACTING_SESSION : ((held !== null && bridged && record.holder.kind !== 'terminal' ? BRIDGED_LINE(held) : held) ?? (working ? digest?.activity : null) ?? null); // UX wave U3b (M4)
   const context = digest?.context && digest.context.percent >= CONTEXT_SHOWN_FROM ? `ctx ${Math.round(digest.context.percent)}%` : null; // W69
   // W69: the age; the state word the glyph's, at rest only on a card the keyboard opened, or a word the glyph doesn't tell (N155)
-  const meta = [atRest ? glyph.label : wordAtRest(glyph), sessionAge(record, digest, now, seenAt, listing), context].filter(Boolean).join(' · ');
+  const meta = [atRest && resting === null ? glyph.label : wordAtRest(glyph), sessionAge(record, digest, now, seenAt, listing), context].filter(Boolean).join(' · ');
 
   return (
     <div className="flex flex-col gap-2 text-ui-sm text-fg">
       <div className="flex min-w-0 items-start gap-2">
-        <NamedGlyphMark glyph={glyph} />
+        {resting === null ? <NamedGlyphMark glyph={glyph} /> : <RestingMark listing={resting} />}
         <h3 className="m-0 line-clamp-2 min-w-0 text-ui leading-[18px] font-semibold break-words">{displayTitle(record)}</h3>
       </div>
       <p data-testid="hover-meta" className="m-0 text-fg-muted tabular-nums">
+        {atRest && resting !== null && <RestingWord listing={resting} more={meta !== ''} />}
         {meta}
       </p>
       <p data-testid="hover-machine" className={`m-0 truncate ${machine.offline ? 'text-fg-faint' : 'text-fg-muted'}`}>
@@ -387,20 +392,23 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
   const machine = useMachineMark(appId);
   const now = useNow();
   const atRest = useContext(OpenedByKeyboard);
+  const placed = useListing(appId);
   if (!listed) return null;
   const glyph = listedGlyph(listed.state, pending);
+  const resting = placed !== undefined && isResting(glyph) ? placed : null;
   // The Task Board's B3: a task shown as the record's card shows it, with no Open (there is no board of its machine here)
   const waiting = waitingItem(pending);
   const issued = Date.parse(listed.issued);
   // W77: the age alone, the state word the glyph's (at rest on a card the keyboard opened); N155: "Stopped" stays, since its glyph is Done's
-  const meta = [atRest ? glyph.label : wordAtRest(glyph), Number.isFinite(issued) ? formatAgo(Math.max(0, now - issued), { narrow: true }) : null].filter(Boolean).join(' · ');
+  const meta = [atRest && resting === null ? glyph.label : wordAtRest(glyph), Number.isFinite(issued) ? formatAgo(Math.max(0, now - issued), { narrow: true }) : null].filter(Boolean).join(' · ');
   return (
     <div className="flex flex-col gap-2 text-ui-sm text-fg">
       <div className="flex min-w-0 items-start gap-2">
-        <NamedGlyphMark glyph={glyph} />
+        {resting === null ? <NamedGlyphMark glyph={glyph} /> : <RestingMark listing={resting} />}
         <h3 className="m-0 line-clamp-2 min-w-0 text-ui leading-[18px] font-semibold break-words">{listedTitle(listed)}</h3>
       </div>
       <p data-testid="hover-meta" className="m-0 text-fg-muted tabular-nums">
+        {atRest && resting !== null && <RestingWord listing={resting} more={meta !== ''} />}
         {meta}
       </p>
       <p data-testid="hover-machine" className={`m-0 truncate ${machine.offline ? 'text-fg-faint' : 'text-fg-muted'}`}>
@@ -466,6 +474,23 @@ function NamedGlyphMark({ glyph }: { glyph: Glyph }) {
       <GlyphMark glyph={glyph} className="w-[14px] shrink-0 leading-[18px]" />
     </Tip>
   );
+}
+
+// Where nothing runs and nothing is asked, the card has its row's mark and word: a tick is what the person completed, and
+// says nothing of a turn that ended.
+const isResting = (glyph: Glyph): boolean => glyph.tone === 'faint' && wordAtRest(glyph) === null;
+function RestingMark({ listing }: { listing: Listing }) {
+  return (
+    <Tip content={usePlaceWord(listing)}>
+      <span className="inline-flex h-[18px] shrink-0 items-center">
+        <PlaceMark listing={listing} />
+      </span>
+    </Tip>
+  );
+}
+function RestingWord({ listing, more }: { listing: Listing; more: boolean }) {
+  const word = usePlaceWord(listing);
+  return more ? `${word} · ` : word;
 }
 
 // When an offline machine was last seen: when its link went down, as the roster says.

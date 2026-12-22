@@ -1,3 +1,5 @@
+import { heldWords } from '../triage/copy';
+
 // The sidebar's own words (P5 O2 M2: the Keep running action, docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, M2
 // "Keep"): a kept session is never stopped for being idle, though the memory budget may still release it.
 export const KEEP_RUNNING = {
@@ -25,7 +27,10 @@ export const SIDEBAR = {
 
 // The hover card's line for a session that needs the person with no request and no words to show
 export const CARD = {
-  waits: (what: string | null) => (what === null ? 'Waiting for you where it runs' : `Waiting for you where it runs: ${what}`),
+  waits: (what: string | null) => {
+    const words = heldWords(what);
+    return words === null ? 'Waits for you where it runs' : words === what ? `Waits for you where it runs: ${what}` : `${words}, where it runs`; // a job's own words follow
+  },
   failed: 'Its last turn stopped on an error',
   reminder: 'Your snooze has run out',
   wrote: 'It wrote to you',
