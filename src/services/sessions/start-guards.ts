@@ -14,7 +14,7 @@ import type { StartOutcome } from '@shared/sessions/setup';
 import type { TrustState } from '@shared/sessions/trust';
 import type { StartOptions } from '@shared/ipc/schema/session';
 import { attachCommand } from '@shared/sessions/attach';
-import { hostCall, isDirectory, pathExists, reservationOf, transcriptPathOf } from './context';
+import { hostCall, isDirectory, pathExists, realOrSelf, reservationOf, transcriptPathOf } from './context';
 import { holderAuthority, type PausedHolder } from './holders';
 import { checkAdditionalDirectories, checkLocation, retainedMatches, sessionDirectoryOf, trustDirectoryOf } from './intent-rules';
 import { runResume } from './resume';
@@ -22,9 +22,9 @@ import { runIntentSetup } from './setup';
 import { resumeRouteOf } from './launch-mapping'; // P5 O7 M9
 import { guardMachineRoute, newWorktreeSettings, relayHealthOf, type SettingsSite } from './machine-route'; // P5 O7 M9
 import type { Setup } from './setup-steps';
-import { homeOf, trustStateOf } from './trust';
-import { awaitsChatFolder } from '@shared/machine/chat-folder';
-import { ChatFolderRefused, makeChatFolder, mayTrustUnasked } from './chat-folders';
+import { trustStateOf } from './trust';
+import { awaitedChatFolder } from '@shared/machine/chat-folder';
+import { ChatFolderRefused, makeChatFolder, mayTrustUnasked, type MadeFolder } from './chat-folders';
 
 export type Guarded = [StartOutcome, (() => Promise<void>) | null];
 type Rejection = Extract<StartOutcome, { status: 'invalid' | 'missing_directory' | 'refused' }>;
@@ -38,7 +38,7 @@ export interface GuardContext {
   adopting?(appSessionId: AppSessionId): boolean; // ticket 851: whether this spine asked a prestart for the intent (taken once)
 }
 
-export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: SetupIntent, args: { message: FirstMessage | null; options: StartOptions; inHome?: true }): Promise<Guarded> {
+export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: SetupIntent, args: { message: FirstMessage | null; options: StartOptions }): Promise<Guarded> {
   const appSessionId = intentIn.appSessionId;
   // P3-H (Decision Log 88): a start that must run no turn, refused before anything is written while a message would go
   if (args.options.requireEmptyMessage && (args.message !== null || intentIn.message !== null)) return [pendingMessageRefusal(appSessionId), null];
@@ -52,27 +52,29 @@ export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: Se
   intent = await ctx.bindTrust(intent, true, args.options.trust);
   intent = await ctx.putIntent(intent);
 
-  const verdict = await judgeIntent(s, intent, { startAnyway: args.options.startAnyway === true, relay: 'probe', inHome: args.inHome });
+  const verdict = await judgeIntent(s, intent, { startAnyway: args.options.startAnyway === true, relay: 'probe' });
   if (verdict.kind === 'rejected') return [await ctx.rejectIntent(appSessionId, verdict.outcome), null];
   if (verdict.kind === 'card') return [verdict.outcome, null];
   const { route, directFallback } = verdict;
   // a chat in no project: its folder, made once nothing else would stop the start, and its location from here on, so a
   // retry goes back to it; trusted without a question here alone, in the start that made it (chat-folders.ts)
-  let madeFolder: string | undefined;
+  let madeFolder: MadeFolder | undefined;
   if (verdict.ownFolder) {
-    let path: string;
+    // made for a first message alone: a start with none (a surface's own Start) has nothing for a folder to hold
+    if (intent.message === null) return [{ status: 'invalid', appSessionId, field: 'location', message: 'This chat starts with its first message' }, null];
+    let made: MadeFolder;
     try {
-      path = await makeChatFolder(s.chatFolders);
+      made = await makeChatFolder(s.chatFolders);
     } catch (error) {
       if (!(error instanceof ChatFolderRefused)) throw error;
       return [await ctx.rejectIntent(appSessionId, { status: 'invalid', appSessionId, field: 'location', message: error.message }), null];
     }
     const declined = intent.trust === 'declined';
-    intent = await ctx.putIntent({ ...intent, location: { kind: 'directory', path }, trust: 'unanswered', trustKey: null, progress: { ...intent.progress, trustRecorded: false }, updatedAt: s.now() });
-    const trust = await trustStateOf(path, { git: s.git, env: s.env });
+    intent = await ctx.putIntent({ ...intent, location: { kind: 'directory', path: made.path }, trust: 'unanswered', trustKey: null, progress: { ...intent.progress, trustRecorded: false }, updatedAt: s.now() });
+    const trust = await trustStateOf(made.path, { git: s.git, env: s.env });
     if (!trust.trusted) {
-      if (declined || !(await mayTrustUnasked(path, s.chatFolders, trust))) return [{ status: 'needs_trust', appSessionId, trust }, null];
-      madeFolder = path;
+      if (declined || !(await mayTrustUnasked(made, await realOrSelf(made.path), trust))) return [{ status: 'needs_trust', appSessionId, trust }, null];
+      madeFolder = made;
     }
   }
 
@@ -93,16 +95,16 @@ export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: Se
 // to the direct route, and a cold cache (no fresh check) judges nothing.
 export type IntentVerdict = { kind: 'rejected'; outcome: Rejection } | { kind: 'card'; outcome: StartOutcome } | { kind: 'passed'; route: Route; directFallback: boolean; ownFolder: boolean /* a chat in no project whose folder is made next, its trust not judged yet */ };
 
-export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAnyway: boolean; relay: 'probe' | 'cached'; inHome?: true }): Promise<IntentVerdict> {
+export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAnyway: boolean; relay: 'probe' | 'cached' }): Promise<IntentVerdict> {
   const appSessionId = intent.appSessionId;
   const reject = (outcome: Rejection): IntentVerdict => ({ kind: 'rejected', outcome });
-  const verdict = await checkLocation(s, intent, { forStart: true });
+  const ownFolder = intent.kind === 'create' && intent.projectId === null && intent.location?.kind === 'directory' && intent.location.path === awaitedChatFolder(s.chatFolders);
+  const verdict = ownFolder ? { ok: true as const } : await checkLocation(s, intent, { forStart: true });
   if (!verdict.ok) {
     return reject(verdict.kind === 'invalid' ? { status: 'invalid', appSessionId, field: verdict.field, message: verdict.message } : { status: 'missing_directory', appSessionId, directory: verdict.directory });
   }
   const location = intent.location!; // checkLocation refuses a New chat with no project chosen
-  const ownFolder = opts.inHome !== true && awaitsChatFolder(intent, homeOf(s.env));
-  const dirs = await checkAdditionalDirectories(intent, ownFolder ? null : await sessionDirectoryOf(s, location));
+  const dirs = await checkAdditionalDirectories(intent, await sessionDirectoryOf(s, location));
   if (!dirs.ok && dirs.kind === 'invalid') return reject({ status: 'invalid', appSessionId, field: dirs.field, message: dirs.message });
   if (intent.kind === 'fork') {
     // E3: a side thread forks a parent with a turn running, which is the moment it exists for (Design §3)

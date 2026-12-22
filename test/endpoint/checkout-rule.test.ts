@@ -174,8 +174,10 @@ describe('the checkout rule', () => {
       const f = await machine({ PATH: process.env.PATH, HOME: root }, root);
       session(f, 'app-own', { directory: own });
       session(f, 'app-inside', { directory: inside });
+      session(f, 'app-parent', { directory: join(root, 'MAWS') }); // the review: the parent holds every chat's folder
+      session(f, 'app-beside', { directory: own, additionalDirectories: [join(root, 'MAWS')] });
       const a = await openRemote(f, org.a1, org.A);
-      for (const [app, directory] of [['app-own', own], ['app-own', inside], ['app-inside', inside]] as const) expect([app, code(await call(a, 'git.status', { directory }, B(app)))]).toEqual([app, 'no-target']);
+      for (const [app, directory] of [['app-own', own], ['app-own', inside], ['app-inside', inside], ['app-parent', inside], ['app-parent', join(root, 'MAWS')], ['app-beside', inside]] as const) expect([app, code(await call(a, 'git.status', { directory }, B(app)))]).toEqual([app, 'no-target']);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

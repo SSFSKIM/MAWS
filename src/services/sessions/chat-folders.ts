@@ -3,15 +3,15 @@
 // and never removed by MAWS. The parent is `~/MAWS` for the machine's own profile; any other profile, and every run under
 // MAWS_E2E, keeps its chats' folders inside the profile, so nothing of a test or a scratch profile reaches the home.
 //
-// Trust ("Trust automatically"): MAWS trusts such a folder without asking only in the start that made it, for that exact
-// path, while `mayTrustUnasked` holds: a real directory (no link), still empty, directly under the real parent, its own
-// trust key. Every other case is asked as any folder is.
-import { realpathSync } from 'node:fs';
+// Trust ("Trust automatically"): MAWS trusts such a folder without asking only in the start that made it, while
+// `mayTrustUnasked` holds: the folder about to be launched in is the very one made (its device, inode and birth, as its
+// parent's), a real directory (no link), still empty, its own trust key. Every other case is asked as any folder is.
+import { realpathSync, type BigIntStats } from 'node:fs';
 import { lstat, mkdir, readdir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CHAT_FOLDERS_DIR } from '@shared/machine/chat-folder';
+import { CHAT_FOLDERS_DIR, inChatFolder } from '@shared/machine/chat-folder';
 import { defaultProfileDir } from '@shared/daemon/profile';
-import { normalizePath, type TrustState } from '@shared/sessions/trust';
+import type { TrustState } from '@shared/sessions/trust';
 
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 const TRIES = 50;
@@ -44,8 +44,23 @@ const refused = (parent: string, error: unknown): ChatFolderRefused => {
   return new ChatFolderRefused(`Could not make a folder for this chat in ${parent}: ${why ?? (error instanceof Error ? error.message : String(error))}`);
 };
 
-/** Makes the chat's folder and answers its realpath; throws ChatFolderRefused, with nothing made for the chat. */
-export async function makeChatFolder(parent: string, name: () => string = chatFolderName): Promise<string> {
+// A directory as itself, not its path: an inode can be given again once its directory is gone, its birth cannot.
+type Identity = Pick<BigIntStats, 'dev' | 'ino' | 'birthtimeNs'>;
+const directoryAt = async (path: string): Promise<Identity | null> => {
+  const at = await lstat(path, { bigint: true }); // a link is no directory here
+  return at.isDirectory() ? { dev: at.dev, ino: at.ino, birthtimeNs: at.birthtimeNs } : null;
+};
+const same = (a: Identity | null, b: Identity | null): boolean => a !== null && b !== null && a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs;
+
+/** The folder one start made, held by that start alone (never persisted, never sent): `folder` null, it is not trusted unasked. */
+export interface MadeFolder {
+  path: string; // its realpath
+  folder: Identity | null;
+  parent: Identity | null;
+}
+
+/** Makes the chat's folder; throws ChatFolderRefused, with nothing made for the chat. */
+export async function makeChatFolder(parent: string, name: () => string = chatFolderName): Promise<MadeFolder> {
   let real: string;
   try {
     await mkdir(parent).catch((error: unknown) => {
@@ -62,23 +77,24 @@ export async function makeChatFolder(parent: string, name: () => string = chatFo
     const path = join(real, name());
     try {
       await mkdir(path);
-      return path;
     } catch (error) {
       if (codeOf(error) !== 'EEXIST') throw refused(parent, error);
+      continue;
     }
+    const [folder, above] = await Promise.all([directoryAt(path), directoryAt(real)]).catch(() => [null, null]);
+    return { path, folder, parent: above };
   }
   throw new ChatFolderRefused(`Could not make a folder for this chat in ${parent}: every name tried is taken`);
 }
 
-/** Whether `made`, the folder this start made, may be trusted without asking: read now, any doubt or failure is no. */
-export async function mayTrustUnasked(made: string, parent: string, trust: Pick<TrustState, 'trustKey' | 'keyKind' | 'isHome'>): Promise<boolean> {
+/** Whether `cwd`, where the start is about to launch, is the folder it made and may be trusted unasked: read now, any doubt is no. */
+export async function mayTrustUnasked(made: MadeFolder, cwd: string, trust: Pick<TrustState, 'trustKey' | 'keyKind' | 'isHome'>): Promise<boolean> {
   try {
-    // the key trusted is this folder's alone: a parent kept in git keys every chat's folder by its own root
-    if (trust.isHome || trust.keyKind !== 'directory' || trust.trustKey !== normalizePath(made)) return false;
-    const [folder, above] = await Promise.all([lstat(made), lstat(parent)]);
-    if (!folder.isDirectory() || !above.isDirectory()) return false; // lstat: a link is neither
-    if (dirname(made) !== (await realpath(parent)) || (await realpath(made)) !== made) return false;
-    return (await readdir(made)).length === 0;
+    // the key trusted is this folder's alone (a parent kept in git keys every chat's folder by its own root), and is the
+    // launch's own directory, a realpath: nothing on the way to it is a link
+    if (trust.isHome || trust.keyKind !== 'directory' || trust.trustKey !== cwd || !inChatFolder(cwd)) return false;
+    const [folder, above, entries] = [await directoryAt(cwd), await directoryAt(dirname(cwd)), await readdir(cwd)];
+    return same(folder, made.folder) && same(above, made.parent) && entries.length === 0;
   } catch {
     return false;
   }

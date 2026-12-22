@@ -15,6 +15,7 @@ import { sep } from 'node:path';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { discoverRepo, POINTER_MAX, worktreeList, type GitFiles, type GitRepo } from '@shared/machine/git-reads';
+import { awaitsChatFolder } from '@shared/machine/chat-folder';
 import { coversHome } from '@shared/machine/machine-home';
 import type { SpineView } from '@shared/spine/view';
 import { workingFolder } from '@shared/sessions/working-folder';
@@ -33,6 +34,7 @@ export function allowlistOf(view: Pick<SpineView, 'record' | 'intent'>): (appSes
     const intent = view.intent(appSessionId);
     const location = intent?.location ?? null;
     if (intent === null || intent === undefined || location === null) return null;
+    if (awaitsChatFolder(location) && intent.additionalDirectories.length === 0) return null; // 2026-12-22: nor has a chat whose own folder Send makes, but for what was added to it
     const directory = location.kind === 'newWorktree' ? (intent.progress.worktree?.path ?? location.repoRoot) : location.path;
     return { directory, additionalDirectories: intent.additionalDirectories, worktree: null };
   };

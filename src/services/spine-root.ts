@@ -118,6 +118,7 @@ import { stopParts, type Part } from './stop-parts';
 import { allSettling, Work, type Settling } from './work';
 import { startYield } from './sessions/yield';
 import { chatFoldersParent } from './sessions/chat-folders';
+import { historyProject } from './history/prompt-history';
 import { keptEnds, startReleaseEnder } from './sessions/release-end'; // MAWS #974
 import { startHeldReader } from './sessions/held-reader'; // MAWS #974
 import { HELD_TAKEN_FILE, readHeldTaken, serializeHeldTaken } from './sheet/held'; // MAWS #974
@@ -635,7 +636,9 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   }));
   if (spineRuns) {
     bus.register('session.history.list', async ({ appSessionId, limit }) => ({ entries: await (await history).list(appSessionId as AppSessionId, limit) }));
-    bus.register('session.history.append', async ({ appSessionId, display, pastedContents, project }) => (await history).append(appSessionId as AppSessionId, display, pastedContents, project ?? null));
+    bus.register('session.history.append', async ({ appSessionId, display, pastedContents, project }) => {
+      await (await history).append(appSessionId as AppSessionId, display, pastedContents, historyProject(project ?? null, intents.get(appSessionId as AppSessionId)));
+    });
   }
 
   // C10, P2-C: the worktree service, the owner channel, the session service and the sweep, only while this run holds
