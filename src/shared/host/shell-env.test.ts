@@ -98,6 +98,26 @@ describe('login-shell environment capture (X6)', { timeout: 15_000 }, () => {
     expect(SHELL_CAPTURE_TIMEOUT_MS).toBe(5_000);
   });
 
+  // A Mac under load took 10 s to start a shell, and each launch of that host then ran without the owner's PATH
+  it('answers a later launch from the shell that was too slow for the first', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    invalidateShellEnvironment();
+    const opts = { shell: fakeShell('sleep 1; printf "MAWS_LATE=yes\\0PATH=/x\\0"'), timeoutMs: 200, fallback: { PATH: '/fallback' } };
+    expect(await captureShellEnvironment(opts)).toEqual({ PATH: '/fallback' });
+    await vi.waitFor(async () => expect(await captureShellEnvironment(opts)).toEqual({ MAWS_LATE: 'yes', PATH: '/x' }), { timeout: 10_000, interval: 100 });
+    expect(warn.mock.calls[0]![0]).toMatch(/timed out after 200 ms/);
+  });
+
+  it('keeps a capture begun after an invalidation over the late answer of the one before', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    invalidateShellEnvironment();
+    expect(await captureShellEnvironment({ shell: fakeShell('sleep 1; printf "PATH=/late\\0"'), timeoutMs: 200, fallback: { PATH: '/fallback' } })).toEqual({ PATH: '/fallback' });
+    invalidateShellEnvironment();
+    const fresh = await captureShellEnvironment({ shell: fakeShell('printf "PATH=/fresh\\0"'), timeoutMs: SHELL_CAPTURE_TIMEOUT_MS });
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(await captureShellEnvironment()).toBe(fresh);
+  });
+
   // E10 (§Design 1 "Long-lived host hygiene"): a supervisor outlives the app, so a client's connect is when the owner is
   // back; the cached capture is dropped then and the next launch captures the shell again, once
   it('captures again, once, after the cache is invalidated', async () => {
