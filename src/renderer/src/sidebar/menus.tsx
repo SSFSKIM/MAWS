@@ -151,7 +151,7 @@ function PlaceItems({ appSessionId, row }: { appSessionId: AppSessionId; row: HT
       {place === 'snoozed' && <Item onSelect={() => void wake(appSessionId)}>{ACT_WORDS.wake}</Item>}
       {place === 'completed' && <Item onSelect={() => void wake(appSessionId)}>{ACT_WORDS.reopen}</Item>}
       {/* One already snoozed too: until another time; and a quiet one, which has none */}
-      {place !== 'completed' && <Item keys={ACT_KEYS.snooze} onSelect={() => (afterClose = () => snoozeFrom(appSessionId, row))}>{`${ACT_WORDS.snooze}…`}</Item>}
+      {place !== 'completed' && <Item keys={ACT_KEYS.snooze} onSelect={() => (afterClose = { run: () => snoozeFrom(appSessionId, row), keyboard: 'taken' })}>{`${ACT_WORDS.snooze}…`}</Item>}
       {place !== 'completed' && <Item keys={ACT_KEYS.complete} onSelect={() => void complete(appSessionId)}>{ACT_WORDS.complete}</Item>}
       {why === 'addressed' && <Item onSelect={() => void moveToWorking(appSessionId)}>{ACT_WORDS.toWorking}</Item>}
     </>
@@ -163,17 +163,19 @@ function ArchiveItem({ appSessionId }: { appSessionId: AppSessionId }) {
   const why = useSessionActionUnavailable('archive', appSessionId);
   const completed = useListing(appSessionId)?.placed.place === 'completed';
   if (why !== null) return <RefusedMenuItem kit={ContextMenu} label={ACT_WORDS.archive} reason={why} className={ITEM} />;
-  return <Item keys={completed ? ACT_KEYS.archive : `${ACT_KEYS.complete} ${ACT_KEYS.archive}`} onSelect={() => void archive(appSessionId)}>{ACT_WORDS.archive}</Item>;
+  return <Item keys={completed ? ACT_KEYS.archive : `${ACT_KEYS.complete} ${ACT_KEYS.archive}`} onSelect={() => (afterClose = { run: () => void archive(appSessionId), keyboard: 'back' })}>{ACT_WORDS.archive}</Item>;
 }
 
-// The snooze menu opens once this one has closed, which would otherwise take the keyboard back from it as it goes.
-let afterClose: (() => void) | null = null;
+// What may open a menu or a sheet waits until this menu has closed, which gives the keyboard back to its row as it goes:
+// it would take it from the snooze menu, which has it from this one; the archive's sheet returns it to the row.
+let afterClose: { run(): void; keyboard: 'taken' | 'back' } | null = null;
 const closed = (event: Event) => {
   const next = afterClose;
   afterClose = null;
+  if (next?.keyboard === 'back') return void setTimeout(next.run);
   if (next === null) return;
   event.preventDefault();
-  next();
+  next.run();
 };
 // It hangs from the row the menu was opened on, and gives the keyboard back to it. A list that moved the row to another
 // place meanwhile drew it anew: that one then, a tree's or a grid's as the first was.
