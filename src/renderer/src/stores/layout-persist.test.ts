@@ -9,6 +9,8 @@ import { createLayoutStore, LAYOUT_WRITE_DELAY_MS, persistLayout, quietly, store
 import { sideGroups } from '../panel/surface-model'; // UX wave U8b
 import { buildFSchemaOf } from '../../../../test/support/layout-build-f'; // UX wave U8b
 import { allTabs } from './layout-model';
+import { writeAgain } from './layout-persist';
+import { READ_AGAIN_MS } from './layout-read';
 import { HOME, stripOfSpace, type SpaceKey } from './spaces';
 
 const A = at('app-a' as AppSessionId);
@@ -66,11 +68,16 @@ async function ours(given: Record<string, unknown> = {}, known?: (id: AppSession
 // Nothing about the spaces is told by which of their keys a change happened to write; a test of one key asks for it.
 const valuesOf = (sets: readonly Write[], key: string) => sets.filter((entry) => entry.key === key).map(({ value }) => value);
 
-// A bridge whose `layout.get` of the keys given answers with a failure (`layout.list` among them: its listing).
-function failingReads(client: MawsBridge, failing: readonly string[]): MawsBridge {
+// A bridge whose first `times` reads of each key given answer with a failure (`layout.list` among them: its listing).
+function failingReads(client: MawsBridge, failing: readonly string[], times = 1): MawsBridge {
   const invoke = client.invoke as unknown as (name: string, input: { key?: string }, ...rest: unknown[]) => Promise<unknown>;
-  const fails = (name: string, input: { key?: string }) => (name === 'layout.get' ? failing.includes(input.key!) : failing.includes(name));
-  return { ...client, invoke: (name: string, input: { key?: string }, ...rest: unknown[]) => (fails(name, input) ? Promise.resolve({ ok: false, error: { code: 'internal', message: 'x' } }) : invoke(name, input, ...rest)) } as unknown as MawsBridge;
+  const left = new Map(failing.map((key) => [key, times]));
+  const fails = (what: string) => {
+    const n = left.get(what) ?? 0;
+    left.set(what, n - 1);
+    return n > 0;
+  };
+  return { ...client, invoke: (name: string, input: { key?: string }, ...rest: unknown[]) => (fails(name === 'layout.get' ? input.key! : name) ? Promise.resolve({ ok: false, error: { code: 'internal', message: 'x' } }) : invoke(name, input, ...rest)) } as unknown as MawsBridge;
 }
 
 // Every persistence installed by a test, stopped after it (its beforeunload listener and timers must not leak).
@@ -339,43 +346,33 @@ describe('layout persistence', () => {
     expect(sets()).toEqual([]);
   });
 
-  it('a key that failed to read is not overwritten with its default', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const fake = fakeClient({ 'layout.list': { keys: [] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'regions' ? LAYOUT_DEFAULTS.regions : [] }), 'layout.commit': undefined });
-    const store = createLayoutStore();
-    await store.getState().hydrate(failingReads(fake.client, ['main.tabs']), () => true);
-    // UX wave U8b: an empty listing is a first read, which waits for a launch whose every read answered
-    expect(fake.invoked('layout.commit')).toEqual([]);
-    error.mockRestore();
-  });
-
-  // Binding 7: what this build's first launch divided is stored whole or not at all. A read that did not answer keeps
-  // hydration from writing; the person's next change then sends all of it, and never the key that was not read.
-  it('after a read that failed, the next change writes every space at once, and nothing over the key not read', async () => {
+  // Binding 7: a state made of less than the file holds is never written, for it would take the place of what was not read.
+  it.each(['main.tabs', `panel.${A}`, 'regions', 'layout.list'])('while the read of %s fails nothing is written; once it is answered, what the person did meanwhile is applied to all that was stored', async (failing) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const page: TabRef = { id: `file:${TEST_MACHINE}:/w/b.md`, kind: 'file', path: '/w/b.md', line: null, appSessionId: B, machine: TEST_MACHINE, pinned: false };
     const chats = [A, B].map((id): TabRef => ({ id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false }));
     const list = { tabs: [{ id: 'files:1', toolId: 'files', pinned: false }], activeTabId: 'files:1' };
-    const file = older({ 'main.tabs': storedMain({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [...chats, page], activeTabId: chats[0].id }] }), [`panel.${A}`]: list });
+    const regions = { ...LAYOUT_DEFAULTS.regions, sidebar: { ...LAYOUT_DEFAULTS.regions.sidebar, width: 410 } };
+    const file = older({ regions, 'main.tabs': storedMain({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [...chats, page], activeTabId: chats[0].id }] }), [`panel.${A}`]: list });
     const fake = fakeClient({ 'layout.list': { keys: Object.keys(file) }, 'layout.get': ({ key }: { key: string }) => ({ value: file[key] ?? null }), 'layout.commit': undefined });
-    const client = failingReads(fake.client, [`panel.${A}`]);
+    const client = failingReads(fake.client, [failing], 3);
     const store = createLayoutStore();
     running.push(persistLayout(client, store));
     const hydrating = store.getState().hydrate(client, () => true);
-    await vi.runAllTimersAsync();
-    await hydrating;
-    window.dispatchEvent(new Event('beforeunload'));
     const writes = () => (fake.invoked('layout.commit') as { entries: Write[] }[]).map(({ entries }) => entries);
-    expect(writes()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(READ_AGAIN_MS);
     store.getState().openSession(C);
-    expect(writes()).toHaveLength(1);
-    const left = applied(file, writes().flat());
-    expect(left[`panel.${A}`]).toEqual(list);
+    await vi.advanceTimersByTimeAsync(READ_AGAIN_MS);
+    window.dispatchEvent(new Event('beforeunload'));
+    expect([store.getState().hydrated, writes()]).toEqual([false, []]);
+    await vi.advanceTimersByTimeAsync(READ_AGAIN_MS);
+    await hydrating;
+    expect(error).toHaveBeenCalledTimes(1); // said once, however long it takes
     error.mockRestore();
-    const next = over(left);
-    await next.hydrate();
-    expect(tabsIn(next.store.getState(), B)).toEqual([`session:${B}`, page.id]);
-    expect(next.store.getState().panelBySession.get(A)?.tabs).toEqual(list.tabs); // read now, as a list the older build left
+    const state = store.getState();
+    expect([state.shown, state.recent, tabsIn(state, B), state.panelBySession.get(A)?.tabs, state.regions.sidebar.width]).toEqual([C, [C, A, B], [`session:${B}`, page.id], list.tabs, 410]);
+    expect(writes()).toHaveLength(1);
+    expect(applied(file, writes().flat())).toEqual(storedOf(state));
   });
 
   it('a hydration write that failed goes out again, whole, with the next change', async () => {
@@ -403,6 +400,30 @@ describe('layout persistence', () => {
     store.getState().setSidebar({ width: 250 });
     await vi.advanceTimersByTimeAsync(LAYOUT_WRITE_DELAY_MS);
     expect(applied(file, landed)).toEqual(storedOf(store.getState()));
+  });
+
+  // What main does whenever a key is written (it opens every held address as `main.tabs` is) is asked for by writing the key
+  // again: never apart from the rest of its moment, or the file would hold one moment's tabs beside another's spaces.
+  it('writes a key again at once when asked, with every change that waits', async () => {
+    const { store, hydrate, commits, after } = over(await ours());
+    await hydrate();
+    for (const id of [C, B]) store.getState().openSession(id);
+    store.getState().openSession(C, { here: true });
+    store.getState().openSession(A);
+    await vi.advanceTimersByTimeAsync(LAYOUT_WRITE_DELAY_MS);
+    const before = commits().length;
+    writeAgain('main.tabs', store);
+    expect(commits().slice(before)).toEqual([['main.tabs']]);
+    await vi.advanceTimersByTimeAsync(0);
+    store.getState().openSession(B); // no session joins the open ones, so it waits
+    expect(commits()).toHaveLength(before + 1);
+    writeAgain('main.tabs', store);
+    expect(commits()).toHaveLength(before + 2);
+    expect(commits().at(-1)).toEqual(expect.arrayContaining(['main.tabs', 'spaces', 'spaces.projected']));
+    expect(after()).toEqual(storedOf(store.getState()));
+    const next = over(after());
+    await next.hydrate();
+    expect(next.store.getState().shown).toBe(B);
   });
 
   it('sends only the changed key, 250 ms after its last change', async () => {
@@ -898,8 +919,7 @@ describe('the side column’s first read of a profile', () => {
     expect(third.store.getState().effectivePanelTabs(A)).toContainEqual(info);
   });
 
-  // The first read prunes and marks the profile for good, so it waits for a launch at which every read answered (Decision
-  // Log 3): a failed read's fallback would make a scope look as if it held less than it does.
+  // The first read prunes and marks the profile for good, so it judges by every value the file holds (Decision Log 3).
   // A profile F wrote: Files above and Review below in A, a tab F never closed (Session info), a width, params, and A's
   // session shown in main (so hydration learns a surface context, a reason to write `panelTools.surfaces`).
   const own = { tabs: [files, info, review, t1], activeTabId: review.id };
@@ -913,74 +933,16 @@ describe('the side column’s first read of a profile', () => {
     'panelTools.surfaces': { version: 2, stacks: { [A]: [files.id, review.id] }, pinnedTools: [], contexts: {} },
     'panelTools.params': { version: 1, params: { [info.id]: { kept: 'invented' }, [files.id]: { root: 'invented' } } },
   };
-  const keys = (sets: { key: string }[]) => sets.map((write) => write.key);
   const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => {});
 
-  it.each(['panelTools.surfaces', 'panel.pinned', `panel.${A}`, 'panelTools.params', 'regions'])('waits while the read of %s fails: nothing pruned, nothing marked; the next launch reads it first', async (key) => {
+  it.each(['panelTools.surfaces', 'panel.pinned', `panel.${A}`, 'panelTools.params', 'regions', 'layout.list'])('judges a scope by all it holds: a read of %s that fails is asked again first', async (key) => {
     const error = quiet();
-    const failed = await launch(profile, [key]);
-    expect(error).toHaveBeenCalledWith(`[layout] layout.get ${key} failed`, expect.anything());
+    const { store, after } = await launch(profile, [key]);
+    expect(error).toHaveBeenCalledExactlyOnceWith(`[layout] ${key === 'layout.list' ? key : `layout.get ${key}`} failed; asked again until it is answered`, expect.anything());
     error.mockRestore();
-    if (key !== `panel.${A}`) expect(failed.store.getState().panelBySession.get(A)?.tabs).toEqual([files, info, review, t1]);
-    await vi.advanceTimersByTimeAsync(LAYOUT_WRITE_DELAY_MS);
-    expect(failed.sets().map((write) => write.key)).not.toContain('panelTools.groups');
-    expect(failed.sets().map((write) => write.key)).not.toContain(`panel.${A}`);
-    expect(failed.sets().map((write) => write.key)).not.toContain('panelTools.params');
-    expect(failed.sets().map((write) => write.key)).not.toContain('panelTools.widths');
-    expect(failed.sets().map((write) => write.key)).not.toContain(key); // hydration writes no default over a value it could not read
-    expect(failed.after()).toMatchObject({ [`panel.${A}`]: own, 'panelTools.params': profile['panelTools.params'] });
-    const next = await launch(failed.after());
-    expect(next.store.getState().effectivePanelTabs(A)).toEqual([pin, files, review, t1]);
-    expect(sideGroups(next.store.getState(), A)).toMatchObject({ upper: { shown: files }, lower: { tabs: [review], shown: review }, hidden: false });
-    expect(next.after()).toMatchObject({ 'panelTools.groups': { version: 1, lower: {} }, 'panelTools.widths': { version: 1, wide: 512, narrow: null } });
-  });
-
-  it('waits while the listing fails, writing nothing over the keys it could not read; the next launch reads it first', async () => {
-    const error = quiet();
-    const failed = await launch(profile, ['layout.list']);
-    error.mockRestore();
-    await vi.advanceTimersByTimeAsync(LAYOUT_WRITE_DELAY_MS);
-    for (const key of ['panelTools.surfaces', 'panelTools.groups', 'panelTools.params', 'panelTools.widths', 'cards.open', `panel.${A}`]) expect(keys(failed.sets())).not.toContain(key);
-    expect(failed.after()).toMatchObject({ 'panelTools.surfaces': profile['panelTools.surfaces'], [`panel.${A}`]: own });
-    const next = await launch(failed.after());
-    expect(next.store.getState().effectivePanelTabs(A)).toEqual([pin, files, review, t1]);
-    expect(sideGroups(next.store.getState(), A)).toMatchObject({ upper: { shown: files }, lower: { tabs: [review], shown: review }, hidden: false });
-  });
-
-  // After a deferred first read, this build's first write of the side column's state marks the profile (Decision Log 3):
-  // from then on it may hold tabs this build showed, which no later prune may take.
-  const extra = { id: 'browser:ffff0008', toolId: 'browser', pinned: false };
-  it.each([
-    ['one group', 'panelTools.surfaces'],
-    ['two groups', 'panelTools.params'],
-  ])('a deferred first read, then a tab opened, shown and left, keeps every tab at the next launch: %s', async (_, failing) => {
-    const error = quiet();
-    const failed = await launch(profile, [failing]);
-    error.mockRestore();
-    const store = failed.store;
-    expect(sideGroups(store.getState(), A).lower !== null).toBe(failing === 'panelTools.params');
-    const before = sideGroups(store.getState(), A).upper.shown!;
-    store.getState().updatePanelTabs(A, (refs) => [...refs, extra]); // added without being brought into view
-    store.getState().showSurfaceTab(A, extra.id);
-    store.getState().showSurfaceTab(A, before.id);
-    window.dispatchEvent(new Event('beforeunload'));
-    expect(failed.after()).toMatchObject({ 'panelTools.groups': { version: 1 } });
-    const next = await launch(failed.after());
-    expect(next.store.getState().panelBySession.get(A)?.tabs).toEqual([files, info, review, t1, extra]);
-    expect(keys(next.sets())).not.toContain(`panel.${A}`);
-    expect(next.store.getState().panelParams, 'the params that were not read are read now').toMatchObject(profile['panelTools.params'].params);
-  });
-
-  it('a deferred first read, then a pin, prunes nothing at the next launch', async () => {
-    const error = quiet();
-    const failed = await launch(profile, ['panelTools.surfaces']);
-    error.mockRestore();
-    failed.store.getState().setPanelTabPinned(A, files.id, true);
-    window.dispatchEvent(new Event('beforeunload'));
-    expect(failed.after()).toMatchObject({ 'panelTools.groups': { version: 1 } });
-    const next = await launch(failed.after());
-    expect(next.store.getState().effectivePanelTabs(A)).toEqual(expect.arrayContaining([info, review, t1]));
-    expect(next.store.getState().panelPinned.map((tab) => tab.id)).toContain(files.id);
+    expect(store.getState().effectivePanelTabs(A)).toEqual([pin, files, review, t1]);
+    expect(sideGroups(store.getState(), A)).toMatchObject({ upper: { shown: files }, lower: { tabs: [review], shown: review }, hidden: false });
+    expect(after()).toEqual((await launch(profile)).after());
   });
 
   it('writes back the params without the tabs the first read dropped', async () => {
@@ -1165,14 +1127,11 @@ describe('the page’s key', () => {
     expect(pages()).toEqual([null]);
   });
 
-  it('a failed read of main.tabs opens no stored page and writes nothing to destination, the key left in the file', async () => {
+  it('a read of main.tabs that fails is asked again before the stored page is judged by it', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { store, pages } = await launch({ destination: stored(PAGE) }, { failing: ['main.tabs'] });
-    expect(store.getState().destination).toBeNull();
-    vi.advanceTimersByTime(LAYOUT_WRITE_DELAY_MS * 2);
-    window.dispatchEvent(new Event('beforeunload'));
+    expect(store.getState().destination).toEqual(PAGE);
     expect(pages()).toEqual([]);
-    expect(error.mock.calls.filter(([line]) => String(line).includes('main.tabs'))).toHaveLength(1);
     error.mockRestore();
   });
 
@@ -1211,14 +1170,6 @@ describe('the page’s key', () => {
     const { store, pages } = await launch({ destination: stored(PAGE) }, { during: (s) => quietly(() => s.getState().openSession(A)) });
     expect(store.getState().destination).toEqual(PAGE);
     expect(pages()).toEqual([]);
-  });
-
-  it('a read of the key that failed writes nothing to it', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { store, pages } = await launch({ destination: stored(PAGE) }, { failing: ['destination'], during: (s) => s.getState().openDestination({ kind: 'projects' }) });
-    expect(store.getState().destination).toEqual({ kind: 'projects' });
-    expect(pages()).toEqual([]);
-    error.mockRestore();
   });
 
   // M6 (A8; "At hydration", rule 3): `main.tabs` as build F writes it, with tabs of the four retired kinds. The tab in

@@ -14,7 +14,7 @@ import { registerLiveDraft } from '../composer/editor/drafts';
 import { ipc } from '../ipc/client';
 import { currentTabRetention, newChat, registerEmptyChats, registerSessionCreator } from '../keymap/actions-runtime';
 import { prefillComposer, queueComposerAttachment, resetComposerStore } from '../stores/composer';
-import { createLayoutStore, frontOf, useLayout } from '../stores/layout';
+import { createLayoutStore, frontOf, storedLayout, useLayout } from '../stores/layout';
 import { allTabs } from '../stores/layout-model';
 import { heldTabs } from '../stores/spaces';
 import { useNotices } from '../stores/notices';
@@ -228,9 +228,11 @@ describe('an empty New chat at a relaunch', () => {
   const kept = holding.map(([, over], i) => intent({ appSessionId: `4444444${i.toString(16)}-4444-4444-8444-444444444444` as AppSessionId, ...over }));
   const strip = (ids: AppSessionId[]): Strip => ({ ...EMPTY_STRIP, panes: [{ tabs: ids.map((id) => ({ id: tabId({ kind: 'session', appSessionId: id }), kind: 'session', appSessionId: id, pinned: false })), activeTabId: tabId({ kind: 'session', appSessionId: ids[0] }) }] });
 
-  // `held`: main's answer to the discard waits for the test
-  async function relaunch(mode: 'index' | 'scenario', { held = false } = {}) {
+  // `held`: main's answer to the discard waits for the test; `file`: the stored layout
+  async function relaunch(mode: 'index' | 'scenario', { held = false, file = {} as Record<string, unknown> } = {}) {
     fake = fakeClient({
+      'layout.list': { keys: Object.keys(file) },
+      'layout.get': ({ key }: { key: string }) => ({ value: file[key] ?? null }),
       'session.launchMode': { mode },
       'session.intent.list': { intents: [intent(), ...kept] },
       'session.deletions.list': { manifests: [] },
@@ -243,6 +245,52 @@ describe('an empty New chat at a relaunch', () => {
     });
     return disconnect;
   }
+
+  // The chat's space as this build stores it, with what `beside` puts there; `older`: those keys alone the build before spaces reads.
+  const terminal = { id: 'terminal:1', kind: 'tool' as const, toolId: 'terminal', pinned: false };
+  function spaceWith(beside: (store: ReturnType<typeof createLayoutStore>) => void, { older = false } = {}): Record<string, unknown> {
+    const store = createLayoutStore();
+    store.setState({ hydrated: true });
+    store.getState().openSession(A);
+    beside(store);
+    return Object.fromEntries([...storedLayout(store.getState())].filter(([key, value]) => value !== null && !(older && key.startsWith('space'))));
+  }
+  const inPlace = (place: 'main' | 'side') => (store: ReturnType<typeof createLayoutStore>) => store.getState().placeTab(A, terminal, { place }, true);
+
+  it.each([
+    ['a terminal in its right sidebar', spaceWith(inPlace('side'))],
+    ['a terminal in its main area', spaceWith(inPlace('main'))],
+    ['a terminal in its right sidebar, stored by the build before spaces', spaceWith(inPlace('side'), { older: true })],
+    ['its conversation open in another session’s space', spaceWith((store) => { store.getState().openSession(at(OTHER)); store.getState().openSession(A, { here: true }); })],
+    ['a space this build cannot read', { ...spaceWith(() => {}), [`space.${A}`]: { version: 2 } }],
+  ])('keeps an empty chat with %s, and its tab', async (_what, file) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const disconnect = await relaunch('index', { file });
+    try {
+      await expect(currentTabRetention()!.ready).resolves.toBe(true);
+      expect(fake.invoked('session.intent.discard')).toEqual([]);
+      const store = createLayoutStore();
+      await store.getState().hydrate(ipc, (id) => id === at(OTHER) || currentTabRetention()!.retains(id));
+      expect(heldTabs(store.getState()).map(({ tab }) => tab.id)).toContain(tabId({ kind: 'session', appSessionId: A }));
+    } finally {
+      act(() => disconnect());
+      warn.mockRestore();
+    }
+  });
+
+  it('does not count what is shown in every session as the chat’s', async () => {
+    const file = spaceWith((store) => {
+      inPlace('side')(store);
+      store.getState().setPanelTabPinned(A, terminal.id, true);
+    });
+    const disconnect = await relaunch('index', { file });
+    try {
+      await expect(currentTabRetention()!.ready).resolves.toBe(true);
+      expect(fake.invoked('session.intent.discard')).toEqual([{ appSessionId: ID }]);
+    } finally {
+      act(() => disconnect());
+    }
+  });
 
   // what hydration keeps of a stored strip that holds every one of them, with the registered retention as the shell asks it
   async function hydrated(): Promise<string[]> {
@@ -337,6 +385,8 @@ describe('a New chat pressed while the relaunch snapshot is out', () => {
       'session.launchMode': { mode },
       'session.deletions.list': { manifests: [] },
       'session.intent.discard': { leftover: null },
+      'layout.list': { keys: [] },
+      'layout.get': { value: null },
       ...(create && { 'session.create': { appSessionId: MADE, intent: intent({ appSessionId: MADE }) } }),
     });
     window.maws = preloadOf(fake);

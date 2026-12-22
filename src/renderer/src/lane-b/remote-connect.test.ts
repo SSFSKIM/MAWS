@@ -3,7 +3,6 @@
 // makes main say a held session's record, parts and state again (a reload, a second window), goes only once the page
 // listens for what it says.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { storedMain } from '@shared/ipc/schema/layout';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { record, remoteRow, status } from '../../../../test/support/builders';
@@ -11,7 +10,7 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { connectShell } from '../ipc/events';
 import { remoteOpenerFor } from '../sessions/remote-openers';
-import { createLayoutStore, useLayout } from '../stores/layout';
+import { createLayoutStore, persistLayout, storedLayout, useLayout } from '../stores/layout';
 import { activeTab } from '../stores/layout-model';
 import { createSessionsStore, useSessions } from '../stores/sessions';
 import { createAttentionStore } from '../stores/attention';
@@ -43,15 +42,18 @@ describe('connectRemoteLaneB', () => {
   });
 
   it('tries again a session main could not place: the click writes the tabs again, which re-opens every held address', async () => {
-    const fake = fakeClient({ 'layout.set': undefined });
+    const fake = fakeClient({ 'layout.commit': undefined });
     useLayout.setState({ hydrated: true });
+    offs.push(persistLayout(fake.client));
     offs.push(connectRemoteLaneB(fake.client));
     applyRemoteSession(remoteSessionState(REMOTE, { stream: 'opening', reason: 'Opening on mini…' }));
     remoteOpenerFor('B')!(listed);
-    expect(fake.invoked('layout.set')).toEqual([]); // still opening: the tab's interest is enough
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const before = fake.invoked('layout.commit').length; // still opening: the tab's interest is enough
     applyRemoteSession(remoteSessionState(REMOTE, { stream: 'ended', reason: 'mini can’t place this session' }));
     remoteOpenerFor('B')!(listed);
-    expect(fake.invoked('layout.set')).toEqual([{ key: 'main.tabs', value: storedMain(useLayout.getState().main) }]);
+    expect(fake.invoked('layout.commit').slice(before)).toEqual([{ entries: [{ key: 'main.tabs', value: storedLayout(useLayout.getState()).get('main.tabs') }] }]);
+    expect(fake.invoked('layout.set')).toEqual([]);
     useLayout.setState({ hydrated: false });
   });
 

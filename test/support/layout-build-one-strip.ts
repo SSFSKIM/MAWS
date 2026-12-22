@@ -1,8 +1,9 @@
 // The build before session tabs, over the same `layout.json` (docs/doperpowers/specs/2026-12-22-session-tabs-design.md,
 // Binding 7): the reader and writer it has at `32a709ff89`, copied small and never imported from today's modules, since a
 // parse with today's schemas says nothing of that build. Transcribed from `src/shared/ipc/schema/layout.ts` (version 3 of
-// `main.tabs`, the panel keys), `stores/layout-model.ts` (`repairMain`, `repairFileTabs`) and `stores/layout.ts` (which keys
-// `hydrate` reads and writes back, `storedValue`, `persistedKeys`) at that commit. Left out: the lifts from before version 3,
+// `main.tabs`, the panel keys), `stores/layout-model.ts` (`repairMain`, `repairFileTabs`, `openIn`),
+// `panel/surface-model.ts` (`rememberSurfaceContext`) and `stores/layout.ts` (which keys `hydrate` reads and writes back,
+// `storedValue`, `persistedKeys`) at that commit. Left out: the lifts from before version 3,
 // which this build never writes, and what neither reads nor writes a tab. The branded ids are plain strings here.
 // Delete this file with its tests when that build is no longer one to go back to (the owner's word).
 import * as z from 'zod';
@@ -63,8 +64,8 @@ export function olderLaunch(file: File, known: (session: string) => boolean = ()
     if (!parsed.success) rejected.push(key);
     return parsed.success ? parsed.data : fallback;
   };
-  for (const key of ['regions', 'panelTools.surfaces', 'panelTools.activeNoSession', 'panelTools.groups', 'panelTools.widths'] as const) {
-    read<unknown>(key, { regions: Regions, 'panelTools.surfaces': Surfaces, 'panelTools.activeNoSession': NoSession, 'panelTools.groups': Groups, 'panelTools.widths': Widths }[key], null);
+  for (const key of ['regions', 'panelTools.activeNoSession', 'panelTools.groups', 'panelTools.widths'] as const) {
+    read<unknown>(key, { regions: Regions, 'panelTools.activeNoSession': NoSession, 'panelTools.groups': Groups, 'panelTools.widths': Widths }[key], null);
   }
 
   // `dropUnknownTabs`, over the one set this build is given; then `stripOf` and `repairMain`
@@ -124,7 +125,8 @@ export function olderLaunch(file: File, known: (session: string) => boolean = ()
   const live = () => new Set([...pins, ...[...lists.values()].flatMap((list) => list.tabs)].map((ref) => ref.id));
   params = Object.fromEntries(Object.entries(params).filter(([id]) => live().has(id)));
 
-  // The writer: a key at a time, `main.tabs`, the lists and the params in the order they changed (its log).
+  // The writer: a key at a time, `main.tabs`, the lists and the params in the order they changed (its log), and the
+  // surfaces after the change of the strip that changed them.
   const writes: { key: string; value: unknown }[] = [];
   const write = (key: string, value: unknown) => void writes.push({ key, value: clone(value) });
   const mainValue = () => ({ version: 3, current: 'none', sets: { none: main }, closedTabs: stored.closedTabs });
@@ -132,11 +134,24 @@ export function olderLaunch(file: File, known: (session: string) => boolean = ()
   for (const session of repaired) write(`panel.${session}`, lists.get(session));
   if (repaired.size > 0) write('panelTools.params', { version: 1, params });
 
+  // `rememberSurfaceContext`: the session of the tab in front, kept while the tab in front is of none
+  let surfaces = read<z.infer<typeof Surfaces>>('panelTools.surfaces', Surfaces, { version: 2, stacks: {}, pinnedTools: [], contexts: {} });
+  const remember = () => {
+    const pane = main.panes[main.focusedPane]!;
+    const inFront = pane.tabs.find((entry) => entry.id === pane.activeTabId);
+    const session = inFront !== undefined && 'appSessionId' in inFront ? inFront.appSessionId : null;
+    if (session === null || !known(session) || surfaces.contexts.none === session) return;
+    surfaces = { ...surfaces, contexts: { ...surfaces.contexts, none: session } };
+    write('panelTools.surfaces', surfaces);
+  };
+  remember();
+
   const inPane = (change: (pane: OlderSet['panes'][0]) => OlderSet['panes'][0]) => {
     const next = [...main.panes] as OlderSet['panes'];
     next[main.focusedPane] = change(next[main.focusedPane]!);
     main = { ...main, panes: next };
     write('main.tabs', mainValue());
+    remember();
   };
   return {
     rejected,
@@ -146,11 +161,16 @@ export function olderLaunch(file: File, known: (session: string) => boolean = ()
     list: (session: string) => lists.get(session)?.tabs ?? [],
     pins: () => pins,
     params: () => params,
-    /** A main tab opened after the one in front, and in front. */
-    openMain: (entry: OlderTab) => inPane((pane) => {
-      const at = pane.tabs.findIndex((one) => one.id === pane.activeTabId) + 1;
-      return { tabs: [...pane.tabs.slice(0, at), entry, ...pane.tabs.slice(at)], activeTabId: entry.id };
-    }),
+    /** A main tab opened after the one in front, and in front; one that is open already is in front where it stands, a file with the line and the session of this open. */
+    openMain(entry: OlderTab) {
+      const open = main.panes.findIndex((one) => one.tabs.some((tab) => tab.id === entry.id));
+      if (open !== -1) main = { ...main, focusedPane: open as 0 | 1 };
+      inPane((pane) => {
+        if (open !== -1) return { tabs: pane.tabs.map((one) => (one.id === entry.id && one.kind === 'file' && entry.kind === 'file' ? { ...one, line: entry.line, appSessionId: entry.appSessionId } : one)), activeTabId: entry.id };
+        const at = pane.tabs.findIndex((one) => one.id === pane.activeTabId) + 1;
+        return { tabs: [...pane.tabs.slice(0, at), entry, ...pane.tabs.slice(at)], activeTabId: entry.id };
+      });
+    },
     show(id: string) {
       const pane = main.panes.findIndex((one) => one.tabs.some((entry) => entry.id === id));
       main = { ...main, focusedPane: pane as 0 | 1 };

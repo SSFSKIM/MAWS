@@ -3,17 +3,17 @@
 // one strip of that build divided among its sessions at the first start. Pure.
 import type { AppSessionId } from '@shared/graph/ids';
 import {
-  HOME, projectedOf, projectMain, projectSide, sessionOfSpace, spaceKeyOf, StoredSpaceSchema,
+  HOME, projectedOf, projectMain, projectSide, RECENT_MAX, sessionOfSpace, spaceKeyOf, StoredSpaceSchema,
   type OlderChanges, type SpaceKey, type StoredSpace, type StoredSpaces,
 } from '@shared/layout/spaces';
 import {
-  EMPTY_STRIP, LAYOUT_DEFAULTS, NO_PROJECT, tabId, type LayoutKey, type LayoutRegions, type PaneState, type PanelTabRef, type PanelWidths, type StoredPanelTabRef, type Strip, type TabRef,
+  EMPTY_STRIP, LAYOUT_DEFAULTS, NO_PROJECT, tabId, type LayoutKey, type LayoutRegions, type PaneState, type PanelTabRef, type StoredPanelTabRef, type Strip, type TabRef,
 } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
 import { scopeValues, surfaceRefs } from '../panel/surface-model';
 import * as model from './layout-model';
 import { sameJson } from './side-scopes';
-import { freshSpace, heldTabs, isOwnChat, placeOfTab, placed, settled, sideOf, stripOfSpace, visit, withScopes, withSpace, writeSide, spaceKeys, shownKey, toolRefs, type Held, type ParkedSpace } from './spaces';
+import { freshSpace, heldTabs, isOwnChat, placeOfTab, placed, reconcileFold, settled, sideOf, stripOfSpace, visit, withScopes, withSpace, writeSide, spaceKeys, shownKey, toolRefs, type Held, type ParkedSpace } from './spaces';
 
 export const spaceStoreKey = (key: SpaceKey): LayoutKey => `space.${key}`;
 const SPACE_KEY = /^space\.([^.]+)$/;
@@ -95,12 +95,24 @@ export const BLANK: Held = {
   panelSurfaces: { version: 2, stacks: {}, pinnedTools: [], contexts: {} }, panelGroups: { version: 1, lower: {} },
 };
 
+// The home space shown, with nothing opened in it: where every state read from the file starts.
+function atHome(state: Held): Held {
+  const { main, panel, widths } = freshSpace(state, HOME);
+  return { ...state, shown: null, main, regions: { ...state.regions, panel }, panelWidths: widths };
+}
+
+// A space as it was read, put where the state holds it: the shown one in the state's own fields, any other among `spaces`.
+const withRead = (state: Held, key: SpaceKey, { main, panel, widths }: ParkedSpace): Held =>
+  key === shownKey(state)
+    ? { ...state, main, regions: { ...state.regions, panel }, panelWidths: widths }
+    : { ...state, spaces: new Map(state.spaces).set(key, { main, panel, widths }) };
+
 /** The state this build stored. `known`: whether a session still exists (its space is dropped otherwise). A space that cannot be read is as one nothing was opened in. */
 export function fromStored(index: StoredSpaces | null, values: ReadonlyMap<SpaceKey, unknown>, regions: LayoutRegions, pinnedTools: readonly string[], known: (session: AppSessionId) => boolean, shownElse: AppSessionId | null, unread: (key: SpaceKey) => void = () => {}): Held {
-  let state: Held = {
+  let state = atHome({
     ...BLANK, regions, panelSurfaces: { ...BLANK.panelSurfaces, pinnedTools: [...pinnedTools] },
     mainPins: (index?.pins.main ?? []).map((ref) => ({ ...ref, pinned: true })), panelPinned: (index?.pins.side ?? []).map((ref) => ({ ...ref, pinned: true })), panelParams: { ...index?.params },
-  };
+  });
   for (const [key, value] of values) {
     const session = sessionOfSpace(key);
     if (session !== null && !known(session)) continue;
@@ -113,28 +125,18 @@ export function fromStored(index: StoredSpaces | null, values: ReadonlyMap<Space
     const { main, side, panel, widths, params, closed } = parsed.data;
     const strip = model.withMainPins(model.repairMain({ ...main, closedTabs: closed } as Strip, known), state.mainPins);
     const tabs = side.tabs.filter((ref) => !((ref.tab?.kind === 'session' || ref.tab?.kind === 'agent') && !known(ref.tab.appSessionId)));
-    state = { ...state, spaces: new Map(state.spaces).set(key, { main: strip, panel, widths }), panelParams: { ...state.panelParams, ...params } };
+    state = withRead({ ...state, panelParams: { ...state.panelParams, ...params } }, key, { main: strip, panel, widths });
     if (session === null) state = { ...state, panelHome: tabs };
     else state = { ...state, panelBySession: new Map(state.panelBySession).set(session, { tabs, activeTabId: null }) };
     state = withScopes(state, [[session, { stack: side.stack, activeTabId: side.activeTabId, lower: side.lower }]]);
     state = settled(state, key);
   }
   // the home space was in front: it is again
-  if (index !== null && index.shown === null) return showing({ ...state, recent: index.recent.filter(known) }, null);
+  if (index !== null && index.shown === null) return { ...state, recent: index.recent.filter(known) };
   const wanted = index === null ? shownElse : index.shown;
   const recent = (index?.recent ?? []).filter(known);
   const shown = wanted !== null && known(wanted) ? wanted : (recent[0] ?? null);
-  return showing({ ...state, recent }, shown);
-}
-
-// A state read with nothing shown yet (`BLANK`'s empty home), showing `session`'s space.
-function showing(state: Held, session: AppSessionId | null): Held {
-  const home = state.spaces.get(HOME);
-  const spaces = new Map(state.spaces);
-  spaces.delete(HOME);
-  const { maximized, floating, ...panel } = home?.panel ?? freshSpace(state, HOME).panel;
-  const at: Held = { ...state, spaces, main: home?.main ?? freshSpace(state, HOME).main, regions: { ...state.regions, panel: { ...panel, maximized, floating } }, panelWidths: home?.widths ?? BLANK.panelWidths };
-  return visit(at, spaceKeyOf(session));
+  return visit({ ...state, recent }, spaceKeyOf(shown));
 }
 
 // ---- the older build's acts (Binding 7) -------------------------------------------------------------------------------------------
@@ -152,10 +154,15 @@ function showsFile(state: Held, key: SpaceKey, params: unknown): boolean {
   return placeOfTab(state, key, id) !== null || toolRefs(state, key).some((ref) => model.paramsHoldFile(state.panelParams[ref.id]) && (state.panelParams[ref.id] as { file: string }).file === (params as { file: string }).file);
 }
 
-/** What the person opened in the older build, each tab in its session's space, and the session that came to be in front there shown. */
-export function joinOlder(state: Held, changes: OlderChanges, known: (session: AppSessionId) => boolean): Held {
+/**
+ * What the person opened in the older build, each tab in its session's space, and the session that came to be in front there
+ * shown. `remembered`: the session in front there last, whose a new tab of no session is when it is in front.
+ */
+export function joinOlder(state: Held, changes: OlderChanges, remembered: AppSessionId | null, known: (session: AppSessionId) => boolean): Held {
   let next: Held = changes.params.size === 0 ? state : { ...state, panelParams: { ...state.panelParams, ...Object.fromEntries(changes.params) } };
-  const front: SpaceKey = (changes.front === null ? null : ownerAmong(changes.front, known)) ?? shownKey(state);
+  const { front: inFront } = changes;
+  const beside = inFront !== null && changes.main.includes(inFront) && remembered !== null && known(remembered) ? remembered : null;
+  const front: SpaceKey = (inFront === null ? null : ownerAmong(inFront, known)) ?? beside ?? shownKey(state);
   for (const [list, came] of changes.side) {
     const pins = list === '@pins';
     const key = pins ? shownKey(next) : (list as SpaceKey);
@@ -172,20 +179,22 @@ export function joinOlder(state: Held, changes: OlderChanges, known: (session: A
     if ((tab.kind === 'session' || tab.kind === 'agent') && !known(tab.appSessionId)) continue;
     const key = ownerAmong(tab, known) ?? front;
     if (tab.kind === 'session') next = opened(next, tab.appSessionId);
-    else if (placeOfTab(next, key, tab.id) === null && !(tab.kind === 'file' && showsFile(next, key, { file: tab.path }))) next = placed(withSpace(next, key), key, tab, { place: 'main', index: Number.MAX_SAFE_INTEGER }, changes.front?.id === tab.id);
+    else if (placeOfTab(next, key, tab.id) === null && !(tab.kind === 'file' && showsFile(next, key, { file: tab.path }))) next = placed(withSpace(next, key), key, tab, { place: 'main', index: Number.MAX_SAFE_INTEGER }, inFront?.id === tab.id);
   }
   return front === shownKey(next) ? next : visit(next, front);
 }
 
-// A session opened there counts as shown after the ones shown here.
-const opened = (state: Held, session: AppSessionId): Held => (state.recent.includes(session) ? state : { ...withSpace(state, session), recent: [...state.recent, session] });
+// A session opened there counts as shown after the ones shown here, the oldest of which makes room for it.
+const opened = (state: Held, session: AppSessionId): Held =>
+  state.recent.includes(session) ? state : { ...withSpace(state, session), recent: [...state.recent.slice(0, RECENT_MAX - 1), session] };
 
 // ---- the first start (Binding 8) ------------------------------------------------------------------------------------------------------
 
 /**
  * One strip divided among the sessions its tabs belong to: each tab goes to the space of its session, with its order, its
  * pin and its being in front; a tab of no session, or of one that is gone (a file opened from it), to the space that was in
- * front. `side`: the side columns, a session's own already. No tab is dropped.
+ * front. `side`: the side columns, a session's own already. The one column's folding was undone by the end of the float it was
+ * for, so a space without that float has it open. No tab is dropped.
  */
 export function firstStart(strip: Strip, side: Held, remembered: AppSessionId | null, known: (session: AppSessionId) => boolean): Held {
   const ownerOf = (tab: TabRef) => ownerAmong(tab, known);
@@ -195,7 +204,7 @@ export function firstStart(strip: Strip, side: Held, remembered: AppSessionId | 
   const ownerKey = (tab: TabRef): SpaceKey => (ownerOf(tab) === null ? front : spaceKeyOf(ownerOf(tab)));
   const keys = [...new Set<SpaceKey>([front, ...model.allTabs(strip).map(ownerKey), ...side.panelBySession.keys()])];
   const { panel } = side.regions;
-  let state = side;
+  let state = atHome(side);
   for (const key of keys) {
     const panes = strip.panes.map((pane): PaneState => {
       const tabs = pane.tabs.filter((tab) => ownerKey(tab) === key);
@@ -210,11 +219,10 @@ export function firstStart(strip: Strip, side: Held, remembered: AppSessionId | 
         panes: (both ? [panes[0], panes[1]] : [panes[0]]) as Strip['panes'], focusedPane: both ? strip.focusedPane : 0, splitRatio: strip.splitRatio,
         ...(strip.floating !== undefined && both && { floating: strip.floating }), closedTabs,
       }, () => true);
-    const widths: PanelWidths = side.panelWidths;
-    state = { ...state, spaces: new Map(state.spaces).set(key, { main, widths, panel: key === front ? panel : { ...panel, maximized: false, floating: false } }) };
-    state = settled(state, key);
+    const column = reconcileFold(strip, { main, panel: key === front ? panel : { ...panel, maximized: false, floating: false } });
+    state = settled(withRead(state, key, { ...column, widths: side.panelWidths }), key);
   }
   const order = [...new Set([sessionOfSpace(front), ...others])].filter((id): id is AppSessionId => id !== null);
-  return showing({ ...state, recent: order }, sessionOfSpace(front));
+  return visit({ ...state, recent: order }, front);
 }
 

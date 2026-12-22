@@ -80,7 +80,10 @@ export type StoredSpaces = z.infer<typeof SpacesSchema>;
 
 export const ProjectedSchema = z.strictObject({
   version: z.literal(1),
-  main: z.strictObject({ tabs: z.array(z.string()), front: z.string() }),
+  main: z.strictObject({
+    tabs: z.array(z.string()), front: z.string(),
+    files: z.record(z.string(), AppSessionIdSchema.nullable()).optional(), // the session each file tab is of, which its id does not say; absent: not compared
+  }),
   side: z.record(z.string(), z.record(z.string(), z.unknown())), // each list's tabs by id, with the params written for them (null: none)
 });
 export type Projected = z.infer<typeof ProjectedSchema>;
@@ -136,15 +139,15 @@ export function projectedOf(main: LayoutMain, lists: ReadonlyMap<string, readonl
   const entry = (refs: readonly StoredPanelTabRef[]) => Object.fromEntries(refs.map((ref) => [ref.id, params[ref.id] ?? null]));
   return {
     version: 1,
-    main: { tabs: tabsOfMain(main).map((tab) => tab.id), front: frontOfMain(main) },
+    main: { tabs: tabsOfMain(main).map((tab) => tab.id), front: frontOfMain(main), files: Object.fromEntries(tabsOfMain(main).flatMap((tab) => (tab.kind === 'file' ? [[tab.id, tab.appSessionId]] : []))) },
     side: { ...Object.fromEntries([...lists].flatMap(([key, refs]) => (refs.length === 0 ? [] : [[key, entry(refs)]]))), ...(pins.length > 0 && { [PINS]: entry(pins) }) },
   };
 }
 
 /** What the person did in the older build since `projected` was written: nothing when its keys are this build's own. */
 export interface OlderChanges {
-  main: MainTabRef[]; // main tabs opened there, in strip order
-  front: MainTabRef | null; // the tab in front there, when that changed
+  main: MainTabRef[]; // main tabs opened there, in strip order; a file opened again from another session, whose it is now, among them
+  front: MainTabRef | null; // the tab in front there, when that changed, or whose it is did
   side: Map<string, { ref: StoredPanelTabRef; params: unknown }[]>; // side tabs opened there, by list
   params: Map<string, unknown>; // tabs of this build's whose tool was taken elsewhere there (another file shown in a preview tab)
 }
@@ -173,10 +176,12 @@ export function olderChanges(projected: Projected, main: LayoutMain, lists: Read
     }
   }
   const tabs = tabsOfMain(main);
-  const front = frontOfMain(main);
+  const { files = {} } = projected.main;
+  const opened = tabs.filter((tab) => !wrote.has(tab.id) || (tab.kind === 'file' && tab.id in files && files[tab.id] !== tab.appSessionId));
+  const front = tabs.find((tab) => tab.id === frontOfMain(main)) ?? null;
   return {
-    main: tabs.filter((tab) => !wrote.has(tab.id)),
-    front: front === projected.main.front ? null : (tabs.find((tab) => tab.id === front) ?? null),
+    main: opened,
+    front: front !== null && (front.id !== projected.main.front || opened.includes(front)) ? front : null,
     side,
     params: changed,
   };

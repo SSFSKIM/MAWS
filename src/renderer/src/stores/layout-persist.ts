@@ -2,6 +2,7 @@
 // changed in one write of the file (`layout.commit`), so what is stored is always the whole of one moment: a tab is never
 // in no place, in two, or in one the older build's copy does not know of. A failed write is sent again with the next
 // change. Nothing is written before hydration.
+// A key can be written again with nothing changed (`writeAgain`), for what main does whenever it is written.
 // l1-sessions-13: main keeps awake every session `main.tabs` holds, so a session that joins it is written at once rather
 // than after the delay; one leaving waits as any change does.
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -41,17 +42,19 @@ const STORED: readonly (keyof LayoutState)[] = [
   'regions', 'shown', 'main', 'spaces', 'recent', 'mainPins', 'panelPinned', 'panelBySession', 'panelHome', 'panelActiveNoSession', 'panelParams', 'panelSurfaces', 'panelGroups', 'panelWidths', 'cardsOpen', 'destination',
 ];
 
+const running = new Map<typeof useLayout, (key: LayoutKey) => void>();
+/** Writes `key` again now, changed or not, in one write with whatever else is waiting. */
+export const writeAgain = (key: LayoutKey, store = useLayout): void => running.get(store)?.(key);
+
 export function persistLayout(client: MawsBridge, store = useLayout): () => void {
   let written = store.getState().hydrated ? storedLayout(store.getState()) : null; // hydration wrote what differed
   let open = new Set(written === null ? [] : openSessions(store.getState()));
   let timer: ReturnType<typeof setTimeout> | null = null;
   let flights = 0;
   let again = false; // a change came while a write was on its way
-  let held = new Set<LayoutKey>(); // written beside the next change, and not without one
   let flying: LayoutKey[] = []; // the keys of the write on its way: sent again beside what an unload sends, should it fail
   const marks = ({ unstored }: LayoutState) => {
-    if (unstored?.held) held = new Set(unstored.keys);
-    else for (const key of unstored?.keys ?? []) written?.set(key, UNWRITTEN);
+    for (const key of unstored?.keys ?? []) written?.set(key, UNWRITTEN);
   };
 
   const changed = (values: ReadonlyMap<LayoutKey, unknown>): Entry[] => {
@@ -60,7 +63,7 @@ export function persistLayout(client: MawsBridge, store = useLayout): () => void
     const entries = [...now, ...gone];
     if (entries.length === 0) return entries;
     const sent = new Set(entries.map(({ key }) => key));
-    return [...entries, ...[...new Set([...held, ...flying])].flatMap((key) => (sent.has(key) ? [] : [{ key, value: values.get(key) ?? null }]))];
+    return [...entries, ...flying.flatMap((key) => (sent.has(key) ? [] : [{ key, value: values.get(key) ?? null }]))];
   };
   const flush = (last = false) => {
     if (timer !== null) clearTimeout(timer);
@@ -72,7 +75,6 @@ export function persistLayout(client: MawsBridge, store = useLayout): () => void
     const entries = changed(values);
     if (entries.length === 0) return;
     written = values;
-    held = new Set();
     flights += 1;
     flying = entries.map(({ key }) => key);
     void commitLayout(client, entries).then((ok) => {
@@ -90,6 +92,11 @@ export function persistLayout(client: MawsBridge, store = useLayout): () => void
     timer = setTimeout(() => flush(), LAYOUT_WRITE_DELAY_MS);
   };
 
+  const rewrite = (key: LayoutKey) => {
+    written?.set(key, UNWRITTEN);
+    flush();
+  };
+  running.set(store, rewrite);
   marks(store.getState());
   const unsubscribe = store.subscribe((state, before) => {
     if (!state.hydrated) return;
@@ -110,6 +117,7 @@ export function persistLayout(client: MawsBridge, store = useLayout): () => void
   window.addEventListener('beforeunload', unload);
   return () => {
     unsubscribe();
+    if (running.get(store) === rewrite) running.delete(store);
     window.removeEventListener('beforeunload', unload);
     flush(true);
   };

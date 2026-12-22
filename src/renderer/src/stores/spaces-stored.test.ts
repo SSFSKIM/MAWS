@@ -104,6 +104,22 @@ describe('a layout this build wrote', () => {
     expect(wrote).toEqual([]);
   });
 
+  it.each(['shown', 'left for a session'])('the home space comes back with its tabs where they stood, %s', async (how) => {
+    const store = createLayoutStore();
+    store.setState({ hydrated: true });
+    const s = store.getState;
+    s().openTab({ kind: 'diagnostics' });
+    s().placeTab(null, artifact, { place: 'side' }, true);
+    s().placeTab(null, tool('terminal:h1'), { place: 'side' }, true);
+    s().setPanelWidth(498);
+    if (how !== 'shown') s().openSession(A);
+    const was = s();
+    expect(ids(was, HOME)).toEqual({ main: ['diagnostics'], side: [artifact.id, 'terminal:h1'] });
+    const { state, wrote } = await launch(saved(was));
+    expect(drawn(state)).toEqual(drawn(was));
+    expect([state.shown, wrote]).toEqual([was.shown, []]);
+  });
+
   it('stores what its own schemas take, under keys the layout store takes', () => {
     const file = saved(lived().getState());
     for (const key of Object.keys(file)) expect(LayoutKeySchema.safeParse(key).success, key).toBe(true);
@@ -175,6 +191,19 @@ describe('a layout this build wrote', () => {
     expect(state.recent).toEqual([A]);
   });
 
+  it('what a session that is gone left is taken out of the file with it; a value that cannot be read stays', async () => {
+    const file = saved(lived().getState());
+    const { file: after } = await launch(file, (id) => id !== A && id !== C);
+    expect(Object.keys(after).filter((key) => key.includes(A))).toEqual([]);
+    expect(Object.keys(after)).toEqual(expect.arrayContaining([`space.${B}`]));
+    // a later launch at which nothing is known of the session yet finds nothing of it
+    expect(spaceKeys((await launch(after)).state)).not.toContain(A);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const later = { version: 2, invented: true };
+    expect((await launch({ ...file, [`space.${A}`]: later, [`panel.${A}`]: later }, (id) => id !== A)).file).toMatchObject({ [`space.${A}`]: later, [`panel.${A}`]: later });
+    warn.mockRestore();
+  });
+
   it('keeps ten closed tabs a space and sixty-four sessions shown, and counts the shown space and eight others as open', () => {
     const store = createLayoutStore();
     for (let i = 0; i < RECENT_MAX + 10; i++) store.getState().openSession(at(`many-${i}` as AppSessionId));
@@ -226,6 +255,31 @@ describe('the first start over the one strip', () => {
     expect(panes(C)).toEqual([[[chatId(C)], chatId(C)]]);
     expect(stripOfSpace(state, C)!.closedTabs.map((entry) => entry.tab.id)).toEqual([`file:${M}:/r/closed.ts`]);
     expect([stripOfSpace(state, B)!.splitRatio, stripOfSpace(state, B)!.focusedPane]).toEqual([0.4, 0]);
+  });
+
+  // Expand folds the one side column with its float; a session's part of the strip without that float has nothing to fold it.
+  it.each([
+    ['folded by the floating chat', true, false],
+    ['closed by the person', undefined, true],
+  ])('a side column %s opens only if a fold closed it, in a space that does not get the float', async (_, foldedPanel, collapsed) => {
+    const both: Strip = {
+      panes: [{ tabs: [chat(A), fileTab('/r/a.ts', A)], activeTabId: chatId(A) }, { tabs: [chat(B)], activeTabId: chatId(B) }],
+      focusedPane: 0, splitRatio: 0.5, floating: { sessionTabId: chatId(B), ...(foldedPanel && { foldedPanel }) }, closedTabs: [],
+    };
+    const { state } = await launch(older({ 'main.tabs': storedMain(both), regions: { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, collapsed: true } }, [`panel.${B}`]: { tabs: [review], activeTabId: review.id } }));
+    expect(state.shown).toBe(A);
+    expect([state.main.floating, state.spaces.get(B)!.main.floating]).toEqual([undefined, undefined]);
+    expect([state.regions.panel.collapsed, state.spaces.get(B)!.panel.collapsed]).toEqual([collapsed, collapsed]);
+  });
+
+  it('a side column stays folded in the space that gets the float it is folded for', async () => {
+    const both: Strip = {
+      panes: [{ tabs: [chat(A), chat(B)], activeTabId: chatId(A) }, { tabs: [fileTab('/r/a.ts', A)], activeTabId: `file:${M}:/r/a.ts` }],
+      focusedPane: 1, splitRatio: 0.5, floating: { sessionTabId: chatId(A), foldedPanel: true }, closedTabs: [],
+    };
+    const { state } = await launch(older({ 'main.tabs': storedMain(both), regions: { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, collapsed: true } } }));
+    expect([state.shown, state.main.floating, state.regions.panel.collapsed]).toEqual([A, { sessionTabId: chatId(A), foldedPanel: true }, true]);
+    expect(state.spaces.get(B)!.panel.collapsed).toBe(false);
   });
 
   it('keeps each side list, its params and its width where they were, a session with no main tab among them', async () => {
@@ -380,6 +434,59 @@ describe('taking turns with the build before spaces', () => {
     const shown = olderLaunch(saved(was));
     shown.show(chatId(A));
     expect((await launch(shown.leaves())).state.shown).toBe(A);
+  });
+
+  it('a session opened there while the list of those shown is full takes the place of the oldest, and every start reads the list', async () => {
+    const store = createLayoutStore();
+    store.setState({ hydrated: true });
+    for (let i = 0; i < RECENT_MAX; i++) store.getState().openSession(at(`many-${i}` as AppSessionId));
+    store.getState().openSession(A);
+    store.getState().placeTab(A, tool('terminal:p1'), { place: 'side' }, true);
+    store.getState().setPanelTabPinned(A, 'terminal:p1', true);
+    const older = olderLaunch(saved(store.getState()));
+    older.openMain(chat(D) as OlderTab);
+    older.show(chatId(A));
+    const { state, file } = await launch(older.leaves());
+    expect([state.shown, state.recent.length, state.recent.at(-1)]).toEqual([A, RECENT_MAX, D]);
+    const again = await launch(file);
+    expect([again.state.recent, again.state.panelPinned.map((ref) => ref.id), again.wrote]).toEqual([state.recent, ['terminal:p1'], []]);
+  });
+
+  // That build has one tab for a file, whichever session it was opened from last.
+  it('a file of one session opened again from another there is open in both here, and the other session is shown', async () => {
+    const was = lived().getState(); // B is shown, with its file
+    const path = `file:${M}:/r/b.ts`;
+    const older = olderLaunch(saved(was));
+    older.show(chatId(A));
+    older.openMain(fileTab('/r/b.ts', A, 2) as OlderTab);
+    const next = await launch(older.leaves());
+    expect(next.state.shown).toBe(A);
+    expect(ids(next.state, A)).toEqual({ main: [...ids(was, A).main, path], side: ids(was, A).side });
+    expect(drawn(next.state)[B]).toEqual(drawn(was)[B]);
+    expect(allTabs(next.state.main).find((tab) => tab.id === path)).toEqual(fileTab('/r/b.ts', A, 2));
+    // nothing done there, nothing comes of it again
+    const again = await launch(olderLaunch(next.file).leaves());
+    expect(drawn(again.state)).toEqual(drawn(next.state));
+    // a file of the session it was already of, in front there, is this build's own tab
+    const same = olderLaunch(saved(was));
+    same.openMain(fileTab('/r/b.ts', B, 40) as OlderTab);
+    expect(drawn((await launch(same.leaves())).state)).toEqual(drawn(was));
+  });
+
+  it('a tab of no session opened there goes to the session that was in front last there', async () => {
+    const was = lived().getState();
+    const report = { ...artifact, id: `artifact:${M}:report`, artifactId: 'report' };
+    const older = olderLaunch(saved(was));
+    older.show(chatId(A));
+    older.openMain(report as OlderTab);
+    const { state } = await launch(older.leaves());
+    expect([state.shown, ids(state, A).main]).toEqual([A, [...ids(was, A).main, report.id]]);
+    expect(drawn(state)[B]).toEqual(drawn(was)[B]);
+    // this build's own tab of no session, brought in front there, is in the space it stands in
+    const back = olderLaunch(saved(was));
+    back.show(chatId(A));
+    back.show(artifact.id);
+    expect(drawn((await launch(back.leaves())).state)).toEqual(drawn(was));
   });
 
   it('a tool shown everywhere there is shown everywhere here; its preview taken to another file there keeps that file', async () => {
