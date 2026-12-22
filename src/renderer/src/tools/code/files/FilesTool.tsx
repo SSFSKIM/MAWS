@@ -318,7 +318,7 @@ function MoveToMain({ tabId }: { tabId: string }) {
   const refusal = useTransferRefusal({ to: 'tab', panelTabId: tabId });
   return (
     <NamedGlyph data-move-to-main="" label={TRANSFER_COPY.moveToMain} unavailable={refusal} onClick={() => void moveFileToMain(tabId)} className={BAR_GLYPH}>
-      <MoveToMainIcon className="size-4" />
+      <MoveToMainIcon className="size-3.5" />
     </NamedGlyph>
   );
 }
@@ -338,7 +338,7 @@ function TreeToggle({ drawn, onToggle, keepKeyboard }: { drawn: boolean; onToggl
   const label = drawn ? FILES_COPY.hideTree : FILES_COPY.showTree;
   return (
     <NamedGlyph data-files-tree-toggle="" label={label} onMouseDown={keepKeyboard ? (event) => event.preventDefault() : undefined} onClick={onToggle} className={BAR_GLYPH}>
-      <TreeIcon className="size-4" />
+      <TreeIcon className="size-3.5" />
     </NamedGlyph>
   );
 }
@@ -862,7 +862,7 @@ const UNKNOWN_SESSION = 'unknown app session';
 function RefreshButton({ refresh }: { refresh(): void }) {
   return (
     <NamedGlyph label={FILES_COPY.refresh} onClick={refresh} className={BAR_GLYPH}>
-      <RefreshIcon className="size-4" />
+      <RefreshIcon className="size-3.5" />
     </NamedGlyph>
   );
 }

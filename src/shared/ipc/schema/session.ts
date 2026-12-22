@@ -150,8 +150,10 @@ const c3Commands = {
   // engine host reads it from the start (a disk-backed session's newest, unbounded window; ignored otherwise)
   'session.events': host(input({ afterSeq: z.number().int().nullable(), limit: z.number().int().positive().nullable(), before: EventIdSchema.optional(), agentId: AgentIdSchema.optional(), seek: MessageUuidSchema.optional(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).optional(), provisional: z.literal(true).optional() }), EventsSnapshotSchema),
   // W7: `ifIdle` stops only while the process could end without losing work (`canYield`, decided in the host in the same
-  // step as the stop); otherwise nothing happens and the answer says `skipped`
-  'session.stop': host(input({ reason: z.enum(['stop', 'archive']), ifIdle: z.boolean().optional() }), z.strictObject({ exited: z.boolean(), code: z.number().int().nullable(), signal: z.string().nullable(), skipped: z.literal(true).optional() })),
+  // step as the stop); otherwise nothing happens and the answer says `skipped`. `unlessWorking`, a
+  // person's archive: stops only a process that waits for the next prompt, decided and answered alike; a message waiting
+  // in its queue holds it too, and a host of a build before it refuses the input rather than judge by less
+  'session.stop': host(input({ reason: z.enum(['stop', 'archive']), ifIdle: z.boolean().optional(), unlessWorking: z.literal(true).optional() }), z.strictObject({ exited: z.boolean(), code: z.number().int().nullable(), signal: z.string().nullable(), skipped: z.literal(true).optional() })),
   'session.pendingRequest': host(input({ requestId: RequestIdSchema }), z.strictObject({ event: SessionEventSchema.nullable() })),
   'session.catalog': host(input({}), CatalogSchema),
   // the composer: sends, the app queue, steer, interrupt, answers, `!` and `#`
@@ -545,7 +547,8 @@ const c7Events = {
 // answers synchronously only what is fast; a setup's phases stream as `session.setup` after `starting`.
 
 // What `session.archive` answers: archived, refused for a foreign holder, or (`onlyIfIdle`, the cleanup dialog's step)
-// skipped for a session live at the recheck, nothing stopped.
+// skipped for a session live at the recheck, nothing stopped. `unlessWorking`, the person's own act on one session: a
+// process that only waits is ended with it, and one with work under way, or whose work cannot be read, is skipped alike.
 // W7: `session.takeOver`'s answer. `released`: the holder exited (or already had); the resume is the renderer's next
 // `session.start`. `refused`: nothing more was done, for the reason in words.
 export const TakeOverOutcomeSchema = z.discriminatedUnion('status', [
@@ -656,7 +659,7 @@ const c10Commands = {
     owner: 'machine',
   },
   'session.archiveOlder': { input: z.strictObject({ projectId: ProjectIdSchema.nullable(), days: z.union([z.literal(7), z.literal(14), z.literal(30)]) }), output: z.strictObject({ archived: z.number().int(), skipped: z.number().int() }), owner: 'machine' },
-  'session.archive': { input: z.strictObject({ appSessionId: AppSessionIdSchema, onlyIfIdle: z.boolean().optional() }), output: ArchiveOutcomeSchema, owner: 'machine' },
+  'session.archive': { input: z.strictObject({ appSessionId: AppSessionIdSchema, onlyIfIdle: z.boolean().optional(), unlessWorking: z.literal(true).optional() }), output: ArchiveOutcomeSchema, owner: 'machine' },
   // W7 (D-12 as amended 2026-10-01): "Take over here": ends the holder the owner confirmed (`claude stop` for a `--bg`
   // job, SIGTERM to an interactive holder's verified pid) and waits for the registry to clear; on `released` the
   // renderer resumes the record with `session.start`

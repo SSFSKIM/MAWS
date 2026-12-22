@@ -29,7 +29,7 @@ export const SECTIONS = {
 } as const;
 
 export const INDEX = {
-  footer: "Stored in MAWS's own Application Support folder. Nothing here writes into ~/.claude.",
+  footer: "Stored in MAWS's own Application Support folder. Nothing here writes into ~/.claude but /complete and /snooze in terminals, once you turn them on.",
   writeFailed: (why: string) => `The setting was not saved · ${why}`,
   reading: 'Reading settings…', // the word cut (G7): the quiet spinner's name while the settings are read
   // the word cut (G1, G3): the index has no title (the Settings dialog is named) and no group headings
@@ -82,6 +82,19 @@ export const SESSIONS = {
   archive: 'Archive after', // the word cut (G98)
   archiveWas: 'Archive sessions inactive for', // a search keyword
   archiveNotes: { default: { note: 'Archived sessions can be restored from the sidebar. Pinned, live, waiting and background-running sessions stay, as do worktrees with uncommitted changes.' } },
+};
+
+// The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md): the mod in the person's own Claude Code
+const TERMINAL_ACTS_WHAT = 'In your own terminal sessions, /complete and /snooze [time] put the conversation away in MAWS. They start no turn.';
+export const TERMINAL_ACTS = {
+  label: '/complete and /snooze in terminals',
+  notes: {
+    off: { line: 'Copies the maws-triage plugin to {folder}.', note: `${TERMINAL_ACTS_WHAT} Claude Code loads the plugin in your next terminal sessions. Nothing else of yours is changed.` },
+    on: { line: 'The maws-triage plugin is in {folder}.', note: `${TERMINAL_ACTS_WHAT} Your next terminal sessions have both commands. Turning this off deletes that folder.` },
+    taken: { line: "{folder} is not MAWS's plugin, so MAWS leaves it alone.", state: true },
+    missing: { line: 'This build of MAWS does not include them.', state: true },
+  } as const,
+  failed: (why: string) => `The terminal commands were not changed: ${why}`,
 };
 
 // P4-A2 start: the launch profile every session MAWS launches runs under (settings version 17); Settings › Sessions (U11a M9)

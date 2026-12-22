@@ -144,7 +144,7 @@ function Board({ scopes, paneIndex, held }: { scopes: Record<Filter, Group[]>; p
               aria-pressed={filter === name}
               aria-label={`${name}, ${total} ${total === 1 ? 'session' : 'sessions'}`}
               onClick={() => changeFilter(name)}
-              className="flex h-8 shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-ui-sm font-medium whitespace-nowrap text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 aria-pressed:bg-bg-active aria-pressed:text-fg @[400px]/overview:px-3"
+              className="flex h-7.5 shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-ui-sm font-medium whitespace-nowrap text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 aria-pressed:bg-bg-active aria-pressed:text-fg @[400px]/overview:px-3"
             >
               {name}<span className="hidden text-fg-muted tabular-nums @[360px]/overview:inline">{total}</span>
             </button>

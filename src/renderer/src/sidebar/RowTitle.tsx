@@ -12,8 +12,9 @@ export const useOwnersLabel = (appId: AppSessionId): string | null =>
     return listed === undefined ? null : ownersLabel(listed.owners, s.member, s.members);
   });
 
-export function RowTitle({ title, owners, offline }: { title: string; owners: string | null; offline: boolean }) {
-  const tone = offline ? 'text-fg-faint' : 'text-fg';
+/** `strong`: the session needs the person. */
+export function RowTitle({ title, owners, offline, strong }: { title: string; owners: string | null; offline: boolean; strong: boolean }) {
+  const tone = `${offline ? 'text-fg-faint' : 'text-fg'} ${strong ? 'font-medium' : ''}`;
   if (owners === null) return <span data-session-title className={`min-w-0 flex-[1_1_6ch] truncate text-ui ${tone}`}>{title}</span>;
   return (
     <span className="flex min-w-0 flex-[1_1_6ch] items-center gap-[5px]">

@@ -1282,7 +1282,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
                 <span />
               </span>
             ) : (
-              <Mark className="size-4.5">
+              <Mark className="size-4">
                 <path d="M10 3v13.4M3.9 10.3l6.1 6.2 6.1-6.2" strokeWidth="2" />
               </Mark>
             )}

@@ -396,7 +396,8 @@ test('nine sessions under a memory budget: releases, the released surfaces, Send
       for (const l of released) {
         const row = await rowOf(page, ids[l]!);
         await expect(row.getByText('released', { exact: true }), `${l}'s mark`).toBeVisible();
-        await expect(row.getByRole('img', { name: 'Idle' })).toBeVisible();
+        // nothing runs in it: listed under Working, or under Needs attention while its last word is unread
+        await expect(row.getByRole('img', { name: /^(Open, nothing running|Wrote to you)$/ })).toBeVisible();
       }
       const attentionAfter = value(await invoke(page, 'attention.list', undefined));
       const notifiedAfter = (await notified(page)).length;

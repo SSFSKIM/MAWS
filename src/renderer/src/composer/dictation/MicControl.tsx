@@ -46,7 +46,7 @@ export function MicControl({ appSessionId, client = ipc }: { appSessionId: AppSe
         label={MIC}
         shortcut={micHold(chord)}
         pressed={phase !== null}
-        className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 aria-pressed:bg-bg-active ${phase ? 'text-accent' : 'text-fg-muted'}`}
+        className={`inline-flex size-7.5 shrink-0 items-center justify-center rounded-md outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 aria-pressed:bg-bg-active ${phase ? 'text-accent' : 'text-fg-muted'}`}
         onMouseDown={(event) => event.preventDefault()} // focus stays in the editor, whose caret the words go to
         onClick={toggle}
       >

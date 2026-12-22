@@ -965,6 +965,31 @@ describe('the page’s key', () => {
     expect(storedLayout(store.getState()).get('destination'), 'what the suites hold against build F: null while no page is open').toBeNull();
   });
 
+  // The build before knows the Projects page and no project's list: it reads `destination` strictly, so that key stays as
+  // it writes it, and the list has a key of its own.
+  it('a project’s list is written beside its page, whose stored form stays what the build before it reads', async () => {
+    const { store, pages, writes } = await launch({});
+    const opened = () => writes().filter((write) => write.key === 'projects.open').map((write) => write.value);
+    store.getState().openDestination({ kind: 'projects', project: 'repo:orchard' });
+    vi.advanceTimersByTime(LAYOUT_WRITE_DELAY_MS);
+    expect(pages()).toEqual([stored({ kind: 'projects' })]);
+    expect(opened()).toEqual([{ version: 1, project: 'repo:orchard' }]);
+    store.getState().openDestination({ kind: 'projects' });
+    vi.advanceTimersByTime(LAYOUT_WRITE_DELAY_MS);
+    expect(opened()).toEqual([{ version: 1, project: 'repo:orchard' }, null]);
+    expect(pages().at(-1)).toEqual(stored({ kind: 'projects' }));
+  });
+
+  it('a relaunch opens the list again, and lets one go whose page is closed', async () => {
+    const open = { version: 1, project: 'repo:orchard' };
+    const again = await launch({ destination: stored({ kind: 'projects' }), 'projects.open': open });
+    expect(again.store.getState().destination).toEqual({ kind: 'projects', project: 'repo:orchard' });
+    expect(again.writes().filter((write) => write.key === 'projects.open')).toEqual([]);
+    const closed = await launch({ 'projects.open': open });
+    expect(closed.store.getState().destination).toBeNull();
+    expect(closed.writes().filter((write) => write.key === 'projects.open')).toEqual([{ key: 'projects.open', value: null }]);
+  });
+
   it('the Settings dialog is never written', async () => {
     const { store, pages } = await launch({});
     store.getState().openSettings('voice');

@@ -12,5 +12,5 @@ export const mainOnlyCommands = ['fs.scan', 'fs.bind', 'fs.unbind', 'fs.continua
 
 export const events = [
   'fs.sessionChanged', 'fs.sessionRemoved', 'fs.holderChanged', 'fs.scanProgress', 'fs.followState',
-  'fs.subagentsChanged', 'fs.workflowChanged', 'fs.tasksChanged', 'fs.foreignWrite', 'fs.continued',
+  'fs.subagentsChanged', 'fs.workflowChanged', 'fs.tasksChanged', 'fs.foreignWrite', 'fs.continued', 'fs.heldChanged',
 ] as const;

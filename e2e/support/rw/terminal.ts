@@ -5,7 +5,7 @@ import { newEntry, record, windowRows, reconciled, olderEnd } from '../../../tes
 import { observeWitness, WitnessFault, cutAfterEntry, waitForSnapshot, type Terminal } from '../../../test/support/rw/x2';
 import { addressed } from '../address';
 import { activeMainTab } from '../shell';
-import { sidebarOf } from '../sidebar';
+import { showView, sidebarOf, waitingRow } from '../sidebar';
 import { sessionRow } from './app-session';
 import { armWake, searchEarlier, wakeCoverage } from './app-view';
 import { linkOf } from '../remote-latency-page';
@@ -384,7 +384,8 @@ function approval(page:Page,request:string) {
 async function supervise(n:Native,s:Target,kind:string) {
   const {observe:o,app:{page}} = n;
   const second = kind==='settle' && n.scene ? await n.second() : null;
-  const notice = sidebarOf(page).locator(`button[data-needs-you="${s.address}"]`);
+  await showView(page,'Attention');
+  const notice = waitingRow(page,s.address);
   if (await notice.count()) throw new Error('pre-watched request');
   const host = await n.producer.arm(n.barrier,s.engine,null);
   return observeWitness(o, host.finish, async () => {

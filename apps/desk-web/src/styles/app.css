@@ -422,9 +422,10 @@
   --text-label: var(--text-label);
   --color-bg-waiting: var(--bg-waiting);
   /* The frozen views keep inheriting their line height from text-ui and text-ui-sm, as before MAWS gave those sizes
-     1.43 and 1.4. Those fractional line boxes make the phone's composer and banners fractional in height, so the channel
-     scroller is too, and WebKit, whose scroll positions are whole pixels, can then put the column-reverse tail at -1:
-     the tail no longer reads 0 and the channel's anchoring fallback holds a reader there as scrolled back. */
+     their own (whole pixels at the desktop sizes only). Fractional line boxes make the phone's composer and banners
+     fractional in height, so the channel scroller is too, and WebKit, whose scroll positions are whole pixels, can then
+     put the column-reverse tail at -1: the tail no longer reads 0 and the channel's anchoring fallback holds a reader
+     there as scrolled back. */
   --text-ui--line-height: initial;
   --text-ui-sm--line-height: initial;
 }

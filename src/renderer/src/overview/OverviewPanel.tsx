@@ -219,10 +219,10 @@ function OverviewPanel({ bounds }: { bounds: { width: number; height: number } }
         onPointerMove={move}
         onPointerUp={end}
         onPointerCancel={end}
-        className="flex h-11 shrink-0 cursor-grab items-center gap-2 border-b border-border pr-2 pl-4 select-none active:cursor-grabbing"
+        className="flex h-10 shrink-0 cursor-grab items-center gap-2 border-b border-border pr-2 pl-4 select-none active:cursor-grabbing"
       >
         <h2 className="m-0 text-prose font-semibold text-fg">Overview</h2>
-        <NamedGlyph label="Close Overview" tip="Close" shortcut="Esc" onClick={close} className="ml-auto inline-flex size-8 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
+        <NamedGlyph label="Close Overview" tip="Close" shortcut="Esc" onClick={close} className="ml-auto inline-flex size-7 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
           <CloseIcon className="size-4" />
         </NamedGlyph>
       </div>

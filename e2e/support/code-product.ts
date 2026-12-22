@@ -7,7 +7,7 @@ import { addressed } from './address';
 import { buildCodeScratch, type CodeScratch } from './code-scratch';
 import { launchMaws, type MawsLaunch, type ShellLaunchOptions } from './launch';
 import { CHARTER } from './panel-support';
-import { sidebarOf, sidebarRow } from './sidebar';
+import { sidebarRow } from './sidebar';
 import { mainTabById, openSurface, sideColumn, surface } from './shell';
 import { storedMain, stripOf, type LayoutMain, type Strip, type TabRef } from '../../src/shared/ipc/schema/layout';
 
@@ -118,7 +118,7 @@ export async function withProduct(body: (p: Product) => Promise<void>, prepare?:
       });
     }
     // W11: the row is in its project, expanded once the stub's records are in.
-    await expect(sidebarOf(page).locator('[data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     await (await sidebarRow(page, CHARTER)).click();
     const panel = page.locator('[data-region="panel"]');
     const tab = mainTabById(page, `session:${await addressed(page, scratch.appSessionId)}`);

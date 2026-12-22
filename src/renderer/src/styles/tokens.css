@@ -9,11 +9,11 @@
   --font-ui: -apple-system, "SF Pro Text", Inter, system-ui, sans-serif;
   --font-prose: -apple-system, "SF Pro Text", Inter, system-ui, sans-serif;
   --font-mono: "SF Mono", "JetBrains Mono", Menlo, monospace;
-  --text-ui: 14px; --text-ui-sm: 13px; --text-prose: 15px; --lh-prose: 1.55; --text-code: 13px;
+  --text-ui: 13.5px; --text-ui-sm: 12.5px; --text-prose: 14.5px; --lh-prose: 1.55; --text-code: 12.5px;
   /* The width preference sets --measure. Keep writing and reading edges aligned. */
   --measure: 768px; --measure-pad: 16px; --measure-wide: calc(var(--measure) + 128px);
   --radius-sm: 7px; --radius: 10px; --radius-lg: 14px; --radius-2xl: 16px; --space: 4px;
-  --row-h: 32px; --toolbar-h: 44px; --sidebar-w: 240px; --panel-w: 380px;
+  --row-h: 30px; --toolbar-h: 44px; --sidebar-w: 240px; --panel-w: 380px;
 }
 
 :root,

@@ -7,7 +7,7 @@
 // keyboard in its row and is the row's description; its `line` stands at rest. A row whose label the cut changed keeps
 // its old label among its keywords, so the search finds it by the words it was found by.
 import type { SettingsSection } from './SettingsView';
-import { APPEARANCE, ARTIFACTS, BROWSER, BUDGET_SETTINGS, ENGINE, GATEWAY, KEYBOARD, LAUNCH_PROFILE, MAWS_TOOLS, MCP_SERVERS, NOTIFICATIONS, SESSIONS, SUPERVISOR, VOICE } from './copy';
+import { APPEARANCE, ARTIFACTS, BROWSER, BUDGET_SETTINGS, ENGINE, GATEWAY, KEYBOARD, LAUNCH_PROFILE, MAWS_TOOLS, MCP_SERVERS, NOTIFICATIONS, SESSIONS, SUPERVISOR, TERMINAL_ACTS, VOICE } from './copy';
 import { USAGE } from '../accounts/copy'; // UX wave U7b (O-47)
 
 export interface SettingsRow {
@@ -75,6 +75,7 @@ export const SETTINGS_ROWS: readonly SettingsRow[] = [
   { id: 'sessions.subagent', section: 'sessions', label: SESSIONS.subagent, states: SESSIONS.subagentNotes },
   { id: 'sessions.autoFallback', section: 'sessions', label: SESSIONS.autoFallback, states: SESSIONS.autoFallbackNotes },
   { id: 'sessions.archive', section: 'sessions', label: SESSIONS.archive, states: SESSIONS.archiveNotes, keywords: [SESSIONS.archiveWas] },
+  { id: 'sessions.terminalActs', section: 'sessions', label: TERMINAL_ACTS.label, states: TERMINAL_ACTS.notes, keywords: ['slash commands', 'plugin', 'triage'] },
 
   { id: 'gateway.defaultRoute', section: 'gateway', label: GATEWAY.defaultRoute, states: GATEWAY.defaultRouteNotes, keywords: GATEWAY_WORDS },
   { id: 'gateway.policy', section: 'gateway', label: GATEWAY.policy, states: GATEWAY.policyNotes, keywords: [...GATEWAY_WORDS, GATEWAY.policyWas] },

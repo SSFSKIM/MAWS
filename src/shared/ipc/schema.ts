@@ -71,6 +71,7 @@ import * as laneA from './schema/lane-a'; // P5 O9 M2
 import * as sheet from './schema/sheet'; // the question sheet's C3 M2
 import * as taskBoard from './schema/task-board'; // the Task Board's B3 M1
 import * as peers from './schema/peers'; // the Peers spec's M1
+import * as triage from './schema/triage'; // the attention sidebar
 import * as machineSettings from './schema/machine-settings'; // P5 O3-D
 import * as clientPort from './schema/client-port'; // P5 O3-D
 import * as render from './schema/render'; // P5 O5 M3
@@ -187,6 +188,7 @@ export const commands = {
   ...sheet.commands, // the question sheet's C3 M2
   ...taskBoard.commands, // the Task Board's B3 M1
   ...peers.commands, // the Peers spec's M1
+  ...triage.commands, // the attention sidebar
   ...machineSettings.commands, // P5 O3-D
   ...clientPort.commands, // P5 O3-D
   ...render.commands, // P5 O5 M3
@@ -251,6 +253,7 @@ export const events = {
   ...sheet.events, // the question sheet's C3 M2
   ...taskBoard.events, // the Task Board's B3 M1
   ...peers.events, // the Peers spec's M1
+  ...triage.events, // the attention sidebar
   ...machineSettings.events, // P5 O3-D
   ...clientPort.events, // P5 O3-D
   ...render.events, // P5 O5 M3
@@ -289,6 +292,7 @@ export const HOST_EVENTS = [
   'fs.tasksChanged',
   'fs.foreignWrite',
   'fs.continued', // board 940
+  'fs.heldChanged', // the attention sidebar: how a session a terminal or a job holds stands
   'plugins.operation',
   'plugins.changed',
   'maws.pane.show',
@@ -336,6 +340,7 @@ export const MACHINE_EVENTS = [
   'sheet.changed', // the question sheet's C3 M2: a record under the sminos home appeared, changed or went (the spine's sheet service)
   'taskBoard.changed', // the Task Board's B3 M1: the board's state moved (the spine's watch of the store's stamp)
   'peers.listingChanged', // the Peers spec's M1: a read of the machine's listing ended changed (the spine's listing service), main's alone
+  'triage.changed', // the attention sidebar: what the person did with a session last (the spine's triage service)
 ] as const satisfies readonly EventName[];
 export type CommandInput<N extends CommandName> = z.input<(typeof commands)[N]['input']>;
 export type CommandOutput<N extends CommandName> = z.output<(typeof commands)[N]['output']>;

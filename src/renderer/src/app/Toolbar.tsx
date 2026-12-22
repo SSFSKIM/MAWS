@@ -30,6 +30,8 @@ import { NamedGlyph } from '../ui/glyph';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { DESTINATION } from '../destination/copy';
 import { PAGE_TITLE_ID } from '../destination/DestinationPage';
+import { ProjectTitle } from '../projects/ProjectTitle';
+import type { GroupKey } from '../triage/places';
 import { useShellGeometry, useShellView } from './shell-view';
 import { useZoom } from '../stores/zoom'; // UX wave U6b-5b
 import { useSlot } from './slots';
@@ -148,7 +150,7 @@ export function Toolbar() {
             onClick={() => useLayout.getState().setOverviewOpen(!overviewOpen)}
             className={namedOverview ? 'relative w-auto! gap-1 px-1 text-ui-sm font-medium' : 'relative'}
           >
-            {showBoard && <OverviewIcon className="size-[18px]" />}
+            {showBoard && <OverviewIcon className="size-4" />}
             {namedOverview && <span aria-hidden>Overview</span>}
             {waiting > 0 && (
               <span aria-hidden data-tone={tone} className={`inline-flex min-w-4 items-center justify-center rounded-full px-1 text-ui-sm leading-4 tabular-nums ${namedOverview ? 'bg-bg-active' : 'absolute -right-1.5 -bottom-1 bg-bg-raised'} ${WAITING_TONE_CLASS[tone]}`}>
@@ -177,6 +179,7 @@ export function Toolbar() {
 // UX wave U7b: Back and the page's name; Back leaves the page (U6b's history takes it over when it lands). Every page
 // draws its name, which labels the page's region (the owner's ruling of 2026-12-22, over the word cut's W6).
 function PageTitle({ destination }: { destination: Destination }) {
+  if (destination.kind === 'projects' && destination.project !== undefined) return <ProjectTitle project={destination.project as GroupKey} headingId={PAGE_TITLE_ID} />;
   const name = DESTINATION.names[destination.kind];
   return (
     <div data-page-title className="flex min-w-0 shrink items-center gap-1 pr-2">

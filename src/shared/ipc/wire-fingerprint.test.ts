@@ -35,6 +35,7 @@ describe('HOST_EVENTS', () => {
         'fs.tasksChanged',
         'fs.foreignWrite',
         'fs.continued', // board 940: the registry's word that a session continues in its successor
+        'fs.heldChanged', // the attention sidebar
         'plugins.operation',
         'plugins.changed',
         'maws.pane.show',

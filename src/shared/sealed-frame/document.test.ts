@@ -43,14 +43,14 @@ describe('sealedDocument (§36)', () => {
   });
 
   it('writes no variable and no font whose value breaks its form', () => {
-    const broken = ['', 'a'.repeat(65), 'red; } </style><script>alert(1)</script>', 'url(https://example.com/x)', 'red\n', 'red;', '{', 'a\\b', 'x<y'];
+    const broken = ['', 'a'.repeat(129), 'red; } </style><script>alert(1)</script>', 'url(https://example.com/x)', 'red\n', 'red;', '{', 'a\\b', 'x<y'];
     for (const value of broken) {
       const document = sealedDocument(BLOCK, { ...THEME, font: value, vars: { ...THEME.vars, '--accent': value } }, 1);
       expect(document, JSON.stringify(value)).not.toContain('--accent:');
       expect(document, JSON.stringify(value)).not.toContain('font:');
       expect(document, JSON.stringify(value)).toContain(`--fg: ${THEME.vars['--fg']};`);
     }
-    const longest = 'a'.repeat(64);
+    const longest = 'a'.repeat(128);
     expect(sealedDocument(BLOCK, { ...THEME, vars: { ...THEME.vars, '--accent': longest } }, 1)).toContain(`--accent: ${longest};`);
   });
 

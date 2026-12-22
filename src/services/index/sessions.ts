@@ -28,6 +28,7 @@ import type { LaunchedBy, Lineage, SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
 import { inChatFolder } from '@shared/machine/chat-folder';
 import { branchName } from '@shared/sessions/branch';
+import { isNoContent } from '@shared/wire/transcript';
 import type { Holder, TranscriptSummary } from '@shared/wire/store';
 import type { Db, Value } from './db';
 import { NOT_CLEARED } from './drafts';
@@ -39,6 +40,7 @@ import { planPromptOpened } from '@shared/engine/host-prompts'; // ticket 733a
 import { locate, type ProjectStore } from './projects';
 import { FolderReads, factsOf, folderColumns } from './folder-facts'; // UX wave U8c-2
 import { MawsToolSetSchema, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
+import { PERSON_FACTS_VERSION, PersonFactsSchema, type HeldState, type PersonFacts } from '@shared/triage/facts';
 
 const FOLDERLESS_RESCAN_KEY = 'folderlessRescan'; // rescanFolderlessOnce
 const CONTINUATION_RESCAN_KEY = 'continuationRescan'; // board 940: rescanForContinuationsOnce
@@ -103,6 +105,7 @@ interface SessionRow {
   launch_folder?: string | null;
   agent_folder?: string | null;
   maws_tools?: string | null; // board ticket 421 (an added column): the set of MAWS's tools its launch served, JSON; null at the full set
+  person_facts?: string | null; // an added column: `PersonFacts` with the size and mtime it was read at, JSON
   described_session_id?: string | null; // board 940 (an added column): the transcript the facts describe, while not the engine id's
 }
 
@@ -189,6 +192,7 @@ export interface Binding {
   appSessionId: AppSessionId;
   size: number | null;
   mtimeMs: number | null;
+  facts: boolean; // the row holds the person's facts, by the current rule, of the transcript as it holds it
   runsAs: SessionId | null;
   earlier: SessionId[];
 }
@@ -278,7 +282,8 @@ function titleOf(row: SessionRow): SessionRecord['title'] {
   return { text: '', source: 'none' };
 }
 
-function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = []): SessionRecord {
+function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = [], held?: HeldState): SessionRecord {
+  const holder = JSON.parse(row.holder) as Holder;
   return {
     appId: row.app_id as AppSessionId,
     engineSessionId: row.engine_session_id as SessionId | null,
@@ -290,7 +295,7 @@ function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = []): Se
     title: titleOf(row),
     pinned: row.pinned === 1,
     archived: row.archived === 1,
-    holder: JSON.parse(row.holder) as Holder,
+    holder,
     lastSeen: { messageUuid: row.last_seen_uuid as MessageUuid | null, at: row.last_seen_at },
     unread: row.unread === 1,
     engineVersion: row.engine_version,
@@ -307,6 +312,8 @@ function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = []): Se
     ...mawsToolsOfRow(row), // board ticket 421
     ...factsOf(row), // UX wave U8c-2: each fact only while its stamp is the row's size and mtime
     ...(continuedFrom.length > 0 && { continuedFrom: [...continuedFrom] }), // board 940
+    ...personOf(row),
+    ...(held !== undefined && (holder.kind === 'terminal' || holder.kind === 'background_job') && { held }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -339,9 +346,19 @@ function readAs(record: SessionRecord, state: ReaderRow = UNSEEN): SessionRecord
   return { ...record, pinned: state.pinned === 1, lastSeen: { messageUuid: state.last_seen_uuid as MessageUuid | null, at: state.last_seen_at }, unread: state.unread === 1 };
 }
 
+// The facts of the person a row holds, while they are of the transcript as the row has it.
+function personOf(row: Pick<SessionRow, 'person_facts' | 'transcript_size' | 'transcript_mtime_ms'>): { person?: PersonFacts } {
+  if (typeof row.person_facts !== 'string') return {};
+  const stored = JSON.parse(row.person_facts) as { size?: unknown; mtimeMs?: unknown; person?: unknown };
+  if (stored.size !== row.transcript_size || stored.mtimeMs !== row.transcript_mtime_ms) return {};
+  const parsed = PersonFactsSchema.safeParse(stored.person);
+  return parsed.success ? { person: parsed.data } : {};
+}
+
 export class SessionStore {
   private readonly changeListeners = new Set<(record: SessionRecord, cause: ChangeCause, revision: number) => void>();
   private readonly bindingListeners = new Set<(change: BindingChange) => void>();
+  private readonly held = new Map<SessionId, HeldState>(); // by engine id, as its process said last; the host says it again at each start
   private readonly removed = new Map<string, SessionRecord>(); // the last record of a row deleted in the open transaction
 
   constructor(
@@ -355,7 +372,7 @@ export class SessionStore {
   list(opts: { includeArchived?: boolean } = {}, reader: Reader = 'owner'): SessionRecord[] {
     const where = opts.includeArchived ? '' : 'WHERE archived = 0';
     const chains = this.chains(); // board 940: one read per listing
-    const records = this.db.all<SessionRow>(`SELECT * FROM sessions ${where} ORDER BY last_record_at DESC, created_at DESC`).map((row) => toRecord(row, chains.get(row.app_id)));
+    const records = this.db.all<SessionRow>(`SELECT * FROM sessions ${where} ORDER BY last_record_at DESC, created_at DESC`).map((row) => toRecord(row, chains.get(row.app_id), this.heldOf(row)));
     if (reader === 'owner') return records;
     const states = new Map(this.db.all<ReaderRow & { app_session_id: string }>('SELECT * FROM reader_state WHERE member = ?', reader).map((row) => [row.app_session_id, row]));
     return records.map((record) => readAs(record, states.get(record.appId)));
@@ -405,8 +422,8 @@ export class SessionStore {
     this.rescanFolderlessOnce();
     const chains = this.chains();
     return this.db
-      .all<{ engine_session_id: string; described_session_id: string | null; app_id: string; transcript_path: string | null; transcript_size: number | null; transcript_mtime_ms: number | null }>(
-        "SELECT engine_session_id, described_session_id, app_id, transcript_path, transcript_size, transcript_mtime_ms FROM sessions WHERE engine_session_id IS NOT NULL AND kind = 'engine'",
+      .all<{ engine_session_id: string; described_session_id: string | null; app_id: string; transcript_path: string | null; transcript_size: number | null; transcript_mtime_ms: number | null; person_facts?: string | null }>(
+        "SELECT engine_session_id, described_session_id, app_id, transcript_path, transcript_size, transcript_mtime_ms, person_facts FROM sessions WHERE engine_session_id IS NOT NULL AND kind = 'engine'",
       )
       .map((row) => {
         const sessionId = (row.described_session_id ?? row.engine_session_id) as SessionId;
@@ -415,6 +432,7 @@ export class SessionStore {
           appSessionId: row.app_id as AppSessionId,
           size: row.transcript_path === null ? null : row.transcript_size,
           mtimeMs: row.transcript_path === null ? null : row.transcript_mtime_ms,
+          facts: personOf(row).person?.v === PERSON_FACTS_VERSION,
           runsAs: runsAsOf(row),
           earlier: (chains.get(row.app_id) ?? []).filter((id) => id !== sessionId),
         };
@@ -480,12 +498,17 @@ export class SessionStore {
       // its next summary is read again, its size not stored (the panel's scalpel-4#5)
       if (phase2 && !summary.hasMessages) return { ignored: true as const };
       let split: TranscriptSummary | null = null; // the old transcript's summary, when the roots say Y does not repeat it
+      let earlier: EntryRow[] = [];
       if (existing !== null && phase2) {
         const previous = existing.summary === null ? null : (JSON.parse(existing.summary) as TranscriptSummary);
         const path = this.path(existing);
         if (existing.root_uuid !== null && summary.rootUuid !== null && existing.root_uuid !== summary.rootUuid) {
           // §3, "The check": Y does not repeat X's history, so the two are kept apart, which is `/clear`'s outcome
           for (const entry of path) this.db.run("UPDATE session_continuations SET state = 'apart', app_id = NULL WHERE engine_session_id = ? AND successor = ?", entry.engine_session_id, entry.successor);
+          // Earlier confirmed moves belong to the history, not to this unrelated successor. Detach them before
+          // deriving either record, so neither its facts nor later hand-overs cross the split.
+          earlier = this.db.all<EntryRow>("SELECT * FROM session_continuations WHERE app_id = ? AND state = 'joined'", existing.app_id);
+          if (earlier.length) this.db.run("DELETE FROM session_continuations WHERE app_id = ? AND state = 'joined'", existing.app_id);
           split = previous;
         } else if (previous !== null && path.length > 0) this.keepSummary(path[0], previous);
       }
@@ -522,13 +545,15 @@ export class SessionStore {
             };
       // Board 940 (§3, "The first prompt and the titles", "The family"): carried across on a continued row
       const carried = existing !== null && this.hasJoined(existing.app_id);
+      // an older build could take the engine's word for a message with no content as the first prompt: it is none
+      const heldPrompt = isNoContent(existing?.first_prompt) ? null : (existing?.first_prompt ?? null);
       const facts: Record<string, Value> = {
         ...located,
         branch,
         custom_title: summary.customTitle,
         ai_title: summary.aiTitle,
         // W11 (I1): a summary read before the first prompt reached the file keeps the prompt seeded at launch
-        first_prompt: summary.firstPrompt ?? existing?.first_prompt ?? null,
+        first_prompt: summary.firstPrompt ?? heldPrompt,
         engine_version: summary.engineVersion ?? existing?.engine_version ?? null,
         transcript_path: summary.transcriptPath,
         transcript_size: summary.size,
@@ -537,12 +562,13 @@ export class SessionStore {
         last_record_at: summary.lastRecordAt,
         last_assistant_text: summary.lastAssistantText,
         summary: JSON.stringify(summary),
+        person_facts: summary.person === undefined ? null : JSON.stringify({ size: stored.size, mtimeMs: stored.mtimeMs, person: summary.person }),
         root_uuid: summary.rootUuid ?? null, // E3 (A-16)
         transcript_birthtime_ms: summary.birthtimeMs ?? null, // E3
         ...(phase2 && { described_session_id: null }), // board 940: the row describes its own engine session again
       };
       if (carried && existing !== null) {
-        facts.first_prompt = existing.first_prompt ?? summary.firstPrompt ?? null;
+        facts.first_prompt = heldPrompt ?? summary.firstPrompt;
         facts.custom_title = summary.customTitle ?? existing.custom_title;
         facts.ai_title = summary.aiTitle ?? existing.ai_title;
         facts.root_uuid = existing.root_uuid ?? summary.rootUuid ?? null;
@@ -583,7 +609,10 @@ export class SessionStore {
       if (phase2) this.bindingChanged(appId); // board 940: the binding moves to the successor's transcript
       if (projectId !== null && existing.project_id !== projectId) this.projects.sessionJoined(projectId); // the project registry
       this.refoldFamilyOf(existing, family); // E3
-      if (split !== null) this.applySummary(split); // board 940: the old transcript is a row of its own
+      if (split !== null) {
+        const history = this.applySummary(split);
+        if ('record' in history) for (const edge of earlier) this.db.insert('session_continuations', { ...edge, app_id: history.record.appId });
+      }
       return { record: this.requireRecord(appId), created: false, advanced };
     });
   }
@@ -615,6 +644,17 @@ export class SessionStore {
       const next = (JSON.parse(existing.holder) as Holder).kind === 'self' ? contested(holder) : holder;
       if (this.write(existing, { holder: JSON.stringify(next) })) this.changed(appId, 'holder');
       return this.requireRecord(appId);
+    });
+  }
+
+  // How a session held elsewhere stands, in its process's own word (`fs.heldChanged`); null once nothing holds it.
+  setHeld(sessionId: SessionId, held: HeldState | null): void {
+    if (JSON.stringify(this.held.get(sessionId) ?? null) === JSON.stringify(held)) return;
+    if (held === null) this.held.delete(sessionId);
+    else this.held.set(sessionId, held);
+    this.db.transaction(() => {
+      const existing = this.db.get<{ app_id: AppSessionId }>('SELECT app_id FROM sessions WHERE engine_session_id = ?', sessionId);
+      if (existing) this.changed(existing.app_id, 'holder');
     });
   }
 
@@ -1148,7 +1188,11 @@ export class SessionStore {
   }
 
   private record(row: SessionRow): SessionRecord {
-    return toRecord(row, this.chains(row.app_id).get(row.app_id));
+    return toRecord(row, this.chains(row.app_id).get(row.app_id), this.heldOf(row));
+  }
+
+  private heldOf(row: SessionRow): HeldState | undefined {
+    return row.engine_session_id === null ? undefined : this.held.get(row.engine_session_id as SessionId);
   }
 
   // Each row's `continuedFrom`: its joined edges' old ids, an id before its successor where both are among them, else in
