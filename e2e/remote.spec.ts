@@ -855,7 +855,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       // the lower group's, and Files, the tab it left, is in view above it
       await moveSideTab(page, 'Source control', 'below');
       await expect(sideGroup(page, 'lower')).toHaveAttribute('aria-label', 'Source control');
-      await expect(sideGroup(page, 'upper')).toHaveAttribute('aria-label', 'Files');
+      await expect(sideGroup(page, 'upper'), 'the Files tab, named by the file beside its tree').toHaveAttribute('aria-label', NOTES);
       await expect(scm.locator('[data-scm-where-branch]'), `B's repository in A's Source control page\n${mainSaid(page)}`).toHaveText('⎇ main', { timeout: 60_000 });
       await expect(scm.locator('[data-scm-where]'), 'the page names B').toContainText(B_NAME);
       await expect(uncommittedCount, 'the saved file is a change in B’s status').toHaveText('1', { timeout: 60_000 });
