@@ -751,7 +751,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     expect(deltas.map((e) => e.textDelta), `the reply streamed to A as its deltas\n${said()}`).toEqual(SECOND_DELTAS);
     await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
     await scene.sminos.list({ ...listing, state: 'idle' }); // the turn over, restated idle
-    await expect(row.getByRole('img', { name: 'Idle', exact: true }), `B's row reads Idle once its listing does\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
+    await expect(row.getByRole('img', { name: 'Open, nothing running', exact: true }), `B's row says nothing runs once its listing does\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
 
     // A permission B's engine asks for, answered in A's pane: the replay goes on only on the `allow` it holds at.
     await composerOf(page).click();
