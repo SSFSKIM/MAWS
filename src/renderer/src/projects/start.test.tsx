@@ -144,7 +144,7 @@ it('a start that needs an answer waits beside another project’s list or the gr
   await waitFor(() => expect(fake.pending('session.start')).toBe(1));
   act(() => useLayout.getState().openDestination({ kind: 'projects', project: 'another' }));
   await act(() => fake.reply('session.start', { status: 'needs_trust', appSessionId: ID, trust: trustState() }));
-  await waitFor(() => expect(tabs()).toBe(1));
+  await waitFor(() => expect(useLayout.getState().spaces.has(CHAT), 'its chat has its space, not shown').toBe(true));
   expect(useLayout.getState().destination).toEqual({ kind: 'projects', project: 'another' });
 });
 
@@ -153,7 +153,7 @@ it('a start that is refused leaves the person on the grid they went to', async (
   await waitFor(() => expect(fake.pending('session.start')).toBe(1));
   act(() => useLayout.getState().openDestination({ kind: 'projects' }));
   await act(() => fake.reply('session.start', { status: 'missing_directory', appSessionId: ID, directory: '/Users/me/code/orchard' }));
-  await waitFor(() => expect([tabs(), words()]).toEqual([1, 'Fix the header']));
+  await waitFor(() => expect([useLayout.getState().spaces.has(CHAT), words()]).toEqual([true, 'Fix the header']));
   expect(useLayout.getState().destination).toEqual({ kind: 'projects' });
 });
 
