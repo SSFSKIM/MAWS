@@ -29,6 +29,7 @@ import type { StdinFrame } from '@shared/wire/frames';
 import type { JournalRow } from '@shared/wire/journal';
 import { requestClassOf } from './controls';
 import { TransportClosed, type EngineTransport, type StderrItem, type TransportItem } from './transport';
+import { withheldRequest } from './withheld';
 
 export const PRELUDE_SUBTYPES: ReadonlySet<string> = new Set(['initialize', 'get_status']);
 export const SURFACE_READ_SUBTYPES: ReadonlySet<string> = new Set(['ui_attach', 'ui_detach', 'ui_render', 'ui_panes', 'ui_focus', 'ui_scroll', 'ui_pane_show', 'ui_pane_focus', 'ui_prompt_edit']); // R2
@@ -83,7 +84,11 @@ function sameControl(recorded: Frame, written: Frame): boolean {
 // freshly minted envelope id is excluded. Responses retain the existing id/behavior contract. Optional undefined properties do not travel over JSON stdin.
 function matches(recorded: Frame, written: Frame, idMap: ReadonlyMap<string, string> = new Map()): boolean {
   if (recorded.type !== written.type) return false;
-  if (recorded.type === 'control_request') return isDeepStrictEqual(rewriteIds((recorded as ControlRequest).request, idMap), JSON.parse(JSON.stringify((written as ControlRequest).request)));
+  if (recorded.type === 'control_request') {
+    const asked = rewriteIds((recorded as ControlRequest).request, idMap);
+    const now = JSON.parse(JSON.stringify((written as ControlRequest).request));
+    return isDeepStrictEqual(asked, now) || isDeepStrictEqual(asked, withheldRequest(now)); // a journal holds no typed text (the mod client repair's U2)
+  }
   if (recorded.type === 'control_response') {
     const a = (recorded as ControlResponse).response;
     const b = (written as ControlResponse).response;

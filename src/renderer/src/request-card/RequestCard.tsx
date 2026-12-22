@@ -257,7 +257,7 @@ function RequestCardFor(props: RequestCardProps) {
       appSessionId={item.appSessionId}
       component="AskUserQuestion"
       instanceId={request.toolUseId}
-      props={{ tool: 'AskUserQuestion', questions: engineQuestionsOf(request.questions) }}
+      props={{ tool: 'AskUserQuestion', tool_use_id: request.toolUseId, questions: engineQuestionsOf(request.questions) }}
       enabled={waits(item)}
     >
       {(rewritten, { concealed }) => native({ ...request, questions: nativeQuestionsOf(rewritten.questions)! }, concealed)}

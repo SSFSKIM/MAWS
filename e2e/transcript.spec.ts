@@ -3250,7 +3250,7 @@ async function surfaceReplay(fixture: string | ((root: string) => string), body:
     await beforeLaunch?.(pane);
     if (attached) {
       await launchReady(page, id, replayPath, { cwd: repo, ...(seed ? { resume: { sessionId: engineId as never, fork: false } } : {}) });
-      await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).uiSurface).toEqual({ clientId: 'maws-main' });
+      await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).uiSurface).toMatchObject({ clientId: 'maws-main' });
     }
     await body({ page, id, pane, userData: maws.userData });
     expect(maws.consoleErrors()).toEqual([]);

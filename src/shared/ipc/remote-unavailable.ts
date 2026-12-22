@@ -71,6 +71,14 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
   'session.ui.close': notYet('mod surfaces'),
   'session.ui.promptEdit': notYet('mod surfaces'),
   'session.ui.answer': notYet('mod surfaces'),
+  'session.ui.held': notYet('mod surfaces'), // the mod client repair's U2, to `clientFault`
+  'session.ui.claimNotification': notYet('mod surfaces'),
+  'session.ui.reply': notYet('mod surfaces'),
+  'session.ui.draftEdit': notYet('mod surfaces'),
+  'session.ui.clientModule': notYet('mod surfaces'),
+  'session.ui.clientPress': notYet('mod surfaces'),
+  'session.ui.clientMessage': notYet('mod surfaces'),
+  'session.ui.clientFault': notYet('mod surfaces'),
   // on the asking client
   'files.openExternal': notYet('opening a file there; open a copy here instead'),
   'files.reveal': notYet('showing a file in that machine’s Finder'),

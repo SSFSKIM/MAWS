@@ -22,7 +22,7 @@ import type { CronRecord, QueueEntry, QueueState, SendContent, SessionStateStore
 import type { RelayHealth } from '@shared/engine/relay-health';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { legacyRouteOf, type ObservedRoute } from '@shared/engine/route'; // P5 O7 M9
-import type { SurfaceAnswer } from '@shared/engine/surface'; // R2
+import { RENDER_SITE_ONLY, type SurfaceAnswer, type SurfaceReply } from '@shared/engine/surface'; // R2
 import { HookCallbackRequestSchema, ReloadPluginsResponseSchema, type GetStatusResponse, type InterruptResponse, type McpStatusResponse, type ReloadPluginsResponse } from '@shared/wire/control';
 import type { ControlRequestFrame } from '@shared/wire/frames';
 import type { JournalDirection, JournalRow } from '@shared/wire/journal';
@@ -58,7 +58,8 @@ import { LADDER_MS, TerminationLadder, type ExitReason, type ExitSummary, type S
 import { isPermissionMode, SessionStatusTracker, type Catalog, type McpAsk, type TrackedStatus } from './session-status';
 import { SESSION_START_HOOK_MS, sessionStartHookMs } from './session-start-hooks';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
-import { SessionSurface } from './surface'; // R2
+import { SessionSurface, type SurfacePush } from './surface'; // R2
+import { WithheldText } from './withheld'; // the mod client repair's U2
 // E1 start (E11: the wiring in session-maws.ts)
 import type { MawsArtifactCapturedResult, MawsArtifactExportAnswer, MawsDownloadRecorded, MawsPaneAnswerResult } from '@shared/ipc/schema/maws';
 import type { PendingAsk } from '@shared/maws/ask';
@@ -251,6 +252,7 @@ interface SessionListeners {
   models: (models: unknown[]) => void; // C10: the initialize response's model list, for the catalogue cache
   delivery: () => void; // P5 O16 M3c fix wave 2 (D63): the calls in flight through delivery, or the first one's tool, changed
   checkpoint: (checkpoint: Checkpoint) => void; // P5 O15 M2b (§L): the live normaliser's state at a boundary row, and where that row ends
+  surface: (push: SurfacePush) => void; // the mod client repair's U2: the engine's pushes to its surface no X1 event carries
 }
 // E1, E2: paneShow, artifactCapture; P3-A M7: artifactExport (session-maws.ts)
 type Listeners = SessionListeners & MawsListeners;
@@ -277,6 +279,7 @@ export class EngineSession {
   private readonly compat = new EngineCompatWatch(); // W13: one notice per session process
   private readonly modFloor = new ModFloorWatch(); // board ticket 1115: one notice per session process
   readonly surface: SessionSurface; // R2: the remote surface MAWS attaches as
+  private readonly withheld = new WithheldText(); // the mod client repair's U2: what a person typed never reaches the journal
   private readonly maws: SessionMaws; // E1: the `maws` tool server, its bridges and the asks (session-maws.ts)
   private readonly observed: ObservedFactsRecorder | null; // P2-A (X17)
   readonly sideQuestions = new SideQuestionLog(); // E3: this process's `/btw` exchanges (host memory, X13)
@@ -285,7 +288,7 @@ export class EngineSession {
   private loadedPlugins: ReadonlySet<string> | null = null;
   private readonly reconnect: boolean;
   private readonly log: (message: string) => void;
-  private readonly listeners: { [K in keyof Listeners]: Set<Listeners[K]> } = { events: new Set(), status: new Set(), brokerItems: new Set(), queue: new Set(), exited: new Set(), catalog: new Set() /* C7 */, models: new Set() /* C10 */, delivery: new Set() /* P5 O16 M3c fix wave 2 */, checkpoint: new Set() /* P5 O15 M2b */, paneShow: new Set() /* E1 */, artifactCapture: new Set() /* E2 */, artifactExport: new Set() /* P3-A M7 */ };
+  private readonly listeners: { [K in keyof Listeners]: Set<Listeners[K]> } = { events: new Set(), status: new Set(), brokerItems: new Set(), queue: new Set(), exited: new Set(), catalog: new Set() /* C7 */, models: new Set() /* C10 */, delivery: new Set() /* P5 O16 M3c fix wave 2 */, checkpoint: new Set() /* P5 O15 M2b */, surface: new Set() /* the mod client repair's U2 */, paneShow: new Set() /* E1 */, artifactCapture: new Set() /* E2 */, artifactExport: new Set() /* P3-A M7 */ };
   private readonly pendingWarnings: NormalizerWarning[] = [];
   private liveCheckpoints = true; // P5 O15 M2b (Decision Log 30): false from the first engine line whose numbers the journal writes otherwise
   private readonly stderrTail: string[] = [];
@@ -450,7 +453,7 @@ export class EngineSession {
       this.touch();
       return {};
     });
-    this.surface = new SessionSurface({ log: this.log, touch: () => this.touch() }); // R2
+    this.surface = new SessionSurface({ log: this.log, touch: () => this.touch(), push: (push) => this.emit('surface', push) }); // R2
     // E1: served from construction on, since the engine's MCP handshake begins before initialize is answered (E0a Q1)
     this.maws = new SessionMaws({
       appSessionId: opts.spec.appSessionId, appVersion: opts.appVersion, appAttached: opts.appAttached, rendersAnswered: opts.rendersAnswered /* P5 O5 M4 */, artifactScope: opts.artifactScope /* P2-E1 */, artifacts: opts.artifacts /* P3-A */, datasetRefresh: opts.datasetRefresh /* E3 */,
@@ -712,6 +715,9 @@ export class EngineSession {
   // R2: the renderer's answer to one of the engine's requests to the surface (`session.ui.answer`).
   answerSurface(requestId: RequestId, answer: SurfaceAnswer): Promise<'delivered' | 'not_pending'> {
     return this.surface.answer(requestId, answer, this.respond);
+  }
+  replySurface(requestId: RequestId, reply: SurfaceReply): Promise<'delivered' | 'not_pending'> {
+    return this.surface.reply(requestId, reply, this.respond);
   }
 
   private readonly respond = (requestId: RequestId, response: unknown, opts?: WriteOptions): Promise<void> => (this.client ? this.client.respond(requestId, response, opts) : Promise.reject(new Error('no engine process')));
@@ -1208,7 +1214,7 @@ export class EngineSession {
       journalPath: this.journal.path, hostHooks: this.hooks.ids(), lastEventSeq: this.lastEventSeq,
       trust: { attested: this.spec.trust !== null, recorded: this.trustRecorded }, // C10
       work: { ...tracked.work, descendants: this.transport?.pid == null ? 0 : this.descendants }, kept: this.kept, // P5 O2 M2; O16 M5: descendants
-      ...(this.surface.attached && { uiSurface: { clientId: this.surface.clientId } }), // R2
+      ...(this.surface.attached && { uiSurface: { clientId: this.surface.clientId, places: [...RENDER_SITE_ONLY], textWithheld: true as const } }), // R2; the mod client repair's U2
       ...(tracked.published && { published: tracked.published }), // P5 E312
       ...(this.reapView && { reap: { ...this.reapView } }), // O16 M5
       holder: this.holderStatus(), // P5 O16 M2
@@ -1232,7 +1238,7 @@ export class EngineSession {
     if (this.journalClosed) throw new JournalClosed(`${direction} row`);
     let row: JournalRow;
     try {
-      row = this.journal.row(direction, frame);
+      row = this.journal.row(direction, this.withheld.row(direction, frame)); // the mod client repair's U2: from here on, the events included, only what the row holds
     } catch (error) {
       throw new JournalWriteFailed(error);
     }
@@ -1909,6 +1915,8 @@ export class EngineSession {
         case 'ui_prompt_read':
         case 'ui_prompt_fill':
         case 'ui_prompt_suggest':
+        case 'ui_read_selection': // the mod client repair's U2, with `ui_view`
+        case 'ui_view':
           break; // the handshake's surface attach re-attaches the surface, as after a system/init
         default:
           client.respondError(requestId, `MAWS does not handle ${req.request.subtype}`).catch((error: unknown) => this.log(`error answer not written: ${messageOf(error)}`));
@@ -2164,6 +2172,7 @@ export class EngineSession {
       this.bashMode.observe(item.frame);
       this.observeReloadAnswer(frame); // board ticket 1120: before `observe` settles the request it answers
       this.client?.observe(item.frame);
+      if (!this.hidden) this.surface.observe(frame); // the mod client repair's U2
       this.touch();
     } catch (error) {
       if (error instanceof JournalWriteFailed) this.inboundJournalFailed(error);
@@ -2340,6 +2349,8 @@ export class EngineSession {
       case 'ui_prompt_read':
       case 'ui_prompt_fill':
       case 'ui_prompt_suggest':
+      case 'ui_read_selection': // the mod client repair's U2, with `ui_view`
+      case 'ui_view':
         // ticket 851 (D2): a hidden row's are answered here at once, as no window took them; nothing is forwarded
         if (this.hidden) this.surface.refuse(req, this.respond);
         else this.surface.accept(req, this.respond);
@@ -2397,7 +2408,9 @@ export class EngineSession {
     this.maws.observe(events); // P4-A2 (X35): every lane's, an artifact call shown as its input streams
     for (const event of events) {
       if (event.parentToolUseId !== null) continue;
-      if (event.kind === 'turn.started') {
+      if (event.kind === 'boundary.reset') {
+        this.surface.conversationReset(); // the mod client repair's U2
+      } else if (event.kind === 'turn.started') {
         this.tracker.turnStarted(event.id, event.at);
       } else if (event.kind === 'turn.ended' && !event.isEchoReceipt) {
         this.tracker.turnEnded(); // P5 O2 M2: the work state's turn edge

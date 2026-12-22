@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { SURFACE_SUPPORT } from '@shared/engine/surface';
 import { contrastRatio, flatten } from '@artifacts/design-system/color';
 import { MOD } from '../../../../test/support/mod-colours';
 import { isColor, Look, rgbOf, THEME } from './color';
@@ -68,6 +69,10 @@ describe('a mod’s layout as CSS', () => {
     const scroll = { overflowX: 'scroll' };
     expect(boxStyle(scroll, PAGE, look)).toMatchObject({ overflowX: 'auto', maxWidth: '100%' });
     expect(textStyle({}, paperIn(scroll, PAGE, look), look)).toMatchObject({ whiteSpace: 'pre', minWidth: 'max-content' });
+  });
+  it('offsets a Box by part of a cell, as the attach says it does', () => {
+    expect(boxStyle({ position: 'absolute', top: 0.5, left: 1.25 }, PAGE, look)).toMatchObject({ top: '0.5lh', left: '1.25ch' });
+    expect(SURFACE_SUPPORT.draws.PartCell).toBe(true);
   });
   it('has the terminal’s borders, and none for a name it does not know', () => {
     expect(boxStyle({ borderStyle: 'double', borderColor: MOD.clay }, PAGE, look)).toMatchObject({ borderStyle: 'double', borderWidth: 3, borderColor: MOD.clay });

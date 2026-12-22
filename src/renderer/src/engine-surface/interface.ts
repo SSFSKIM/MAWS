@@ -2,7 +2,9 @@
 // interface.generated.json lists it from the engine's own types (scripts/mods-interface.mjs); interface.test.ts holds
 // this table to that list, so whatever a new engine adds waits here for a decision: `drawn` (drawn, sent or answered) or
 // left out, with the reason. The renderer reads the same table: a property it does not draw is said once per session in
-// the log (SurfaceTree.tsx).
+// the log (SurfaceTree.tsx). What the attach claims for MAWS (SURFACE_SUPPORT) is read here, never said twice.
+import { SURFACE_SUPPORT } from '@shared/engine/surface';
+
 export type Verdict = 'drawn' | `left out: ${string}`;
 type Table = Readonly<Record<string, Verdict>>;
 
@@ -14,10 +16,14 @@ const UNSENT = 'the engine takes it off a desktop’s tree before sending it, so
 const ENGINE = 'the engine’s own work, which no surface raises or answers';
 const LATER = (unit: string) => `it comes with ${unit} of the mod client repair`;
 
+const { draws, answers, notifications } = SURFACE_SUPPORT;
+const claimed = (claim: boolean, unit: string, names: string): Table => (claim ? drawn(names) : out(LATER(unit), names));
+
 export const PLACES: Table = {
   ...drawn('AbovePrompt AskUserQuestion AssistantMessage CommandOutput Pane PromptHint SessionMode Spinner ToolGroup ToolResult ToolUse TurnDuration UserMessage'),
-  ...out(LATER('U4'), 'AbovePromptList AgentRow BesidePrompt BesidePromptList CommandRow ContextMenu Placed'),
-  ...out(LATER('U6'), 'Backdrop'),
+  ...out(LATER('U4'), 'AbovePromptList AgentRow BesidePrompt BesidePromptList CommandRow ContextMenu'),
+  ...claimed(draws.Placed, 'U4', 'Placed'),
+  ...claimed(draws.Theme, 'U6', 'Backdrop'),
   ...out(TERMINAL, 'CodeBlock Placeholder StatusLine Underlay UnderlayList Welcome'),
   ...out('a plugin draws there above the terminal’s dialog; MAWS’s own requests are its alone', 'Ask'),
   ...out('MAWS draws these lines itself', 'InfoNotice ToolProgress'),
@@ -40,8 +46,8 @@ export const PROPS: Readonly<Record<string, Table>> = {
   Progress: drawn('label value max valueText color'),
   Svg: drawn('source alt width height isInteractive'),
   Image: { ...drawn('source columns rows alt'), ...out('it addresses a swap of the picture, the terminal’s alone', 'key') },
-  Client: out(LATER('U5'), 'key module props width height flexGrow autoFocus'),
-  Shader: out(LATER('U6'), 'module values'),
+  Client: { ...out(LATER('U5'), 'key module props width height flexGrow'), ...claimed(draws.ClientFocus, 'U5', 'autoFocus') },
+  Shader: claimed(draws.Shader, 'U6', 'module values'),
 };
 
 export const HOVER: Readonly<Record<string, Table>> = {
@@ -75,10 +81,18 @@ export const VALUES: Readonly<Record<string, Table>> = {
 };
 
 export const CALLS: Table = {
-  ...drawn('$.ui.close $.ui.copy $.ui.focus $.ui.invalidate $.ui.log $.ui.open $.ui.panes $.ui.resolve $.ui.scroll $.ui.status $.ui.toast $.prompt.read $.prompt.fill $.prompt.suggest'),
+  ...claimed(answers.ui_copy, 'U2', '$.ui.copy'),
+  ...drawn('$.ui.close $.ui.focus $.ui.invalidate $.ui.log $.ui.open $.ui.panes $.ui.resolve $.ui.scroll $.ui.status $.ui.toast'),
+  ...claimed(answers.ui_prompt_read, 'U2', '$.prompt.read'),
+  ...claimed(answers.ui_prompt_fill, 'U2', '$.prompt.fill'),
+  ...claimed(answers.ui_prompt_suggest, 'U2', '$.prompt.suggest'),
   ...drawn('$.ui.ask'), // through the engine's own question, which MAWS's request card answers
-  ...out(LATER('U2 and U4'), '$.ui.notify $.ui.cancelNotify $.ui.place $.ui.selection $.ui.view'),
-  ...out(LATER('U6'), '$.theme.set $.theme.clear $.audio.play'),
+  ...claimed(notifications, 'U4', '$.ui.notify $.ui.cancelNotify'),
+  ...claimed(draws.Placed, 'U4', '$.ui.place'),
+  ...claimed(answers.ui_read_selection, 'U4', '$.ui.selection'),
+  ...claimed(answers.ui_view, 'U4', '$.ui.view'),
+  ...claimed(draws.Theme, 'U6', '$.theme.set $.theme.clear'),
+  ...claimed(draws.Audio, 'U6', '$.audio.play'),
   ...out('it swaps a picture or a cell grid in place, the terminal’s alone', '$.ui.blit'),
   ...out('it adds a line to the engine’s own dialog, which MAWS’s request card replaces', '$.ui.notice'),
   ...out(ENGINE, '$.ui.render $.prompt.compose $.prompt.media $.prompt.submit $.audio.speak'),

@@ -4,6 +4,7 @@
 // answered just inside the engine's 5 s; the X2 commands write the `ui_*` requests with the attach's address; the app's
 // replay answers the surface's reads from the fixture as of the cursor, in whatever order the renderer asks them.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RENDER_SITE_ONLY } from '@shared/engine/surface';
 import type { RequestId } from '@shared/graph/ids';
 import type { ControlRequestFrame, StdinFrame } from '@shared/wire/frames';
 import type { JournalRow } from '@shared/wire/journal';
@@ -49,10 +50,10 @@ describe('the session attaches as the desktop surface (R2)', () => {
     expect(session.status().process).toBe('ready');
     expect(writtenSubtypes(transport.writes).slice(0, 3)).toEqual(['initialize', 'ui_attach', 'ui_panes']);
     expect(transport.requestsOf('ui_attach')[0]!.request).toEqual({
-      subtype: 'ui_attach', surface: 'desktop', client_id: 'maws-main', viewport: { columns: 100, rows: 30, isFullscreen: true }, answers: ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_suggest'],
+      subtype: 'ui_attach', surface: 'desktop', client_id: 'maws-main', viewport: { columns: 100, rows: 30, isFullscreen: true }, answers: ['ui_copy', 'ui_prompt_read', 'ui_prompt_fill', 'ui_prompt_suggest'], draws: ['PartCell'],
     });
     expect(transport.requestsOf('ui_panes')[0]!.request).toEqual({ subtype: 'ui_panes', client_id: 'maws-main' });
-    expect(session.status().uiSurface).toEqual({ clientId: 'maws-main' });
+    expect(session.status().uiSurface).toEqual({ clientId: 'maws-main', places: [...RENDER_SITE_ONLY], textWithheld: true });
     // the roster read's answer is the graph's `plugin.panes`
     expect(events.filter((e) => e.kind === 'plugin.panes')).toMatchObject([{ panes: [{ id: 'mods-probe-pane', title: 'Probe pane', plugin: 'mods-probe', closeOnEscape: false, holdToasts: false, rows: null, columns: null }], shownId: 'mods-probe-pane', focusedId: null }]);
   });
@@ -245,7 +246,7 @@ describe('the X2 surface commands (R2)', () => {
     expect(last('ui_prompt_edit')).toEqual({ subtype: 'ui_prompt_edit', text: 'MAWS draft', cursor: 10, by: 'person', surface: 'desktop', client_id: 'maws-main' });
   });
 
-  it('every R2 command has a handler, an engine-host owner and one deadline shape, bounded but for the immediate answer', async () => {
+  it('every R2 command has a handler, an engine-host owner and one deadline shape, bounded but for the answers and the reads of the host itself', async () => {
     const { registerEngineIpc, R2_DEADLINE_SHAPES } = await import('./ipc');
     const { R2_SESSION_COMMANDS } = await import('@shared/ipc/schema/session');
     const { commands } = await import('@shared/ipc/schema');
@@ -255,7 +256,7 @@ describe('the X2 surface commands (R2)', () => {
     for (const name of R2_SESSION_COMMANDS) {
       expect(handlers.has(name), name).toBe(true);
       expect(commands[name].owner).toBe('engine-host');
-      expect(R2_DEADLINE_SHAPES[name]).toBe(name === 'session.ui.answer' ? 'immediate' : 'bounded');
+      expect(R2_DEADLINE_SHAPES[name]).toBe(['session.ui.answer', 'session.ui.held', 'session.ui.claimNotification', 'session.ui.reply'].includes(name) ? 'immediate' : 'bounded');
     }
   });
 
