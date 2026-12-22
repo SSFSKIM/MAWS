@@ -8,11 +8,12 @@
 //   - its door applies a key once and answers its first verdict again, before it reads the record, for longer than a
 //     press can arrive (30 days); the engine's own record of answers can be lost, the door's cannot;
 //   - `read` is whole or nothing, at one moment of the source, and bound to the kind's last `stamp` (on `read`); `stamp`
-//     moves whenever a read would differ, private counts and what a read computes among it; `stamp` and `watch` load no
+//     moves whenever a read would differ, what waits and what a read computes among it; `stamp` and `watch` load no
 //     spine, and `watch` alone moves nothing;
 //   - the envelope is the kind's: `whose` with the owners as the machine reads them, `lapses`, `bytes`, and a notice
 //     whose id is the same every time the record is sent for the same cause;
-//   - a private record is not in a read: it is counted in `status.private`;
+//   - whose each record is, is on its envelope: a record whose owners the machine cannot tell is not in a read, and a
+//     session's `access` keeps none out (private hides a session from others in the org, never from its owners);
 //   - a receipt is the door's printed object, returned already cut to what the pressing member may be sent, by `door`
 //     and by `known` alike; `wait` is for whatever may still come right;
 //   - `admit` reads nothing the press did not sign beyond the kind's own switch and door version, and `stands()` says,
@@ -21,15 +22,15 @@
 //     the machine's own listing and records;
 //   - `known` answers what running the door again would, for a key the door applied; `door` runs the door and nothing
 //     before it, and a door that awaits before its command starts asks `DoorContext.holds()` last, in the step it starts.
-import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWaits, StoreWhose } from 'org-protocol';
+import type { Hex64, Press, PressRefusal, StoreRecord, StoreWaits, StoreWhose } from 'org-protocol';
 import type { SheetKept, SheetStanding } from '../sheet-standing';
 
 /**
- * `waits` (H5's MS14): for each owner set, how many of the kind's things wait on it now, sent and private alike, by
+ * `waits` (H5's MS14): for each owner set, how many of the kind's things wait on it now, by
  * `waitsOf`; given only where the hub said it reads them (the kind's own `hubReads`, in its stamp) and the kind counted
  * everything it holds. Absent, the hub cannot tell what waits here. A kind that says it is off gives none.
  */
-export type KindStatus = { on: boolean; set: number | null; private: StorePrivate[]; waits?: StoreWaits[] };
+export type KindStatus = { on: boolean; set: number | null; waits?: StoreWaits[] };
 export type KindRead =
   | { form: 'whole'; status: KindStatus; records: StoreRecord[] }
   | { form: 'streams'; status: KindStatus; streams: Array<{ project: string; writer: string; whose: StoreWhose; records: StoreRecord[] }> };
@@ -75,8 +76,8 @@ export type StoreKind = {
    * One whole read at one moment of the source, in the order records should reach the hub; null or a throw: no list.
    * Bound to its stamp: a read answers only from exactly the inputs the kind's last `stamp()` captured, or answers null.
    * The engine keeps a read under the stamp it asked just before, and before it sends from that read checks only that
-   * the stamp is the same again: a record private at the stamp, listed at the read and private again by the check (or
-   * owners that widened and narrowed back) passes that check, and only the kind can see the moment between. Where a
+   * the stamp is the same again: a record whose owners widened and narrowed back between the stamp and the check passes
+   * that check, and only the kind can see the moment between. Where a
    * ruling lets the stamp leave a change out (Fleet View's paced state), a read may show that change; never one of
    * whether a record is sent, or to whom.
    */

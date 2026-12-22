@@ -98,7 +98,6 @@ async function readIds(member: StoreMember, m: FleetMachine, kind: string, ids: 
   return new Map((answer.body.records as StoreRead[]).map((r) => [r.envelope.id, r]));
 }
 
-const kindOf = (copy: Copy, kind: string) => copy.index.kinds.find((k) => k.kind === kind);
 const sessionBody = (r: StoreRead | undefined) => r?.body as SessionBody | undefined;
 const channelBody = (r: StoreRead | undefined) => r?.body as ChannelBody | undefined;
 const fleetCopy = (m: FleetMachine, copy: Copy): FleetCopy => ({ machine: m.ref as never, sessions: [...copy.sessions.values()].map((r) => r.body as SessionBody), channels: [...copy.channels.values()].map((r) => r.body as ChannelBody) });
@@ -190,7 +189,7 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
     expect((await copyOf(owner, m)).index.heard).toBe(after.index.heard);
   });
 
-  it('2: a session that ends or turns private leaves at the next sync, counted private for its owner', async () => {
+  it('2: a session that ends leaves at the next sync, and one that turns private stays its owner’s', async () => {
     const m = await machine(
       'fleet-two',
       [owner.id],
@@ -202,9 +201,9 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
     m.listing(m.rows().filter((r) => r.session !== sid(1)));
     m.gone(sid(1));
     m.put(held(2, { access: 'private', channels: [cid(1)] }));
-    const after = await until(async () => ((c) => (c.sessions.size === 1 ? c : null))(await copyOf(owner, m)), 'the two gone from the index', 30_000);
-    expect([...after.sessions.keys()]).toEqual([sid(3)]);
-    expect(kindOf(after, SESSION_KIND)!.private).toBe(1);
+    await until(async () => (await copyOf(owner, m)).sessions.size === 2, 'the ended one gone from the index', 30_000);
+    await settled(m);
+    expect([...(await copyOf(owner, m)).sessions.keys()].sort()).toEqual([sid(2), sid(3)].sort());
   });
 
   it('3 and 5: one channel on two machines is two records, one channel merged; a stale copy brings no one back', async () => {
@@ -248,7 +247,7 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
     for (const member of MEMBERS) for (const word of [member.alias, member.session]) expect(channelBodies).not.toContain(word);
   });
 
-  describe('4: nothing of a private session leaves, nothing of a session with other owners reaches the machine’s readers', () => {
+  describe('4: a private session is its owner’s like any other, and nothing of a session with other owners reaches the machine’s readers', () => {
     const SUMMARY = 'secret summary';
     const SECRETS = [sid(1), tid(1), 'secret-alias', 'secret works-on', SUMMARY];
     /** What session 2's row shows that session 1 wrote (sminos names session 1 as each one's writer). */
@@ -264,7 +263,7 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
         machineOwners,
         [held(1, { owners, channels: [cid(1)] }), held(2, { channels: [cid(1)] })],
         [
-          // the works-on line and the summary its own session's (sminos 1.89.0 names their writer), so sent while public (F3)
+          // the works-on line and the summary its own session's (sminos 1.89.0 names their writer), so sent (F3)
           row(1, { alias: 'secret-alias', charge: 'secret works-on', charge_age: null, summary: { doing: SUMMARY }, channels: [cid(1)], owners }),
           row(2, {
             channels: [cid(1)],
@@ -289,35 +288,22 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
       );
     const bothRead = (member: StoreMember, m: FleetMachine, sessions: number) => until(async () => ((c) => (c.sessions.size === sessions && c.channels.size === 1 ? c : null))(await copyOf(member, m)), `${m.name} read`);
 
-    it('from the sync after it turns private, the bytes uploaded hold none of its ids, alias, works-on line or summary', async () => {
+    it('a private session is its owner’s like any other: its record, the channel that names it and what it wrote on the session it spawned are read by its owner, and by no other member', async () => {
       const m = await fiveRoles('fleet-private', [owner.id], ['@machine']);
+      m.put(held(1, { access: 'private', channels: [cid(1)] }));
       await bothRead(owner, m, 2);
       await settled(m);
-      // The control: before the turn the search finds each, the summary among them while the session is public, and
-      // session 2's record carries what session 1 wrote, since session 1 is sent with owners covering it
-      for (const word of [...SECRETS, ...DRAWN]) expect(m.proxy.uploaded()).toContain(word);
-      const before = await copyOf(owner, m);
-      for (const word of DRAWN) expect(JSON.stringify(before.sessions.get(sid(2)))).toContain(word);
-      expect(channelBody(before.channels.get(cid(1)))!.requests.find((r) => r.id === REQUEST)).toMatchObject({ thread: tid(1) });
-      const from = m.proxy.bodies.length;
-      m.put(held(1, { access: 'private', channels: [cid(1)] })); // with the listing service's kept listing still warm
-      // the turn is whole once session 1 has left, session 2's replacement body (its drawn fields cut) has arrived and the
-      // channel's cut copy is held: the hub keeps session 2's old body until its upload lands, which a channel pass can precede
-      const cut = (c: Copy) => {
-        const spawned = sessionBody(c.sessions.get(sid(2)))?.row;
-        const request = channelBody(c.channels.get(cid(1)))?.requests.find((r) => r.id === REQUEST);
-        return c.sessions.size === 1 && spawned?.summary === null && spawned.charge === null && spawned.status === null && request?.thread === null && !JSON.stringify([...c.channels.values()]).includes(tid(1));
-      };
-      await until(async () => cut(await copyOf(owner, m)), 'the private session cut', 30_000);
-      await settled(m);
-      const after = await copyOf(owner, m); // read again once nothing more is uploaded
-      expect(m.proxy.bodies.length).toBeGreaterThan(from);
-      for (const word of [...SECRETS, ...DRAWN]) expect(m.proxy.uploaded(from)).not.toContain(word);
-      // session 2's record and the channel's survive the turn, cut: the fields went, not the records
-      const spawned = after.sessions.get(sid(2));
-      expect(sessionBody(spawned)!.row).toMatchObject({ origin: { kind: 'sminos-spawn', spawnerSession: null }, summary: null, charge: null, status: null });
-      for (const word of DRAWN) expect(JSON.stringify(spawned)).not.toContain(word);
-      expect(channelBody(after.channels.get(cid(1)))!.requests.find((r) => r.id === REQUEST)).toMatchObject({ thread: null, state: 'applied' });
+      const copy = await copyOf(owner, m);
+      for (const word of SECRETS) expect(JSON.stringify(copy.sessions.get(sid(1)))).toContain(word);
+      const spawned = copy.sessions.get(sid(2));
+      expect(sessionBody(spawned)!.row).toMatchObject({ origin: { kind: 'sminos-spawn', spawnerSession: sid(1) } });
+      for (const word of DRAWN) expect(JSON.stringify(spawned)).toContain(word);
+      expect(channelBody(copy.channels.get(cid(1)))!.requests.find((r) => r.id === REQUEST)).toMatchObject({ thread: tid(1), state: 'applied' });
+      // a member who owns neither the machine nor a session on it: nothing by the index, and nothing by its exact id
+      const theirs = await copyOf(other, m);
+      expect([...theirs.sessions.keys(), ...theirs.channels.keys()]).toEqual([]);
+      expect((await readIds(other, m, SESSION_KIND, [sid(1), sid(2)])).size).toBe(0);
+      expect((await readIds(other, m, CHANNEL_KIND, [cid(1)])).size).toBe(0);
     });
 
     it('a session one member owns, on a machine two own: its record is its owner’s, and neither the channels nor its spawned session name it', async () => {

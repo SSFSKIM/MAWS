@@ -1,7 +1,7 @@
 // A sheet as the store's `question` record (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS5 to QS8):
-// the notice and its line, the newest question asked, the keyed id of a private count, the files a record names and its
+// the notice and its line, the newest question asked, the files a record names and its
 // body, each held to the envelope's guard where the envelope carries it.
-import { createHash, createHmac } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { isStoreBytes, isStoreNotice } from 'org-protocol';
 import { readerModel } from '../../../test/support/sheet-records';
@@ -9,7 +9,7 @@ import { sha256Bytes } from '@shared/composer/sha256';
 import { SheetModelSchema, type SheetModel, type SheetQuestion } from './model';
 import type { Press } from 'org-protocol';
 import { byOf } from '../../services/sheet/remote';
-import { newestQuestion, pressBy, pressUploadHash, pressUploadName, privateNoticeId, QuestionBodySchema, questionBody, questionBytes, questionLine, questionNotice, questionPressError } from './store';
+import { newestQuestion, pressBy, pressUploadHash, pressUploadName, QuestionBodySchema, questionBody, questionBytes, questionLine, questionNotice, questionPressError } from './store';
 import { sheetCalm } from './store-source';
 
 const model = (name: string, side: 'before' | 'after'): SheetModel => SheetModelSchema.parse(readerModel(name, side));
@@ -78,29 +78,8 @@ describe('questionNotice (QS7)', () => {
   });
 });
 
-describe('privateNoticeId (QS8)', () => {
-  const secret = new Uint8Array(32).map((_, i) => i + 1);
-
-  it('is the first 32 hexadecimal digits of HMAC-SHA-256 of the storage session, a line feed and the question, under the secret', () => {
-    const expected = createHmac('sha256', secret).update(`${SESSION}\nq7`).digest('hex').slice(0, 32);
-    expect(privateNoticeId(secret, SESSION, 'q7')).toBe(expected);
-    // a known vector, so the id never moves with an implementation
-    expect(privateNoticeId(new Uint8Array(32), SESSION, 'q1')).toBe(createHmac('sha256', new Uint8Array(32)).update(`${SESSION}\nq1`).digest('hex').slice(0, 32));
-    // a key longer than a block is hashed first, as HMAC states
-    const long = new Uint8Array(100).fill(7);
-    expect(privateNoticeId(long, SESSION, 'q1')).toBe(createHmac('sha256', long).update(`${SESSION}\nq1`).digest('hex').slice(0, 32));
-  });
-
-  it('is not the unkeyed digest’s prefix, differs between sheets and between secrets, and is the same at every call', () => {
-    const unkeyed = createHash('sha256').update(`${SESSION}\nq7`).digest('hex').slice(0, 32);
-    expect(privateNoticeId(secret, SESSION, 'q7')).not.toBe(unkeyed);
-    expect(privateNoticeId(secret, SESSION, 'q7')).toBe(privateNoticeId(secret, SESSION, 'q7'));
-    expect(privateNoticeId(secret, SESSION, 'q7')).not.toBe(privateNoticeId(secret, '5e550000-0000-4000-8000-000000000002', 'q7'));
-    expect(privateNoticeId(secret, SESSION, 'q7')).not.toBe(privateNoticeId(new Uint8Array(32), SESSION, 'q7'));
-    expect(privateNoticeId(secret, SESSION, 'q7')).toMatch(/^[0-9a-f]{32}$/);
-  });
-
-  it('rests on a SHA-256 of bytes that is the standard one', () => {
+describe('sha256Bytes', () => {
+  it('is the standard SHA-256', () => {
     for (const bytes of [new Uint8Array(0), new Uint8Array(55).fill(1), new Uint8Array(64).fill(2), new Uint8Array(1000).map((_, i) => i)]) {
       expect(Buffer.from(sha256Bytes(bytes)).toString('hex')).toBe(createHash('sha256').update(bytes).digest('hex'));
     }

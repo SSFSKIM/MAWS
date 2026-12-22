@@ -42,7 +42,6 @@ export type PartCopy = {
   on: boolean; // the kind is on at the machine
   readOnly: boolean;
   set: number | null; // the version of the kind's published set the machine's door takes; null: not known
-  private: number; // records of private sessions that wait there, as the index counts them for this member
 };
 
 /** S9: how long a machine may make no store call before its part says how old its copy is. The bound Fleet Web's shell

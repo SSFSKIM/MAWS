@@ -10,7 +10,7 @@
 // are sent from a read (the pass's own, or one made now). (5) In the kind's order, in batches within a call. (6) Each
 // file a taken record lacks, one at a time, yielding to a pass asked for meanwhile. Before each list sent again, each
 // batch and each file the stamp is asked again, and once more for a file once it is open, immediately before its PUT
-// (opening it awaits): nothing more goes from a read the source has moved on from (a record turned private, or its
+// (opening it awaits): nothing more goes from a read the source has moved on from (a record withdrawn, or whose
 // owners narrowed, would reach the hub as it was read). This holds only for a kind whose read is bound to its stamp
 // (kind.ts, on `read`): a stamp that is the same again proves nothing of a moment between. A stamp moved asks for a
 // pass, which reads again at once and is no failure, up to `repass` times in a row with nothing sent between; past
@@ -409,7 +409,7 @@ export class KindSync {
     for (let again = false; ; again = true) {
       // a list sent again (after `stale-list` or `list-reused`, a record not taken, a stream that still differs) goes only
       // while the stamp is the one its read was made at: one the source moved on from would name a record as it was read,
-      // a private one among them (MAWS #1081); moved, a fresh pass reads, as before an upload. A stamp found unchanged here
+      // for owners it may have no more (MAWS #1081); moved, a fresh pass reads, as before an upload. A stamp found unchanged here
       // resets no count: nothing was taken since, and a hub that refuses every list while the source moves now and then
       // must still meet the `repass` bound across the passes it asks for
       if (again) {
@@ -609,8 +609,8 @@ export class KindSync {
   /**
    * One file: sent, a hole, passed over (not wanted), failed (the hub, the network), ended (the link), or fenced: once
    * its file was open, the kind's stamp was asked again immediately before the PUT and was not `stamp` (`fenced`, the
-   * stamp it was; null, not told), so nothing was sent. Opening the file awaits, and a record of the read may have turned
-   * private meanwhile; the check before the file cannot see that.
+   * stamp it was; null, not told), so nothing was sent. Opening the file awaits, and a record of the read may have been
+   * withdrawn or its owners narrowed meanwhile; the check before the file cannot see that.
    */
   async #sendFile(epoch: number, of: { id: string; digest: Hex64; size: number }, sha256: Hex64, stamp: string | null): Promise<'sent' | 'hole' | 'passed' | 'failed' | 'ended' | { fenced: string | null }> {
     let path: string | null;

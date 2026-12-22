@@ -13,11 +13,10 @@ import { EMPTY_MEMORY, type SheetMemory } from '../../../../src/renderer/src/she
 import type { StoreBoardHost } from '../../../../src/renderer/src/task-board';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../../../../src/renderer/src/task-board/memory';
 import { openTab, pageFrames } from '../frames/host';
-import type { StoreClient } from '../store/client';
-import type { LiveCopy } from '../store/copy';
-import type { Pressing } from '../store/press';
-import { storeBoardHost } from './hosts/board';
-import { storeSheetHost } from './hosts/sheet';
+import type { StoreClient } from '@shared/store-client/client';
+import type { LiveCopy } from '@shared/store-client/copy';
+import type { Pressing } from '@shared/store-client/press';
+import { storeBoardHost, storeSheetHost } from './hosts/surface';
 
 export type PlacesDeps = {
   copy: Pick<LiveCopy, 'machines' | 'records' | 'presses' | 'bytesUrl' | 'subscribe' | 'live' | 'noteMark'>;
