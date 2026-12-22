@@ -52,13 +52,13 @@ describe('the session and project entries', () => {
   it('offers Resume to a session with no process, never to a MAWS-live or foreign-live one', () => {
     expect(sessionActionsFor(record('x', { holder: { kind: 'none' } }))).toContain('resume');
     expect(sessionActionsFor(record('x', { holder: { kind: 'self' } }))).not.toContain('resume');
-    expect(sessionActionsFor(record('x', { holder: { kind: 'terminal', pid: 1 } }))).toEqual(['open', 'openInNewTab']);
+    expect(sessionActionsFor(record('x', { holder: { kind: 'terminal', pid: 1 } }))).toEqual(['open', 'openHereMain', 'openHereSide']);
   });
 
   it('offers Take over in MAWS and Fork for a terminal session its bridge drives, which has no holder notice (P5 O9 M5, Q4)', () => {
-    expect(sessionActionsFor(record('x', { holder: { kind: 'terminal', pid: 1 } }), { bridged: true })).toEqual(['open', 'openInNewTab', 'takeOver', 'fork']);
-    expect(sessionActionsFor(record('x', { holder: { kind: 'background_job', pid: 1, jobId: 'j1' } }), { bridged: true })).toEqual(['open', 'openInNewTab', 'attach', 'takeOver', 'fork']);
-    expect(sessionActionsFor(record('x', { holder: { kind: 'background_job', pid: 1, jobId: null } }), { bridged: true })).toEqual(['open', 'openInNewTab', 'fork']);
+    expect(sessionActionsFor(record('x', { holder: { kind: 'terminal', pid: 1 } }), { bridged: true })).toEqual(['open', 'openHereMain', 'openHereSide', 'takeOver', 'fork']);
+    expect(sessionActionsFor(record('x', { holder: { kind: 'background_job', pid: 1, jobId: 'j1' } }), { bridged: true })).toEqual(['open', 'openHereMain', 'openHereSide', 'attach', 'takeOver', 'fork']);
+    expect(sessionActionsFor(record('x', { holder: { kind: 'background_job', pid: 1, jobId: null } }), { bridged: true })).toEqual(['open', 'openHereMain', 'openHereSide', 'fork']);
     expect(sessionActionsFor(record('x', { holder: { kind: 'self' } }), { bridged: true })).not.toContain('takeOver');
     expect(sessionActionsFor(record('x', { holder: { kind: 'none' } }))).not.toContain('takeOver');
   });
@@ -116,7 +116,7 @@ describe('the session and project entries', () => {
     await waitFor(() => expect(created).toEqual([P2]));
   });
 
-  it('Resume opens the session’s tab, so a card its acquisition docks is on screen', async () => {
+  it('Resume goes to the session, so a card its acquisition docks is on screen', async () => {
     fake = fakeClient({ 'session.acquire': () => ({ status: 'needs_trust', appSessionId: BARE_A, trust: trustState() }) }); // P2-A: Resume acquires
     install(fake);
     useSessions.setState({ records: new Map([[A, record(A, { holder: { kind: 'none' } })]]) });

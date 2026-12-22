@@ -59,6 +59,7 @@
   "host.status",
   "layout.captureChords",
   "layout.captureRegion",
+  "layout.commit",
   "layout.frameFile",
   "layout.get",
   "layout.list",

@@ -8,7 +8,7 @@
 // layout store and the panel host.
 import type { AppSessionId } from '@shared/graph/ids';
 import { normalizeLexically } from '@shared/files/named';
-import { tabId, type PanelTabRef } from '@shared/ipc/schema/layout';
+import { EMPTY_STRIP, tabId, type PanelTabRef } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { machineFor } from '../../../ipc/machine';
@@ -16,7 +16,7 @@ import { lastInViewOf, panelHost } from '../../../panel/host';
 import { groupForOpen, sideGroups } from '../../../panel/surface-model';
 import { registerUnsaved, useLayout, type LayoutState } from '../../../stores/layout';
 import { paramsHoldFile, repairFileTabs, toRef } from '../../../stores/layout-model';
-import { heldTabs, placeOfTab, sessionOfSpace, toolRefs, type SpaceKey } from '../../../stores/spaces';
+import { heldTabs, placeOfTab, sessionOfSpace, stripOfSpace, toolRefs, type SpaceKey } from '../../../stores/spaces';
 
 export const FILES_TOOL_ID = 'files';
 
@@ -175,8 +175,24 @@ export function sideFileOf(tabId: string): { appSessionId: AppSessionId; held: F
   return found === undefined || appSessionId === null ? null : { appSessionId, held: found.files!, key: found.key };
 }
 
+// Each session's side list against its own main area: a file another session's space has open is nothing to this one's.
+function repairedSpaces(state: LayoutState): Pick<LayoutState, 'panelBySession' | 'panelParams'> {
+  const { panelPinned } = state;
+  let { panelParams } = repairFileTabs({ main: EMPTY_STRIP, panelPinned, panelBySession: new Map(), panelParams: state.panelParams });
+  let { panelBySession } = state;
+  for (const [session, own] of state.panelBySession) {
+    const read = { main: stripOfSpace(state, session) ?? EMPTY_STRIP, panelPinned: [], panelBySession: new Map([[session, own]]), panelParams };
+    const repaired = repairFileTabs(read);
+    panelParams = repaired.panelParams;
+    if (repaired.panelBySession === read.panelBySession) continue;
+    if (panelBySession === state.panelBySession) panelBySession = new Map(panelBySession);
+    panelBySession.set(session, repaired.panelBySession.get(session)!);
+  }
+  return { panelBySession, panelParams };
+}
+
 function holdToRules(state: LayoutState): void {
-  const repaired = repairFileTabs({ main: state.main, panelPinned: state.panelPinned, panelBySession: state.panelBySession, panelParams: state.panelParams });
+  const repaired = repairedSpaces(state);
   if (repaired.panelBySession === state.panelBySession && repaired.panelParams === state.panelParams) return;
   const layout = useLayout.getState();
   for (const [appSessionId, own] of repaired.panelBySession) {

@@ -18,6 +18,7 @@ import { connectCodeEvents } from '../../../ipc/events';
 import { registerPanelTool } from '../../../panel/host';
 import { PanelHost } from '../../../panel/PanelHost';
 import { queryClient } from '../../../ipc/query';
+import { moveTab } from '../../../shell/transfer';
 import { useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
 import { installDisk, type DiskOptions } from '../../../test-support/code-disk';
@@ -155,6 +156,27 @@ describe('a framed file in the main area while the main area is not on screen', 
     expect(disk.callsOf('files.read')).toHaveLength(2);
     expect(disk.callsOf('layout.frameFile')).toHaveLength(2);
     await waitFor(() => expect(disk.released()).toEqual([disk.issued[0]]));
+  });
+});
+
+// Session tabs (2026-12-22, Binding 1): the same tab in the right sidebar is on screen while the sidebar is, over the main
+// area or beside it, and goes with it.
+describe('a framed file moved to the right sidebar', () => {
+  const covers = each.filter((how) => how !== 'a page covering it');
+
+  it.each(covers)('with %s, the file stays drawn, the same element moved', async (how) => {
+    await openInMain(PDF);
+    const frame = inMain('iframe')!;
+    act(() => void moveTab(KEY(PDF), { place: 'side' }));
+    expect(inMain('iframe')).toBeNull();
+    expect(document.querySelector('iframe')).toBe(frame);
+    act(() => HIDES[how].hide());
+    expect(document.querySelector('iframe')).toBe(frame);
+    act(() => HIDES[how].show());
+    expect(document.querySelector('iframe')).toBe(frame);
+    act(() => useLayout.getState().setPanel({ collapsed: true }));
+    expect(document.querySelector(ELEMENTS), 'the sidebar closed').toBeNull();
+    expect(disk.callsOf('layout.frameFile')).toHaveLength(1);
   });
 });
 

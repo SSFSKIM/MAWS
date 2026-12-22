@@ -2,18 +2,20 @@
 // the strip never submits its tabs as a list; "+" offers a single-instance tool only while it has no tab, and a tab made
 // from it comes into view; a strip too narrow for its tabs gives the tabs not in view up to their icons, the rightmost
 // first, then cuts the tab in view down to 72 px, and only then scrolls.
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import { useLayout } from '../stores/layout';
 import { useViewer, type ViewerEntry } from '../tools/code/viewer/viewer-store';
 import { accessibleDescription } from '../test-support/accessible-text';
-import { A, probeTool, ref, resetPanelStores, type ProbeState } from '../test-support/panel';
+import { A, B, probeTool, ref, resetPanelStores, type ProbeState } from '../test-support/panel';
 import type { PanelTool } from './tool';
 import { installResizeObserver } from '../test-support/resize';
 import { panelHost, registerPanelTool } from './host';
 import { sideGroups, surfaceTabs } from './surface-model';
+import { SPACE_COPY } from '../shell/copy';
+import { allTabs } from '../stores/layout-model';
 import { fitTabs, ICON_TAB_PX, MIN_TAB_PX, TabStrip } from './TabStrip';
 import { keyboardFocus } from '../test-support/keyboard-focus';
 
@@ -71,7 +73,8 @@ describe('choosing and adding', () => {
     render(<Strip />);
     const offered = async () => {
       await user.click(screen.getByRole('button', { name: 'Add a tool' }));
-      return within(await screen.findByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent);
+      // the tools; the menu's other half, another session's conversation, is `main/AddTabMenu.test.tsx`'s
+      return within(await screen.findByRole('menu')).getAllByRole('menuitem').filter((item) => item.closest('[role="group"]') === null).map((item) => item.textContent);
     };
     expect(await offered()).toEqual(['Review', 'Terminal']);
     await user.click(screen.getByRole('menuitem', { name: 'Review' }));
@@ -228,6 +231,81 @@ describe('a strip too narrow for its tabs (decision 5)', () => {
     act(() => shownClose.focus()); // the tab in view never folds: its glyph keeps the keyboard
     narrowTo(150);
     expect(document.activeElement).toBe(shownClose);
+  });
+});
+
+// Session tabs (2026-12-22): both rows have the one menu (`main/TabMenu.tsx`), which makes every move a drag makes.
+describe('a side tab’s menu', () => {
+  const tabOf = (id: string) => document.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
+  const menuOf = async (id: string) => {
+    fireEvent.contextMenu(tabOf(id));
+    return screen.findByRole('menu');
+  };
+  const labels = (menu: HTMLElement) => within(menu).getAllByRole('menuitem').map((item) => item.getAttribute('aria-label') ?? item.textContent);
+  const itemOf = (menu: HTMLElement, name: string) => within(menu).getByRole('menuitem', { name });
+  const closed = () => waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  const mainIds = () => allTabs(useLayout.getState().main).map((tab) => tab.id);
+
+  it('moves a tool to the main space with what runs in it, asking nothing', async () => {
+    const { tool, probe } = probeTool('terminal', { title: 'Terminal' });
+    register(tool);
+    let id = '';
+    act(() => void (id = panelHost.addTool('terminal', { appSessionId: A })));
+    render(<Strip />);
+    const menu = await menuOf(id);
+    expect(labels(menu)).toEqual([SPACE_COPY.toMain, SPACE_COPY.everywhere, SPACE_COPY.close]);
+    fireEvent.click(itemOf(menu, SPACE_COPY.toMain));
+    expect(mainIds()).toEqual([`session:${A}`, id]);
+    expect(useLayout.getState().main.panes[0].activeTabId).toBe(id);
+    expect(tabOf(id)).toBeNull();
+    expect([probe.created.length, probe.beforeClose, probe.disposed]).toEqual([1, [], []]);
+    expect(useLayout.getState().main.closedTabs).toEqual([]);
+  });
+
+  it('shows a tool in every session and keeps it in this one again, and closes it through its own question', async () => {
+    const { tool, probe } = probeTool('terminal', { title: 'Terminal' });
+    register(tool);
+    let id = '';
+    act(() => void (id = panelHost.addTool('terminal', { appSessionId: A })));
+    render(<Strip />);
+    fireEvent.click(itemOf(await menuOf(id), SPACE_COPY.everywhere));
+    expect(useLayout.getState().panelPinned).toEqual([ref(id, true)]);
+    expect(useLayout.getState().effectivePanelTabs(B).map((tab) => tab.id)).toEqual([id]);
+    await closed();
+    fireEvent.click(itemOf(await menuOf(id), SPACE_COPY.onlyHere));
+    expect(useLayout.getState().panelPinned).toEqual([]);
+    expect(useLayout.getState().effectivePanelTabs(B)).toEqual([]);
+    await closed();
+    probe.veto = () => true;
+    fireEvent.click(itemOf(await menuOf(id), SPACE_COPY.close));
+    await waitFor(() => expect(probe.beforeClose).toEqual([id]));
+    expect(tabOf(id)).not.toBeNull();
+    await closed();
+    probe.veto = () => false;
+    fireEvent.click(itemOf(await menuOf(id), SPACE_COPY.close));
+    await waitFor(() => expect(tabOf(id)).toBeNull());
+    expect(probe.disposed).toEqual([id]);
+  });
+
+  it('never closes the session’s own chat, which moves back; a guest here has the way to its own space', async () => {
+    register(probeTool('terminal', { title: 'Terminal' }).tool);
+    act(() => {
+      panelHost.addTool('terminal', { appSessionId: A, at: { place: 'main' } });
+      useLayout.getState().moveTo(`session:${A}`, { place: 'side' });
+      useLayout.getState().openSession(B, { here: { place: 'side' } });
+    });
+    render(<Strip />);
+    const own = await menuOf(`session:${A}`);
+    expect(labels(own)).not.toContain(SPACE_COPY.goTo);
+    const close = itemOf(own, SPACE_COPY.close);
+    expect(close.getAttribute('aria-disabled')).toBe('true');
+    expect(accessibleDescription(close)).toBe(SPACE_COPY.chatStays);
+    expect(within(tabOf(`session:${A}`)).queryByRole('button', { name: /^Close / })).toBeNull();
+    fireEvent.click(itemOf(own, SPACE_COPY.toMain));
+    expect(mainIds()).toContain(`session:${A}`);
+    await closed();
+    fireEvent.click(itemOf(await menuOf(`session:${B}`), SPACE_COPY.goTo));
+    expect(useLayout.getState().shown).toBe(B);
   });
 });
 

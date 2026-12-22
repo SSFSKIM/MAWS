@@ -229,9 +229,26 @@ test('each session keeps its own tabs, as they were left, after a relaunch too',
   });
 
   await test.step('the recent-sessions step goes to the one shown before, and back', async () => {
-    await menu(launch!.app, 'tab.next');
+    await page.keyboard.press('Control+Tab');
     await expect.poll(seen).toEqual(b);
-    await menu(launch!.app, 'tab.next');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('Tab');
+    const list = page.getByRole('listbox', { name: 'Recent sessions' });
+    await expect(list.getByRole('option', { selected: true })).toContainText('Harness A');
+    await expect(list).toBeVisible(); // drawn while the key is held
+    await shoot(page, 'recent-sessions');
+    expect(await seen(), 'nothing changes until the key is let go').toEqual(b);
+    await page.keyboard.press('Escape');
+    await page.keyboard.up('Control');
+    expect(await seen(), 'Escape leaves things as they were').toEqual(b);
+    await page.keyboard.press('Control+Tab');
+    await expect.poll(seen).toEqual(a);
+  });
+
+  await test.step('Back and Forward walk the spaces', async () => {
+    await menu(launch!.app, 'go.back');
+    await expect.poll(seen).toEqual(b);
+    await menu(launch!.app, 'go.forward');
     await expect.poll(seen).toEqual(a);
   });
 

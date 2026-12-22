@@ -47,11 +47,20 @@ export function persistLayout(client: MawsBridge, store = useLayout): () => void
   let timer: ReturnType<typeof setTimeout> | null = null;
   let flights = 0;
   let again = false; // a change came while a write was on its way
+  let held = new Set<LayoutKey>(); // written beside the next change, and not without one
+  let flying: LayoutKey[] = []; // the keys of the write on its way: sent again beside what an unload sends, should it fail
+  const marks = ({ unstored }: LayoutState) => {
+    if (unstored?.held) held = new Set(unstored.keys);
+    else for (const key of unstored?.keys ?? []) written?.set(key, UNWRITTEN);
+  };
 
   const changed = (values: ReadonlyMap<LayoutKey, unknown>): Entry[] => {
     const now = [...values].flatMap(([key, value]) => (sameJson(value, written?.get(key) ?? null) ? [] : [{ key, value }]));
     const gone = [...(written ?? [])].flatMap(([key, value]) => (values.has(key) || value === null ? [] : [{ key, value: null }]));
-    return [...now, ...gone];
+    const entries = [...now, ...gone];
+    if (entries.length === 0) return entries;
+    const sent = new Set(entries.map(({ key }) => key));
+    return [...entries, ...[...new Set([...held, ...flying])].flatMap((key) => (sent.has(key) ? [] : [{ key, value: values.get(key) ?? null }]))];
   };
   const flush = (last = false) => {
     if (timer !== null) clearTimeout(timer);
@@ -62,12 +71,14 @@ export function persistLayout(client: MawsBridge, store = useLayout): () => void
     const values = storedLayout(state);
     const entries = changed(values);
     if (entries.length === 0) return;
-    const before = written;
     written = values;
+    held = new Set();
     flights += 1;
+    flying = entries.map(({ key }) => key);
     void commitLayout(client, entries).then((ok) => {
       flights -= 1;
-      if (!ok) for (const { key } of entries) written?.set(key, before.has(key) ? before.get(key) : UNWRITTEN);
+      if (flights === 0) flying = [];
+      if (!ok) for (const { key } of entries) written?.set(key, UNWRITTEN);
       if (again) {
         again = false;
         flush();
@@ -79,6 +90,7 @@ export function persistLayout(client: MawsBridge, store = useLayout): () => void
     timer = setTimeout(() => flush(), LAYOUT_WRITE_DELAY_MS);
   };
 
+  marks(store.getState());
   const unsubscribe = store.subscribe((state, before) => {
     if (!state.hydrated) return;
     if (written === null) {
@@ -86,6 +98,7 @@ export function persistLayout(client: MawsBridge, store = useLayout): () => void
       open = new Set(openSessions(state));
       return;
     }
+    if (state.unstored !== before.unstored) return marks(state);
     if (STORED.every((key) => state[key] === before[key])) return;
     const now = openSessions(state);
     const joined = now.some((id) => !open.has(id));

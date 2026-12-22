@@ -46,6 +46,7 @@ import { journalToEvents } from '../transcript/dev/journal';
 import { builder, request, tool } from '../transcript/model/test-events';
 import { connectRequestCard, renderSessionRequest } from './index';
 import { itemFor, permission, type RequestEvent } from './test-requests';
+import { showing } from '../test-support/spaces';
 
 const APP = at('app-keys' as AppSessionId);
 const OTHER = at('app-keys-beside' as AppSessionId); // the session of the main pane beside the floating card
@@ -165,7 +166,7 @@ function busy() {
   const page = addressing.output('session.get').lift(record(bareOf(APP)), TEST_MACHINE)! as SessionRecord;
   const engine = addressing.output('engine.sessions').lift([status(bareOf(APP), { engineState: 'running', turn: humanTurn })], TEST_MACHINE)[0]! as EngineSessionStatus;
   useSessions.setState({ records: new Map(s.records).set(APP, page), engine: new Map(s.engine).set(APP, engine), recordsVersion: s.recordsVersion + 1 });
-  useLayout.setState((l) => ({ main: { ...l.main, panes: [{ tabs: [{ id: `session:${APP}`, kind: 'session', appSessionId: APP, pinned: false }], activeTabId: `session:${APP}` }], focusedPane: 0, splitRatio: 0.5 } }) as never);
+  useLayout.setState((l) => ({ ...showing({ ...l.main, panes: [{ tabs: [{ id: `session:${APP}`, kind: 'session', appSessionId: APP, pinned: false }], activeTabId: `session:${APP}` }], focusedPane: 0, splitRatio: 0.5 }) }) as never);
 }
 
 // Pane 0 shows the session: its transcript and its composer (and, for one case, a child transcript beside them); pane 1
@@ -629,8 +630,8 @@ describe('a prompt in the floating card, with nothing focused', () => {
     const s = useSessions.getState();
     const page = addressing.output('session.get').lift(record(bareOf(OTHER)), TEST_MACHINE)! as SessionRecord;
     useSessions.setState({ records: new Map(s.records).set(OTHER, page), recordsVersion: s.recordsVersion + 1 });
-    const tab = (id: AppSessionId) => ({ tabs: [{ id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false }], activeTabId: `session:${id}` });
-    useLayout.setState((l) => ({ main: { ...l.main, panes: [tab(OTHER), tab(APP)], focusedPane, splitRatio: 0.5 } }) as never);
+    const tab = (id: AppSessionId) => ({ tabs: [{ id: `session:${id}`, kind: 'session' as const, appSessionId: id, pinned: false }], activeTabId: `session:${id}` });
+    useLayout.setState((l) => ({ ...showing({ ...l.main, panes: [tab(OTHER), tab(APP)], focusedPane, splitRatio: 0.5 }, APP) }) as never);
     act(() => useAttention.getState().applySnapshot([prompt, beside], TEST_MACHINE));
     render(
       <QueryClientProvider client={queryClient}>

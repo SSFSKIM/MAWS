@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { storedLayout, useLayout } from '../stores/layout';
-import { A, B, mainShowing, panelOf, pinIds, probeTool, ref, resetPanelStores, TestHost, type ProbeState } from '../test-support/panel';
+import { A, B, panelOf, pinIds, probeTool, ref, resetPanelStores, TestHost, type ProbeState } from '../test-support/panel';
 import { COPY } from './copy';
 import { connectPanelHost, panelHost, registerPanelTool } from './host';
 import { sideGroups, surfaceTabs } from './surface-model';
 import { SurfaceRow } from './SurfaceRow';
-import { PANEL_TAB_DRAG_TYPE } from '../shell/transfer';
-import { TRANSFER_COPY } from '../tools/artifacts/copy';
+import { SPACE_COPY } from '../shell/copy';
+import { TAB_DRAG_TYPE } from '../shell/transfer';
 import { drag, transfer } from '../test-support/drag';
 import { accessibleDescription } from '../test-support/accessible-text';
 import type { PanelTool } from './tool';
@@ -116,7 +116,12 @@ describe('surface icons and same-tool tabs', () => {
     await user.keyboard('{Escape}');
     await user.click(icon('Terminal'));
     expect(useLayout.getState().panelActiveNoSession).toBe('terminal:pin00000');
-    expect(screen.getByRole('button', { name: 'Add a tool', description: 'Open a session to add a tool' }).getAttribute('aria-disabled')).toBe('true');
+    // session tabs: "+" opens there too, for another session's conversation; of tools it says why there are none
+    await user.click(screen.getByRole('button', { name: 'Add a tool' }));
+    const add = await screen.findByRole('menuitem', { name: 'Open a session to add a tool' });
+    expect(add.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByRole('menuitem', { name: 'Session info' })).toBeNull();
+    await user.keyboard('{Escape}');
     expect(screen.getByTestId('body:terminal:pin00000').textContent).toContain('no session · pinned');
     let id = '';
     act(() => void (id = panelHost.addTool('terminal', { appSessionId: null, pin: true })));
@@ -146,7 +151,7 @@ describe('surface icons and same-tool tabs', () => {
     act(() => void (first = panelHost.addTool('terminal', { appSessionId: A })));
     act(() => void panelHost.addTool('terminal', { appSessionId: A }));
     const inventory = panelOf(A)!.tabs;
-    expect(screen.getAllByRole('tablist').map((list) => list.getAttribute('aria-label'))).toEqual(['Panel tools']);
+    expect(screen.getAllByRole('tablist').map((list) => list.getAttribute('aria-label'))).toEqual(['Right sidebar tabs']);
     expect(document.querySelector('[data-editor-header]')).toBeNull(); // no strip, and no row, drawn inside a header
     await user.click(screen.getAllByRole('tab')[0]);
     expect(panelOf(A)!.activeTabId).toBe(first);
@@ -218,11 +223,9 @@ describe('surface icons and same-tool tabs', () => {
     await user.click(screen.getByRole('button', { name: 'Pin Tee' }));
     expect(pinIds()).toEqual([id]);
     expect(useLayout.getState().effectivePanelTabs(A).map((tab) => tab.toolId)).toEqual(['t', 'files', 'log']);
-    act(() => useLayout.setState({ ...showing(mainShowing(B)) }));
+    act(() => useLayout.getState().goTo(B));
     expect(useLayout.getState().effectivePanelTabs(B).map((tab) => tab.id)).toEqual([id]);
-    await user.click(icon('More surfaces'));
-    await user.click(screen.getByRole('menuitem', { name: 'Tee' }));
-    expect(tabs()).toEqual([['Tee', true]]);
+    expect(tabs()).toEqual([['Tee', true]]); // shown in every session: in view in a space that never held a tool
     await user.click(screen.getByRole('button', { name: 'Unpin Tee' }));
     expect(pinIds()).toEqual([]);
     expect(panelOf(B)!.tabs.map((r) => r.id)).toEqual([id]);
@@ -398,7 +401,7 @@ describe('one strip, one tab in view', () => {
     await user.click(icon('Terminal')); // hides
     // a relaunch: the store hydrates from what it would write, and the run's memory is empty
     const values = Object.fromEntries(storedLayout(useLayout.getState()));
-    const fake = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }), 'layout.set': undefined });
+    const fake = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }), 'layout.commit': undefined });
     await act(() => useLayout.getState().hydrate(fake.client, () => true));
     await user.click(icon('Terminal'));
     expect(inView()).toEqual([t[0]]); // not the last in the strip
@@ -497,19 +500,19 @@ describe('a side tab dragged between the groups', () => {
   };
   beforeEach(() => register(probeTool('review', { title: 'Review', multiInstance: false }).tool, probeTool('terminal', { title: 'Terminal' }).tool, probeTool('files', { title: 'Files' }).tool));
 
-  it('every tab drags, its tool and tab as the payload', () => {
+  it('every tab drags, the tab as the payload', () => {
     renderHost();
     const terminal = add('terminal');
     expect(tabElement(terminal).getAttribute('draggable')).toBe('true');
     const dt = transfer();
     drag('dragStart', tabElement(terminal), dt);
-    expect(JSON.parse(dt.getData(PANEL_TAB_DRAG_TYPE))).toEqual({ toolId: 'terminal', tabId: terminal });
-    expect(useLayout.getState().dragging).toEqual({ source: 'panel', tabId: terminal, toolId: 'terminal' });
+    expect(dt.getData(TAB_DRAG_TYPE)).toBe(terminal);
+    expect(useLayout.getState().dragging).toEqual({ source: 'side', tabId: terminal });
     drag('dragEnd', tabElement(terminal), dt);
     expect(useLayout.getState().dragging).toBeNull();
   });
 
-  it('onto the other group’s strip it joins that group, in view there, and a preview file tab is kept; its own strip takes no drop', () => {
+  it('onto the other group’s strip it joins that group, in view there, and a preview file tab is kept', () => {
     renderHost();
     const review = add('review');
     const file = add('files');
@@ -519,12 +522,27 @@ describe('a side tab dragged between the groups', () => {
     expect(groupsOf()).toEqual([[review, file], [terminal], terminal]);
     const dt = transfer();
     drag('dragStart', tabElement(file), dt);
-    expect(drag('dragOver', stripOf('upper'), dt)).toBe(false);
     expect(drag('dragOver', stripOf('lower'), dt)).toBe(true);
     expect(dt.dropEffect).toBe('move');
-    drag('drop', stripOf('lower'), dt);
+    drag('drop', stripOf('lower'), dt, -1); // left of the first tab
     expect(groupsOf()).toEqual([[review], [file, terminal], file]);
     expect(useLayout.getState().panelParams[file]).toEqual({ file: '/r/a.ts', line: null });
+    expect(useLayout.getState().dragging).toBeNull();
+  });
+
+  // Session tabs (the move line): a row takes its own tabs too, which keeps the tab where the line marks.
+  it('along its own strip a tab takes the place the line marks, and stays in its group', () => {
+    renderHost();
+    const review = add('review');
+    const file = add('files');
+    const terminal = add('terminal');
+    const dt = transfer();
+    drag('dragStart', tabElement(terminal), dt);
+    expect(drag('dragOver', stripOf('upper'), dt, -1)).toBe(true);
+    expect(stripOf('upper').querySelector('[data-drop-marker]')).not.toBeNull();
+    drag('drop', stripOf('upper'), dt, -1);
+    expect(groupsOf()).toEqual([[terminal, review, file], null, null]);
+    expect(stripOf('upper').querySelector('[data-drop-marker]')).toBeNull();
     expect(useLayout.getState().dragging).toBeNull();
   });
 
@@ -557,12 +575,12 @@ describe('a side tab dragged between the groups', () => {
 
   // The Mac run's first failure: a tree-only Files tab given a file by its params (the preview's reuse) is a tab that
   // moves to the main area from then on, its menu offering it (the compiled project: no read memoized on the tab alone).
-  it('a tree-only Files tab given a file through its params offers Move to main area in its menu', async () => {
+  it('a tree-only Files tab given a file through its params offers Move to main space in its menu', async () => {
     renderHost();
     const file = add('files');
     act(() => useLayout.getState().setPanelParams(file, { file: '/r/a.ts', line: null, preview: true }));
     fireEvent.contextMenu(tabElement(file));
-    expect(within(await screen.findByRole('menu')).getByRole('menuitem', { name: TRANSFER_COPY.moveToMain })).toBeTruthy();
+    expect(within(await screen.findByRole('menu')).getByRole('menuitem', { name: SPACE_COPY.toMain })).toBeTruthy();
   });
 
   it('onto the lower part of a one-group column it makes the second group; the target shows only while a side tab drags', () => {
@@ -608,7 +626,7 @@ describe('a side tab dragged between the groups', () => {
     expect(groupsOf()).toEqual([[review], [other], other]);
   });
   // M4's fix wave (finding 4): a strip's highlight lasts no longer than a drag it would take.
-  const highlightIn = (name: 'upper' | 'lower') => within(stripOf(name)).queryByText(name === 'lower' ? COPY.moveBelow : COPY.moveAbove);
+  const highlightIn = (name: 'upper' | 'lower') => stripOf(name).querySelector('[data-drop-marker]');
 
   it('a strip’s highlight goes when the dragged tab is removed mid-drag, and the next drag does not bring it back', async () => {
     renderHost();

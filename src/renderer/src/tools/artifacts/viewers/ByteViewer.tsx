@@ -70,8 +70,8 @@ import { machineName } from '../../../stores/org-projects';
 import { useSessions } from '../../../stores/sessions';
 import { openCommentComposer } from '../../code/anchor/anchor';
 import { openFile } from '../../code/open-file';
-import { useMainAreaOnScreen } from '../../../app/shell-view'; // UX wave U6b-2 (Decision Log 35)
 import { FileBody } from '../../code/viewer/FileViewer';
+import { useTabOnScreen } from '../../code/viewer/place'; // UX wave U6b-2 (Decision Log 35)
 import { useViewer, type ArtifactRead } from '../../code/viewer/viewer-store';
 import { ArtifactConnectorsSheet } from './connectors/ConnectorsSheet';
 import { CONNECTORS_COPY } from './connectors/copy';
@@ -169,10 +169,10 @@ function ByteViewer({ kind, artifactId, machine, state, scope, visible, onShown 
   // P3-H H4: the page's connectors: shown only while the body and the window's document are, read grants kept current
   const { connectors } = state;
   const pageShown = useDocumentVisible() && visible;
-  // UX wave U6b-2 (Decision Log 35): the file viewer's body is on screen, in the main area while the main area is (the shell's
-  // reading, which a sheet over it is in and the main tab's `visible` is not), beside the chat while the panel says so
-  const mainOnScreen = useMainAreaOnScreen();
-  const fileInView = scope.surface === 'main' ? mainOnScreen : visible;
+  // UX wave U6b-2 (Decision Log 35): the file viewer's body is on screen: an artifact's own tab while the place it stands in is
+  // (the shell's reading, which a sheet over the main area is in and the tab's `visible` is not), the Artifacts tool's while its host says so
+  const onScreen = useTabOnScreen(scope.tabId);
+  const fileInView = scope.surface === 'main' ? onScreen : visible;
   useEffect(() => connectors?.setVisible(pageShown), [connectors, pageShown]);
   useEffect(() => () => connectors?.setVisible(false), [connectors]);
   useEffect(() => {

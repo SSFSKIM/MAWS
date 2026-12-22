@@ -40,11 +40,11 @@ describe('the title bar left of the tabs', () => {
   // the word cut (W4): no project chip left of the chrome tab strips; the tabs and the surface icons take its room
   it('draws no project chip, whatever is in front and however wide the window', () => {
     render(<Toolbar />);
-    act(() => useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' }));
+    act(() => useLayout.getState().openSession(idOf('Charter + research')));
     expect(chip()).toBeNull();
     expect(within(toolbar()).queryByRole('button', { name: /in sidebar$/ })).toBeNull();
     expect(within(toolbar()).queryByText('MAWS')).toBeNull();
-    act(() => useLayout.getState().openSession(idOf('Terminal workflow notes'), { how: 'tab' }));
+    act(() => useLayout.getState().openSession(idOf('Terminal workflow notes'), { here: true }));
     expect(within(toolbar()).queryByText('This Mac')).toBeNull();
   });
 

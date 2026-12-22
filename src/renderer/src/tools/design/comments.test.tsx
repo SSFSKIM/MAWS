@@ -2,6 +2,7 @@
 // comment opens P2's card through B's surface on an `artifact-comment` anchor naming the design kind and its target, a
 // board or an element, so the agent's lead says which; a deck's and a document's anchors stay as they were written.
 // P3-F (L230): a design opened as its own main tab with no chat shown offers a new comment as the document and the deck do.
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Awareness } from '@y/protocols/awareness';
@@ -17,14 +18,22 @@ import type { LibraryRow } from '@shared/ipc/schema/library';
 import { record, status } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { TEST_MACHINE, at } from '../../../../../test/support/machine';
-import { artifactEditorFor, handArtifactViewOver, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors } from '../../artifacts/registry';
+import { artifactEditorFor, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors } from '../../artifacts/registry';
 import { NO_SESSION_CONTEXT } from '../../artifacts/session-context';
-import { resetLibrary } from '../../library/store';
+import { library, resetLibrary, rowKey } from '../../library/store';
 import { resetMarkupSurfaces } from '../../markup/surface';
+import { MainArea } from '../../main/MainArea';
+import { PanelHost } from '../../panel/PanelHost';
+import { PanelRegion } from '../../panel/PanelRegion';
+import { TabBodies } from '../../shell/tab-bodies';
+import { moveTab } from '../../shell/transfer';
+import { registerSlot, resetSlots } from '../../app/slots';
+import { queryClient } from '../../ipc/query';
 import { EditorHostScopeContext, resetEditorHosts, type EditorHostScope } from '../../panel/editor-host';
 import { useCommentCard } from '../../side/card/store';
 import { openComment } from '../../side/register';
 import { useLayout } from '../../stores/layout';
+import { placeOfTab } from '../../stores/spaces';
 import { useSessions } from '../../stores/sessions';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { registerCommentComposer } from '../code/anchor/anchor';
@@ -160,10 +169,11 @@ describe('a design opened as its own tab', () => {
 
 // P4-B2 (D16 of docs/doperpowers/plans/2026-10-21-p4-b2-slides-boards.md; X36's draft rule, as B1's document and the deck):
 // the design's body opts into the draft rule: Escape on a typed comment keeps the card and its text, Comment refocuses it
-// instead of anchoring a second thread, and the tab's close guard asks before the draft is lost (not on a move).
+// instead of anchoring a second thread, and the tab's close guard asks before the draft is lost (a move of the tab asks nothing).
 describe('a design’s compose card keeps its draft', () => {
   const DESIGN = '66666666-6666-4666-8666-666666666666';
-  const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: 'main-tab-1' };
+  const tabId = `artifact:${TEST_MACHINE}:${DESIGN}`;
+  const scope: EditorHostScope = { surface: 'main', space: PARENT, tabId };
   let off = () => {};
   beforeEach(() => {
     resetLibrary();
@@ -175,10 +185,12 @@ describe('a design’s compose card keeps its draft', () => {
     cleanup();
     releaseArtifactEditorState(scope);
     off();
+    resetSlots();
     delete (window as { maws?: unknown }).maws;
   });
 
-  async function mount() {
+  // `tab`: drawn by the shell's two areas over the one layer of bodies, as the tab is; else the kind's Main alone
+  async function mount({ tab = false }: { tab?: boolean } = {}) {
     window.maws = fakeClient({ 'session.intent.get': null, 'library.get': { row: null } }).client as unknown as PreloadBridge;
     const doc = design([{ id: 'b1', at: { x: 0, y: 0, w: 390, h: 844 }, title: 'Phone' }]);
     const document: DocumentState = { phase: 'live', synced: true, unsaved: 0, revision: 1, integrated: 0, readOnly: false };
@@ -189,19 +201,27 @@ describe('a design’s compose card keeps its draft', () => {
     off = registerDesignEditor(() => ({ host, log: () => {}, confirmDiscard }));
     const editor = artifactEditorFor('design')!;
     const hold = holdArtifactEditorState<DesignTabState>(scope, DESIGN, TEST_MACHINE, 'design', editor as never);
-    const Main = editor.Main;
-    render(
-      <EditorHostScopeContext.Provider value={scope}>
-        <Main artifactId={DESIGN} machine={TEST_MACHINE} state={hold.state} scope={scope} visible onShown={() => {}} />
-      </EditorHostScopeContext.Provider>,
-    );
+    if (tab) {
+      const row: LibraryRow = { id: DESIGN, kind: 'design', title: 'Launch screens', createdBy: { kind: 'human' }, createdAt: 1, updatedAt: 1, lastViewedAt: null, pinned: false, agentEditsAsSuggestions: false, revision: 1, lastEditor: { kind: 'human' }, lastEditedAt: 1, sessions: [] };
+      library.setState({ reads: new Map([[rowKey(DESIGN, TEST_MACHINE), { status: 'ready', value: row, error: null }]]) });
+      registerSlot('panelHost', PanelHost);
+      act(() => useLayout.getState().openTab({ kind: 'artifact', artifactId: DESIGN, machine: TEST_MACHINE }));
+      render(<QueryClientProvider client={queryClient}><TabBodies><MainArea /><PanelRegion /></TabBodies></QueryClientProvider>);
+    } else {
+      const Main = editor.Main;
+      render(
+        <EditorHostScopeContext.Provider value={scope}>
+          <Main artifactId={DESIGN} machine={TEST_MACHINE} state={hold.state} scope={scope} visible onShown={() => {}} />
+        </EditorHostScopeContext.Provider>,
+      );
+    }
     await waitFor(() => expect(screen.getByRole('toolbar', { name: 'Design' })).toBeTruthy());
     const comment = async () => {
       const button = await waitFor(() => within(screen.getByRole('toolbar', { name: 'Design' })).getByRole('button', { name: 'Add comment' }));
       act(() => button.click());
       await act(async () => {});
     };
-    return { doc, state: hold.state, confirmDiscard, comment };
+    return { doc, state: hold.state, confirmDiscard, comment, threads: () => threadStates(doc) };
   }
   const field = () => screen.getByRole('textbox', { name: 'Comment' }) as HTMLTextAreaElement;
 
@@ -218,26 +238,30 @@ describe('a design’s compose card keeps its draft', () => {
     expect(document.activeElement).toBe(field());
   });
 
-  // the review's P1: an activate-existing move hands the card and its comment to the view it keeps
-  it('a move onto a view already showing the design hands the card and its typed comment to that view', async () => {
-    const { state, comment } = await mount();
+  // Session tabs (2026-12-22, Binding 1): the tab goes over with its body, so the one card stays as it is
+  it('a move of its tab to the right sidebar and back keeps the card and its typed comment, asking nothing', async () => {
+    const { threads, confirmDiscard, comment, tabId } = await mount({ tab: true });
     await comment();
     await userEvent.type(field(), 'Taller?');
-    const panelScope: EditorHostScope = { surface: 'panel', tabId: 'panel-tab-1' };
-    const kept = holdArtifactEditorState<DesignTabState>(panelScope, DESIGN, TEST_MACHINE, 'design', artifactEditorFor('design')! as never);
-    expect(await state.closeGuard({ moving: true })).toBe(true);
-    expect(handArtifactViewOver(scope, panelScope)).toBe(true);
-    expect(useCommentCard.getState().open?.hostId).toBe(kept.state.commentHostId);
+    const card = field();
+    for (const place of ['side', 'main'] as const) {
+      let moved = false;
+      act(() => void (moved = moveTab(tabId, { place })));
+      await act(async () => {});
+      expect([moved, placeOfTab(useLayout.getState(), PARENT, tabId)]).toEqual([true, place]);
+      expect(field(), 'the same form').toBe(card);
+      expect(card.value).toBe('Taller?');
+    }
     expect(commentDraftOf(DESIGN, TEST_MACHINE)?.text).toBe('Taller?');
-    releaseArtifactEditorState(panelScope);
+    expect(threads()).toHaveLength(1); // not withdrawn
+    expect(confirmDiscard).not.toHaveBeenCalled();
   });
 
-  it('the tab’s close guard asks before an unsent comment is lost, and lets a move go', async () => {
+  it('the tab’s close guard asks before an unsent comment is lost', async () => {
     const { state, confirmDiscard, comment } = await mount();
     await comment();
     await userEvent.type(field(), 'Taller?');
     expect(await state.closeGuard()).toBe(false);
     expect(confirmDiscard).toHaveBeenCalledWith('Design', 'comment');
-    expect(await state.closeGuard({ moving: true })).toBe(true);
   });
 });

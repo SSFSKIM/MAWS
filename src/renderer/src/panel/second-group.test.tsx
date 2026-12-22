@@ -21,7 +21,8 @@ const renderHost = () => render(<><SurfaceRow /><TestHost /></>);
 const group = (name: 'upper' | 'lower') => document.querySelector<HTMLElement>(`section[data-side-group="${name}"]`);
 const stripOf = (name: 'upper' | 'lower') => within(group(name)!).getAllByRole('tab').map((tab) => [tab.textContent, tab.getAttribute('aria-selected') === 'true']);
 const tabIn = (name: 'upper' | 'lower', title: string) => within(group(name)!).getByRole('tab', { name: title });
-const menuItems = async () => within(await screen.findByRole('menu')).queryAllByRole('menuitem').map((item) => item.textContent);
+// Of a tab's menu, what concerns the groups; the rest of it is `main/Tab.test.tsx`'s.
+const groupItems = async () => within(await screen.findByRole('menu')).queryAllByRole('menuitem').map((item) => item.textContent).filter((text) => text === 'Move below' || text === 'Move above');
 const inView = () => surfaceTabs(useLayout.getState(), A).map((tab) => tab.id);
 const icon = (name: string) => within(screen.getByRole('toolbar', { name: 'Session surfaces' })).getByRole('button', { name });
 
@@ -92,17 +93,18 @@ describe('a tab’s menu makes and changes the two groups (decision 1)', () => {
     renderHost();
     act(() => void panelHost.addTool('review', { appSessionId: A }));
     fireEvent.contextMenu(tabIn('upper', 'Review'));
-    expect(screen.queryByRole('menu')).toBeNull(); // the only tab of a single group: nothing to offer, no menu
+    expect(await groupItems()).toEqual([]); // the only tab of a single group: no other group to offer
+    await user.keyboard('{Escape}');
     act(() => void panelHost.addTool('files', { appSessionId: A }));
     act(() => tabIn('upper', 'Files').focus());
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    expect(await menuItems()).toEqual(['Move below']);
+    expect(await groupItems()).toEqual(['Move below']);
     await user.click(screen.getByRole('menuitem', { name: 'Move below' }));
     fireEvent.contextMenu(tabIn('lower', 'Files'));
-    expect(await menuItems()).toEqual(['Move above']);
+    expect(await groupItems()).toEqual(['Move above']);
     await user.keyboard('{Escape}');
     fireEvent.contextMenu(tabIn('upper', 'Review')); // the upper group's only tab, with two groups: it can move below
-    expect(await menuItems()).toEqual(['Move below']);
+    expect(await groupItems()).toEqual(['Move below']);
     await user.keyboard('{Escape}');
   });
 });
@@ -304,7 +306,7 @@ describe('the two groups are kept', () => {
     // a relaunch: the store hydrates from what it wrote, over a column that holds nothing
     act(() => useLayout.setState({ panelBySession: new Map(), panelSurfaces: { version: 2, stacks: {}, pinnedTools: [], contexts: {} }, panelGroups: { version: 1, lower: {} } }));
     expect(sideGroups(useLayout.getState(), A)).not.toEqual(before);
-    const fake = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }), 'layout.set': undefined });
+    const fake = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }), 'layout.commit': undefined });
     await act(() => useLayout.getState().hydrate(fake.client, () => true));
     expect(sideGroups(useLayout.getState(), A)).toEqual(before);
   });

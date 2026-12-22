@@ -56,8 +56,8 @@ export const ACTIONS = {
   'tab.select':           { title: 'Select tab 1–9',              chord: 'Cmd+1',        sink: 'menu', menu: 'view', submenu: 'Tabs', scope: 'app' },   // the menu expands this to nine items Cmd+1 … Cmd+9 with arg 1..9
   // Session tabs (2026-12-22): the sessions shown lately, the last one first (`keymap/RecentSwitcher.tsx`); the ids are the ones an
   // older build and its keymap know
-  'tab.next':             { title: 'Recent sessions',                  chord: 'Ctrl+Tab',     sink: 'renderer', menu: 'view', submenu: 'Tabs', scope: 'pane' },
-  'tab.previous':         { title: 'Recent sessions, backwards',               chord: 'Ctrl+Shift+Tab', sink: 'renderer', menu: 'view', submenu: 'Tabs', scope: 'pane' },
+  'tab.next':             { title: 'Recent sessions',             chord: 'Ctrl+Tab',     sink: 'renderer', menu: 'view', submenu: 'Tabs', scope: 'pane' },
+  'tab.previous':         { title: 'Recent sessions, backwards',  chord: 'Ctrl+Shift+Tab', sink: 'renderer', menu: 'view', submenu: 'Tabs', scope: 'pane' },
   // U11a (S-10; its execution document's Interfaces §F): the Channel of the focused tab's project; registered while that
   // project has one. No default chord, and no rebinding while build F stands (`isRebindable`)
   'channel.open':         { title: 'Project channel',             chord: null,           sink: 'menu', menu: 'view', scope: 'app' },

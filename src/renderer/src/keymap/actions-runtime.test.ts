@@ -133,7 +133,7 @@ describe('session creator', () => {
     expect(useLayout.getState().main).toBe(LAYOUT_DEFAULTS.main);
   });
 
-  it('asks the creator, records the unstarted session with its project and opens its tab in the focused pane', async () => {
+  it('asks the creator, records the unstarted session with its project and shows its space, its chat alone in it', async () => {
     const creator = vi.fn(async () => NEW);
     disposers.push(registerSessionCreator(creator));
     expect(isSessionCreatorRegistered()).toBe(true);
@@ -177,18 +177,19 @@ describe('session creator', () => {
 
   // UX wave U10b (M8, ruled 2026-11-15): a caller that waited before calling (the Library's card, on a Space's folder)
   // gives the place in front at the press; the comparison at the answer is the same
-  it('with front given, the place captured at the press decides: a switch before the call opens the chat behind, none opens it in front', async () => {
+  it('with front given, the place captured at the press decides: a switch before the call leaves the chat’s space unshown, none shows it', async () => {
     disposers.push(registerSessionCreator(async () => NEW));
     const front = placeOf(useLayout.getState());
     useLayout.getState().openTab({ kind: 'session', appSessionId: 'app-meanwhile' as AppSessionId }); // the person moved during the caller's wait
     await createSession(P, { front });
-    const pane = currentSet(useLayout.getState().main).panes[0];
-    expect(pane.tabs.map((t) => t.id)).toEqual(['session:app-meanwhile', `session:${NEW}`]);
-    expect(pane.activeTabId).toBe('session:app-meanwhile');
+    expect(useLayout.getState().shown).toBe('app-meanwhile');
+    expect(currentSet(useLayout.getState().main).panes[0].tabs.map((t) => t.id)).toEqual(['session:app-meanwhile']);
+    expect(useLayout.getState().spaces.get(NEW)?.main.panes[0].tabs.map((t) => t.id)).toEqual([`session:${NEW}`]);
 
     const again = 'app-new-2' as AppSessionId;
     disposers.push(registerSessionCreator(async () => again));
     await createSession(P, { front: placeOf(useLayout.getState()) });
+    expect(useLayout.getState().shown).toBe(again);
     expect(currentSet(useLayout.getState().main).panes[0].activeTabId).toBe(`session:${again}`);
   });
 

@@ -12,18 +12,20 @@
 // `closeGuard` first (closing the tab, and the panel's Back and re-target), so a replica with unacknowledged edits is not
 // dropped by a move the owner did not confirm; `dispose` itself asks nothing (a tab its session took away is disposed
 // unasked). The mounting surface asks for it through
-// `holdArtifactEditorState` and gives it back through `releaseArtifactEditorState`; a main tab's is given back here
-// when the tab leaves the main area by any path, as the editor host clears the tab's header registration. P4-B3: a move
-// between the panel and a main tab hands the state over instead (stage, then adopt; below), so nothing is disposed.
+// `holdArtifactEditorState` and gives it back through `releaseArtifactEditorState`; the state of an artifact's own tab is
+// given back here once no space holds the tab, as the editor host clears its header registration. A move changes neither.
+// P4-B3: an artifact going from the Artifacts tool into a tab of its own, and one a removed session leaves unsaved, hand
+// the state over (stage, then adopt; below), so nothing is disposed.
 import { useLayoutEffect, useRef, useSyncExternalStore, type ComponentType } from 'react';
 import { create } from 'zustand';
 import { artifactKey } from './machines';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactKind } from '@shared/artifacts/entity';
+import { tabId } from '@shared/ipc/schema/layout';
 import { editorHostKey, type EditorHostScope } from '../panel/editor-host';
 import { dropSubject } from '../side/card/store'; // UX wave U5a
 import { useLayout } from '../stores/layout';
-import { heldTabs } from '../stores/spaces';
+import { heldTabs, HOME, placeOfTab } from '../stores/spaces';
 
 export interface ArtifactEditorProps<S = unknown> {
   artifactId: string;
@@ -292,6 +294,12 @@ export function releaseArtifactEditorState(scope: EditorHostScope): void {
 const MAIN_PREFIX = 'main:';
 useLayout.subscribe((state, before) => {
   if (state.main === before.main && state.spaces === before.spaces && state.panelBySession === before.panelBySession && state.panelHome === before.panelHome) return;
+  // a removed session's unsaved artifact, whose tab the home space took: its state goes with it (`shell/unsaved.ts`)
+  for (const { artifactId, machine } of [...staged.values()]) {
+    const id = tabId({ kind: 'artifact', artifactId, machine });
+    const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: id };
+    if (!holds.has(keyOf(scope)) && placeOfTab(before, HOME, id) === null && placeOfTab(state, HOME, id) !== null) adoptStagedArtifactEditorState(artifactId, machine, scope);
+  }
   const held = [...holds.keys()].filter((key) => key.startsWith(MAIN_PREFIX));
   if (held.length === 0) return;
   const open = new Set(heldTabs(state).map(({ space, tab }) => keyOf({ surface: 'main', space, tabId: tab.id })));

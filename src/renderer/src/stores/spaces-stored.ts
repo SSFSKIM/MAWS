@@ -35,7 +35,9 @@ export function storedSpace(state: Held, key: SpaceKey): StoredSpace | null {
   const { stack, activeTabId, lower } = scopeValues(state, session);
   const tabs = [...sideOf(state, key)];
   const only = model.allTabs(main as Strip);
-  if (tabs.length === 0 && closedTabs.length === 0 && activeTabId === null && !panel.collapsed && only.every((tab) => isOwnChat(key, tab)) && sameJson(widths, freshSpace(state, key).widths)) return null;
+  // the title is what names the chat of a machine that is not reached yet: kept for the sessions shown lately
+  const plain = (tab: TabRef) => isOwnChat(key, tab) && !tab.pinned && (tab.kind !== 'session' || tab.title === undefined || !state.recent.includes(tab.appSessionId));
+  if (tabs.length === 0 && closedTabs.length === 0 && activeTabId === null && !panel.collapsed && only.every(plain) && sameJson(widths, freshSpace(state, key).widths)) return null;
   return {
     version: 1, main, panel, widths, closed: closedTabs,
     side: { tabs, activeTabId, ...(stack !== undefined && { stack }), ...(lower !== undefined && { lower }) },
@@ -94,7 +96,7 @@ export const BLANK: Held = {
 };
 
 /** The state this build stored. `known`: whether a session still exists (its space is dropped otherwise). A space that cannot be read is as one nothing was opened in. */
-export function fromStored(index: StoredSpaces | null, values: ReadonlyMap<SpaceKey, unknown>, regions: LayoutRegions, pinnedTools: readonly string[], known: (session: AppSessionId) => boolean, shownElse: AppSessionId | null): Held {
+export function fromStored(index: StoredSpaces | null, values: ReadonlyMap<SpaceKey, unknown>, regions: LayoutRegions, pinnedTools: readonly string[], known: (session: AppSessionId) => boolean, shownElse: AppSessionId | null, unread: (key: SpaceKey) => void = () => {}): Held {
   let state: Held = {
     ...BLANK, regions, panelSurfaces: { ...BLANK.panelSurfaces, pinnedTools: [...pinnedTools] },
     mainPins: (index?.pins.main ?? []).map((ref) => ({ ...ref, pinned: true })), panelPinned: (index?.pins.side ?? []).map((ref) => ({ ...ref, pinned: true })), panelParams: { ...index?.params },
@@ -105,6 +107,7 @@ export function fromStored(index: StoredSpaces | null, values: ReadonlyMap<Space
     const parsed = StoredSpaceSchema.safeParse(value);
     if (!parsed.success) {
       console.warn('[layout] a stored space is not a valid value; it starts again with its chat');
+      unread(key);
       continue;
     }
     const { main, side, panel, widths, params, closed } = parsed.data;
@@ -134,7 +137,11 @@ function showing(state: Held, session: AppSessionId | null): Held {
 
 // ---- the older build's acts (Binding 7) -------------------------------------------------------------------------------------------
 
-const ownerOf = (tab: TabRef): AppSessionId | null => (tab.kind === 'tool' ? null : model.sessionOfTab(tab));
+// The session whose space a tab stored without one goes to: none when that session is gone.
+function ownerAmong(tab: TabRef, known: (session: AppSessionId) => boolean): AppSessionId | null {
+  const owner = tab.kind === 'tool' ? null : model.sessionOfTab(tab);
+  return owner !== null && known(owner) ? owner : null;
+}
 
 // Whether a space shows the file a Files tab of the older build holds.
 function showsFile(state: Held, key: SpaceKey, params: unknown): boolean {
@@ -146,8 +153,7 @@ function showsFile(state: Held, key: SpaceKey, params: unknown): boolean {
 /** What the person opened in the older build, each tab in its session's space, and the session that came to be in front there shown. */
 export function joinOlder(state: Held, changes: OlderChanges, known: (session: AppSessionId) => boolean): Held {
   let next: Held = changes.params.size === 0 ? state : { ...state, panelParams: { ...state.panelParams, ...Object.fromEntries(changes.params) } };
-  const inFront = changes.front === null ? null : ownerOf(changes.front);
-  const front: SpaceKey = inFront !== null && known(inFront) ? inFront : shownKey(state);
+  const front: SpaceKey = (changes.front === null ? null : ownerAmong(changes.front, known)) ?? shownKey(state);
   for (const [list, came] of changes.side) {
     const pins = list === '@pins';
     const key = pins ? shownKey(next) : (list as SpaceKey);
@@ -161,10 +167,9 @@ export function joinOlder(state: Held, changes: OlderChanges, known: (session: A
     next = settled(writeSide(next, key, pins ? [...refs, ...list_] : [...list_, ...refs]), key);
   }
   for (const tab of changes.main) {
-    const owner = ownerOf(tab);
-    if (owner !== null && !known(owner)) continue;
-    const key = owner ?? front;
-    if (tab.kind === 'session') next = opened(next, owner!);
+    if ((tab.kind === 'session' || tab.kind === 'agent') && !known(tab.appSessionId)) continue;
+    const key = ownerAmong(tab, known) ?? front;
+    if (tab.kind === 'session') next = opened(next, tab.appSessionId);
     else if (placeOfTab(next, key, tab.id) === null) next = placed(withSpace(next, key), key, tab, { place: 'main', index: Number.MAX_SAFE_INTEGER }, changes.front?.id === tab.id);
   }
   return front === shownKey(next) ? next : visit(next, front);
@@ -177,13 +182,14 @@ const opened = (state: Held, session: AppSessionId): Held => (state.recent.inclu
 
 /**
  * One strip divided among the sessions its tabs belong to: each tab goes to the space of its session, with its order, its
- * pin and its being in front; a tab of no session to the space that was in front. `side`: the side columns, a session's own
- * already. No tab is dropped.
+ * pin and its being in front; a tab of no session, or of one that is gone (a file opened from it), to the space that was in
+ * front. `side`: the side columns, a session's own already. No tab is dropped.
  */
-export function firstStart(strip: Strip, side: Held, remembered: AppSessionId | null): Held {
+export function firstStart(strip: Strip, side: Held, remembered: AppSessionId | null, known: (session: AppSessionId) => boolean): Held {
+  const ownerOf = (tab: TabRef) => ownerAmong(tab, known);
   const inFront = model.activeTab(strip);
   const others = model.allTabs(strip).map(ownerOf);
-  const front = spaceKeyOf((inFront === null ? null : ownerOf(inFront)) ?? model.sessionsInView(strip)[0] ?? (others.includes(remembered) ? remembered : null) ?? others.find((owner) => owner !== null) ?? null);
+  const front = spaceKeyOf((inFront === null ? null : ownerOf(inFront)) ?? model.sessionsInView(strip).find(known) ?? (others.includes(remembered) ? remembered : null) ?? others.find((owner) => owner !== null) ?? null);
   const ownerKey = (tab: TabRef): SpaceKey => (ownerOf(tab) === null ? front : spaceKeyOf(ownerOf(tab)));
   const keys = [...new Set<SpaceKey>([front, ...model.allTabs(strip).map(ownerKey), ...side.panelBySession.keys()])];
   const { panel } = side.regions;

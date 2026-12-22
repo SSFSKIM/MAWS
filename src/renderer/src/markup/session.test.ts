@@ -77,6 +77,19 @@ describe('startMarkup', () => {
     expect(s.end).toHaveBeenCalledTimes(1);
   });
 
+  // Session tabs (Binding 1): a tool works in either place
+  it('marks up a tool that stands in the main area, with the sidebar closed too, and ends when another tab comes in front of it', async () => {
+    useLayout.getState().moveTo(TAB, { place: 'main' });
+    useLayout.getState().setPanel({ collapsed: true });
+    const s = surface();
+    registerMarkupSurface(scope, s);
+    await startMarkup();
+    expect(useMarkup.getState().session).toMatchObject({ scope, still });
+    useLayout.getState().activateTab(`session:${A}`);
+    expect(useMarkup.getState().session).toBeNull();
+    expect(s.end).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the toast and enters nothing when the capture answers null', async () => {
     const s = surface(null);
     registerMarkupSurface(scope, s);

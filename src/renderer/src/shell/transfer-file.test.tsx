@@ -1,13 +1,13 @@
-// A file's moves between the side column and the main area (UX wave U6b-1, docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-
-// file-beside-chat.md, M4; Decisions 12, 13, 18, 19 and 20b; sequences 1, 7, 9, 10 and 11), held on the editor's own state:
-// the text typed immediately before the act is there once in the new place, and the undo history came with it
-// (Constraint 9). The main area and the side column are drawn as the shell draws them, with the real file viewer.
+// A file's moves between the right sidebar and the main area (UX wave U6b-1, docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-
+// file-beside-chat.md, M4; Decisions 12, 13, 18, 19 and 20b; sequences 1, 7, 9, 10 and 11; as session tabs make them,
+// docs/doperpowers/specs/2026-12-22-session-tabs-design.md, Binding 1): the tab is the same one in its new place, and so is
+// its editor, the text typed immediately before the act there once and the undo history with it (Constraint 9). The main
+// area and the sidebar are drawn as the shell draws them, with the real file viewer.
 import { isolateHistory, undo } from '@codemirror/commands';
 import { getChunks } from '@codemirror/merge';
 import { EditorView } from '@codemirror/view';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -24,21 +24,23 @@ import { PanelRegion } from '../panel/PanelRegion';
 import { groupOf, sideGroups } from '../panel/surface-model';
 import { persistLayout, useLayout } from '../stores/layout';
 import { activeTab, allTabs } from '../stores/layout-model';
+import { placeOfTab } from '../stores/spaces';
 import { useNotices } from '../stores/notices';
 import { installDisk } from '../test-support/code-disk';
 import { drag, transfer } from '../test-support/drag';
 import { A, B, mainShowing, panelOf, probeTool, ref, resetPanelStores } from '../test-support/panel';
-import { TRANSFER_COPY } from '../tools/artifacts/copy';
 import { registerEditor, sideFilesViewer } from '../tools/code/editor/register';
 import { filesTool } from '../tools/code/files/FilesTool';
 import { useFiles } from '../tools/code/files/store';
-import { connectSideFiles } from '../tools/code/files/tabs';
+import { connectSideFiles, heldFiles } from '../tools/code/files/tabs';
 import { resetTreeState, useTreeState } from '../tools/code/files/tree-state';
 import { openFile, resetKeptOpens } from '../tools/code/open-file';
 import { FileViewer } from '../tools/code/viewer/FileViewer';
 import { existingViewState, useViewer, VIEWER_ENTRIES_MAX } from '../tools/code/viewer/viewer-store';
-import { moveFileToMain, moveFileToSide, transferRefusal } from './transfer';
 import { showing } from '../test-support/spaces';
+import { SPACE_COPY } from './copy';
+import { TabBodies } from './tab-bodies';
+import { moveTab, refusalOf } from './transfer';
 
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -56,7 +58,7 @@ beforeEach(async () => {
   // Review in view beside A's chat, so the column is drawn before a file is beside it (a target for a main tab's drag).
   const review = ref('review:aaaa0001');
   useLayout.setState({
-    ...showing(mainShowing(B, A)),
+    ...showing(mainShowing(A)),
     panelBySession: new Map([[A, { tabs: [review], activeTabId: review.id }]]),
     panelSurfaces: { version: 2, stacks: { [A]: [review.id] }, pinnedTools: [], contexts: {} },
   });
@@ -88,10 +90,12 @@ afterEach(() => {
 function renderBoth() {
   return render(
     <QueryClientProvider client={queryClient}>
-      <div data-region="main" className="flex">
-        <MainArea />
-      </div>
-      <PanelRegion />
+      <TabBodies>
+        <div data-region="main" className="flex">
+          <MainArea />
+        </div>
+        <PanelRegion />
+      </TabBodies>
     </QueryClientProvider>,
   );
 }
@@ -106,7 +110,15 @@ const sideTabs = (id: AppSessionId) => (panelOf(id)?.tabs ?? []).filter((tab) =>
 const sideTabOf = (path: string, id: AppSessionId = A) => sideTabs(id).find((tab) => (useLayout.getState().panelParams[tab.id] as { file?: string } | undefined)?.file === path)?.id;
 const mainTabOf = (path: string) => allTabs(useLayout.getState().main).find((tab) => tab.id === KEY(path));
 const front = () => activeTab(useLayout.getState().main)?.id;
-const closedIds = () => useLayout.getState().main.closedTabs.map((tab) => tab.id);
+const closedIds = () => useLayout.getState().main.closedTabs.map(({ tab }) => tab.id);
+// Every tab of a session's space that shows the file, with its place
+const viewsOf = (path: string, id: AppSessionId = A) => {
+  const state = useLayout.getState();
+  return heldFiles(state).filter((held) => held.space === id && held.key === KEY(path)).map(({ tabId }) => [tabId, placeOfTab(state, id, tabId)]);
+};
+const toMain = (tabId: string) => moveTab(tabId, { place: 'main' });
+const toSide = (tabId: string) => moveTab(tabId, { place: 'side' });
+const sideTarget = () => document.querySelector<HTMLElement>('[data-side-drop-target="upper"]')!;
 const documentOf = (path: string) => existingViewState(KEY(path))?.docOf?.();
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
@@ -146,11 +158,11 @@ const mainTabElement = (id: string) => region('main').querySelector<HTMLElement>
 
 // ---- to the main area ----------------------------------------------------------------------------------------------------
 
-describe('a file beside the chat moves to the main area', () => {
+describe('a file in the right sidebar moves to the main area', () => {
   const ways: [string, (tabId: string) => Promise<void> | void][] = [
-    ['its tab’s menu', async (tabId) => fireEvent.click(await menuItem(panelTabElement(tabId), TRANSFER_COPY.moveToMain))],
+    ['its tab’s menu', async (tabId) => fireEvent.click(await menuItem(panelTabElement(tabId), SPACE_COPY.toMain))],
     ['the button in its bar', () => fireEvent.click(region('panel').querySelector<HTMLElement>('[data-move-to-main]')!)],
-    ['View ▸ Move to tab', () => act(() => runAction('artifact.moveToTab'))],
+    ['View ▸ Move to main space', () => act(() => runAction('artifact.moveToTab'))],
     ['a drag onto the main strip', (tabId) => {
       const dt = transfer();
       drag('dragStart', panelTabElement(tabId), dt);
@@ -174,52 +186,56 @@ describe('a file beside the chat moves to the main area', () => {
     }],
   ];
 
-  it.each(ways)('by %s: the text typed just before is there once, in front, and two undos take back both typings', async (_, act_) => {
+  it.each(ways)('by %s: the same tab and the same editor, in front, the text typed just before there once, and two undos take back both typings', async (_, act_) => {
     renderBoth();
     const side = await openBeside(APP);
     const tabId = sideTabOf(APP)!;
     type(side, '// one\n');
     await act_(tabId);
-    expect(sideTabs(A)).toEqual([]);
-    expect(mainTabOf(APP)).toMatchObject({ kind: 'file', path: APP, appSessionId: A });
-    expect(front()).toBe(KEY(APP));
+    expect(viewsOf(APP)).toEqual([[tabId, 'main']]);
+    expect(front()).toBe(tabId);
+    expect(useLayout.getState().panelParams[tabId]).toEqual({ file: APP, line: null }); // kept, not the preview
     const main = await editorShowing('main', `// one\n${ORIGINAL}`);
+    expect(main).toBe(side);
     expect(editorIn('panel')).toBeNull();
     type(main, '// two\n');
     undoTwice(main);
     expect(main.state.doc.toString()).toBe(ORIGINAL);
-    expect(closedIds()).not.toContain(KEY(APP)); // a move is not a close
+    expect(closedIds()).toEqual([]); // a move is not a close
     expect(useLayout.getState().dragging).toBeNull();
   });
 
-  it('is one step: the main tab and the side list are both written before any microtask runs', async () => {
+  it('is in one place at every moment of the move, either way', async () => {
     renderBoth();
     await openBeside(APP);
     const tabId = sideTabOf(APP)!;
-    act(() => {
-      expect(moveFileToMain(tabId)).toBe(true);
-      expect(mainTabOf(APP)).toBeDefined();
-      expect(sideTabOf(APP)).toBeUndefined();
-    });
+    const seen: unknown[] = [];
+    const off = useLayout.subscribe(() => void seen.push(viewsOf(APP)));
+    act(() => void expect(toMain(tabId)).toBe(true));
+    act(() => void expect(toSide(tabId)).toBe(true));
+    off();
+    expect(new Set(seen.map((views) => JSON.stringify(views)))).toEqual(new Set([JSON.stringify([[tabId, 'main']]), JSON.stringify([[tabId, 'side']])]));
   });
 
-  it('drops the file’s side tabs from every session’s list in the same step (rule 3)', async () => {
+  // Binding 1: the same file can be open in two spaces, and moving one of them never touches the other
+  it('leaves another session’s tab of the same file where it is', async () => {
     renderBoth();
     await openBeside(APP, { keep: true });
     act(() => void openFile(B, APP, null, { keep: true }));
-    act(() => useLayout.getState().activateTab(`session:${A}`));
-    expect(sideTabOf(APP, B)).toBeDefined();
-    act(() => void moveFileToMain(sideTabOf(APP)!));
-    expect([sideTabOf(APP), sideTabOf(APP, B)]).toEqual([undefined, undefined]);
-    expect(allTabs(useLayout.getState().main).filter((tab) => tab.id === KEY(APP))).toHaveLength(1);
+    const theirs = viewsOf(APP, B);
+    expect(theirs).toHaveLength(1);
+    act(() => void toMain(sideTabOf(APP)!));
+    expect(viewsOf(APP, B)).toEqual(theirs);
+    expect(viewsOf(APP)).toHaveLength(1);
   });
 
-  it('⌘-click on a path whose file is beside the chat makes it a main tab with its typed text and its undo', async () => {
+  it('⌘-click on a path whose file is in the sidebar brings that tab to the main area with its typed text and its undo', async () => {
     renderBoth();
     const side = await openBeside(APP);
     type(side, '// one\n');
+    const tabId = sideTabOf(APP)!;
     act(() => void openFile(A, APP, null, { main: true }));
-    expect(sideTabs(A)).toEqual([]);
+    expect(viewsOf(APP)).toEqual([[tabId, 'main']]);
     const main = await editorShowing('main', `// one\n${ORIGINAL}`);
     act(() => void undo(main));
     expect(main.state.doc.toString()).toBe(ORIGINAL);
@@ -233,225 +249,157 @@ describe('a file beside the chat moves to the main area', () => {
     const tabId = sideTabOf(APP)!;
     act(() => void panelHost.closeTab(tabId)); // the question stays open
     await waitFor(() => expect(usePanelHost.getState().closing.has(tabId)).toBe(true));
-    expect(transferRefusal({ to: 'tab', panelTabId: tabId })).toBe(TRANSFER_COPY.closing);
-    expect(moveFileToMain(tabId)).toBe(false);
-    expect(mainTabOf(APP)).toBeUndefined();
-    expect(sideTabOf(APP)).toBe(tabId);
+    expect(refusalOf(tabId, 'main')).toBe(SPACE_COPY.closing);
+    expect(toMain(tabId)).toBe(false);
+    expect(viewsOf(APP)).toEqual([[tabId, 'side']]);
   });
 });
 
 // ---- beside the chat -----------------------------------------------------------------------------------------------------
 
-describe('a main file tab moves beside the chat', () => {
+describe('a main file tab moves to the right sidebar', () => {
   const ways: [string, (key: string) => Promise<void> | void][] = [
-    ['its tab’s menu', async (key) => fireEvent.click(await menuItem(mainTabElement(key), TRANSFER_COPY.moveToPanel))],
-    ['View ▸ Move to side surface', () => act(() => runAction('artifact.moveToPanel'))],
-    ['a drag onto the side column', (key) => {
+    ['its tab’s menu', async (key) => fireEvent.click(await menuItem(mainTabElement(key), SPACE_COPY.toSide))],
+    ['View ▸ Move to right sidebar', () => act(() => runAction('artifact.moveToPanel'))],
+    ['a drag onto the sidebar', (key) => {
       const dt = transfer();
       drag('dragStart', mainTabElement(key), dt);
-      const target = screen.getByTestId('panel-drop-target');
+      const target = sideTarget();
       expect(drag('dragOver', target, dt)).toBe(true);
       drag('drop', target, dt);
     }],
   ];
 
-  it.each(ways)('by %s: kept, in view beside its session’s chat with that session in front, with the text typed just before and its undo', async (_, act_) => {
+  it.each(ways)('by %s: the same tab and the same editor, in view there, the chat in front in the main area, with the text typed just before and its undo', async (_, act_) => {
     renderBoth();
     const main = await openInMain(APP);
     type(main, '// one\n');
     await act_(KEY(APP));
-    expect(mainTabOf(APP)).toBeUndefined();
-    const tabId = sideTabOf(APP)!;
-    expect(useLayout.getState().panelParams[tabId]).toEqual({ file: APP, line: null }); // kept, not the preview
+    expect(viewsOf(APP)).toEqual([[KEY(APP), 'side']]);
     expect(front()).toBe(`session:${A}`);
     const side = await editorShowing('panel', `// one\n${ORIGINAL}`);
-    expect(region('panel').querySelector('[data-files-tab]')?.getAttribute('data-file')).toBe(APP);
+    expect(side).toBe(main);
+    expect(editorIn('main')).toBeNull();
     type(side, '// two\n');
     undoTwice(side);
     expect(side.state.doc.toString()).toBe(ORIGINAL);
-    expect(closedIds()).not.toContain(KEY(APP));
+    expect(closedIds()).toEqual([]);
   });
 
-  it('is one step: the side tab and the main strip are both written before any microtask runs', async () => {
+  // Files opened with no session shown belong to the home space, which has a right sidebar as any space
+  it('one opened with no session moves in the home space', async () => {
+    const file = { id: KEY(APP), kind: 'file', path: APP, line: null, appSessionId: null, machine: TEST_MACHINE, pinned: false } as const;
+    useLayout.setState({ ...showing({ ...mainShowing(), panes: [{ tabs: [{ id: 'diagnostics', kind: 'diagnostics', pinned: false }, file], activeTabId: file.id }] }), panelBySession: new Map(), panelSurfaces: { version: 2, stacks: {}, pinnedTools: [], contexts: {} } });
     renderBoth();
-    await openInMain(APP);
-    act(() => {
-      expect(moveFileToSide(KEY(APP))).toBe(true);
-      expect(sideTabOf(APP)).toBeDefined();
-      expect(mainTabOf(APP)).toBeUndefined();
-    });
-  });
-
-  it('opens the session’s tab when the main area has none, and the file lands in its list', async () => {
-    renderBoth();
-    await openInMain(APP);
-    act(() => useLayout.getState().closeTab(`session:${A}`, { remember: false }));
-    act(() => void moveFileToSide(KEY(APP)));
-    expect(front()).toBe(`session:${A}`);
-    expect(sideTabOf(APP)).toBeDefined();
-  });
-
-  // the word cut (N94, N90's pattern): the refused item stays in the keyboard's reach, greyed, its reason its description
-  // and its row note on focus, never a system tooltip; selecting it does nothing and keeps the menu open
-  it('refuses a file with no session, or one the window does not know, with its sentence, in the menu and as a notice', async () => {
-    useLayout.setState({ main: { ...mainShowing(A), panes: [{ tabs: [{ id: KEY(APP), kind: 'file', path: APP, line: null, appSessionId: null, machine: TEST_MACHINE, pinned: false }], activeTabId: KEY(APP) }] } });
-    renderBoth();
-    expect(transferRefusal({ to: 'panel', mainTabId: KEY(APP) })).toBe(TRANSFER_COPY.noSession);
-    const item = await menuItem(mainTabElement(KEY(APP)), TRANSFER_COPY.moveToPanel);
-    expect(item.getAttribute('aria-disabled')).toBe('true');
-    expect(item.hasAttribute('data-disabled')).toBe(false); // not skipped by the menu's keyboard
-    expect(item.getAttribute('title')).toBeNull();
-    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: TRANSFER_COPY.moveToPanel, description: TRANSFER_COPY.noSession })).toBe(item);
-    act(() => within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Move to other pane' }).focus());
-    await userEvent.setup().keyboard('{ArrowDown}');
-    expect(document.activeElement).toBe(item);
-    expect(item.querySelector('[data-row-note]')?.hasAttribute('data-open')).toBe(true); // the reason shows on focus
-    fireEvent.click(item);
-    expect(screen.getByRole('menu')).toBeTruthy(); // nothing moved, the menu stays
-    expect(mainTabOf(APP)).toBeDefined();
-    fireEvent.keyDown(item, { key: 'Escape' });
-    act(() => runAction('artifact.moveToPanel'));
-    expect(useNotices.getState().notices.map((notice) => notice.text)).toEqual([TRANSFER_COPY.noSession]);
-    expect(moveFileToSide(KEY(APP))).toBe(false);
-
-    act(() => useLayout.setState({ knownSession: (id) => id !== B, main: { ...mainShowing(A), panes: [{ tabs: [{ id: KEY(APP), kind: 'file', path: APP, line: null, appSessionId: B, machine: TEST_MACHINE, pinned: false }], activeTabId: KEY(APP) }] } }));
-    expect(transferRefusal({ to: 'panel', mainTabId: KEY(APP) })).toBe(TRANSFER_COPY.noSession);
-    expect(moveFileToSide(KEY(APP))).toBe(false);
-    expect(mainTabOf(APP)).toBeDefined();
+    expect(refusalOf(KEY(APP), 'side')).toBeNull();
+    act(() => void expect(toSide(KEY(APP))).toBe(true));
+    expect(useLayout.getState().panelHome.map((ref) => ref.id)).toEqual([KEY(APP)]);
+    expect(useNotices.getState().notices).toEqual([]);
   });
 
   it('a move leaves nothing for Reopen closed tab, either way', async () => {
     renderBoth();
     await openInMain(APP);
-    act(() => void expect(moveFileToSide(KEY(APP))).toBe(true));
-    act(() => void expect(moveFileToMain(sideTabOf(APP)!)).toBe(true));
+    act(() => void expect(toSide(KEY(APP))).toBe(true));
+    act(() => void expect(toMain(KEY(APP))).toBe(true));
     expect(closedIds()).toEqual([]);
     act(() => runAction('tab.reopen'));
-    expect(allTabs(useLayout.getState().main).filter((tab) => tab.id === KEY(APP))).toHaveLength(1);
-    expect(sideTabs(A)).toEqual([]);
+    expect(viewsOf(APP)).toEqual([[KEY(APP), 'main']]);
   });
 });
 
 // ---- a named video or sound moved (UX wave U6b-2, docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, Decision
 // Log 26 c) -------------------------------------------------------------------------------------------------------------------
-// A file outside the session's folders that the transcript names is read again at every mount (U6c's `revisit`), a move's
-// included, so its move asks main for a new token. What the person sees across it is the same file at the same place:
-// held at the re-read and at the new ask, the moved tab still draws the player, never Loading, an empty body or the
-// failure body, and every element it draws starts at the position the first one left.
+// A file outside the session's folders that the transcript names is read again at every mount (U6c's `revisit`), which
+// starts its player over. A move mounts nothing: the player goes over as it is, playing from where it was, and nothing is
+// read or asked again (session tabs, Binding 1).
 
-describe('a named video or sound moved between the side column and the main area', () => {
+describe('a named video or sound moved between the sidebar and the main area', () => {
   const OUTSIDE = '/elsewhere';
   const named = { video: `${OUTSIDE}/tide.webm`, audio: `${OUTSIDE}/bell.wav` } as const;
 
-  it.each(['video', 'audio'] as const)('a named %s moved to the main area and back is the same file at the same position, with no Loading, empty or failure body at any held point', async (kind) => {
+  it.each(['video', 'audio'] as const)('a named %s moved to the main area and back is the same player at the same position, nothing read or asked again', async (kind) => {
     const path = named[kind];
     disk = installDisk({ [path]: `invented ${kind} bytes` }, { outside: [OUTSIDE], names: (appSessionId, asked) => appSessionId === 'app-a' && asked === path });
     offs.push(connectCodeEvents());
     renderBoth();
     act(() => void openFile(A, path));
-    const viewerIn = (name: 'main' | 'panel') => region(name).querySelector<HTMLElement>(`[data-file-viewer][data-path="${path}"]`);
-    const player = (name: 'main' | 'panel') => viewerIn(name)?.querySelector<HTMLMediaElement>(`[data-artifact-media="${kind}"]`) ?? null;
+    const player = (name: 'main' | 'panel') => region(name).querySelector<HTMLMediaElement>(`[data-file-viewer][data-path="${path}"] [data-artifact-media="${kind}"]`);
     await waitFor(() => expect(player('panel')).not.toBeNull());
     expect(useViewer.getState().entries.get(KEY(path))?.named).toBe(true);
     // the player has reached 7.5 s
     const first = player('panel')!;
     Object.defineProperty(first, 'currentTime', { value: 7.5, writable: true, configurable: true });
     fireEvent.timeUpdate(first);
-
-    // The moved tab as the person sees it: the player, at the position it left, and nothing in its place. An element seen
-    // for the first time loads its metadata here (happy-dom loads nothing), from a position of its own of 0.
-    const loaded = new WeakSet<HTMLMediaElement>([first]);
-    const seesTheSameFile = (name: 'main' | 'panel') => {
-      const viewer = viewerIn(name)!;
-      expect(viewer.getAttribute('data-frame'), name).toBe(kind);
-      expect(viewer.querySelector('[data-frame-stopped], [data-external-row], [data-refusal]'), name).toBeNull();
-      expect(within(viewer).queryByText('Loading'), name).toBeNull();
-      const element = player(name)!;
-      expect(element, name).not.toBeNull();
-
-      if (!loaded.has(element)) {
-        loaded.add(element);
-        Object.defineProperty(element, 'currentTime', { value: 0, writable: true, configurable: true });
-        Object.defineProperties(element, { videoWidth: { value: 160, configurable: true }, videoHeight: { value: 120, configurable: true } });
-        fireEvent.loadedMetadata(element);
-      }
-      expect(element.currentTime, name).toBe(7.5);
-    };
-
-    for (const [to, move] of [
-      ['main', () => moveFileToMain(sideTabOf(path)!)],
-      ['panel', () => moveFileToSide(KEY(path))],
-    ] as const) {
-      const asked = disk.callsOf('layout.frameFile').length;
-      const reads = disk.callsOf('files.read').length;
-      const read = disk.hold('files.read');
-      const ask = disk.hold('layout.frameFile');
-      act(() => void expect(move()).toBe(true));
-      // held at the revisit's re-read
-      await waitFor(() => expect(disk.callsOf('files.read')).toHaveLength(reads + 1));
-      await waitFor(() => expect(player(to)).not.toBeNull());
-      seesTheSameFile(to);
-      // held at the replacement ask
-      read.release();
-      await waitFor(() => expect(disk.callsOf('layout.frameFile')).toHaveLength(asked + 1));
-      seesTheSameFile(to);
-      // the new token drawn, from the same position
-      const before = player(to);
-      ask.release();
-      await waitFor(() => expect(player(to)).not.toBe(before));
-      seesTheSameFile(to);
-      await waitFor(() => expect(disk.released()).toEqual(disk.issued.slice(0, asked))); // the token drawn before, released after
+    await settle();
+    const calls = () => [disk.callsOf('files.read').length, disk.callsOf('layout.frameFile').length];
+    const before = calls();
+    const tabId = sideTabOf(path)!;
+    for (const [to, move] of [['main', toMain], ['panel', toSide]] as const) {
+      act(() => void expect(move(tabId)).toBe(true));
+      await settle();
+      expect(player(to), to).toBe(first);
+      expect(first.currentTime).toBe(7.5);
+      expect(player(to === 'main' ? 'panel' : 'main')).toBeNull();
     }
-    expect(disk.issued).toHaveLength(3);
-    expect(disk.released()).toEqual(disk.issued.slice(0, 2));
+    expect(calls()).toEqual(before);
+    expect([disk.issued.length, disk.released()]).toEqual([1, []]);
   });
 });
 
 // ---- Reopen closed tab (Decision 18; sequence 9) ---------------------------------------------------------------------------
 
-describe('Reopen closed tab on a file that is beside the chat', () => {
-  it('brings the main tab back with the text typed beside the chat, one undo removing it, and leaves no side tab and no history entry', async () => {
-    renderBoth();
-    await openInMain(APP);
-    act(() => runAction('tab.close')); // clean: closed at once, remembered
-    await waitFor(() => expect(mainTabOf(APP)).toBeUndefined());
-    expect(closedIds()).toContain(KEY(APP));
-    act(() => useLayout.getState().activateTab(`session:${A}`));
-    await openBeside(APP);
-    act(() => void openFile(B, APP, null, { keep: true })); // another session's list holds it too
-    act(() => useLayout.getState().activateTab(`session:${A}`));
-    const side = await editorShowing('panel', ORIGINAL); // drawn again beside A's chat
-    type(side, '// mine\n');
-    act(() => runAction('tab.reopen'));
-    expect(mainTabOf(APP)).toBeDefined();
-    expect([sideTabOf(APP), sideTabOf(APP, B)]).toEqual([undefined, undefined]);
-    expect(closedIds()).not.toContain(KEY(APP));
-    const main = await editorShowing('main', `// mine\n${ORIGINAL}`);
-    act(() => void undo(main));
-    expect(main.state.doc.toString()).toBe(ORIGINAL);
-  });
-
-  // M4's fix wave (finding 2): the reopened tab takes the session of the side tab it replaces, as an open takes its own;
-  // nothing of the viewer's state is handed across entries.
+describe('Reopen closed tab on a file that is open again', () => {
+  // The file's main tab, closed under A: clean, so closed at once and remembered
   async function closedUnderA() {
     renderBoth();
     await openInMain(APP);
     act(() => runAction('tab.close'));
     await waitFor(() => expect(mainTabOf(APP)).toBeUndefined());
-    expect(useLayout.getState().main.closedTabs.at(-1)).toMatchObject({ id: KEY(APP), appSessionId: A });
+    expect(closedIds()).toEqual([KEY(APP)]);
   }
 
-  it('open nowhere, the file comes back under the session it was closed under', async () => {
+  it('beside this session’s chat: the main tab comes back with the text typed there, one undo removing it, and leaves no second view of it and no history entry', async () => {
     await closedUnderA();
-    act(() => useLayout.getState().activateTab(`session:${B}`));
+    const side = await openBeside(APP);
+    type(side, '// mine\n');
+    act(() => runAction('tab.reopen'));
+    expect(viewsOf(APP)).toEqual([[KEY(APP), 'main']]);
+    expect(mainTabOf(APP)).toMatchObject({ appSessionId: A });
+    expect(closedIds()).toEqual([]);
+    const main = await editorShowing('main', `// mine\n${ORIGINAL}`);
+    act(() => void undo(main));
+    expect(main.state.doc.toString()).toBe(ORIGINAL);
+  });
+
+  it('a closed Files tab comes back in the sidebar, the file’s own main tab giving the file over', async () => {
+    renderBoth();
+    await openBeside(APP, { keep: true });
+    const tabId = sideTabOf(APP)!;
+    await act(() => panelHost.closeTab(tabId));
+    expect(closedIds()).toEqual([tabId]);
+    const main = await openInMain(APP);
+    type(main, '// mine\n');
+    act(() => runAction('tab.reopen'));
+    expect(viewsOf(APP)).toEqual([[tabId, 'side']]);
+    await editorShowing('panel', `// mine\n${ORIGINAL}`);
+  });
+
+  it('is this space’s: with another session shown nothing of A’s comes back, and going back to A it does', async () => {
+    await closedUnderA();
+    act(() => useLayout.getState().goTo(B));
+    act(() => runAction('tab.reopen'));
+    expect([viewsOf(APP), viewsOf(APP, B)]).toEqual([[], []]);
+    act(() => useLayout.getState().goTo(A));
     act(() => runAction('tab.reopen'));
     expect(mainTabOf(APP)).toMatchObject({ appSessionId: A });
     await editorShowing('main', ORIGINAL);
   });
 
-  it.each([['saved'], ['with unsaved edits']])('beside another session’s chat, %s, it takes that session and keeps its undo history and its scroll', async (how) => {
+  // One document per file in the window: another session's tab of it stays that session's, and shares the text
+  it.each([['saved'], ['with unsaved edits']])('open in another session’s space, %s, that tab stays there and this one shows the same document, its undo history and its scroll with it', async (how) => {
     await closedUnderA();
-    act(() => useLayout.getState().activateTab(`session:${B}`));
+    act(() => useLayout.getState().goTo(B));
     act(() => void openFile(B, APP, null, { keep: true }));
     const side = await editorShowing('panel', ORIGINAL);
     type(side, '// mine\n');
@@ -461,25 +409,13 @@ describe('Reopen closed tab on a file that is beside the chat', () => {
       expect(useViewer.getState().entries.get(KEY(APP))?.dirty).toBe(false);
     }
     side.scrollDOM.scrollTop = 120;
+    const theirs = viewsOf(APP, B);
+    act(() => useLayout.getState().goTo(A));
     act(() => runAction('tab.reopen'));
-    expect(mainTabOf(APP)).toMatchObject({ appSessionId: B });
-    expect(sideTabOf(APP, B)).toBeUndefined();
+    expect([viewsOf(APP), viewsOf(APP, B)]).toEqual([[[KEY(APP), 'main']], theirs]);
     const main = await editorShowing('main', `// mine\n${ORIGINAL}`);
     expect(existingViewState(KEY(APP))?.codeScroll).toBe(120);
     expect(useViewer.getState().entries.get(KEY(APP))?.dirty).toBe(how !== 'saved');
-    act(() => void undo(main));
-    expect(main.state.doc.toString()).toBe(ORIGINAL);
-  });
-
-  it('beside the same session’s chat, it moves and its session does not change', async () => {
-    await closedUnderA();
-    act(() => useLayout.getState().activateTab(`session:${A}`));
-    const side = await openBeside(APP);
-    type(side, '// mine\n');
-    act(() => runAction('tab.reopen'));
-    expect(mainTabOf(APP)).toMatchObject({ appSessionId: A });
-    expect(sideTabOf(APP)).toBeUndefined();
-    const main = await editorShowing('main', `// mine\n${ORIGINAL}`);
     act(() => void undo(main));
     expect(main.state.doc.toString()).toBe(ORIGINAL);
   });
@@ -521,7 +457,7 @@ describe('a file in the merge view moved to the main area', () => {
     act(() => disk.emit('files.changed', { appSessionId: 'app-a' as AppSessionId, path: APP, kind: 'changed' }));
     fireEvent.click(await within(region('panel')).findByRole('button', { name: 'Compare' }));
     await waitFor(() => expect(chunksIn('panel')).toHaveLength(2));
-    act(() => void moveFileToMain(sideTabOf(APP)!));
+    act(() => void toMain(sideTabOf(APP)!));
     await waitFor(() => expect(chunksIn('main')).toHaveLength(2));
     const counted = () => region('main').querySelector('[data-merge-changes]')?.textContent;
     expect(counted()).toBe('2 changes');
@@ -548,10 +484,10 @@ describe('the editor’s state across a move, at the viewer’s cap', () => {
     expect(useViewer.getState().entries.size).toBeGreaterThan(VIEWER_ENTRIES_MAX);
   }
 
-  it.each([['to the main area'], ['beside the chat']])('a clean file with an undo history moved %s keeps its history and its scroll', async (direction) => {
+  it.each([['to the main area'], ['to the sidebar']])('a clean file with an undo history moved %s keeps its history and its scroll', async (direction) => {
     renderBoth();
-    const toMain = direction === 'to the main area';
-    const view = toMain ? await openBeside(APP, { keep: true }) : await openInMain(APP);
+    const inward = direction === 'to the main area';
+    const view = inward ? await openBeside(APP, { keep: true }) : await openInMain(APP);
     type(view, '// mine\n');
     await waitFor(() => expect(useViewer.getState().entries.get(KEY(APP))?.dirty).toBe(true));
     expect(await act(() => useViewer.getState().save(KEY(APP)))).toBe('ok');
@@ -559,15 +495,13 @@ describe('the editor’s state across a move, at the viewer’s cap', () => {
     view.scrollDOM.scrollTop = 120;
     expect(view.scrollDOM.scrollTop).toBe(120);
     twentyUnsaved();
-    act(() => void (toMain ? moveFileToMain(sideTabOf(APP)!) : moveFileToSide(KEY(APP))));
-    const moved = await editorShowing(toMain ? 'main' : 'panel', `// mine\n${ORIGINAL}`);
-    expect(existingViewState(KEY(APP))?.codeScroll).toBe(120);
+    act(() => void (inward ? toMain(sideTabOf(APP)!) : toSide(KEY(APP))));
+    const moved = await editorShowing(inward ? 'main' : 'panel', `// mine\n${ORIGINAL}`);
+    expect([moved === view, moved.scrollDOM.scrollTop]).toEqual([true, 120]);
     act(() => void undo(moved));
     expect(moved.state.doc.toString()).toBe(ORIGINAL);
   });
 
-  // The branch review's third finding: a move between the side groups remounts the file's view as a move to the main
-  // area does, so it holds the key the same way.
   it.each([['its menu'], ['a drag onto the column’s lower part']])('a clean file with an undo history moved to the other group by %s keeps its history and its scroll', async (way) => {
     renderBoth();
     const view = await openBeside(APP, { keep: true });
@@ -588,7 +522,7 @@ describe('the editor’s state across a move, at the viewer’s cap', () => {
     }
     expect(groupOf(sideGroups(useLayout.getState(), A), tabId)).toBe('lower');
     const moved = await editorShowing('panel', `// mine\n${ORIGINAL}`);
-    expect(existingViewState(KEY(APP))?.codeScroll).toBe(120);
+    expect([moved === view, moved.scrollDOM.scrollTop]).toEqual([true, 120]);
     act(() => void undo(moved));
     expect(moved.state.doc.toString()).toBe(ORIGINAL);
   });
@@ -606,7 +540,7 @@ describe('the editor’s state across a move, at the viewer’s cap', () => {
       write.release();
       expect(await saving).toBe('ok');
       expect(useViewer.getState().entries.get(KEY(APP))).toMatchObject({ dirty: false, saving: false }); // evictable now
-      expect(moveFileToMain(sideTabOf(APP)!)).toBe(true);
+      expect(toMain(sideTabOf(APP)!)).toBe(true);
     });
     const moved = await editorShowing('main', `// mine\n${ORIGINAL}`);
     act(() => void undo(moved));
@@ -634,13 +568,13 @@ describe('a file tab’s drag whose source changes', () => {
     const tabId = sideTabOf(APP)!;
     const dt = transfer();
     drag('dragStart', panelTabElement(tabId), dt);
-    expect(useLayout.getState().dragging).toMatchObject({ source: 'panel', tabId, toolId: 'files' });
+    expect(useLayout.getState().dragging).toEqual({ source: 'side', tabId });
     await act(() => panelHost.closeTab(tabId));
     expect(useLayout.getState().dragging).toBeNull();
     const strip = within(region('main')).getByRole('tablist');
     expect(drag('dragOver', strip, dt)).toBe(false);
     drag('drop', strip, dt);
-    expect(mainTabOf(APP)).toBeUndefined();
+    expect(viewsOf(APP)).toEqual([]);
   });
 
   it('a preview tab given another file mid-drag ends the drag', async () => {
@@ -658,36 +592,28 @@ describe('a file tab’s drag whose source changes', () => {
 // ---- the stored writes of a real move (Decision 19; sequence 10) --------------------------------------------------------------
 
 describe('a move’s stored writes', () => {
-  // A main process recording each layout write, answering main.tabs only when released.
-  function recordingMain() {
-    const sets: string[] = [];
-    let release: (() => void) | null = null;
+  // Binding 7: all of a change goes out in one write of the file, so an interrupted one leaves the last complete state
+  it('is one write, which holds the space with the tab in its new place and in no other', async () => {
+    renderBoth();
+    await openBeside(APP, { keep: true });
+    const writes: { key: string; value: unknown }[][] = [];
     const client = {
       localMachine: TEST_MACHINE,
-      invoke(name: string, input: { key: string }) {
-        if (name !== 'layout.set') return window.maws.invoke(name as never, input as never);
-        sets.push(input.key);
-        if (input.key !== 'main.tabs' || release !== null) return Promise.resolve({ ok: true, value: undefined });
-        return new Promise((resolve) => (release = () => resolve({ ok: true, value: undefined })));
+      invoke(name: string, input: { entries: { key: string; value: unknown }[] }) {
+        if (name === 'layout.commit') writes.push(input.entries);
+        return Promise.resolve({ ok: true, value: undefined });
       },
       on: () => () => {},
     } as unknown as MawsBridge;
-    return { client, sets, release: () => release?.() };
-  }
-
-  it('a move to the main area writes main.tabs at once, and the session’s list only once main.tabs is answered', async () => {
-    renderBoth();
-    await openBeside(APP, { keep: true });
-    const main = recordingMain();
-    offs.push(persistLayout(main.client));
-    const panelKey = `panel.${A}`;
-    act(() => void moveFileToMain(sideTabOf(APP)!));
-    expect(main.sets).toEqual(['main.tabs']);
+    offs.push(persistLayout(client));
+    const tabId = sideTabOf(APP)!;
+    act(() => void toMain(tabId));
     await act(() => new Promise((resolve) => setTimeout(resolve, 400))); // past the write delay
-    expect(main.sets).not.toContain(panelKey);
-    await act(async () => main.release());
-    await settle();
-    expect(main.sets.indexOf(panelKey)).toBeGreaterThan(main.sets.indexOf('main.tabs'));
+    expect(writes).toHaveLength(1);
+    const space = writes[0].find(({ key }) => key === `space.${A}`)?.value as { main: { panes: { tabs: { id: string }[] }[] }; side: { tabs: { id: string }[] }; params: Record<string, unknown> };
+    expect(space.main.panes[0].tabs.map((tab) => tab.id)).toEqual([`session:${A}`, tabId]);
+    expect(space.side.tabs.map((tab) => tab.id)).not.toContain(tabId);
+    expect(space.params[tabId]).toEqual({ file: APP, line: null });
   });
 });
 
@@ -745,10 +671,10 @@ describe('the person’s moves of a file the agent marked (U6e)', () => {
     expect(refusal()).toBeNull();
   }
 
-  const toMain: [string, (tabId: string) => Promise<void> | void][] = [
-    ['its tab’s menu', async (tabId) => fireEvent.click(await menuItem(panelTabElement(tabId), TRANSFER_COPY.moveToMain))],
+  const intoMain: [string, (tabId: string) => Promise<void> | void][] = [
+    ['its tab’s menu', async (tabId) => fireEvent.click(await menuItem(panelTabElement(tabId), SPACE_COPY.toMain))],
     ['the button in its bar', () => fireEvent.click(region('panel').querySelector<HTMLElement>('[data-move-to-main]')!)],
-    ['View ▸ Move to tab', () => act(() => runAction('artifact.moveToTab'))],
+    ['View ▸ Move to main space', () => act(() => runAction('artifact.moveToTab'))],
     ['a drag onto the main strip', (tabId) => {
       const dt = transfer();
       drag('dragStart', panelTabElement(tabId), dt);
@@ -759,38 +685,38 @@ describe('the person’s moves of a file the agent marked (U6e)', () => {
     ['⌘-click, the tree’s open as a main tab', () => act(() => void openFile(A, OUT, null, { main: true }))],
   ];
 
-  it.each(toMain)('to the main area by %s, the agent’s tab beside the chat reads as the person’s there', async (_, move) => {
+  it.each(intoMain)('to the main area by %s, the agent’s tab beside the chat reads as the person’s there', async (_, move) => {
     renderBoth();
     const tabId = await agentMarkedBeside();
     const before = reads().length;
     await move(tabId);
-    expect(front()).toBe(KEY(OUT));
-    expect(sideTabOf(OUT)).toBeUndefined();
+    expect([front(), viewsOf(OUT)]).toEqual([tabId, [[tabId, 'main']]]);
+    expect(paramsOf(tabId)).toEqual({ file: OUT, line: null });
     await readAsPersons(before);
   });
 
-  it.each(toMain)('to the main area by %s, the person’s tab the agent’s show read reads as the person’s there', async (_, move) => {
+  it.each(intoMain)('to the main area by %s, the person’s tab the agent’s show read reads as the person’s there', async (_, move) => {
     renderBoth();
     const tabId = await personsTabTheAgentShowed();
     const before = reads().length;
     await move(tabId);
-    expect(front()).toBe(KEY(OUT));
+    expect(front()).toBe(tabId);
     await readAsPersons(before);
   });
 
-  const toSide: [string, (key: string) => Promise<void> | void][] = [
-    ['its tab’s menu', async (key) => fireEvent.click(await menuItem(mainTabElement(key), TRANSFER_COPY.moveToPanel))],
-    ['View ▸ Move to side surface', () => act(() => runAction('artifact.moveToPanel'))],
-    ['a drag onto the side column', (key) => {
+  const intoSide: [string, (key: string) => Promise<void> | void][] = [
+    ['its tab’s menu', async (key) => fireEvent.click(await menuItem(mainTabElement(key), SPACE_COPY.toSide))],
+    ['View ▸ Move to right sidebar', () => act(() => runAction('artifact.moveToPanel'))],
+    ['a drag onto the sidebar', (key) => {
       const dt = transfer();
       drag('dragStart', mainTabElement(key), dt);
-      const target = screen.getByTestId('panel-drop-target');
+      const target = sideTarget();
       expect(drag('dragOver', target, dt)).toBe(true);
       drag('drop', target, dt);
     }],
   ];
 
-  it.each(toSide)('beside the chat by %s, the main tab the agent’s open read reads as the person’s there, its tab unmarked', async (_, move) => {
+  it.each(intoSide)('beside the chat by %s, the main tab the agent’s open read reads as the person’s there', async (_, move) => {
     renderBoth();
     act(() => void openFile(A, OUT, null, { asked: 'agent', main: true })); // no entry yet: the main tab's reads are the agent's
     await waitFor(() => expect(refusal()).not.toBeNull());
@@ -798,9 +724,7 @@ describe('the person’s moves of a file the agent marked (U6e)', () => {
     expect(entry()).toMatchObject({ status: 'error', agent: true });
     const before = reads().length;
     await move(KEY(OUT));
-    expect(mainTabOf(OUT)).toBeUndefined();
-    const tabId = sideTabOf(OUT)!;
-    expect(paramsOf(tabId)).toEqual({ file: OUT, line: null });
+    expect(viewsOf(OUT)).toEqual([[KEY(OUT), 'side']]);
     await readAsPersons(before);
   });
 
@@ -816,9 +740,8 @@ describe('the person’s moves of a file the agent marked (U6e)', () => {
     await waitFor(() => expect(refusal()).not.toBeNull());
     expect(entry()).toMatchObject({ status: 'error', agent: true });
     const before = reads().length;
-    fireEvent.click(await menuItem(mainTabElement(KEY(OUT)), TRANSFER_COPY.moveToPanel));
-    expect(mainTabOf(OUT)).toBeUndefined();
-    expect(paramsOf(sideTabOf(OUT)!)).toEqual({ file: OUT, line: null });
+    fireEvent.click(await menuItem(mainTabElement(KEY(OUT)), SPACE_COPY.toSide));
+    expect(viewsOf(OUT)).toEqual([[KEY(OUT), 'side']]);
     await readAsPersons(before);
   });
 
@@ -866,8 +789,7 @@ describe('the person’s moves of a file the agent marked (U6e)', () => {
     else await personsTabTheAgentShowed();
     const before = reads().length;
     act(() => runAction('tab.reopen'));
-    expect(front()).toBe(KEY(OUT));
-    expect(sideTabOf(OUT)).toBeUndefined();
+    expect([front(), viewsOf(OUT)]).toEqual([KEY(OUT), [[KEY(OUT), 'main']]]);
     await readAsPersons(before);
   });
 });

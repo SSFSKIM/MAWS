@@ -38,11 +38,11 @@ import { useCantRead, useReaderGrade, useWhomToAsk } from '../../sessions/share/
 import { showPeerThread } from '../../side/card/store';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { sameKey, useLaneA, useLaneAState, type PendingSend } from '../../stores/lane-a';
-import { useLayout } from '../../stores/layout';
-import { isOpen } from '../../stores/layout-model';
+import { useLayout, type LayoutState } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { machineName } from '../../stores/org-projects';
 import { useSessions } from '../../stores/sessions';
+import { placeOfTab, shownKey } from '../../stores/spaces';
 import { TranscriptSlot } from '../../transcript';
 import type { TranscriptActions } from '../../transcript/view/context';
 import { registeredActions } from '../../transcript/view/registry';
@@ -81,9 +81,19 @@ export function peerAlong(answers: ReadonlyMap<AppSessionId, PeersRead>, path: r
 const BUTTON = 'h-7 shrink-0 rounded-sm border border-border px-2 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint';
 const QUIET = 'h-7 shrink-0 rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
-/** Opens the peer as a tab of its own, or brings its open tab forward: another machine's through its lane's opener. Never
- * in the place of the tab in front, which is the shown session's, whose side panel this is (M5's sitting). */
+const chatOf = (target: AppSessionId) => tabId({ kind: 'session', appSessionId: target });
+const tabHere = (state: LayoutState, target: AppSessionId) => placeOfTab(state, shownKey(state), chatOf(target));
+
+/** Goes to the peer's own space, or brings forward the tab it has as a guest in the one shown (session tabs, 2026-12-22,
+ * Binding 5): another machine's through its lane's opener. The shown session's space stays as it was left. */
 export function openPeerTab(target: AppSessionId): void {
+  const layout = useLayout.getState();
+  const place = tabHere(layout, target);
+  if (place !== null) {
+    layout.activateTab(chatOf(target));
+    if (place === 'main') layout.revealMain();
+    return;
+  }
   if (!openListed(target)) useLayout.getState().openSession(target);
 }
 
@@ -149,7 +159,7 @@ function usePeerActions(target: AppSessionId): Partial<TranscriptActions> {
 
 function PeerView({ peer, shownMachine, handle, inView }: { peer: Peer; shownMachine: MachineRef; handle: PeersHandle; inView: boolean }) {
   const { target } = peer;
-  const tabOpen = useLayout((s) => isOpen(s.main, tabId({ kind: 'session', appSessionId: target })));
+  const tabOpen = useLayout((s) => tabHere(s, target) !== null);
   const cantRead = useCantRead(target);
   const whom = useWhomToAsk(target);
   const route = usePeerRoute(peer);

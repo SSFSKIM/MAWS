@@ -1,7 +1,7 @@
 // P3-G (§D2.3, §D2.4): X32 in a main tab: the body learns its scope from the pane, a registered body gets the header row
 // above its content (no region controls), an unregistered one draws nothing new, and the main close path asks the
 // registration's closeGuard before the kind's guard, an inactive tab's included (a registration lives as long as its tab);
-// the tab closing or being replaced clears its registration, whatever made it.
+// the tab going from its space clears its registration, whatever made it, and its space going out of sight does not.
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -98,7 +98,7 @@ describe('X32 in a main tab', () => {
 
     render(<Shell />);
     act(() => useLayout.getState().openTab(PREFS));
-    act(() => useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' }));
+    act(() => useLayout.getState().openSession(idOf('Charter + research'), { here: true }));
     expect(screen.queryByText('settings body'), 'the tab is inactive: its body is unmounted').toBeNull();
     within(document.querySelector<HTMLElement>('[data-chrome-tabs]')!).getByRole('tab', { name: /prefs\.md/ }).focus();
     await user.keyboard('{Delete}');
@@ -110,7 +110,7 @@ describe('X32 in a main tab', () => {
     expect(editorHostOf({ surface: 'main', space: HOME, tabId: PREFS_ID }), 'closed, its registration goes').toBeNull();
   });
 
-  it('a tab closing or being replaced clears its registration, a direct registerEditorHost included', async () => {
+  it('a tab closing clears its registration, a direct registerEditorHost included; its space not being shown keeps it, its session’s removal does not', async () => {
     render(<Shell />);
     act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
     act(() => void registerEditorHost({ surface: 'main', space: HOME, tabId: 'diagnostics' }, { title: 'Logs' }));
@@ -120,13 +120,14 @@ describe('X32 in a main tab', () => {
     act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
     expect(mainHeader(), 'reopened, the tab starts with no registration').toBeNull();
 
-    // A session tab another session replaces (I2's replace in the focused pane).
+    // Session tabs, Binding 1: what a space holds stays alive though another is shown; the space gone, it goes.
     const first = idOf('Charter + research');
     act(() => useLayout.getState().openSession(first));
-    const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: `session:${first}` };
+    const scope: EditorHostScope = { surface: 'main', space: first, tabId: `session:${first}` };
     act(() => void registerEditorHost(scope, { title: 'Charter notes' }));
     act(() => useLayout.getState().openSession(idOf('Fix sidebar drag')));
-    expect(allTabs(useLayout.getState().main).some((t) => t.id === scope.tabId), 'replaced').toBe(false);
-    expect(editorHostOf(scope), 'replaced, its registration goes').toBeNull();
+    expect(editorHostOf(scope)?.title, 'its space is only not shown').toBe('Charter notes');
+    act(() => useLayout.getState().dropSession(first));
+    expect(editorHostOf(scope), 'its space gone, its registration goes').toBeNull();
   });
 });

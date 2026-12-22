@@ -38,7 +38,7 @@ describe('unsaved files for the quit guard', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main, A), hydrated: true });
   });
   afterEach(() => {
     cleanup();

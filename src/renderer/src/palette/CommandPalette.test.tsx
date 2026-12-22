@@ -196,7 +196,7 @@ describe('command palette', () => {
     expect(values()).toContain('action:go.forward');
   });
 
-  it('⏎ on a session opens its tab in the focused pane and closes the palette', async () => {
+  it('⏎ on a session goes to it and closes the palette', async () => {
     const user = await openAndType('quota');
     await user.keyboard('{Enter}');
     expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${idOf('Quota reset recovery')}`);
@@ -204,12 +204,13 @@ describe('command palette', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('⌘⏎ on a session opens it in the split', async () => {
-    useLayout.getState().openSession(idOf('Charter + research')); // a tab beside which to split (an empty pane takes the session itself)
+  it('⌘⏎ on a session opens it here, as a tab of the shown space', async () => {
+    useLayout.getState().openSession(idOf('Charter + research'));
     const user = await openAndType('quota');
     await user.keyboard('{Meta>}{Enter}{/Meta}');
-    expect(currentSet(useLayout.getState().main).panes).toHaveLength(2);
-    expect(currentSet(useLayout.getState().main).panes[1]?.activeTabId).toBe(`session:${idOf('Quota reset recovery')}`);
+    expect(useLayout.getState().shown).toBe(idOf('Charter + research'));
+    expect(allTabs(useLayout.getState().main).map((tab) => tab.id)).toEqual([`session:${idOf('Charter + research')}`, `session:${idOf('Quota reset recovery')}`]);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${idOf('Quota reset recovery')}`);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -530,12 +531,13 @@ describe('the Channel entries', () => {
     expect(group('Channels')).toBeNull();
   });
 
-  it('⏎ opens the Channel tab; with it open, brings it forward without a second tab', async () => {
+  it('⏎ opens the Channel tab in the shown space; with it open, brings it forward without a second tab', async () => {
+    useLayout.getState().openSession(idOf('Charter + research'));
     const user = await openAndType('channel');
     await user.keyboard('{Enter}');
     expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'channel', project: USAGE });
     expect(screen.queryByRole('dialog')).toBeNull();
-    act(() => useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' }));
+    act(() => useLayout.getState().activateTab(`session:${idOf('Charter + research')}`));
     act(() => runAction('palette.open'));
     await user.keyboard('channel');
     await user.keyboard('{Enter}');
@@ -601,34 +603,33 @@ it('keeps the Conversations selection by value when an indexing retry adds an ea
   } finally { invoke.mockRestore(); vi.useRealTimers(); }
 });
 
-// UX wave U6b-5a, the delta review's H6: with no row drawn there is no selection, so ⌘⏎ splits nothing. The rows here go
+// UX wave U6b-5a, the delta review's H6: with no row drawn there is no selection, so ⌘⏎ opens nothing. The rows here go
 // without a change of the text: cmdk 1.1.1 clears its value on a new search, and when its selected row unmounts alone,
 // but of several rows unmounting together it looks only at the last one's removal, so the selected value is left behind
 describe('with no row drawn', () => {
   const selectedValue = () => within(dialog()).getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')?.dataset.value;
-  const expectNothingSelectedAndNoSplit = (quota: AppSessionId) => {
+  const expectNothingSelectedAndNothingOpened = (quota: AppSessionId) => {
     const input = within(dialog()).getByRole('combobox');
     expect(within(dialog()).queryAllByRole('option')).toEqual([]);
     expect(input.getAttribute('aria-activedescendant')).toBeNull();
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
-    expect(currentSet(useLayout.getState().main).panes).toHaveLength(1);
     expect(allTabs(useLayout.getState().main).map((tab) => tab.id)).not.toContain(`session:${quota}`);
     expect(screen.queryByRole('dialog')).not.toBeNull();
   };
 
-  it('selects nothing and splits nothing on ⌘⏎ after a switch to Conversations, while its search is pending', async () => {
-    useLayout.getState().openSession(idOf('Charter + research')); // a tab beside which a split would open
+  it('selects nothing and opens nothing on ⌘⏎ after a switch to Conversations, while its search is pending', async () => {
+    useLayout.getState().openSession(idOf('Charter + research')); // a space it would open in
     const quota = idOf('Quota reset recovery');
     const invoke = vi.spyOn(ipc, 'invoke').mockImplementation(() => new Promise<never>(() => {}));
     try {
       await openAndType('quota');
       expect(selectedValue()).toBe(`session:${quota}`); // the control
       fireEvent.click(within(dialog()).getByRole('button', { name: 'Conversations' }));
-      expectNothingSelectedAndNoSplit(quota);
+      expectNothingSelectedAndNothingOpened(quota);
     } finally { invoke.mockRestore(); }
   });
 
-  it('selects nothing and splits nothing on ⌘⏎ when an indexing retry finds no hits', async () => {
+  it('selects nothing and opens nothing on ⌘⏎ when an indexing retry finds no hits', async () => {
     vi.useFakeTimers();
     useLayout.getState().openSession(idOf('Charter + research'));
     const quota = idOf('Quota reset recovery');
@@ -642,7 +643,7 @@ describe('with no row drawn', () => {
       expect(selectedValue()).toBe(`session:${quota}`); // the control
       await act(() => vi.advanceTimersByTimeAsync(1000));
       expect(invoke).toHaveBeenCalledTimes(2);
-      expectNothingSelectedAndNoSplit(quota);
+      expectNothingSelectedAndNothingOpened(quota);
     } finally { invoke.mockRestore(); vi.useRealTimers(); }
   });
 });

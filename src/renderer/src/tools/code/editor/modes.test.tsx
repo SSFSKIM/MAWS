@@ -56,7 +56,7 @@ describe('editor modes', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main, A), hydrated: true });
     useEditorDialog.setState({ open: null });
   });
   afterEach(() => {
@@ -302,7 +302,7 @@ describe('editor modes', () => {
       act(() => view().dispatch({ selection: { anchor: view().state.doc.line(9).to } }));
       runAction('file.commentLine');
       expect(composer).toHaveBeenLastCalledWith(expect.objectContaining({ line: 9 }), { appSessionId: A });
-      useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true }); // no file tab in front
+      useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main, A), hydrated: true }); // no file tab in front
       runAction('file.commentLine');
       expect(composer).toHaveBeenCalledTimes(2);
     });

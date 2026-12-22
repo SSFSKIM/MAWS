@@ -68,7 +68,7 @@ describe('session visibility', () => {
 
   it('keeps a split conversation floated in its open card mounted under Overview without reading it', () => {
     useLayout.getState().openSession(A);
-    useLayout.getState().openSession(B, { split: true });
+    useLayout.getState().openSession(B, { here: { place: 'main', pane: 'other' } });
     floatSplit(`session:${A}`);
     expect(sent()).toHaveLength(2);
     useLayout.getState().setOverviewOpen(true);
@@ -142,7 +142,7 @@ describe('session visibility', () => {
     expect(sent().at(-1)).toEqual({ appSessionId: CHILD, visible: true });
   });
 
-  it('is sent true once when a session tab becomes active, and false when another tab takes over', () => {
+  it('is sent true once when a session is shown, and false when another one is gone to', () => {
     expect(sent()).toEqual([]);
     useLayout.getState().openSession(A);
     expect(sent()).toEqual([{ appSessionId: A, visible: true }]);
@@ -190,7 +190,7 @@ describe('session visibility', () => {
 
   it('is false for every visible session when the window blurs, and true again on focus', () => {
     useLayout.getState().openSession(A);
-    useLayout.getState().openSession(B, { split: true });
+    useLayout.getState().openSession(B, { here: { place: 'main', pane: 'other' } });
     expect(sent()).toEqual([
       { appSessionId: A, visible: true },
       { appSessionId: B, visible: true },
@@ -232,7 +232,7 @@ describe('session visibility', () => {
     const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
     useSessions.setState({ records: new Map([[A, record(A)], [REMOTE, record(REMOTE)]]), listed: new Map(), listedMachines: new Set([OTHER_MACHINE]) });
     useLayout.getState().openSession(A);
-    useLayout.getState().openSession(REMOTE, { split: true });
+    useLayout.getState().openSession(REMOTE, { here: { place: 'main', pane: 'other' } });
     expect(fake.invoked('attention.onScreen').at(-1)).toEqual({ shown: [A] });
     resetRemoteReadMarks();
   });
@@ -273,13 +273,13 @@ describe('session visibility', () => {
   // on screen, the pill does not (so a turn ending behind it marks it unread).
   it('counts the floating card’s session while the card is open, not as a pill, and the main pane again once collapsed', () => {
     useLayout.getState().openSession(A);
-    useLayout.getState().openSession(B, { split: true });
+    useLayout.getState().openSession(B, { here: { place: 'main', pane: 'other' } });
     expect(sent()).toEqual([
       { appSessionId: A, visible: true },
       { appSessionId: B, visible: true },
     ]);
-    showSurface(B, 'terminal');
-    useLayout.getState().setPanel({ floating: true }); // B's pane is focused: the card draws B
+    showSurface(A, 'terminal');
+    useLayout.getState().setPanel({ floating: true }); // the guest's pane is focused: the card draws B
     expect(sent().slice(2)).toEqual([{ appSessionId: A, visible: false }]);
     closeCard();
     expect(sent().slice(3)).toEqual([{ appSessionId: B, visible: false }]);
@@ -293,7 +293,7 @@ describe('session visibility', () => {
   // card is while open, not as a pill. The session beside it in the other pane stays on screen throughout.
   it('counts the split card’s session while the card is open, not its hidden pane’s tab, and the pane again once docked', () => {
     useLayout.getState().openSession(A);
-    useLayout.getState().openSession(B, { split: true });
+    useLayout.getState().openSession(B, { here: { place: 'main', pane: 'other' } });
     expect(sent()).toHaveLength(2);
     floatSplit(`session:${A}`);
     expect(sent().slice(2)).toEqual([]); // A moved from its pane into the open card: on screen throughout
@@ -315,6 +315,44 @@ describe('session visibility', () => {
     expect(sent()).toEqual([]);
     useSessions.getState().applyChanged({ record: record(NEW), cause: 'live', revision: 5 } as never, TEST_MACHINE);
     expect(sent()).toEqual([{ appSessionId: NEW, visible: true }]);
+  });
+
+  // Session tabs, Binding 4: a guest in view is looked at as the space's own chat is; one behind another tab, and a chat
+  // that waits in its own space, are not.
+  it('counts a guest while it is in view, in either place, and not while another tab or a closed column hides it', () => {
+    useLayout.getState().openSession(A);
+    useLayout.getState().openSession(B, { here: true }); // a tab of A's space, in front of A's chat
+    expect(sent()).toEqual([
+      { appSessionId: A, visible: true },
+      { appSessionId: A, visible: false },
+      { appSessionId: B, visible: true },
+    ]);
+    expect(fake.invoked('attention.viewing').at(-1)).toEqual({ appSessionId: B });
+    useLayout.getState().activateTab(`session:${A}`);
+    expect(sent().slice(3)).toEqual([
+      { appSessionId: B, visible: false },
+      { appSessionId: A, visible: true },
+    ]);
+    useLayout.getState().openSession(B, { here: { place: 'side' } }); // to the right sidebar: both in view
+    expect(sent().slice(5)).toEqual([{ appSessionId: B, visible: true }]);
+    expect(fake.invoked('attention.viewing').at(-1)).toEqual({ appSessionId: B });
+    useLayout.getState().setPanel({ collapsed: true });
+    expect(sent().slice(6)).toEqual([{ appSessionId: B, visible: false }]);
+  });
+
+  it('counts no chat that stands behind a tool in its own space, nor one in a space not shown', () => {
+    useLayout.getState().openSession(A);
+    useLayout.getState().openTab({ kind: 'diagnostics' });
+    expect(sent().at(-1)).toEqual({ appSessionId: A, visible: false });
+    const before = sent().length;
+    useLayout.getState().openSession(B);
+    useLayout.getState().openSession(A); // back to its space, the tool still in front
+    expect(sent().slice(before)).toEqual([
+      { appSessionId: B, visible: true },
+      { appSessionId: B, visible: false },
+    ]);
+    useLayout.getState().goToChat(A); // a visit for the conversation itself
+    expect(sent().at(-1)).toEqual({ appSessionId: A, visible: true });
   });
 
   // E3: a side thread the Side pane draws counts as on screen while the panel is open beside its visible parent

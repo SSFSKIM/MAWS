@@ -448,11 +448,13 @@ describe('the side sheet', () => {
     elsewhere.remove();
   });
 
-  it('takes an ask again when the host draws the body again while the tab stays in view', async () => {
+  // session tabs (2026-12-22, Binding 1): in view in either place
+  it.each(['side', 'main'] as const)('takes an ask again when the host draws the body again while the tab stays in view (%s)', async (place) => {
     registerPanelTool(sheetTool);
     await listed(summary());
     act(() => openSheet(SHOWN, 'q5'));
     const tab = surfaceTabs(useLayout.getState(), SHOWN).find((ref) => ref.toolId === SHEET_TOOL_ID)!;
+    if (place === 'main') act(() => void useLayout.getState().moveTo(tab.id, { place }));
     const state = sheetTool.createState({ appSessionId: SHOWN, session: record(SHOWN), instanceId: tab.id, params: { at: 'q5' } });
     const Body = sheetTool.render;
     const at = ctx({ editorHost: { surface: 'panel', tabId: tab.id } });

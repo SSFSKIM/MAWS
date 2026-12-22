@@ -14,7 +14,7 @@ import { useLayout } from '../stores/layout';
 import { mainShowing } from '../test-support/panel';
 import { resetShellStores } from '../test-support/shell-stores';
 import * as showing from './show-waiting';
-import { showing } from '../test-support/spaces';
+import { showing as spaceShowing } from '../test-support/spaces';
 
 const A = at('app-front-a' as AppSessionId);
 const B = at('app-front-b' as AppSessionId);
@@ -26,11 +26,11 @@ const surface = (...ids: AppSessionId[]) => new Map(ids.map((id) => [id, { tabs:
 // The two carriers of A's transcript: its tab on screen (the panel docked), and the floating card over the panel's tool.
 const CARRIERS = {
   tab: () => {
-    useLayout.setState({ ...showing(mainShowing(A)), regions: panel({}), panelBySession: surface(A) });
+    useLayout.setState({ ...spaceShowing(mainShowing(A)), regions: panel({}), panelBySession: surface(A) });
     useFloatingCard.setState({ closed: false });
   },
   card: () => {
-    useLayout.setState({ ...showing(mainShowing(A)), regions: panel({ floating: true }), panelBySession: surface(A, B) });
+    useLayout.setState({ ...spaceShowing(mainShowing(A)), regions: panel({ floating: true }), panelBySession: surface(A, B) });
     useFloatingCard.setState({ closed: false });
   },
 } as const;
@@ -43,8 +43,8 @@ const HIDDEN: [string, () => void, Carrier[]][] = [
   ['a destination page', () => useLayout.getState().openDestination({ kind: 'library' }), BOTH],
   ['the Overview', () => useLayout.getState().setOverviewOpen(true), BOTH],
   ['the card closed', () => useFloatingCard.setState({ closed: true }), ['card']],
-  ['the card showing another session', () => useLayout.setState({ ...showing(mainShowing(B)) }), ['card']],
-  ['the tab changed to another session', () => useLayout.setState({ ...showing(mainShowing(A, B)) }), BOTH],
+  ['the card showing another session', () => useLayout.setState({ ...spaceShowing(mainShowing(B)) }), ['card']],
+  ['the tab changed to another session', () => useLayout.setState({ ...spaceShowing(mainShowing(A, B)) }), BOTH],
   ['the tab changed to a tab that is no session', () => useLayout.setState((s) => ({ main: { ...s.main, panes: [{ tabs: [...s.main.panes[0].tabs, FILE], activeTabId: FILE.id }] } })), BOTH],
   ['the panel maximized over the main area', () => useLayout.setState((s) => ({ regions: { ...s.regions, panel: { ...s.regions.panel, maximized: true, floating: false } } })), BOTH],
 ];

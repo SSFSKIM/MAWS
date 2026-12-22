@@ -173,17 +173,18 @@ describe('overview board', () => {
     expect(foreign.querySelectorAll('[tabindex], a, input, textarea, select')).toHaveLength(0);
   });
 
-  it('an explicit action opens the inspected session; a ⌘-click opens it in the split', async () => {
+  it('an explicit action opens the inspected session; a ⌘-click opens it here, as a tab of the shown space', async () => {
     const user = userEvent.setup();
     render(<Overview paneIndex={0} />);
     await user.click(within(inspect('Charter + research').parentElement!).getByRole('button', { name: /Open session/ }));
     expect(activeTab(useLayout.getState().main)).toMatchObject({ appSessionId: idOf('Charter + research') });
     fireEvent.click(row('Settings idle probe'), { metaKey: true });
-    expect(currentSet(useLayout.getState().main).panes).toHaveLength(2);
-    expect(currentSet(useLayout.getState().main).panes[1]?.activeTabId).toBe(`session:${idOf('Settings idle probe')}`);
+    expect(useLayout.getState().shown).toBe(idOf('Charter + research'));
+    expect(currentSet(useLayout.getState().main).panes.map((pane) => pane.tabs.map((tab) => tab.id))).toEqual([[`session:${idOf('Charter + research')}`, `session:${idOf('Settings idle probe')}`]]);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${idOf('Settings idle probe')}`);
   });
 
-  it('arrow keys move focus across cards, Enter opens, ⌘Enter opens in the split', async () => {
+  it('arrow keys move focus across cards, Enter goes to the session', async () => {
     const user = userEvent.setup();
     render(<Overview paneIndex={0} />);
     const cards = within(screen.getByRole('list', { name: 'Overview' })).getAllByRole('button');
@@ -201,13 +202,15 @@ describe('overview board', () => {
     expect(activeTab(useLayout.getState().main)).toMatchObject({ appSessionId: idOf('Sidebar interaction pass') });
   });
 
-  it('⌘Enter on a focused card opens it in the split', async () => {
+  it('⌘Enter on a focused card opens it here, as a tab of the shown space', async () => {
     const user = userEvent.setup();
-    useLayout.getState().openSession(idOf('Settings idle probe')); // a tab beside which to split (an empty pane takes the session itself)
+    useLayout.getState().openSession(idOf('Settings idle probe'));
     render(<Overview paneIndex={0} />);
     row('Charter + research').focus();
     await user.keyboard('{Meta>}{Enter}{/Meta}');
-    expect(currentSet(useLayout.getState().main).panes[1]?.activeTabId).toBe(`session:${idOf('Charter + research')}`);
+    expect(useLayout.getState().shown).toBe(idOf('Settings idle probe'));
+    expect(currentSet(useLayout.getState().main).panes[0].tabs.map((tab) => tab.id)).toEqual([`session:${idOf('Settings idle probe')}`, `session:${idOf('Charter + research')}`]);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${idOf('Charter + research')}`);
   });
 
   it('an empty board reads "Nothing live or unread" with a new-session action', async () => {

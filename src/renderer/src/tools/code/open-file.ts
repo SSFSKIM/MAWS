@@ -201,7 +201,7 @@ function place({ appSessionId, path, line, options }: Request): Opened {
     mark = agent && !keeps && (placement.how === 'reuse' || held?.agent === true);
     layout.setPanelParams(placement.tabId, params(preview, mark));
     tabId = placement.tabId;
-    if (placement.how === 'move' && session === layout.shown) layout.moveTo(tabId, { place: 'main' });
+    if (placement.how === 'move') layout.moveTo(tabId, { place: 'main' }, session);
     panelHost.selectTab(tabId); // in its session's space, which is not brought forward (Binding 6)
     if (agent && placement.how === 'select') {
       useViewer.getState().agentShowed(key, session); // U6e: the tab the session has, read as it is; fresh bytes read as the agent's

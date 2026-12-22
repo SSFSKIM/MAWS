@@ -121,10 +121,11 @@ export const useFloatingCard = create<FloatingCardState>()((set, get) => {
 });
 
 type Layout = LayoutState;
-// The conversation a card over the side column draws: the one of the tab in front in the main area, else the space's own;
-// none while that conversation stands in the column itself, which draws it already.
+// The conversation a card over the side column draws: the one of the tab in front in the main area, none for a tab with none
+// (an artifact, a tool), which the column would hide with nothing over it; none while that conversation stands in the
+// column itself, which draws it already.
 export function chatFor(state: Layout): AppSessionId | null {
-  const session = sessionOfTab(activeTab(state.main)) ?? state.shown;
+  const session = sessionOfTab(activeTab(state.main));
   return session === null || sideInView(state).some((tab) => tab.kind === 'session' && tab.appSessionId === session) ? null : session;
 }
 const hasPanelSurface = (state: Layout) => surfaceTabs(state, surfaceSession(state)).length > 0;
@@ -232,8 +233,8 @@ export function focusCompactCard(): void {
   }
 }
 
-// P4-B3 (its Decision Log 7): the split's card stands for S. While it is a pill, the focused pane moving to S (a sidebar
-// click on S's session, attention navigation, ⌘⇧\) opens it, and its composer takes the keyboard. UX wave U10b (§F.1):
+// P4-B3 (its Decision Log 7): the split's card stands for S. While it is a pill, the focused pane moving to S (its tab,
+// attention navigation, ⌘⇧\) opens it, and its composer takes the keyboard. UX wave U10b (§F.1):
 // the same from hidden, whose Hide chat left the focused pane on A.
 useLayout.subscribe((state, before) => {
   if (focusingCompact || !useFloatingCard.getState().closed || cardHost(state) !== 'split') return;

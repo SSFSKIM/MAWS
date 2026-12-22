@@ -19,11 +19,11 @@ import { SESSION_DRAG_TYPE } from '../sidebar/drop';
 import { useLayout, type LayoutState } from '../stores/layout';
 import { currentSet, locateTab } from '../stores/layout-model';
 import { toast } from '../stores/notices';
-import { chatId, frontIn, moveRefusal, placeOfTab, shownKey, tabOf, type Place, type PlaceName } from '../stores/spaces';
+import { chatId, frontIn, mainInView, moveRefusal, placeOfTab, shownKey, sideInView, tabOf, type Place, type PlaceName } from '../stores/spaces';
 import type { ArtifactsHandle } from '../tools/artifacts/ArtifactsTool';
 import { withdrawVersionRequest } from '../tools/artifacts/viewers/requests'; // P4-B4: a stale main ask goes with a hand-over
 import { holdCover } from '../tools/browser/covering';
-import { keep } from '../tools/code/files/tabs';
+import { keep, sideFileOf } from '../tools/code/files/tabs';
 import { personsOpenBeside } from '../tools/code/open-file'; // UX wave U6e (decision 19): a person's move is the person's open of the file
 import { useViewer } from '../tools/code/viewer/viewer-store';
 import { markTranscriptCarry } from '../transcript/view/scroll-carry';
@@ -52,15 +52,22 @@ const subscribeMoves = (listener: () => void) => {
 };
 export const useRefusal = (id: string, to: PlaceName): string | null => useSyncExternalStore(subscribeMoves, () => refusalOf(id, to));
 
-// A move the person makes keeps a file's preview, and is the person's open of the file: the agent's mark goes.
-function openedByPerson(tab: TabRef): void {
+// A move the person makes keeps a file's preview, and is the person's open of the file: the agent's mark goes, which reads
+// it again. An unmarked file in view is left as it is, since reading a frame again would start it over (Binding 1).
+export function openedByPerson(tab: TabRef, inView: boolean): void {
+  if (tab.kind === 'tool') keep(tab.id);
+  else if (tab.kind !== 'file') return;
+  const side = tab.kind === 'tool' ? sideFileOf(tab.id) : null;
+  const key = tab.kind === 'file' ? tab.id : side?.key;
+  const entry = key === undefined ? undefined : useViewer.getState().entries.get(key);
+  if (inView && entry?.agent === false && side?.held.agent !== true) return;
   if (tab.kind === 'file') useViewer.getState().revisit(tab.id, tab.appSessionId);
-  if (tab.kind !== 'tool') return;
-  keep(tab.id);
-  personsOpenBeside(tab.id);
+  else personsOpenBeside(tab.id);
 }
 
-/** Moves a tab of the shown space, as the person asked; the refusal in a toast. `focus`: the keyboard goes with it. */
+const LAST = Number.MAX_SAFE_INTEGER;
+
+/** Moves a tab of the shown space, as the person asked, to the end of the row when `to` names no spot; the refusal in a toast. `focus`: the keyboard goes with it. */
 export function moveTab(id: string, to: Place, { focus = false }: { focus?: boolean } = {}): boolean {
   const refusal = refusalOf(id, to.place);
   if (refusal !== null) {
@@ -68,9 +75,10 @@ export function moveTab(id: string, to: Place, { focus = false }: { focus?: bool
     return false;
   }
   const tab = tabOf(layout(), shownKey(layout()), id)!;
-  if (!layout().moveTo(id, to)) return false;
+  const inView = [...mainInView(layout()), ...sideInView(layout())].some((shown) => shown.id === id);
+  if (!layout().moveTo(id, to.place === 'main' ? { ...to, index: to.index ?? LAST } : to)) return false;
   if (to.place === 'main') layout().revealMain();
-  openedByPerson(tab);
+  openedByPerson(tab, inView);
   if (focus) focusTabElement(id);
   return true;
 }
@@ -136,7 +144,9 @@ export function openRecordInTab(toolTabId: string): boolean {
   const target = { kind: 'artifact', artifactId, machine } as const;
   const id = tabIdOf(target);
   const key = shownKey(layout());
+  withdrawVersionRequest(artifactId, machine, 'main'); // an open left for that tab before its editor took it
   if (placeOfTab(layout(), key, id) !== null) {
+    if (placeOfTab(layout(), key, id) === 'main') layout().revealMain();
     layout().openTab(target);
     return true;
   }
@@ -146,9 +156,9 @@ export function openRecordInTab(toolTabId: string): boolean {
     adoptStagedArtifactEditorState(artifactId, machine, source);
     return false;
   }
-  withdrawVersionRequest(artifactId, machine, 'main');
   layout().revealMain();
   layout().openTab(target);
+  layout().moveTo(id, { place: 'main', index: LAST });
   adoptStagedArtifactEditorState(artifactId, machine, { surface: 'main', space: key, tabId: id });
   return true;
 }

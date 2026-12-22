@@ -452,9 +452,9 @@ describe('connectAsks', () => {
     expect([...state().asks.keys()]).toEqual(['a1']);
   });
 
-  // The Overview card's or the hover card's button: the person's own way to the session, through `openAsk`, whose
-  // addTool writes its tab and then opens the session. The sheet lands on that one tab with the clicked ask.
-  it('an ask opened from a card goes to its session with one sheet tab, the clicked ask kept', async () => {
+  // The request card's Open in a session's conversation, a guest's among them: the sheet is a tool of that session (session
+  // tabs, 2026-12-22, Binding 6), so it lands in its space, one tab with the clicked ask, and the space shown stays.
+  it('an ask opened from a card lands in its session’s space with one sheet tab, the clicked ask kept', async () => {
     await show(B);
     const { probe, fake, off } = connected();
     fake.event('session.eventBatch', { appSessionId: A, events: [opened('a1')] });
@@ -462,7 +462,8 @@ describe('connectAsks', () => {
     mawsTranscriptActionsOver(fake.client).openAsk(A, row('a1'));
     await Promise.resolve();
     await Promise.resolve();
-    expect(shownSession()).toBe(A);
+    expect(shownSession()).toBe(B);
+    await show(A);
     expect(tabsOf()).toEqual(['review', 'files', ASK_SHEET_TOOL_ID]);
     expect(probe.created.map((init) => init.params)).toEqual([{ askId: 'a1', historical: row('a1') }]);
     await show(B);

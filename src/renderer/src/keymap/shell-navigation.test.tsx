@@ -44,11 +44,12 @@ function Regions() {
   </>;
 }
 
+// One session's space: its chat, a tab of no session, and another session's conversation.
 function openTabs() {
   const layout = useLayout.getState();
-  layout.openTab({ kind: 'session', appSessionId: at('chat-a' as AppSessionId) });
+  layout.openSession(at('chat-a' as AppSessionId));
   layout.openTab({ kind: 'diagnostics' });
-  layout.openTab({ kind: 'session', appSessionId: at('chat-b' as AppSessionId) });
+  layout.openSession(at('chat-b' as AppSessionId), { here: true });
   layout.activateTab(`session:${at('chat-a')}`);
 }
 
@@ -93,7 +94,7 @@ it('Focus sidebar reveals a collapsed region before placing focus, rather than f
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Sidebar destination' }));
 });
 
-it('keeps portaled chrome strips in the focus ring and Ctrl+Tab reaches their own pane', () => {
+it('keeps portaled chrome strips in the focus ring and the strip’s step reaches their own pane', () => {
   openTabs();
   render(<ChromeRegions />);
   const frames: FrameRequestCallback[] = [];
@@ -103,9 +104,7 @@ it('keeps portaled chrome strips in the focus ring and Ctrl+Tab reaches their ow
     screen.getByRole('button', { name: 'Sidebar destination' }).focus();
     pressMenu({ key: 'F6', code: 'F6' });
     expect(document.activeElement).toBe(screen.getByRole('tab', { selected: true }));
-    const event = new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true, bubbles: true, cancelable: true });
-    document.activeElement!.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(true);
+    expect(pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true })).toBe('tab.stripNext');
     expect(active()).toBe('diagnostics');
     act(() => frames.splice(0).forEach((fn) => fn(0)));
     expect(document.activeElement).toBe(screen.getByRole('tab', { selected: true }));
@@ -155,8 +154,13 @@ describe('strip-order navigation', () => {
     expect(pressMenu({ key: 'ArrowRight', code: 'ArrowRight', metaKey: true, altKey: true }, next)).toBe('tab.stripNext');
     expect(active()).toBe('diagnostics');
     expect(pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true }, { 'tab.stripNext': null } as KeymapOverrides)).toBeUndefined();
+    // Ctrl+Tab's action goes to the session shown before, never along the strip
     act(() => runAction('tab.next'));
-    expect(active()).toBe(`session:${at('chat-b')}`); // Ctrl+Tab's existing action still cycles
+    expect(active()).toBe('diagnostics');
+    act(() => useLayout.getState().goTo(at('chat-c' as AppSessionId)));
+    act(() => runAction('tab.next'));
+    expect(useLayout.getState().shown).toBe(at('chat-a'));
+    expect(active(), 'its space as it was left').toBe('diagnostics');
   });
 
   it('steps the pane owning DOM focus instead of moving a different pane', () => {
@@ -365,6 +369,35 @@ describe('F6 from a control at the end of a side group\'s strip', () => {
     control(lower, 'Add a tool').focus();
     pressMenu({ key: 'F6', code: 'F6', shiftKey: true });
     expect(named(document.activeElement)).toBe('panel-host-body-upper');
+  });
+});
+
+// Session tabs, 2026-12-22: the strip's step goes along the row of the place the keyboard was last in.
+describe('the strip’s step in the right sidebar', () => {
+  let offTool: () => void;
+  beforeEach(() => {
+    resetPanelStores();
+    offTool = registerPanelTool(probeTool('terminal', { title: 'Terminal' }).tool);
+  });
+  afterEach(() => offTool());
+
+  it('steps its tabs and keeps the keyboard there; with the main area the place, those stay', () => {
+    render(<section id="region-panel"><TestHost /></section>);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
+    let [one, two] = ['', ''];
+    act(() => void (one = panelHost.addTool('terminal', { appSessionId: A })));
+    act(() => void (two = panelHost.addTool('terminal', { appSessionId: A })));
+    const inView = () => document.querySelector('#region-panel [role="tab"][aria-selected="true"]')?.closest('[data-tab-id]')?.getAttribute('data-tab-id');
+    expect(inView()).toBe(two);
+    act(() => useLayout.getState().focusPlace('side'));
+    pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true });
+    expect(inView()).toBe(one);
+    act(() => frames.splice(0).forEach((fn) => fn(0)));
+    expect(document.activeElement?.closest('[data-tab-id]')?.getAttribute('data-tab-id')).toBe(one);
+    act(() => useLayout.getState().focusPlace('main')); // the control
+    pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true });
+    expect(inView()).toBe(one);
   });
 });
 

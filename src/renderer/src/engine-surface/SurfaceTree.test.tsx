@@ -415,7 +415,7 @@ describe('a path in a surface’s Markdown (U6b-4b)', () => {
     window.maws = fake.client as unknown as PreloadBridge;
     offs.push(() => delete (window as { maws?: unknown }).maws);
     fireEvent.click(await screen.findByRole('button', { description: '/elsewhere/o.md' }), { metaKey: true });
-    const tab = allTabs(useLayout.getState().main).find((t): t is Extract<typeof t, { kind: 'file' }> => t.kind === 'file');
+    const tab = allTabs(useLayout.getState().spaces.get(SESSION)!.main).find((t): t is Extract<typeof t, { kind: 'file' }> => t.kind === 'file');
     expect(tab).toMatchObject({ path: '/elsewhere/o.md', appSessionId: SESSION });
     render(<FileViewer tab={tab!} />);
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));

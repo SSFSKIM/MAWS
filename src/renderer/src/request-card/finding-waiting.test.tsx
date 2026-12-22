@@ -41,6 +41,7 @@ import { accessibleText } from '../test-support/accessible-text';
 import { registerTranscriptActions } from '../transcript/view/registry'; // the question sheet's C3 M4
 import { connectSheets, listSheets, resetSheetStore, useSheets } from '../stores/sheet';
 import { CLASH, FIXTURE, sheetOf } from '../sheet/test-support/questions';
+import { showing } from '../test-support/spaces';
 
 const APP = at('app-finding' as AppSessionId);
 const QUESTIONS = [
@@ -551,7 +552,7 @@ describe('a way to a request from outside its transcript', () => {
   const carriedByCard = () =>
     act(() => {
       useLayout.setState((s) => ({
-        main: { ...s.main, panes: [{ tabs: [{ id: `session:${APP}`, kind: 'session', appSessionId: APP, pinned: false }], activeTabId: `session:${APP}` }] },
+        ...showing({ ...s.main, panes: [{ tabs: [{ id: `session:${APP}`, kind: 'session', appSessionId: APP, pinned: false }], activeTabId: `session:${APP}` }] }),
         regions: { ...s.regions, panel: { ...s.regions.panel, collapsed: false, floating: true } },
         panelBySession: new Map([[APP, { tabs: [{ id: 'terminal-1', toolId: 'terminal', pinned: false }], activeTabId: 'terminal-1' }]]),
       }));

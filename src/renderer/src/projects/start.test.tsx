@@ -102,13 +102,14 @@ it('a refused start opens the chat with the words in its composer, and says why'
   expect(useNotices.getState().notices.map(({ text }) => text).join()).toContain('/Users/me/code/orchard');
 });
 
-it('a start that fails after it was taken brings its chat, beside what the person looks at by then', async () => {
+it('a start that fails after it was taken brings its chat, in its own space, and leaves the person where they are by then', async () => {
   await type('Fix the header{Enter}');
   await waitFor(() => expect(fake.pending('session.start')).toBe(1));
   await act(starting);
   act(() => useLayout.getState().openSession(at('elsewhere' as AppSessionId))); // left the list meanwhile
   act(() => useSetup.getState().applySetup({ appSessionId: CHAT, phase: 'failed', detail: null, outcome: { kind: 'error', message: 'The engine did not start', resources: resources() } }));
-  expect([tabs(), useLayout.getState().main.panes[0]!.activeTabId]).toEqual([2, `session:${at('elsewhere')}`]);
+  expect(useLayout.getState().shown).toBe(at('elsewhere'));
+  expect(useLayout.getState().spaces.has(CHAT)).toBe(true);
 });
 
 it('keeps the words in the field when no session can be made', async () => {

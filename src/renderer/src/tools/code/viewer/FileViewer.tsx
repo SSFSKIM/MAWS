@@ -20,10 +20,10 @@
 //
 // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M5): a PDF, an HTML page, a video or a
 // sound is drawn by `FrameBody`, with Open externally in the bar unless its body is a row (which holds its own, or none);
-// `data-frame` on the viewer says what the frame shows. `host` says where the tab is drawn (`'side'` beside the chat,
-// `'main'` in the main area), and only the PDF's fragment reads it. `inView` false: the tab's body is kept mounted while it
+// `data-frame` on the viewer says what the frame shows. `host` says what draws the file (`'side'` a tab of Files,
+// `'main'` a tab of the file's own), and only the PDF's fragment reads it, so a move changes no frame. `inView` false: the tab's body is kept mounted while it
 // is not in view (Files' tree in its place, the panel collapsed), and a framed file draws no element (Decision Log 29). A tab
-// of the main area is in view while the main area is on screen (the shell's `useMainAreaOnScreen`, Decision Log 35).
+// of the file's own is in view while the place it stands in is on screen (`useTabOnScreen`, Decision Log 35).
 //
 // UX wave U6b-3b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-3b-go-to-file.md, decision 10, M2 decision 5; S3): a file
 // tab's body takes the keyboard under the tab's key (`takesKeyboard`): it is focusable, and when the request for the
@@ -48,7 +48,6 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { TabRef } from '@shared/ipc/schema/layout';
 import { opensExternally } from '@shared/ipc/schema/files';
 import { ChevronDownIcon } from '../../../app/IconButton';
-import { useMainAreaOnScreen } from '../../../app/shell-view'; // UX wave U6b-2 (Decision Log 35)
 import { useShown } from '../../../app/shown'; // perf-under-load M7
 import { EDITOR_COPY, NOTICE_COPY, OPEN_FILE_COPY, VIEWER_COPY } from '../copy';
 import '../code.css';
@@ -67,6 +66,7 @@ import { MarkdownView } from './MarkdownView';
 import { useMediaZoom, ZoomControls, type MediaZoom } from './MediaZoom';
 import { classifyFailure, type NoticeCause } from './notice'; // UX wave U6b-4b
 import { useNoticePlace } from './notice-place'; // UX wave U6b-4b
+import { useTabOnScreen } from './place';
 import { elsewhereWords, readOnlyReason, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
 import { OpenInButton } from '../../../open-in/OpenInMenu'; // UX wave U6b-4a
 import { shownLine } from './shown-line'; // UX wave U6b-4a
@@ -200,11 +200,11 @@ function ReadOnlyLabel({ reason, sentence, appSessionId }: { reason: LabelledRea
 // UX wave U6b-1 (M3): `start`, what a side tab puts at the bar's start before the path (Files' tree button); (M4) `end`,
 // what it puts at the bar's end (Move to main area). UX wave U6e: "Read-only" between the two (K2), drawn from the entry
 // as it is drawn (K11); `agent`, the tab holds the mark of an open the agent asked for (decision 19).
-// UX wave U6b-2 (M5, decision 11): `host`, where the tab is drawn; the main area when absent. (Decision Log 29) `inView`,
+// UX wave U6b-2 (M5, decision 11): `host`, what draws the file; its own tab when absent. (Decision Log 29) `inView`,
 // whether the mounted body is in view; in view when absent. UX wave U6b-4a: "Open in" at the head of the controls,
 // handing the file at the line shown to an app.
 export function FileViewer({ tab, start, end, host, inView = true, agent = false }: { tab: FileTab; start?: ReactNode; end?: ReactNode; host?: 'side' | 'main'; inView?: boolean; agent?: boolean }) {
-  const mainOnScreen = useMainAreaOnScreen();
+  const onScreen = useTabOnScreen(tab.id);
   // UX wave U6f (§E): a session that takes the remote route, and its machine's standing as it moves (W1, R9)
   const remote = useTakesRemoteRoute(tab.appSessionId ?? ('' as AppSessionId));
   const standing = useRemoteStanding(tab.appSessionId ?? ('' as AppSessionId));
@@ -248,7 +248,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
       below={(entry) => <SaveFailure entry={entry} />}
       end={end}
       host={host}
-      inView={inView && (host === 'side' || mainOnScreen)}
+      inView={inView && (host === 'side' || onScreen)}
     />
   );
 }
@@ -376,7 +376,7 @@ interface FileBodyProps {
   controls?: (entry: ViewerEntry) => ReactNode; // beside the notices (the file tab's editor controls), in the controls' group
   below?: (entry: ViewerEntry) => ReactNode; // UX wave U6e (K1, K14): a line of its own below the path (a save's failure)
   end?: ReactNode; // UX wave U6b-1: the bar's last control (a side tab's Move to main area)
-  host?: 'side' | 'main'; // UX wave U6b-2: where the tab is drawn; the main area when absent
+  host?: 'side' | 'main'; // UX wave U6b-2: a tab of Files, or one of the file's own (absent)
   inView?: boolean; // UX wave U6b-2 (Decision Log 29): false while the mounted body is not in view
   agent?: boolean; // UX wave U6e (decision 19): the tab holds the agent's mark, and its reads say so
   artifactView?: boolean; // UX wave U6b-4b (decision 4): an artifact's view, whose Markdown resolves no relative link

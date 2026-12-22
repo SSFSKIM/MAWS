@@ -230,7 +230,11 @@ describe('the target', () => {
     addTasks(A, undefined, true);
     const [pinned] = pinIds();
     await waitFor(() => expect(rows()).toHaveLength(2));
-    show(B, '2');
+    show(B, '2'); // session tabs, Binding 6: nothing of what A shows changes, and B's target waits for B
+    await settle();
+    expect(rows()).toEqual(['Checking keyboard reorder', 'Run tests']);
+    expect(selectedRows()).toEqual([]);
+    act(() => useLayout.getState().openSession(B));
     await waitFor(() => expect(selectedRows()).toEqual(['2']));
     expect(rows()).toEqual(['Write the parser', 'Wire up the CLI']);
     expect(handleOf(pinned!).snapshot()).toMatchObject({ appSessionId: B, selected: '2' });

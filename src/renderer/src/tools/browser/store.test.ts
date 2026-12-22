@@ -9,7 +9,7 @@ import { BROWSER_COPY } from './copy';
 import { currentSet } from '../../stores/layout-model';
 import { useLayout } from '../../stores/layout';
 import { BROWSER_NOTICE_MS, browser, connectBrowser, dismissNotice, listSession, loadedTabs, onChromeCommand, onExtensionReveal, onShowRequest, raiseNotice, requestShow, resetBrowser, tabOpened, tabTitle } from './store';
-import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
+import { EMPTY_STRIP } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { showing } from '../../test-support/spaces';
@@ -118,7 +118,7 @@ describe('connectBrowser', () => {
 
   // cua #90 (M3's re-review P3): an options tab main replaced with a page leaves one main tab where there was one
   it('an options tab replaced with a page: the main tab showing it shows the page in place, and no chrome is asked to open one', () => {
-    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
+    useLayout.setState({ ...showing(EMPTY_STRIP, A), hydrated: true });
     const { openTab } = useLayout.getState();
     openTab({ kind: 'browser', appSessionId: A, browserTabId: T1 }); // the options tab, as its own main tab
     openTab({ kind: 'diagnostics' });
@@ -128,7 +128,7 @@ describe('connectBrowser', () => {
     fake.event('browser.extensions.reveal', { tabId: T1, show: { kind: 'replacement', tab: browserTab(T2, A) } });
     off();
     const pane = currentSet(useLayout.getState().main).panes[0];
-    expect(pane.tabs.map((tab) => tab.id)).toEqual([`browser:${A}:${T2}`, 'diagnostics']);
+    expect(pane.tabs.map((tab) => tab.id).filter((id) => id !== `session:${A}`)).toEqual([`browser:${A}:${T2}`, 'diagnostics']);
     expect(pane.activeTabId).toBe(`browser:${A}:${T2}`);
     expect(useLayout.getState().main.closedTabs).toEqual([]);
     expect(sessionOf(A)!.tabs.map((tab) => tab.tabId)).toEqual([T2]); // listed before main's event, as a tab opened here is

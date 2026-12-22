@@ -83,8 +83,9 @@ export function useReviewOrigin(session: AppSessionId, path: string, entry: View
 
 export function returnToReview({ session, hostId, params }: Origin): void {
   const layout = useLayout.getState();
-  // A main diff tab has an immutable comparison and its own scroll position, separate from the panel.
-  if (hostId && layout.shown === session && placeOfTab(layout, session, hostId) !== null) {
+  // A diff tab has an immutable comparison and its own scroll position; the tool may show another comparison by now, so it
+  // is opened again at this one, wherever it stands.
+  if (hostId?.startsWith('diff:') && layout.shown === session && placeOfTab(layout, session, hostId) !== null) {
     layout.activateTab(hostId);
     if (placeOfTab(layout, session, hostId) === 'main') layout.revealMain();
     return;

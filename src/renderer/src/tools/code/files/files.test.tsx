@@ -37,6 +37,8 @@ import { activeTab, allTabs, currentSet } from '../../../stores/layout-model';
 import { useSetup } from '../../../sessions/store'; // E11
 import { FILES_COPY } from '../copy'; // E11
 import { showing } from '../../../test-support/spaces';
+import { EMPTY_STRIP } from '@shared/ipc/schema/layout';
+import { HOME, stripOfSpace } from '../../../stores/spaces';
 
 // P5 O6 M2: the page's ids (S, and the panel's A and B) are addresses; the fake main is asked and emits with bare ids.
 const MAIN_S = 'app-a' as AppSessionId;
@@ -1127,7 +1129,7 @@ describe('the tree at the file’s right', () => {
     expect(toggle()!.getAttribute('aria-label')).toBe(FILES_COPY.showTree);
   });
 
-  it('a row’s click opens the file in the preview tab, a double-click keeps it, and ⌘-click opens a main tab with no side tab left', async () => {
+  it('a row’s click opens the file in the preview tab, a double-click keeps it, and ⌘-click moves the tab that holds it to the main area, none of it left beside the chat', async () => {
     render(<TestHost />);
     act(() => void panelHost.addTool('files', { appSessionId: A }));
     await shown('/r/src');
@@ -1152,7 +1154,10 @@ describe('the tree at the file’s right', () => {
     widen(WIDE);
     await shown(STAGED);
     fireEvent.click(row(STAGED)!, { metaKey: true });
-    expect(fileTabs().map((ref) => ref.path)).toEqual([STAGED]);
+    const inMain = allTabs(useLayout.getState().main).filter((ref) => ref.kind === 'tool');
+    expect(inMain.map((ref) => ref.id), 'the same tab (session tabs, Binding 1), and no second one of the file').toEqual([tab.id]);
+    expect(paramsOf(tab.id)).toMatchObject({ file: STAGED });
+    expect(fileTabs()).toEqual([]);
     expect(sideTabs().map((ref) => paramsOf(ref.id))).toEqual([{ file: APP, line: null, preview: true }]); // rule 3: none of it beside the chat
   });
 
@@ -1430,8 +1435,8 @@ describe('the tree at the file’s right', () => {
 
 // ---- a file beside the chat as an editor (UX wave U6b-1, M2) -----------------------------------------------------------
 // The first edit keeps the preview tab (L1), so nothing replaces an unsaved file beside the chat; and a session that goes
-// leaves no unsaved file behind unasked (R5, sequence 6): the side tabs' one subscriber opens a main tab, not in front,
-// for each file that left them with unsaved edits or a save under way, before the viewer's prune runs.
+// leaves no unsaved file behind unasked (R5, sequence 6; session tabs, 2026-12-22, Binding 2): each file it held with
+// unsaved edits or a save under way becomes a tab of the home space, in the write that takes the session's space away.
 describe('a file beside the chat as an editor', () => {
   const APP = '/r/app.ts';
   const LIB = '/r/lib.ts';
@@ -1442,7 +1447,8 @@ describe('a file beside the chat as an editor', () => {
   beforeAll(() => import('../viewer/CodeView'));
   beforeEach(() => {
     resetPanelStores();
-    useLayout.setState({ ...showing(mainShowing(B, A)) }); // A in front, B's tab beside it: what comes to the front when A goes
+    useLayout.setState({ ...showing(mainShowing(B)) });
+    useLayout.getState().goTo(A); // A shown, B before it: what is shown when A goes
     resetKeptOpens();
     resetTreeState();
     useViewer.getState().reset();
@@ -1465,7 +1471,7 @@ describe('a file beside the chat as an editor', () => {
   const type = (text: string) => act(() => editor()!.dispatch({ changes: { from: 0, insert: text }, userEvent: 'input.type', annotations: isolateHistory.of('full') }));
   const entryOf = (path: string) => useViewer.getState().entries.get(KEY(path));
   const documentOf = (path: string) => existingViewState(KEY(path))?.docOf?.();
-  const mainTab = (path: string) => allTabs(useLayout.getState().main).find((tab) => tab.id === KEY(path));
+  const homeTab = (path: string) => allTabs(stripOfSpace(useLayout.getState(), HOME) ?? EMPTY_STRIP).find((tab) => tab.id === KEY(path));
 
   // `path` beside A's chat in the preview tab (or kept), shown and editable.
   async function openBeside(path: string, options: { keep?: boolean } = {}) {
@@ -1545,7 +1551,7 @@ describe('a file beside the chat as an editor', () => {
   it.each([
     ['not in view', true],
     ['in view', false],
-  ])('a session that goes with its unsaved file %s leaves the file as a main tab, not in front, with its edit', async (_, other) => {
+  ])('a session that goes with its unsaved file %s leaves the file to the home space, the session shown before it on screen, with its edit', async (_, other) => {
     render(<TestHost />);
     await openBeside(APP, { keep: true });
     type('// mine\n');
@@ -1557,19 +1563,19 @@ describe('a file beside the chat as an editor', () => {
     expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${A}`);
     act(() => useLayout.getState().dropSession(A));
     expect(panelOf(A)).toBeUndefined();
-    expect(mainTab(APP)).toMatchObject({ kind: 'file', path: APP, appSessionId: A });
+    expect(homeTab(APP)).toMatchObject({ kind: 'file', path: APP, appSessionId: A });
     expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${B}`);
     expect(entryOf(APP)?.dirty).toBe(true);
     expect(documentOf(APP)).toBe('// mine\nconst a = 1;\n');
-    expect(mainTab(LIB)).toBeUndefined(); // a clean file goes with its session, as any side tab does
+    expect(homeTab(LIB)).toBeUndefined(); // a clean file goes with its session, as any side tab does
     await act(() => new Promise((resolve) => setTimeout(resolve, 0))); // the unmounts' prunes
     expect(entryOf(APP)?.dirty).toBe(true);
     expect(entryOf(LIB)).toBeUndefined();
   });
 
-  // The review's finding: each main tab the rule opens notifies the viewer's own layout subscriber, whose prune would take
-  // the next unsaved file's entry before its tab exists; every file to keep is held as the side's across the opens.
-  it('a session that goes with two unsaved files not in view leaves both as main tabs, not in front, each with its edit', async () => {
+  // The review's finding: a prune between two of the kept files would take the next one's entry before its tab exists; all of
+  // them land in one write.
+  it('a session that goes with two unsaved files not in view leaves both to the home space, the session shown before it on screen, each with its edit', async () => {
     render(<TestHost />);
     await openBeside(APP, { keep: true });
     type('// app\n');
@@ -1578,15 +1584,15 @@ describe('a file beside the chat as an editor', () => {
     await waitFor(() => expect([entryOf(APP)?.dirty, entryOf(LIB)?.dirty]).toEqual([true, true]));
     await openBeside(OTHER); // a third file in view: both edited views unmount, their entries and documents stay
     act(() => useLayout.getState().dropSession(A));
-    expect([mainTab(APP)?.id, mainTab(LIB)?.id]).toEqual([KEY(APP), KEY(LIB)]);
+    expect([homeTab(APP)?.id, homeTab(LIB)?.id]).toEqual([KEY(APP), KEY(LIB)]);
     expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${B}`);
     await act(() => new Promise((resolve) => setTimeout(resolve, 0))); // the unmounts' prunes
     expect([entryOf(APP)?.dirty, entryOf(LIB)?.dirty]).toEqual([true, true]);
     expect([documentOf(APP), documentOf(LIB)]).toEqual(['// app\nconst a = 1;\n', '// lib\nexport const b = 2;\n']);
-    expect(mainTab(OTHER)).toBeUndefined();
+    expect(homeTab(OTHER)).toBeUndefined();
   });
 
-  it('a session that goes while its file saves leaves the file as a main tab; the save lands there', async () => {
+  it('a session that goes while its file saves leaves the file to the home space; the save lands there', async () => {
     render(<TestHost />);
     await openBeside(APP, { keep: true });
     type('// mine\n');
@@ -1595,7 +1601,7 @@ describe('a file beside the chat as an editor', () => {
     const saving = useViewer.getState().save(KEY(APP));
     await waitFor(() => expect(entryOf(APP)?.saving).toBe(true));
     act(() => useLayout.getState().dropSession(A));
-    expect(mainTab(APP)).toBeDefined();
+    expect(homeTab(APP)).toBeDefined();
     await act(async () => write.release());
     expect(await saving).toBe('ok');
     expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n');
@@ -1633,7 +1639,7 @@ describe('a file beside the chat as an editor', () => {
     }
   });
 
-  it('a file another session’s list still holds stays beside that chat, and no main tab is made', async () => {
+  it('a file another session’s list still holds stays beside that chat, and the home space takes none', async () => {
     render(<TestHost />);
     await openBeside(APP, { keep: true });
     type('// mine\n');
@@ -1641,7 +1647,7 @@ describe('a file beside the chat as an editor', () => {
     act(() => void openFile(B, APP, null, { keep: true }));
     act(() => useLayout.getState().dropSession(A));
     expect(sideTabs(B).map((tab) => paramsOf(tab.id))).toEqual([{ file: APP, line: null }]);
-    expect(mainTab(APP)).toBeUndefined();
+    expect(homeTab(APP)).toBeUndefined();
     expect(entryOf(APP)?.dirty).toBe(true);
   });
 });

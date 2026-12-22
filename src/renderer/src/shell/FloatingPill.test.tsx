@@ -123,9 +123,9 @@ it('follows panel selection with a separate editor, draft persistence and submis
   await waitFor(() => expect(message().editor.getText()).toBe('Alpha private draft'));
 });
 
-it.each(['pointer', 'keyboard'] as const)('routes compact %s interaction to its pane without expanding; tab/sidebar selection still targets normally', async (interaction) => {
+it.each(['pointer', 'keyboard'] as const)('routes compact %s interaction to its pane without expanding; a tab’s selection and a visit for the chat still target normally', async (interaction) => {
   const [a, b] = [tab(A), tab(B)];
-  useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [a], activeTabId: a.id }, { tabs: [b], activeTabId: b.id }], focusedPane: 1, splitRatio: 0.5, floating: { sessionTabId: a.id } } });
+  useLayout.setState({ ...showing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [a], activeTabId: a.id }, { tabs: [b], activeTabId: b.id }], focusedPane: 1, splitRatio: 0.5, floating: { sessionTabId: a.id } }, A) });
   useSessions.setState({ engine: new Map([[A, status(A, { engineState: 'running', turn: humanTurn })], [B, status(B, { engineState: 'running', turn: humanTurn })]]) });
   mount('split');
   await waitFor(() => expect(message()).toBeTruthy());
@@ -145,8 +145,11 @@ it.each(['pointer', 'keyboard'] as const)('routes compact %s interaction to its 
   await stop();
   expect(fake.invoked('session.interrupt').at(-1)).toMatchObject({ appSessionId: BARE_B });
   expect(useFloatingCard.getState().closed).toBe(true);
-  // A sidebar selection of the floated session deliberately opens it, unlike typing in the compact surface.
+  // A plain visit shows the space as it was left (session tabs, Binding 5); one for the chat itself (a notification, Show
+  // waiting) deliberately opens it, unlike typing in the compact surface.
   act(() => useLayout.getState().openSession(A));
+  expect(useFloatingCard.getState().closed).toBe(true);
+  act(() => useLayout.getState().goToChat(A));
   expect(currentSet(useLayout.getState().main).focusedPane).toBe(0);
   expect(useFloatingCard.getState().closed).toBe(false);
   expect(await screen.findByRole('region', { name: 'Session card' })).toBeTruthy();

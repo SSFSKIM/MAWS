@@ -101,6 +101,7 @@ describe('showing the main tab that already shows an artifact', () => {
   const LOCAL_SESSION = addressOf(TEST_MACHINE, 'app-local') as AppSessionId;
   const REMOTE_SESSION = addressOf(OTHER_MACHINE, 'app-remote') as AppSessionId;
   const artifactTabOn = (machine: string) => `artifact:${machine}:${A}`;
+  beforeEach(() => useLayout.getState().goTo(LOCAL_SESSION)); // the mention's session is shown, its tabs in its space
   afterEach(() => resetArtifactMachines());
 
   it('with no such tab does nothing and answers false', () => {
@@ -123,7 +124,7 @@ describe('showing the main tab that already shows an artifact', () => {
     useLayout.getState().openTab({ kind: 'diagnostics' });
     useLayout.getState().splitWithActive(); // the diagnostics tab moves to the second pane
     useLayout.getState().focusPane(1);
-    expect(useLayout.getState().main.panes[0]!.tabs.map((t) => t.id)).toEqual([artifactTabOn(TEST_MACHINE)]);
+    expect(useLayout.getState().main.panes[0]!.tabs.map((t) => t.id)).toEqual([`session:${LOCAL_SESSION}`, artifactTabOn(TEST_MACHINE)]);
     expect(showOpenArtifactTab(LOCAL_SESSION, A)).toBe(true);
     const main = useLayout.getState().main;
     expect([main.focusedPane, main.panes[0]!.activeTabId, main.panes[1]!.tabs.map((t) => t.kind)]).toEqual([0, artifactTabOn(TEST_MACHINE), ['diagnostics']]);
@@ -184,6 +185,7 @@ describe('showing the main tab that already shows an artifact', () => {
   });
 
   it('for a session on another machine looks for that machine’s tab, and takes no tab of the same id on another machine', () => {
+    useLayout.getState().goTo(REMOTE_SESSION);
     openArtifactTab(A); // this Mac's
     expect(showOpenArtifactTab(REMOTE_SESSION, A)).toBe(false);
     openArtifactTab(A, undefined, OTHER_MACHINE);
@@ -200,8 +202,28 @@ describe('showing the main tab that already shows an artifact', () => {
     expect(showOpenArtifactTab(LOCAL_SESSION, A), 'only a remote copy is known').toBe(true);
     expect(activeTab(useLayout.getState().main)?.id).toBe(artifactTabOn(OTHER_MACHINE));
     await ipc.invoke('artifacts.get', { artifactId: A }, { machine: TEST_MACHINE });
-    expect(showOpenArtifactTab('app-bare' as AppSessionId, A)).toBe(true);
+    const BARE = 'app-bare' as AppSessionId;
+    useLayout.getState().goTo(BARE);
+    openArtifactTab(A, undefined, OTHER_MACHINE);
+    openArtifactTab(A, undefined, TEST_MACHINE);
+    useLayout.getState().openTab({ kind: 'diagnostics' });
+    expect(showOpenArtifactTab(BARE, A)).toBe(true);
     expect(activeTab(useLayout.getState().main)?.id).toBe(artifactTabOn(TEST_MACHINE));
+  });
+
+  // session tabs, 2026-12-22 (Binding 1 and 2): an artifact can be open in two spaces, and each session has its own tab of it
+  it('takes no tab of the artifact in another session’s space, and shows one in the right sidebar where it stands', () => {
+    openArtifactTab(A);
+    const elsewhere = addressOf(TEST_MACHINE, 'app-elsewhere') as AppSessionId;
+    expect(showOpenArtifactTab(elsewhere, A)).toBe(false);
+    expect(useLayout.getState().shown).toBe(LOCAL_SESSION);
+
+    useLayout.getState().moveTo(artifactTabOn(TEST_MACHINE), { place: 'side' });
+    useLayout.getState().setPanel({ collapsed: true });
+    expect(showOpenArtifactTab(LOCAL_SESSION, A)).toBe(true);
+    expect(allTabs(useLayout.getState().main).map((t) => t.kind), 'not moved, no second one').toEqual(['session']);
+    expect(surfaceTabs(useLayout.getState(), LOCAL_SESSION).map((tab) => tab.id)).toEqual([artifactTabOn(TEST_MACHINE)]);
+    expect(useLayout.getState().regions.panel.collapsed).toBe(false);
   });
 });
 

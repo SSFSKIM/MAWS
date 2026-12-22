@@ -19,6 +19,7 @@ import type { PanelToolContext } from '../../panel/tool';
 import { useCommentCard } from '../../side/card/store';
 import { applyLaneAState, holdPendingSend, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { useLayout } from '../../stores/layout';
+import { activeTab, allTabs } from '../../stores/layout-model';
 import { useSessions } from '../../stores/sessions';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { PEERS_COPY } from './copy';
@@ -40,6 +41,8 @@ const peer = (target: AppSessionId, alias: string, over: Partial<Peer> = {}): Pe
 });
 const read = (revision: number, spawned: Peer[] = []): PeersRead => ({ ok: true, revision, readAt: 'now', spawner: null, spawned });
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+const chat = (session: AppSessionId) => tabId({ kind: 'session', appSessionId: session });
 
 let fake: FakeClient;
 let off: () => void;
@@ -110,21 +113,29 @@ describe('the drill-in', () => {
   it('draws no conversation while a tab of the peer is open, one line with Go to tab', async () => {
     await mount();
     open(H);
-    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: H }));
+    act(() => useLayout.getState().goTo(S));
+    // a guest in S's space, in either place (session tabs, 2026-12-22, Binding 4)
+    act(() => useLayout.getState().openSession(H, { here: true }));
+    act(() => useLayout.getState().activateTab(chat(S)));
     expect(conversation()).toBeNull();
     expect(screen.getByText(PEERS_COPY.openInItsTab)).toBeTruthy();
-    expect(screen.getByRole('button', { name: PEERS_COPY.goToTab })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.goToTab }));
+    expect([useLayout.getState().shown, activeTab(useLayout.getState().main)?.id]).toEqual([S, chat(H)]);
+    act(() => void useLayout.getState().moveTo(chat(H), { place: 'side' }));
+    expect(conversation()).toBeNull();
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(useCommentCard.getState().shownPeers.has(H)).toBe(false);
   });
 
-  it('opens its tab from Open in tab as a tab of its own, leaving the shown session’s tab, whose panel this is, in place', async () => {
+  it('goes to its session’s space from Open in tab, leaving the shown session’s, whose panel this is, as it was', async () => {
     await mount();
     act(() => useLayout.getState().openSession(S));
     open(H);
     fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.openInTab }));
-    const tabs = useLayout.getState().main.panes.flatMap((pane) => pane.tabs.map((tab) => tab.id));
-    expect(tabs).toEqual(expect.arrayContaining([tabId({ kind: 'session', appSessionId: S }), tabId({ kind: 'session', appSessionId: H })]));
+    const fronts = () => [useLayout.getState().shown, activeTab(useLayout.getState().main)?.id, allTabs(useLayout.getState().main).length];
+    expect(fronts()).toEqual([H, chat(H), 1]);
+    act(() => useLayout.getState().goTo(S));
+    expect(fronts()).toEqual([S, chat(S), 1]);
   });
 
   it('unmounts the transcript when the tool leaves view, and mounts it again when shown', async () => {

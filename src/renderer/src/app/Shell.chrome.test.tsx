@@ -67,10 +67,12 @@ describe('the chrome yields to the tab strip', () => {
     const actions = await screen.findByRole('menuitem', { name: 'Session actions' });
     act(() => actions.focus());
     await user.keyboard('{ArrowRight}');
-    // a greyed item keeps the menu's keyboard (ticket 815): Open in split, with no splitter registered, comes first
+    // a greyed item keeps the menu's keyboard (ticket 815): Rename…, with no handler registered, comes after Pin
     const pinItem = await screen.findByRole('menuitem', { name: 'Pin' });
-    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Open in split' }));
+    expect(document.activeElement).toBe(pinItem);
     await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Rename…' }));
+    await user.keyboard('{ArrowUp}');
     expect(document.activeElement).toBe(pinItem);
     await user.keyboard('{Enter}');
     expect(pin).toHaveBeenCalledWith(A);
@@ -87,7 +89,7 @@ describe('the chrome yields to the tab strip', () => {
     expect(within(row).queryByRole('button', { name: 'terminal' })).toBeNull();
     expect(within(chrome()).queryByRole('button', { name: 'Session actions' })).toBeNull();
     expect(within(chrome()).getByRole('button', { name: 'Overview' })).toBeTruthy();
-    expect(within(strips()).getByRole('tablist', { name: 'Open tabs' })).toBeTruthy();
+    expect(within(strips()).getByRole('tablist', { name: 'Main space tabs' })).toBeTruthy();
     const more = within(row).getByRole('button', { name: 'More surfaces' });
     act(() => more.focus());
     await user.keyboard('{ArrowDown}');
@@ -353,9 +355,9 @@ describe('the portaled pane strip order', () => {
     const left = within(strips()).getByRole('tablist', { name: 'Left pane tabs' });
     const right = within(strips()).getByRole('tablist', { name: 'Right pane tabs' });
     act(() => within(left).getByRole('tab').focus());
-    // The greyed New chat buttons keep Tab (ticket 815): Tab reaches the left strip's, then the right active tab.
+    // Tab reaches the left row's "+", then the right active tab.
     await user.tab();
-    expect(document.activeElement).toBe(within(left.parentElement!).getByRole('button', { name: 'New chat' }));
+    expect(document.activeElement).toBe(within(left.parentElement!).getByRole('button', { name: 'Add a tool' }));
     await user.tab();
     expect(document.activeElement).toBe(within(right).getByRole('tab'));
   });

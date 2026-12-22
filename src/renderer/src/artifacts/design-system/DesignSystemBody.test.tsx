@@ -14,9 +14,8 @@ import { askEditorHostClose, editorHostOf, EditorHostScopeContext, resetEditorHo
 import { EditorHeader } from '../../panel/PanelHeader';
 import { closeDialog, useDialogs } from '../../sessions/dialogs';
 import { useNotices } from '../../stores/notices';
-import type { TabRef } from '@shared/ipc/schema/layout';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
-import { artifactReplaceVerdict } from '../../library/ArtifactTab';
+import { artifactUnsaved } from '../../shell/unsaved';
 import { DesignSystemBody, savedStateOf } from './DesignSystemBody';
 import { OpenedSystem } from './editor';
 import { HOME } from '@shared/layout/spaces';
@@ -80,20 +79,20 @@ describe('the Design System body (X32, Mark-up)', () => {
     expect(registration.exports!.map((e) => e.label)).toEqual(['Export for Claude']);
     // the word cut (G558): the header's actions are icons, each named and tipped by its label
     expect(registration.actions!.every((a) => a.icon !== undefined)).toBe(true);
-    // P23: the ring waits the quiet half second; the edits do not: a tab whose edits wait is never replaced (replacing
-    // skips the closeGuard), the ring drawn or not
-    const tab = { id: SCOPE.tabId, kind: 'artifact', artifactId: 'ds1', machine: TEST_MACHINE } as TabRef;
-    expect(artifactReplaceVerdict(tab), 'nothing waits: replaceable').toBeNull();
+    // P23: the ring waits the quiet half second; the edits do not: a tab whose edits wait counts as unsaved wherever it
+    // would go unasked (its session's removal, which skips the closeGuard), the ring drawn or not
+    const unsaved = () => artifactUnsaved(SCOPE, 'ds1', TEST_MACHINE);
+    expect(unsaved(), 'nothing waits').toBe(false);
     act(() => set({ unsaved: 2 }));
     expect(editorHostOf(SCOPE)!.saved, 'held back: the header draws saving at once').toBe('saved');
     expect(editorHostOf(SCOPE)!.pendingEdits).toBe(true);
-    expect(artifactReplaceVerdict(tab), 'kept before the ring is drawn').toEqual({ keep: expect.stringContaining('being saved') });
+    expect(unsaved(), 'before the ring is drawn').toBe(true);
     await act(() => new Promise((resolve) => setTimeout(resolve, 550)));
     expect(editorHostOf(SCOPE)!.saved).toBe('saving');
     act(() => set({ unsaved: 0 }));
     expect(editorHostOf(SCOPE)!.saved).toBe('saved');
     expect(editorHostOf(SCOPE)!.pendingEdits).toBe(false);
-    expect(artifactReplaceVerdict(tab)).toBeNull();
+    expect(unsaved()).toBe(false);
     act(() => setLaw(doc, '# Harbor Press\n'));
     expect(editorHostOf(SCOPE)!.title).toBe('Harbor Press');
   });

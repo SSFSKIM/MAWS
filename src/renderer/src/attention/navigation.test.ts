@@ -62,7 +62,7 @@ const askOpened = (requestId: string): SessionEvent =>
   ({ id: `ev-${requestId}`, sessionId: 'eng', at: '2026-09-28T10:00:00Z', seq: 1, agentId: null, parentToolUseId: null, kind: 'maws.ask.opened', askId: `ask-${requestId}`, toolUseId: null, requestId, blocking: true, title: 'Setup', context: null, questions: [] }) as unknown as SessionEvent;
 
 describe('⌘⇧J (attention.next)', () => {
-  it('opens the oldest Needs-you session’s tab in the focused pane, then the next one from there', () => {
+  it('goes to the oldest Needs-you session, then the next one from there', () => {
     runAction('attention.next');
     expect(active()).toBe(`session:${idOf('Fix sidebar drag')}`);
     runAction('attention.next');
@@ -94,12 +94,26 @@ describe('⌘⇧J (attention.next)', () => {
     expect(active(), 'with the page gone, the session in front is passed over again').toBe(`session:${second}`);
   });
 
-  it('opens into the focused pane of a split', () => {
-    useLayout.getState().openSession(idOf('Settings idle probe')); // the left pane's tab (an empty pane takes a split's tab itself)
-    useLayout.getState().openSession(idOf('Charter + research'), { split: true });
+  it('goes to the waiting session’s own space, whatever stands in the one shown, a split among it', () => {
+    const idle = idOf('Settings idle probe');
+    useLayout.getState().openSession(idle);
+    useLayout.getState().openSession(idOf('Charter + research'), { here: { place: 'main', pane: 'other' } });
     expect(currentSet(useLayout.getState().main).focusedPane).toBe(1);
     runAction('attention.next');
-    expect(currentSet(useLayout.getState().main).panes[1]?.activeTabId).toBe(`session:${idOf('Fix sidebar drag')}`);
+    expect(useLayout.getState().shown).toBe(idOf('Fix sidebar drag'));
+    expect(currentSet(useLayout.getState().main).panes.map((pane) => pane.tabs.map((tab) => tab.id))).toEqual([[`session:${idOf('Fix sidebar drag')}`]]);
+    expect(useLayout.getState().spaces.get(idle)?.main.panes).toHaveLength(2);
+  });
+
+  // Binding 5: a visit for something in particular shows it where the chat stands
+  it('brings the waiting session’s chat into view where it stands in its space', () => {
+    const fix = idOf('Fix sidebar drag');
+    useLayout.getState().openSession(fix);
+    useLayout.getState().openTab({ kind: 'diagnostics' });
+    useLayout.getState().goTo(null);
+    runAction('attention.next');
+    expect(useLayout.getState().shown).toBe(fix);
+    expect(active()).toBe(`session:${fix}`);
   });
 
   it('does nothing when nothing needs you', () => {

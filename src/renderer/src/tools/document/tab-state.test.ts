@@ -529,21 +529,27 @@ describe('a document tab’s state', () => {
     }
   });
 
-  // P4-B3 (its Decision Log 39): asked as a move's (the move hands this tab's card to the view it keeps), the guard
-  // leaves out its own comment, and still asks about edits the host has not acknowledged.
-  it('asked as a move’s, leaves out its own comment and still asks about unacknowledged edits', async () => {
+  // The two parts of the guard at once: with another view of the document open, its comment is not this close's to ask about,
+  // and edits the host has not acknowledged still are
+  it('leaves out a comment another view keeps, and still asks about unacknowledged edits', async () => {
     const w = world();
     const state = w.open();
     await ready(state);
-    unsent('Monthly?');
-    expect(await state.closeGuard({ moving: true })).toBe(true);
-    expect(w.confirm).not.toHaveBeenCalled();
-    w.memory.dropConnections();
-    await until(() => w.handles[0]!.state().phase === 'off', 'the port to go');
-    w.handles[0]!.doc.get('scratch').setAttr('x', 2);
-    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 50 });
-    expect(await state.closeGuard({ moving: true })).toBe(false);
-    expect(w.confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Launch plan'));
+    const other = { surface: 'panel', tabId: 'view-1' } as const;
+    holdArtifactEditorState(other, A, TEST_MACHINE, 'document', { Panel: () => null, createState: () => null });
+    try {
+      unsent('Monthly?');
+      expect(await state.closeGuard()).toBe(true);
+      expect(w.confirm).not.toHaveBeenCalled();
+      w.memory.dropConnections();
+      await until(() => w.handles[0]!.state().phase === 'off', 'the port to go');
+      w.handles[0]!.doc.get('scratch').setAttr('x', 2);
+      vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 50 });
+      expect(await state.closeGuard()).toBe(false);
+      expect(w.confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Launch plan'));
+    } finally {
+      releaseArtifactEditorState(other);
+    }
   });
 
   // Fix wave 4 (the panel's P1): an edit the deletion's fence refused lives only in the parked, read-only replica; its

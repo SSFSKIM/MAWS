@@ -96,7 +96,7 @@ beforeEach(() => {
   resetShellStores();
   resetEditorHosts();
   useSessions.setState({ records: new Map([[A, { ...record(A), title: { text: 'Alpha session', source: 'user' } }], [B, record(B)]]) });
-  useLayout.setState({ main: splitOf() });
+  useLayout.setState({ ...showing(splitOf()) });
   useFloatingCard.setState({ closed: false, column: null, columnDrag: null, pillHost: null, rect: null, host: null });
   useComposerStore.setState({ focusTargets: new Map(), focusOnMount: new Set() });
   useAttention.setState({ bySession: new Map() });
@@ -176,7 +176,7 @@ describe('the armed drag’s outline of the card', () => {
   // pane while armed: no outline predicts a place it cannot show.
   it('draws none beside a Browser tab', () => {
     const page: TabRef = { id: tabId({ kind: 'browser', appSessionId: B, browserTabId: 'b_0123456789ab' }), kind: 'browser', appSessionId: B, browserTabId: 'b_0123456789ab', pinned: false };
-    useLayout.setState({ main: splitOf(page) });
+    useLayout.setState({ ...showing(splitOf(page)) });
     shell();
     press();
     at(150);
@@ -305,7 +305,7 @@ describe('the split’s floating card in the Shell', () => {
     expect(useLayout.getState().regions.floatingCard).toEqual({ [`main:${PREFS.id}`]: { w: 510, h: 328 } });
   });
 
-  it('A’s last tab closing shows S full width, the card gone; S’s session tab closing takes the card and the pill with it', () => {
+  it('A’s last tab closing shows S full width, the card gone; S’s tab closing (a guest’s: the space’s own chat has no close) takes the card and the pill with it', () => {
     shell();
     dragTo(150);
     act(() => useLayout.getState().closeTab(PREFS.id));
@@ -314,7 +314,7 @@ describe('the split’s floating card in the Shell', () => {
     expect(composers()).toEqual([A]);
     expect(mainRegion().querySelector('[data-pane="0"] [data-testid="composer"]')).not.toBeNull();
 
-    act(() => useLayout.setState({ main: splitOf() }));
+    act(() => useLayout.setState({ ...showing(splitOf(), B) }));
     dragTo(150);
     act(() => useFloatingCard.getState().setClosed(true));
     act(() => useLayout.getState().closeTab(S.id));

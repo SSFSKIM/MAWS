@@ -24,7 +24,7 @@ import { openCard, useCommentCard } from '../../../side/card/store';
 import { useSessions } from '../../../stores/sessions';
 import { useLayout } from '../../../stores/layout'; // UX wave U6b-4b
 import { allTabs } from '../../../stores/layout-model';
-import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
+import { EMPTY_STRIP, LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { deferred, installFakeMain, ok } from '../../../test-support/code';
 import { registerCommentComposer, type CommentContext } from '../../code/anchor/anchor';
 import { useViewer } from '../../code/viewer/viewer-store';
@@ -32,6 +32,7 @@ import { byteViewer, type ByteViewerState } from './ByteViewer';
 import { resetArtifactConsole } from './console';
 import { requestArtifactOpen, resetOpenRequests } from './requests';
 import { showing } from '../../../test-support/spaces';
+import { HOME, stripOfSpace, type SpaceKey } from '../../../stores/spaces';
 
 // The frame the viewer last handed its card host, so a case can call what a card thread's artifact row calls
 // (`showVersion`); the host itself is the real one.
@@ -643,12 +644,13 @@ describe('the File viewer', () => {
   it('leaves a relative link in a Markdown file’s view relative, under the session that made it and with none (N2.7)', async () => {
     names = { 9: 'notes.md' };
     served = { content: '[setup](setup.md)', mime: 'text/markdown' };
-    const opened = () => allTabs(useLayout.getState().main).filter((tab) => tab.kind === 'file');
+    const opened = (space: SpaceKey = HOME) => allTabs(stripOfSpace(useLayout.getState(), space) ?? EMPTY_STRIP).filter((tab) => tab.kind === 'file');
     useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     mount('file');
     const chip = await screen.findByRole('button', { description: 'setup.md' }); // ticket 815: a path link's path is its tip
     act(() => void fireEvent.click(chip, { metaKey: true }));
-    expect(opened()).toEqual([expect.objectContaining({ path: 'setup.md', appSessionId: PAGE_P })]); // not /store/9/setup.md, nor /repo/setup.md
+    expect(opened(), 'the file is its session’s (session tabs, Binding 6)').toEqual([]);
+    expect(opened(PAGE_P)).toEqual([expect.objectContaining({ path: 'setup.md', appSessionId: PAGE_P })]); // not /store/9/setup.md, nor /repo/setup.md
     cleanup();
     useViewer.getState().reset();
     useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });

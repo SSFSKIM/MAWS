@@ -21,6 +21,7 @@ import type { PanelTool, PanelToolInit } from '../panel/tool';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { useShellView } from '../app/shell-view';
+import { TabBodies } from '../shell/tab-bodies';
 
 // P5 O6 M2: the page's ids, addresses on the test machine (test/support/machine.ts)
 export const A = at('app-a' as AppSessionId);
@@ -109,10 +110,13 @@ export function TestHost() {
     },
     onToggleMaximize() {},
   };
+  // The bodies are the shell's (`TabBodies`), so a tool hears whether its place is on screen, as in the app.
   // The summary's Background work reads through TanStack Query, as under App.tsx's provider.
   return (
     <QueryClientProvider client={queryClient}>
-      <PanelHost {...props} />
+      <TabBodies>
+        <PanelHost {...props} />
+      </TabBodies>
     </QueryClientProvider>
   );
 }
@@ -209,6 +213,10 @@ export function heldBridge(values: Record<string, unknown>) {
       }
       if (name === 'layout.set') {
         sets.push({ key: input.key, value: input.value });
+        return { ok: true, value: undefined };
+      }
+      if (name === 'layout.commit') { // one write of the file: each of its keys as a write of its own
+        sets.push(...(input as unknown as { entries: { key: string; value: unknown }[] }).entries);
         return { ok: true, value: undefined };
       }
       throw new Error(`unexpected ${name}`);

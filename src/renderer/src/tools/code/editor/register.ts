@@ -13,12 +13,12 @@
 // the two actions act on the file whose viewer holds the keyboard before the main tab on screen (`focusedFile`).
 import type { TabRef } from '@shared/ipc/schema/layout';
 import { registerAction, registerCloseGuard } from '../../../keymap/actions-runtime';
-import { tabOnScreen, useLayout } from '../../../stores/layout';
+import { pageOpen, tabOnScreen, useLayout } from '../../../stores/layout';
 import { commentOnCursorLine } from '../anchor/anchor'; // E11
 import { connectOpenFile } from '../files/open-chosen'; // UX wave U6e: File › Open File… (⌘O)
 import { connectGoToFile } from '../files/finder'; // UX wave U6b-3b: Go › Go to file (⌘P)
 import { shownElsewhere, type SideFilesViewer } from '../files/tabs';
-import { shownKey } from '../../../stores/spaces';
+import { shownKey, sideInView } from '../../../stores/spaces';
 import { useViewer } from '../viewer/viewer-store';
 import { askClose } from './EditorDialogs';
 
@@ -68,7 +68,8 @@ const guardFileClose = (ref: TabRef): Promise<boolean> =>
 // R4: the file whose viewer holds the keyboard (a file beside the chat while its tab is visible, registered by its body;
 // a main file tab is then the focused pane's tab on screen, since C5's Pane takes the focus on focus-in), else the main
 // tab on screen when it is a file; none behind a page (UX wave U7b, §N: `tabOnScreen`, and for the side column the
-// body's `visible`).
+// body's `visible`). A main file tab moved to the right sidebar is asked by its view's own mark (`data-key`), while it is
+// in view there.
 const sideFiles = new Map<Element, string>();
 
 export function registerSideFile(body: Element, key: string): () => void {
@@ -81,7 +82,10 @@ export function registerSideFile(body: Element, key: string): () => void {
 export function focusedFile(): string | null {
   const active = document.activeElement;
   if (active) for (const [body, key] of sideFiles) if (body.contains(active)) return key;
-  const tab = tabOnScreen(useLayout.getState());
+  const state = useLayout.getState();
+  const held = active?.closest<HTMLElement>('[data-file-keyboard]')?.dataset.key;
+  if (held !== undefined && !pageOpen(state) && sideInView(state).some((tab) => tab.kind === 'file' && tab.id === held)) return held;
+  const tab = tabOnScreen(state);
   return tab?.kind === 'file' ? tab.id : null;
 }
 

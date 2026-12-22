@@ -2063,7 +2063,9 @@ describe('review tool', () => {
     act(() => codeTranscriptActions.reviewChanges(divider.turnId!, undefined, A));
     expect(panelOf(A)?.tabs.map((tab) => tab.toolId) ?? []).toContain('review');
     expect(panelOf(B)?.tabs.some((tab) => tab.toolId === 'review')).not.toBe(true);
+    expect(useLayout.getState().shown, 'its session is not brought forward (session tabs, Binding 6)').toBe(B);
     render(<TestHost />);
+    act(() => useLayout.getState().goTo(A));
     await waitFor(() => expect(paths()).toEqual(divider.files.map((file) => file.path)));
   });
 
@@ -2950,7 +2952,8 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     act(() => void panelHost.addTool('review', { appSessionId: A, pin: true, params: { scope: 'commit', commit: SHA } }));
     render(<TestHost />);
     await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
-    act(() => void panelHost.addTool('review', { appSessionId: B, params: { scope: 'commit', commit: SHA } })); // the pin, retargeted
+    act(() => void panelHost.addTool('review', { appSessionId: B, params: { scope: 'commit', commit: SHA } }));
+    act(() => useLayout.getState().goTo(B)); // the pin, retargeted as B is shown (session tabs, Binding 6)
     await waitFor(() => expect(main().callsOf('git.watch').length).toBeGreaterThanOrEqual(2)); // B's own watch of the same folder
     await waitFor(() => expect(paths()).toEqual(COMMIT_PATHS));
     expect(fullReads()).toBe(1); // the loaded answer kept
@@ -2989,6 +2992,7 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     render(<TestHost />);
     await waitFor(() => expect(paths()).toEqual(['src/app.ts', 'notes/berths.md']));
     act(() => void panelHost.addTool('review', { appSessionId: B, params: { scope: 'uncommitted' } }));
+    act(() => useLayout.getState().goTo(B)); // retargeted as B is shown (session tabs, Binding 6)
     await waitFor(() => expect(main().callsOf('git.watch').length).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(paths()).toEqual(['src/app.ts', 'notes/berths.md']));
     const reads = main().callsOf('git.changesSince').length;
@@ -3096,6 +3100,23 @@ describe('review diff tab', () => {
     render(<DiffTab tab={tab as ReturnType<typeof diffTab>} />);
     await waitFor(() => expect(paths()).toHaveLength(3));
     expect(folded('src/app.ts')).toBe(false);
+  });
+
+  // Session tabs (2026-12-22, Binding 1): some space holds the tab, wherever it stands and whichever session is shown
+  it('keeps its view while its tab stands in the right sidebar, and while another session is shown', async () => {
+    const ref = 'uncommitted @ src/staged.ts';
+    act(() => useLayout.getState().openTab({ kind: 'diff', appSessionId: A, ref }));
+    const tab = diffTab(ref);
+    const first = render(<DiffTab tab={tab} />);
+    await waitFor(() => expect(paths()).toHaveLength(3));
+    fold('src/app.ts');
+    first.unmount();
+    act(() => void useLayout.getState().moveTo(tab.id, { place: 'side' }));
+    act(() => useLayout.getState().goTo(B));
+    act(() => useLayout.getState().goTo(A));
+    render(<DiffTab tab={tab} />);
+    await waitFor(() => expect(paths()).toHaveLength(3));
+    expect(folded('src/app.ts')).toBe(true);
   });
 
   // UX wave U8c-2 (M4 decision 5): a diff tab does as the tool does at a move, starting again from its ref.

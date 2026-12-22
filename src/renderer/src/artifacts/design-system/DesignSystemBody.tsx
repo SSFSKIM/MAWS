@@ -43,7 +43,7 @@ export function savedStateOf(state: DocumentState): SavedState {
 
 // The header draws "Saving…" at once (panel/SavedStatus.tsx), so the body holds the ring back as the document's and the
 // deck's tab-states do: edits acknowledged within the half second leave the header at "All changes saved". The edits
-// are said at once all the same (the registration's `pendingEdits`), so the replace rule keeps the tab meanwhile.
+// are said at once all the same (the registration's `pendingEdits`), so its tab counts as unsaved meanwhile (`shell/unsaved.ts`).
 function useHeldSaving(saved: SavedState): SavedState {
   const waiting = saved === 'saving';
   const [late, setLate] = useState(false);

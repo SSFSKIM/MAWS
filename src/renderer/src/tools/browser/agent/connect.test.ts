@@ -12,6 +12,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { fakeClient, type FakeClient } from '../../../../../../test/support/fake-client';
 import { panelHost, registerPanelTool } from '../../../panel/host';
 import { useLayout } from '../../../stores/layout';
+import { activeTab } from '../../../stores/layout-model';
 import { useSessions } from '../../../stores/sessions';
 import { browserTab, T1, T2, T3 } from '../../../test-support/browser';
 import { installFakeMain, ok } from '../../../test-support/code';
@@ -96,6 +97,17 @@ describe('the Browser tool follows the agent', () => {
     expect(shows()).toEqual([]);
     expect(browserTabs(A)).toHaveLength(1);
     expect(panelOf(A)!.activeTabId).toBe(terminal);
+  });
+
+  // Session tabs (2026-12-22, Binding 1): the one tool, wherever the person put it
+  it('a Browser tool the person moved to the main area, behind the chat, is left there and nothing is asked', async () => {
+    const browser = panelHost.addTool(browserTool.id, { appSessionId: A, params: { appSessionId: A }, activate: true });
+    useLayout.getState().moveTo(browser, { place: 'main' });
+    useLayout.getState().activateTab(`session:${A}`);
+    await acted(A);
+    expect(shows()).toEqual([]);
+    expect(browserTabs(A)).toHaveLength(0);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${A}`);
   });
 
   it('a pinned Browser tool counts as open', async () => {

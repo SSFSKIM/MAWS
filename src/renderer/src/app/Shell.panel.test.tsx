@@ -147,9 +147,10 @@ describe('shell renders the panel host in the region', () => {
     expect(probe.disposed).toEqual(['terminal:aaaaaaaa']);
     expect(probe.beforeClose).toEqual([]);
     expect(instanceIds()).toEqual(['terminal:pin00000']);
-    expect(shownSession()).toBeNull(); // the Overview: the pin alone in the strip
+    expect(shownSession()).toBeNull(); // the home space, which holds the pin alone
     expect(effectiveIds()).toEqual(['terminal:pin00000']);
-    expect(panel().inert).toBe(true); // the pin survives, but no surface is selected on the Overview
+    expect(panel().inert).toBe(false); // session tabs: shown in every session, so in view in a space that never held anything
+    expect(selectedId()).toBe('terminal:pin00000');
   });
 
   it('addTool for a session with activate: false while the Overview is focused writes that session’s list and switches nothing', () => {
@@ -169,25 +170,27 @@ describe('shell renders the panel host in the region', () => {
     expect(probe.created.at(-1)).toMatchObject({ appSessionId: A, instanceId: id });
   });
 
-  it('the same call with activate defaulted opens the session’s tab and selects the new tab in its list', () => {
+  // Session tabs (Binding 6; X5 as amended): it lands in the session's space and brings nothing forward.
+  it('the same call with activate defaulted selects the new tab in that session’s space, which is not brought forward', () => {
     register(probeTool('terminal').tool);
     useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('terminal:pin00000', true)], panelActiveNoSession: 'terminal:pin00000' });
     renderShell();
     let id = '';
     act(() => void (id = panelHost.addTool('terminal', { appSessionId: A })));
-    expect(shownSession()).toBe(A);
+    expect(shownSession()).toBeNull();
+    expect(selectedId()).toBe('terminal:pin00000');
     expect(panelOf(A)).toEqual({ tabs: [ref(id)], activeTabId: id });
+    act(() => useLayout.getState().goTo(A));
     expect(effectiveIds()).toEqual(['terminal:pin00000', id]);
     expect(selectedId()).toBe(id);
-    expect(screen.getByTestId(`body:${id}`).textContent).toBe(`terminal · ${A} · unpinned · visible · focus 1`);
+    expect(screen.getByTestId(`body:${id}`).textContent).toContain(`terminal · ${A} · unpinned · visible`);
   });
 
-  it('keeps the session’s surface icons on a document tab and opens the tool for the remembered session, not a document-only scope', async () => {
+  it('keeps the session’s surface icons on a document tab and opens the tool for the session whose space it is in, not a document-only scope', async () => {
     const user = userEvent.setup();
     const terminal = probeTool('terminal', { title: 'Terminal' });
     register(terminal.tool);
-    useLayout.setState({ ...showing(mainShowing(A, B)) });
-    useLayout.getState().activateTab(`session:${A}`);
+    useLayout.setState({ ...showing(mainShowing(A, B), A) });
     useLayout.getState().openTab({ kind: 'artifact', artifactId: 'document-a', machine: TEST_MACHINE });
     renderShell();
     const row = within(screen.getByRole('toolbar', { name: 'Session surfaces' }));
@@ -198,7 +201,7 @@ describe('shell renders the panel host in the region', () => {
     expect(terminal.probe.created).toEqual([expect.objectContaining({ appSessionId: A, instanceId: id })]);
     expect(panelOf(B)).toBeUndefined();
     expect(screen.getByTestId(`body:${id}`).textContent).toContain(`${A} · unpinned · visible`);
-    expect(within(panel()).getByRole('tablist', { name: 'Panel tools' })).toBeTruthy();
+    expect(within(panel()).getByRole('tablist', { name: 'Right sidebar tabs' })).toBeTruthy();
   });
 
   describe('over a held hydration and a recorded layout.json', () => {

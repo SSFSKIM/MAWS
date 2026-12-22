@@ -64,8 +64,8 @@ export const useSessionCreatorRegistered = (): boolean => creators.useEnabled('c
 // registry: `registry`, the registry project a New chat with no project here is opened in (sidebar/registry-new-chat.ts),
 // the unstarted session's before its tab opens (panel sweep#3), so its tab names that project's row. ticket 497 (UX wave U13a;
 // session tabs, 2026-12-22): a chat is a space from the start. What the person looks at (the store's `placeOf`) is read at
-// the call and again at the answer; a chat whose answer finds them elsewhere gets its space and its row in the sidebar,
-// takes nothing away, and its composer takes the keyboard when they go to it.
+// the call and again at the answer; a chat whose answer finds them elsewhere gets its space, not shown (the next New chat
+// goes to it), takes nothing away, and its composer takes the keyboard when they go to it.
 // UX wave U10b (M8, ruled 2026-11-15): `front`, the place in front when the person pressed, for a caller that waited
 // before calling (the Library's card, on a Space's folder); it stands in for the read at the call.
 export type ViewedPlace = ReturnType<typeof viewedPlace>;
@@ -215,8 +215,13 @@ export function closeEmptyChat(appSessionId: AppSessionId): void {
   const port = emptyChats;
   const layout = useLayout.getState();
   if (port === null || layout.shown === appSessionId || !port.isEmpty(appSessionId) || !spaceKeys(layout).includes(appSessionId) || !chatAlone(appSessionId)) return;
+  const held = layout.spaces.get(appSessionId);
   layout.dropSession(appSessionId);
-  const putBack = () => useLayout.getState().openTab({ kind: 'session', appSessionId }, { activate: false });
+  // as it was, its pin among it; a visit meanwhile has made it one already
+  const putBack = () => {
+    const now = useLayout.getState();
+    if (held !== undefined && !spaceKeys(now).includes(appSessionId)) useLayout.setState({ spaces: new Map(now.spaces).set(appSessionId, held) });
+  };
   port.discard(appSessionId).then(
     (discarded) => (discarded ? useSessions.getState().dropUnstarted(appSessionId) : putBack()),
     (error: unknown) => {

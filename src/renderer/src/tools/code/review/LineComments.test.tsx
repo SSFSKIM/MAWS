@@ -1052,6 +1052,7 @@ describe('comments on lines in Review', () => {
       records: new Map(s.records).set(remote, record(remote, { directory: '/repo' })),
     }));
     act(() => void panelHost.addTool('review', { appSessionId: remote }));
+    act(() => useLayout.getState().goTo(remote));
     render(<TestHost />);
     await drawn('src/report.ts');
     addOn('src/report.ts', 'new', 12);

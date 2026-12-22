@@ -607,7 +607,7 @@ describe('the menus drawn from the table', () => {
     expect(subsequence(shape(view), [
       'Overview', 'Artifacts', 'Tabs ▸', '—', 'Split / move to other pane', 'Focus other pane', 'Expand pane', '—',
       'Toggle sidebar', 'Toggle session cards', 'Expand surface', 'Float chat' /* the word cut (W185) */, '—',
-      'Terminal', 'Review', 'Files', 'Browser', 'More surfaces ▸', '—', 'Move to side surface', 'Move to tab', '—',
+      'Terminal', 'Review', 'Files', 'Browser', 'More surfaces ▸', '—', 'Move tab to right sidebar', 'Move tab to main space', '—',
       'Comments ▸', 'Appearance ▸', 'Usage', '—', 'Developer ▸', '—', 'togglefullscreen',
     ]), shape(view).join(' · ')).toBe(true);
     expect(shape(submenuOf(view, 'Tabs'))).toEqual(Array.from({ length: 9 }, (_, i) => `Select Tab ${i + 1}`));
@@ -628,8 +628,8 @@ describe('the menus drawn from the table', () => {
   it('holds Zoom In at ⌘=, Zoom Out at ⌘- and Actual Size in View, outside any submenu, a group of their own', () => {
     const template = menuTemplate(ACTIONS, {}, ALL, vi.fn());
     const view = submenuOf(template, 'View');
-    const at = shape(view).indexOf('Move to tab');
-    expect(shape(view).slice(at, at + 7)).toEqual(['Move to tab', '—', 'Zoom In', 'Zoom Out', 'Actual Size', '—', 'Comments ▸']);
+    const at = shape(view).indexOf('Move tab to main space');
+    expect(shape(view).slice(at, at + 7)).toEqual(['Move tab to main space', '—', 'Zoom In', 'Zoom Out', 'Actual Size', '—', 'Comments ▸']);
     expect(view.filter((item) => item.id?.startsWith('zoom.')).map((item) => [item.id, item.accelerator ?? null])).toEqual([['zoom.in', 'Cmd+='], ['zoom.out', 'Cmd+-'], ['zoom.reset', null]]);
     expect(items(view).filter((item) => item.role !== undefined && /zoom/i.test(String(item.role)))).toEqual([]);
     const none = menuTemplate(ACTIONS, {}, new Set<ActionId>(ACTION_IDS.filter((id) => id !== 'zoom.reset')), vi.fn());

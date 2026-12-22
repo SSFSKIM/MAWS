@@ -263,7 +263,7 @@ describe('the floating card in the Shell', () => {
   it('with an artifact tab in front, the header’s Float is greyed with its reason and ⌥⌘B leaves main and its tab strip shown', async () => {
     installFakeMain(() => fail('not answered here'));
     const artifact = { id: tabId({ kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE }), kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE, pinned: false } as const;
-    useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [artifact], activeTabId: artifact.id }] } });
+    useLayout.setState({ ...spaceShowing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [artifact], activeTabId: artifact.id }] }, A) });
     render(<Shell />);
     const header = region('panel').querySelector<HTMLElement>('[data-editor-header]')!;
     const float = within(header).getByRole('button', { name: 'Float conversation over surface', description: new RegExp(`^${FLOAT_COPY.noSession}`) }) as HTMLButtonElement;
@@ -297,7 +297,7 @@ describe('the floating card in the Shell', () => {
   it('a drag of the divider past the maximum with an artifact tab in front floats nothing and keeps the drag’s start as its width', async () => {
     installFakeMain(() => fail('not answered here'));
     const artifact = { id: tabId({ kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE }), kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE, pinned: false } as const;
-    useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [artifact], activeTabId: artifact.id }] } });
+    useLayout.setState({ ...spaceShowing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [artifact], activeTabId: artifact.id }] }, A) });
     render(<Shell />);
     const divider = within(region('panel')).getByRole('separator', { name: 'Resize right panel' });
     const max = Number(divider.getAttribute('aria-valuemax'));

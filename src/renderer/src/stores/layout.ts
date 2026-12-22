@@ -35,7 +35,7 @@ import { sameJson, sameRefs } from './side-scopes';
 import { clampShare, surfaceRefs, surfaceSession, surfaceTabs, type SideGroupName } from '../panel/surface-model'; // UX wave U8b
 import { isWideColumn } from '../app/shell-geometry'; // UX wave U8b
 import type { SettingsSection } from '../settings-tab/SettingsView'; // UX wave U7b: a type only, so no view loads with the store
-import { readLayout, type ReadOptions } from './layout-read';
+import { readLayout, type ReadOptions, type Unstored } from './layout-read';
 
 export { groupsAfterMove } from './side-scopes';
 export { persistLayout, LAYOUT_WRITE_DELAY_MS, storedLayout } from './layout-persist';
@@ -77,6 +77,7 @@ export interface LayoutState {
   // Hydration's live record/intent resolver.
   knownSession(appSessionId: AppSessionId): boolean;
   hydrated: boolean;
+  unstored: Unstored | null; // what hydration left the file without (`persistLayout` reads it, nothing else)
   // The tab being dragged (P4-B3, X38; its Decision Log 16), from either place, or a session's row. Transient; the drop
   // targets decide acceptance from it (`shell/transfer.ts`).
   dragging: { source: space.PlaceName; tabId: string } | { source: 'session'; appSessionId: AppSessionId } | null;
@@ -382,6 +383,7 @@ export function createLayoutStore() {
       cardsOpen: [...CARDS_OPEN_DEFAULT],
       knownSession: () => true,
       hydrated: false,
+      unstored: null,
       dragging: null,
       overviewOpen: false,
       destination: null,
@@ -402,7 +404,7 @@ export function createLayoutStore() {
         const live = space.heldToolIds(held);
         const panelParams = Object.fromEntries(Object.entries({ ...held.panelParams, ...get().panelParams }).filter(([id]) => live.has(id)));
         set({ ...held, panelParams, cardsOpen, destination, hydrated: true });
-        read.write(get(), { page: pageEarly || shownEarly });
+        read.write(get(), { page: pageEarly || shownEarly }, (unstored) => set({ unstored }));
       },
 
       openTab(ref, opts = {}) {

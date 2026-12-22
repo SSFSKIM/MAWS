@@ -17,7 +17,7 @@ import * as model from './layout-model';
 import { sideGroups } from '../panel/surface-model';
 import { liveGroups, repairedScopes, sameJson } from './side-scopes';
 import { reconcileFold, withScopes, type Held } from './spaces';
-import { BLANK, firstStart, fromStored, joinOlder, spaceOfStoreKey } from './spaces-stored';
+import { BLANK, firstStart, fromStored, joinOlder, spaceOfStoreKey, spaceStoreKey } from './spaces-stored';
 import { commitLayout, storedLayout } from './layout-persist';
 import type { LayoutState, TitleOf } from './layout';
 
@@ -32,10 +32,15 @@ export interface LayoutRead {
   held: Held;
   cardsOpen: CardId[];
   destination: Destination | null;
-  /** Writes what the hydrated state holds and the file does not. `page`: the person opened or left a page before the read. */
-  write(state: LayoutState, acted: { page: boolean }): void;
+  /** Writes what the hydrated state holds and the file does not. `page`: the person opened or left a page before the read. `left` is told of what the file does not hold after it. */
+  write(state: LayoutState, acted: { page: boolean }, left: (unstored: Unstored) => void): void;
 }
 
+/** Keys whose value in the file is not this state's though nothing changed: they go out with the next change, or, `held`, only beside one. */
+export interface Unstored { keys: readonly LayoutKey[]; held: boolean }
+
+// The page's keys, which say nothing of the spaces. Every other key is made of all of them together.
+const PAGE: ReadonlySet<LayoutKey> = new Set(['destination', 'projects.open']);
 const PANEL_KEY = /^panel\.([^.]+)$/;
 const NO_SURFACES: PanelSurfaces = { version: 2, stacks: {}, pinnedTools: [], contexts: {} };
 // Build F's automatic width, which `regions.panel.width` holds while the width in use is automatic.
@@ -52,8 +57,9 @@ function storedFold(stored: LayoutMain | LayoutMainV1): { sessionTabId: string }
 const heldSelection = (pins: readonly { id: string }[], id: string | null) => (id !== null && pins.some((pin) => pin.id === id) ? id : null);
 
 export async function readLayout(client: MawsBridge, known: (appSessionId: AppSessionId) => boolean, opts: ReadOptions & { rekey: (r: LayoutRegions) => LayoutRegions }): Promise<LayoutRead> {
-    const readAs = new Map<LayoutKey, unknown>(); // each key read as a valid value, as layout.json holds it
+  const readAs = new Map<LayoutKey, unknown>(); // each key read as a valid value, as layout.json holds it
   const failed: LayoutKey[] = []; // keys whose read did not answer (UX wave U8b: the first read waits for them)
+  const unread = new Map<LayoutKey, unknown>(); // keys that hold a value this build cannot read (a later build's), with what it took instead
   const read = async <T>(key: LayoutKey, schema: z.ZodType<T>, fallback: T): Promise<T> => {
     const result = await client.invoke('layout.get', { key });
     if (!result.ok) {
@@ -65,9 +71,13 @@ export async function readLayout(client: MawsBridge, known: (appSessionId: AppSe
       return fallback;
     }
     const parsed = schema.safeParse(result.value.value);
-    if (!parsed.success) console.warn(`[layout] ${key} is not a valid value; using the default`);
-    else readAs.set(key, result.value.value);
-    return parsed.success ? parsed.data : fallback;
+    if (parsed.success) {
+      readAs.set(key, result.value.value);
+      return parsed.data;
+    }
+    console.warn(`[layout] ${key} is not a valid value; using the default`);
+    if (key !== 'spaces.projected') unread.set(key, fallback);
+    return fallback;
   };
   const listed = await client.invoke('layout.list', undefined);
   // P4-B3's keys are read only when layout.json holds them (as a session's panel key is), so a layout without them
@@ -128,7 +138,7 @@ export async function readLayout(client: MawsBridge, known: (appSessionId: AppSe
   let held: Held;
   if (ours) {
     const elsewhere = model.activeTab(stripOf(persistedMain).strip);
-    const own = fromStored(index, new Map(spaces.filter(([, value]) => value !== null)), persistedRegions, storedSurfaces.pinnedTools, known, model.sessionOfTab(elsewhere));
+    const own = fromStored(index, new Map(spaces.filter(([, value]) => value !== null)), persistedRegions, storedSurfaces.pinnedTools, known, model.sessionOfTab(elsewhere), (key) => void unread.set(spaceStoreKey(key), null));
     const lists = new Map<string, PanelSessionState['tabs']>([...panelBySession].map(([id, list]) => [id, list.tabs]));
     held = projected === null || !readAs.has('main.tabs') || persistedMain.version === 1
       ? own
@@ -162,7 +172,7 @@ export async function readLayout(client: MawsBridge, known: (appSessionId: AppSe
     const side = files.panelBySession === pruned.panelBySession ? pruned : scoped(pruned, { ...pruned, panelBySession: files.panelBySession });
     const showing = persistedMain.version === 1 ? NO_PROJECT : persistedMain.current;
     const remembered = Object.hasOwn(storedSurfaces.contexts, showing) ? storedSurfaces.contexts[showing] : null;
-    return firstStart(main, { ...side, panelParams: files.panelParams }, remembered);
+    return firstStart(main, { ...side, panelParams: files.panelParams }, remembered, known);
   }
 
   // UX wave U7b ("At hydration"): the page to open, rules 3 to 5 (1 and 2, what the person did before the read, are the
@@ -171,12 +181,20 @@ export async function readLayout(client: MawsBridge, known: (appSessionId: AppSe
   const destination: Destination | null = stored?.kind === 'projects' && storedProject !== null ? { kind: 'projects', project: storedProject.project } : stored;
   return {
     held, cardsOpen: storedCards.open, destination,
-    write(state, acted) {
+    write(state, acted, left) {
       const skip = new Set<LayoutKey>(failed); // nothing is written over a value that did not answer
       if (failed.includes('main.tabs') && !acted.page) for (const key of ['destination', 'projects.open'] as const) skip.add(key); // R9
-      if (readAs.has('destination') === false && keys.has('destination')) skip.add('destination'); // a page this build cannot read stays until the next one
-      const entries = [...storedLayout(state)].flatMap(([key, value]) => (skip.has(key) || sameJson(value, readAs.get(key) ?? null) ? [] : [{ key, value }]));
-      commitLayout(client, [...entries, ...bareKeys.map((key) => ({ key, value: null }))]);
+      const values = storedLayout(state);
+      // Nor is a default over a value this build cannot read, nor a space or the list of them: a later build's stays until the next change of it.
+      for (const [key, taken] of unread) if (key.startsWith('space') || sameJson(values.get(key) ?? null, taken)) skip.add(key);
+      const entries = [...values].flatMap(([key, value]) => (skip.has(key) || sameJson(value, readAs.get(key) ?? null) ? [] : [{ key, value }]));
+      entries.push(...bareKeys.map((key) => ({ key, value: null })));
+      // A read of the spaces that did not answer leaves a state that holds less than the file, so none of them is written
+      // until a start at which all answer, or until the person changes something: then all of it goes out together.
+      const wait = failed.some((key) => !PAGE.has(key) && key !== 'cards.open') ? (key: LayoutKey) => !PAGE.has(key) : () => false;
+      const [now, held] = [entries.filter(({ key }) => !wait(key)), entries.filter(({ key }) => wait(key))];
+      if (held.length > 0) left({ keys: held.map(({ key }) => key), held: true });
+      void commitLayout(client, now).then((ok) => ok || left({ keys: now.map(({ key }) => key), held: false }));
     },
   };
 }

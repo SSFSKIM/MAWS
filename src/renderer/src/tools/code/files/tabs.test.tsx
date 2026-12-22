@@ -4,24 +4,31 @@
 // viewer's prune. Invented paths under `/r` and invented text throughout.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FILES_READ_DEFAULT_LENGTH } from '@shared/ipc/schema/files';
-import { storedMain, type PanelTabRef, type Strip } from '@shared/ipc/schema/layout';
+import { EMPTY_STRIP, storedMain, type PanelTabRef, type Strip } from '@shared/ipc/schema/layout';
 import { addressOf, bareOf } from '@shared/machine/address';
 import { record } from '../../../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { registerSlot, resetSlots } from '../../../app/slots';
+import { queryClient } from '../../../ipc/query';
 import { connectPanelHost, panelHost, registerPanelTool, togglePinned } from '../../../panel/host';
+import { PanelHost } from '../../../panel/PanelHost';
+import { PanelRegion } from '../../../panel/PanelRegion';
 import { SurfaceRow } from '../../../panel/SurfaceRow';
 import { surfaceTabs } from '../../../panel/surface-model';
-import { persistLayout, useLayout } from '../../../stores/layout';
+import { persistLayout, registerElsewhere, useLayout } from '../../../stores/layout';
 import { activeTab, allTabs, openTab } from '../../../stores/layout-model';
 import { useMachines } from '../../../stores/machines';
 import { useSessions } from '../../../stores/sessions';
 import { deferred, fail, installFakeMain, ok } from '../../../test-support/code';
 import { frameToken } from '../../../test-support/code-disk';
 import { frameUrl } from '@shared/files/framed';
-import { moveFileToMain } from '../../../shell/transfer';
+import { moveTab } from '../../../shell/transfer';
+import { TabBodies } from '../../../shell/tab-bodies';
+import { MainArea } from '../../../main/MainArea';
 import { A, B, heldBridge, hydrateHeld, mainShowing, panelOf, persisted, pinIds, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { sideFilesViewer } from '../editor/register';
 import { codeTranscriptActions, openFile, resetKeptOpens, resolveRelative } from '../open-file';
@@ -30,7 +37,7 @@ import { Tab as MainTab } from '../../../main/Tab';
 import { useViewer } from '../viewer/viewer-store';
 import { filesTool } from './FilesTool';
 import { useFiles } from './store';
-import { connectSideFiles, fileKey, fileOfTab, keep, placeOpen, sideFileKeys, type OpenRequest, type Placement } from './tabs';
+import { connectSideFiles, fileKey, fileOfTab, heldFiles, keep, placeOpen, type OpenRequest, type Placement } from './tabs';
 import { showing } from '../../../test-support/spaces';
 
 const KEY = (path: string, machine = TEST_MACHINE) => `file:${machine}:${path}`;
@@ -38,6 +45,9 @@ const R = addressOf(OTHER_MACHINE, 'app-remote') as AppSessionId; // a session o
 const filesOf = (id: AppSessionId) => (panelOf(id)?.tabs ?? []).filter((tab) => tab.toolId === 'files');
 const paramsOf = (tabId: string) => useLayout.getState().panelParams[tabId];
 const mainFiles = () => allTabs(useLayout.getState().main).filter((tab) => tab.kind === 'file').map((tab) => tab.id);
+// The Files tabs of the shown space's main area, and the keys of every file some space holds
+const filesInMain = () => allTabs(useLayout.getState().main).flatMap((tab) => (tab.kind === 'tool' && tab.toolId === 'files' ? [tab.id] : []));
+const heldKeys = () => new Set(heldFiles(useLayout.getState()).map((held) => held.key));
 const inView = (id: AppSessionId) => surfaceTabs(useLayout.getState(), id).map((tab) => tab.id);
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
@@ -117,23 +127,24 @@ describe('where an open goes (placeOpen)', () => {
   }
   const tab = (id: string, file?: string, preview = false): Tab => ({ id: `files:${id}`, file, preview });
   const ROWS: Row[] = [
-    { name: 'no session: the main area', request: { appSessionId: null }, expected: { to: 'main' } },
-    { name: '⌘: the main area, a side tab of the file or not', own: [tab('a', '/r/a.ts')], request: { main: true }, expected: { to: 'main' } },
-    { name: 'a main tab shows the file: the main area', mainFile: '/r/a.ts', own: [tab('t')], expected: { to: 'main' } },
-    { name: 'a main tab of another file changes nothing', mainFile: '/r/b.ts', expected: { to: 'side', tabId: null, group: 'upper' } },
-    { name: 'a tab of the file: selected, even beside a preview', own: [tab('p', '/r/b.ts', true), tab('a', '/r/a.ts')], expected: { to: 'side', tabId: 'files:a', how: 'select' } },
-    { name: 'the preview tab, before the tree-only one: reused', own: [tab('t'), tab('k', '/r/k.ts'), tab('p', '/r/b.ts', true)], expected: { to: 'side', tabId: 'files:p', how: 'reuse' } },
-    { name: 'the tree-only tab: reused (the first file takes it)', own: [tab('t'), tab('k', '/r/k.ts')], expected: { to: 'side', tabId: 'files:t', how: 'reuse' } },
-    { name: 'a kept tab of another file only: a new tab', own: [tab('k', '/r/k.ts')], expected: { to: 'side', tabId: null, group: 'upper' } },
-    { name: 'a pinned tree-only tab is never taken: a new tab', pins: [{ ...tab('t'), pinned: true }], expected: { to: 'side', tabId: null, group: 'upper' } },
-    { name: 'keep does not move where it goes', own: [tab('p', '/r/b.ts', true)], request: { keep: true }, expected: { to: 'side', tabId: 'files:p', how: 'reuse' } },
+    { name: 'no session: the main area', request: { appSessionId: null }, expected: { to: 'file' } },
+    { name: '⌘ with a tab of the file: that tab, moved to the main area', own: [tab('a', '/r/a.ts')], request: { main: true }, expected: { to: 'files', tabId: 'files:a', how: 'move' } },
+    { name: '⌘ with none: a main tab, a preview beside the chat or not', own: [tab('p', '/r/b.ts', true)], request: { main: true }, expected: { to: 'file' } },
+    { name: 'a main tab shows the file: the main area', mainFile: '/r/a.ts', own: [tab('t')], expected: { to: 'file' } },
+    { name: 'a main tab of another file changes nothing', mainFile: '/r/b.ts', expected: { to: 'files', tabId: null, group: 'upper' } },
+    { name: 'a tab of the file: selected, even beside a preview', own: [tab('p', '/r/b.ts', true), tab('a', '/r/a.ts')], expected: { to: 'files', tabId: 'files:a', how: 'select' } },
+    { name: 'the preview tab, before the tree-only one: reused', own: [tab('t'), tab('k', '/r/k.ts'), tab('p', '/r/b.ts', true)], expected: { to: 'files', tabId: 'files:p', how: 'reuse' } },
+    { name: 'the tree-only tab: reused (the first file takes it)', own: [tab('t'), tab('k', '/r/k.ts')], expected: { to: 'files', tabId: 'files:t', how: 'reuse' } },
+    { name: 'a kept tab of another file only: a new tab', own: [tab('k', '/r/k.ts')], expected: { to: 'files', tabId: null, group: 'upper' } },
+    { name: 'a pinned tree-only tab is never taken: a new tab', pins: [{ ...tab('t'), pinned: true }], expected: { to: 'files', tabId: null, group: 'upper' } },
+    { name: 'keep does not move where it goes', own: [tab('p', '/r/b.ts', true)], request: { keep: true }, expected: { to: 'files', tabId: 'files:p', how: 'reuse' } },
     // the owner, 2026-12-01 (U6b-1's Decision Log 27): a kept open apart from the preview tab, the transcript's
-    { name: 'apart: the preview tab is passed over for a new tab', own: [tab('p', '/r/b.ts', true)], request: { keep: true, apart: true }, expected: { to: 'side', tabId: null, group: 'upper' } },
-    { name: 'apart: the tree-only tab is still taken, the preview passed over', own: [tab('t'), tab('p', '/r/b.ts', true)], request: { keep: true, apart: true }, expected: { to: 'side', tabId: 'files:t', how: 'reuse' } },
-    { name: 'apart: a tab of the file is still selected, the preview one too', own: [tab('p', '/r/a.ts', true)], request: { keep: true, apart: true }, expected: { to: 'side', tabId: 'files:p', how: 'select' } },
-    { name: 'two groups, Files below: a new tab below', own: [tab('k', '/r/k.ts')], twoGroups: 'files below', expected: { to: 'side', tabId: null, group: 'lower' } },
-    { name: 'two groups, Files above: a new tab above', own: [tab('k', '/r/k.ts')], twoGroups: 'files above', expected: { to: 'side', tabId: null, group: 'upper' } },
-    { name: 'another session’s tab of the file is not this one’s', expected: { to: 'side', tabId: null, group: 'upper' } },
+    { name: 'apart: the preview tab is passed over for a new tab', own: [tab('p', '/r/b.ts', true)], request: { keep: true, apart: true }, expected: { to: 'files', tabId: null, group: 'upper' } },
+    { name: 'apart: the tree-only tab is still taken, the preview passed over', own: [tab('t'), tab('p', '/r/b.ts', true)], request: { keep: true, apart: true }, expected: { to: 'files', tabId: 'files:t', how: 'reuse' } },
+    { name: 'apart: a tab of the file is still selected, the preview one too', own: [tab('p', '/r/a.ts', true)], request: { keep: true, apart: true }, expected: { to: 'files', tabId: 'files:p', how: 'select' } },
+    { name: 'two groups, Files below: a new tab below', own: [tab('k', '/r/k.ts')], twoGroups: 'files below', expected: { to: 'files', tabId: null, group: 'lower' } },
+    { name: 'two groups, Files above: a new tab above', own: [tab('k', '/r/k.ts')], twoGroups: 'files above', expected: { to: 'files', tabId: null, group: 'upper' } },
+    { name: 'another session’s tab of the file is not this one’s', expected: { to: 'files', tabId: null, group: 'upper' } },
   ];
 
   it.each(ROWS)('$name', ({ mainFile, own = [], pins = [], twoGroups, request, expected }) => {
@@ -246,24 +257,50 @@ describe('opening a file beside the chat (openFile)', () => {
     expect(useLayout.getState().main.panes[0].activeTabId).toBe(KEY('/r/a.ts'));
   });
 
-  it('⌘ opens a main tab, and the file’s side tabs go from every session’s list', () => {
+  // Session tabs (2026-12-22, Bindings 1 and 2): the tab that holds the file is the one that goes, and another session's stays
+  it('⌘ moves the tab that holds the file to the main area, and another session’s tab of the file stays where it is', () => {
     act(() => void openFile(A, '/r/a.ts'));
     act(() => void openFile(B, '/r/a.ts', null, { keep: true }));
     act(() => void openFile(B, '/r/b.ts'));
     expect(filesOf(A)).toHaveLength(1);
     expect(filesOf(B)).toHaveLength(2);
+    const [held] = filesOf(A);
+    const others = filesOf(B);
     act(() => void openFile(A, '/r/a.ts', 2, { main: true }));
-    expect(mainFiles()).toEqual([KEY('/r/a.ts')]);
+    expect(filesInMain()).toEqual([held.id]);
+    expect(paramsOf(held.id)).toMatchObject({ file: '/r/a.ts', line: 2 });
+    expect(mainFiles(), 'no second tab of the file').toEqual([]);
     expect(filesOf(A)).toEqual([]);
-    expect(filesOf(B).map((tab) => fileOfTab(paramsOf(tab.id))?.file)).toEqual(['/r/b.ts']);
+    expect(filesOf(B)).toEqual(others);
+    expect(filesOf(B).map((tab) => fileOfTab(paramsOf(tab.id))?.file)).toEqual(['/r/a.ts', '/r/b.ts']);
   });
 
-  it('the transcript’s path link opens beside the shown session’s chat, and its ⌘-click as a main tab, leaving no side tab', () => {
+  it('the transcript’s path link opens beside the shown session’s chat, and its ⌘-click takes that tab to the main area, leaving no side tab', () => {
     act(() => codeTranscriptActions.openFile('/r/a.ts', 2));
     expect(filesOf(A).map((tab) => paramsOf(tab.id))).toEqual([{ file: '/r/a.ts', line: 2 }]); // kept (Decision Log 27)
+    const [held] = filesOf(A);
     act(() => codeTranscriptActions.openFile('/r/a.ts', 2, A, { main: true }));
-    expect(mainFiles()).toEqual([KEY('/r/a.ts')]);
+    expect(filesInMain()).toEqual([held.id]);
     expect(filesOf(A)).toEqual([]);
+    act(() => codeTranscriptActions.openFile('/r/b.ts', 5, A, { main: true })); // none holds it: a tab of its own there
+    expect(mainFiles()).toEqual([KEY('/r/b.ts')]);
+    expect(filesOf(A)).toEqual([]);
+  });
+
+  // Session tabs (2026-12-22, Binding 6): what is opened from a guest's conversation is its own session's
+  it.each([['beside the chat', false], ['in the main area on ⌘-click', true]] as const)('from a guest’s conversation, the file opens %s of its own session’s space, and the space shown stays as it was', (_, main) => {
+    act(() => useLayout.getState().openSession(B, { here: true }));
+    const { main: strip, regions } = useLayout.getState();
+    const said = vi.fn();
+    offs.push(registerElsewhere(said));
+    act(() => codeTranscriptActions.openFile('/r/a.ts', 3, B, { main }));
+    expect(useLayout.getState()).toMatchObject({ shown: A, main: strip });
+    expect(useLayout.getState().regions.panel).toEqual(regions.panel);
+    expect(filesOf(A)).toEqual([]);
+    expect(said, 'and says where it went').toHaveBeenCalledWith(B);
+    act(() => useLayout.getState().goTo(B));
+    if (main) expect(allTabs(useLayout.getState().main).find((tab) => tab.id === KEY('/r/a.ts'))).toMatchObject({ line: 3, appSessionId: B });
+    else expect(filesOf(B).map((tab) => paramsOf(tab.id))).toEqual([{ file: '/r/a.ts', line: 3 }]);
   });
 
   // The owner, 2026-12-01 (U6b-1's Decision Log 27): a file opened from the transcript opens as a kept tab of its own; the
@@ -318,12 +355,15 @@ describe('opening a file beside the chat (openFile)', () => {
     const main = mainFor({ '/r/a.ts': 'a\n' });
     render(<TestHost />);
     act(() => void openFile(R, '/r/a.ts'));
+    expect(useLayout.getState().shown, 'its space is not brought forward (session tabs, Binding 6)').toBe(A);
     expect(filesOf(R)).toHaveLength(1);
-    expect(sideFileKeys(useLayout.getState())).toEqual(new Set([KEY('/r/a.ts', OTHER_MACHINE)]));
+    act(() => useLayout.getState().goTo(R));
+    expect(heldKeys()).toEqual(new Set([KEY('/r/a.ts', OTHER_MACHINE)]));
     await waitFor(() => expect(main.callsOf('files.read')).toHaveLength(1));
     expect(main.callsOf('files.read')[0]).toMatchObject({ appSessionId: bareOf(R), path: '/r/a.ts' });
     expect(main.callsOf('files.read')[0]).not.toHaveProperty('named');
     act(() => void openFile(A, '/r/b.ts'));
+    act(() => useLayout.getState().goTo(A));
     await waitFor(() => expect(main.callsOf('files.read')).toHaveLength(2));
     expect(main.callsOf('files.read')[1]).toMatchObject({ appSessionId: bareOf(A), path: '/r/b.ts', named: true });
   });
@@ -378,7 +418,7 @@ describe('a relative path opens against the session’s working folder (U6b-4b, 
     }
   });
 
-  it('a relative chip opens the file in the working folder, the same tab an absolute open made; ⌘ opens that main tab (L4)', async () => {
+  it('a relative chip opens the file in the working folder, the same tab an absolute open made; ⌘ takes that tab to the main area (L4)', async () => {
     withRecord(A, { directory: '/r' });
     const main = mainFor({ '/r/a.ts': 'a\n' });
     render(<TestHost />);
@@ -387,12 +427,13 @@ describe('a relative path opens against the session’s working folder (U6b-4b, 
     await waitFor(() => expect(document.querySelector('[data-files-tab]')?.getAttribute('data-file')).toBe('/r/a.ts'));
     act(() => codeTranscriptActions.openFile('src/../a.ts', 4, A));
     expect(filesOf(A).map((tab) => [tab.id, paramsOf(tab.id)])).toEqual([[preview.id, { file: '/r/a.ts', line: 4 }]]); // kept by the transcript's open (Decision Log 27)
-    expect(sideFileKeys(useLayout.getState())).toEqual(new Set([KEY('/r/a.ts')]));
+    expect(heldKeys()).toEqual(new Set([KEY('/r/a.ts')]));
     expect(main.callsOf('files.read').map((input) => input.path)).toEqual(['/r/a.ts']);
     expect(document.querySelector('[data-refusal]')).toBeNull();
     act(() => codeTranscriptActions.openFile('./a.ts', 9, A, { main: true }));
-    expect(mainFiles()).toEqual([KEY('/r/a.ts')]);
-    expect(allTabs(useLayout.getState().main).find((tab) => tab.id === KEY('/r/a.ts'))).toMatchObject({ path: '/r/a.ts', line: 9, appSessionId: A });
+    expect(filesInMain()).toEqual([preview.id]);
+    expect(paramsOf(preview.id)).toEqual({ file: '/r/a.ts', line: 9 });
+    expect(mainFiles()).toEqual([]);
     expect(filesOf(A)).toEqual([]);
   });
 
@@ -403,7 +444,7 @@ describe('a relative path opens against the session’s working folder (U6b-4b, 
     withRecord(R, { directory: '/there' });
     act(() => void openFile(R, 'docs/b.ts', 2));
     expect(paramsOf(filesOf(R)[0].id)).toEqual({ file: '/there/docs/b.ts', line: 2, preview: true });
-    expect(sideFileKeys(useLayout.getState())).toContain(KEY('/there/docs/b.ts', OTHER_MACHINE));
+    expect(heldKeys()).toContain(KEY('/there/docs/b.ts', OTHER_MACHINE));
   });
 
   it('an absolute path given a base is never re-based; a relative one given `base: null` is left relative (N2.4)', () => {
@@ -434,6 +475,7 @@ describe('a relative path opens against the session’s working folder (U6b-4b, 
     const main = mainFor({ '/r/a.ts': 'a\n' });
     render(<TestHost />);
     act(() => codeTranscriptActions.openFile('src/./a.ts', 4, X));
+    act(() => useLayout.getState().goTo(X)); // its own space, which the open did not bring forward
     expect(filesOf(X).map((tab) => paramsOf(tab.id))).toEqual([{ file: 'src/a.ts', line: 4 }]);
     // UX wave U6b-4b (M3): the notice's last row, the command's words under it
     await waitFor(() => expect([...document.querySelectorAll('[data-refusal] p')].map((p) => p.textContent)).toEqual(['This file could not be opened.', 'src/a.ts', 'path must be absolute']));
@@ -673,7 +715,8 @@ describe('the read of a stored layout', () => {
     const bridge = await launch({ 'main.tabs': storedMain(strip), [`panel.${A}`]: { tabs: [side], activeTabId: side.id }, 'panelTools.params': { version: 1, params: { [side.id]: { file: '/r/a.ts', line: null } } } });
     expect(mainFiles()).toEqual([KEY('/r/a.ts')]);
     expect(filesOf(A)).toEqual([]);
-    expect(bridge.written(`panel.${A}`)).toMatchObject({ tabs: [] });
+    expect(bridge.sets.map((set) => set.key)).toContain(`panel.${A}`);
+    expect(bridge.written(`panel.${A}`)).toBeNull(); // no list is stored for a session with none
   });
 
   it('a restored tab whose params this build cannot read is the tree; one whose file is refused shows the refusal and stays', async () => {
@@ -784,7 +827,7 @@ describe('an open the agent asked for (U6e)', () => {
     act(() => void openFile(A, OUT, null, { main: true }));
     act(() => useViewer.getState().mount(KEY(OUT), { appSessionId: A, path: OUT, line: null }));
     await waitFor(() => expect(entry()?.status).toBe('ready'));
-    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: A }));
+    act(() => useLayout.getState().activateTab(`session:${A}`));
     const reads = readsOf(OUT).length;
     act(() => void openFile(A, OUT, null, { asked: 'agent' }));
     expect(activeTab(useLayout.getState().main)?.id).toBe(KEY(OUT));
@@ -825,7 +868,7 @@ describe('an open the agent asked for (U6e)', () => {
     render(<MainFile />);
     act(() => void openFile(A, OUT, null, { main: true }));
     await waitFor(() => expect(entry()?.status).toBe('ready'));
-    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: A }));
+    act(() => useLayout.getState().activateTab(`session:${A}`));
     await settle();
     expect(document.querySelector('[data-file-viewer]')).toBeNull();
     const reads = readsOf(OUT).length;
@@ -953,7 +996,7 @@ describe('an open the agent asked for (U6e)', () => {
     await waitFor(() => expect(entry()?.status).toBe('ready'));
     act(() => void openFile(A, OUT, null, { asked: 'agent' })); // drawn already, at its line: no mount follows
     await settle();
-    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: A }));
+    act(() => useLayout.getState().activateTab(`session:${A}`));
     await settle();
     act(() => useViewer.setState((s) => ({ entries: new Map([...s.entries].filter(([key]) => key !== KEY(OUT))) })));
     const reads = readsOf(OUT).length;
@@ -970,7 +1013,7 @@ describe('an open the agent asked for (U6e)', () => {
     act(() => void openFile(A, OUT, null, { asked: 'agent' }));
     await waitFor(() => expect(document.querySelector('[data-refusal]')).not.toBeNull());
     expect(readsOf(OUT).every((input) => input.agent === true)).toBe(true);
-    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: A })); // the person goes to the chat
+    act(() => useLayout.getState().activateTab(`session:${A}`)); // the person goes to the chat
     await settle();
     expect(document.querySelector('[data-file-viewer]')).toBeNull();
     expect(entry()).toMatchObject({ status: 'error', agent: true }); // kept
@@ -996,14 +1039,19 @@ describe('an open the agent asked for (U6e)', () => {
     expect(paramsOf(marked.id)).not.toHaveProperty('agent');
   });
 
-  it('W9: the agent’s show that retargets a main tab to its own session reads with agent', async () => {
+  // Session tabs (2026-12-22, Bindings 2 and 6): the show of another session's agent is a tab of that session's space
+  it('W9: another session’s agent showing the file touches no main tab of this one’s, and is read with agent once its own space is shown', async () => {
     granted.add(OUT);
-    render(<MAIN_FILE />);
+    render(<><MAIN_FILE /><TestHost /></>);
     act(() => void openFile(A, OUT, null, { main: true })); // the person's main tab, under session A
     await waitFor(() => expect(entry()?.status).toBe('ready'));
     const reads = readsOf(OUT).length;
     act(() => void openFile(B, OUT, null, { asked: 'agent' })); // session B's agent shows the same file
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ id: KEY(OUT), appSessionId: B });
+    expect(activeTab(useLayout.getState().main)).toMatchObject({ id: KEY(OUT), appSessionId: A });
+    await settle();
+    expect(readsOf(OUT)).toHaveLength(reads);
+    expect(entry()).toMatchObject({ status: 'ready', appSessionId: A, agent: false });
+    act(() => useLayout.getState().goTo(B));
     await waitFor(() => expect(readsOf(OUT)).toHaveLength(reads + 1));
     expect(readsOf(OUT).at(-1)).toEqual(agentsRead(B));
   });
@@ -1095,21 +1143,23 @@ describe('the viewer’s prune counts the files beside the chat', () => {
 // ---- a framed file's move (UX wave U6b-2, docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, sequence 8) ---
 
 describe('a framed file moved to the main area', () => {
-  it('a move keeps the token', async () => {
+  it('a move keeps the token, and the file is not read again', async () => {
     const main = mainFor({ '/r/ledger.pdf': '%PDF-1.4 invented\n' });
-    render(<TestHost />);
+    useLayout.setState({ ...showing(EMPTY_STRIP, A) }); // no chat to draw: the main area is the file's alone
+    registerSlot('panelHost', PanelHost);
+    offs.push(resetSlots);
+    render(<QueryClientProvider client={queryClient}><TabBodies><MainArea /><PanelRegion /></TabBodies></QueryClientProvider>);
     act(() => void openFile(A, '/r/ledger.pdf'));
     await waitFor(() => expect(useViewer.getState().entries.get(KEY('/r/ledger.pdf'))?.frame?.status).toBe('ready'));
     const url = frameUrl(frameToken(1), 'ledger.pdf');
-    const beside = document.querySelector('[data-artifact-frame="pdf"]')!;
-    expect(beside.getAttribute('src')).toBe(`${url}#toolbar=0&navpanes=0`); // beside the chat: the side tab's fragment
+    const frame = () => document.querySelector('[data-artifact-frame="pdf"]');
+    expect(frame()!.getAttribute('src')).toContain(url);
     const [side] = filesOf(A);
-    act(() => void moveFileToMain(side!.id));
-    const moved = allTabs(useLayout.getState().main).find((tab) => tab.id === KEY('/r/ledger.pdf')) as Extract<ReturnType<typeof allTabs>[number], { kind: 'file' }>;
-    expect(moved).toBeDefined();
-    render(<FileViewer tab={moved} />); // the main area draws the moved tab
-    await waitFor(() => expect(document.querySelector('[data-artifact-frame="pdf"]')?.getAttribute('src')).toBe(`${url}#navpanes=0`));
+    const beside = frame()!;
+    act(() => void moveTab(side!.id, { place: 'main' }));
     await settle();
+    expect(filesInMain()).toEqual([side!.id]);
+    expect(frame(), 'the same element, in the main area').toBe(beside);
     expect(main.callsOf('layout.frameFile')).toHaveLength(1);
     expect(main.callsOf('layout.releaseFrame')).toEqual([]);
     expect(main.callsOf('files.read')).toHaveLength(1);

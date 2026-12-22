@@ -18,10 +18,12 @@ import { useLayout } from '../../../stores/layout';
 import { allTabs } from '../../../stores/layout-model';
 import { fakeHash, installDisk, type DiskFile, type DiskOptions } from '../../../test-support/code-disk';
 import { useFiles } from '../files/store';
+import { connectSideFiles } from '../files/tabs';
 import { openFile } from '../open-file';
 import { FileViewer } from '../viewer/FileViewer';
-import { useViewer, VIEWER_ENTRIES_MAX } from '../viewer/viewer-store';
+import { sideFilesViewer, useViewer, VIEWER_ENTRIES_MAX } from '../viewer/viewer-store';
 import { showing } from '../../../test-support/spaces';
+import { HOME, stripOfSpace } from '../../../stores/spaces';
 
 // P5 O6 M2: the page's ids are addresses and its file tabs name their machine; the fake disk (main) is asked and
 // answers with the bare MAIN_A and MAIN_B.
@@ -68,7 +70,7 @@ describe('editor', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main, A), hydrated: true });
   });
   afterEach(() => {
     cleanup();
@@ -811,15 +813,16 @@ describe('editor', () => {
       expect(useViewer.getState().entries.has(FILE('/r/f0.ts'))).toBe(false);
     });
 
-    // E11 W-D (tracker row E5 "dirty file tab pruned silently"): no path but a guarded close drops a file tab; its
-    // session's removal closes only the session's own session and agent tabs, so the edits stay in the tab
+    // E11 W-D (tracker row E5 "dirty file tab pruned silently"): no path but a guarded close drops a file's edits; its
+    // session's removal takes the session's space, and the tab goes to the home space (session tabs, Binding 2)
     it('keeps a dirty file tab, its entry and its document when its session is removed', async () => {
+      offs.push(connectSideFiles(sideFilesViewer));
       const { shown } = await open({ [APP]: 'const a = 1;\n' });
       type('// mine\n');
       await waitFor(() => expect(entry().dirty).toBe(true));
       shown.unmount();
       act(() => useLayout.getState().dropSession(A));
-      expect(allTabs(useLayout.getState().main).map((tab) => tab.id)).toContain(FILE(APP));
+      expect(allTabs(stripOfSpace(useLayout.getState(), HOME)!).map((tab) => tab.id)).toEqual([FILE(APP)]);
       expect(entry()).toMatchObject({ dirty: true, text: 'const a = 1;\n' });
       render(<FileViewer tab={fileTab(APP)} />);
       await waitFor(() => expect(doc()).toBe('// mine\nconst a = 1;\n'));
