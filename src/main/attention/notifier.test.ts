@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { SessionRecord } from '@shared/graph/session';
 import type { Settings } from '@shared/ipc/schema';
 import { digest, item, project, record } from '../../../test/support/builders';
 import { COVERS_NOTHING } from '@shared/triage/state';
@@ -346,6 +347,50 @@ describe('dock badge', () => {
     h.view.putRecord(record(CHARTER, { person: { v: 1, promptAt: null, presentAt: null, addressed: { at: T, uuid: 'm' as never }, error: null, unsure: null, script: false } }));
     h.view.putDigest(digest(CHARTER, { turnStartedAt: T, lastTurnEndedAt: '2026-09-28T10:01:00Z' }));
     expect(posted()).toHaveLength(1);
+  });
+
+  // The digest comes from the running session, and what it said from its transcript, read a moment later
+  describe('of a completed session, told before its transcript is read', () => {
+    const END = '2026-09-28T10:01:00Z';
+    const person = (over: Partial<NonNullable<SessionRecord['person']>> = {}) => record(CHARTER, { person: { v: 1, promptAt: null, presentAt: null, addressed: null, error: null, unsure: null, script: false, ...over } });
+    const finished = () => {
+      const h = harness();
+      h.view.putRecord(person());
+      h.view.putTriage(CHARTER, { state: 'completed', until: null, at: STARTED, covers: COVERS_NOTHING });
+      h.view.putDigest(digest(CHARTER, { phase: 'working', turnStartedAt: T }));
+      h.view.putDigest(digest(CHARTER, { turnStartedAt: T, lastTurnEndedAt: END, lastAssistantLine: 'All tests pass.' }));
+      expect(posted()).toHaveLength(0);
+      return h;
+    };
+
+    it('announces the turn once its reply to the person is read', () => {
+      const h = finished();
+      h.view.putRecord(person()); // its title, say
+      expect(posted()).toHaveLength(0);
+      const read = person({ addressed: { at: END, uuid: 'm' as never } });
+      h.view.putRecord(read);
+      h.view.putRecord(read);
+      expect(posted().map((n) => n.options.body)).toEqual(['All tests pass.']);
+    });
+
+    it('says nothing of it when the person took the session back themselves', () => {
+      const h = finished();
+      h.view.putTriage(CHARTER, { state: 'open', until: null, at: END, covers: COVERS_NOTHING });
+      h.view.putRecord(person({ addressed: { at: END, uuid: 'm' as never } }));
+      expect(posted()).toHaveLength(0);
+    });
+
+    it('says nothing of it once another turn runs, or long after', () => {
+      const next = finished();
+      next.view.putDigest(digest(CHARTER, { phase: 'working', turnStartedAt: END, lastTurnEndedAt: END }));
+      next.view.putRecord(person({ addressed: { at: END, uuid: 'm' as never } }));
+      expect(posted()).toHaveLength(0);
+      const late = finished();
+      const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 60_000);
+      late.view.putRecord(person({ addressed: { at: END, uuid: 'm' as never } }));
+      later.mockRestore();
+      expect(posted()).toHaveLength(0);
+    });
   });
 
   // The attention sidebar: a session put away is quiet about its finished turns, and as loud as any about a wait
