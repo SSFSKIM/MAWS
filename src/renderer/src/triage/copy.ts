@@ -65,3 +65,8 @@ export const TOLD = {
   nothingNew: 'Nothing in it needs you now.',
   older: 'MAWS’s background service is of an older build. Restart MAWS to snooze and complete sessions.',
 } as const;
+
+// What a session in a terminal waits for. The engine's registry says a dialog by its own short name; a job says what it
+// needs in its agent's words, which stand as they are.
+const HELD_WAITS: Readonly<Record<string, string>> = { 'permission prompt': 'Asks for your permission', 'input needed': 'Waits for your answer', 'dialog open': 'Waits for your answer' };
+export const heldWords = (what: string | null | undefined): string | null => (what == null ? null : (HELD_WAITS[what] ?? what));

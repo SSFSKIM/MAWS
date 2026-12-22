@@ -10,7 +10,7 @@ import { waitingItem } from '../attention/derive';
 import { displayTitle, listedTitle, NEW_CHAT } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
-import { rowWake } from '../triage/copy';
+import { heldWords, rowWake } from '../triage/copy';
 import type { Listing } from '../triage/places';
 
 const sessionsStore = readable(useSessions);
@@ -33,7 +33,7 @@ export function useLine({ id, placed, running }: Listing): string | null {
   });
   const said = useWhileShown(sessionsStore, (s) => {
     const digest = s.digests.get(id);
-    if (placed.why === 'blocked') return s.records.get(id)?.held?.what ?? null;
+    if (placed.why === 'blocked') return heldWords(s.records.get(id)?.held?.what);
     return (running ? digest?.activity : null) ?? digest?.lastAssistantLine ?? null;
   });
   const waits = placed.place === 'attention' && (placed.why === 'blocked' || placed.why === 'error');
