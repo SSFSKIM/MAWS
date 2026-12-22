@@ -13,6 +13,7 @@
 import { open } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
+import { isPullTell } from '@shared/engine/pull-tell';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { marksOf } from '@shared/owner/marks';
@@ -142,7 +143,7 @@ export class FactFold {
         if (event.origin === 'interrupt-marker') {
           this.turn = 'other'; // whoever stopped it was there; what follows is no answer of the turn's
           this.calls = new Set();
-        } else if ((event.origin === 'human' && !event.isSynthetic) || event.arrival?.some((entry) => answersPerson(entry))) {
+        } else if ((event.origin === 'human' && !event.isSynthetic && !toldByMaws(record)) || event.arrival?.some((entry) => answersPerson(entry))) {
           // a prompt, or a steer, whose answer is the end of the turn it joined
           this.prompted(event.at, event.messageUuid);
         }
@@ -217,11 +218,20 @@ export class FactFold {
 // The mapping gives a turn no origin where the row names none: the person's typed prompt, and a plugin's own row that no
 // reader claims. Words the bridge delivered while nothing ran open their turn under their own id, not the wake's.
 function startedByPerson(event: Extract<SessionEvent, { kind: 'turn.started' }>, record: TranscriptRecord): boolean {
+  if (toldByMaws(record)) return false;
   if (event.origin === 'human') return true;
   if (event.origin !== null) return false;
   if (event.userMessageUuid !== record.uuid) return true;
   const kind = (record.origin as { kind?: unknown } | null | undefined)?.kind;
   return kind === undefined || kind === 'human';
+}
+
+// MAWS's own word of a pull request (src/shared/engine/pull-tell.ts) goes in as a prompt does, and nobody was there.
+function toldByMaws(record: TranscriptRecord): boolean {
+  const { message, attachment } = record as { message?: { content?: unknown }; attachment?: { prompt?: unknown } };
+  const content = message?.content ?? attachment?.prompt;
+  const text = Array.isArray(content) && content.length === 1 ? (content[0] as { text?: unknown }).text : content;
+  return typeof text === 'string' && isPullTell(text);
 }
 
 // The person's answer to a question left for later comes back in a turn of the engine's own: it is their word all the same.

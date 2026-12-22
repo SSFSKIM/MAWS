@@ -8,11 +8,18 @@
 // terminal, or whose queue is paused, is left alone and told later; one that was stopped, completed or archived is never
 // reopened. After ten messages with nobody looking at the session or the pull request it stops, so a session that fixes
 // and fails in a loop is cut off.
+//
+// Whose words are told: agents here post under the login of this Mac's `gh`, as the person does on github.com, so the
+// login says nothing of who wrote. Left out are what was posted from MAWS itself, by the ids GitHub answered with, and
+// what came under that login while the told session had a turn running, which is taken as its own. Every other comment is
+// told, and one under that login is told as posted from the account, never as anyone's.
 import { readFile } from 'node:fs/promises';
 import * as z from 'zod';
 import { AppSessionIdSchema, type AppSessionId } from '@shared/graph/ids';
 import { PullRefSchema, pullKey, pullUrl, type PullRef } from '@shared/graph/pull-request';
 import { atomicWriteFile } from '@shared/fs/atomic-write';
+import { pullTell } from '@shared/engine/pull-tell';
+import type { EngineSessionStatus } from '@shared/engine/status';
 import type { PullTell } from '@shared/ipc/schema/pulls';
 import type { SpineView } from '@shared/spine/view';
 import { record, type Gh } from './gh';
@@ -24,17 +31,24 @@ export const APART_MS = 5 * 60_000;
 export const CAP = 10;
 const TRIES = 3; // of a session that will not start
 
-const PendingSchema = z.strictObject({ checks: z.enum(['passed', 'failed']).nullable(), conflict: z.boolean(), comments: z.number().int().nonnegative() });
+const PendingSchema = z.strictObject({ checks: z.enum(['passed', 'failed']).nullable(), conflict: z.boolean(), comments: z.number().int().nonnegative(), account: z.number().int().nonnegative() }); // `account`: those of the comments from this Mac's own GitHub account
 type Pending = z.infer<typeof PendingSchema>;
-const NONE: Pending = { checks: null, conflict: false, comments: 0 };
+const NONE: Pending = { checks: null, conflict: false, comments: 0, account: 0 };
 // What was last seen of it. `head` and `checks` tell a finish from one seen before; `commentsAt`, the newest remark counted
-const SeenSchema = z.strictObject({ head: z.string(), checks: z.enum(['failed', 'running', 'passed']).nullable(), conflict: z.boolean(), commentsAt: z.string() });
+// and `last`, the ids of that second's
+const SeenSchema = z.strictObject({ head: z.string(), checks: z.enum(['failed', 'running', 'passed']).nullable(), conflict: z.boolean(), commentsAt: z.string(), last: z.array(z.string()) });
 type Seen = z.infer<typeof SeenSchema>;
+// When words from the account are taken as the told session's: a turn of it, `to` null while it runs
+const SpanSchema = z.strictObject({ from: z.number(), to: z.number().nullable() });
+const SLACK_MS = 5_000; // GitHub's clock beside this Mac's, and its whole seconds
+const MOST = 200;
 const KeptSchema = PullRefSchema.extend({
   appSessionId: AppSessionIdSchema,
   stopped: z.enum(['cap', 'session', 'over', 'delivery']).nullable(),
   seen: SeenSchema.nullable(), // null until it was read once: what stood before is no change
   pending: PendingSchema,
+  own: z.array(z.string()).max(MOST), // GitHub's ids of what was posted from here
+  turns: z.array(SpanSchema).max(MOST),
   unlooked: z.number().int().nonnegative(), // messages since the person last looked
   sentAt: z.string().nullable(),
   sending: z.boolean(), // a message went and its arrival is not yet known
@@ -47,6 +61,7 @@ export interface PullTellsDeps {
   gh: Pick<Gh, 'read'>;
   view: Pick<SpineView, 'record' | 'triage' | 'engineStatuses' | 'visibleSessions' | 'on' | 'acquire'>;
   send(appSessionId: AppSessionId, text: string): Promise<boolean>; // false: whether it arrived is not known
+  acting(pull: PullRef): boolean; // an act of the person's on it is under way
   changed(tells: PullTell[]): void;
   now?(): number;
 }
@@ -69,7 +84,10 @@ export class PullTells {
     this.ready = this.load();
     this.offs.push(
       deps.view.on('visible', (id, visible) => { if (visible) this.looked((tell) => tell.appSessionId === id); }),
-      deps.view.on('engine', (id, status) => { if (status?.exit?.reason === 'stop') this.endFor(id); }),
+      deps.view.on('engine', (id, status) => {
+        this.turning(id, status);
+        if (status?.exit?.reason === 'stop') this.endFor(id);
+      }),
       deps.view.on('record', (id, kept) => { if (kept === null || kept.archived) this.endFor(id); }),
     );
   }
@@ -88,8 +106,9 @@ export class PullTells {
     else {
       const known = this.deps.view.record(appSessionId);
       if (known === null || known.archived) throw new Error('This session cannot be told: it is not a session of this Mac, or it is archived.');
-      this.tells.set(key, { ...pull, appSessionId, stopped: null, seen: null, pending: NONE, unlooked: 0, sentAt: null, sending: false });
+      this.tells.set(key, { ...pull, appSessionId, stopped: null, seen: null, pending: NONE, own: [], turns: [], unlooked: 0, sentAt: null, sending: false });
     }
+    this.turningNow();
     await this.save();
     this.pace();
     if (appSessionId !== null) void this.round();
@@ -101,6 +120,39 @@ export class PullTells {
     this.looked((tell) => pullKey(tell) === pullKey(pull));
   }
 
+  /** Words of the person's went up from here; without GitHub's id of them, whatever came from the account meanwhile is taken as them. */
+  posted(pull: PullRef, id: string | null, since: number): void {
+    const tell = this.tells.get(pullKey(pull));
+    if (tell === undefined) return;
+    if (id !== null) tell.own = [...tell.own, id].slice(-MOST);
+    else tell.turns = [{ from: since, to: this.now() }, ...tell.turns].slice(-MOST); // the running one, if any, stays last
+    this.saveLater();
+  }
+
+  // The turns of the told sessions, by which words from the account are taken as theirs.
+  private turning(id: AppSessionId, status: Pick<EngineSessionStatus, 'turn'> | null): void {
+    let news = false;
+    for (const tell of this.tells.values()) {
+      if (tell.appSessionId !== id || tell.stopped !== null) continue;
+      const from = status?.turn == null ? null : Date.parse(status.turn.startedAt);
+      const running = tell.turns.at(-1)?.to === null ? tell.turns.at(-1)! : null;
+      if ((running?.from ?? null) === from) continue;
+      if (running !== null) running.to = this.now();
+      if (from !== null && !Number.isNaN(from)) tell.turns = [...tell.turns, { from, to: null }].slice(-MOST);
+      news = true;
+    }
+    if (news) this.saveLater();
+  }
+
+  private turningNow(): void {
+    const statuses = this.deps.view.engineStatuses();
+    for (const id of new Set(this.active().map(({ appSessionId }) => appSessionId))) this.turning(id, statuses.find((status) => status.appSessionId === id) ?? null);
+  }
+
+  private saveLater(): void {
+    this.save().catch((error: unknown) => console.warn('[pulls] what a session is told could not be written down', error));
+  }
+
   private looked(which: (tell: Kept) => boolean): void {
     for (const tell of this.tells.values()) if (tell.unlooked > 0 && tell.stopped === null && which(tell)) tell.unlooked = 0;
   }
@@ -108,7 +160,7 @@ export class PullTells {
   private endFor(id: AppSessionId): void {
     const ended = [...this.tells.values()].filter((tell) => tell.appSessionId === id && tell.stopped === null);
     for (const tell of ended) tell.stopped = 'session';
-    if (ended.length > 0) this.save().catch((error: unknown) => console.warn('[pulls] an end could not be written down', error));
+    if (ended.length > 0) this.saveLater();
   }
 
   private active = (): Kept[] => [...this.tells.values()].filter(({ stopped }) => stopped === null);
@@ -123,13 +175,15 @@ export class PullTells {
     await this.ready;
     const asked = this.active();
     if (asked.length === 0 || this.closed) return;
+    this.turningNow();
     const { query, variables } = tellQuery(asked);
     const end = await this.deps.gh.read(query, variables);
     if (!end.ok) return; // what changed meanwhile is seen by the next read
     const viewer = record(end.data.viewer)?.login;
     asked.forEach((tell, i) => {
       const pull = record(record(end.data[`r${i}`])?.pullRequest);
-      if (pull !== null && tell.stopped === null) note(tell, pull, typeof viewer === 'string' ? viewer : null);
+      // while the person's own act is under way its words may be here before their id is: the next round sees both
+      if (pull !== null && tell.stopped === null && !this.deps.acting(tell)) note(tell, pull, typeof viewer === 'string' ? viewer : null);
     });
     await this.save();
     for (const tell of asked) if (!this.closed) await this.deliver(tell);
@@ -227,7 +281,8 @@ function note(tell: Kept, pull: Record<string, unknown>, viewer: string | null):
   }
   const { seen } = tell;
   const said = [...nodesOf(pull.comments), ...nodesOf(pull.reviews), ...nodesOf(pull.reviewThreads).flatMap((thread) => nodesOf(thread.comments))];
-  const at = (node: Record<string, unknown>) => String(node.submittedAt ?? node.createdAt ?? '');
+  const at = (node: Record<string, unknown>) => String(node.submittedAt ?? node.publishedAt ?? node.createdAt ?? ''); // a review's remarks were written before they were published
+  const id = (node: Record<string, unknown>) => String(node.id ?? '');
   const newest = said.reduce((last, node) => (at(node) > last ? at(node) : last), seen?.commentsAt ?? '');
   const head = String(pull.headRefOid ?? '');
   const now: Seen = {
@@ -236,26 +291,34 @@ function note(tell: Kept, pull: Record<string, unknown>, viewer: string | null):
     // while GitHub works it out nothing is known to have changed
     conflict: pull.mergeable === 'CONFLICTING' ? true : pull.mergeable === 'MERGEABLE' ? false : (seen?.conflict ?? false),
     commentsAt: newest,
+    last: said.filter((node) => at(node) === newest).map(id),
   };
   tell.seen = now;
   if (seen === null) return;
   const finished = (now.checks === 'passed' || now.checks === 'failed') && (now.head !== seen.head || now.checks !== seen.checks);
-  // the person's own words are theirs to know, and the login is what GitHub tells them by
-  const others = said.filter((node) => at(node) > seen.commentsAt && record(node.author)?.login !== viewer && (node.state === undefined || node.state !== 'COMMENTED' || String(node.body ?? '').trim() !== ''));
+  const fromAccount = (node: Record<string, unknown>) => viewer !== null && record(node.author)?.login === viewer;
+  const inTurn = (time: number) => tell.turns.some(({ from, to }) => time >= from - SLACK_MS && (to === null || time <= to + SLACK_MS));
+  const news = said.filter((node) =>
+    (at(node) > seen.commentsAt || (at(node) === seen.commentsAt && !seen.last.includes(id(node))))
+    && !tell.own.includes(id(node))
+    && !(fromAccount(node) && inTurn(Date.parse(at(node))))
+    && (node.state !== 'COMMENTED' || String(node.body ?? '').trim() !== '')); // an empty review is only the frame of its remarks
   tell.pending = {
     // a new run under way takes back a finish that was not told yet
     checks: finished ? (now.checks as 'passed' | 'failed') : now.checks === 'running' ? null : tell.pending.checks,
     conflict: now.conflict && (tell.pending.conflict || !seen.conflict),
-    comments: tell.pending.comments + others.length,
+    comments: tell.pending.comments + news.length,
+    account: tell.pending.account + news.filter(fromAccount).length,
   };
 }
 
-export function words(pull: PullRef, { checks, conflict, comments }: Pending): string {
+export function words(pull: PullRef, { checks, conflict, comments, account }: Pending): string {
+  const from = account === 0 ? '' : `, ${account === comments ? '' : `${account} of them `}posted from the GitHub account this Mac is signed in to`;
   const said = [
     checks === 'passed' ? 'its checks finished and all passed' : checks === 'failed' ? 'its checks finished and some failed' : null,
     conflict ? 'it now conflicts with its base branch' : null,
-    comments > 0 ? (comments === 1 ? 'a comment arrived' : `${comments} comments arrived`) : null,
+    comments > 0 ? `${comments === 1 ? 'a comment arrived' : `${comments} comments arrived`}${from}` : null,
   ].filter((each) => each !== null);
   const list = said.length === 1 ? said[0]! : `${said.slice(0, -1).join(', ')} and ${said.at(-1)!}`;
-  return `Pull request ${pull.repository}#${pull.number} (${pullUrl(pull)}): ${list}. MAWS sends this because the person asked it to tell this session about changes.`;
+  return pullTell(`${pull.repository}#${pull.number}`, pullUrl(pull), list);
 }

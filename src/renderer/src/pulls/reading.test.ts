@@ -71,9 +71,9 @@ describe('whose pull request it is', () => {
   });
 
   it('asks for the repositories of projects on other machines by their remotes', () => {
-    const there = 'OtherMachineRef0000000:p2' as ProjectId;
-    const all = new Map([...projects, [there, project(there, 1, { remote: 'github.com/harbor/beacon' })], ['OtherMachineRef0000000:p3' as ProjectId, project('p3', 2, { remote: 'example.com/x/y' })]]);
-    expect(repositoriesElsewhere(all as never, pid.split(':')[0] as never).filter((name) => !name.startsWith('mika'))).toEqual(['harbor/beacon']);
+    const there = 'OtherMachineRef0000000/p2' as ProjectId;
+    const all = new Map([...projects, [there, project(there, 1, { remote: 'github.com/harbor/beacon' })], ['OtherMachineRef0000000/p3' as ProjectId, project('OtherMachineRef0000000/p3', 2, { remote: 'example.com/x/y' })]]);
+    expect(repositoriesElsewhere(all as never, pid.split('/')[0] as never).filter((name) => !name.startsWith('mika'))).toEqual(['harbor/beacon']);
   });
 });
 

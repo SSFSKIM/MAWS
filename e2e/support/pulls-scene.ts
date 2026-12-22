@@ -179,7 +179,7 @@ export function pullsScene(): PullsScene {
       await expect.poll(async () => value(await invoke(page, 'session.list', {})).sessions.length, { timeout: 60_000 }).toBe(SESSIONS.length);
       await addProjects(page, profile!);
       const cwd = join(home, 'code', 'orchard');
-      const project = value(await invoke(page, 'session.list', {})).projects.find(({ directory }) => directory === cwd)!;
+      const project = value(await invoke(page, 'session.projects.list', undefined)).projects.find(({ directory }) => directory === cwd)!;
       const { appSessionId } = value(await invoke(page, 'session.create', { projectId: project.id, location: { kind: 'directory', path: cwd } }));
       value(await invoke(page, 'session.rename', { appSessionId, title: MAKER }));
       await launchReady(page, appSessionId, creation(root, 'https://github.com/fernhill/orchard/pull/128'), { cwd });

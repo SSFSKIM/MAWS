@@ -143,7 +143,7 @@
 "commands.pulls.tell.input":[".appSessionId AppSessionId"],
 "commands.pulls.tell.output":[".tells[].appSessionId AppSessionId"],
 "commands.pulls.tells.output":[".tells[].appSessionId AppSessionId"],
-"commands.pulls.worktree.output":["<status=opened>.appSessionId AppSessionId"],
+"commands.pulls.worktree.output":["<status=opened>.projectId ProjectId"],
 "commands.remote.openCopy.input":[".source.appSessionId AppSessionId"],
 "commands.scm.commit.input":[".appSessionId AppSessionId"],
 "commands.scm.discard.input":[".appSessionId AppSessionId"],

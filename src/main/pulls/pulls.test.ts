@@ -19,8 +19,9 @@ function over(state: FakeState, answered?: (call: GhCall) => FakeAnswer | null) 
   const asked = Object.keys(state.repositories);
   const reads = new PullReads({ gh, now: () => clock, repositories: () => Promise.resolve({ projects: [], asked }) });
   const ended: string[] = [];
-  const acts = new PullActs({ gh, now: () => clock, ended: (ref) => { ended.push(`${ref.repository}#${ref.number}`); reads.forget([ref]); } });
-  return { ...child, gh, reads, acts, ended, state };
+  const posted: (string | null)[] = [];
+  const acts = new PullActs({ gh, now: () => clock, ended: (ref) => { ended.push(`${ref.repository}#${ref.number}`); reads.forget([ref]); }, posted: (_ref, id) => posted.push(id) });
+  return { ...child, gh, reads, acts, ended, posted, state };
 }
 const one = (over: Partial<Parameters<typeof pull>[0]>) => github({ [ATLAS]: repository([pull({ number: 7, ...over })]) });
 const verdict = async (state: FakeState) => (await over(state).reads.view(at(7), false)).value!.verdict;
@@ -149,6 +150,13 @@ describe('files and logs', () => {
     expect((await later.reads.files({ ...at(7), head })).value).toMatchObject({ moved: true, files: [] });
   });
 
+  it('reads a log with colours in it, which gh prints only when told to', async () => {
+    const state = one({});
+    state.logs['9'] = 'one\n\u001B[31mFAIL\u001B[0m a.test.ts\n';
+    const run = over(state);
+    expect((await run.reads.log({ ...at(7), job: 9 })).value).toEqual({ text: 'one\nFAIL a.test.ts', cut: false });
+  });
+
   it('reads a log to its last error, less the times and colours', () => {
     const raw = ['2026-12-22T08:00:00.1234567Z ##[group]Run tests', '2026-12-22T08:00:01.1234567Z \u001B[31mFAIL\u001B[0m a.test.ts', '2026-12-22T08:00:02.1234567Z ##[error]Process completed with exit code 1.', '2026-12-22T08:00:03.1234567Z Post job cleanup.', ''].join('\n');
     expect(endOfLog(raw)).toEqual({ text: 'Run tests\nFAIL a.test.ts\nProcess completed with exit code 1.', cut: false });
@@ -174,6 +182,20 @@ describe('an act', () => {
     expect((await run(state, { act: 'reply', pull: at(8), thread: 'RT_8', body: 'because' })).outcome.result).toBe('done');
     expect((await run(state, { act: 'settle', pull: at(8), thread: 'RT_8', settled: true })).outcome.result).toBe('done');
     expect(state.repositories[ATLAS]!.pulls[1]!.threads[0]).toMatchObject({ settled: true, remarks: [{}, { body: 'because' }] });
+  });
+
+  it('hands on GitHub’s id of the words it posted, and that it has none where the answer was lost', async () => {
+    const talk = { ...one({ author: 'ren', threads: [{ id: 'RT_1', path: 'a.ts', line: 1, settled: false, remarks: [{ id: 'RC_0', author: 'ren', at: '2026-12-22T08:00:00Z', body: 'why?' }] }] }) };
+    const all = over(talk);
+    await all.acts.act({ act: 'comment', pull: at(7), body: 'one' });
+    await all.acts.act({ act: 'reply', pull: at(7), thread: 'RT_1', body: 'two' });
+    await all.acts.act({ act: 'review', pull: at(7), head: oid('c7'), verdict: 'approve', body: '' });
+    const now = talk.repositories[ATLAS]!.pulls[0]!;
+    expect(all.posted).toEqual([now.comments.at(-1)!.id, now.threads[0]!.remarks.at(-1)!.id, now.reviews.at(-1)!.id]);
+    talk.lose = 'answer';
+    await all.acts.act({ act: 'comment', pull: at(7), body: 'three' });
+    await all.acts.act({ act: 'draft', pull: at(7), draft: true });
+    expect(all.posted.slice(3)).toEqual([null]);
   });
 
   it('approves the shown commit of another’s, and says where it landed when a push came between', async () => {

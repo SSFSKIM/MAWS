@@ -198,11 +198,11 @@ function mutate(state: FakeState, document: string, variables: Json): FakeAnswer
       return done();
     case 'addComment':
       one.comments.push({ id: `IC_${next()}`, author: state.viewer, at: state.at, body: String(input.body) });
-      return done();
+      return done({ commentEdge: { node: { id: one.comments.at(-1)!.id } } });
     case 'addPullRequestReviewThreadReply': {
       const to = one.threads.find((each) => each.id === thread)!;
       to.remarks.push({ id: `RC_${next()}`, author: state.viewer, at: state.at, body: String(input.body) });
-      return done({ comment: { id: 'RC' } });
+      return done({ comment: { id: to.remarks.at(-1)!.id } });
     }
     case 'resolveReviewThread':
     case 'unresolveReviewThread': {
@@ -261,7 +261,7 @@ export function answer(state: FakeState, argv: readonly string[], input: string)
     const said = mutate(state, asked.query, asked.variables);
     return lose === 'answer' ? fails('gh: Something went wrong while executing your query. (HTTP 502)\n') : said;
   }
-  const path = argv.at(-1)!;
+  const path = argv.find((each) => each.startsWith('repos/')) ?? '';
   const files = /^repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/files\?per_page=100&page=(\d+)$/.exec(path);
   if (files !== null) {
     const found = find(state, files[1], files[2]);
@@ -272,6 +272,7 @@ export function answer(state: FakeState, argv: readonly string[], input: string)
   }
   const log = /^repos\/[^/]+\/[^/]+\/actions\/jobs\/(\d+)\/logs$/.exec(path);
   const text = log === null ? undefined : state.logs[log[1]!];
+  if (text?.includes('\u001B') === true && !argv.includes('--allow-escape-sequences')) return fails('the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\n');
   return text === undefined ? fails('gh: Not Found (HTTP 404)\n', 1, JSON.stringify({ message: 'Not Found', status: '404' })) : { code: 0, stdout: text, stderr: '' };
 }
 

@@ -151,7 +151,7 @@ function Facts({ author, guessed }: { author: AppSessionId | null; guessed: bool
       <span className="flex min-w-0 max-w-full items-center gap-1">
         {VIEW.by} {title === null || guessed ? (view.author ?? VIEW.someone) : session}
       </span>
-      {title !== null && guessed && <Tip content={VIEW.guess} description={VIEW.guess}>{session as React.ReactElement<{ className?: string }>}</Tip>}
+      {title !== null && guessed && <Tip content={VIEW.guess} description={VIEW.guess}>{session as React.ReactElement<{ 'aria-describedby'?: string }>}</Tip>}
       <span>{VIEW.commit} <span className="font-mono text-code">{short(view.head.oid)}</span></span>
       <span>{VIEW.updated(view.updatedAt === '' ? '' : dateFormats().age(Math.max(0, now - Date.parse(view.updatedAt))))}</span>
       {view.labels.map(({ name }) => <span key={name} className="max-w-full truncate rounded-full border border-border-strong px-2 leading-[18px]">{name}</span>)}

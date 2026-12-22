@@ -33,7 +33,7 @@ afterEach(async () => {
 function setUp(state: FakeState) {
   const child = ghChild(state);
   const gh = new Gh({ captured: () => Promise.resolve({ PATH: '/invented' }), env: { MAWS_GH: '/invented/gh' }, spawn: child.spawn, kill: child.kill, now: () => clock });
-  const session = { record: record(ID) as SessionRecord | null, triage: null as { state: string } | null, engine: null as Partial<EngineSessionStatus> | null, acquire: 'ready' as string, visible: false };
+  const session = { record: record(ID) as SessionRecord | null, triage: null as { state: string } | null, acting: false, engine: null as Partial<EngineSessionStatus> | null, acquire: 'ready' as string, visible: false };
   const listeners: Partial<SpineViewEvents> = {};
   const sent: string[] = [];
   let arrives = true;
@@ -41,7 +41,7 @@ function setUp(state: FakeState) {
   const changed = vi.fn<(tells: PullTell[]) => void>();
   const start = () => {
     const tells = new PullTells({
-      file: join(directory, 'tells.json'), gh, changed, now: () => clock,
+      file: join(directory, 'tells.json'), gh, changed, now: () => clock, acting: () => session.acting,
       view: {
         record: () => session.record,
         triage: () => session.triage as never,
@@ -90,12 +90,9 @@ describe('telling a session about changes', () => {
     expect(run.acquire).toHaveBeenCalledWith(ID, 'peer');
   });
 
-  it('tells a conflict that appears and a comment that arrives, together, and none of the person’s own', async () => {
+  it('tells a conflict that appears and a comment that arrives, together', async () => {
     const run = setUp(github({ [ATLAS]: repository([pull({ number: 7, comments: [{ id: 'IC_1', author: 'ren', at: '2026-12-22T08:00:00Z', body: 'before' }] })]) }));
     const tells = await on(run);
-    run.one.comments.push({ id: 'IC_2', author: 'mika', at: '2026-12-22T10:01:00Z', body: 'mine' });
-    await run.pass(tells);
-    expect(run.sent).toEqual([]);
     run.one.comments.push({ id: 'IC_3', author: 'ren', at: '2026-12-22T10:02:00Z', body: 'please look' });
     run.one.mergeable = 'CONFLICTING';
     await run.pass(tells);
@@ -105,6 +102,64 @@ describe('telling a session about changes', () => {
     run.one.mergeable = 'CONFLICTING';
     await run.pass(tells, APART_MS);
     expect(run.sent).toHaveLength(1);
+  });
+
+  // `mika` is the login of this Mac's `gh`, under which agents post as well as the person
+  const comment = (id: string, at: string, author = 'mika') => ({ id, author, at, body: 'words' });
+
+  it('does not tell what was posted from here, after a restart either, nor while its id is not known yet', async () => {
+    const run = setUp(github({ [ATLAS]: repository([pull({ number: 7 })]) }));
+    const tells = await on(run);
+    run.session.acting = true;
+    run.one.comments.push(comment('IC_1', '2026-12-22T10:00:30Z'));
+    await run.pass(tells);
+    run.session.acting = false;
+    tells.posted(REF, 'IC_1', clock);
+    await tells.close();
+    const next = run.start();
+    await run.pass(next);
+    // GitHub's answer never came: what the account posted meanwhile is taken as it
+    run.one.comments.push(comment('IC_2', new Date(clock + 20_000).toISOString()));
+    const since = clock;
+    clock += 40_000;
+    next.posted(REF, null, since);
+    await run.pass(next);
+    expect(run.sent).toEqual([]);
+  });
+
+  it('takes what the account posts during a turn of the session as the session’s own, and tells what comes after it', async () => {
+    const run = setUp(github({ [ATLAS]: repository([pull({ number: 7 })]) }));
+    const tells = await on(run);
+    const turn = { id: 'e1', origin: 'engine', startedAt: new Date(clock + 10_000).toISOString(), acceptedAt: null, userMessageUuids: [] };
+    run.session.engine = { turn } as never;
+    run.listeners.engine!(ID, { appSessionId: ID, turn, exit: null } as never);
+    run.one.comments.push(comment('IC_1', new Date(clock + 20_000).toISOString()), comment('IC_2', new Date(clock + 21_000).toISOString(), 'ren'));
+    await run.pass(tells);
+    expect(run.sent, 'another person’s is told whenever it comes').toEqual([expect.stringMatching(/: a comment arrived\. MAWS/)]);
+    run.session.engine = null;
+    run.listeners.engine!(ID, { appSessionId: ID, turn: null, exit: null } as never);
+    run.one.comments.push(comment('IC_3', new Date(clock).toISOString()));
+    await run.pass(tells, APART_MS);
+    expect(run.sent, 'posted at its turn’s very end').toHaveLength(1);
+    run.one.comments.push(comment('IC_4', new Date(clock).toISOString()));
+    await run.pass(tells);
+    expect(run.sent).toHaveLength(2);
+  });
+
+  it('tells any other comment from the account, by where it was posted from and not by who wrote it', async () => {
+    const run = setUp(github({ [ATLAS]: repository([pull({ number: 7 })]) }));
+    const tells = await on(run);
+    run.one.reviews.push({ ...comment('RV_1', '2026-12-22T10:00:30Z'), state: 'COMMENTED', commit: oid('c7') });
+    await run.pass(tells);
+    expect(run.sent).toEqual([expect.stringContaining(': a comment arrived, posted from the GitHub account this Mac is signed in to. MAWS')]);
+    run.one.comments.push(comment('IC_1', '2026-12-22T10:03:00Z'), comment('IC_2', '2026-12-22T10:03:00Z', 'ren'));
+    await run.pass(tells, APART_MS);
+    expect(run.sent[1]).toContain(': 2 comments arrived, 1 of them posted from the GitHub account this Mac is signed in to.');
+    // one more of a second already read is not lost
+    run.one.comments.push(comment('IC_3', '2026-12-22T10:03:00Z', 'ola'));
+    await run.pass(tells, APART_MS);
+    expect(run.sent[2]).toContain(': a comment arrived. MAWS');
+    for (const text of run.sent) expect(text).not.toMatch(/mika|ren|ola|you wrote|the person wrote|an agent/);
   });
 
   it('sends one in five minutes at most, holding what comes between', async () => {

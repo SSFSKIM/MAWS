@@ -6,7 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { admitted, CATALOG_EGRESS, EGRESS_RULES, egressBase, egressGet, EgressError, fixtureFetch, GOOGLE_FONTS_EGRESS, type BaseFetch } from './egress';
+import { admitted, CATALOG_EGRESS, EGRESS_RULES, egressBase, egressGet, EgressError, fixtureFetch, GOOGLE_FONTS_EGRESS, PULL_PICTURES_EGRESS, type BaseFetch } from './egress';
 
 const CSS2 = 'https://fonts.googleapis.com/css2?family=Lora:wght@400;700';
 const FILE = 'https://fonts.gstatic.com/s/lora/v37/0QI6MX1D_JOuGQbT0gvTJPa787weuyJD.woff2';
@@ -102,6 +102,41 @@ describe('the google-fonts egress rule', () => {
       throw new TypeError('fetch failed');
     };
     expect(await failure(egressGet(GOOGLE_FONTS_EGRESS, offline)(CSS2))).toBe('network');
+  });
+});
+
+describe('the pictures of a pull request’s text (pull requests in the app)', () => {
+  const ASSET = 'https://github.com/user-attachments/assets/12345678-1234-4234-8234-123456789abc';
+  const STORE = 'https://github-production-user-asset-6210df.s3.amazonaws.com/1/2-abc.png?X-Amz-Signature=ab%2F1';
+  const hops = (...answers: [status: number, to?: string][]) => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const base: BaseFetch = async (url, init) => {
+      const [status, to] = answers[calls.push({ url, init }) - 1]!;
+      return answer(status === 200 ? 'x' : null, { status, headers: to === undefined ? { 'content-type': 'image/png' } : { location: to } });
+    };
+    return { calls, get: egressGet(PULL_PICTURES_EGRESS, base) };
+  };
+
+  it('admits GitHub’s own picture routes and no other address, the ones that look like them included', () => {
+    for (const url of [ASSET, STORE, 'https://user-images.githubusercontent.com/1/2-a.png', 'https://raw.githubusercontent.com/o/r/main/a.png'])
+      expect(admitted(PULL_PICTURES_EGRESS, url), url).not.toBeNull();
+    for (const url of ['https://collect.example/a.png', `${ASSET}?u=me`, 'http://github.com/o/r/raw/main/a.png', 'https://github.com/o/r/settings', 'https://github.com.evil.example/user-attachments/assets/12345678-1234-4234-8234-123456789abc', 'https://camo.githubusercontent.com/a/b', 'https://raw.githubusercontent.com/o/r/main/../../../x/a.png?token=1'])
+      expect(admitted(PULL_PICTURES_EGRESS, url), url).toBeNull();
+  });
+
+  it('follows a redirect to a route it lists, with no login at either, and to nothing else', async () => {
+    const good = hops([302, STORE], [200]);
+    expect(await good.get(ASSET)).toMatchObject({ status: 200, contentType: 'image/png' });
+    expect(good.calls.map(({ url }) => url)).toEqual([ASSET, STORE]);
+    for (const { init } of good.calls) expect([init.credentials, init.redirect, Object.keys(init.headers as object)]).toEqual(['omit', 'manual', ['accept']]);
+    for (const to of ['https://collect.example/a.png', 'http://github.com/o/r/raw/main/a.png', 'https://github.com/login', '/login']) {
+      const away = hops([302, to]);
+      expect(await failure(away.get(ASSET)), to).toBe('redirect');
+      expect(away.calls, to).toHaveLength(1);
+    }
+    const loop = hops([302, ASSET], [302, ASSET], [302, ASSET]);
+    expect(await failure(loop.get(ASSET))).toBe('redirect');
+    expect(loop.calls).toHaveLength(3);
   });
 });
 

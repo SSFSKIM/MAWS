@@ -109,11 +109,14 @@ export class Gh {
     }
   }
 
-  // The end of a text answer (an Actions job's log), however long the whole is.
+  // The end of a text answer (an Actions job's log), however long the whole is. A later `gh` prints a log with colours in
+  // it only when told to, and an earlier one does not know the word, so it is said once `gh` asks for it.
   async tail(path: string): Promise<RestEnd<{ text: string; cut: boolean }>> {
     const held = this.held();
     if (held !== null) return { ok: false, trouble: held, sent: 'no' };
-    const run = await this.run(rest(path), null, ACT_TIMEOUT_MS, LOG_BYTES, 'end');
+    const ask = (...more: string[]) => this.run([...rest(path), ...more], null, ACT_TIMEOUT_MS, LOG_BYTES, 'end');
+    let run = await ask();
+    if ('exitCode' in run && run.exitCode !== 0 && run.stderr.includes('--allow-escape-sequences')) run = await ask('--allow-escape-sequences');
     if (!('exitCode' in run)) return { ok: false, trouble: run, sent: 'no' };
     if (run.failure !== null || run.exitCode !== 0) return this.failed(run, parse(run));
     return { ok: true, value: { text: run.stdout.toString('utf8'), cut: run.cut } };

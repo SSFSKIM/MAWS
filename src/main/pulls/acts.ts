@@ -25,6 +25,7 @@ const ENDS_ALL: ReadonlySet<PullTrouble['kind']> = new Set(['gh_missing', 'signe
 export interface PullActsDeps {
   gh: Pick<Gh, 'act'>;
   ended(pull: PullRef): void; // an act on it ended, or found it changed: what is held of it is old
+  posted?(pull: PullRef, id: string | null, since: number): void; // words went up from here: GitHub's id of them, or null where its answer never came
   now?(): number;
 }
 
@@ -75,6 +76,9 @@ export class PullActs {
     return outcome(act.pull, 'trouble' in end ? ended(end) : end);
   }
 
+  /** Whether an act on it is under way, so what GitHub holds may be this Mac's own words before their id is known. */
+  acting = (pull: PullRef): boolean => this.turns.has(pullKey(pull));
+
   // ---- one act -------------------------------------------------------------------------------------------------------
 
   private async one(act: PullAct): Promise<Ending | Stopped> {
@@ -85,7 +89,7 @@ export class PullActs {
       const on = record(record(thread.data.node)?.pullRequest);
       const name = record(on?.repository)?.nameWithOwner;
       if (typeof name !== 'string' || typeof on?.number !== 'number' || pullKey({ repository: name, number: on.number }) !== pullKey(act.pull)) return { result: 'refused', reason: 'not_found' };
-      if (act.act === 'reply') return this.send(MUTATIONS.reply, { pullRequestReviewThreadId: act.thread, body: act.body });
+      if (act.act === 'reply') return this.post(act.pull, MUTATIONS.reply, { pullRequestReviewThreadId: act.thread, body: act.body }, (answer) => record(answer.comment)?.id);
       return this.send(act.settled ? MUTATIONS.settle : MUTATIONS.unsettle, { threadId: act.thread });
     }
     const standing = await this.standing(act.pull);
@@ -93,7 +97,7 @@ export class PullActs {
     const { id, pull } = standing;
     switch (act.act) {
       case 'comment':
-        return this.send(MUTATIONS.comment, { subjectId: id, body: act.body });
+        return this.post(act.pull, MUTATIONS.comment, { subjectId: id, body: act.body }, (answer) => record(record(answer.commentEdge)?.node)?.id);
       case 'review':
         return this.review(act, standing);
       case 'edit': {
@@ -129,13 +133,13 @@ export class PullActs {
     if (pull.viewerDidAuthor === true) return { result: 'refused', reason: 'mine' };
     if (pull.headRefOid !== act.head) return { result: 'skipped', reason: 'head_moved' };
     const input = { pullRequestId: id, commitOID: act.head, event: act.verdict === 'approve' ? 'APPROVE' : 'REQUEST_CHANGES', body: act.body };
-    const end = await this.deps.gh.act(MUTATIONS.review, { input });
-    return this.told(end, (answer) => {
-      const review = record(answer.pullRequestReview);
-      const [commit, head] = [record(review?.commit)?.oid, record(review?.pullRequest)?.headRefOid];
-      const on = typeof commit === 'string' ? commit : null;
-      return typeof head === 'string' && head !== act.head ? { result: 'done', reason: 'landed_earlier', commit: on } : { result: 'done', commit: on };
-    });
+    let said: Node = {};
+    const end = await this.post(act.pull, MUTATIONS.review, input, (answer) => record((said = answer).pullRequestReview)?.id);
+    if ('trouble' in end || end.result !== 'done') return end;
+    const review = record(said.pullRequestReview);
+    const [commit, head] = [record(review?.commit)?.oid, record(review?.pullRequest)?.headRefOid];
+    const on = typeof commit === 'string' ? commit : null;
+    return typeof head === 'string' && head !== act.head ? { result: 'done', reason: 'landed_earlier', commit: on } : { result: 'done', commit: on };
   }
 
   private async labels(act: Extract<PullAct, { act: 'labels' }>, id: string): Promise<Ending | Stopped> {
@@ -200,6 +204,18 @@ export class PullActs {
 
   private async send(mutation: string, input: Record<string, unknown>): Promise<Ending | Stopped> {
     return this.told(await this.deps.gh.act(mutation, { input }), () => ({ result: 'done' }));
+  }
+
+  // Words of the person's, and what GitHub calls them, so they are not told as news of someone's.
+  private async post(pull: PullRef, mutation: string, input: Record<string, unknown>, idOf: (answer: Node) => unknown): Promise<Ending | Stopped> {
+    const since = this.now();
+    let id: unknown = null;
+    const end = this.told(await this.deps.gh.act(mutation, { input }), (answer) => {
+      id = idOf(answer);
+      return { result: 'done' };
+    });
+    if (!('trouble' in end) && (end.result === 'done' || end.result === 'unknown')) this.deps.posted?.(pull, typeof id === 'string' ? id : null, since);
+    return end;
   }
 
   // A mutation's end: done, refused in GitHub's words, or not known.

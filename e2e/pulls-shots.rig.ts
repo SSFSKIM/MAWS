@@ -93,7 +93,7 @@ test('pull requests, pictured', async () => {
             await settled(maws.page);
             const view = viewOf(maws.page);
             if (await view.count()) {
-              const over = await view.evaluate((element) => [...element.querySelectorAll<HTMLElement>('*')].filter((each) => each.scrollWidth > each.clientWidth + 1 && getComputedStyle(each).overflowX === 'visible' && each.clientWidth > 0).map((each) => `${each.tagName} ${each.className}`.slice(0, 120)));
+              const over = await view.evaluate((element) => Array.from(element.querySelectorAll<HTMLElement>('*')).filter((each) => each.scrollWidth > each.clientWidth + 1 && getComputedStyle(each).overflowX === 'visible' && each.clientWidth > 0).map((each) => `${each.tagName} ${each.className}`.slice(0, 120)));
               expect.soft(over, `${name} ${size}: nothing runs past its box`).toEqual([]);
             }
             await maws.page.screenshot({ path: join(OUT, `${name}-${size}-${theme}.png`), scale: 'css', animations: 'disabled' });

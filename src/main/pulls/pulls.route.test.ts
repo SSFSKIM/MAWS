@@ -69,7 +69,7 @@ beforeEach(async () => {
   m.router.guardCommand(m.openFile.APP_PAGE_ONLY, m.openFile.appPageOnly(DEV_URL)); // as src/main/app.ts installs it
   stop = startPulls({
     register: m.router.registerMainHandler,
-    emit: () => {},
+    emit: () => true,
     view: { projects: () => [], record: () => null, triage: () => null, engineStatuses: () => [], visibleSessions: () => [], on: () => () => {}, acquire: async () => ({ status: 'refused' }) as never },
     invoke: async () => ({ ok: false, error: { code: 'internal', message: 'not here' } }),
     send: async () => true,

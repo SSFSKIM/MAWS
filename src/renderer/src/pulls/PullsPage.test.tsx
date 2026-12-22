@@ -11,7 +11,7 @@ import { record, project } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
 import { useComposerStore } from '../stores/composer';
-import { useLayout } from '../stores/layout';
+import { tabOnScreen, useLayout } from '../stores/layout';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -39,7 +39,7 @@ function start(answers: Record<string, unknown>) {
 }
 const shown = (element: React.ReactElement) => render(<QueryClientProvider client={queries}>{element}</QueryClientProvider>);
 const sessions = (...records: ReturnType<typeof record>[]) => act(() => useSessions.setState({ loaded: true, projects: new Map([[PID, project(PID, 0)]]), records: new Map(records.map((each) => [each.appId, each])) }));
-const maker = (over = {}) => record(sid('tiles'), { projectId: PID, pullRequests: [{ ...REF, at: '2026-12-22T08:00:00Z' }], ...over });
+const maker = (over = {}) => record(sid('tiles'), { title: { text: 'tiles', source: 'user' }, projectId: PID, pullRequests: [{ ...REF, at: '2026-12-22T08:00:00Z' }], ...over });
 const button = (name: string | RegExp, within_: HTMLElement = document.body) => within(within_).getByRole('button', { name });
 const toasts = () => useNotices.getState().notices.map(({ text }) => text);
 const one = async (value: View) => {
@@ -165,7 +165,7 @@ describe('one pull request', () => {
 
   it('asks which session where none made it, the one on its branch first', async () => {
     const user = userEvent.setup();
-    sessions(record(sid('other'), { projectId: PID }), record(sid('near'), { projectId: PID, branch: 'work' }));
+    sessions(record(sid('other'), { projectId: PID }), record(sid('near'), { title: { text: 'near', source: 'user' }, projectId: PID, branch: 'work' }));
     start({ 'pulls.read': () => read(view({ talk: [comment('IC_1', 'why?')] })) });
     shown(<PullView pull={REF} projects={[{ projectId: PID, repositories: ['harbor/atlas'] }]} />);
     await user.type(await screen.findByRole('textbox', { name: 'Write about this pull request' }), 'please look');
@@ -283,7 +283,7 @@ describe('the page', () => {
     await page();
     const mine = await screen.findByRole('row', { name: /^Ready two/ });
     await user.click(button('Go to session', mine));
-    expect(useLayout.getState().tabs.some((tab) => tab.kind === 'session' && tab.appSessionId === sid('tiles'))).toBe(true);
+    expect(tabOnScreen(useLayout.getState())).toMatchObject({ kind: 'session', appSessionId: sid('tiles') });
     expect(within(screen.getByRole('row', { name: /^Ready one/ })).queryByRole('button', { name: 'Go to session' })).toBeNull();
   });
 

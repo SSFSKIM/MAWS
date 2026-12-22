@@ -142,9 +142,9 @@ export function tellQuery(pulls: readonly PullRef[]): { query: string; variables
     heads.push(`$o${i}: String!, $n${i}: String!, $p${i}: Int!`);
     return `r${i}: repository(owner: $o${i}, name: $n${i}) { pullRequest(number: $p${i}) {
       state headRefOid mergeable statusCheckRollup { state }
-      comments(last: 30) { nodes { author { login } createdAt } }
-      reviews(last: 30) { nodes { author { login } createdAt submittedAt state body } }
-      reviewThreads(last: 50) { nodes { comments(last: 10) { nodes { author { login } createdAt } } } }
+      comments(last: 30) { nodes { id author { login } createdAt publishedAt } }
+      reviews(last: 30) { nodes { id author { login } createdAt submittedAt state body } }
+      reviewThreads(last: 50) { nodes { comments(last: 10) { nodes { id author { login } createdAt publishedAt } } } }
     } }`;
   });
   return { query: `query Tell(${heads.join(', ')}) {\n  ${RATE}\n  viewer { login }\n  ${parts.join('\n  ')}\n}`, variables };
@@ -185,7 +185,7 @@ export const MUTATIONS = {
   disarm: mutation('disablePullRequestAutoMerge', 'DisablePullRequestAutoMergeInput', 'pullRequest { state }'),
   enqueue: mutation('enqueuePullRequest', 'EnqueuePullRequestInput', 'mergeQueueEntry { position }'),
   dequeue: mutation('dequeuePullRequest', 'DequeuePullRequestInput', 'clientMutationId'),
-  comment: mutation('addComment', 'AddCommentInput', 'clientMutationId'),
+  comment: mutation('addComment', 'AddCommentInput', 'commentEdge { node { id } }'),
   reply: mutation('addPullRequestReviewThreadReply', 'AddPullRequestReviewThreadReplyInput', 'comment { id }'),
   settle: mutation('resolveReviewThread', 'ResolveReviewThreadInput', 'thread { isResolved }'),
   unsettle: mutation('unresolveReviewThread', 'UnresolveReviewThreadInput', 'thread { isResolved }'),

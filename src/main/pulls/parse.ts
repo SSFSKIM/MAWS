@@ -12,7 +12,7 @@ const words = (value: unknown): string | null => text(value)?.trim() || null;
 const count = (value: unknown): number => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0);
 export const nodesOf = (connection: unknown): Node[] => {
   const nodes = record(connection)?.nodes;
-  return Array.isArray(nodes) ? nodes.flatMap((node) => record(node) ?? []) : [];
+  return Array.isArray(nodes) ? nodes.map(record).filter((node) => node !== null) : [];
 };
 const pageOf = (connection: unknown): Node => record(record(connection)?.pageInfo) ?? {};
 const login = (actor: unknown): string | null => text(record(actor)?.login);
@@ -206,12 +206,12 @@ function talkOf(pull: Node, threads: readonly Node[]): PullTalk[] {
 }
 
 export function reviewersOf(pull: Node): PullView['reviewers'] {
-  return nodesOf(pull.reviewRequests).flatMap((request) => {
+  return nodesOf(pull.reviewRequests).flatMap((request): PullView['reviewers'] => {
     const who = record(request.requestedReviewer);
     const team = text(who?.combinedSlug);
-    if (team !== null) return [{ name: team, kind: 'team' as const }];
+    if (team !== null) return [{ name: team, kind: 'team' }];
     const name = login(who);
-    return name === null ? [] : [{ name, kind: who?.__typename === 'Bot' ? ('bot' as const) : ('person' as const) }];
+    return name === null ? [] : [{ name, kind: who?.__typename === 'Bot' ? 'bot' : 'person' }];
   });
 }
 

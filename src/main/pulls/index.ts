@@ -35,9 +35,10 @@ export function startPulls({ register, emit, view, invoke, send, file, captured,
   const gh = new Gh({ captured, env, ...(spawn !== undefined && { spawn }) });
   const folders = projectFolders({ projects: () => view.projects(), git });
   const reads = new PullReads({ gh, repositories: async () => repositoriesOf(await folders()) });
-  const tells = new PullTells({ file, gh, view, send, changed: (now) => emit('pulls.tellChanged', { tells: now }) });
-  const acts = new PullActs({
+  const tells: PullTells = new PullTells({ file, gh, view, send, acting: (pull) => acts.acting(pull), changed: (now) => emit('pulls.tellChanged', { tells: now }) });
+  const acts: PullActs = new PullActs({
     gh,
+    posted: (pull, id, since) => tells.posted(pull, id, since),
     ended: ({ repository, number }) => {
       const pulls = [{ repository, number }];
       reads.forget(pulls);
@@ -67,7 +68,7 @@ export function startPulls({ register, emit, view, invoke, send, file, captured,
   });
   register('pulls.act', (act) => acts.act(act));
   register('pulls.tells', async () => ({ tells: await tells.list() }));
-  register('pulls.tell', async ({ pull, appSessionId }) => ({ tells: await tells.set(pull, appSessionId) }));
+  register('pulls.tell', async ({ pull, appSessionId }) => ({ tells: await tells.set(pull, appSessionId as AppSessionId | null) })); // parsed by the router; the input type has no brand
   register('pulls.worktree', (input) =>
     openWorktree(
       {
