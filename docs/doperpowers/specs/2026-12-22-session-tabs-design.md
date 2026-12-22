@@ -4,7 +4,7 @@ A session has its own space: a main area and a right sidebar, each with tabs. Wh
 
 To see it working: start a test run in session A's terminal, drag that terminal from the right sidebar into the main tabs, go to session E and back. The terminal is in the main area, still counting, and E never showed it.
 
-The approved drawing is [the clickable mockup](mockups/session-tabs.html). It settles behavior and arrangement. The app's own components, tokens and sizes settle the look.
+The approved drawing is [the clickable mockup](../../../mockups/session-tabs.html). It settles behavior and arrangement. The app's own components, tokens and sizes settle the look.
 
 **Owner's rulings (2026-12-22).** Tabs are "relative to each sessions only"; "allow right sidebars to be able to be moved to main space as a tab … both the state of main tab and right sidebar tab is relative to each thread"; the chat can move too; another session's tab shows that session's chat only, and can be answered; "claude threads can exist flexibly, tab-space are relative to sessions"; sessions are switched from the sidebar and by shortcuts. "Build it." This reverses the one strip of 2026-11-12 (U13's O-01, charter §5.2). Record it, with the changes to D-8 and D-10 below, as a dated entry in the charter's Decision Log.
 
