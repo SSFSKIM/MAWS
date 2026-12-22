@@ -39,6 +39,7 @@ import { TranscriptIndex, type IndexReport, type TranscriptIndexOptions } from '
 // host protocol's 10 s deadline. A backfill still running answers an empty page; its window then arrives as
 // `session.eventBatch`.
 export const SNAPSHOT_WAIT_MS = 2_000;
+const READ = Symbol('the follow has read its file (RW5, `unreadSeam`)');
 const BATCH_EVENTS = 500; // session.eventBatch's bound (its schema's max)
 // A first window that could not be read is read again after this, doubling up to the most (`readWindow`)
 const WINDOW_RETRY_MS = 100;
@@ -161,6 +162,10 @@ export interface FollowOptions {
   // IX-35: the first window went out (from the pin, or read and committed): the owner's count of restarts starts over
   onWindowSent?: () => void;
   onPrimed?: () => void; // stored index §8: a proactive show can have no client read to time
+  // RW5: the owner's poke of this follow, for a seam that must look at the file (`unreadSeam`): the service's, its agent
+  // listing caught up first (FsService.pokeFollows), so a child's lifecycle is not folded before its meta is listed.
+  // Absent, the follower is poked directly
+  look?: () => void;
 }
 
 /** What one read of a follow did (§10's `reads`): the bytes read from the file to answer, whence, and whether it waited for a wake. */
@@ -214,6 +219,10 @@ export class Follow {
   private shadowFailure: unknown = null; // a send that differed under the `throw` check, thrown by the next answer
   private phase: FollowState = 'backfilling';
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
+  // RW5: the one look at the file a seam asked for while the follower's reading held none of it (`unreadSeam`), until it
+  // ends with bytes read or a new page's ask replaces it: the number of syncs begun when it was asked, so any numbered
+  // past it stat'ed the file after the ask
+  private look: { after: number } | null = null;
   private stopped = false;
 
   constructor({ resume, ...options }: FollowOptions) {
@@ -878,8 +887,10 @@ export class Follow {
   // reload as a read does (IX-27).
   // `again`, the journal read anew: a seam that waited places itself by the journal as it stands after the wait (the
   // panel's scalpel-2#1), since a message the launch wrote meanwhile may be in both the stream and what the wake read;
-  // null from it, which cannot place the seam, answers null
-  async seamCursor(journal: readonly MessageUuid[], info?: AnswerInfo, again?: () => Promise<readonly MessageUuid[] | null>): Promise<EventId | null> {
+  // null from it, which cannot place the seam, answers null.
+  // RW5: `page`, the ask a live page's own (`first`), or the host's ask again for a cursor it issued on SEAM_READING
+  // (`older`, ipc.ts `beforeReading`): what a look found is the answer of the asks after it, never of a new page's
+  async seamCursor(journal: readonly MessageUuid[], info?: AnswerInfo, again?: () => Promise<readonly MessageUuid[] | null>, page: 'first' | 'older' = 'first'): Promise<EventId | null> {
     this.shadowThrows();
     if (!this.backfilled) return null;
     const logged = this.logged;
@@ -898,6 +909,10 @@ export class Follow {
       if (info) info.waited = true;
       if (!(await this.awake())) return SEAM_READING;
       if (!(await sampleAgain())) return null;
+    }
+    if (this.look !== null || this.follower.synced.frontier === 0) {
+      const unread = this.unreadSeam(page);
+      if (unread !== READ) return unread;
     }
     // a reload under way: waited out, and the journal sampled after it (the panel's scalpel-3#1); the index places the
     // seam only once the reload is through (`seam`: not ready while one runs)
@@ -927,6 +942,42 @@ export class Follow {
       if (info) info.shadow = outcome;
     }
     return served;
+  }
+
+  // RW5, discovery is not a continuation: a follow whose reading holds none of its file (its first read found no file, or
+  // nothing in it) holds no history, but that is "nothing before the seam" only while the file still holds nothing. One
+  // written since may be under a read now that began before it was (the service's poke on its listing, stat'ed before
+  // the rest was written), or not looked at yet; a seam placed over what is read so far would tell the window no earlier
+  // messages exist, or place the seam for good (the host keeps a placed seam for its cursor) before what was written
+  // after it. So a page's seam asks for one look at the file and is SEAM_READING, at once, until a sync the follower began
+  // after the ask has ended: the live page is never held for a read, and the host's cursor asks again (ipc.ts
+  // `beforeReading`). Only the follower stats and reads the file, on its queue, so no ask waits on the disk and none moves
+  // the reader's picture of which file it reads (FsFileReader's replacement check). The look is the owner's poke (`look`:
+  // behind the agent listing), and any sync begun after the ask serves it, whatever asked for it. Every ask while it runs
+  // shares it. Once it has ended:
+  // - with bytes in the reading (whatever that sync came to, a completed one put them there): the follow is read (READ),
+  //   and the seam is placed as any;
+  // - with none: there is none before the seam, for the cursors' asks again (`older`), and the look stays theirs; a new
+  //   page's ask (`first`) looks again, since a file written after the look may hold what is before its seam;
+  // - cut short on every attempt (or the follow stopped): not read through, so reading still, and looked at again.
+  private unreadSeam(page: 'first' | 'older'): typeof SEAM_READING | typeof READ | null {
+    const synced = this.follower.synced;
+    const look = this.look;
+    if (look === null) return synced.frontier > 0 ? READ : this.lookAgain();
+    if (synced.last === null || synced.last.seq <= look.after) return SEAM_READING; // its sync is not through yet
+    if (synced.last.outcome === 'interrupted' || synced.last.outcome === 'stopped') return this.lookAgain();
+    if (synced.frontier > 0) {
+      this.look = null;
+      return READ;
+    }
+    return page === 'older' ? null : this.lookAgain();
+  }
+
+  private lookAgain(): typeof SEAM_READING {
+    this.look = { after: this.follower.synced.begun };
+    if (this.options.look !== undefined) this.options.look();
+    else void this.follower.poke();
+    return SEAM_READING;
   }
 
   private seamEarly(journal: readonly MessageUuid[]): boolean {
