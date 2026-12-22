@@ -59,8 +59,9 @@ import { openFile, type Opened } from '../open-file';
 import { FileViewer } from '../viewer/FileViewer';
 import { classifyFailure, type FileFailure } from '../viewer/notice'; // UX wave U6b-4b
 import { useNoticePlace, type NoticePlace } from '../viewer/notice-place'; // UX wave U6b-4b
-import { moveFileToMain, useTransferRefusal } from '../../../shell/transfer'; // M4
-import { TRANSFER_COPY } from '../../artifacts/copy'; // M4: the words an artifact's move has
+import { moveTab, useRefusal } from '../../../shell/transfer'; // M4
+import { SPACE_COPY } from '../../../shell/copy';
+import { placeOfTab, shownKey } from '../../../stores/spaces';
 import { useRemoteUnavailable } from '../../../lane-b/remote-unavailable';
 import { changedRows, labelOf, LETTER_TONE, marksOf, pathUnder, reviewEntry, shownPath, statusSet, type ChangedRow, type ChangeLetter, type Marks } from './changed';
 import { useTakesRemoteRoute } from './elsewhere';
@@ -71,7 +72,7 @@ import { folderFromEnd, measureIn } from './path-cut';
 import { FILES_ROW_HEIGHT, indent, rowFonts, useWidth } from './row-metrics';
 import { listingKey, useFiles } from './store';
 import { useHoldsWhileShown, useShown } from '../../../app/shown'; // perf-under-load M7
-import { closeAnswered, fileKey, fileOfTab, FILES_TOOL_ID, keep, sideFileOf, type FilesTabParams } from './tabs';
+import { fileKey, fileOfTab, FILES_TOOL_ID, keep, shownElsewhere, sideFileOf, type FilesTabParams } from './tabs';
 import { basename, expandTo, firstRoot, roleOf, rootsFor, rowsOf, sameFile, workingRoot, type ListedRow, type RootRole, type TreeRow } from './tree';
 import { FILE_WIDTH_MIN, treeOf, treePlace, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, useTreeState } from './tree-state';
 import { useSetup } from '../../../sessions/store'; // E11
@@ -108,14 +109,12 @@ function reuse(refs: readonly { id: string }[], params: FilesParams): string | n
 }
 
 // M2 (sequence 2): a tab that holds a file asks what a main file tab's close asks, of the file's key, and its answer acts
-// only while this tab still holds that file; a merge view's veto brings the tab into view. A close let through is
-// marked as answered, so the side tabs' subscriber does not keep the file as a main tab when the tab leaves.
+// only while this tab still holds that file; a merge view's veto brings the tab into view. Nothing is asked while another tab
+// shows the file, in this space or another: it is the same document, and nothing of it goes.
 async function beforeClose(state: FilesState): Promise<boolean> {
   const at = sideFileOf(state.tabId);
-  if (!at) return true;
-  const allowed = await closeGuardOf(at.key, { reveal: () => panelHost.selectTab(state.tabId), holds: () => sideFileOf(state.tabId)?.key === at.key });
-  if (allowed) closeAnswered(state.tabId);
-  return allowed;
+  if (!at || shownElsewhere(at.key, { space: at.appSessionId, tabId: state.tabId })) return true;
+  return closeGuardOf(at.key, { reveal: () => panelHost.selectTab(state.tabId), holds: () => sideFileOf(state.tabId)?.key === at.key });
 }
 
 export { FilesIcon };
@@ -300,7 +299,7 @@ function listenForThePair(): void {
 }
 function chosenFile(path: string, opened: Opened | null): void {
   listenForThePair();
-  chosenByClick = opened?.surface === 'side' ? { tabId: opened.tabId, path, second: false } : null;
+  chosenByClick = opened !== null && opened.tabId.startsWith(`${FILES_TOOL_ID}:`) ? { tabId: opened.tabId, path, second: false } : null;
 }
 const OWN_DOUBLE_CLICK = 'button, a, input, textarea, select, [role="button"], [role="separator"], [role="treeitem"]';
 function keepChosen(tabId: string, target: EventTarget): void {
@@ -315,9 +314,11 @@ function keepChosen(tabId: string, target: EventTarget): void {
 // (board ticket 815: it keeps Tab, its reason the tip and the description).
 const BAR_GLYPH = 'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 function MoveToMain({ tabId }: { tabId: string }) {
-  const refusal = useTransferRefusal({ to: 'tab', panelTabId: tabId });
+  const refusal = useRefusal(tabId, 'main');
+  const beside = useLayout((s) => placeOfTab(s, shownKey(s), tabId) === 'side');
+  if (!beside) return null;
   return (
-    <NamedGlyph data-move-to-main="" label={TRANSFER_COPY.moveToMain} unavailable={refusal} onClick={() => void moveFileToMain(tabId)} className={BAR_GLYPH}>
+    <NamedGlyph data-move-to-main="" label={SPACE_COPY.toMain} unavailable={refusal} onClick={() => moveTab(tabId, { place: 'main' }, { focus: true })} className={BAR_GLYPH}>
       <MoveToMainIcon className="size-3.5" />
     </NamedGlyph>
   );

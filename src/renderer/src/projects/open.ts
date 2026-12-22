@@ -15,6 +15,6 @@ export function leavePage(): void {
 }
 
 /** Opens the session itself, which is what reads it. */
-export function openSessionTab(id: AppSessionId, newTab = false): void {
-  if (!openListed(id, { newTab })) useLayout.getState().openSession(id, newTab ? { how: 'tab' } : {});
+export function openSessionTab(id: AppSessionId, here = false): void {
+  if (!openListed(id, { here })) useLayout.getState().openSession(id, { here });
 }

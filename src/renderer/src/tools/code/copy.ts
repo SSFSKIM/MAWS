@@ -227,6 +227,9 @@ export const REVIEW_COPY = {
 // the dirty mark, the close sheet and Changed on disk; M3 the merge view's, the conflict blocks' and the gutter's.
 export const EDITOR_COPY = {
   save: 'Save', saving: 'Saving…', unsaved: 'Unsaved changes',
+  // a file whose session was removed with edits in it: why it is not saved in its place, and the ways to keep the text
+  sessionGone: 'Its session was removed, so it can’t be saved in place',
+  saveAs: 'Save as…', copyText: 'Copy text', savedTo: (path: string) => `Saved to ${path}`,
   saveFailed: (message: string) => `Could not save: ${message}`,
   changedOnDisk: 'Changed on disk', reload: 'Reload', keepMine: 'Keep mine', compare: 'Compare',
   conflictOnSave: 'Changed on disk since you opened it',

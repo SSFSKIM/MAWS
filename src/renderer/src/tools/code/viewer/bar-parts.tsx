@@ -20,12 +20,14 @@ import { CopyIcon } from '../../../ui/icons';
 // own `data-state` on the one button, so that attribute says neither reliably)
 const TRIGGER =
   'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 aria-expanded:bg-bg-active aria-expanded:text-fg';
+const WORDS = 'shrink-0 whitespace-nowrap rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 const MENU = 'z-50 min-w-36 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
 const ITEM = 'flex h-7 cursor-default items-center gap-2 rounded-sm px-2 outline-none select-none data-highlighted:bg-bg-hover';
 
 // Copy the underlying text, not rendered markup. A modified buffer may differ from the
 // store's baseline; don't save it or read the file again to obtain its contents.
-export function CopyFileContents({ entry }: { entry: ViewerEntry }) {
+// `words`: drawn as a button that says so, where copying is a way to keep the text.
+export function CopyFileContents({ entry, words }: { entry: ViewerEntry; words?: string }) {
   const copy = async () => {
     const failed = () => toast({ level: 'warning', text: 'Couldn’t copy file contents', actions: [], dismissible: true });
     if (useViewer.getState().entries.get(entry.tabId) !== entry) return failed();
@@ -38,6 +40,13 @@ export function CopyFileContents({ entry }: { entry: ViewerEntry }) {
       failed();
     }
   };
+  if (words !== undefined) {
+    return (
+      <button type="button" onClick={() => void copy()} className={WORDS}>
+        {words}
+      </button>
+    );
+  }
   return (
     <NamedGlyph label="Copy file contents" detail={entry.dirty ? 'Includes unsaved edits' : null} onClick={() => void copy()} className={TRIGGER}>
       <CopyIcon className="size-4" />

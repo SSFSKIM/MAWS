@@ -3,7 +3,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { EMPTY_STRIP, LAYOUT_DEFAULTS, NO_PROJECT, storedMain, type LayoutMain, type PanelSurfaces, type TabRef } from '@shared/ipc/schema/layout';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
-import { createLayoutStore, LAYOUT_WRITE_DELAY_MS, persistLayout } from '../stores/layout';
+import { createLayoutStore, LAYOUT_WRITE_DELAY_MS, persistLayout, storedLayout } from '../stores/layout';
 import { sideGroups, surfaceSession, surfaceTabs } from './surface-model';
 
 const A = at('app-a' as AppSessionId);
@@ -92,43 +92,51 @@ async function restored(values: Record<string, unknown>, known: (id: AppSessionI
   const fake = fakeClient({
     'layout.list': { keys: Object.keys(values) },
     'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }),
-    'layout.set': undefined,
+    'layout.commit': undefined,
   });
   const store = createLayoutStore();
   await store.getState().hydrate(fake.client, known);
   return { store, fake };
 }
 
+// What the writes so far left in `layout.json`, the last value of each key.
+const written = (fake: { invoked(name: 'layout.commit'): unknown[] }): Record<string, unknown> =>
+  Object.fromEntries((fake.invoked('layout.commit') as { entries: { key: string; value: unknown }[] }[]).flatMap(({ entries }) => entries.map(({ key, value }) => [key, value])));
+// Session tabs (2026-12-22): the context is the shown space's session; the stored one is for the build before spaces.
+const storedSurfaces = (state: Parameters<typeof storedLayout>[0]) => storedLayout(state).get('panelTools.surfaces');
+
 describe('surface context and restore', () => {
-  it('keeps the active session as the strip’s context across a document tab', () => {
+  it('is the session whose space is shown, whatever tab is in front in it, and none in the home space', () => {
     const store = createLayoutStore();
     const s = () => store.getState();
-    s().openSession(A, { how: 'tab' });
-    s().openSession(B, { how: 'tab' });
-    s().activateTab(session(A).id);
+    s().openSession(A);
+    s().openSession(B);
+    s().openSession(A);
     s().openTab({ kind: 'artifact', artifactId: 'doc', machine: TEST_MACHINE });
     expect(surfaceSession(s())).toBe(A);
-    expect(s().panelSurfaces.contexts).toEqual({ [NO_PROJECT]: A });
+    expect(storedSurfaces(s())).toMatchObject({ contexts: { [NO_PROJECT]: A } });
     s().openTab({ kind: 'diagnostics' });
     expect(surfaceSession(s())).toBe(A);
-    s().closeTab(session(A).id);
+    s().dropSession(A);
     expect(surfaceSession(s())).toBe(B);
-    s().closeTab(session(B).id);
+    s().dropSession(B);
     expect(surfaceSession(s())).toBeNull();
+    expect(storedSurfaces(s())).toHaveProperty('contexts', {});
   });
 
-  it('follows the session in the other pane of a split while focus is on a document, over the remembered one', () => {
+  // Binding 2 and 6: the sidebar is the space's, and a guest's tools are in the guest's own.
+  it('stays the space’s own session with a guest in the other pane of a split, whichever pane has the focus', () => {
     const store = createLayoutStore();
     const s = () => store.getState();
-    s().openSession(A, { how: 'tab' }); // A is remembered as the strip's context
-    s().openSession(B, { how: 'tab' });
-    s().activateTab(session(A).id);
-    const doc: TabRef = { id: 'diagnostics', kind: 'diagnostics', pinned: false };
-    const tabs = [s().main.panes[0].tabs.find((tab) => tab.id === session(A).id)!, s().main.panes[0].tabs.find((tab) => tab.id === session(B).id)!];
-    store.setState({ main: { ...s().main, panes: [{ tabs: [doc, tabs[0]!], activeTabId: doc.id }, { tabs: [tabs[1]!], activeTabId: tabs[1]!.id }], focusedPane: 0 } });
-    expect(surfaceSession(s())).toBe(B);
-    store.setState({ main: { ...s().main, focusedPane: 1 } });
-    expect(surfaceSession(s())).toBe(B);
+    s().openSession(A);
+    s().openTab({ kind: 'diagnostics' });
+    s().openSession(B, { here: { place: 'main', pane: 1 } });
+    expect(s().main.panes.map((pane) => pane.activeTabId)).toEqual(['diagnostics', session(B).id]);
+    for (const pane of [0, 1] as const) {
+      s().focusPane(pane);
+      expect(s().main.focusedPane).toBe(pane);
+      expect(surfaceSession(s())).toBe(A);
+    }
   });
 
   it('upgrades a saved single-tool layout by deriving its active id, preserving refs, pins, params and saved width', async () => {
@@ -151,7 +159,7 @@ describe('surface context and restore', () => {
     expect(state.regions.sidebar.width).toBe(317);
   });
 
-  it('ignores stale contexts and stack ids only when deriving, without resetting other stored scopes', async () => {
+  it('ignores a stale context and stale stack ids, without resetting other stored scopes', async () => {
     const saved: PanelSurfaces = {
       version: 2,
       stacks: { [A]: ['gone', files.id], [B]: [browser.id], '@none': [] },
@@ -166,27 +174,30 @@ describe('surface context and restore', () => {
     expect(surfaceSession(store.getState())).toBe(A);
     expect(surfaceTabs(store.getState(), A)).toEqual([files]);
     expect(surfaceTabs(store.getState(), null)).toEqual([]);
-    expect(store.getState().panelSurfaces).toEqual(saved);
+    expect(store.getState().panelSurfaces).toEqual({ ...saved, contexts: {} }); // read once, for the space to show; written from it since
     // A known session with no tab in the strip is not its context either.
-    store.setState({ knownSession: () => true, panelSurfaces: { ...saved, contexts: { [NO_PROJECT]: B } } });
-    expect(surfaceSession(store.getState())).toBe(A);
+    const { store: other } = await restored({
+      'main.tabs': mainWith([session(A), doc], doc.id),
+      'panelTools.surfaces': { ...saved, contexts: { [NO_PROJECT]: B } },
+    });
+    expect(surfaceSession(other.getState())).toBe(A);
   });
 
-  it('two tabs of one tool stored in view read as two groups without altering their saved ids, and follow live known-session changes', async () => {
+  it('two tabs of one tool stored in view read as two groups without altering their saved ids, and go with their session', async () => {
     const another = { ...files, id: 'files-2' };
-    let live = true;
     const saved: PanelSurfaces = { version: 2, stacks: { [A]: [files.id, another.id] }, pinnedTools: [], contexts: { [NO_PROJECT]: A } };
     const { store } = await restored({
       'main.tabs': mainWith([session(A), doc], doc.id),
       [`panel.${A}`]: { tabs: [files, another], activeTabId: another.id },
       'panelTools.surfaces': saved,
-    }, () => live);
+    });
     expect(surfaceTabs(store.getState(), A)).toEqual([files, another]);
     expect(sideGroups(store.getState(), A).lower?.tabs).toEqual([another]);
     expect(surfaceSession(store.getState())).toBe(A);
-    live = false;
+    expect(store.getState().panelSurfaces).toEqual({ ...saved, contexts: {} });
+    store.getState().dropSession(A);
     expect(surfaceSession(store.getState())).toBeNull();
-    expect(store.getState().panelSurfaces).toEqual(saved);
+    expect(surfaceTabs(store.getState(), A)).toEqual([]);
   });
 
   it('replays an early icon preference over saved preferences rather than replacing the saved surface state', async () => {
@@ -194,15 +205,15 @@ describe('surface context and restore', () => {
     const fake = fakeClient({
       'layout.list': { keys: ['panelTools.surfaces'] },
       'layout.get': ({ key }: { key: string }) => ({ value: key === 'panelTools.surfaces' ? saved : null }),
-      'layout.set': undefined,
+      'layout.commit': undefined,
     });
     const store = createLayoutStore();
     const pending = store.getState().hydrate(fake.client, () => true);
     store.getState().toggleSurfacePin('files');
     await pending;
-    const replayed = { ...saved, pinnedTools: ['terminal', 'files'] };
+    const replayed = { ...saved, pinnedTools: ['terminal', 'files'], contexts: {} };
     expect(store.getState().panelSurfaces).toEqual(replayed);
-    expect(fake.invoked('layout.set')).toContainEqual({ key: 'panelTools.surfaces', value: replayed });
+    expect(written(fake)['panelTools.surfaces']).toEqual(replayed); // no tab was open, so no session's space is shown
   });
 
   it('writes and restores two groups in view, a hidden column, tool preferences and project context', async () => {
@@ -219,12 +230,11 @@ describe('surface context and restore', () => {
       s().toggleSurfacePin('browser');
       s().hideSurfaces(null);
       await vi.advanceTimersByTimeAsync(LAYOUT_WRITE_DELAY_MS);
-      const writes = fake.invoked('layout.set') as { key: string; value: unknown }[];
-      const surfaces = writes.filter((write) => write.key === 'panelTools.surfaces');
-      expect(surfaces).toEqual([{ key: 'panelTools.surfaces', value: {
+      const values = written(fake);
+      expect(values['panelTools.surfaces']).toEqual({
         version: 2, stacks: { [A]: [files.id, terminal.id], '@none': [] }, pinnedTools: ['browser'], contexts: { [NO_PROJECT]: A },
-      } }]);
-      const { store: again } = await restored(Object.fromEntries(writes.map(({ key, value }) => [key, value])));
+      });
+      const { store: again } = await restored(Object.fromEntries(Object.entries(values).filter(([, value]) => value !== null)));
       expect(surfaceSession(again.getState())).toBe(A);
       expect(surfaceTabs(again.getState(), A)).toEqual([files, terminal]);
       expect(again.getState().panelSurfaces).toEqual(s().panelSurfaces);

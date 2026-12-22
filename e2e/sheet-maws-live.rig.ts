@@ -58,6 +58,7 @@ import { offersTool, textTurn, toolTurn, type ModelRequest, type ModelStub, type
 import { composer, newChatTab } from './support/prestart';
 import { processesNaming } from './support/processes';
 import { cardOf, sheetWaitingRow, rowLines, sheetRows, sheetTool } from './support/sheet-look';
+import { menu } from './support/menu';
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
@@ -534,10 +535,13 @@ async function indexed(w: World, sess: Session): Promise<{ size: number; lastRec
  * host's line for it, once the session has no process. */
 async function release(w: World, sess: Session): Promise<string> {
   await keep(w, sess, false);
-  // its tab closed (a tab holds interest, as the one on screen does): a middle click, as on any tab strip
-  const tabs = mainTabs(w.page).locator(`[role="tab"][data-tab-id*="${sess.appId}"]`);
-  for (const tab of await tabs.all()) await tab.click({ button: 'middle' });
-  await expect(tabs, `${sess.scene}'s tab closed`).toHaveCount(0);
+  // left, since a session on screen is attended: Close on its own chat goes back to the session shown before
+  const tab = mainTabs(w.page).locator(`[role="tab"][data-tab-id*="${sess.appId}"]`);
+  if (await tab.count()) {
+    await tab.click();
+    await menu(w.maws.app, 'tab.close');
+  }
+  await expect(tab, `${sess.scene} left`).toHaveCount(0);
   const said = `idle release of ${sess.appId}: idle for`;
   const line = await until(`${sess.scene} released`, 120_000, () => hostLog(w).split('\n').find((l) => l.includes(said)) ?? null);
   await until(`${sess.scene} has no process`, 60_000, () => noProcess(w, sess));

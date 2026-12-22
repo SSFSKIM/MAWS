@@ -1,6 +1,7 @@
 // Shell navigation only. Tests keep their assertions about the feature itself at the call site;
 // chrome placement and the route to an optional surface belong here.
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { ACTIONS } from '../../src/shared/keymap/actions';
 import { localRef } from './address';
 import { applicationOf } from './launch';
 import { menu } from './menu';
@@ -50,7 +51,13 @@ export async function openAppDestination(page: Page, name: 'Projects' | 'Artifac
   await expect(mountedTab(page, name), 'no tab of the page is mounted in the strip').toHaveCount(0);
 }
 
-const namedSurface = (page: Page, name: string) => page.locator(`[data-region="panel"]:not([inert]) [data-surface][aria-label=${JSON.stringify(name)}]`);
+// A tool in view is found by its id: its region is named by its tab, which says more than the tool's title ("Terminal 2",
+// the file a Files tab shows). Any other name (a test's own tool, a tab that is no tool) is the region's.
+const TOOL_IDS = new Map(Object.entries(ACTIONS).flatMap(([id, action]) => (id.startsWith('surface.') ? [[action.title as string, id.slice('surface.'.length)] as const] : [])).concat([['Artifacts', 'artifacts']]));
+const namedSurface = (page: Page, name: string) => {
+  const toolId = TOOL_IDS.get(name);
+  return page.locator(`[data-region="panel"]:not([inert]) ${toolId === undefined ? `[data-surface][aria-label=${JSON.stringify(name)}]` : `[data-surface="${toolId}"]`}`);
+};
 
 async function chooseSurface(page: Page, name: string): Promise<void> {
   const button = surfaceRow(page).getByRole('button', { name, exact: true });
@@ -61,13 +68,23 @@ async function chooseSurface(page: Page, name: string): Promise<void> {
   }
 }
 
-// Idempotent even when narrow chrome folds active icons into More surfaces.
+// Idempotent even when narrow chrome folds active icons into More surfaces. A tool standing in the main space is not in the
+// right sidebar: its icon brings its tab to the front there, and the tab's own menu moves it over.
+// With no session shown and nothing else open, a tool stands in the main area and cannot leave it (Binding 3): show a session first.
 export async function openSurface(page: Page, name: string): Promise<void> {
-  if (!await namedSurface(page, name).count()) await chooseSurface(page, name);
+  if (!await namedSurface(page, name).count()) {
+    await chooseSurface(page, name);
+    const inMain = mainTabs(page).locator(`[role="tab"][aria-selected="true"][data-tab-id^="${TOOL_IDS.get(name) ?? name}:"]`);
+    await expect(namedSurface(page, name).or(inMain).first()).toBeVisible();
+    if (!await namedSurface(page, name).count()) {
+      await inMain.first().click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
+    }
+  }
   await expect(namedSurface(page, name)).toBeVisible();
 }
 
-// UX wave U8b: hiding a tool in view hides the side column and closes nothing (its tab stays in the strip, its instance
+// UX wave U8b: hiding a tool in view hides the right sidebar and closes nothing (its tab stays in the row, its instance
 // kept), as its icon and its "Hide surface" do. A tool not in view is left as it is.
 export async function hideSurface(page: Page, name: string): Promise<void> {
   if (!await namedSurface(page, name).count()) return;
@@ -75,8 +92,8 @@ export async function hideSurface(page: Page, name: string): Promise<void> {
   await expect(namedSurface(page, name)).toHaveCount(0);
 }
 
-// The side column (UX wave U8b, Interfaces §C.3): one or two groups, the upper and the lower, each a strip of tabs over
-// the body of its one tab in view (`[data-surface]`, named by its tool's title).
+// The right sidebar (UX wave U8b, Interfaces §C.3): one or two groups, the upper and the lower, each a row of tabs over
+// the body of its one tab in view (`[data-surface]`, the tool's id, named as its tab is).
 export const sideColumn = (page: Page): Locator => page.locator('[data-region="panel"]:not([inert]) [data-surface-stack]');
 export const sideGroup = (page: Page, group: 'upper' | 'lower'): Locator => sideColumn(page).locator(`section[data-side-group="${group}"]`);
 export const sideTab = (scope: Page | Locator, name: string | RegExp): Locator => scope.locator('[data-side-strip]').getByRole('tab', { name, exact: typeof name === 'string' });
@@ -140,44 +157,67 @@ export async function pinSurfaceForSessions(page: Page, name: string, pinned = t
     await entry.focus();
     await entry.press('Shift+F10');
   }
-  // the word cut (P8): "Pin tab" and "Unpin tab", where they read "Keep open for every session" and "Keep with this session only"
-  const action = page.getByRole('menuitem', { name: pinned ? 'Pin tab' : 'Unpin tab', exact: true });
+  const action = page.getByRole('menuitem', { name: pinned ? 'Show in every session' : 'Keep only in this session', exact: true });
   if (await action.count()) await action.click();
   else {
-    await expect(page.getByRole('menuitem', { name: pinned ? 'Unpin tab' : 'Pin tab', exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: pinned ? 'Keep only in this session' : 'Show in every session', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
   }
 }
 
-export async function openArtifactInPanel(page: Page, artifactId: string): Promise<Locator> {
+// The Artifacts tool's record view of one artifact in the right sidebar: what the tool shows once a row of its list is
+// pressed, read from the list as it stands (the session's own artifacts, at first), else the whole library's.
+async function openRecord(page: Page, artifactId: string): Promise<Locator> {
+  await openSurface(page, 'Artifacts');
+  const tool = surface(page, 'artifacts');
+  const record = tool.locator(`[data-artifact-record="${artifactId}"]`);
+  const list = tool.locator('[data-artifacts-list]');
+  await expect(list.or(tool.locator('[data-artifact-record]'))).toBeVisible();
+  if (await record.count()) return record;
+  if (!await list.count()) await tool.getByRole('button', { name: 'Back to list', exact: true }).click();
+  const row = list.locator(`[data-artifact-row][data-artifact-id="${artifactId}"]`);
+  if (!await row.waitFor({ timeout: 1_500 }).then(() => true, () => false)) await list.getByRole('button', { name: 'All', exact: true }).click();
+  await row.click();
+  await expect(record).toBeVisible();
+  return record;
+}
+
+const artifactTab = async (page: Page, artifactId: string): Promise<Locator> => mainTabById(page, `artifact:${await localRef(page)}:${artifactId}`);
+
+async function openArtifactInMain(page: Page, artifactId: string): Promise<void> {
   const library = page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true });
   if (!await library.isVisible()) await menu(applicationOf(page), 'sidebar.toggle');
   await library.click();
   await page.locator(`[data-library] article[data-artifact-row="${artifactId}"]`).click();
+  await expect(await artifactTab(page, artifactId)).toBeVisible();
+}
+
+// One artifact as a tab of its own in the right sidebar, opened from the Library: its body, `[data-artifact-tab]`. A session
+// has to be shown: alone in the space of no session, the artifact's tab cannot leave the main area (Binding 3).
+export async function openArtifactInPanel(page: Page, artifactId: string): Promise<Locator> {
+  await openArtifactInMain(page, artifactId);
   return moveMainArtifactToPanel(page, artifactId);
 }
 
-// Replica tests deliberately keep a main editor while opening an independent panel editor through the retained list.
+// Replica tests deliberately keep a main editor while the Artifacts tool, shown in every session, holds an independent
+// one. The tab in front of the main space before is in front after.
 export async function openArtifactReplicaInPanel(page: Page, artifactId: string): Promise<Locator> {
   const selected = activeMainTab(page);
   const prior = await selected.count() ? await selected.getAttribute('data-tab-id') : null;
-  const record = await openArtifactInPanel(page, artifactId);
+  const tab = await artifactTab(page, artifactId);
+  if (!await tab.count()) await openArtifactInMain(page, artifactId);
   await pinSurfaceForSessions(page, 'Artifacts');
-  await record.getByRole('button', { name: 'Move to tab', exact: true }).click();
-  await openSurface(page, 'Artifacts');
-  const list = surface(page, 'artifacts').locator('[data-artifacts-list]');
-  await list.getByRole('button', { name: 'All', exact: true }).click();
-  await list.locator(`[data-artifact-row][data-artifact-id="${artifactId}"]`).click();
-  await expect(record).toBeVisible();
-  if (prior && prior !== `artifact:${await localRef(page)}:${artifactId}` && await mainTabById(page, prior).count()) await mainTabById(page, prior).click();
+  const record = await openRecord(page, artifactId);
+  if (prior !== null && await mainTabById(page, prior).count()) await mainTabById(page, prior).click();
   return record;
 }
 
-// The old Artifacts launcher is the project Library card now. Record editors still move into a surface through X38.
+// An artifact's tab goes to the right sidebar as itself, its editor and its header with it, and never into the Artifacts
+// tool (session tabs, Binding 1). Its body is `[data-artifact-tab]` in either place.
 export async function moveMainArtifactToPanel(page: Page, artifactId: string): Promise<Locator> {
-  await mainTabById(page, `artifact:${await localRef(page)}:${artifactId}`).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Move to side surface', exact: true }).click();
-  const record = surface(page, 'artifacts').locator(`[data-artifact-record="${artifactId}"]`);
-  await expect(record).toBeVisible();
-  return record;
+  await (await artifactTab(page, artifactId)).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
+  const body = page.locator(`[data-region="panel"]:not([inert]) [data-artifact-tab="${artifactId}"]`);
+  await expect(body).toBeVisible();
+  return body;
 }

@@ -3,6 +3,7 @@ import { memo, type ReactNode } from 'react';
 import { ChevronDownIcon } from '../ui/icons';
 import type { RowAt } from './arrange';
 import { useDropTarget, type DropPlace } from './drop';
+import { DraftRow } from './DraftRow';
 import { ListedRow } from './ListedRow';
 import type { RowProps } from './RowShell';
 import { SessionRow } from './SessionRow';
@@ -10,6 +11,7 @@ import { useTree, useTreeMark } from './tree';
 
 // Memoised by its own facts: a list that changes draws the rows that changed with it
 const Row = memo(function Row({ kind, ...row }: RowProps & { kind: RowAt['kind'] }) {
+  if (kind === 'draft') return <DraftRow {...row} />;
   return kind === 'session' ? <SessionRow {...row} /> : <ListedRow {...row} />;
 });
 

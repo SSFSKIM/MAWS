@@ -122,7 +122,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
       {confirm.lostAtQuit ? (
         // E10: the shell already respawned; the line only says what happened to the one before it
         <div role="status" aria-label={TERMINAL.lostAtQuitLabel} className={`${bar} text-fg-muted`}>
-          <span className="min-w-0 flex-1">{remoteName === null ? TERMINAL.lostAtQuit : TERMINAL.lostOnMachine(remoteName)}</span>
+          <span className="min-w-0 flex-1">{remoteName === null ? (confirm.rested ? TERMINAL.lostWhileArchived : TERMINAL.lostAtQuit) : TERMINAL.lostOnMachine(remoteName)}</span>
           <button
             type="button"
             aria-label={TERMINAL.dismiss}

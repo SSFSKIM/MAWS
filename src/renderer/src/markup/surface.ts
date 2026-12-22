@@ -110,10 +110,11 @@ export function useRegionMarkupSurface(element: RefObject<HTMLElement | null>, l
   });
   const surface = scope?.surface ?? null;
   const tabId = scope?.tabId ?? null;
+  const space = scope?.surface === 'main' ? scope.space : null;
   useEffect(() => {
     if (!enabled || surface === null || tabId === null) return;
     return registerMarkupSurface(
-      { surface, tabId },
+      surface === 'main' ? { surface, space: space!, tabId } : { surface, tabId },
       {
         element: () => element.current,
         label: () => latest.current,
@@ -124,7 +125,7 @@ export function useRegionMarkupSurface(element: RefObject<HTMLElement | null>, l
         end: () => {},
       },
     );
-  }, [enabled, surface, tabId, element]);
+  }, [enabled, surface, space, tabId, element]);
 }
 
 // Tests.

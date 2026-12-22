@@ -18,9 +18,10 @@ import { editorHostOf, EditorHostScopeContext, resetEditorHosts, type EditorHost
 import { resetShellStores } from '../../test-support/shell-stores';
 import { registerDesignEditor } from './index';
 import type { DesignTabState } from './tab-state';
+import { HOME } from '@shared/layout/spaces';
 
 const DESIGN = '66666666-6666-4666-8666-666666666666';
-const scope: EditorHostScope = { surface: 'main', tabId: 'main-tab-1' };
+const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: 'main-tab-1' };
 const row: LibraryRow = {
   id: DESIGN, kind: 'design', title: 'Launch screens', createdBy: { kind: 'human' }, createdAt: 1, updatedAt: 1, lastViewedAt: null, pinned: false, agentEditsAsSuggestions: false,
   revision: 1, lastEditor: { kind: 'human' }, lastEditedAt: 1, sessions: [],

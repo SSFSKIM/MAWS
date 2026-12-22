@@ -7,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PanelTabRef } from '@shared/ipc/schema/layout';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { buildFSchemaOf, F_surfaceTabIds } from '../../../../test/support/layout-build-f';
+import { registerShellActions } from '../app/shell-actions';
+import { runAction } from '../keymap/actions-runtime';
 import { storedLayout, useLayout } from '../stores/layout';
+import { frontIn } from '../stores/spaces';
 import { installResizeObserver } from '../test-support/resize';
 import { A, probeTool, resetPanelStores, TestHost, type ProbeState } from '../test-support/panel';
 import { panelHost, registerPanelTool } from './host';
@@ -21,7 +24,8 @@ const renderHost = () => render(<><SurfaceRow /><TestHost /></>);
 const group = (name: 'upper' | 'lower') => document.querySelector<HTMLElement>(`section[data-side-group="${name}"]`);
 const stripOf = (name: 'upper' | 'lower') => within(group(name)!).getAllByRole('tab').map((tab) => [tab.textContent, tab.getAttribute('aria-selected') === 'true']);
 const tabIn = (name: 'upper' | 'lower', title: string) => within(group(name)!).getByRole('tab', { name: title });
-const menuItems = async () => within(await screen.findByRole('menu')).queryAllByRole('menuitem').map((item) => item.textContent);
+// Of a tab's menu, what concerns the groups; the rest of it is `main/Tab.test.tsx`'s.
+const groupItems = async () => within(await screen.findByRole('menu')).queryAllByRole('menuitem').map((item) => item.textContent).filter((text) => text === 'Move below' || text === 'Move above');
 const inView = () => surfaceTabs(useLayout.getState(), A).map((tab) => tab.id);
 const icon = (name: string) => within(screen.getByRole('toolbar', { name: 'Session surfaces' })).getByRole('button', { name });
 
@@ -92,17 +96,18 @@ describe('a tab’s menu makes and changes the two groups (decision 1)', () => {
     renderHost();
     act(() => void panelHost.addTool('review', { appSessionId: A }));
     fireEvent.contextMenu(tabIn('upper', 'Review'));
-    expect(screen.queryByRole('menu')).toBeNull(); // the only tab of a single group: nothing to offer, no menu
+    expect(await groupItems()).toEqual([]); // the only tab of a single group: no other group to offer
+    await user.keyboard('{Escape}');
     act(() => void panelHost.addTool('files', { appSessionId: A }));
     act(() => tabIn('upper', 'Files').focus());
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    expect(await menuItems()).toEqual(['Move below']);
+    expect(await groupItems()).toEqual(['Move below']);
     await user.click(screen.getByRole('menuitem', { name: 'Move below' }));
     fireEvent.contextMenu(tabIn('lower', 'Files'));
-    expect(await menuItems()).toEqual(['Move above']);
+    expect(await groupItems()).toEqual(['Move above']);
     await user.keyboard('{Escape}');
     fireEvent.contextMenu(tabIn('upper', 'Review')); // the upper group's only tab, with two groups: it can move below
-    expect(await menuItems()).toEqual(['Move below']);
+    expect(await groupItems()).toEqual(['Move below']);
     await user.keyboard('{Escape}');
   });
 });
@@ -304,8 +309,59 @@ describe('the two groups are kept', () => {
     // a relaunch: the store hydrates from what it wrote, over a column that holds nothing
     act(() => useLayout.setState({ panelBySession: new Map(), panelSurfaces: { version: 2, stacks: {}, pinnedTools: [], contexts: {} }, panelGroups: { version: 1, lower: {} } }));
     expect(sideGroups(useLayout.getState(), A)).not.toEqual(before);
-    const fake = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }), 'layout.set': undefined });
+    const fake = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }), 'layout.commit': undefined });
     await act(() => useLayout.getState().hydrate(fake.client, () => true));
     expect(sideGroups(useLayout.getState(), A)).toEqual(before);
+  });
+});
+
+// The group used last is the one the keyboard or a press was last in (its row, its header or its tool), and the one the keys
+// for "the tab in front" act on.
+describe('the group in use', () => {
+  const run = (id: 'tab.close' | 'tab.stripNext') => act(async () => runAction(id));
+  const heldBy = () => document.activeElement?.closest('[data-side-group]')?.getAttribute('data-side-group');
+  const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  beforeEach(() => offs.push(registerShellActions(fakeClient({}).client)));
+  // Two tabs above and two below, each a tool with a field, in the region the shell gives them.
+  function twoAndTwo() {
+    const field = (id: string) => probeTool(id, { title: id, render: ({ state }: { state: ProbeState }) => <input aria-label={state.id} /> }).tool;
+    register(field('review'), field('files'));
+    render(<section id="region-panel"><TestHost /></section>);
+    const add = (toolId: string, name: 'upper' | 'lower') => {
+      let id = '';
+      act(() => void (id = panelHost.addTool(toolId, { appSessionId: A })));
+      act(() => useLayout.getState().moveSurfaceTab(A, id, name));
+      return id;
+    };
+    return { upper: [add('review', 'upper'), add('review', 'upper')], lower: [add('files', 'lower'), add('files', 'lower')] };
+  }
+
+  it('⌘W and the strip’s step go to the group whose tool, or whose row, has the keyboard', async () => {
+    const { upper, lower } = twoAndTwo();
+    act(() => screen.getByLabelText(lower[1]!).focus());
+    await run('tab.stripNext');
+    expect(inView()).toEqual([upper[1], lower[0]]);
+    await frame();
+    expect(heldBy()).toBe('lower');
+    await run('tab.close');
+    expect(sideGroups(useLayout.getState(), A).lower?.tabs.map((tab) => tab.id)).toEqual([lower[1]]);
+    await run('tab.stripNext'); // one tab there: nothing to step to, and the other group stays as it is
+    expect(inView()).toEqual([upper[1], lower[1]]);
+    act(() => within(group('upper')!).getAllByRole('tab')[1]!.focus()); // the row alone
+    await run('tab.stripNext');
+    expect(inView()).toEqual([upper[0], lower[1]]);
+    await frame();
+    expect(heldBy()).toBe('upper');
+  });
+
+  it('a tab brought forward below makes the lower group the one in use; a closed column has none, and ⌘W leaves its tabs', async () => {
+    const { upper, lower } = twoAndTwo();
+    act(() => useLayout.getState().activateTab(lower[0]!));
+    expect(useLayout.getState().focusedGroup).toBe('lower');
+    expect(frontIn(useLayout.getState(), 'side')?.id).toBe(lower[0]);
+    act(() => useLayout.getState().setPanel({ collapsed: true }));
+    expect(frontIn(useLayout.getState(), 'side')).toBeNull();
+    await run('tab.close');
+    expect(useLayout.getState().effectivePanelTabs(A).map((tab) => tab.id).sort()).toEqual([...upper, ...lower].sort());
   });
 });

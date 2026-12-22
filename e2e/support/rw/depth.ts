@@ -7,6 +7,7 @@ import { row as sessionRow, until } from './app-session';
 import type { Executor } from '../../../test/support/rw/observation';
 import { absenceProof, checkout, depthExecutor, depthProbe } from '../../../test/support/rw/depth';
 import { depthHost, type DepthRequest, type DepthReply } from '../../../test/support/rw/depth-paired';
+import { oneStrip } from '../chat';
 import { activeMainTab, mainTab, openSurface, surface, surfaceRow } from '../shell';
 import { menu } from '../menu';
 import { projectLine, projectRow, showProjectList } from '../sidebar';
@@ -97,7 +98,18 @@ async function probe(n:Depth,kind:string) {
   }
   if (!scene && kind==='diff' && reply.ok && api.workspace===false) {
     // A local path-only Git RPC exists. The reference Review surface, in
-    // contrast, is explicitly disabled on a tab without a session.
+    // contrast, is explicitly disabled where no session is shown: on a
+    // tab without one in an older build's strip, else in the home space.
+    if (!await oneStrip(page)) {
+      await until(()=>page.evaluate(async()=>{
+        const held = await window.maws.invoke('layout.get',{key:'spaces'});
+        if (!held.ok || !held.value.value) return false;
+        const value = {...held.value.value as object,shown:null,recent:[]};
+        return (await window.maws.invoke('layout.set',{key:'spaces',value})).ok;
+      }));
+      await page.reload();
+      await page.locator('[data-region="main"]').waitFor();
+    }
     await menu(app,'diagnostics.open');
     await until(async()=>await mainTab(page,'Diagnostics').getAttribute('aria-selected')==='true');
     let review = surfaceRow(page).getByRole('button',{name:'Review',exact:true});

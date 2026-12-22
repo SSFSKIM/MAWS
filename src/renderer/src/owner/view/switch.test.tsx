@@ -15,6 +15,7 @@ import { resetShellStores } from '../../test-support/shell-stores';
 import { builder } from '../../transcript/model/test-events';
 import { MOD_DRAWS_NOTICE } from './copy';
 import { toggleView, ViewSwitch } from './Switch';
+import { showing } from '../../test-support/spaces';
 
 const APP = 'app-switch' as AppSessionId;
 type Scene = { lane: boolean; message: boolean; modDraws?: boolean };
@@ -82,7 +83,7 @@ describe('the switch', () => {
 
 describe('the action "Toggle report and transcript"', () => {
   it('switches the focused pane’s session between its two views while its lane is on, and does nothing otherwise', async () => {
-    act(() => useLayout.setState({ main: mainShowing(APP) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(APP)) }));
     await withSession({ lane: true, message: true });
     act(() => toggleView());
     expect(viewOf()).toBe('transcript');
@@ -96,7 +97,7 @@ describe('the action "Toggle report and transcript"', () => {
   // UX wave U2b (M5, "the action's notice"; decision 20): where the mod draws the view, the switch is the mod's, above
   // the composer; the action changes nothing of the tab's and says so, once however often it is pressed.
   it('in a session the mod draws, changes nothing and says in one notice where the mod’s switch is', async () => {
-    act(() => useLayout.setState({ main: mainShowing(APP) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(APP)) }));
     useNotices.setState({ notices: [] });
     await withSession({ lane: true, message: true, modDraws: true });
     const before = viewOf();

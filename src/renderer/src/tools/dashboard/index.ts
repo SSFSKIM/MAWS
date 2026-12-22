@@ -4,7 +4,6 @@
 import type { MachineRef } from '@shared/machine/ref';
 import { registerArtifactEditor } from '../../artifacts/registry';
 import { documentWindowDeps } from '../document';
-import { handCommentCardOver } from '../document/comments'; // P4-B3
 import type { DocumentTabDeps } from '../document/tab-state';
 import { DashboardMain, DashboardPanel } from './DashboardPanel';
 import { dashboardLiveDeps } from './live-start'; // E3 M3: the owner's Start for a live query
@@ -17,6 +16,7 @@ export function registerDashboardEditor(deps: (machine: MachineRef) => DocumentT
     Main: DashboardMain,
     createState: (target) => new DashboardTabState(target, deps(target.machine), dashboardLiveDeps), // E3 M3
     dispose: (state) => state.dispose(),
-    handOver: (from, to) => handCommentCardOver(from.document.artifactId, from.document.commentHostId, to.document.commentHostId), // P4-B3 (Decision Log 39)
+    unsaved: (state) => state.document.unsaved(),
+    take: (state, from) => state.document.take(from.document),
   });
 }

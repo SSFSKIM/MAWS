@@ -12,7 +12,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
-import { tabId } from '@shared/ipc/schema/layout';
 import { editRowOf } from '../../composer/resubmit-seam'; // P2-F F-C1
 import type { HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import { sendToSession } from '../../session/controls/controls-for'; // P5 O9 M4
@@ -24,8 +23,8 @@ import { QuietSpinner } from '../../ui/spinner';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { toast } from '../../stores/notices';
-import { isOpen } from '../../stores/layout-model';
 import { useSessions } from '../../stores/sessions';
+import { chatId, placeOfTab, shownKey } from '../../stores/spaces';
 import { TranscriptSlot, useTranscriptStore } from '../../transcript';
 import type { TranscriptActions } from '../../transcript/view/context';
 import { registeredActions } from '../../transcript/view/registry';
@@ -51,7 +50,7 @@ interface Props {
 
 // The thread drawn somewhere else, or the card's own buttons sending it there: the card closes, the thread goes on.
 export const openThreadAsTab = (serial: number, child: AppSessionId) => {
-  useLayout.getState().openTab({ kind: 'session', appSessionId: child });
+  useLayout.getState().openSession(child, { here: true });
   closeCard(serial);
 };
 const openThreadInSidePane = (serial: number, parent: AppSessionId, child: AppSessionId) => {
@@ -71,12 +70,12 @@ export function CardThread({ card, child, echo, frame, visible, mode }: Props) {
     return entry !== undefined && start !== null && start < entry.rows.length;
   });
 
-  // one place draws a session with an input: the Side pane drawing this thread, or a main tab of it, closes the card
-  const inMain = useLayout((s) => isOpen(s.main, tabId({ kind: 'session', appSessionId: child })));
+  // one place draws a session with an input: the Side pane drawing this thread, or a tab of it, closes the card
+  const inTab = useLayout((s) => placeOfTab(s, shownKey(s), chatId(child)) !== null);
   const inSidePane = useSidePane((s) => hostedInSidePane(child, s));
   useEffect(() => {
-    if (inMain || inSidePane) closeCard(serial);
-  }, [inMain, inSidePane, serial]);
+    if (inTab || inSidePane) closeCard(serial);
+  }, [inTab, inSidePane, serial]);
 
   useEffect(() => {
     if (!visible) return;

@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS, type PanelTabRef, storedMain } from '@shared/ipc/schema/layout';
-import { createLayoutStore, persistLayout, useLayout } from '../stores/layout';
+import { createLayoutStore, persistLayout, registerElsewhere, storedLayout, useLayout } from '../stores/layout';
 import { activeTab } from '../stores/layout-model';
 import { useSessions } from '../stores/sessions';
 import {
@@ -12,7 +12,6 @@ import {
   heldBridge,
   hydrateHeld,
   mainShowing,
-  onChangeCalls,
   panelOf,
   persisted,
   pinIds,
@@ -24,14 +23,14 @@ import {
   TestHost,
 } from '../test-support/panel';
 import type { PanelTool } from './tool';
-import { connectPanelHost, instanceOf, panelHost, pendingAdds, registerPanelTool, restoredLogIds, togglePinned, usePanelHost } from './host';
+import { connectPanelHost, instanceOf, panelHost, pendingAdds, registerPanelTool, togglePinned, usePanelHost } from './host';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import { editorHostOf, registerEditorHost } from './editor-host'; // P3-G
 
 const cleanups: (() => void)[] = [];
 const connect = () => cleanups.push(connectPanelHost());
 const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
-const show = (id: AppSessionId | null) => act(() => useLayout.setState({ main: id ? mainShowing(id) : LAYOUT_DEFAULTS.main }));
+const show = (id: AppSessionId | null) => act(() => useLayout.getState().goTo(id));
 const register = (...tools: PanelTool<ProbeState, unknown>[]) => tools.map((t) => registerPanelTool(t));
 beforeEach(() => resetPanelStores());
 afterEach(() => {
@@ -264,15 +263,16 @@ describe('panel host registry and instances', () => {
     expect(screen.queryByTestId(`body:${quiet}`)).toBeNull();
   });
 
-  it('connected after hydration (an HMR reload of the module), captures the restored Log set, once', () => {
+  it('connected after hydration (an HMR reload of the module), drops the restored Logs, once', () => {
     register(probeTool('log', { pinnable: false }).tool, probeTool('t').tool);
     useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('log:aaaaaaaa'), ref('t:aaaaaaaa')], activeTabId: null }]]) });
     connect();
-    expect([...restoredLogIds()]).toEqual(['log:aaaaaaaa']);
+    expect(panelOf(A)!.tabs).toEqual([ref('t:aaaaaaaa')]);
     cleanups.pop()!();
-    act(() => void panelHost.addTool('log', { appSessionId: A, activate: false })); // opened in this launch
+    let opened = '';
+    act(() => void (opened = panelHost.addTool('log', { appSessionId: A, activate: false }))); // opened in this launch
     connect();
-    expect([...restoredLogIds()]).toEqual(['log:aaaaaaaa']);
+    expect(panelOf(A)!.tabs).toEqual([ref('t:aaaaaaaa'), ref(opened)]);
   });
 });
 
@@ -359,6 +359,7 @@ describe('panel host transitions', () => {
 
   it('a single-instance addTool re-targets the tab in the target’s list or the pins, never one in another session’s list', () => {
     const { tool, probe } = probeTool('s', { multiInstance: false });
+    connect();
     register(tool);
     const a = panelHost.addTool('s', { appSessionId: A, params: 1, activate: false });
     expect(panelHost.addTool('s', { appSessionId: A, params: 2, activate: false })).toBe(a);
@@ -367,6 +368,9 @@ describe('panel host transitions', () => {
     expect(b).not.toBe(a);
     const pin = panelHost.addTool('s', { appSessionId: C, pin: true, activate: false });
     expect(panelHost.addTool('s', { appSessionId: C, params: 4, activate: false })).toBe(pin);
+    // Session tabs, Binding 6: a request for C through a tool shown in every session applies when C is shown
+    expect(probe.opens).toEqual([{ id: a, params: 2 }]);
+    show(C);
     expect(probe.opens).toEqual([
       { id: a, params: 2 },
       { id: pin, params: 4 },
@@ -400,8 +404,12 @@ describe('panel host transitions', () => {
     act(() => void expect(panelHost.addTool('s', { appSessionId: C, params: 'p2' })).toBe('s:cccccccc'));
     expect(probe.created.at(-1)).toEqual(expect.objectContaining({ appSessionId: C, instanceId: 's:cccccccc', params: undefined, restored: true }));
     expect(probe.opens.at(-1)).toEqual({ id: 's:cccccccc', params: 'p2' });
-    expect(spies.openSession.mock.calls).toEqual([[C]]);
+    // Session tabs, Binding 6: it is in view in C's space, which is not brought forward
+    expect(spies.openSession).not.toHaveBeenCalled();
+    expect(useLayout.getState().shown).toBe(A);
     expect(panelOf(C)!.activeTabId).toBe('s:cccccccc');
+    expect(screen.queryByTestId('body:s:cccccccc')).toBeNull();
+    show(C);
     expect(screen.getByTestId('body:s:cccccccc')).toBeTruthy();
     show(B);
     expect(probe.created).toHaveLength(2); // showing the sessions creates no second instance
@@ -429,7 +437,7 @@ describe('panel host transitions', () => {
     expect(probe.opens.at(-1)).toEqual({ id: 's:bbbbbbbb', params: 'p' });
   });
 
-  it('activate: false writes a target not shown through updatePanelTabs with the pins passed through, and switches nothing', () => {
+  it('activate: false adds to a target not shown with the pins kept, and switches nothing', () => {
     register(probeTool('t').tool);
     useLayout.setState({ panelPinned: [ref('t:pin00000', true)] });
     render(<TestHost />);
@@ -437,11 +445,6 @@ describe('panel host transitions', () => {
     const main = useLayout.getState().main;
     let id = '';
     act(() => void (id = panelHost.addTool('t', { appSessionId: B, activate: false })));
-    expect(spies.updatePanelTabs).toHaveBeenCalledTimes(1);
-    const [target, fn, opts] = spies.updatePanelTabs.mock.calls[0];
-    expect(target).toBe(B);
-    expect(fn([ref('t:pin00000', true)])).toEqual([ref('t:pin00000', true), { id, toolId: 't', pinned: false }]);
-    expect(opts).toBeUndefined();
     expect(useLayout.getState().main).toBe(main);
     expect(spies.openSession).not.toHaveBeenCalled();
     expect(pinIds()).toEqual(['t:pin00000']);
@@ -449,35 +452,101 @@ describe('panel host transitions', () => {
     expect(panelOf(A)).toBeUndefined();
   });
 
-  it('activate for a target not shown writes the new tab selected in its list, then opens the session once', () => {
+  // Session tabs, Binding 6 (X5's activation rule as amended): the host opened the target's session before
+  it('activate for a target not shown puts the new tab in view in that session’s space, brings nothing forward and says where it went', () => {
+    connect();
     register(probeTool('t').tool);
     render(<TestHost />);
-    const spies = spyLayout();
+    act(() => useLayout.getState().setPanel({ collapsed: true }));
+    const { main, regions } = useLayout.getState();
+    const told: AppSessionId[] = [];
+    cleanups.push(registerElsewhere((session) => told.push(session)));
     let id = '';
     act(() => void (id = panelHost.addTool('t', { appSessionId: B })));
-    expect(spies.openSession.mock.calls).toEqual([[B]]);
-    const write = spies.updatePanelTabs.mock.calls.findIndex(([target]) => target === B);
-    expect(spies.updatePanelTabs.mock.invocationCallOrder[write]).toBeLessThan(spies.openSession.mock.invocationCallOrder[0]);
+    expect(useLayout.getState()).toMatchObject({ shown: A, main, regions });
+    expect(told).toEqual([B]);
     expect(panelOf(B)!.activeTabId).toBe(id);
-    expect(screen.getByTestId(`body:${id}`).textContent).toContain(`t · ${B} · unpinned · visible · focus 1`);
+    expect(screen.queryByTestId(`body:${id}`)).toBeNull();
+    expect(usePanelHost.getState().focus[id], 'the keyboard stays with what is on screen').toBeUndefined();
+    show(B);
+    expect(useLayout.getState().regions.panel.collapsed).toBe(false);
+    expect(screen.getByTestId(`body:${id}`).textContent).toContain(`t · ${B} · unpinned · visible`);
   });
 
-  it('a synchronous reaction to the session switch that adds the same single-instance tool finds the new tab', () => {
+  it('says where nothing went that is on screen, was not brought into view or was not the person’s', () => {
+    register(probeTool('t').tool);
+    const told: AppSessionId[] = [];
+    cleanups.push(registerElsewhere((session) => told.push(session)));
+    panelHost.addTool('t', { appSessionId: A });
+    panelHost.addTool('t', { appSessionId: B, activate: false });
+    panelHost.addTool('t', { appSessionId: B, asked: 'agent' });
+    expect(told).toEqual([]);
+  });
+
+  it('a synchronous reaction to the add that adds the same single-instance tool finds the new tab', () => {
     const { tool, probe } = probeTool('s', { multiInstance: false });
     register(tool);
     render(<TestHost />);
     const reacted: string[] = [];
     const off = useLayout.subscribe((state, before) => {
-      if (state.main === before.main || reacted.length > 0) return;
+      if (state.panelBySession === before.panelBySession) return;
+      off(); // once: the add it makes changes the lists too
       reacted.push(panelHost.addTool('s', { appSessionId: B, params: 'again' }));
     });
     let id = '';
     act(() => void (id = panelHost.addTool('s', { appSessionId: B, params: 'first' })));
-    off();
     expect(reacted).toEqual([id]);
     expect(panelOf(B)!.tabs.map((t) => t.id)).toEqual([id]);
     expect(probe.created).toHaveLength(1);
     expect(probe.opens).toEqual([{ id, params: 'again' }]);
+  });
+
+  // Session tabs: tabs of one tool are told apart by a number, the lowest free one as the tab comes, kept wherever it goes
+  it('numbers a tool’s tabs by space, keeps the number through a move, and frees it as the tab closes', async () => {
+    connect();
+    register(probeTool('t').tool, probeTool('u').tool);
+    const numbers = (...ids: string[]) => ids.map((id) => usePanelHost.getState().numbers[id]);
+    const add = (toolId: string, appSessionId: AppSessionId) => panelHost.addTool(toolId, { appSessionId });
+    const [one, two, three] = [add('t', A), add('t', A), add('t', A)];
+    const other = add('u', A);
+    const elsewhere = add('t', B);
+    expect(numbers(one, two, three, other, elsewhere)).toEqual([1, 2, 3, 1, 1]);
+    useLayout.getState().moveTo(two, { place: 'main' });
+    expect(numbers(one, two, three)).toEqual([1, 2, 3]);
+    await panelHost.closeTab(one);
+    expect(numbers(two, three)).toEqual([2, 3]);
+    expect(numbers(add('t', A))).toEqual([1]);
+  });
+
+  // Session tabs, Binding 1: what keeps an instance is that some space holds its tab, in either place, shown or not
+  it('a tab moved to the main area and back, and its space left, keeps its instance; nothing of it is asked or disposed', () => {
+    connect();
+    const { tool, probe } = probeTool('t');
+    register(tool);
+    render(<TestHost />);
+    let id = '';
+    act(() => void (id = panelHost.addTool('t', { appSessionId: A })));
+    const instance = instanceOf(id);
+    act(() => void useLayout.getState().moveTo(id, { place: 'main' }));
+    show(B);
+    show(A);
+    act(() => void useLayout.getState().moveTo(id, { place: 'side' }));
+    expect(instanceOf(id)).toBe(instance);
+    expect(probe.created).toHaveLength(1);
+    expect([probe.beforeClose, probe.disposed]).toEqual([[], []]);
+    expect(useLayout.getState().main.closedTabs).toEqual([]);
+  });
+
+  it('selecting a tab that stands in the main area brings it forward there, and leaves the sidebar as it is', () => {
+    connect();
+    register(probeTool('t').tool);
+    let id = '';
+    act(() => void (id = panelHost.addTool('t', { appSessionId: A, at: { place: 'main' }, activate: false })));
+    act(() => useLayout.getState().setPanel({ collapsed: true }));
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${A}`);
+    act(() => panelHost.selectTab(id));
+    expect(activeTab(useLayout.getState().main)?.id).toBe(id);
+    expect(useLayout.getState().regions.panel.collapsed).toBe(true);
   });
 
   describe('the hydration barrier', () => {
@@ -514,30 +583,26 @@ describe('panel host transitions', () => {
       expect(pendingAdds()).toEqual([]);
     });
 
-    // UX wave U7b (M6, decision 5; Interfaces §F, "Not the person's act"): who asked travels with a queued add, so an
-    // agent's add applied at the barrier brings its session to the front of the strip behind a page or the Settings
-    // dialog the person opened meanwhile, and closes neither; the person's own add closes them, as any act that shows a
-    // tab does.
+    // UX wave U7b (M6, decision 5; Interfaces §F, "Not the person's act"), as session tabs change it (Binding 6): an add
+    // for a session not shown brings it forward for nobody, so a page or the Settings dialog the person opened meanwhile
+    // stays, whoever asked.
     describe.each([
       ['a page', () => useLayout.getState().openDestination({ kind: 'projects' }), () => useLayout.getState().destination],
       ['the Settings dialog', () => useLayout.getState().openSettings(), () => useLayout.getState().settings],
     ] as const)('with %s opened while an add waits', (_, open, opened) => {
-      for (const asked of ['agent', undefined] as const) {
-        it(asked === 'agent' ? 'an agent’s add brings its session to the front and leaves it open' : 'the person’s add closes it', async () => {
-          connect();
-          register(probeTool('t').tool);
-          const bridge = heldBridge(persisted({}));
-          let id = '';
-          await hydrateHeld(bridge, () => {
-            id = panelHost.addTool('t', { appSessionId: B, activate: true, asked });
-            open();
-          });
-          expect(panelOf(B)!.tabs.map((tab) => tab.id)).toContain(id);
-          expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${B}`);
-          if (asked === 'agent') expect(opened()).not.toBeNull();
-          else expect(opened()).toBeNull();
+      it.each([['an agent’s', 'agent'], ['the person’s', undefined]] as const)('%s add for another session lands in its space and leaves it open', async (_who, asked) => {
+        connect();
+        register(probeTool('t').tool);
+        const bridge = heldBridge(persisted({}));
+        let id = '';
+        await hydrateHeld(bridge, () => {
+          id = panelHost.addTool('t', { appSessionId: B, activate: true, asked });
+          open();
         });
-      }
+        expect(panelOf(B)).toMatchObject({ tabs: [ref(id)], activeTabId: id });
+        expect(useLayout.getState().shown).toBe(A);
+        expect(opened()).not.toBeNull();
+      });
     });
 
     it('with persistence subscribed before the host, a pending pinned add is written at the barrier and restores into a fresh store', async () => {
@@ -575,7 +640,7 @@ describe('panel host transitions', () => {
       expect(panelOf(A)!.tabs).toEqual([ref(one)]);
     });
 
-    it('a pending singleton pin shares its id with a later call from another session, whose params and activation apply at the barrier', async () => {
+    it('a pending singleton pin shares its id with a later call from another session, whose params and activation apply when that session is shown', async () => {
       connect();
       const { tool, probe } = probeTool('session-info', { multiInstance: false });
       register(tool);
@@ -588,8 +653,10 @@ describe('panel host transitions', () => {
       });
       expect(pinIds()).toEqual([id]);
       expect(probe.created).toEqual([expect.objectContaining({ instanceId: id, params: undefined })]);
+      expect(spies.openSession).not.toHaveBeenCalled();
+      expect(probe.opens, 'nothing A shows changes (session tabs, Binding 6)').toEqual([]);
+      show(B);
       expect(probe.opens).toEqual([{ id, params: 'p' }]);
-      expect(spies.openSession.mock.calls).toEqual([[B]]);
       expect(panelOf(B)!.activeTabId).toBe(id);
     });
 
@@ -617,49 +684,43 @@ describe('panel host transitions', () => {
       expect(pendingAdds()).toEqual([]);
     });
 
-    it('prunes restored log refs once, through one onChange, when their list is first shown, and keeps a log opened after the barrier', async () => {
+    it('drops every restored Log before anything is drawn, and keeps one opened after the barrier', async () => {
       connect();
       const log = probeTool('log', { pinnable: false });
-      const t = probeTool('t');
-      register(log.tool, t.tool);
+      register(log.tool, probeTool('t').tool);
       const bridge = heldBridge(
         persisted({
           [`panel.${A}`]: { tabs: [ref('log:aaaaaaaa'), ref('t:aaaaaaaa'), ref('log:bbbbbbbb')], activeTabId: 'log:aaaaaaaa' },
           [`panel.${B}`]: { tabs: [ref('log:cccccccc')], activeTabId: null },
-          [`panel.${C}`]: { tabs: [ref('t:cccccccc')], activeTabId: null },
         }),
       );
       await hydrateHeld(bridge);
-      expect([...restoredLogIds()].sort()).toEqual(['log:aaaaaaaa', 'log:bbbbbbbb', 'log:cccccccc']);
+      expect(panelOf(A)).toEqual({ tabs: [ref('t:aaaaaaaa')], activeTabId: 't:aaaaaaaa' }); // the view goes to its neighbour
+      expect(panelOf(B)).toEqual({ tabs: [], activeTabId: null });
       render(<TestHost />);
-      expect(onChangeCalls.map(({ appSessionId, next }) => [appSessionId, next.tabs])).toEqual([[A, [ref('t:aaaaaaaa')]]]);
-      expect(panelOf(A)!.activeTabId).toBe('t:aaaaaaaa'); // the store's repair moved the view off the pruned Log
-      expect(screen.queryByRole('tab', { name: /log/ })).toBeNull();
-      expect(panelOf(B)!.tabs).toEqual([ref('log:cccccccc')]); // not shown yet
       expect(log.probe.created).toEqual([]);
-      show(C);
-      expect(onChangeCalls).toHaveLength(1); // C held no restored log
-      show(B);
-      expect(onChangeCalls.at(-1)).toMatchObject({ appSessionId: B, next: { tabs: [] } });
-      expect(panelOf(B)!.activeTabId).toBeNull();
-      expect(restoredLogIds().size).toBe(0);
 
-      show(A);
       let fresh = '';
       act(() => void (fresh = panelHost.addTool('log', { appSessionId: A })));
-      act(() => panelHost.showSummary());
-      act(() => panelHost.selectTab(fresh));
       show(B);
       show(A);
-      act(() => useLayout.getState().setPanel({ collapsed: true }));
-      act(() => useLayout.getState().setPanel({ collapsed: false }));
       expect(panelOf(A)!.tabs.map((r) => r.id)).toEqual(['t:aaaaaaaa', fresh]);
       expect(log.probe.created.map((i) => i.instanceId)).toEqual([fresh]);
       expect(log.probe.disposed).toEqual([]);
       expect(screen.getByTestId(`body:${fresh}`)).toBeTruthy();
     });
 
-    it('a restored pinned log that B selected, pruned when A is first shown, moves A’s and B’s view to its neighbour with no write of B’s list', async () => {
+    it('drops a restored Log that was in front in the main area: the chat is, and nothing is left to reopen', async () => {
+      connect();
+      register(probeTool('log', { pinnable: false }).tool);
+      const inMain = { id: 'log:aaaaaaaa', kind: 'tool', toolId: 'log', pinned: false } as const;
+      useLayout.setState({ main: { ...mainShowing(A), panes: [{ tabs: [...mainShowing(A).panes[0].tabs, inMain], activeTabId: inMain.id }] } });
+      act(() => useLayout.setState({ hydrated: true })); // as hydration lands its state
+      expect(useLayout.getState().main.panes[0]).toEqual(mainShowing(A).panes[0]);
+      expect(useLayout.getState().main.closedTabs).toEqual([]);
+    });
+
+    it('a restored pinned Log goes from every session, whose view moves to its neighbour', async () => {
       connect();
       register(probeTool('log', { pinnable: false }).tool, probeTool('t').tool);
       const bridge = heldBridge(
@@ -670,13 +731,61 @@ describe('panel host transitions', () => {
         }),
       );
       await hydrateHeld(bridge);
-      const spies = spyLayout();
-      render(<TestHost />);
-      expect(onChangeCalls.map(({ appSessionId, next }) => [appSessionId, next.tabs])).toEqual([[A, [ref('t:pin00000', true), ref('t:aaaaaaaa')]]]);
-      expect(spies.updatePanelTabs).not.toHaveBeenCalled(); // UX wave U8b (M1, decision 5): the store repairs every scope
       expect(panelOf(A)!.activeTabId).toBe('t:pin00000');
       expect(panelOf(B)!.activeTabId).toBe('t:pin00000');
       expect(pinIds()).toEqual(['t:pin00000']);
+    });
+
+    // Binding 6: a request for B through a tool shown in every session changes nothing A shows, and applies when B is shown.
+    it('a pending add for B that lands on a restored pin waits for B: A’s view starts as it was stored, and B’s opens follow in order', async () => {
+      connect();
+      const { tool, probe } = probeTool('session-info', { multiInstance: false });
+      register(tool);
+      const bridge = heldBridge(persisted({ 'panel.pinned': [ref('session-info:restored', true)] }));
+      let id = '';
+      await hydrateHeld(bridge, () => {
+        id = panelHost.addTool('session-info', { appSessionId: B, params: 'p1' });
+        panelHost.addTool('session-info', { appSessionId: B, params: 'p2' });
+      });
+      expect(pinIds()).toEqual(['session-info:restored']);
+      expect(probe.created).toEqual([]);
+      render(<TestHost />);
+      expect(probe.created.map((init) => [init.appSessionId, init.params])).toEqual([[A, undefined]]);
+      expect(probe.opens).toEqual([]);
+      show(B);
+      expect(probe.opens.map(({ params }) => params)).toEqual(['p1', 'p2']);
+      expect(panelOf(B)!.activeTabId).toBe('session-info:restored');
+      await act(async () => void expect(await panelHost.closeTab(id)).toBe(true));
+      expect(pinIds()).toEqual([]);
+    });
+
+    it('a request waiting for B reaches the tab that takes the restored pin’s place for A', async () => {
+      connect();
+      const { tool, probe } = probeTool('session-info', { multiInstance: false });
+      register(tool);
+      const bridge = heldBridge(persisted({ 'panel.pinned': [ref('session-info:restored', true)] }));
+      let own = '';
+      await hydrateHeld(bridge, () => {
+        panelHost.addTool('session-info', { appSessionId: B, params: 'for B' });
+        own = panelHost.addTool('session-info', { appSessionId: A, params: 'for A', activate: false });
+      });
+      expect(pinIds()).toEqual([own]);
+      expect(probe.created).toEqual([expect.objectContaining({ instanceId: own, params: 'for A' })]);
+      show(B);
+      expect(probe.opens).toEqual([{ id: own, params: 'for B' }]);
+    });
+
+    it('a request for B through a restored pin nothing has drawn is made as B is shown', async () => {
+      connect();
+      const { tool, probe } = probeTool('session-info', { multiInstance: false });
+      register(tool);
+      await hydrateHeld(heldBridge(persisted({ 'panel.pinned': [ref('session-info:restored', true)] })));
+      act(() => useLayout.getState().setPanel({ collapsed: true }));
+      act(() => void panelHost.addTool('session-info', { appSessionId: B, params: 'p' }));
+      expect(probe.created).toEqual([]);
+      show(B);
+      expect(probe.created).toEqual([expect.objectContaining({ appSessionId: B, instanceId: 'session-info:restored', restored: true })]);
+      expect(probe.opens).toEqual([{ id: 'session-info:restored', params: 'p' }]);
     });
 
     it('a pending singleton replacing a restored pinned ref moves A’s, B’s and the no-session selection to the new id, activating nothing', async () => {
@@ -689,9 +798,9 @@ describe('panel host transitions', () => {
           [`panel.${A}`]: { tabs: [], activeTabId: 'session-info:restored' },
           [`panel.${B}`]: { tabs: [ref('t:bbbbbbbb')], activeTabId: 'session-info:restored' },
           [`panel.${C}`]: { tabs: [], activeTabId: 't:pin00000' },
+          'panelTools.activeNoSession': { version: 1, activeTabId: 'session-info:restored' }, // selected in the home space before the relaunch
         }),
       );
-      useLayout.setState({ panelActiveNoSession: 'session-info:restored' }); // as a pin selected on the Overview before the relaunch
       const spies = spyLayout();
       let id = '';
       await hydrateHeld(bridge, () => void (id = panelHost.addTool('session-info', { appSessionId: A, params: 'p', activate: false })));
@@ -738,7 +847,10 @@ describe('panel host transitions', () => {
       });
       expect(pinIds()).toEqual([first]);
       expect(probe.created).toEqual([expect.objectContaining({ instanceId: first, params: 'p1' })]);
+      expect(probe.opens).toEqual([]); // for B, through the one instance every session shows: it waits for B (Binding 6)
+      show(B);
       expect(probe.opens).toEqual([{ id: first, params: 'p2' }]);
+      show(A);
       act(() => panelHost.selectTab(second));
       expect(panelOf(A)!.activeTabId).toBe(first);
       await act(async () => void expect(await panelHost.closeTab(second)).toBe(true));
@@ -815,7 +927,8 @@ describe('panel host transitions', () => {
           act(() => off());
           await settle();
         }
-        expect([...useLayout.getState().panelBySession.keys()]).toEqual([B]);
+        expect(panelOf(A)?.tabs ?? []).toEqual([]);
+        expect(storedLayout(useLayout.getState()).get(`panel.${A}`) ?? null).toBeNull(); // no list of A's is stored
         expect(spies.updatePanelTabs.mock.calls.filter(([target]) => target === B)).toEqual([]); // the store's repair
         expect(panelOf(B)!.activeTabId).toBe('q:pin00001');
         expect(pinIds()).toEqual(['q:pin00001']);

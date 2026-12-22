@@ -641,7 +641,8 @@ test('channel: ⌘K lists "<project> · channel" with what waits in it and opens
       await expect(channel).toBeVisible();
       await expect(channelTabs).toHaveCount(1);
 
-      // A session of the project in front, then View › Project channel by its id: the open tab comes forward.
+      // A session of the project in front, in its own space (session tabs, Binding 5), then View › Project channel by its id:
+      // the channel opens as a tab there, one tab of it in the row.
       await search(TITLES[1]);
       await expect(palette.getByRole('group', { name: 'Sessions' }).getByRole('option')).toHaveCount(1);
       await page.keyboard.press('Enter');

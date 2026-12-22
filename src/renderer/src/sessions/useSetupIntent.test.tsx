@@ -17,7 +17,7 @@ import { useSessions } from '../stores/sessions';
 import { hostStatus } from '../test-support/host-status';
 import { health, ID, intent, MESSAGE, putIntent, REPO, resetSetupStore, trustState } from '../test-support/setup-intents';
 import { resetShellStores } from '../test-support/shell-stores';
-import { beforeCloseUnstarted, unstartedReplaceVerdict } from './setup-actions';
+import { beforeCloseUnstarted, isBlankChat } from './setup-actions';
 import { closeDialog, useDialogs } from './dialogs';
 import { connectSessions, createUnstartedSession, retainsTab, unstartedTitle } from './connect';
 import { resetRemoteSpawn, useRemoteSpawn } from './remote-spawn';
@@ -484,22 +484,24 @@ describe('close guard', () => {
   });
 });
 
-// E11 F2b (plan 2.5): what opening another session in the unstarted tab's place costs, answered without asking
-describe('replace verdict', () => {
-  it('a blank chat is replaced (null), a draft or a held first message is set aside, a start in flight keeps the tab, a started session is not its business', () => {
+// Session tabs (2026-12-22): what ⌘W discards without asking. Going to another session leaves a chat its space, so
+// nothing else asks this.
+describe('a blank chat', () => {
+  it('is one with nothing typed and nothing held; not one with a draft, a held first message or a start in flight, nor a started session', () => {
     withMain();
     putIntent(pageIntent());
-    expect(unstartedReplaceVerdict(A)).toBeNull();
+    expect(isBlankChat(A)).toBe(true);
     putIntent(pageIntent({ draft: { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'half a thought' }] }] }, attachments: [], updatedAt: '2026-09-29T10:00:00.000Z' } }));
-    expect(unstartedReplaceVerdict(A)).toEqual({ aside: 'Draft kept' }) // the word cut (W34): the toast's Reopen says the way back;
+    expect(isBlankChat(A), 'a draft').toBe(false);
     expect(useDialogs.getState().open, 'nothing asked').toBeNull();
     putIntent(pageIntent({ message: MESSAGE }));
-    expect(unstartedReplaceVerdict(A)).toMatchObject({ aside: expect.any(String) });
+    expect(isBlankChat(A), 'a held first message').toBe(false);
+    putIntent(pageIntent());
     useSetup.getState().applySetup({ appSessionId: A, phase: 'launching', detail: 'Starting', outcome: null });
-    expect(unstartedReplaceVerdict(A)).toEqual({ keep: 'The new chat is starting' });
+    expect(isBlankChat(A), 'a start in flight').toBe(false);
     const other = at('22222222-2222-4222-8222-222222222222' as AppSessionId);
     useSessions.setState({ records: new Map([[other, record(other)]]) });
-    expect(unstartedReplaceVerdict(other)).toBeNull();
+    expect(isBlankChat(other), 'a started session').toBe(false);
   });
 });
 

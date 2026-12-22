@@ -77,7 +77,7 @@ describe('the boundary', () => {
   });
 
   // the review's finding 8: the tab opens bare /mcp as its MCP chooser; its argument forms run as commands
-  it('on a lane A port: bare /mcp sends nothing and names the control with Open in tab; /mcp with a verb runs', async () => {
+  it('on a lane A port: bare /mcp sends nothing and names the control with Go to session; /mcp with a verb runs', async () => {
     bridged();
     const fake = client();
     expect(await sendToPeer(peer(), '/mcp', undefined, fake.client)).toEqual({ state: 'refused', words: 'Use the mcp control', chooser: true });

@@ -39,6 +39,8 @@ import { usePolicies } from '../stores/policies';
 import { useSessions, type ListedSession } from '../stores/sessions';
 import { openInSidebar, resetShellStores } from '../test-support/shell-stores';
 import { Sidebar } from './Sidebar';
+import { SPACE_COPY } from '../shell/copy';
+import { showing } from '../test-support/spaces';
 
 const ME = 'member-me';
 const SMNS = 'smns-proj-1';
@@ -130,6 +132,7 @@ describe('the reach mark', () => {
 
 // Its opens, then what the person does with it, then the acts over the link (the UX wave, U9), then Share and Add owner
 // where the row offers them
+const LISTED_OPENS = [SPACE_COPY.goTo, SPACE_COPY.openMain]; // session tabs, 2026-12-22
 const PLACE_ITEMS = ['Snooze…⌃S', 'Complete⌃X'];
 describe('a listed lane B row’s menu order', () => {
   const actsOf = (mine: boolean) => remoteSessionActions({ lane: 'B', record: false, mine, remoteReading: true }).map((id) => SESSION_ACTIONS[id]);
@@ -138,7 +141,7 @@ describe('a listed lane B row’s menu order', () => {
     fill([mine('m', { title: 'Mine' })]);
     render(<Sidebar />);
     expect(actsOf(true)).toEqual(['Rename…', 'Fork', 'Archive']);
-    expect(within(await menuOf('Mine')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork', SHARE.menuItem, OWNER.menuItem]); // UX wave U6b-4a: Open in before Share
+    expect(within(await menuOf('Mine')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork', SHARE.menuItem, OWNER.menuItem]); // UX wave U6b-4a: Open in before Share
     await userEvent.keyboard('{Escape}');
   });
 
@@ -147,7 +150,7 @@ describe('a listed lane B row’s menu order', () => {
     act(() => usePeople.setState({ on: new Set([ORG]) }));
     render(<Sidebar />);
     expect(actsOf(false)).toEqual(['Fork']);
-    expect(within(await menuOf('Theirs')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, ...actsOf(false)]);
+    expect(within(await menuOf('Theirs')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, ...actsOf(false)]);
     await userEvent.keyboard('{Escape}');
   });
 });
@@ -166,10 +169,10 @@ describe('Share on a row', () => {
     expect(row('Mine').getAttribute('data-menu')).toBe(`session:${studio('m')}`);
     act(() => openInSidebar(machineKey(OTHER_MACHINE)));
     expect(row('No project').getAttribute('data-menu')).toBe(`session:${studio('n')}`); // UX wave U7, O-38: every listed row's menu
-    expect(within(await menuOf('No project', machineKey(OTHER_MACHINE))).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork']);
+    expect(within(await menuOf('No project', machineKey(OTHER_MACHINE))).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork']);
     await userEvent.keyboard('{Escape}');
     const menu = await menuOf('Mine');
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork', SHARE.menuItem, OWNER.menuItem]);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork', SHARE.menuItem, OWNER.menuItem]);
     fireEvent.click(within(menu).getByRole('menuitem', { name: SHARE.menuItem }));
     expect(await screen.findByRole('dialog', { name: SHARE.title })).toBeTruthy();
   });
@@ -249,7 +252,7 @@ describe('Add owner beside Share', () => {
     expect(row('Theirs').getAttribute('data-menu')).toBe(`session:${studio('t')}`);
     expect(await itemsOf('Theirs')).toEqual([]);
     // Fork is the one act over the link for a session another member owns, with no Share or Add owner
-    expect(within(await menuOf('Theirs')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Fork']);
+    expect(within(await menuOf('Theirs')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Fork']);
     await userEvent.keyboard('{Escape}');
   });
 });
@@ -259,7 +262,7 @@ describe('Share in the session header', () => {
   it("holds Share in the Toolbar's session actions for a session you own", async () => {
     const user = userEvent.setup();
     fill([mine('m', { title: 'Mine', lane: 'A', availability: 'foreign_held' })]);
-    act(() => useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [tab(studio('m'))], activeTabId: tab(studio('m')).id }] } }));
+    act(() => useLayout.setState(showing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [tab(studio('m'))], activeTabId: tab(studio('m')).id }] })));
     render(
       <QueryClientProvider client={queryClient}>
         <Toolbar />
@@ -277,7 +280,7 @@ describe('Share in the session header', () => {
   it("holds Add owner beside Share in the Toolbar's session actions", async () => {
     const user = userEvent.setup();
     fill([mine('m', { title: 'Mine', lane: 'A', availability: 'foreign_held' })]);
-    act(() => useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [tab(studio('m'))], activeTabId: tab(studio('m')).id }] } }));
+    act(() => useLayout.setState(showing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [tab(studio('m'))], activeTabId: tab(studio('m')).id }] })));
     render(
       <QueryClientProvider client={queryClient}>
         <Toolbar />

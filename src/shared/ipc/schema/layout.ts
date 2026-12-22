@@ -63,13 +63,21 @@ export const TabRefSchema = z.discriminatedUnion('kind', [
   SessionTabV3Schema, AgentTabSchema, FileTabV2Schema.extend({ machine: MachineRefSchema }), DiffTabSchema, DiagnosticsTabSchema,
   ArtifactTabV2Schema.extend({ machine: MachineRefSchema }), BrowserTabSchema, ChannelTabSchema,
 ]);
-export type TabRef = z.infer<typeof TabRefSchema>;
+/** A tab in a kind that `main.tabs` holds, which every build since version 3 reads. */
+export type MainTabRef = z.infer<typeof TabRefSchema>;
+// A tool of the right sidebar while it stands in the main area (session tabs, 2026-12-22): `id` is the tool instance's
+// (`PanelTabRef.id`), the same in either place, so a move changes the place and nothing else. Never in `main.tabs`,
+// whose older readers would drop it: a space stores it (`@shared/layout/spaces`).
+export const ToolTabSchema = z.strictObject({ id: z.string(), kind: z.literal('tool'), toolId: z.string(), pinned: z.boolean() });
+export type ToolTabRef = z.infer<typeof ToolTabSchema>;
+/** A tab of a space's main area. */
+export type TabRef = MainTabRef | ToolTabRef;
 const TabRefV2Schema = z.discriminatedUnion('kind', [
   SessionTabSchema, AgentTabSchema, FileTabV2Schema, DiffTabSchema, DiagnosticsTabSchema, ArtifactTabV2Schema, BrowserTabSchema,
 ]);
 type TabRefV2 = z.infer<typeof TabRefV2Schema>;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-export type TabTarget = DistributiveOmit<TabRef, 'id' | 'pinned'>; // what `openTab` is given
+export type TabTarget = DistributiveOmit<MainTabRef, 'id' | 'pinned'>; // what `openTab` is given
 
 // Deterministic ids: a session has at most one tab across both panes.
 export function tabId(tab: TabTarget): string {
@@ -98,9 +106,15 @@ export function tabId(tab: TabTarget): string {
 // A pane holds at least one tab, except that the only pane may be empty (W5: with the Overview out of the strip, closing
 // the last tab leaves an empty main area; `activeTabId` is '' then).
 export const PaneStateSchema = z.strictObject({ tabs: z.array(TabRefSchema), activeTabId: z.string() });
-export type PaneState = z.infer<typeof PaneStateSchema>;
+/** A pane as `main.tabs` stores it, and as the layout store holds it. */
+export type StoredPaneState = z.infer<typeof PaneStateSchema>;
+export interface PaneState { tabs: TabRef[]; activeTabId: string }
 export const PanelTabRefSchema = z.strictObject({ id: z.string(), toolId: z.string(), pinned: z.boolean() });      // X5: what C5 persists of a panel tab; C8 owns the rest
-export type PanelTabRef = z.infer<typeof PanelTabRefSchema>;
+export type StoredPanelTabRef = z.infer<typeof PanelTabRefSchema>;
+/** The `toolId` of a side tab that is a tab of the main area's kinds standing in the right sidebar; `tab` is that tab. */
+export const TAB_TOOL_ID = 'tab';
+/** A tab of the right sidebar: a tool instance, or (`tab` given) a tab of the main area's kinds, under the same id. */
+export type PanelTabRef = StoredPanelTabRef & { tab?: MainTabRef };
 
 // W11 (§5.1 as amended 2026-10-01, the owner's second look): the sidebar is Codex's flat tree, and `expandedProjects`
 // lists the project rows open in place (a project id, or `'other'` for Other sessions), remembered across launches;
@@ -200,7 +214,9 @@ const TabSetShape = {
 // `reconcileFold`). It persists as the float does, at the same downgrade cost.
 const FloatingSchema = z.strictObject({ sessionTabId: z.string(), foldedPanel: z.literal(true).optional() });
 export const TabSetSchema = z.strictObject({ ...TabSetShape, floating: FloatingSchema.optional() });
-export type TabSet = z.infer<typeof TabSetSchema>;
+export type StoredTabSet = z.infer<typeof TabSetSchema>;
+/** One or two panes of tabs, as the layout store holds them. */
+export type TabSet = Omit<StoredTabSet, 'panes'> & { panes: [PaneState] | [PaneState, PaneState] };
 const ClosedTabsSchema = z.array(TabRefSchema).max(10);
 // P5 O6 M2: version 3 holds addresses (TabRefSchema above), and so do its `sets` keys and `current` that are project ids.
 // The downgrade cost: an older build rejects version 3 and opens its default tabs, as it does for a set that floats (P4-B3).
@@ -225,7 +241,7 @@ const StoredMainV1Schema = z.strictObject({ version: z.literal(1), ...TabSetV2Sh
 export const MAIN_CARD_PREFIX = 'main:';
 function liftingWith(local: MachineRef) {
   const id = <T extends string>(bare: T): T => (bare === '' || isAddress(bare) ? bare : addressOf(local, bare));
-  const tab = (old: TabRefV2): TabRef => {
+  const tab = (old: TabRefV2): MainTabRef => {
     switch (old.kind) {
       case 'session':
       case 'agent':
@@ -269,7 +285,7 @@ function liftingWith(local: MachineRef) {
     }
   };
   const setKey = (key: TabSetKey): TabSetKey => (key === NO_PROJECT ? key : id(key));
-  const panes = <P extends PaneState[]>(old: z.infer<typeof PaneV2Schema>[], renamed: Map<string, string>): P =>
+  const panes = <P extends StoredPaneState[]>(old: z.infer<typeof PaneV2Schema>[], renamed: Map<string, string>): P =>
     old.map((pane) => {
       const tabs = pane.tabs.map((before) => {
         const after = tab(before);
@@ -278,9 +294,9 @@ function liftingWith(local: MachineRef) {
       });
       return { tabs, activeTabId: renamed.get(pane.activeTabId) ?? pane.activeTabId };
     }) as P;
-  const set = ({ floating, ...old }: z.infer<typeof TabSetV2Schema>): TabSet => {
+  const set = ({ floating, ...old }: z.infer<typeof TabSetV2Schema>): StoredTabSet => {
     const renamed = new Map<string, string>();
-    const next = { ...old, panes: panes<TabSet['panes']>(old.panes, renamed) };
+    const next = { ...old, panes: panes<StoredTabSet['panes']>(old.panes, renamed) };
     return floating === undefined ? next : { ...next, floating: { ...floating, sessionTabId: renamed.get(floating.sessionTabId) ?? floating.sessionTabId } };
   };
   return {
@@ -435,13 +451,13 @@ export const PanelSessionStateSchema = z.preprocess((value) => {
   const { tabs, renamed } = convertDeliverablesRefs(value.tabs);
   return { ...value, tabs, ...(typeof value.activeTabId === 'string' && renamed.has(value.activeTabId) ? { activeTabId: renamed.get(value.activeTabId) } : {}) };
 }, z.strictObject({ tabs: z.array(PanelTabRefSchema), activeTabId: z.string().nullable() }));   // key `panel.<appSessionId>`
-export type PanelSessionState = z.infer<typeof PanelSessionStateSchema>;
+export interface PanelSessionState { tabs: PanelTabRef[]; activeTabId: string | null }
 export const WindowStateSchema = z.strictObject({ bounds: z.strictObject({ x: z.number().int(), y: z.number().int(), width: z.number().int(), height: z.number().int() }),
                                                   maximized: z.boolean(), fullscreen: z.boolean() });              // key `window.main`, main only, never crosses IPC
 export type WindowState = z.infer<typeof WindowStateSchema>;
 
 // A set with nothing open: one empty pane (W5), which is also what a set's last tab closing leaves.
-export const EMPTY_TAB_SET: TabSet = { panes: [{ tabs: [], activeTabId: '' }], focusedPane: 0, splitRatio: 0.5 };
+export const EMPTY_TAB_SET: StoredTabSet = { panes: [{ tabs: [], activeTabId: '' }], focusedPane: 0, splitRatio: 0.5 };
 
 // ---- UX wave U13a: one strip (docs/doperpowers/specs/2026-11-12-ux-wave/U13-tabs-new-chat-groups.md, "The strip", "As
 // stored", "As read"; the U13a plan's Interfaces §A) -----------------------------------------------------------------
@@ -449,14 +465,29 @@ export const EMPTY_TAB_SET: TabSet = { panes: [{ tabs: [], activeTabId: '' }], f
 // version 3 with exactly one set, under `none` (root UC-14): a value build F (`f1852de3a`) writes itself and reads whole
 // with the schemas above, which this landing does not change.
 
-/** The strip, as the layout store holds it (section, "The strip"). */
-export type Strip = TabSet & { closedTabs: TabRef[] };
+/** A closed tab, kept for Reopen closed tab: where it stood (`pane`: in the right sidebar, 1 is the lower group; `index` in its row, null: after the tab in front), and a tool's params. */
+export interface ClosedTab { tab: TabRef; place: 'main' | 'side'; pane: 0 | 1; index: number | null; params?: unknown }
+/** The strip, as the layout store holds it: a space's main area, with the tabs closed in that space, newest last. */
+export type Strip = TabSet & { closedTabs: ClosedTab[] };
 export const EMPTY_STRIP: Strip = { ...EMPTY_TAB_SET, closedTabs: [] };
 
+// The strip without the tools standing in it, whose kind no reader of `main.tabs` knows.
+function mainKinds(strip: TabSet): StoredTabSet {
+  const kept = strip.panes.map((pane, index) => {
+    const tabs = pane.tabs.filter((tab): tab is MainTabRef => tab.kind !== 'tool');
+    return { index, tabs, activeTabId: tabs.some((tab) => tab.id === pane.activeTabId) ? pane.activeTabId : (tabs[0]?.id ?? '') };
+  }).filter((pane) => pane.tabs.length > 0);
+  const panes = kept.map(({ tabs, activeTabId }): StoredPaneState => ({ tabs, activeTabId }));
+  if (panes.length === 0) return EMPTY_TAB_SET;
+  if (panes.length === 1) return { panes: [panes[0]], focusedPane: 0, splitRatio: strip.splitRatio };
+  return { ...strip, panes: [panes[0], panes[1]] };
+}
+
 /** What `main.tabs` is written as (UC-14): version 3, `current` none, one set under none. */
-export function storedMain({ panes, focusedPane, splitRatio, floating, closedTabs }: Strip): LayoutMain {
-  const set: TabSet = floating === undefined ? { panes, focusedPane, splitRatio } : { panes, focusedPane, splitRatio, floating };
-  return { version: 3, current: NO_PROJECT, sets: { [NO_PROJECT]: set }, closedTabs };
+export function storedMain(strip: TabSet): LayoutMain {
+  const { panes, focusedPane, splitRatio, floating } = mainKinds(strip);
+  const set: StoredTabSet = floating === undefined ? { panes, focusedPane, splitRatio } : { panes, focusedPane, splitRatio, floating };
+  return { version: 3, current: NO_PROJECT, sets: { [NO_PROJECT]: set }, closedTabs: [] };
 }
 
 /**
@@ -469,17 +500,18 @@ export function storedMain({ panes, focusedPane, splitRatio, floating, closedTab
  * form's envelope, version 3 with `none` the only set and `current`, whatever its tabs (hydration writes it otherwise).
  */
 export function stripOf(stored: LayoutMain | LayoutMainV1): { strip: Strip; merged: boolean; canonical: boolean } {
+  const closed = stored.closedTabs.map((tab): ClosedTab => ({ tab, place: 'main', pane: 0, index: null }));
   if (stored.version === 1) {
-    const { panes, focusedPane, splitRatio, closedTabs } = stored;
-    return { strip: { panes, focusedPane, splitRatio, closedTabs }, merged: false, canonical: false };
+    const { panes, focusedPane, splitRatio } = stored;
+    return { strip: { panes, focusedPane, splitRatio, closedTabs: closed }, merged: false, canonical: false };
   }
   const keys = Object.keys(stored.sets) as TabSetKey[];
   const canonical = stored.current === NO_PROJECT && keys.length === 1 && keys[0] === NO_PROJECT;
   // An own key only: `current` may name an `Object.prototype` member (the key schemas admit `constructor`), and a
   // `current` that names no own set starts an empty strip.
-  const { floating, ...base } = (Object.hasOwn(stored.sets, stored.current) ? stored.sets[stored.current] : undefined) ?? EMPTY_TAB_SET;
+  const { floating, ...base }: StoredTabSet = (Object.hasOwn(stored.sets, stored.current) ? stored.sets[stored.current] : undefined) ?? EMPTY_TAB_SET;
   const held = new Set(base.panes.flatMap((pane) => pane.tabs.map((tab) => tab.id)));
-  const taken: TabRef[] = [];
+  const taken: MainTabRef[] = [];
   for (const key of keys) {
     if (key === stored.current) continue;
     for (const pane of stored.sets[key]?.panes ?? []) {
@@ -490,7 +522,7 @@ export function stripOf(stored: LayoutMain | LayoutMainV1): { strip: Strip; merg
       }
     }
   }
-  const strip: Strip = { ...base, ...(floating === undefined ? {} : { floating }), closedTabs: stored.closedTabs };
+  const strip: Strip = { ...base, ...(floating === undefined ? {} : { floating }), closedTabs: closed };
   if (taken.length === 0) return { strip, merged: false, canonical };
   const focused = base.panes[base.focusedPane];
   const at = focused === undefined ? 0 : base.focusedPane;
@@ -607,6 +639,16 @@ export type PanelGroups = z.infer<typeof PanelGroupsSchema>;
 export const PANEL_GROUPS_DEFAULT: PanelGroups = { version: 1, lower: {} };
 // UX wave U8b end
 
+// Session tabs, 2026-12-22 (key `panes.places`): where the person had each mod's pane, by session, plugin and pane id
+// (`engine-surface/pane-places.ts`). `group`: the main area's pane or the sidebar's group, first or second. `front` is absent
+// for a pane that was closed; `heir`: the tab that came to front as this one went.
+export const PaneSpotSchema = z.strictObject({ place: z.enum(['main', 'side']), group: z.union([z.literal(0), z.literal(1)]), index: z.number().int().nonnegative(), front: z.boolean().optional(), heir: z.string().nullable().optional() });
+export type PaneSpot = z.infer<typeof PaneSpotSchema>;
+export const PANE_SESSIONS_MAX = 100;
+export const PANES_PER_SESSION_MAX = 20;
+export const PanePlacesSchema = z.strictObject({ version: z.literal(1), sessions: z.record(z.string(), z.record(z.string(), PaneSpotSchema)) });
+export type PanePlaces = z.infer<typeof PanePlacesSchema>;
+
 export const LayoutKeySchema = z.union([
   z.literal('regions'), z.literal('main.tabs'), z.literal('panel.pinned'), z.string().regex(/^panel\.[^.]+$/), z.literal('window.main'),
   // P4-B3 start
@@ -631,6 +673,8 @@ export const LayoutKeySchema = z.union([
   z.literal('window.zoom'), // UX wave U6b-5b: WindowZoomSchema, main's own key
   z.literal('btw.size'), // the owner, 2026-12-01: BtwSizeSchema
   z.literal('projects.open'), // OpenProjectSchema; an older build never asks for it
+  z.literal('spaces'), z.literal('spaces.projected'), z.string().regex(/^space\.[^.]+$/), // session tabs: `@shared/layout/spaces`
+  z.literal('panes.places'), // session tabs: PanePlacesSchema
   z.literal('taskBoard.view'), // the Task Board's B6 M4: BoardViewSchema (src/shared/task-board/view.ts), the board's list's filters and sort; an older build never asks for it
 ]);
 // P5 O8 M5 (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, "The People toggle"): the sidebar rows (org projects'
@@ -912,6 +956,8 @@ const u6b5bCommands = {
 export const commands = {
   'layout.get':          { input: z.strictObject({ key: LayoutKeySchema }), output: z.strictObject({ value: z.unknown().nullable() }), owner: 'main' },
   'layout.set':          { input: z.strictObject({ key: LayoutKeySchema, value: z.unknown() }), output: z.void(), owner: 'main' },
+  // Several keys in one write of the file, so an interrupted write leaves all of them as they were (null: the key goes).
+  'layout.commit':       { input: z.strictObject({ entries: z.array(z.strictObject({ key: LayoutKeySchema, value: z.unknown().nullable() })) }), output: z.void(), owner: 'main' },
   'layout.list':         { input: z.void(), output: z.strictObject({ keys: z.array(z.string()) }), owner: 'main' },
   'layout.openExternal': { input: z.strictObject({ url: z.string().url() }), output: z.void(), owner: 'main' },   // openExternalUrl (src/main/open-external.ts): http, https, mailto only
   // The actions the page has a handler for (the whole set, replace): the application menu enables exactly these, so an

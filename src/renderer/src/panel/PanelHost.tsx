@@ -1,56 +1,54 @@
-// The slot component C8a registers into C5's `panelHost` slot (C8a execution document, M1). What the strip is about to
-// show is decided here: restored Log refs are dropped before it renders them (and pruned from the store once), and a tab
-// appearing for the first time gets its instance (`createState` with the shown session and, P4-B3, the params its tool
-// persisted). UX wave U8b (M2 and M3; its execution document, Interfaces §B): the side column draws each group of
+// The slot component C8a registers into C5's `panelHost` slot (C8a execution document, M1). A tab appearing for the
+// first time gets its instance here (`createState` with the shown session and, P4-B3, the params its tool persisted).
+// UX wave U8b (M2 and M3; its execution document, Interfaces §B): the side column draws each group of
 // `sideGroups`, one or two, one above the other: the group's strip, the tool's own header row only for a tab that
 // registers one (X32), then the body of its one tab in view. Between two groups a bar shares the height (`groupSplit`).
 // Nothing is drawn while the column is hidden for the scope (the cards show).
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import type { PanelTabRef } from '@shared/ipc/schema/layout';
 import { useLayout } from '../stores/layout';
 import { Resizer } from '../app/Resizer';
 import { COPY } from './copy';
 import { GROUP_BAR_PX, groupSplit } from './group-split';
-import { sideGroups, type SideGroup, type SideGroupName } from './surface-model';
+import { spaceKeyOf, toMain, type SpaceKey } from '@shared/layout/spaces';
+import { useTabLabel } from '../main/tab-label';
+import { SideOutlet } from '../shell/tab-bodies';
+import { DropOverlay } from '../shell/DropOverlay';
+import { SPACE_COPY } from '../shell/copy';
+import { dropOn, useCoverState } from '../shell/transfer';
+import { shownGroups } from './shown-groups';
+import { sideGroups, type SideGroupName } from './surface-model';
 import { PanelHeader, StripControls } from './PanelHeader';
-import { ensureShownInstances, isRestoredLog, pruneRestoredLogs, setMountedHost, usePanelHost } from './host';
+import { ensureShownInstances, usePanelHost } from './host';
 import type { PanelHostProps } from './host-slot';
 // Summary cards live over main; the panel never reserves a summary column.
 import { LowerGroupDrop, TabStrip } from './TabStrip';
-import { ToolBody } from './ToolBody';
 
 export const PANEL_BODY_ID = 'panel-host-body';
 const groupId = (name: SideGroupName) => `panel-host-group-${name}`;
 // Before the column has a height (a first render, a test), a nominal one stands in.
 const NOMINAL_HEIGHT_PX = 806;
 
-export function PanelHost({ appSessionId, tabs, activeTabId, onChange, onTogglePinned }: PanelHostProps) {
-  const tools = usePanelHost((s) => s.tools);
-  const groups = sideGroups(useLayout(), appSessionId);
-  const drawn = groups.hidden ? [] : ([['upper', groups.upper], ['lower', groups.lower]] as const).flatMap(([name, group]) => shownGroup(name, group));
+export function PanelHost({ appSessionId, tabs }: PanelHostProps) {
+  const tools = usePanelHost((s) => s.tools); // a tool that registers later than its tab appeared
+  const layout = useLayout();
+  const groups = sideGroups(layout, appSessionId);
+  const drawn = shownGroups(layout, appSessionId);
   const stack = useRef<HTMLDivElement>(null);
   const height = useHeight(stack);
   const room = (height > 0 ? height : NOMINAL_HEIGHT_PX) - GROUP_BAR_PX;
   const split = drawn.length === 2 && groups.lower !== null ? groupSplit(room, groups.lower.share) : null;
 
+  // Before paint: every shown tab of a registered tool gets its instance (a tool that registers later than the tab
+  // appeared gets it here too, since `tools` changes).
   useLayoutEffect(() => {
-    setMountedHost({ appSessionId, onChange, onTogglePinned });
-    return () => setMountedHost(null);
-  }, [appSessionId, onChange, onTogglePinned]);
-
-  // Before paint: prune what must not show, then give every shown tab of a registered tool its instance (a tool that
-  // registers later than the tab appeared gets it here too, since `tools` changes).
-  useLayoutEffect(() => {
-    const visible = tabs.filter((t) => !isRestoredLog(t.id)); // before the prune forgets which ids were restored Logs
-    pruneRestoredLogs({ tabs, activeTabId, onChange });
-    ensureShownInstances(visible, appSessionId);
-  }, [appSessionId, tabs, activeTabId, onChange, tools]);
+    ensureShownInstances(tabs.filter((t) => t.tab === undefined), appSessionId);
+  }, [appSessionId, tabs, tools]);
 
   const hide = () => useLayout.getState().hideSurfaces(appSessionId);
   return (
     <div ref={stack} className="flex h-full min-h-0 flex-col" data-surface-stack>
       {drawn.flatMap(({ name, tabs: strip, shown }, index) => {
-        const title = tools.get(shown.toolId)?.title ?? shown.toolId;
         const bodyId = `${PANEL_BODY_ID}-${name}`;
         const below = split !== null && index === 1;
         return [
@@ -72,26 +70,44 @@ export function PanelHost({ appSessionId, tabs, activeTabId, onChange, onToggleP
               className="ml-0.75 shrink-0"
             />,
           ] : []),
-          <section
+          <Group
             key={name}
-            id={groupId(name)}
-            data-side-group={name}
-            aria-label={title}
+            name={name}
+            shown={shown}
+            bodyId={bodyId}
+            space={spaceKeyOf(appSessionId)}
             style={below ? { height: split.lower } : undefined}
             className={`flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg-raised ${below ? 'shrink-0 border-t border-border' : 'flex-1'}`}
           >
             <TabStrip appSessionId={appSessionId} group={name} tabs={strip} activeTabId={shown.id} bodyId={bodyId} trailing={<StripControls tab={shown} hide={index === 0 ? hide : undefined} />} />
-            <div data-surface={shown.toolId} aria-label={title} className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <PanelHeader tab={shown} />
-              <div id={bodyId} role="tabpanel" aria-label={title} className="min-h-0 flex-1 overflow-auto wrap-anywhere">
-                <ToolBody key={shown.id} tab={shown} appSessionId={appSessionId} />
-              </div>
-            </div>
-          </section>,
+          </Group>,
         ];
       })}
       {drawn.length === 1 && <LowerGroupDrop appSessionId={appSessionId} />}{/* UX wave U6b-1 (M4): while a side tab drags */}
     </div>
+  );
+}
+
+interface GroupProps { name: SideGroupName; shown: PanelTabRef; bodyId: string; space: SpaceKey; style?: CSSProperties; className: string; children: ReactNode }
+
+// One group: its row of tabs (`children`), the header of the tool in view, and its body, which is one drop target while a tab
+// of the main area or a session is dragged (the row takes a drop at a spot).
+function Group({ name, shown, bodyId, space, style, className, children }: GroupProps) {
+  const { title } = useTabLabel(toMain(shown));
+  const cover = useCoverState('side');
+  // A press or the keyboard in the group's row or header makes it the one in use; its body says so itself (`TabBodies`).
+  const use = () => useLayout.getState().focusPlace('side', name);
+  return (
+    <section id={groupId(name)} data-side-group={name} aria-label={title} onPointerDownCapture={use} onFocusCapture={use} style={style} className={className}>
+      {children}
+      <div data-surface={shown.toolId} aria-label={title} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {shown.tab === undefined && <PanelHeader tab={shown} />}
+        <div id={bodyId} role="tabpanel" aria-label={title} className="min-h-0 flex-1 overflow-auto wrap-anywhere">
+          <SideOutlet space={space} tab={shown} />
+        </div>
+        {cover !== null && <DropOverlay data-side-drop-target={name} accepts={cover === 'accepted'} label={SPACE_COPY.rightSidebar} onDrop={(event) => dropOn(event, { place: 'side', group: name })} />}
+      </div>
+    </section>
   );
 }
 
@@ -106,11 +122,4 @@ function useHeight(element: RefObject<HTMLDivElement | null>): number {
     return () => observer.disconnect();
   }, [element]);
   return height;
-}
-
-// A group as the strip draws it: its tabs less the restored Logs about to be pruned, and its tab in view, when that is
-// not one of them.
-function shownGroup(name: 'upper' | 'lower', group: SideGroup | null): { name: 'upper' | 'lower'; tabs: PanelTabRef[]; shown: PanelTabRef }[] {
-  if (group === null || group.shown === null || isRestoredLog(group.shown.id)) return [];
-  return [{ name, tabs: group.tabs.filter((t) => !isRestoredLog(t.id)), shown: group.shown }];
 }

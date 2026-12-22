@@ -19,6 +19,7 @@ import { item, T0 } from '../../../../test/support/builders'; // P4-B3 M2
 import { useAttention } from '../stores/attention'; // P4-B3 M2
 import { activeTab, currentSet } from '../stores/layout-model'; // P4-B3 M2; UX wave U10b, M6: currentSet
 import { recordTranscriptScroll, takeTranscriptCarry } from '../transcript/view/scroll-carry'; // P4-B3 M2
+import { showing as spaceShowing } from '../test-support/spaces';
 
 const A = at('app-a' as AppSessionId); // P5 O6 M2: the page's ids are addresses
 // P5 O6 M2: an attention item as the page holds it, its id an address
@@ -50,7 +51,7 @@ let off: () => void;
 beforeEach(() => {
   resetShellStores();
   // Panel floats now require a real tool surface, never the session cards alone.
-  useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [{ id: 'terminal-1', toolId: 'terminal', pinned: false }], activeTabId: 'terminal-1' }]]) });
+  useLayout.setState({ ...spaceShowing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [{ id: 'terminal-1', toolId: 'terminal', pinned: false }], activeTabId: 'terminal-1' }]]) });
   useFloatingCard.setState({ closed: false, hidden: false, pillTakesFocus: false, showChatTakesFocus: false, column: null, columnDrag: null, pillHost: null });
   useComposerStore.setState({ focusOnMount: new Set() });
   off = registerShellActions(fakeClient({}).client);
@@ -90,7 +91,7 @@ describe('the transition table', () => {
   });
 
   it('with no shown session, ⌥⌘B docks a floating panel, whether or not the card was closed', () => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...spaceShowing(LAYOUT_DEFAULTS.main) });
     enter('floating, pill');
     runAction('panel.float');
     expect(state()).toBe('docked');
@@ -102,7 +103,8 @@ describe('the transition table', () => {
 // tab strip gone until Dock. Float is refused there, and a float that meets no session docks.
 describe('a float with no session to draw', () => {
   const ARTIFACT: TabRef = { id: tabId({ kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE }), kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE, pinned: false };
-  const showing = (...tabs: TabRef[]): Strip => ({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs, activeTabId: tabs.at(-1)!.id }] });
+  const CHAT: TabRef = { id: tabId({ kind: 'session', appSessionId: A }), kind: 'session', appSessionId: A, pinned: false };
+  const strip = (...tabs: TabRef[]): Strip => ({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs, activeTabId: tabs.at(-1)!.id }] });
   const notices = () => useNotices.getState().notices.map((n) => n.text);
   const microtasks = () => new Promise<void>((resolve) => queueMicrotask(resolve));
   beforeEach(() => useNotices.setState({ notices: [] }));
@@ -118,7 +120,7 @@ describe('a float with no session to draw', () => {
       },
     ],
   ])('with an artifact tab in front, %s leaves the panel docked at its width and says why', (_, run) => {
-    useLayout.setState({ main: showing(ARTIFACT) });
+    useLayout.setState({ ...spaceShowing(strip(CHAT, ARTIFACT)) });
     enter('docked');
     run();
     expect(state()).toBe('docked');
@@ -134,8 +136,7 @@ describe('a float with no session to draw', () => {
   });
 
   it('a tab with no session coming to the front of a floating panel docks it; the Settings dialog over it does not', async () => {
-    const session: TabRef = { id: tabId({ kind: 'session', appSessionId: A }), kind: 'session', appSessionId: A, pinned: false };
-    useLayout.setState({ main: showing(ARTIFACT, session) });
+    useLayout.setState({ ...spaceShowing(strip(ARTIFACT, CHAT)) });
     enter('floating, card open');
     useLayout.getState().openSettings(); // UX wave U7b: ⌘, opens a dialog, and no tab comes to the front
     await microtasks();
@@ -149,9 +150,9 @@ describe('a float with no session to draw', () => {
 
   it('a float stored with an artifact tab in front comes back docked once the layout is read', async () => {
     const stored = { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, width: 444, floating: true } };
-    const values: Record<string, unknown> = { regions: stored, 'main.tabs': storedMain(showing(ARTIFACT)), 'panel.pinned': null };
+    const values: Record<string, unknown> = { regions: stored, 'main.tabs': storedMain(strip(ARTIFACT)), 'panel.pinned': null };
     const { client } = fakeClient({ 'layout.list': { keys: ['regions', 'main.tabs'] }, 'layout.get': (input: unknown) => ({ value: values[(input as { key: string }).key] ?? null }) });
-    useLayout.setState({ hydrated: false, main: LAYOUT_DEFAULTS.main, regions: LAYOUT_DEFAULTS.regions });
+    useLayout.setState({ hydrated: false, ...spaceShowing(LAYOUT_DEFAULTS.main), regions: LAYOUT_DEFAULTS.regions });
     await useLayout.getState().hydrate(client, () => true);
     await microtasks();
     expect(state()).toBe('docked');
@@ -162,14 +163,14 @@ describe('a float with no session to draw', () => {
   // would take the docked state for its baseline and never write it, and the float would come back at a later launch.
   it('the dock of a float stored with an artifact tab in front is written to layout.json', async () => {
     const stored = { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, width: 444, floating: true } };
-    const values: Record<string, unknown> = { regions: stored, 'main.tabs': storedMain(showing(ARTIFACT)), 'panel.pinned': null };
-    const fake = fakeClient({ 'layout.list': { keys: ['regions', 'main.tabs'] }, 'layout.get': (input: unknown) => ({ value: values[(input as { key: string }).key] ?? null }), 'layout.set': undefined });
-    useLayout.setState({ hydrated: false, main: LAYOUT_DEFAULTS.main, regions: LAYOUT_DEFAULTS.regions });
+    const values: Record<string, unknown> = { regions: stored, 'main.tabs': storedMain(strip(ARTIFACT)), 'panel.pinned': null };
+    const fake = fakeClient({ 'layout.list': { keys: ['regions', 'main.tabs'] }, 'layout.get': (input: unknown) => ({ value: values[(input as { key: string }).key] ?? null }), 'layout.commit': undefined });
+    useLayout.setState({ hydrated: false, ...spaceShowing(LAYOUT_DEFAULTS.main), regions: LAYOUT_DEFAULTS.regions });
     const stop = persistLayout(fake.client); // subscribed before hydration, as App.tsx does
     await useLayout.getState().hydrate(fake.client, () => true);
     await microtasks();
     stop(); // writes what is pending at once
-    const written = fake.invoked('layout.set').filter((input) => (input as { key: string }).key === 'regions');
+    const written = fake.invoked('layout.commit').flatMap((input) => (input as { entries: { key: string; value: unknown }[] }).entries).filter(({ key }) => key === 'regions');
     expect(written.at(-1)).toMatchObject({ value: { panel: { floating: false, width: 444 } } });
   });
 
@@ -177,7 +178,7 @@ describe('a float with no session to draw', () => {
     const stored = { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, floating: true } };
     const values: Record<string, unknown> = { regions: stored, 'main.tabs': storedMain(mainShowing(A)), 'panel.pinned': null, [`panel.${A}`]: { tabs: [{ id: 'terminal-1', toolId: 'terminal', pinned: false }], activeTabId: 'terminal-1' } };
     const { client } = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': (input: unknown) => ({ value: values[(input as { key: string }).key] ?? null }) });
-    useLayout.setState({ hydrated: false, main: LAYOUT_DEFAULTS.main, regions: LAYOUT_DEFAULTS.regions });
+    useLayout.setState({ hydrated: false, ...spaceShowing(LAYOUT_DEFAULTS.main), regions: LAYOUT_DEFAULTS.regions });
     await useLayout.getState().hydrate(client, () => true);
     await microtasks();
     expect(state()).toBe('floating, card open');
@@ -203,7 +204,7 @@ describe('the floating card’s closed state and focus', () => {
     runAction('panel.float');
     expect(useComposerStore.getState().focusOnMount.has(A)).toBe(true);
     useComposerStore.setState({ focusOnMount: new Set() });
-    useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [{ id: `file:${TEST_MACHINE}:/x`, kind: 'file', machine: TEST_MACHINE, path: '/x', line: null, appSessionId: A, pinned: false }], activeTabId: `file:${TEST_MACHINE}:/x` }], focusedPane: 0, splitRatio: 0.5 } });
+    useLayout.setState({ ...spaceShowing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [{ id: `file:${TEST_MACHINE}:/x`, kind: 'file', machine: TEST_MACHINE, path: '/x', line: null, appSessionId: A, pinned: false }], activeTabId: `file:${TEST_MACHINE}:/x` }], focusedPane: 0, splitRatio: 0.5 }, A) });
     floatPanel();
     useComposerStore.setState({ focusOnMount: new Set() });
     dockPanel();
@@ -215,7 +216,7 @@ describe('the floating card’s closed state and focus', () => {
     expect(cardSession(useLayout.getState())).toBeNull();
     enter('floating, pill');
     expect(cardSession(useLayout.getState())).toBe(A);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...spaceShowing(LAYOUT_DEFAULTS.main) });
     expect(cardSession(useLayout.getState())).toBeNull();
   });
 
@@ -309,7 +310,7 @@ describe('the split’s card', () => {
   const notices = () => useNotices.getState().notices.map((n) => n.text);
   const pending = (...items: ReturnType<typeof attention>[]) => useAttention.setState({ bySession: new Map([[items[0].appSessionId, items]]) });
   beforeEach(() => {
-    useLayout.setState({ main: splitOf() });
+    useLayout.setState({ ...spaceShowing(splitOf()) });
     useNotices.setState({ notices: [] });
     useAttention.setState({ bySession: new Map() });
   });
@@ -383,11 +384,11 @@ describe('the split’s card', () => {
     expect(marked()).toEqual([A]);
   });
 
-  it('the focused pane moving to S while the card is a pill (a sidebar click, ⌘⇧\\) opens the card and marks its composer', () => {
+  it('the focused pane moving to S while the card is a pill (attention navigation, ⌘⇧\\) opens the card and marks its composer', () => {
     floatSplit(S.id);
     closeCard();
     unmark();
-    useLayout.getState().openSession(A); // the sidebar's row: S's tab is open, so its pane is focused
+    useLayout.getState().goToChat(A); // a visit for something in the chat: its pane is focused
     expect(closed()).toBe(false);
     expect(marked()).toEqual([A]);
     closeCard();
@@ -422,7 +423,7 @@ describe('the split’s card', () => {
   });
 
   it('the panel’s card is raised the same way; a request of another session raises nothing', () => {
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...spaceShowing(mainShowing(A)) });
     floatPanel();
     closeCard();
     pending(attention(B, 'permission', T0));
@@ -444,12 +445,12 @@ describe('the split’s card', () => {
     expect(set().floating).toBeUndefined();
     expect(set().focusedPane).toBe(0);
     expect(notices()).toEqual([]);
-    useLayout.setState({ main: splitOf(DIAGNOSTICS, NOTES) });
+    useLayout.setState({ ...spaceShowing(splitOf(DIAGNOSTICS, NOTES)) });
     runAction('main.expandArtifactPane');
     expect(set().floating).toBeUndefined();
     expect(notices()).toEqual([EXPAND_COPY.noSession]);
     useNotices.setState({ notices: [] });
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...spaceShowing(mainShowing(A)) });
     runAction('main.expandArtifactPane');
     expect(notices()).toEqual([EXPAND_COPY.noSession]);
   });
@@ -530,7 +531,7 @@ describe('the split’s card', () => {
     });
 
     it('a fold asked with a float the model docks instead (the other pane’s session while one floats) folds nothing', () => {
-      useLayout.setState({ main: splitOf(S, sessionTab(B)) });
+      useLayout.setState({ ...spaceShowing(splitOf(S, sessionTab(B)), A) });
       layout().floatSplit(S.id);
       layout().floatSplit(sessionTab(B).id, { foldPanel: true }); // its Decision Log 28: a float never changes pane
       expect(set().floating).toBeUndefined();
@@ -547,7 +548,7 @@ describe('the split’s card', () => {
 
     it('over a maximized or floating panel Expand folds it too; leaving Expand opens it docked beside the split', () => {
       for (const patch of [{ maximized: true }, { floating: true }]) {
-        useLayout.setState({ main: splitOf(), regions: { ...LAYOUT_DEFAULTS.regions, panel: { ...OPEN, ...patch } } });
+        useLayout.setState({ ...spaceShowing(splitOf()), regions: { ...LAYOUT_DEFAULTS.regions, panel: { ...OPEN, ...patch } } });
         expand();
         expect([cardHost(layout()), set().floating, panel()]).toEqual(['split', { sessionTabId: S.id, foldedPanel: true }, { ...OPEN, collapsed: true }]);
         expand();
@@ -605,20 +606,38 @@ describe('the split’s card', () => {
       expect(panel()).toEqual(OPEN);
     });
 
-    it('the float ending any other way opens the panel it folded: A’s last tab closing, S’s tab closing, the session removed', () => {
+    it('the float ending any other way opens the panel it folded: A’s last tab closing, S’s tab leaving for the sidebar or the other pane', () => {
       const ends: [string, () => void][] = [
         ['A’s last tab closes', () => useLayout.getState().closeTab(DIAGNOSTICS.id)],
-        ['S’s tab closes', () => useLayout.getState().closeTab(S.id)],
-        ['S’s session is removed', () => useLayout.getState().dropSession(A)],
+        ['S’s tab moves to the right sidebar', () => useLayout.getState().moveTo(S.id, { place: 'side' })],
         ['S’s tab moves to the other pane', () => useLayout.getState().moveTab(S.id, 1, 0)],
       ];
       for (const [name, end] of ends) {
-        useLayout.setState({ main: splitOf(), regions: { ...LAYOUT_DEFAULTS.regions, panel: OPEN } });
+        useLayout.setState({ ...spaceShowing(splitOf()), regions: { ...LAYOUT_DEFAULTS.regions, panel: OPEN } });
         expand();
         expect([name, panel().collapsed]).toEqual([name, true]);
         end();
         expect([name, splitFloat(layout().main), panel()]).toEqual([name, null, OPEN]);
       }
+    });
+
+    // Session tabs (Binding 3): the space's own chat has no close, so the tab that closes under its float is a guest's
+    it.each([
+      ['its tab closing', () => layout().closeTab(sessionTab(B).id)],
+      ['its session removed', () => layout().dropSession(B)],
+    ])('a guest’s float ends with %s, the panel it folded open again', (_, end) => {
+      const guest = splitOf(sessionTab(B));
+      useLayout.setState({ ...spaceShowing({ ...guest, panes: [{ tabs: [S, sessionTab(B)], activeTabId: sessionTab(B).id }, guest.panes[1]!] }, A), regions: { ...LAYOUT_DEFAULTS.regions, panel: OPEN } });
+      expand();
+      expect([cardSession(layout()), panel().collapsed]).toEqual([B, true]);
+      end();
+      expect([splitFloat(layout().main), panel(), layout().main.panes[0].activeTabId]).toEqual([null, OPEN, S.id]);
+    });
+
+    it('removing the space’s own session ends its float with the space: the next one shown has its own panel, open', () => {
+      expand();
+      layout().dropSession(A);
+      expect([layout().shown, splitFloat(layout().main), cardHost(layout()), panel().collapsed]).toEqual([null, null, null, false]);
     });
   });
 
@@ -639,7 +658,7 @@ describe('the split’s card', () => {
     expect(takeTranscriptCarry(A), 'one-shot').toBeNull();
     dockSplit();
     expect(takeTranscriptCarry(A)).toEqual(scroll);
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...spaceShowing(mainShowing(A)) });
     floatPanel();
     expect(takeTranscriptCarry(A)).toEqual(scroll);
     dockPanel();
@@ -652,7 +671,7 @@ describe('the split’s card', () => {
     const file: TabRef = { id: `file:${TEST_MACHINE}:/x`, kind: 'file', machine: TEST_MACHINE, path: '/x', line: null, appSessionId: A, pinned: false };
     takeTranscriptCarry(A);
     recordTranscriptScroll(A, { following: false, offset: 900, signature: '3:r3', anchor: 'r2' });
-    useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [file], activeTabId: file.id }], focusedPane: 0, splitRatio: 0.5 } });
+    useLayout.setState({ ...spaceShowing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [file], activeTabId: file.id }], focusedPane: 0, splitRatio: 0.5 }, A) });
     floatPanel();
     expect(layout().regions.panel.floating).toBe(true);
     expect(takeTranscriptCarry(A)).toBeNull();
@@ -709,7 +728,7 @@ describe('the float’s three presentations', () => {
   }
   // The panel's float over its surface in each presentation, the marks cleared.
   function panelIn(to: ChatPresentation): void {
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...spaceShowing(mainShowing(A)) });
     floatPanel();
     if (to !== 'card') closeCard();
     if (to === 'hidden') hideChat();
@@ -720,9 +739,9 @@ describe('the float’s three presentations', () => {
   let releaseHeader: () => void;
   beforeEach(() => {
     useAttention.setState({ bySession: new Map() });
-    useLayout.setState({ main: split() });
+    useLayout.setState({ ...spaceShowing(split()) });
     useNotices.setState({ notices: [] });
-    const scope = { surface: 'main', tabId: MEMO.id } as const;
+    const scope = { surface: 'main', space: A, tabId: MEMO.id } as const;
     registerEditorHost(scope, { title: 'Invented memo' });
     releaseHeader = () => clearEditorHost(scope);
   });
@@ -819,7 +838,7 @@ describe('the float’s three presentations', () => {
   }
 
   it.each([
-    ['the session chosen in the sidebar', () => layout().openSession(A)],
+    ['a visit for something in the chat', () => layout().goToChat(A)],
     ['its tab', () => layout().activateTab(S.id)],
     ['⇧⌘\\', () => runAction('pane.focusOther')],
   ])('bar → %s (the split’s float) → card; the keyboard in the card’s composer', (_, run) => {
@@ -835,7 +854,7 @@ describe('the float’s three presentations', () => {
   });
 
   it.each([
-    ['the session chosen in the sidebar', () => layout().openSession(A)],
+    ['a visit for something in the chat', () => layout().goToChat(A)],
     ['its tab', () => layout().activateTab(S.id)],
     ['⇧⌘\\', () => runAction('pane.focusOther')],
   ])('hidden → %s (the split’s float) → card; the keyboard in the card’s composer', (_, run) => {
@@ -851,6 +870,13 @@ describe('the float’s three presentations', () => {
     expect([presentation(), keyboard()]).toEqual(['card', 'the composer of A']);
   });
 
+  // Session tabs (Binding 5): a plain visit shows the space as it was left, the shown one's own row included
+  it.each(['bar', 'hidden'] as const)('%s → the shown session chosen in the sidebar (the split’s float) → as it was; the keyboard where it was', (left) => {
+    splitIn(left);
+    layout().openSession(A);
+    expect([presentation(), keyboard()]).toEqual([left, 'where it was']);
+  });
+
   it('hidden → Restore split → no float, both flags cleared, the keyboard as today', () => {
     splitIn('hidden');
     runAction('main.expandArtifactPane'); // the artifact's pane is focused: its Expand is Restore split
@@ -858,10 +884,10 @@ describe('the float’s three presentations', () => {
     expect(useFloatingCard.getState()).toMatchObject({ closed: false, hidden: false, showChatTakesFocus: false });
   });
 
-  it('hidden → the split’s float ending (S’s tab closes) → no float, both flags cleared', () => {
+  it('hidden → the split’s float ending (S’s tab moves to the right sidebar) → no float, both flags cleared', () => {
     splitIn('hidden');
     useFloatingCard.setState({ showChatTakesFocus: true }); // Hide chat's mark for Show chat, never consumed
-    layout().closeTab(S.id);
+    layout().moveTo(S.id, { place: 'side' });
     expect(presentation()).toBe('no float');
     expect(useFloatingCard.getState()).toMatchObject({ closed: false, hidden: false, showChatTakesFocus: false });
   });
@@ -886,7 +912,7 @@ describe('the float’s three presentations', () => {
   // The owner's answer of 2026-11-15 to the card "Other session" ("As you left it"; H12)
   it.each(['card', 'bar', 'hidden'] as const)('over a side surface, another session’s tab coming in front leaves a %s as it was, for that session; the keyboard where it was', (left) => {
     useLayout.setState({
-      main: mainShowing(A, B),
+      ...spaceShowing(mainShowing(A, B), A), // B's conversation a guest in A's space
       panelBySession: new Map([[A, { tabs: [{ id: 'terminal-1', toolId: 'terminal', pinned: false }], activeTabId: 'terminal-1' }], [B, { tabs: [{ id: 'terminal-2', toolId: 'terminal', pinned: false }], activeTabId: 'terminal-2' }]]),
     });
     floatPanel();
@@ -1022,7 +1048,7 @@ describe('the float’s three presentations', () => {
       const { result, unmount } = renderHook(() => useShowChatHeader());
       expect(result.current).toBe(false);
       act(() => {
-        useLayout.setState({ main: mainShowing(A) });
+        useLayout.setState({ ...spaceShowing(mainShowing(A)) });
         floatPanel();
       });
       expect(result.current).toBe(true);
