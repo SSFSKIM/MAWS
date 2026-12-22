@@ -79,7 +79,7 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
   },
   // the setting that puts /complete and /snooze in the person's terminals, off
   'settings-terminal': async (page) => {
-    await sidebarOf(page).getByRole('button', { name: 'Settings', exact: true }).click();
+    await sidebarOf(page).getByRole('button', { name: 'Workspace settings', exact: true }).click();
     const row = page.locator('[data-settings-row="sessions.terminalActs"]');
     await row.scrollIntoViewIfNeeded();
     await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'false');

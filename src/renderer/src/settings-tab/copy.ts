@@ -29,7 +29,7 @@ export const SECTIONS = {
 } as const;
 
 export const INDEX = {
-  footer: "Stored in MAWS's own Application Support folder. Nothing here writes into ~/.claude.",
+  footer: "Stored in MAWS's own Application Support folder. Nothing here writes into ~/.claude but /complete and /snooze in terminals, once you turn them on.",
   writeFailed: (why: string) => `The setting was not saved · ${why}`,
   reading: 'Reading settings…', // the word cut (G7): the quiet spinner's name while the settings are read
   // the word cut (G1, G3): the index has no title (the Settings dialog is named) and no group headings
