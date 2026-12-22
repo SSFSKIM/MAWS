@@ -267,10 +267,13 @@ const openProjectOf = (page: Destination | null): string | null => (page?.kind =
 const withProject = <T extends Destination | null>(page: T, project: string | null): T | Destination =>
   page?.kind === 'projects' ? { kind: 'projects', ...(project !== null && { project }) } : page;
 
-/** What the person is looking at: 'settings', 'page:<kind>', or `frontOf(state)`. */
+/** What the person is looking at: 'settings', 'page:<kind>', a project's list by its project too, or `frontOf(state)`. */
 export function placeOf(state: Pick<LayoutState, 'main' | 'destination' | 'settings'>): string {
   if (state.settings !== null) return 'settings';
-  if (state.destination !== null) return `page:${state.destination.kind}`;
+  if (state.destination !== null) {
+    const project = openProjectOf(state.destination);
+    return `page:${state.destination.kind}${project === null ? '' : `:${project}`}`;
+  }
   return frontOf(state);
 }
 
