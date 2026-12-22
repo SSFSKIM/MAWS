@@ -1364,8 +1364,9 @@ test('U1c S3: a blocked command of two lines shows its subject whole above the b
   expect(await row.getAttribute('data-names-whole'), 'a command of two lines is not named on the line').toBeNull();
   const button = row.getByRole('button', { name: APPROVE });
   await expect(button).toBeEnabled();
-  const [block, place] = [(await subject.boundingBox())!, (await button.boundingBox())!];
-  expect(place.y, 'the button stands under the subject').toBeGreaterThanOrEqual(block.y + block.height - 1);
+  // both boxes in one read: the turn is running, so the transcript can scroll between two `boundingBox` calls
+  const under = await subject.evaluate((block, place) => place!.getBoundingClientRect().top - block.getBoundingClientRect().bottom, await button.elementHandle());
+  expect(under, 'the button stands under the subject').toBeGreaterThanOrEqual(-1);
   await testInfo.attach('u1c-s3-subject', { body: await pane(page, 0).screenshot(), contentType: 'image/png' });
 
   // pressed while the turn runs: a steer at the next step, waiting in the stack as the line it becomes
