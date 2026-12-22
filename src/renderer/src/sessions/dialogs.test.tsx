@@ -447,6 +447,17 @@ describe('dialogs', () => {
     expect(await screen.findByRole('dialog', { name: 'Clean up worktree accept-one' })).toBeTruthy();
   });
 
+  it('keeps the keyboard on its default button when a menu that closes behind it hands it to a row', async () => {
+    withMain({ 'session.archive': () => ({ archived: true }) });
+    useSessions.setState({ records: new Map([[LIVE, record(LIVE, { title: { text: 'Working here', source: 'user' }, holder: { kind: 'self' } })]]) });
+    render(<><button>Its row</button><SessionDialogs /></>);
+    act(() => openDialog({ kind: 'archive', appSessionId: LIVE }));
+    const button = within(await screen.findByRole('dialog', { name: 'Archive “Working here”?' })).getByRole('button', { name: 'Archive' });
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    act(() => screen.getByRole('button', { name: 'Its row', hidden: true }).focus());
+    expect(document.activeElement).toBe(button);
+  });
+
   it('offers the way back from an archive it asked about, which starts nothing again', async () => {
     withMain({ 'session.archive': () => ({ archived: true }), 'session.update': () => record(BARE_LIVE) });
     useNotices.setState({ notices: [] });
