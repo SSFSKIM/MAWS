@@ -50,6 +50,7 @@ export interface DraftPort {
 // (a word or a chip), and none at the start of a line, after whitespace or after a line break (dictation's rule).
 export interface InsertOptions {
   separated?: boolean;
+  end?: boolean; // after all that is written, on lines of its own, wherever the caret is
 }
 
 // A submission is asked for one way (W10): Enter and ⌘Enter, and the Composer's Send, reach the caller's `onSubmit`
@@ -1132,7 +1133,11 @@ export class EditorController {
       submit: (when) => void this.submit(when),
       insertText: (text, options) => {
         if (this.busy) return;
-        const at = editor().isFocused ? editor().chain() : editor().chain().focus(this.caretLeft ? null : 'end'); // `null`: the kept selection
+        const at = options?.end ? editor().chain().focus('end') : editor().isFocused ? editor().chain() : editor().chain().focus(this.caretLeft ? null : 'end'); // `null`: the kept selection
+        if (options?.end) {
+          at.insertContent(inlineContent(isEmptyDoc(editor().getJSON()) ? text : `\n\n${text}`)).run();
+          return;
+        }
         // board ticket 739: text nodes and hard breaks, never a string the editor would parse as markup (ticket 733a: its
         // writer checked these bytes, and a parse would decode entities and break lines after the check)
         if (!options?.separated) {

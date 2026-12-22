@@ -1,8 +1,8 @@
 // The one subscription point that feeds the shell's stores from X2 events (C5 execution document, Renderer stores).
 // C1's ordering rule: every event is subscribed before any snapshot command runs; each snapshot then reconciles with
 // the events that raced it inside its store (by revision for sessions, projects and digests; by buffer and replay for
-// attention). The layout hydrates once the sessions are known, so a persisted tab of a vanished session is dropped,
-// unless a registered tab retention (C10's) keeps it.
+// attention). The layout hydrates once the sessions are known, so a persisted tab of a vanished session is dropped (one
+// in no list is asked for: an archived session's space is kept, `goneOf`), unless a registered tab retention (C10's) keeps it.
 // P5 O6 M4: the subscriptions are made once, and each event goes to the partition of the machine it came from; each
 // machine's snapshots are taken when its link comes up, and again for each new generation of it (`connectShell`).
 // P5 O8 M2 (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, "The snapshot rule"): the org's rows (`org.rows`,
@@ -20,6 +20,7 @@
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { EventPayload, MawsBridge, SessionDigest } from '@shared/ipc/schema';
+import type { IpcError } from '@shared/ipc/errors';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { OrgProjects, OrgRows } from '@shared/ipc/schema/org';
 import { isAddress, machineOf } from '@shared/machine/address';
@@ -95,6 +96,12 @@ interface Link {
   hostState: EventPayload<'engine.hostState'>['state'] | null; // E10: its engine host's last state heard (unknown: null)
   departures: number; // E10: how often its engine host was heard leaving ready; a table read before the latest is stale
 }
+
+// Another machine's word that this window has nothing to read there: a session it does not have, or does not let it see. Any
+// other refusal (its link closing, a machine busy or restarting) says nothing of the session.
+const refusedAsGone = (error: IpcError): boolean => (error.issues as { refusal?: unknown } | null | undefined)?.refusal === 'grade';
+/** How soon a session nobody could answer for is asked about again. */
+export const ASK_AGAIN_MS = 60_000;
 
 export function connectShell(
   client: MawsBridge = ipc,
@@ -174,7 +181,10 @@ export function connectShell(
       if (item.t === 'removed') {
         // A stale removal (older than what the store knows) leaves the session, so its tabs stay too; so does a tab the
         // registered retention keeps (a rolled-back provisional record, whose tab shows the failure).
-        if (sessions().applyRemoved(item.e, m) && !currentTabRetention()?.retains(item.e.appSessionId)) stores.layout.getState().dropSession(item.e.appSessionId);
+        // A session no list names (an archived one) may have a space and no record here.
+        const { appSessionId: id } = item.e;
+        const applied = sessions().applyRemoved(item.e, m);
+        if ((applied || !(sessions().records.has(id) || sessions().listed.has(id))) && !currentTabRetention()?.retains(id)) stores.layout.getState().dropSession(id);
       } else if (item.t === 'projects') sessions().applyProjects(item.e, m);
       else sessions().applyScanProgress(item.e);
       i++;
@@ -282,6 +292,38 @@ export function connectShell(
     });
   };
 
+  // Which of these sessions, in no list held here, are gone. A list leaves an archived session out, and its space is kept for
+  // its return, so each is asked for by itself: gone is what its machine says it does not have (or, another machine, does
+  // not let this window read), and one nobody could answer for (its machine offline, or too slow) is not, and is asked for again. A record answered is held, as that of a session
+  // archived in this run is; not for a machine the rows cover, which says nothing here of a change to it.
+  const unlisted = new Set<AppSessionId>();
+  const asksAgain = new Map<MachineRef, ReturnType<typeof setTimeout>>();
+  const askAgain = (machine: MachineRef) => {
+    if (asksAgain.has(machine)) return;
+    asksAgain.set(machine, setTimeout(() => {
+      asksAgain.delete(machine);
+      settle(machine);
+    }, ASK_AGAIN_MS));
+  };
+  const goneOf = async (ids: AppSessionId[]): Promise<ReadonlySet<AppSessionId>> => {
+    const gone = new Set<AppSessionId>();
+    const answered = new Map<MachineRef, SessionRecord[]>();
+    await Promise.all(ids.map(async (id) => {
+      const machine = machineOf(id);
+      const result = await client.invoke('session.get', { appSessionId: id });
+      if (result.ok && result.value !== null) answered.set(machine, [...(answered.get(machine) ?? []), result.value]);
+      else if (result.ok || (machine !== local && refusedAsGone(result.error))) gone.add(id);
+      else if (connected) askAgain(machine);
+    }));
+    if (!connected) return new Set();
+    for (const [machine, records] of answered) {
+      if (sessions().listedMachines.has(machine)) records.forEach(({ appId }) => unlisted.add(appId));
+      else sessions().holdUnlisted(records, machine);
+    }
+    return gone;
+  };
+  const settle = (machine: MachineRef) => void stores.layout.getState().settleMachine(machine, goneOf);
+
   // One machine's snapshots, under C1's ordering rule (every event is subscribed above, and each store reconciles the
   // events that raced its snapshot). Whether its record side's snapshot applied, so the machine counts as loaded, and
   // whether its attention's did. `refused` hears a refusal of any of the three record reads (UX wave U7, ticket 407).
@@ -369,7 +411,7 @@ export function connectShell(
       void snapshot(m.ref).records.then((applied) => {
         if (!applied) return;
         stores.machines.getState().setLoaded(m.ref);
-        stores.layout.getState().settleMachine(m.ref);
+        settle(m.ref);
       });
     }
   };
@@ -384,7 +426,7 @@ export function connectShell(
     for (const m of now) {
       if (covered.has(m)) continue;
       stores.machines.getState().setLoaded(m);
-      stores.layout.getState().settleMachine(m);
+      settle(m);
     }
     covered = now;
   };
@@ -472,9 +514,9 @@ export function connectShell(
   // P5 O6 M4 ("The layout across machines"): a tab is kept when its session is held or retained; a tab of another
   // machine also while that machine has not loaded this run, or while no roster has answered (a failed or missing roster
   // is never an absence). A machine absent from an answered roster is no longer configured, and its tabs go.
-  // P5 O8 M2: and a tab whose address is listed.
+  // P5 O8 M2: and a tab whose address is listed. One it answers false for is not gone yet: `goneOf` asks.
   const knownTab = (id: AppSessionId): boolean => {
-    if (sessions().records.has(id) || sessions().listed.has(id) || (currentTabRetention()?.retains(id) ?? false)) return true;
+    if (sessions().records.has(id) || sessions().listed.has(id) || unlisted.has(id) || (currentTabRetention()?.retains(id) ?? false)) return true;
     const machine = machineOf(id);
     const { roster: state, machines, loaded } = stores.machines.getState();
     if (machine === local) return !loaded.has(local); // 2026-10-31: unknown, not gone (below)
@@ -486,7 +528,7 @@ export function connectShell(
   const loadLocal = () => {
     if (!connected || stores.machines.getState().loaded.has(local)) return;
     stores.machines.getState().setLoaded(local);
-    stores.layout.getState().settleMachine(local); // nothing before hydration, which then finds it loaded
+    settle(local); // nothing before hydration, which then finds it loaded
   };
   void localRecords.then(() => currentTabRetention()?.known).then(loadLocal);
   void Promise.all([localFirst, roster]).then(async ([applied]) => {
@@ -499,12 +541,16 @@ export function connectShell(
     // UX wave U8b (its M1, decision 1): the first read of a profile asks which tools take several tabs. Every built-in
     // tool registers in App's effects, which run in the same commit as this connection's, before any read answers.
     const multiInstance = (toolId: string) => usePanelHost.getState().tools.get(toolId)?.multiInstance;
-    await stores.layout.getState().hydrate(client, knownTab, { settle: flushNow, rekeyOf, titleOf, multiInstance });
+    // The window waits for no answer about a session no list names: it opens with it, and each machine is asked then.
+    const mayExist = (id: AppSessionId) => machineOf(id) === local || stores.machines.getState().machines.has(machineOf(id));
+    await stores.layout.getState().hydrate(client, knownTab, { settle: flushNow, mayExist, archived: (id) => sessions().records.get(id)?.archived === true, rekeyOf, titleOf, multiInstance });
+    if (connected) stores.machines.getState().loaded.forEach(settle);
   });
 
   return () => {
     connected = false;
     stopLocal();
+    for (const again of asksAgain.values()) clearTimeout(again);
     offRefile();
     offRekey();
     if (timer) clearTimeout(timer);

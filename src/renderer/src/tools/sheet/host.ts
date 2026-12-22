@@ -60,7 +60,7 @@ export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBrid
       const result = await client.invoke('sheet.put', { session, lines }).catch((error: unknown) => ({ ok: false as const, error: { message: error instanceof Error ? error.message : String(error) } }));
       return result.ok ? result.value : failed(result.error.message);
     },
-    openLink: (url) => registeredActions().openExternal(url, appSessionId),
+    openLink: (url, options) => registeredActions().openExternal(url, appSessionId, options),
     body: async (session, of) => {
       const result = await client.invoke('sheet.body', { session, of }).catch(() => null);
       return result?.ok ? result.value : { kind: 'gone' };
@@ -211,7 +211,7 @@ function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client
       const result = await client.invoke('sheet.put', { session, lines }, { machine }).catch((error: unknown) => ({ ok: false as const, error: { message: error instanceof Error ? error.message : String(error) } }));
       return result.ok ? result.value : failed(result.error.message);
     },
-    openLink: (url) => registeredActions().openExternal(url, appSessionId),
+    openLink: (url, options) => registeredActions().openExternal(url, appSessionId, options),
     // Z6: the refusal `too-large` is the one failure that is not `gone`, as the local host answers a failed read
     body: async (session, of) => {
       const result = await client.invoke('sheet.body', { session, of }, { machine }).catch(() => null);

@@ -104,7 +104,7 @@ describe('shell frame', () => {
     expect(within(region('sidebar')).queryByText('MAWS')).toBeNull();
     const destinations = within(region('sidebar')).getByRole('navigation', { name: 'App destinations' });
     expect(within(destinations).getByRole('searchbox')).toBeTruthy();
-    expect(within(destinations).getAllByRole('button').map((button) => button.textContent?.replace('⌘N', '').trim())).toEqual(['New chat', 'Projects', 'Artifacts', 'Customize']);
+    expect(within(destinations).getAllByRole('button').map((button) => button.textContent?.replace('⌘N', '').trim())).toEqual(['New chat', 'Projects', 'Pull requests', 'Artifacts', 'Customize']);
     act(() => useLayout.getState().setSidebar({ collapsed: true }));
     expect(region('sidebar').inert).toBe(true);
     for (const name of ['Toggle sidebar', 'Overview']) {
@@ -676,7 +676,7 @@ describe('the Artifacts entry', () => {
     const strip = useLayout.getState().main;
     const sidebar = region('sidebar');
     const row = within(sidebar).getByRole('button', { name: 'Artifacts' });
-    expect(within(sidebar).getByRole('button', { name: 'Projects' }).nextElementSibling).toBe(row);
+    expect(within(sidebar).getByRole('button', { name: 'Pull requests' }).nextElementSibling).toBe(row);
     expect(row.getAttribute('aria-current')).toBeNull();
 
     await user.click(row);

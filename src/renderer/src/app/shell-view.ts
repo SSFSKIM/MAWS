@@ -4,7 +4,7 @@ import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
 import { chatId } from '../stores/spaces';
 import { useSessions, type SessionsState } from '../stores/sessions';
 import { surfaceSession, surfaceTabs } from '../panel/surface-model';
-import { cardColumnShown, isWideColumn, shellGeometry } from './shell-geometry';
+import { cardColumnShown, isWideColumn, narrowAutomatic, shellGeometry } from './shell-geometry';
 import { useWindowWidth } from './regions';
 
 export const useShellView = create<{ sidebarOverlay: boolean; cardsOverlay: boolean }>(() => ({ sidebarOverlay: false, cardsOverlay: false }));
@@ -12,7 +12,7 @@ export { WIDE_SURFACES } from './shell-geometry';
 // A column is wide while a tool of `WIDE_SURFACES` is among the tabs in view; its width is the one remembered for that class.
 export function shellGeometryOf(state: LayoutState, width: number) {
   const tabs = surfaceTabs(state, surfaceSession(state));
-  return shellGeometry(state.regions, width, tabs.length > 0, isWideColumn(tabs), state.panelWidths);
+  return shellGeometry(state.regions, width, tabs.length > 0, isWideColumn(tabs), state.panelWidths, narrowAutomatic(tabs));
 }
 
 // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, Decision Log 35): whether the main area is

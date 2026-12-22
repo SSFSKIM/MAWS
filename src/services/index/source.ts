@@ -225,6 +225,8 @@ export class IndexSessionSource implements SessionSource {
           const superseded = status.engineSessionId !== null && now !== null && status.engineSessionId !== now.engineSessionId && this.index.sessions.continuationFrom(status.engineSessionId) !== null;
           if (superseded) applied = false;
           else this.index.sessions.applyEngineStatus(appSessionId, patch);
+          // whichever transcript the process is on, what it created is this session's
+          if (status.created !== undefined) this.index.sessions.addPullRequests(appSessionId, status.created);
         }, [status.engineSessionId, record.engineSessionId]);
         if (applied) this.liveStatus(appSessionId, status.process === 'exited', record.engineSessionId !== null);
       }),
