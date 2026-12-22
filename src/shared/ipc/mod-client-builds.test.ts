@@ -17,7 +17,7 @@ const ADDED_EVENTS = ['session.ui.placed', 'session.ui.notified', 'session.ui.no
 // The kind as an earlier build has it: this one's without `keys`
 const kind = (name: string) => SessionEventSchema.options.find((option) => (option.shape.kind as z.ZodLiteral).value === name)! as unknown as z.ZodObject;
 const earlier = (schema: z.ZodObject, ...keys: string[]) => schema.omit(Object.fromEntries(keys.map((key) => [key, true])) as never);
-const base = { id: 'app-1:L:1:0', seq: 1, launchId: 'L', sessionId: 's', at: '2026-12-22T00:00:00.000Z', agentId: null, parentToolUseId: null };
+const base = { id: 'app-1:L:1:0', seq: 1, sessionId: 's', at: '2026-12-22T00:00:00.000Z', agentId: null, parentToolUseId: null };
 
 describe('what this build adds, read by an earlier one', () => {
   it('a batch with the wider events keeps every event, without the new keys', () => {
