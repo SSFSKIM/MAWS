@@ -3,11 +3,23 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type RefObject } from 'react';
 import { input as sendInput, type Site } from './actions';
 import { FieldSync } from './field-sync';
-import { isResting, probeSite } from './registry';
+import { isResting, probeSite, siteKey } from './registry';
 import { fieldValue, type SurfaceNode } from './tree';
 
 export type Control = HTMLInputElement | HTMLTextAreaElement;
 type Field = Extract<SurfaceNode, { type: 'Input' }>;
+
+const fields = new Map<string, Set<FieldSync>>(); // the fields on screen, by their place
+
+/** Runs an act on a place's drawing behind the words typed there before it, so that a Save saves them. */
+export function behindFields(site: Site, act: () => Promise<boolean>): Promise<boolean> {
+  const waits = [...(fields.get(siteKey(site)) ?? [])].flatMap((field) => {
+    let go = () => {};
+    const gone = new Promise<void>((resolve) => (go = resolve));
+    return field.after(go) ? [gone] : [];
+  });
+  return waits.length === 0 ? act() : Promise.all(waits).then(act);
+}
 
 export interface SyncedField {
   text: string;
@@ -52,7 +64,11 @@ export function useSyncedField(site: Site, node: Field, asked: number | undefine
       resting: () => isResting(address.current.site),
       caret: () => (control && document.activeElement === control ? control.selectionStart : null),
     });
+    const place = siteKey(address.current.site);
+    fields.set(place, (fields.get(place) ?? new Set()).add(sync));
     return () => {
+      fields.get(place)?.delete(sync);
+      if (fields.get(place)?.size === 0) fields.delete(place);
       control?.removeEventListener('beforeinput', onBeforeInput);
       release();
     };

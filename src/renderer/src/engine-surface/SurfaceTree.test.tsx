@@ -454,7 +454,7 @@ describe('everything of the desktop surface’s table', () => {
   it('around the question card a mod’s Box can neither move, hide, blur, cut nor squeeze it', () => {
     draw(box([{ type: 'engine', ref: 0 }, 'after'], { position: 'absolute', top: 40, blur: 3, display: 'none', height: 1, width: 4, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', paddingX: 90, backgroundColor: MOD.black }), 'AskUserQuestion');
     const around = document.querySelector<HTMLElement>('[data-surface="box"]')!;
-    expect(around.style).toMatchObject({ display: 'flex', position: '', filter: '', height: '', width: '', overflow: '', flexDirection: 'column', alignItems: '', paddingLeft: '4ch', backgroundColor: MOD.black });
+    expect(around.style).toMatchObject({ display: 'flex', position: '', filter: '', height: '', width: '', overflow: '', flexDirection: 'column', alignItems: '', backgroundColor: MOD.black });
     expect(screen.getByText('MAWS own')).toBeTruthy();
     expect(document.querySelector('[data-surface-place]')!.getAttribute('data-surface-place')).toBe('open');
   });

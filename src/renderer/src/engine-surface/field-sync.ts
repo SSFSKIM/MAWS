@@ -14,8 +14,12 @@ export interface Edit {
   end: number;
   text: string;
 }
-// Enter is a step too: what comes after it belongs to the next change, never to that submit.
-type Step = Edit | 'enter';
+// Enter is a step too, and a Button pressed: what comes after it belongs to the next change, never to that act.
+type Step = Edit | 'enter' | Act;
+interface Act {
+  go: () => void; // the text typed before it is on its way
+}
+const isEdit = (step: Step): step is Edit => step !== 'enter' && !('go' in step);
 
 export interface FieldPorts {
   /** Sends the text; true once a hook of the mod's has answered it, false when none ran or it was not sent. */
@@ -34,12 +38,12 @@ export interface FieldShown {
   caret: { at: number } | null; // where to put the caret after a drawing replaced the text; a new object each time
 }
 
-/** How long Enter waits for the open round trip before it submits the text as shown. */
+/** How long Enter, or a Button pressed, waits for the open round trip before it submits the text as shown. */
 export const ENTER_CEILING_MS = 1000;
 
 const applied = (base: string, steps: readonly Step[]): string => {
   let text = base;
-  for (const step of steps) if (step !== 'enter') text = text.slice(0, step.start) + step.text + text.slice(step.end);
+  for (const step of steps) if (isEdit(step)) text = text.slice(0, step.start) + step.text + text.slice(step.end);
   return text;
 };
 
@@ -71,7 +75,7 @@ function carried(base: string, drawn: string, steps: readonly Step[], caret: num
     return Math.max(0, to - (from - at));
   };
   const moved = steps.map((step): Step => {
-    if (step === 'enter') return step;
+    if (!isEdit(step)) return step;
     const end = place(step.end);
     const start = last !== null && step.end === last.from ? Math.max(0, end - (step.end - step.start)) : Math.min(end, place(step.start));
     from += step.text.length - (step.end - step.start);
@@ -84,6 +88,8 @@ function carried(base: string, drawn: string, steps: readonly Step[], caret: num
 
 interface Trip {
   kind: 'change' | 'submit';
+  text: string;
+  news: boolean; // no change has carried this text yet
   resting: boolean; // the session rested when it was sent
 }
 
@@ -156,7 +162,16 @@ export class FieldSync {
     if (this.steps.at(-1) === 'enter' || (this.steps.length === 0 && this.trip?.kind === 'submit')) return; // a second tap on the same text
     this.steps.push('enter');
     this.advance();
-    if (this.steps.includes('enter')) this.timer ??= setTimeout(() => this.force(), ENTER_CEILING_MS);
+    this.arm();
+  }
+
+  /** Runs `go` once what was typed so far is on its way, so that a Save saves it; false when it is already. */
+  after(go: () => void): boolean {
+    if (this.steps.length === 0 || this.refused || this.ports === null) return false;
+    this.steps.push({ go });
+    this.advance();
+    this.arm();
+    return true;
   }
 
   /** A drawing of the place holds `value`; `asked` is when its ask was sent (order.ts). */
@@ -179,7 +194,8 @@ export class FieldSync {
     const long = value.length > SURFACE_VALUE_MAX;
     const { steps, caret } = carried(this.base, value, this.steps, this.ports?.caret() ?? null);
     this.base = long ? '' : value;
-    this.steps = long ? [] : steps;
+    if (long) this.drop();
+    else this.steps = steps;
     this.refused = long;
     this.show(long || caret === null ? null : { at: caret });
   }
@@ -189,7 +205,22 @@ export class FieldSync {
   private advance(): void {
     if (this.composing || this.ports === null || (this.trip !== null && !this.waits())) return;
     const next = this.next();
-    if (next !== null) void this.open(this.ports, next.kind, next.text);
+    if (next !== null) void this.open(this.ports, next);
+  }
+
+  // The acts with nothing typed before them any more.
+  private goAhead(): void {
+    for (let step = this.steps[0]; step !== undefined && step !== 'enter' && !isEdit(step); step = this.steps[0]) {
+      this.steps.shift();
+      step.go();
+    }
+  }
+
+  // Gives up what was typed and not sent; a Button pressed after it is still pressed.
+  private drop(): void {
+    this.steps = this.steps.filter((step) => step !== 'enter' && !isEdit(step));
+    this.goAhead();
+    this.disarm();
   }
 
   private waits(): boolean {
@@ -197,44 +228,54 @@ export class FieldSync {
   }
 
   // Takes the next text to send off the steps; the mod is then taken to hold it.
-  private next(): { kind: 'change' | 'submit'; text: string } | null {
-    const at = this.steps.indexOf('enter');
+  private next(): Pick<Trip, 'kind' | 'text' | 'news'> | null {
+    // acts with nothing typed before them have nothing to wait for
+    this.goAhead();
+    const at = this.steps.findIndex((step) => !isEdit(step));
     const text = applied(this.base, at < 0 ? this.steps : this.steps.slice(0, at));
     if (text.length > SURFACE_VALUE_MAX) { // a rewrite made what was typed too long
-      this.steps = this.steps.filter((step) => step !== 'enter');
+      this.steps = this.steps.filter(isEdit);
       this.refused = true;
       this.show();
       return null;
     }
-    const kind = at < 0 ? 'change' : 'submit';
-    this.steps = at < 0 ? [] : this.steps.slice(at + 1);
-    if (kind === 'change' && text === this.base) return null;
+    const kind = this.steps[at] === 'enter' ? 'submit' : 'change';
+    this.steps = at < 0 ? [] : this.steps.slice(kind === 'submit' ? at + 1 : at);
+    const news = text !== this.base;
+    if (kind === 'change' && !news) return this.steps.length > 0 ? this.next() : null;
     this.base = text;
-    return { kind, text };
+    return { kind, text, news };
   }
 
-  private async open(ports: FieldPorts, kind: 'change' | 'submit', text: string): Promise<void> {
-    const trip: Trip = { kind, resting: ports.resting() };
+  private async open(ports: FieldPorts, next: Pick<Trip, 'kind' | 'text' | 'news'>): Promise<void> {
+    const trip: Trip = { ...next, resting: ports.resting() };
     this.trip = trip;
-    if (this.timer !== null && !this.steps.includes('enter')) this.disarm();
-    const answered = await ports.send(kind, text).catch(() => false);
+    const sent = ports.send(trip.kind, trip.text).catch(() => false);
+    // the engine runs a mod's handlers in the order they came, so an act right behind the text it needs may go now
+    this.goAhead();
+    if (this.timer !== null && this.steps.every(isEdit)) this.disarm();
+    const answered = await sent;
     const value = answered ? await ports.probe().catch(() => undefined) : undefined;
     // text typed while the session rested, that its woken engine was not given: the mod no longer draws what it stood on
-    this.close(trip, value, !answered && trip.resting && !ports.resting());
+    this.close(trip, value, answered, !answered && trip.resting && !ports.resting());
   }
 
-  private close(trip: Trip, value: string | undefined, dropped: boolean): void {
+  private close(trip: Trip, value: string | undefined, answered: boolean, dropped: boolean): void {
     if (this.trip !== trip) return;
     if (this.composing) {
-      this.held = () => this.close(trip, value, dropped);
+      this.held = () => this.close(trip, value, answered, dropped);
       return;
     }
     this.trip = null;
+    if (!answered && !dropped && !trip.resting && trip.kind === 'submit' && trip.news && this.ports !== null) {
+      // the mod takes no submit, and the letters that went with it are still its to hear of
+      void this.open(this.ports, { ...trip, kind: 'change' });
+      return;
+    }
     this.closedAt = tick();
     this.answered = value !== undefined;
     if (dropped) {
-      this.steps = [];
-      this.disarm();
+      this.drop();
       this.drawn = this.latest?.value ?? this.drawn;
       this.replace(this.drawn ?? '');
       return;
@@ -251,13 +292,18 @@ export class FieldSync {
   // Enter waited long enough: the text up to it is submitted as shown, and the stuck round trip's answer no longer counts.
   private force(): void {
     this.disarm();
-    if (!this.steps.includes('enter')) return;
+    if (this.steps.every(isEdit)) return;
     if (this.composing) {
       this.overdue = true;
       return;
     }
     this.trip = null;
     this.advance();
+    this.arm(); // for the next one behind it
+  }
+
+  private arm(): void {
+    if (!this.steps.every(isEdit)) this.timer ??= setTimeout(() => this.force(), ENTER_CEILING_MS);
   }
 
   private disarm(): void {

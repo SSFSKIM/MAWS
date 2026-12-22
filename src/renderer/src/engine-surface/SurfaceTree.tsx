@@ -11,7 +11,7 @@
 // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, R4): a path chip in Code and Markdown
 // opens the file through the registered opener for this surface's session (`SiteFiles`), in a composer site and a pane as
 // inside a transcript row; the chip's own click carries the line, ⌘ and the keyboard, so the capture handler is not given it.
-import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { NamedGlyph } from '../ui/glyph';
 import { SPINNER } from '../ui/spinner';
 import { Tip } from '../ui/tip';
@@ -21,7 +21,7 @@ import { endsSelection, Markdown, openArtifactMention, registeredActions, useReg
 import { NO_ACTIONS, TranscriptActionsProvider } from '../transcript/view/context';
 import { press as sendPress, select as sendSelect, type Site } from './actions';
 import { useLook, type Look } from './color';
-import { useSyncedField, type Control } from './field';
+import { behindFields, useSyncedField, type Control } from './field';
 import { groupOf, useHoverGroup } from './hover';
 import { askedAt } from './order';
 import { boxStyle, hovered, PAGE, paperIn, paperUnder, textStyle, type Paper } from './style';
@@ -225,7 +225,7 @@ function TextNode({ node, inline }: { node: Styled; inline: boolean }) {
 function firstClientNode(tree: SurfaceNode): Extract<SurfaceNode, { type: 'Client' }> | null {
   if (typeof tree === 'string') return null;
   if (tree.type === 'Client') return tree;
-  if ('children' in tree && tree.type !== 'Button') {
+  if ('children' in tree && tree.type !== 'Button' && tree.type !== 'Link') {
     for (const child of tree.children) {
       const client = firstClientNode(child);
       if (client !== null) return client;
@@ -270,7 +270,9 @@ function ButtonNode({ node }: { node: Extract<SurfaceNode, { type: 'Button' }> }
   const inherited = useContext(RowHover);
   const group = useHoverGroup(groupOf(site.appSessionId, node.press.plugin, node.hover?.scope));
   const { key, label, variant, role, plain, dimColor, hotkey, autoFocus } = node.props;
-  const [busy, onClick] = usePress(() => sendPress(site, node.press, key));
+  const latest = useRef(node); // a press may wait behind what was typed, over a drawing or two
+  useLayoutEffect(() => void (latest.current = node));
+  const [busy, onClick] = usePress(() => behindFields(site, () => sendPress(site, latest.current.press, key)));
   const held = { 'data-surface': 'button', 'data-plugin': node.press.plugin, 'data-key': key, 'data-autofocus': autoFocus || undefined, 'aria-busy': busy || undefined, onClick, onMouseEnter: group?.onMouseEnter, onMouseLeave: group?.onMouseLeave };
   const quiet = look.on({ css: 'var(--fg-muted)', rgb: look.token('fg-muted') }, paper.ground);
   if (role === 'dismiss') {
@@ -386,6 +388,8 @@ function InputNode({ node }: { node: Extract<SurfaceNode, { type: 'Input' }> }) 
 function SelectNode({ node }: { node: Extract<SurfaceNode, { type: 'Select' }> }) {
   const { site } = useSurface();
   const { key, label, options, value } = node.props;
+  const latest = useRef(node);
+  useLayoutEffect(() => void (latest.current = node));
   const field = usePick(value ?? options[0]!.value);
   const color = useQuiet();
   return (
@@ -398,7 +402,8 @@ function SelectNode({ node }: { node: Extract<SurfaceNode, { type: 'Select' }> }
         aria-label={label ?? key}
         onChange={(event) => {
           if (!field.setValue(event.target.value)) return;
-          sendSelect(site, node.press, key, event.target.value);
+          const picked = event.target.value;
+          void behindFields(site, () => sendSelect(site, latest.current.press, key, picked));
         }}
         className={`${FIELD} h-6`}
       >
@@ -492,7 +497,7 @@ function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' 
     event.preventDefault();
     event.stopPropagation();
     const href = anchor.getAttribute('href')!;
-    if (node.press && key !== undefined && (pressableLinks === undefined || pressableLinks.includes(href))) sendPress(site, node.press, key, href);
+    if (node.press && key !== undefined && (pressableLinks === undefined || pressableLinks.includes(href))) void sendPress(site, node.press, key, href);
     else if (/^https?:/.test(href)) openExternal(site, href);
   };
   return (

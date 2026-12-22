@@ -305,6 +305,16 @@ describe('what is said of an act that did not go as asked', () => {
     expect(fake.invoked('session.ui.input')).toMatchObject([{ handle: 2, value: 'ab' }]);
   });
 
+  it('a card is another button when its picture is, whatever its words', async () => {
+    const png = (last: string) => `iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAA${last}`;
+    const card = (handle: number, picture: string) => ({ ...button(handle, 'Card'), children: [{ type: 'Image', props: { source: { png: picture }, columns: 4, rows: 2, alt: 'picture' } }] });
+    await rest(drawn(card(1, png('AAAA'))));
+    fireEvent.click(screen.getByRole('button', { name: 'Card' }));
+    await wake(drawn(card(2, png('BBBB'))));
+    await later(REDRAW_MS);
+    expect(fake.invoked('session.ui.press')).toEqual([]);
+  });
+
   it('a card is another button when its words are, whatever its label', async () => {
     const card = (handle: number, words: string) => ({ ...button(handle, 'Card'), children: [{ type: 'Text', children: [words] }] });
     await rest(drawn(card(1, 'On')));

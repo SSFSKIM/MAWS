@@ -378,3 +378,64 @@ it('typed at rest, each text goes at once in place of the last, and the one the 
   expect(text(field)).toBe('abc!d');
   expect(sent.at(-1)).toEqual(['change', 'abc!d']);
 });
+
+describe('an act behind what was typed', () => {
+  it('goes right after the text typed before it, not before and not with what follows', async () => {
+    const { ports, sent } = engine({ value: () => 'ab', on: () => true }, { input: 50, draw: 50 });
+    const field = new FieldSync('');
+    field.connect(ports);
+    type(field, 'a');
+    type(field, 'b');
+    const go = vi.fn(() => void sent.push(['press', '']));
+    expect(field.after(go)).toBe(true);
+    type(field, 'c');
+    expect(go).not.toHaveBeenCalled();
+    await settle();
+    expect(sent).toEqual([['change', 'a'], ['change', 'ab'], ['press', ''], ['change', 'abc']]);
+    expect(field.after(go)).toBe(false); // nothing waits: it may go at once
+  });
+
+  it('waits no longer than Enter does, and is not lost with the field', async () => {
+    const { ports, sent, state } = engine({ value: () => '', on: () => true });
+    state.stuck = new Promise(() => {});
+    const field = new FieldSync('');
+    const release = field.connect(ports);
+    type(field, 'a');
+    type(field, 'b');
+    const go = vi.fn();
+    field.after(go);
+    await wait(ENTER_CEILING_MS);
+    expect([sent.at(-1), go.mock.calls.length]).toEqual([['change', 'ab'], 1]);
+    type(field, 'c');
+    field.after(go);
+    release();
+    expect([sent.at(-1), go.mock.calls.length]).toEqual([['change', 'abc'], 2]);
+  });
+});
+
+it('letters that went with an Enter the mod takes no notice of are still sent as a change', async () => {
+  const { ports, sent } = engine({ value: () => 'x', on: (kind) => kind === 'change' }, { input: 20 });
+  const field = new FieldSync('');
+  field.connect(ports);
+  type(field, 'a');
+  type(field, 'b');
+  field.enter();
+  type(field, 'c');
+  await settle();
+  expect(sent.slice(0, 3)).toEqual([['change', 'a'], ['submit', 'ab'], ['change', 'ab']]);
+  expect(sent.at(-1)![1]).toContain('c');
+});
+
+it('two Enters behind a stuck round trip each have their ceiling', async () => {
+  const { ports, sent, state } = engine({ value: () => '', on: () => true });
+  state.stuck = new Promise(() => {});
+  const field = new FieldSync('');
+  field.connect(ports);
+  type(field, 'a');
+  type(field, 'b');
+  field.enter();
+  type(field, 'c');
+  field.enter();
+  await wait(2 * ENTER_CEILING_MS);
+  expect(sent).toEqual([['change', 'a'], ['submit', 'ab'], ['submit', 'abc']]);
+});

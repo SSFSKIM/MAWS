@@ -9,8 +9,8 @@ import { useSessions } from '../stores/sessions';
 import { invalidateSession, resetSurfaceRegistry } from './registry';
 import { SurfaceSite } from './SurfaceSite';
 
-const engine = vi.hoisted(() => ({ input: vi.fn<(kind: string, value: string) => Promise<boolean>>() }));
-vi.mock('./actions', async (original) => ({ ...(await original<typeof import('./actions')>()), input: (_site: unknown, _element: unknown, _key: string, kind: string, value: string) => engine.input(kind, value) }));
+const engine = vi.hoisted(() => ({ input: vi.fn<(kind: string, value: string) => Promise<boolean>>(), press: vi.fn<() => Promise<boolean>>() }));
+vi.mock('./actions', async (original) => ({ ...(await original<typeof import('./actions')>()), input: (_site: unknown, _element: unknown, _key: string, kind: string, value: string) => engine.input(kind, value), press: () => engine.press() }));
 
 const ID = 'u1-field' as AppSessionId;
 const DOT = '•';
@@ -46,7 +46,7 @@ function mask({ handler, asks }: { handler: number; asks: number }) {
       const fresh = input.viewport !== undefined;
       await later(asks);
       const value = DOT.repeat((fresh ? secret : settled).length);
-      return { ok: true, value: { tree: { type: 'Input', props: { key: 'pass', label: 'Pass', value }, press: { plugin: 'g-mask', handle: 1 } }, props: {}, hooked: true, rewritten: false } };
+      return { ok: true, value: { tree: { type: 'Box', children: [{ type: 'Input', props: { key: 'pass', label: 'Pass', value }, press: { plugin: 'g-mask', handle: 1 } }, { type: 'Button', props: { key: 'save', label: 'Save' }, press: { plugin: 'g-mask', handle: 2 } }] }, props: {}, hooked: true, rewritten: false } };
     }) as never,
   };
   return render(<SurfaceSite appSessionId={ID} component="Pane" instanceId="mask" props={{}} client={client} />);
@@ -87,6 +87,25 @@ describe('a masked field typed into without waiting', () => {
     expect(submitted).toEqual(['correct-horse']);
     expect(pass().value).toBe(DOT.repeat(13));
     expect(pass().selectionStart).toBe(13);
+  });
+
+  it('a Save clicked at once saves every letter typed before it', async () => {
+    mask({ handler: 40, asks: 70 });
+    // the engine runs a press after the inputs that reached it before
+    const input = engine.input.getMockImplementation()!;
+    let last: Promise<unknown> = Promise.resolve();
+    engine.input.mockImplementation((kind, value) => (last = input(kind, value)) as Promise<boolean>);
+    engine.press.mockImplementation(async () => {
+      await last;
+      submitted.push(secret);
+      return true;
+    });
+    await run(200);
+    pass().focus();
+    for (const char of 'horse') act(() => type(char));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await run(3000);
+    expect(submitted).toEqual(['horse']);
   });
 
   it('sends nothing while an input method composes, and the whole syllable after it', async () => {

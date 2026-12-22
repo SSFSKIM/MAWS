@@ -132,8 +132,9 @@ interface Budget {
 // Notes what of a node MAWS does not draw, by the table of ./interface.ts: an element, a property, a hover's property;
 // and a colour it has no name for.
 const AS: Readonly<Record<string, string>> = { div: 'Box', span: 'Text', b: 'Text' };
+const elementOf = (type: string): string => (Object.hasOwn(AS, type) ? AS[type]! : type);
 function note(type: string, props: Record<string, unknown>, hovered: unknown, budget: Budget): void {
-  const element = AS[type] ?? type;
+  const element = elementOf(type);
   const known = Object.hasOwn(PROPS, element) ? PROPS[element]! : null;
   if (known === null) {
     budget.undrawn.add(element.slice(0, 64));
@@ -141,7 +142,7 @@ function note(type: string, props: Record<string, unknown>, hovered: unknown, bu
   }
   const each = (values: object, table: Readonly<Record<string, string>>, of: string) => {
     for (const [name, value] of Object.entries(values)) {
-      if (name !== 'key' && (!Object.hasOwn(table, name) || table[name] !== 'drawn')) budget.undrawn.add(`${of}.${name.slice(0, 64)}`);
+      if (Object.hasOwn(table, name) ? table[name] !== 'drawn' : name !== 'key') budget.undrawn.add(`${of}.${name.slice(0, 64)}`);
       else if (/color$/i.test(name) && typeof value === 'string' && !isColor(value)) budget.undrawn.add(`${of}.${name}="${value.slice(0, 64)}"`);
     }
   };
@@ -159,7 +160,29 @@ function progress({ label, value, max = 1, valueText, color }: { label: string; 
   return { type: 'Box', props: { flexDirection: 'column', width: '100%' }, children: [words, bar('100%', 'promptBorder', [bar(`${percent}%`, color ?? 'suggestion', [])])] };
 }
 
+// What a node's own shape refused: the node itself, a property of it, or what a Button may not hold.
+function noteRefused(type: string, raw: Record<string, unknown>, drawn: SurfaceNode, budget: Budget): void {
+  const element = elementOf(type);
+  if (type === 'engine' || !Object.hasOwn(PROPS, element) || typeof drawn === 'string') return;
+  if (drawn.type === 'fragment') {
+    budget.undrawn.add(`${element} (refused)`);
+    return;
+  }
+  if (drawn.type !== type || !('props' in drawn)) return;
+  const kept = drawn.props as Record<string, unknown>;
+  for (const [name, value] of Object.entries(raw)) if (value !== undefined && value !== null && PROPS[element]![name] === 'drawn' && !/^on[A-Z]/.test(name) && kept[name] === undefined && !(element === 'Image' && name === 'source')) budget.undrawn.add(`${element}.${name} (value refused)`);
+}
+
 function node(raw: unknown, depth: number, budget: Budget, above: Set<object>): SurfaceNode | null {
+  const drawn = built(raw, depth, budget, above);
+  if (drawn !== null && typeof raw === 'object' && raw !== null) {
+    const { type, props } = raw as { type?: unknown; props?: unknown };
+    if (typeof type === 'string') noteRefused(type, typeof props === 'object' && props !== null ? (props as Record<string, unknown>) : {}, drawn, budget);
+  }
+  return drawn;
+}
+
+function built(raw: unknown, depth: number, budget: Budget, above: Set<object>): SurfaceNode | null {
   budget.nodes += 1;
   if (budget.nodes >= LIMITS.nodes || depth >= LIMITS.depth) return null;
   if (typeof raw === 'string') {
@@ -190,7 +213,7 @@ function node(raw: unknown, depth: number, budget: Budget, above: Set<object>): 
   if (typeof type === 'string' && (STYLED as readonly string[]).includes(type)) {
     const parsed = SCHEMAS.styled.safeParse(record);
     if (!parsed.success || (type !== 'Box' && type !== 'div' && children.some(holdsNative))) return fragment(children); // MAWS's own drawing is no run of a mod's text
-    return { type: parsed.data.type, props: parsed.data.props ?? {}, children, ...defined({ hover: parsed.data.hover, group: parsed.data.group }) };
+    return { type: parsed.data.type, props: parsed.data.props ?? {}, children, ...defined({ hover: hoverOf(type, parsed.data.hover), group: parsed.data.group }) };
   }
   switch (type) {
     case 'engine': {
@@ -200,13 +223,14 @@ function node(raw: unknown, depth: number, budget: Budget, above: Set<object>): 
     case 'Link': {
       const parsed = SCHEMAS.Link.safeParse(record);
       if (!parsed.success && children.length === 0) return fragment([props.label, props.href].filter((text) => typeof text === 'string').slice(0, 1)); // an address MAWS opens none of: its words
+      if (parsed.success && children.some(holdsNative)) return fragment(children); // nor of its link
       return parsed.success ? { type: 'Link', props: { href: parsed.data.props.href, ...(parsed.data.props.label !== undefined && { label: parsed.data.props.label }) }, children } : fragment(children);
     }
     case 'Button': {
       const parsed = SCHEMAS.Button.safeParse(record);
       if (!parsed.success) return fragment(children);
       const { key, label, hotkey, plain, dimColor, variant, role, autoFocus } = parsed.data.props;
-      return { type: 'Button', props: { key, label, ...defined({ hotkey, plain, dimColor, variant, role, autoFocus }) }, press: parsed.data.press, ...(children.length ? { children: children.flatMap(inButton) } : {}), ...defined({ hover: parsed.data.hover }) };
+      return { type: 'Button', props: { key, label, ...defined({ hotkey, plain, dimColor, variant, role, autoFocus }) }, press: parsed.data.press, ...(children.length ? { children: children.flatMap(inButton) } : {}), ...defined({ hover: hoverOf('Text', parsed.data.hover) }) };
     }
     case 'Input': {
       const parsed = SCHEMAS.Input.safeParse(record);
@@ -259,6 +283,9 @@ function node(raw: unknown, depth: number, budget: Budget, above: Set<object>): 
       return fragment(children); // an element this surface does not draw (a terminal's Raster): its children only
   }
 }
+
+// A hover changes what the table says one may, and nothing else of its element.
+const hoverOf = (type: string, hover: StyleProps | undefined): StyleProps | undefined => hover && Object.fromEntries(Object.entries(hover).filter(([name]) => HOVER[elementOf(type)]?.[name] === 'drawn'));
 
 function defined<T extends Record<string, unknown>>(record: T): Partial<T> {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)) as Partial<T>;
@@ -341,7 +368,7 @@ export function hasInk(tree: SurfaceNode | null): boolean {
 }
 
 function holdsNative(node: SurfaceNode): boolean {
-  return typeof node !== 'string' && (node.type === 'engine' || ('children' in node && node.type !== 'Button' && node.children!.some(holdsNative)));
+  return typeof node !== 'string' && (node.type === 'engine' || node.type === 'Client' || ('children' in node && node.type !== 'Button' && node.children!.some(holdsNative)));
 }
 
 /** The value a field holds in a tree, by the field's plugin and key; undefined when it holds none, or is not there. */
@@ -359,24 +386,26 @@ export function fieldValue(tree: SurfaceNode | null, plugin: string, key: string
 // A negative margin draws a Box over what stands beside it.
 const leaves = (props: StyleProps): boolean => Object.entries(props).some(([name, value]) => name.startsWith('margin') && typeof value === 'number' && value < 0);
 /** Whether the tree lays Boxes out, so that something in it could paint outside its place. */
-export const holdsBox = (tree: SurfaceNode): boolean => typeof tree !== 'string' && (tree.type === 'Box' || tree.type === 'div' || (tree.type === 'fragment' && tree.children.some(holdsBox)));
+export const holdsBox = (tree: SurfaceNode): boolean => typeof tree !== 'string' && (tree.type === 'Box' || tree.type === 'div' || ('children' in tree && tree.children!.some(holdsBox)));
 
 // Around the question card a mod's Boxes may order and colour what is theirs, and nothing that could hide, cut, squeeze,
 // move or cover the card: the engine refuses most of these there, and MAWS's card does not rest on its word.
 const AROUND_A_CARD: ReadonlySet<string> = new Set(['position', 'top', 'left', 'right', 'bottom', 'anchor', 'display', 'blur', 'mono', 'overflow', 'overflowX', 'overflowY', 'width', 'height', 'minWidth', 'minHeight', 'flexWrap', 'borderDimColor']);
 const plainBox = (props: StyleProps): StyleProps => Object.fromEntries(Object.entries(props).filter(([name, value]) => !AROUND_A_CARD.has(name) && !(typeof value === 'number' && value < 0)));
-export function aroundCard(tree: SurfaceNode): SurfaceNode {
+const INSET = /^(margin|padding)/;
+/** `outermost` is the one Box around the card that may keep some room about it: many could narrow it to nothing. */
+export function aroundCard(tree: SurfaceNode, outermost = true): SurfaceNode {
   if (typeof tree === 'string' || !('children' in tree) || tree.type === 'Button') return tree;
-  const children = tree.children!.map(aroundCard);
-  if (tree.type !== 'Box' && tree.type !== 'div') return { ...tree, children } as SurfaceNode;
+  const box = tree.type === 'Box' || tree.type === 'div';
+  const holds = box && holdsNative(tree);
+  const children = tree.children!.map((child) => aroundCard(child, outermost && !holds));
+  if (!box) return { ...tree, children } as SurfaceNode;
   const props = plainBox(tree.props);
-  if (children.some(holdsNative)) {
-    // the card takes its place's width: nothing stands beside it, and no deep padding narrows it
-    Object.assign(props, { flexDirection: 'column' });
-    for (const name of Object.keys(props)) {
-      if (name === 'alignItems' || name === 'alignSelf') delete props[name];
-      else if (/^(margin|padding)/.test(name) && typeof props[name] === 'number') props[name] = Math.min(props[name], 4);
-    }
+  if (holds) {
+    // the card takes its place's width: nothing stands beside it
+    for (const name of Object.keys(props)) if (name === 'alignItems' || name === 'alignSelf' || INSET.test(name)) delete props[name];
+    props.flexDirection = 'column';
+    props.padding = outermost && Object.keys(tree.props).some((name) => INSET.test(name)) ? 'sm' : 0;
   }
   return { ...tree, props, children, ...(tree.hover && { hover: plainBox(tree.hover) }) };
 }
