@@ -9,6 +9,7 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { connectModSaid, dropPast, forgetSaid, saidByPast } from './mod-said';
+import { connectPlacedRows } from './placed';
 import { dropWaiting } from './wake';
 import { useSurfaceViewport } from './viewport';
 import { assistantDrawingKey, useAssistantDrawings } from './assistant-drawings';
@@ -148,8 +149,10 @@ export function connectEngineSurface(client: MawsBridge = ipc): () => void {
     }
   });
   const offSaid = connectModSaid(client);
+  const offPlaced = connectPlacedRows(client);
   return () => {
     offSaid();
+    offPlaced();
     offSessions();
     offRemoved();
     offEvents();

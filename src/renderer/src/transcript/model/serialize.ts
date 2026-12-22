@@ -69,6 +69,7 @@ function partOf(row: Row): string | null {
     case 'record_fold': return null; // UX wave U2b: the to-human view's own line; the copy is the transcript's
     case 'to_human': return `<message>${row.text}</message>`; // P4-R7: as the span it stands in for copies, verbatim
     case 'activity': return null; // UX wave U3b (decision 17): what the session does now, no part of what it said
+    case 'mod_row': return null; // mod client repair, U4: a mod's drawing, which the conversation does not hold
   }
 }
 
