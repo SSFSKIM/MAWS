@@ -638,7 +638,7 @@ describe('a prompt in the floating card, with nothing focused', () => {
         <section data-pane={0} aria-label="pane 0">
           <TranscriptSlot appSessionId={OTHER} />
         </section>
-        <div data-pane="card" data-card-pane={1} aria-label="the card">
+        <div data-pane="card" aria-label="the card">
           <TranscriptSlot appSessionId={APP} />
           <Composer appSessionId={APP} paneIndex={1} />
         </div>

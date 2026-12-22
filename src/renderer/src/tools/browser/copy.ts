@@ -84,7 +84,7 @@ export const BROWSER_COPY = {
     resetZoom: 'Reset zoom',
     resetZoomAt: (level: string) => `Reset zoom, ${level}`,
     openInTab: 'Open in tab',
-    showInPanel: 'Show in side surface',
+    showInPanel: 'Show in right sidebar',
     copyUrl: 'Copy URL',
     inspect: 'Inspect',
     viewport: 'Viewport', // U12a
