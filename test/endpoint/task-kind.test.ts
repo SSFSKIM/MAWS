@@ -1,21 +1,20 @@
 // The board's kind of the hosted store, by itself (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T3 to T6
 // and T8's "Up"; M3): its word for linked, its stamp and the bound a stamp sets, its read and the read it holds, and its
 // `open`, over the scripted source (task-source.ts) and the endpoint's records as Fleet View's suites script them
-// (fleet-support.ts), with no engine and no hub. What reaches the hub through the engine is task-sync.test.ts'. The
-// notice key's file is the endpoint state's. The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-
+// (fleet-support.ts), with no engine and no hub. What reaches the hub through the engine is task-sync.test.ts'. The Task
+// Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-
 // linked-files.md §51, J11): `open` of a linked copy reads it by the read the held read chose for it.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isStoreKey, isStoreList } from 'org-protocol';
+import { isStoreList } from 'org-protocol';
 import { SET_LINKS } from '@shared/task-board/model';
-import { privateNoticeId, readStoreTask, taskNoticeId, type TaskBody } from '@shared/task-store/records';
-import { EndpointState } from '../../src/endpoint/state/store';
+import { readStoreTask, taskNoticeId, type TaskBody } from '@shared/task-store/records';
 import type { KindRead } from '../../src/endpoint/store/kind';
 import { prepare } from '../../src/endpoint/store/list';
 import { TaskLink } from '../../src/endpoint/tasks/linked';
 import { taskKind, type TaskKindDeps } from '../../src/endpoint/tasks/kind';
-import { ENROLLED, enrolledState, scratch, until } from './store-rig';
+import { scratch, until } from './store-rig';
 import { FakeRecords, member, OTHER, OWNER, sid } from './fleet-support';
 import { FakeTaskSource, fileIdOf, gate, named, printed } from './task-source';
 
@@ -24,10 +23,9 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-const KEY = new Uint8Array(32).fill(7);
 const PAGE = 1024 * 1024; // ATTACHED_PAGE_BYTES
 
-type WorldOptions = { on?: boolean; boardOff?: boolean; owners?: string[] | null; key?: Uint8Array | null; linkWaitMs?: number; waits?: boolean };
+type WorldOptions = { on?: boolean; boardOff?: boolean; owners?: string[] | null; linkWaitMs?: number; waits?: boolean };
 type Whole = Extract<KindRead, { form: 'whole' }>;
 
 /** A kind over a scripted source and the endpoint's records, linked, two sessions held: sid(1) listed, sid(2) private. */
@@ -55,7 +53,6 @@ function world(options: WorldOptions = {}) {
   /** `before`: called as each lookup starts; `gate`: where set, the next lookup awaits it (and clears it). */
   /** `head`: the head the owners are read under; a read stands while it is the one it was read under. */
   const owners = { value: options.owners === undefined ? [OWNER] : options.owners, before: null as (() => void) | null, gate: null as Promise<void> | null, head: 0 };
-  const key = { value: options.key === undefined ? KEY : options.key, asked: 0 };
   /** H5 (MS14): whether the hub on the present link reads `waits`; a test that moves it calls `kind.hubMoved()`. */
   const hub = { waits: options.waits ?? false };
   const deps: TaskKindDeps = {
@@ -76,10 +73,6 @@ function world(options: WorldOptions = {}) {
     },
     readOnly: () => false,
     scratch: () => dir,
-    noticeKey: () => {
-      key.asked += 1;
-      return key.value;
-    },
     now: () => Date.now(),
     log: (line) => void lines.push(line),
     hubReads: () => hub.waits,
@@ -90,7 +83,7 @@ function world(options: WorldOptions = {}) {
   fake.put(member(1, { state: 'idle' }));
   fake.put(member(2, { state: 'idle', access: 'private' }));
   fake.link();
-  return { source, records: fake, live, kind, dir, lines, owners, key, hub };
+  return { source, records: fake, live, kind, dir, lines, owners, hub };
 }
 type World = ReturnType<typeof world>;
 
@@ -108,8 +101,8 @@ const ids = (answer: Whole) => answer.records.map((record) => record.envelope.id
 const opening = (task: Record<string, unknown>) => readStoreTask(task, 7)!.opening;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-describe('TaskLink (T4)', () => {
-  it('is linked from a restatement’s done to the link’s end or the next opening, and its generation rises at each turn', () => {
+describe('TaskLink (T6)', () => {
+  it('is linked from a restatement’s done to the link’s end or the next opening, and tells of each turn', () => {
     const records = new FakeRecords();
     const link = new TaskLink((listener) => records.onSeen(listener));
     const turns: boolean[] = [];
@@ -120,13 +113,13 @@ describe('TaskLink (T4)', () => {
     records.tell('opened');
     expect(link.linked).toBe(false);
     records.tell('done');
-    expect([link.linked, link.generation]).toEqual([true, 1]);
+    expect(link.linked).toBe(true);
     records.tell('frame');
     records.tell('opened');
-    expect([link.linked, link.generation]).toEqual([false, 2]);
+    expect(link.linked).toBe(false);
     records.tell('done');
     records.tell('ended');
-    expect([link.linked, link.generation]).toEqual([false, 4]);
+    expect(link.linked).toBe(false);
     expect(turns).toEqual([true, false, true, false]);
     link.stop();
     records.link();
@@ -176,7 +169,7 @@ describe('the stamp (T6)', () => {
     expect(await stamping).not.toBeNull();
   });
 
-  it('moves when a session starts, stops, leaves, arrives, changes its access or project, and not between work and waiting', async () => {
+  it('moves when a session starts, stops, leaves, arrives or changes its project, and not between work and waiting, nor when its access does', async () => {
     const w = world();
     const first = await w.kind.stamp();
     for (const state of ['working', 'waiting', 'idle', 'working']) {
@@ -193,8 +186,9 @@ describe('the stamp (T6)', () => {
     await moved();
     w.records.put(member(1, { state: 'stopped', project: 'other' }));
     await moved();
-    w.records.put(member(1, { state: 'stopped', project: 'other', access: 'private' }));
-    await moved();
+    const before = await w.kind.stamp();
+    w.records.put(member(1, { state: 'stopped', project: 'other', access: 'private' })); // whose a task is turns on no session
+    expect(await w.kind.stamp()).toBe(before);
     w.records.put(member(3, { lane: 'B' }));
     await moved();
     w.records.drop(sid(3));
@@ -228,7 +222,7 @@ describe('the stamp (T6)', () => {
     w.records.tell('ended');
     w.source.replace();
     expect(await w.kind.stamp()).toBe(off);
-    expect(await w.kind.read()).toEqual({ form: 'whole', status: { on: false, set: null, private: [] }, records: [] });
+    expect(await w.kind.read()).toEqual({ form: 'whole', status: { on: false, set: null }, records: [] });
     expect(await w.kind.admit({} as never)).toEqual({ ok: false, refusal: 'switched-off' });
     expect(await w.kind.open('a'.repeat(64) as never)).toBeNull();
     const stop = w.kind.watch(() => {});
@@ -246,7 +240,7 @@ describe('the stamp (T6)', () => {
     const constant = await w.kind.stamp();
     w.source.replace();
     expect(await w.kind.stamp()).toBe(constant);
-    expect(await w.kind.read()).toEqual({ form: 'whole', status: { on: false, set: null, private: [] }, records: [] });
+    expect(await w.kind.read()).toEqual({ form: 'whole', status: { on: false, set: null }, records: [] });
     expect(await w.kind.admit({} as never)).toEqual({ ok: false, refusal: 'switched-off' });
     await settle();
     expect([w.source.watching, w.live.seen]).toEqual([0, 0]);
@@ -295,7 +289,7 @@ describe('a read (T3, T4)', () => {
     w.source.wakesOn = false;
     const answer = await read(w.kind);
     expect(ids(answer)).toEqual(['t2', 't1', 't5', 't4']);
-    expect(answer.status).toEqual({ on: true, set: 7, private: [] });
+    expect(answer.status).toEqual({ on: true, set: 7 });
     const t1 = answer.records.find((record) => record.envelope.id === 't1')!;
     expect(t1.body).toEqual({ v: 1, task: w.source.tasks[3], wakesMaws: false } satisfies TaskBody);
     expect(t1.envelope).toEqual({ v: 1, kind: 'task', id: 't1', whose: { of: 'machine' }, lapses: null, bytes: [], notice: { id: taskNoticeId('t1', 1), line: 'Task number 1' } });
@@ -303,119 +297,50 @@ describe('a read (T3, T4)', () => {
     expect('error' in prepare(w.kind, answer)).toBe(false);
   });
 
-  it('keeps a task whose asking or outcomes’ session is private, or not held, out of every record, and counts the open ones for the machine’s owners', async () => {
+  it('sends every task, whatever sessions it names: a private one’s, one’s the endpoint holds no record of, and one either commented on or closed, each with its notice and its files', async () => {
     const w = world({ owners: [OTHER, OWNER].sort() });
-    w.records.put(member(3, { state: 'stopped' })); // a listed successor
+    w.source.set = 9;
+    const comment = (session: string, files: ReturnType<FakeTaskSource['hold']>[] = []) => ({ n: 1, seq: 11, by: { agent: null, alias: null, session }, at: '2026-12-01T10:00:00.000Z', text: `a comment of ${session}`, outcome: null, files });
+    const shot = w.source.hold(named('shot.png', 'a private session’s picture'));
+    const closedBy = (n: number, session: string): Record<string, unknown> => ({
+      ...printed(n, { asker: sid(1), state: 'done' }),
+      closed: { how: 'done', seq: 20, at: '2026-12-01T10:00:00.000Z', text: 'ran the migration', by: { thread: null, session, alias: null, project: null } },
+      closings: [],
+    });
     w.source.tasks = [
-      printed(1, { asker: sid(1) }), // sent
+      printed(1, { asker: sid(1) }),
       printed(2, { asker: sid(2) }), // asked by a private session
       printed(3, { asker: sid(9) }), // asked by a session the endpoint holds no record of
-      printed(4, { asker: sid(1), target: sid(2) }), // asked by a listed one, its outcomes going to a private one now
-      printed(5, { asker: sid(2), target: sid(3), class: 'needed' }), // asked by a private one, its outcomes going to a listed successor
-      printed(6, { asker: sid(2), deferred: { until: '2027-01-05', at: '2026-12-01T10:00:00.000Z', seq: 3 } }), // private, deferred
-      printed(7, { asker: sid(2), state: 'done' }), // private and closed: in no count
+      printed(4, { asker: sid(1), target: sid(2) }), // its outcomes going to a private one now
+      printed(5, { asker: sid(1), comments: [comment(sid(2), [shot])] }),
+      printed(6, { asker: sid(1), comments: [comment(sid(9))] }),
+      closedBy(7, sid(2)),
     ];
     const answer = await read(w.kind);
-    expect(ids(answer)).toEqual(['t1']);
-    const notices = [6, 4, 3, 2].map((n) => privateNoticeId(KEY, `t${n}`, 1));
-    expect(answer.status.private).toEqual([{ owners: [OTHER, OWNER].sort(), count: 5, notices }]);
-    for (const id of notices) expect(isStoreKey(id)).toBe(true);
-    for (const n of [2, 3, 4, 6]) expect(notices).not.toContain(taskNoticeId(`t${n}`, 1)); // a count's ids are not its records' would-be ids
+    expect(ids(answer)).toEqual(['t1', 't2', 't3', 't4', 't5', 't6', 't7']);
+    expect(answer.records.map((record) => record.envelope.whose)).toEqual(Array.from({ length: 7 }, () => ({ of: 'machine' })));
+    expect(answer.records.map((record) => record.body.task)).toEqual(w.source.tasks); // each whole, as printed
+    expect(answer.records.map((record) => record.envelope.notice?.id)).toEqual([...[1, 2, 3, 4, 5, 6].map((n) => taskNoticeId(`t${n}`, 1)), undefined]);
+    expect(await w.kind.open(shot.id as never)).not.toBeNull();
     const list = prepare(w.kind, answer);
+    expect('error' in list ? null : list.body.status).toEqual({ on: true, readOnly: false, set: 9, private: [] }); // the wire's member stays, always empty
     expect('error' in list ? null : isStoreList({ v: 1, link: 1, list: 1, ...list.body })).toBe(true);
   });
 
-  describe('every author (T4)', () => {
-    /** A comment as a reader prints one: by `by` (a session's, or "human"), with `files`. */
-    const comment = (n: number, by: string | 'human', files: ReturnType<FakeTaskSource['hold']>[] = []) => ({
-      n,
-      seq: 10 + n,
-      by: by === 'human' ? 'human' : { agent: null, alias: null, session: by },
-      at: '2026-12-01T10:00:00.000Z',
-      text: `comment ${n}`,
-      outcome: null,
-      files,
-    });
-
-    it('keeps a task a private or unrecorded session commented on, with a file, out of every record, its file unopened, and counts it', async () => {
-      const w = world();
-      const secret = w.source.hold(named('secret.png', 'a private session’s picture'));
-      const unheld = w.source.hold(named('unheld.png', 'an unrecorded session’s picture'));
-      w.source.tasks = [printed(1, { asker: sid(1), comments: [comment(1, sid(2), [secret])] }), printed(2, { asker: sid(1), comments: [comment(1, sid(9), [unheld])] }), printed(3, { asker: sid(1) })];
-      const answer = await read(w.kind);
-      expect(ids(answer)).toEqual(['t3']);
-      expect(answer.status.private).toEqual([{ owners: [OWNER], count: 2, notices: [privateNoticeId(KEY, 't2', 1), privateNoticeId(KEY, 't1', 1)] }]);
-      expect(JSON.stringify(answer)).not.toContain('comment 1');
-      for (const file of [secret, unheld]) expect(await w.kind.open(file.id as never)).toBeNull();
-      expect(w.source.calls.file).toBe(0);
-    });
-
-    it('takes a task from the next read when a session that commented on it turns private, the stamp moving', async () => {
-      const w = world();
-      w.records.put(member(3));
-      w.source.tasks = [printed(1, { asker: sid(1), comments: [comment(1, sid(3))] })];
-      const before = await w.kind.stamp();
-      expect(ids((await w.kind.read()) as Whole)).toEqual(['t1']);
-      w.records.put(member(3, { access: 'private' }));
-      expect(await w.kind.stamp()).not.toBe(before);
-      const after = (await w.kind.read()) as Whole;
-      expect(ids(after)).toEqual([]);
-      expect(after.status.private[0]!.count).toBe(1);
-    });
-
-    it('sends a task the human commented on, with a file', async () => {
-      const w = world();
-      const shot = w.source.hold(named('shot.png', 'the human’s picture'));
-      w.source.tasks = [printed(1, { asker: sid(1), comments: [comment(1, 'human', [shot])] })];
-      expect(ids(await read(w.kind))).toEqual(['t1']);
-      expect(await w.kind.open(shot.id as never)).not.toBeNull();
-    });
-
-    it('withholds a version-9 task another session closed where that closer is private, and sends it where the closer is recorded and not private', async () => {
-      const w = world();
-      w.source.set = 9;
-      w.records.put(member(3));
-      const closedBy = (session: string): Record<string, unknown> => {
-        const task = printed(1, { asker: sid(1), state: 'done' });
-        const by = { thread: null, session, alias: null, project: null };
-        return {
-          ...task,
-          closed: { how: 'done', seq: 20, at: '2026-12-01T10:00:00.000Z', text: 'ran the migration', by },
-          closings: [],
-          outcomes: [{ key: 't1.1', seq: 20, at: '2026-12-01T10:00:00.000Z', kind: 'done', text: 'ran the migration', wake: true, form: 5, revision: 1, shown: null, send: null, endedLine: null, files: [], by }],
-        };
-      };
-      w.source.tasks = [closedBy(sid(2))];
-      expect(ids(await read(w.kind))).toEqual([]);
-      w.source.tasks = [closedBy(sid(3))];
-      w.source.replace();
-      expect(ids(await read(w.kind))).toEqual(['t1']);
-    });
-  });
-
-  it('carries at most 32 keyed notices, of the highest task numbers, and counts every private open task', async () => {
+  it('sends a task whose comment names its author in a way this build does not read: the page reads a body, not the kind', async () => {
     const w = world();
-    w.source.tasks = Array.from({ length: 40 }, (_, i) => printed(i + 1, { asker: sid(2) }));
+    w.source.tasks = [printed(1, { asker: sid(1), comments: [{ n: 1, seq: 11, by: { hub: 'elsewhere' }, at: '2026-12-01T10:00:00.000Z', text: 'a comment', outcome: null, files: [] }] })];
     const answer = await read(w.kind);
-    expect(answer.status.private[0]!.count).toBe(40);
-    expect(answer.status.private[0]!.notices).toEqual(Array.from({ length: 32 }, (_, i) => privateNoticeId(KEY, `t${40 - i}`, 1)));
+    expect(answer.records.map((record) => record.body.task)).toEqual(w.source.tasks);
   });
 
-  it('asks for the notice key only where a private task is open and blocking; without one it sends the count with no ids, and asks again at the next read', async () => {
-    const w = world({ key: null });
-    w.source.tasks = [printed(1, { asker: sid(1) }), printed(2, { asker: sid(2), class: 'needed' })];
-    expect((await read(w.kind)).status.private).toEqual([{ owners: [OWNER], count: 1, notices: [] }]);
-    expect(w.key.asked).toBe(0);
-    w.source.tasks.push(printed(3, { asker: sid(2) }));
-    const without = await read(w.kind);
-    expect(ids(without)).toEqual(['t1']);
-    expect(without.status.private).toEqual([{ owners: [OWNER], count: 2, notices: [] }]);
-    await read(w.kind);
-    expect(w.key.asked).toBe(2);
-    expect(w.lines.filter((line) => line.includes('notice key'))).toHaveLength(1);
-    w.key.value = KEY;
-    expect((await read(w.kind)).status.private[0]!.notices).toEqual([privateNoticeId(KEY, 't3', 1)]);
-    expect(w.lines.join('\n')).not.toContain('Task number');
+  it('sends the board whole where one task’s closings do not read: that task as printed with no notice, the others with theirs', async () => {
+    const w = world();
+    w.source.set = 9;
+    w.source.tasks = [{ ...printed(1, { asker: sid(1) }), closings: [] }, { ...printed(2, { asker: sid(1) }), closings: 'none' }];
+    const answer = await read(w.kind);
+    expect(answer.records.map((record) => record.body.task)).toEqual(w.source.tasks);
+    expect(answer.records.map((record) => record.envelope.notice?.id)).toEqual([taskNoticeId('t1', 1), undefined]);
   });
 
   it('gives a blocking task the same notice whether a deferral stands or ended, and a new one after its asker reopened it', async () => {
@@ -511,10 +436,9 @@ describe('owners read under a head that moved', () => {
 // The M3 review's Critical 1: a read answers a projection only of exactly what the stamp before it digested
 describe('a read bound to its stamp', () => {
   it.each([
-    ['a session that turns private', (w: World) => w.records.put(member(1, { state: 'idle', access: 'private' }))],
-    ['a private session that turns listed', (w: World) => w.records.put(member(2, { state: 'idle' }))],
+    ['a session that stops', (w: World) => w.records.put(member(1, { state: 'stopped' }))],
     ['a store’s file replaced', (w: World) => w.source.replace()],
-    ['sminos restating its sessions', (w: World) => (w.records.tell('opened'), w.records.tell('done'))],
+    ['sminos beginning to restate its sessions', (w: World) => w.records.tell('opened')],
   ])('answers null, having loaded no spine, for %s between the stamp and the read', async (_, move) => {
     const w = world();
     w.source.tasks = [printed(1, { asker: sid(1) }), printed(2, { asker: sid(2) })];
@@ -522,14 +446,14 @@ describe('a read bound to its stamp', () => {
     move(w);
     expect(await w.kind.read()).toBeNull();
     expect(w.source.spineCalls).toBe(0);
+    w.records.tell('done');
     expect(await readNow(w.kind)).not.toBeNull(); // a fresh stamp binds the read again
   });
 
   it.each([
-    ['a session that turns private', (w: World) => w.records.put(member(1, { state: 'idle', access: 'private' }))],
-    ['a private session that turns listed', (w: World) => w.records.put(member(2, { state: 'idle' }))],
+    ['a session that stops', (w: World) => w.records.put(member(1, { state: 'stopped' }))],
     ['a store’s file replaced', (w: World) => w.source.replace()],
-    ['sminos restating its sessions', (w: World) => (w.records.tell('opened'), w.records.tell('done'))],
+    ['sminos beginning to restate its sessions', (w: World) => w.records.tell('opened')],
     ['the machine’s owners moving', (w: World) => (w.owners.value = [OWNER, OTHER].sort())],
   ])('answers null for %s while the board is read', async (_, move) => {
     const w = world();
@@ -550,12 +474,12 @@ describe('a read bound to its stamp', () => {
     const superseded = w.kind.stamp(); // a pass of a link that ended, held in its owner lookup
     await looking.promise;
     w.owners.before = null;
-    w.records.put(member(1, { state: 'idle', access: 'private' }));
-    expect(await w.kind.stamp()).not.toBeNull(); // the new link's pass: bound with the session private
-    w.records.put(member(1, { state: 'idle' })); // listed again
+    w.records.put(member(1, { state: 'stopped' }));
+    expect(await w.kind.stamp()).not.toBeNull(); // the new link's pass: bound with the session stopped
+    w.records.put(member(1, { state: 'idle' })); // started again
     lookup.open();
     expect(await superseded).toBeNull();
-    expect(await w.kind.read()).toBeNull(); // the bound is the private one's, and the session moved from it
+    expect(await w.kind.read()).toBeNull(); // the bound is the stopped one's, and the session moved from it
   });
 
   it('takes the bound at a read’s entry: a stamp begun after the read began does not take the read from it', async () => {
@@ -666,9 +590,9 @@ describe('open (T8, up)', () => {
     const shot = w.source.hold(named('shot.png', 'a picture'));
     const other = w.source.hold(named('other.png', 'another picture'));
     expect(await w.kind.open(shot.id as never)).toBeNull(); // no read held yet
-    w.source.tasks = [printed(1, { asker: sid(1), files: [shot] }), printed(2, { asker: sid(2), files: [other] })];
+    w.source.tasks = [printed(1, { asker: sid(1), files: [shot] })];
     await read(w.kind);
-    expect(await w.kind.open(other.id as never)).toBeNull(); // a private task's file
+    expect(await w.kind.open(other.id as never)).toBeNull(); // no task names it
     w.source.failing.add('file');
     expect(await w.kind.open(shot.id as never)).toBeNull();
     w.source.failing.delete('file');
@@ -681,25 +605,21 @@ describe('open (T8, up)', () => {
   });
 
   // The M3 review's Critical 2: open begins only under the read that named the file, as it still is
-  it.each([
-    ['its session turned private', (w: World) => w.records.put(member(1, { state: 'idle', access: 'private' }))],
-    ['the store’s file was replaced', (w: World) => w.source.replace()],
-    ['sminos restated its sessions', (w: World) => (w.records.tell('opened'), w.records.tell('done'))],
-  ])('answers null, asking the source nothing, where since the held read %s', async (_, move) => {
+  it('answers null, asking the source nothing, where the store’s file was replaced since the held read', async () => {
     const w = world();
     const shot = w.source.hold(named('shot.png', 'a picture'));
     w.source.tasks = [printed(1, { asker: sid(1), files: [shot] })];
     await read(w.kind);
-    move(w);
+    w.source.replace();
     expect(await w.kind.open(shot.id as never)).toBeNull();
     expect(w.source.calls.file).toBe(0);
   });
 
   it.each([
-    ['a session turns private', (w: World) => w.records.put(member(1, { state: 'idle', access: 'private' }))],
-    ['the store’s file is replaced', (w: World) => w.source.replace()],
-    ['sminos restates its sessions', (w: World) => (w.records.tell('opened'), w.records.tell('done'))],
-  ])('answers null, and keeps no copy, where %s while it copies', async (_, move) => {
+    ['the store’s file is replaced', (w: World) => w.source.replace(), false],
+    ['a session turns private', (w: World) => w.records.put(member(1, { state: 'idle', access: 'private' })), true],
+    ['sminos’s link ends', (w: World) => w.records.tell('ended'), true],
+  ])('where %s while it copies, answers a path only where the read that named the file still stands', async (_, move, stands) => {
     const w = world();
     const clip = w.source.hold(named('clip.mov', Buffer.alloc(1.5 * PAGE, 5), 'video/quicktime'));
     w.source.tasks = [printed(1, { asker: sid(1), files: [clip] })];
@@ -715,8 +635,9 @@ describe('open (T8, up)', () => {
     await reached.promise;
     move(w);
     held.open();
-    expect(await copying).toBeNull();
-    expect(fs.readdirSync(w.dir)).toEqual([]);
+    const path = await copying;
+    expect(path !== null).toBe(stands);
+    expect(fs.readdirSync(w.dir)).toHaveLength(stands ? 1 : 0);
   });
 
   // The M3 review's Important 3: a link that ended leaves its pass paging; a new link's open of the same file is its own
@@ -750,23 +671,6 @@ describe('open (T8, up)', () => {
   });
 });
 
-describe('the notice key (T5)', () => {
-  it('is made at first need, kept under the enrollment it was made in, and moved aside at an unenrolment', async () => {
-    const dir = join(scratch(cleanups, 'maws-task-key-'), 'endpoint');
-    await enrolledState(dir, ENROLLED);
-    const state = EndpointState.open(dir);
-    const of = state.storeOf()!;
-    const key = state.taskNoticeKey(of);
-    expect(key).toHaveLength(32);
-    expect(EndpointState.open(dir).taskNoticeKey(of)).toEqual(key);
-    expect(fs.statSync(join(dir, 'store-task-key.json')).mode & 0o777).toBe(0o600);
-    expect(() => state.taskNoticeKey({ ...of, ref: 'mref-another-0001' })).toThrow();
-    const { aside } = await state.unenroll(Date.now());
-    expect(fs.existsSync(join(aside, 'store-task-key.json'))).toBe(true);
-    expect(fs.existsSync(join(dir, 'store-task-key.json'))).toBe(false);
-  });
-});
-
 describe('H5’s M6: what waits (acceptance 14)', () => {
   const DEFERRED = { until: '2027-01-05', at: '2026-12-01T10:00:00.000Z', seq: 3, text: '', outcome: 'outcome-1' };
   /** A world whose hub reads `waits`, its reader of the Task Board's SET_DEFERS, the two sessions of `world`. */
@@ -776,21 +680,20 @@ describe('H5’s M6: what waits (acceptance 14)', () => {
     return w;
   };
 
-  it('says one entry for the machine’s owners: the tasks open, blocking and under no standing deferral, sent and private alike', async () => {
+  it('says one entry for the machine’s owners: the tasks open, blocking and under no standing deferral, whatever sessions they name', async () => {
     const w = reading({ owners: [OTHER, OWNER].sort() });
     w.source.tasks = [
-      printed(1, { asker: sid(1) }), // sent: counted
-      printed(2, { asker: sid(2) }), // private: counted
-      printed(3, { asker: sid(9) }), // a session the endpoint holds no record of: private, counted
+      printed(1, { asker: sid(1) }), // counted
+      printed(2, { asker: sid(2) }), // a private session's: counted
+      printed(3, { asker: sid(9) }), // a session the endpoint holds no record of: counted
       printed(4, { asker: sid(1), class: 'needed' }), // not blocking
-      printed(5, { asker: sid(1), deferred: DEFERRED }), // deferred, sent
-      printed(6, { asker: sid(2), deferred: DEFERRED }), // deferred, private
+      printed(5, { asker: sid(1), deferred: DEFERRED }), // deferred
+      printed(6, { asker: sid(2), deferred: DEFERRED }), // deferred, a private session's
       printed(7, { asker: sid(1), state: 'done' }), // closed
-      printed(8, { asker: sid(2), state: 'done' }), // closed, private
+      printed(8, { asker: sid(2), state: 'done' }), // closed, a private session's
     ];
     const answer = await read(w.kind);
     expect(answer.status.waits).toEqual([{ owners: [OTHER, OWNER].sort(), count: 3 }]);
-    expect(answer.status.private).toEqual([expect.objectContaining({ count: 3 })]); // t2, t3 and the deferred t6: the private count still counts a deferred task
     const list = prepare(w.kind, answer);
     expect('error' in list ? null : isStoreList({ v: 1, link: 1, list: 1, ...list.body })).toBe(true);
     // nothing waiting: `[]`
@@ -826,7 +729,7 @@ describe('H5’s M6: what waits (acceptance 14)', () => {
   it('says no `waits` where the kind is off, by its switch or the board’s', async () => {
     for (const w of [reading({ on: false }), reading({ boardOff: true })]) {
       w.source.tasks = [printed(1, { asker: sid(1) })];
-      expect(await read(w.kind)).toEqual({ form: 'whole', status: { on: false, set: null, private: [] }, records: [] });
+      expect(await read(w.kind)).toEqual({ form: 'whole', status: { on: false, set: null }, records: [] });
     }
   });
 
@@ -843,7 +746,7 @@ describe('H5’s M6: what waits (acceptance 14)', () => {
     const before = (await w.kind.read()) as Whole;
     expect(before.status).not.toHaveProperty('waits');
     const beforeText = statusText(before);
-    expect(beforeText).toBe(`{"on":true,"readOnly":false,"set":8,"private":[{"owners":["${OWNER}"],"count":1,"notices":["${privateNoticeId(KEY, 't2', 1)}"]}]}`);
+    expect(beforeText).toBe('{"on":true,"readOnly":false,"set":8,"private":[]}');
     let told = 0;
     const stop = w.kind.watch(() => (told += 1));
     w.hub.waits = true;

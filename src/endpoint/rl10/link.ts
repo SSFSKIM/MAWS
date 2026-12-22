@@ -176,10 +176,9 @@ export type Rl10Context = {
   channel?: { record(entry: NewHostEntry): void };
   /**
    * The hosted store's H5 (M3): where given, every sub-less `host` message whose event's kind is `message` is handed to it,
-   * with MS6's two tests: whether it is news (above the durable mark the older road keeps for its writer) and whether the
-   * endpoint holds its session's record as `private` at that moment.
+   * with MS6's test: whether it is news (above the durable mark the older road keeps for its writer).
    */
-  messages?: { take(message: HostMessage, is: { news: boolean; private: boolean }): void };
+  messages?: { take(message: HostMessage, news: boolean): void };
   /**
    * The hosted store's H5 (MS13): where given, the welcome lists `press`, and a `press?` is answered by calling the step it
    * resolves to in the step that writes `{ t: 'press', id, verdict }`, on the asking connection while it is the live one.
@@ -1044,10 +1043,8 @@ export class Rl10 {
     if (take === undefined || typeof event !== 'object' || event === null || (event as { kind?: unknown }).kind !== 'message') return;
     const { writer, seq } = event as { writer?: unknown; seq?: unknown };
     const news = state !== null && typeof writer === 'string' && Number.isSafeInteger(seq) && (state.hosts[message.project]?.[writer] ?? 0) < (seq as number);
-    const session = message.session;
-    const held = typeof session === 'string' ? this.members.recordOf(session) : null;
     try {
-      take.take({ project: message.project, session, event: event as Record<string, unknown> }, { news, private: held?.access === 'private' });
+      take.take({ project: message.project, session: message.session, event: event as Record<string, unknown> }, news);
     } catch (error) {
       this.#ctx.log(`endpoint: a host message was not handed to the message journal (${(error as Error).name})`);
     }

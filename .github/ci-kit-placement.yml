@@ -1,0 +1,8 @@
+# Where this repo's heavy jobs can run when the Mac a session is on has no room for them (ci-kit, docs/placement.md).
+# The gates test commits, so commit first. peak_mb and seconds are first estimates; ci-kit replaces them with what it sees.
+version: 1
+jobs:
+  typecheck: { linux: "scripts/ci-gate.sh . --gates static", peak_mb: 4700 }
+  lint: { linux: "scripts/ci-gate.sh . --gates static" }
+  unit: { linux: "scripts/ci-gate.sh . --gates unit" }
+  e2e: { hosted-mac: "scripts/ci-gate.sh . --gates e2e:<group> --lane hosted" }

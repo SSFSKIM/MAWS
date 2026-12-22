@@ -764,6 +764,23 @@ describe('the card (K7, K11, K13, K14) and the tags (K17)', () => {
     expect(screen.getByRole('tab', { name: 'Closed' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it('Open pressed before the chosen card is read stays when the card reads closed (MAWS ticket 1069); one chosen with no press shows Closed (P17)', async () => {
+    wide();
+    const done = pinTask({ id: 't8', state: 'done', updated: false, closed: { how: 'done', seq: 4, at: '2026-11-27T16:40:00.000Z', text: '' } });
+    const selected = () => screen.getByRole('tab', { selected: true }).textContent;
+    const pressed = render(<Surface host={recordingHost()} board={snapshot(TASKS)} chosen="t8" />);
+    expect(selected(), 'no card read yet: Open, the default').toMatch(/^Open/);
+    await userEvent.click(screen.getByRole('tab', { name: /^Open/ }));
+    pressed.rerender(<Surface host={recordingHost()} board={snapshot(TASKS)} closed={snapshot([done], 4)} chosen="t8" />);
+    expect(cardOf('t8').querySelector('[data-task-closing="done"]'), 'the card reads closed').not.toBeNull();
+    expect(selected(), 'the press stands').toMatch(/^Open/);
+    pressed.unmount();
+
+    const unpressed = render(<Surface host={recordingHost()} board={snapshot(TASKS)} chosen="t8" />);
+    unpressed.rerender(<Surface host={recordingHost()} board={snapshot(TASKS)} closed={snapshot([done], 4)} chosen="t8" />);
+    expect(selected(), 'no press: the card’s own tab').toBe('Closed');
+  });
+
   it('the row of the card an address chose, pressed under Open, keeps Open when its task closes (P17)', () => {
     wide();
     const { rerender } = render(<Surface host={recordingHost()} board={snapshot(TASKS)} chosen="t4" />);

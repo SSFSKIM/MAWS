@@ -29,6 +29,8 @@ export type StoreIndexStream = { project: string; writer: string; session: strin
 export function shownStreamDigest(shown: ReadonlyArray<{ seq: number; digest: Hex64 }>): Hex64 {
   return sha256Hex(canonicalize([...shown].sort((a, b) => a.seq - b.seq).map((r) => [r.seq, r.digest])));
 }
+/** `private`: 0 from a hub of now, which shows no private count; the member stays because a page deployed before refuses
+ * an index without it. */
 type IndexKind = { kind: string; listed: string; status: { on: boolean; readOnly: boolean; set: number | null }; private: number };
 export type StoreIndexKind = (IndexKind & { form: 'whole'; records: Array<{ id: string; digest: Hex64 }> }) | (IndexKind & { form: 'streams'; streams: StoreIndexStream[] });
 /** `lines`: the press's lines, given only to the member who pressed it, only on a read that asks for them
@@ -56,9 +58,7 @@ export type StoreFeedFrame = { t: 'store'; machine: string; kinds: string[] } | 
  * it cannot be told, never sent low. A push of before carries neither, and a worker of before reads it by its exact
  * keys, so the hub adds each only where it has one.
  */
-export type StorePush =
-  | { v: 1; store: 'notice'; machine: string; name: string; kind: string; record: string; notice: string; line: string; session: string | null; alias?: string; waiting?: number }
-  | { v: 1; store: 'private'; machine: string; name: string; kind: string; count: number; waiting?: number };
+export type StorePush = { v: 1; store: 'notice'; machine: string; name: string; kind: string; record: string; notice: string; line: string; session: string | null; alias?: string; waiting?: number };
 /** A member's read of their own count (`STORE_MEMBER_PATHS.waiting`): the `waiting` a push to them would carry now, or
  * null where a push would carry none. */
 export type StoreWaiting = { v: 1; waiting: number | null };
@@ -267,13 +267,15 @@ export function isStoreFeedFrame(value: unknown): value is StoreFeedFrame {
 }
 
 export function isStorePush(value: unknown): value is StorePush {
-  const head = (v: Record<string, unknown>) =>
-    v.v === 1 && isMachineRef(v.machine) && typeof v.name === 'string' && isMachineName(v.name) && isStoreKind(v.kind) && (v.waiting === undefined || isStoreCount(v.waiting, 0));
-  if (exactly(value, ['v', 'store', 'machine', 'name', 'kind', 'count'], ['waiting'])) return value.store === 'private' && head(value) && isStoreCount(value.count, 1);
   return (
     exactly(value, ['v', 'store', 'machine', 'name', 'kind', 'record', 'notice', 'line', 'session'], ['alias', 'waiting']) &&
+    value.v === 1 &&
     value.store === 'notice' &&
-    head(value) &&
+    isMachineRef(value.machine) &&
+    typeof value.name === 'string' &&
+    isMachineName(value.name) &&
+    isStoreKind(value.kind) &&
+    (value.waiting === undefined || isStoreCount(value.waiting, 0)) &&
     isStoreId(value.record) &&
     isStoreNoticeId(value.notice) &&
     isStoreText(value.line, 240) &&
