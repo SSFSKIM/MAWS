@@ -12,9 +12,10 @@ It must not become a mailbox full of agent chatter, lose a session that waits fo
 
 - [x] (2026-12-22) Owner approved the mockup and the rules below, with two changes: Needs attention rows show the title only, and the app's components shrink slightly.
 - [x] (2026-12-22) Architectural spec review folded: facts, occurrences, revisions, handover and archive rules below.
-- [ ] Triage state, facts and commands.
+- [x] (2026-12-22) Triage state, facts and commands, reviewed (`high`), sixteen findings fixed.
 - [ ] Sidebar, Projects page and project list.
-- [ ] Commands in terminal sessions.
+- [x] (2026-12-22) Commands in terminal sessions, and the setting that installs them.
+- [x] (2026-12-22) Component sizes; the charter's entry.
 - [ ] Whole-branch review; staging app tried by the owner.
 
 ## Design
@@ -108,7 +109,7 @@ A snoozed or completed session posts no "Turn finished" notification. Blocks not
   - *When.* `at` is not trusted: a time in the future, or one later than the file's own modification time, is replaced by the earlier of the two. An act older than the triage it would replace is dropped. It covers only waits known to have opened before it.
   - *What it can do.* Anything running as the person can write this folder, as it can their transcripts. A strict schema, a small size limit and regular files only; the act moves one session between lists, and a new wait still raises it and still notifies.
 - One time grammar serves both, held together by one table of cases run against each.
-- MAWS never installs the mod in the person's Claude Code by itself. A setting, off by default, does it and undoes it through a documented Claude Code route.
+- MAWS never installs the mod in the person's Claude Code by itself. A setting, off by default, does it and undoes it through a documented Claude Code route: a plugin folder under `<engine config home>/skills/` ([documentation](https://code.claude.com/docs/en/plugins/loading.md)). On copies the app's `mods/maws-triage` there; off deletes that folder, only when its manifest is the mod's; nothing else of theirs is written. The folder is the setting's whole state, so one deleted by hand is off, and a copy from an older MAWS is replaced at start. The row says at rest what is copied and where. An organization's managed settings can keep Claude Code from loading it, without an error MAWS could show.
 
 ### Component sizes
 
@@ -126,10 +127,11 @@ The Overview panel (it now overlaps with a project's list; the owner decides lat
 - The list's clock: a snooze running out and the 3-day edge need a re-render at that moment, not a poll per row.
 - About 550 open sessions on the owner's machine, of which about 400 start in Quiet. Rendering stays bounded.
 
-### Empirical unknowns
+### Settled by probes (engine 2.1.337, `spikes/protocol-probe/findings-attention-triage-mod.txt`)
 
-- Whether a mod's registered command runs in a terminal session while a turn is running, and what it leaves in the transcript. Probe with the pinned engine and a scratch config home, no model call.
-- Which documented route installs a local mod for the person's own sessions and removes it cleanly.
+- A mod's registered command runs in a terminal or an attached background session while a turn runs, starts no turn and sends no request. It leaves two `system` rows of subtype `local_command`, written after the turn's last answer when one was running and carrying the time of the command, so they are out of order. They are no prompt of the person's; the next real prompt's request carries the command's name, as for every local command.
+- The install route is the one above. A marketplace also works but leaves traces in `settings.json` and `plugins/`; `--plugin-dir` writes into the folder it names.
+- In a session MAWS runs, the engine neither lists nor runs either command.
 
 ## Acceptance & Verification
 

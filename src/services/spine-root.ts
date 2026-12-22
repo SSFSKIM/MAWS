@@ -90,6 +90,7 @@ import { registerSetupTrust, type SetupGuard } from './machine/setup'; // P5 O7 
 import { startOwnerChannel } from './owner/register';
 import { startChannel, type ChannelRecorder } from './channel/register'; // P5 O8 M7b
 import { startTriage } from './triage/service'; // the attention sidebar
+import { TerminalMod, terminalModSource } from './triage/terminal-mod';
 import { startEngineConfigure } from './settings/engine-configure';
 import { startHostConfigure } from './settings/host-configure';
 import { startMachineSettings } from './settings/machine';
@@ -825,7 +826,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     }
     // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md): what the person did with each
     // session, from the windows and from the files a terminal's commands leave under the engine's config home
+    const terminalMod = new TerminalMod({ source: terminalModSource(deps.appPath), configHome: engineConfigDir });
+    if (spineRuns) void terminalMod.refresh().catch((error: unknown) => console.warn('[triage] the terminal commands were not updated:', error));
     const triage = startTriage({
+      terminalMod,
       index, attention: (id) => sessions.model.attention(id), register: bus.register, emit: bus.emit,
       directory: engineConfigDir.then((dir) => join(dir, 'maws', 'triage')),
       generation: () => indexSource.discoveryGeneration(),

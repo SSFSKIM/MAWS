@@ -84,6 +84,19 @@ export const SESSIONS = {
   archiveNotes: { default: { note: 'Archived sessions can be restored from the sidebar. Pinned, live, waiting and background-running sessions stay, as do worktrees with uncommitted changes.' } },
 };
 
+// The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md): the mod in the person's own Claude Code
+const TERMINAL_ACTS_WHAT = 'In your own terminal sessions, /complete and /snooze [time] put the conversation away in MAWS. They start no turn.';
+export const TERMINAL_ACTS = {
+  label: '/complete and /snooze in terminals',
+  notes: {
+    off: { line: "Copies MAWS's plugin, maws-triage, to {folder}. Claude Code loads it in your next terminal sessions. Nothing else of yours is changed.", note: TERMINAL_ACTS_WHAT },
+    on: { line: "MAWS's plugin is in {folder}. Your next terminal sessions have both commands. Turning this off deletes that folder.", note: TERMINAL_ACTS_WHAT },
+    taken: { line: "{folder} is not MAWS's plugin, so MAWS leaves it alone.", state: true },
+    missing: { line: 'This build of MAWS does not include them.', state: true },
+  } as const,
+  failed: (why: string) => `The terminal commands were not changed: ${why}`,
+};
+
 // P4-A2 start: the launch profile every session MAWS launches runs under (settings version 17); Settings › Sessions (U11a M9)
 export const LAUNCH_PROFILE = {
   plugins: 'Plugins in sessions',

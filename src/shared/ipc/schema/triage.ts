@@ -14,6 +14,10 @@ const RevisionSchema = z.number().int().positive();
 export const TriageEntrySchema = TriageSchema.extend({ session: SessionKeySchema, revision: RevisionSchema, undoable: z.boolean() });
 export type TriageEntry = z.infer<typeof TriageEntrySchema>;
 
+// The terminal mod: `folder` is where it is copied to; `taken`, that something else is there; `missing`, that this build has none to copy.
+export const TerminalModSchema = z.strictObject({ state: z.enum(['off', 'on', 'taken', 'missing']), folder: z.string() });
+export type TerminalMod = z.infer<typeof TerminalModSchema>;
+
 export const commands = {
   'triage.list': { input: z.void(), output: z.strictObject({ entries: z.array(TriageEntrySchema) }), owner: 'machine' },
   // `covers`: what the acting window showed of the session, which the act does not come back for. An act that already
@@ -36,6 +40,9 @@ export const commands = {
   // Which of this machine's projects have lost their folder, read from the disk at each call. One that cannot be told (its
   // volume is not mounted, it may not be read) is not among them.
   'triage.folders': { input: z.void(), output: z.strictObject({ gone: z.array(ProjectIdSchema) }), owner: 'machine' },
+  // /complete and /snooze in the person's own terminal sessions: whether the mod is in their Claude Code, and its switch.
+  'triage.terminalMod': { input: z.void(), output: TerminalModSchema, owner: 'machine' },
+  'triage.setTerminalMod': { input: z.strictObject({ on: z.boolean() }), output: TerminalModSchema, owner: 'machine' },
 } as const satisfies Record<`triage.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

@@ -18,6 +18,7 @@ import { LaunchProfileSettings } from './LaunchProfileSettings'; // P4-A2
 import { MawsToolsSettings } from './MawsToolsSettings'; // board ticket 421
 import { McpServers } from './McpServersSettings'; // P4-R8
 import { INPUT, Setting, useCommittedDraft, writeSettings } from './parts';
+import { TerminalActs } from './TerminalActs'; // the attention sidebar
 
 export function SessionsSection({ settings }: { settings: Settings }) {
   return (
@@ -27,6 +28,7 @@ export function SessionsSection({ settings }: { settings: Settings }) {
       <McpServers settings={settings} />
       <SubagentModel settings={settings} />
       <AutoFallback settings={settings} />
+      <TerminalActs />
       <ArchiveInactive settings={settings} />
     </>
   );
