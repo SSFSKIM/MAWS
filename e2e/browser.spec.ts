@@ -441,13 +441,9 @@ test('the cover: the palette hides the view within 200 ms behind its picture and
     await expect(s.page.getByRole('dialog', { name: 'Rename' })).toHaveCount(0);
     await covered(false, 'the Rename sheet closed');
 
-    await overflow(s, panel, 'Open in tab');
-    const main = browserIn(s, 'main');
-    await expectOnPane(s, t, paneIn(main), 'main');
-
-    // a toast, under the toolbar at the window's middle, over the main area's pane: covers until it is dismissed. The toast is a plugin's
-    // (`plugin.toast` in the session's event batch, as the engine host sends it; the session is shown, so it toasts),
-    // sent to the window directly since the e2e runs no engine. Any toast the app raises with the session shown would do.
+    // a toast, under the toolbar at the window's middle, over the main area's pane: covers until it is dismissed. The toast
+    // is a plugin's (`plugin.toast` in the session's event batch, as the engine host sends it), sent to the window directly
+    // since the e2e runs no engine; it is raised only while its session is shown, so it comes before the page takes the tab.
     await s.maws.app.evaluate(
       ({ BrowserWindow }, { appSessionId, sessionId }) => {
         const event = { id: 'e4a-toast', sessionId, at: new Date().toISOString(), seq: null, agentId: null, parentToolUseId: null, kind: 'plugin.toast', plugin: 'e4a', text: 'A toast over the pane', timeoutMs: 60_000 };
@@ -457,10 +453,14 @@ test('the cover: the palette hides the view within 200 ms behind its picture and
     );
     const toast = s.page.getByRole('region', { name: /^Notifications/ }).locator('li').filter({ hasText: 'A toast over the pane' });
     await expect(toast).toBeVisible();
+    await overflow(s, panel, 'Open in tab');
+    const main = browserIn(s, 'main');
+    await expect(main).toBeVisible();
     await covered(true, 'a toast');
     await toast.getByRole('button', { name: 'Dismiss' }).click();
     await expect(toast).toHaveCount(0);
     await covered(false, 'the toast dismissed');
+    await expectOnPane(s, t, paneIn(main), 'main');
 
     // the Overview floats over the main area: it covers a browser main tab
     expect(await hiddenAfter(s, t, 'overview')).not.toBeNull();
