@@ -13,24 +13,32 @@ import { useNotices } from '../stores/notices';
 import type { PanelTool, PanelToolContext } from '../panel/tool';
 import { remoteUnavailableOf, useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { PANE_COPY } from './copy';
-import { panesClient, usePaneRoster } from './pane-roster';
+import { rememberPlace, type PaneName } from './pane-places';
+import { panesClient, usePaneRoster, usePaneRosters } from './pane-roster';
 import { useCells } from './cells';
 import { SurfaceSite } from './SurfaceSite';
 
 export const PLUGIN_PANE_TOOL = 'plugin-pane';
 
+// What a tab's params hold is `pane`, the one key an older build reads as a tab that names no pane.
 export interface PluginPaneParams {
-  paneId: string;
+  pane: PaneName;
 }
 
 export interface PluginPaneState {
   appSessionId: AppSessionId | null;
-  paneId: string | null; // null: a tab restored from layout, which names no pane
+  tabId: string;
+  pane: PaneName | null; // null: a tab a layout from before it named its pane holds
+  restored: boolean; // from a stored layout, no roster having named its pane since: its engine may be at rest
 }
 
 // Tabs whose pane left the roster (or never was one): they close without asking the engine.
 const gone = new WeakSet<PluginPaneState>();
 export const markGone = (state: PluginPaneState): void => void gone.add(state);
+export function markThere(state: PluginPaneState): void {
+  gone.delete(state);
+  state.restored = false;
+}
 // The last focus request each tab's body acted on (one counter per tab, kept across the body's unmounts).
 const focusSeen = new WeakMap<PluginPaneState, number>();
 
@@ -47,11 +55,12 @@ function Placeholder({ plugin }: { plugin: string }) {
 
 function PaneBody({ state, ctx }: { state: PluginPaneState; ctx: PanelToolContext }) {
   const roster = usePaneRoster(state.appSessionId);
-  const pane = roster?.panes.find((p) => p.id === state.paneId) ?? null;
+  const paneId = state.pane?.id ?? null;
+  const pane = roster?.panes.find((p) => p.id === paneId) ?? null;
   const ref = useRef<HTMLDivElement>(null);
   const { columns, rows } = useCells(ref, { columns: COLUMNS, rows: ROWS });
   const client = panesClient();
-  const { appSessionId, paneId } = state;
+  const { appSessionId } = state;
   // P5 O7 M8: a session on another machine reached over RL2 is offered none of the pane commands (REMOTE_UNAVAILABLE's
   // `session.ui.*`): the tab says why in place of the plugin's drawing, and nothing is asked of the machine
   const unavailable = useRemoteUnavailable(appSessionId, 'session.ui.render', 'session.ui.paneShow', 'session.ui.paneFocus');
@@ -61,12 +70,15 @@ function PaneBody({ state, ctx }: { state: PluginPaneState; ctx: PanelToolContex
     if (ctx.visible && pane?.holdToasts) return useNotices.getState().holdToasts();
   }, [ctx.visible, pane?.holdToasts]);
 
-  // a restored tab names no pane: it goes as soon as it is seen
+  // a restored tab whose engine is at rest goes as soon as it is seen, its place kept for the mod's next opening of the
+  // pane; with an engine there, the roster says whether the pane is (panes.ts)
+  const process = ctx.status?.process;
+  const stale = pane === null && state.restored && process !== 'starting' && process !== 'initializing' && process !== 'ready';
   useEffect(() => {
-    if (paneId !== null) return;
+    if (paneId !== null && !stale) return;
     markGone(state);
     ctx.close();
-  }, [paneId, state, ctx]);
+  }, [paneId, stale, state, ctx]);
 
   // on screen: the engine's shown pane is this one
   const shownId = roster?.shownId ?? null;
@@ -146,18 +158,22 @@ export const pluginPaneTool: PanelTool<PluginPaneState, PluginPaneParams | undef
   pinnable: false,
   multiInstance: true,
   menu: false, // offered under "Plugin panes" in the "+" menu, one per open pane, never as a tool to add
-  // a tab restored from the layout (the host's flag, E11 W-D) names no pane and closes without asking the engine
-  createState: ({ appSessionId, params, restored }) => {
-    const state: PluginPaneState = { appSessionId, paneId: params?.paneId ?? null };
+  // a tab restored from the layout (the host's flag, E11 W-D) closes without asking the engine, until a roster names its pane
+  createState: ({ appSessionId, instanceId, params, restored }) => {
+    const state: PluginPaneState = { appSessionId, tabId: instanceId, pane: params?.pane ?? null, restored: restored === true };
     if (restored) markGone(state);
     return state;
   },
   // the person's close: the engine runs the plugins' `ui.close` hooks, which may keep the pane; a session no longer
   // attached has no pane to keep, so its tab just goes
   async beforeClose(state) {
-    if (gone.has(state) || state.appSessionId === null || state.paneId === null) return true;
+    if (state.appSessionId !== null && state.pane !== null) {
+      const resting = gone.has(state) && (state.restored || !usePaneRosters.getState().rosters.has(state.appSessionId));
+      rememberPlace(state.appSessionId, state.pane, state.tabId, resting);
+    }
+    if (gone.has(state) || state.appSessionId === null || state.pane === null) return true;
     if (remoteUnavailableOf(state.appSessionId, 'session.ui.close') !== null) return true; // P5 O7 M8: closed here alone
-    const result = await panesClient().invoke('session.ui.close', { appSessionId: state.appSessionId, id: state.paneId });
+    const result = await panesClient().invoke('session.ui.close', { appSessionId: state.appSessionId, id: state.pane.id });
     return !result.ok || result.value.closed;
   },
   dispose: () => {},

@@ -97,7 +97,8 @@ export function Tab({ tab, pane, domId, active, watchWaiting, stop, onKeyDown }:
         active ? 'max-w-[min(100%,18rem)] shrink-0 bg-bg-active font-medium text-fg' : 'max-w-60 shrink text-fg-muted hover:bg-bg-hover hover:text-fg'
       }`}
     >
-      <TabMark label={label} markRef={trackMark} />
+      <TabMark label={label} markRef={trackMark} className={label.short === undefined ? '' : WHILE_WIDE} />
+      {label.short !== undefined && <span aria-hidden className="hidden shrink-0 font-medium group-data-tool/tab:group-data-tight/strip:inline">{label.short}</span>}
       {/* E11 F2b (plan 2.5): a pin you can see, saying what it does */}
       {tab.pinned && (
         <span ref={pinRegion} aria-label="Pinned" role="img" className="inline-flex shrink-0 text-fg-muted">

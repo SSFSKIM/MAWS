@@ -4,6 +4,7 @@
 // P3-G: the body renders inside its tab's X32 scope, so an editor registers with `useEditorHost(useEditorHostScope(), …)`.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTabRef } from '@shared/ipc/schema/layout';
+import { requestCloseTab } from '../keymap/actions-runtime';
 import { useSessions } from '../stores/sessions';
 import { unavailable } from './copy';
 import { EditorHostScopeContext, type EditorHostScope } from './editor-host';
@@ -34,7 +35,7 @@ export function ToolBody({ tab, appSessionId, visible }: { tab: PanelTabRef; app
     visible,
     focusRequest,
     setTitle: (suffix) => setTitle(tab.id, suffix),
-    close: () => void panelHost.closeTab(tab.id),
+    close: () => void requestCloseTab(tab.id), // as the person's close, which gives the keyboard back when it was in here
     openTool: panelHost.addTool,
     editorHost: scope,
   };

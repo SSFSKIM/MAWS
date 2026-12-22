@@ -71,7 +71,7 @@ describe('plugin panes as panel tabs (R2)', () => {
     connect({ 'session.ui.panes': roster([pane('mods-probe-pane', 'Probe pane')]), 'session.ui.render': PANE_ANSWER });
     render(<TestHost />);
     attach();
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · Probe pane', true]]));
+    await waitFor(() => expect(tabs()).toEqual([['Probe pane', true]]));
     expect(fake.invoked('session.ui.panes')).toEqual([{ appSessionId: A }]);
     expect(await screen.findByText('MODS_PROBE_PANE picked=one focused=false placement=dock')).toBeTruthy();
     expect(fake.invoked('session.ui.render')[0]).toMatchObject({ appSessionId: A, component: 'Pane', instanceId: 'mods-probe-pane', props: { title: 'Probe pane', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} } });
@@ -93,9 +93,9 @@ describe('plugin panes as panel tabs (R2)', () => {
     connect({ 'session.ui.panes': roster([pane('one', 'One')]), 'session.ui.render': PANE_ANSWER });
     render(<TestHost />);
     attach();
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · One', true]]));
+    await waitFor(() => expect(tabs()).toEqual([['One', true]]));
     push(fake, roster([pane('one', 'One'), pane('two', 'Two')], 'one'));
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · One', true], ['Plugin pane · Two', false]]));
+    await waitFor(() => expect(tabs()).toEqual([['One', true], ['Two', false]]));
     await userEvent.click(screen.getByRole('tab', { name: /Two/ }));
     await waitFor(() => expect(fake.invoked('session.ui.paneShow')).toEqual([{ appSessionId: A, id: 'two' }]));
   });
@@ -113,7 +113,7 @@ describe('plugin panes as panel tabs (R2)', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Onemods-probe', 'Twomods-probe']);
     await user.click(within(menu).getByRole('menuitem', { name: /Two/ }));
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · One', false], ['Plugin pane · Two', true]]));
+    await waitFor(() => expect(tabs()).toEqual([['One', false], ['Two', true]]));
     await waitFor(() => expect(fake.invoked('session.ui.paneShow')).toEqual([{ appSessionId: A, id: 'two' }]));
   });
 
@@ -141,7 +141,7 @@ describe('plugin panes as panel tabs (R2)', () => {
     attach();
     await waitFor(() => expect(paneTabs()).toHaveLength(2));
     push(fake, roster([pane('one', 'One'), pane('two', 'Two')], 'one', { focusRequestedId: 'two' }));
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · One', false], ['Plugin pane · Two', true]]));
+    await waitFor(() => expect(tabs()).toEqual([['One', false], ['Two', true]]));
     expect(fake.invoked('session.ui.paneFocus')).toContainEqual({ appSessionId: A, id: 'two' });
   });
 
@@ -164,12 +164,12 @@ describe('plugin panes as panel tabs (R2)', () => {
     connect({ 'session.ui.panes': roster([pane('one', 'One'), pane('two', 'Two')], 'one'), 'session.ui.render': PANE_ANSWER });
     render(<TestHost />);
     attach();
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · One', true], ['Plugin pane · Two', false]]));
+    await waitFor(() => expect(tabs()).toEqual([['One', true], ['Two', false]]));
     push(fake, roster([pane('one', 'One'), pane('two', 'Two')], 'two'), 2);
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · One', false], ['Plugin pane · Two', true]]));
+    await waitFor(() => expect(tabs()).toEqual([['One', false], ['Two', true]]));
     act(() => panelHost.selectTab(paneTabs()[0]!.id)); // the person goes back to One
     push(fake, roster([pane('one', 'One'), pane('two', 'Two')], 'two'), 3); // the same roster again (another field moved)
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · One', true], ['Plugin pane · Two', false]]));
+    await waitFor(() => expect(tabs()).toEqual([['One', true], ['Two', false]]));
   });
 
   it('a passive change of the shown pane selects its tab and leaves the keyboard where it is', async () => {
@@ -182,7 +182,7 @@ describe('plugin panes as panel tabs (R2)', () => {
     const two = paneTabs()[1]!.id;
     const asked = usePanelHost.getState().focus[two] ?? 0;
     push(fake, roster([pane('one', 'One'), pane('two', 'Two')], 'two'), 2);
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · One', false], ['Plugin pane · Two', true]]));
+    await waitFor(() => expect(tabs()).toEqual([['One', false], ['Two', true]]));
     expect(await screen.findByText('MODS_PROBE_PANE picked=one focused=false placement=dock')).toBeTruthy();
     expect(usePanelHost.getState().focus[two] ?? 0).toBe(asked);
     expect(document.activeElement).toBe(composer);
@@ -200,7 +200,7 @@ describe('plugin panes as panel tabs (R2)', () => {
 
     push(fake, roster([pane('one', 'One'), pane('two', 'Two')], 'two'), 2);
 
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · One', false], ['Plugin pane · Two', true]]));
+    await waitFor(() => expect(tabs()).toEqual([['One', false], ['Two', true]]));
     expect(document.activeElement).toBe(composer);
     expect(useLayout.getState().regions.panel.collapsed).toBe(collapsed);
     expect(fake.invoked('session.ui.paneFocus')).toEqual([]);
@@ -212,7 +212,7 @@ describe('plugin panes as panel tabs (R2)', () => {
     const composer = screen.getByRole('textbox', { name: 'Composer' });
     act(() => composer.focus());
     attach();
-    await waitFor(() => expect(tabs()).toEqual([['Plugin pane · One', true]]));
+    await waitFor(() => expect(tabs()).toEqual([['One', true]]));
     expect(document.activeElement).toBe(composer);
     expect(fake.invoked('session.ui.paneFocus')).toEqual([]);
 
@@ -288,6 +288,26 @@ describe('plugin panes as panel tabs (R2)', () => {
     fireEvent.keyDown(body, { key: 'Escape' });
     await act(() => fake.reply('session.ui.close', { closed: true }));
     expect(paneTabs()).toEqual([]);
+  });
+
+  it('Escape closes a closeOnEscape pane and gives the keyboard to the tab that takes its place', async () => {
+    connect({ 'session.ui.panes': roster([pane('one', 'One'), { ...pane('dialog', 'Dialog'), closeOnEscape: true }], 'dialog'), 'session.ui.render': PANE_ANSWER, 'session.ui.close': { closed: true } });
+    render(<TestHost />);
+    attach();
+    await waitFor(() => expect(tabs()).toEqual([['One', false], ['Dialog', true]]));
+    const body = document.querySelector<HTMLElement>('[data-plugin-pane="dialog"]')!;
+    act(() => body.focus());
+    fireEvent.keyDown(body, { key: 'Escape' });
+    await waitFor(() => expect(tabs()).toEqual([['One', true]]));
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(document.activeElement!.closest('[data-side-group], [role="tab"]')).not.toBeNull();
+  });
+
+  it('is called by its title, the plugin in its accessible name', async () => {
+    connect({ 'session.ui.panes': roster([pane('one', 'One')]), 'session.ui.render': PANE_ANSWER });
+    render(<TestHost />);
+    attach();
+    expect((await screen.findByRole('tab', { name: 'One · mods-probe' })).textContent).toBe('One');
   });
 
   it('Escape without closeOnEscape returns keys to the composer and leaves the pane open', async () => {
@@ -389,13 +409,50 @@ describe('plugin panes of a session on another machine', () => {
   });
 });
 
+// A session whose engine stops loses its panes; one the mod opens again is where the person had it (pane-places.ts).
+describe('a pane that comes back with its engine', () => {
+  const stop = () => act(() => useSessions.getState().applyStatus({ appSessionId: A, status: { ...status(A), process: 'exited' } }, TEST_MACHINE));
+  const mainIds = () => useLayout.getState().main.panes.flatMap((p) => p.tabs.map((tab) => tab.id));
+
+  it('returns to the main space, at its spot and in front, though the engine shows another', async () => {
+    connect({ 'session.ui.panes': roster([pane('one', 'One'), pane('two', 'Two')]), 'session.ui.render': PANE_ANSWER });
+    render(<TestHost />);
+    attach();
+    await waitFor(() => expect(paneTabs()).toHaveLength(2));
+    const [one] = paneTabs();
+    act(() => void useLayout.getState().moveTo(one!.id, { place: 'main', index: 0 }));
+    expect(mainIds()[0]).toBe(one!.id);
+    stop();
+    await waitFor(() => expect([mainIds().length, paneTabs().length]).toEqual([1, 0]));
+    push(fake, roster([], null), 5);
+    push(fake, roster([pane('two', 'Two')]), 6); // in the mod's own order
+    push(fake, roster([pane('two', 'Two'), pane('one', 'One')], 'two'), 7);
+    await waitFor(() => expect(mainIds()).toHaveLength(2));
+    const [back] = mainIds();
+    expect(usePanelHost.getState().names[back!]).toMatchObject({ title: 'One' });
+    expect(useLayout.getState().main.panes[0].activeTabId).toBe(back);
+    expect(paneTabs()).toHaveLength(1);
+  });
+
+  it('stays behind when it was behind, or when the person brought something else to the front meanwhile', async () => {
+    connect({ 'session.ui.panes': roster([pane('one', 'One'), pane('two', 'Two')]), 'session.ui.render': PANE_ANSWER });
+    render(<TestHost />);
+    attach();
+    await waitFor(() => expect(tabs()).toEqual([['One', true], ['Two', false]]));
+    stop();
+    await waitFor(() => expect(paneTabs()).toEqual([]));
+    push(fake, roster([pane('one', 'One'), pane('two', 'Two')], 'two'), 6);
+    await waitFor(() => expect(tabs()).toEqual([['One', true], ['Two', false]]));
+  });
+});
+
 describe('the plugin pane tool reads the host’s restored flag', () => {
   it('a restored tab closes without asking the engine; an open naming a pane asks', async () => {
     connect({});
     const init = { appSessionId: A, session: null, instanceId: 'plugin-pane:1' };
     await expect(pluginPaneTool.beforeClose(pluginPaneTool.createState({ ...init, params: undefined, restored: true }))).resolves.toBe(true);
     expect(fake.invoked('session.ui.close')).toEqual([]);
-    const asked = pluginPaneTool.beforeClose(pluginPaneTool.createState({ ...init, params: { paneId: 'dialog' } }));
+    const asked = pluginPaneTool.beforeClose(pluginPaneTool.createState({ ...init, params: { pane: { plugin: 'mods-probe', id: 'dialog' } } }));
     await waitFor(() => expect(fake.invoked('session.ui.close')).toEqual([{ appSessionId: A, id: 'dialog' }]));
     await act(() => fake.reply('session.ui.close', { closed: true }));
     await expect(asked).resolves.toBe(true);

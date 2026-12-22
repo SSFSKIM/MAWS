@@ -639,6 +639,16 @@ export type PanelGroups = z.infer<typeof PanelGroupsSchema>;
 export const PANEL_GROUPS_DEFAULT: PanelGroups = { version: 1, lower: {} };
 // UX wave U8b end
 
+// Session tabs, 2026-12-22 (key `panes.places`): where the person had each mod's pane, by session, plugin and pane id
+// (`engine-surface/pane-places.ts`). `group`: the main area's pane or the sidebar's group, first or second. `front` is absent
+// for a pane that was closed; `heir`: the tab that came to front as this one went.
+export const PaneSpotSchema = z.strictObject({ place: z.enum(['main', 'side']), group: z.union([z.literal(0), z.literal(1)]), index: z.number().int().nonnegative(), front: z.boolean().optional(), heir: z.string().nullable().optional() });
+export type PaneSpot = z.infer<typeof PaneSpotSchema>;
+export const PANE_SESSIONS_MAX = 100;
+export const PANES_PER_SESSION_MAX = 20;
+export const PanePlacesSchema = z.strictObject({ version: z.literal(1), sessions: z.record(z.string(), z.record(z.string(), PaneSpotSchema)) });
+export type PanePlaces = z.infer<typeof PanePlacesSchema>;
+
 export const LayoutKeySchema = z.union([
   z.literal('regions'), z.literal('main.tabs'), z.literal('panel.pinned'), z.string().regex(/^panel\.[^.]+$/), z.literal('window.main'),
   // P4-B3 start
@@ -664,6 +674,7 @@ export const LayoutKeySchema = z.union([
   z.literal('btw.size'), // the owner, 2026-12-01: BtwSizeSchema
   z.literal('projects.open'), // OpenProjectSchema; an older build never asks for it
   z.literal('spaces'), z.literal('spaces.projected'), z.string().regex(/^space\.[^.]+$/), // session tabs: `@shared/layout/spaces`
+  z.literal('panes.places'), // session tabs: PanePlacesSchema
   z.literal('taskBoard.view'), // the Task Board's B6 M4: BoardViewSchema (src/shared/task-board/view.ts), the board's list's filters and sort; an older build never asks for it
 ]);
 // P5 O8 M5 (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, "The People toggle"): the sidebar rows (org projects'

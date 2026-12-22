@@ -70,16 +70,19 @@ export interface PendingAdd {
   opens: QueuedOpen[]; // later single-instance calls that resolved to this reservation, in call order
 }
 
+export interface TabName { title: string; by: string; short: string }
+
 export interface PanelHostState {
   tools: Map<string, AnyTool>; // registration order
   titles: Record<string, string | null>; // setTitle suffixes by tab id
+  names: Record<string, TabName>; // by tab id: a tab called by its content rather than by its tool
   focus: Record<string, number>; // focusRequest by tab id
   closing: Set<string>;
   version: number; // bumped when the instance map changes
   numbers: Record<string, number>; // by tab id: which of its space's tabs of one tool it is, from 1; kept through a move
 }
 
-const initialState = (): PanelHostState => ({ tools: new Map(), titles: {}, focus: {}, closing: new Set(), version: 0, numbers: {} });
+const initialState = (): PanelHostState => ({ tools: new Map(), titles: {}, names: {}, focus: {}, closing: new Set(), version: 0, numbers: {} });
 
 export const usePanelHost = create<PanelHostState>()(initialState);
 
@@ -165,12 +168,14 @@ function disposeInstance(tabId: string): void {
   clearEditorHost({ surface: 'panel', tabId }); // P3-G: the tab's X32 registration lives until its instance goes
   usePanelHost.setState((s) => {
     const titles = { ...s.titles };
+    const names = { ...s.names };
     const focus = { ...s.focus };
     delete titles[tabId];
+    delete names[tabId];
     delete focus[tabId];
     const closing = new Set(s.closing);
     closing.delete(tabId);
-    return { titles, focus, closing, version: s.version + 1 };
+    return { titles, names, focus, closing, version: s.version + 1 };
   });
 }
 
@@ -188,6 +193,13 @@ export function useToolTitle(tab: PanelTabRef): { tool: AnyTool | undefined; tit
 export function setTitle(tabId: string, suffix: string | null): void {
   if ((usePanelHost.getState().titles[tabId] ?? null) === suffix) return;
   usePanelHost.setState((s) => ({ titles: { ...s.titles, [tabId]: suffix } }));
+}
+
+/** Calls a tab by its content: `title` is drawn, `by` (who made it) is in its tooltip and accessible name, `short` stands for it in a tight row. */
+export function setName(tabId: string, name: TabName): void {
+  const now = usePanelHost.getState().names[tabId];
+  if (now !== undefined && now.title === name.title && now.by === name.by && now.short === name.short) return;
+  usePanelHost.setState((s) => ({ names: { ...s.names, [tabId]: name } }));
 }
 
 export function requestFocus(tabId: string): void {
@@ -389,10 +401,8 @@ function passBarrier(): void {
     if (tabId !== entry.id) aliases.set(entry.id, tabId);
     for (const queued of entry.opens) {
       if (queued.appSessionId !== null && !known(queued.appSessionId)) continue;
-      const instance = instances.get(tabId);
-      if (!instance) continue;
-      tool.open?.(instance.state, queued.params);
-      if (queued.activate) activateIn(queued.appSessionId, tabId);
+      const ref = allRefs().find((t) => t.id === tabId);
+      if (ref && instances.has(tabId)) retarget(ref, { tool, target: queued.appSessionId, params: queued.params, pin: false, activate: queued.activate, asked: queued.asked });
     }
   }
 }

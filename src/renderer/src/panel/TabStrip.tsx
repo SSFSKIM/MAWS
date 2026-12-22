@@ -308,21 +308,21 @@ function Tab({ tab, group, selected, shape, maxWidth, canPin, bodyId, onSelect, 
     >
       {/* UX wave U6e (decision 11): a file's tab has its full path as its tooltip and its description; a tab drawn as its
           icon alone has its name as its tooltip (ticket 815: a Tip the keyboard reaches, no longer a system title) */}
-      <Tip content={path ?? (iconOnly ? name : null)} description={path}>
+      <Tip content={path ?? (iconOnly || label.by !== undefined ? name : null)} description={path}>
         <button
           ref={button}
           type="button"
           role="tab"
           aria-selected={selected}
           aria-controls={selected ? bodyId : undefined}
-          aria-label={iconOnly ? name : undefined}
+          aria-label={iconOnly || label.by !== undefined ? name : undefined}
           tabIndex={selected ? 0 : -1}
           onClick={onSelect}
           onFocus={() => revealTab(outer.current)} // the F6 stop and the arrows focus without scrolling
           onDoubleClick={preview ? () => keep(tab.id) : undefined}
           className={`flex h-full min-w-0 flex-1 items-center rounded-sm text-ui outline-accent focus-visible:outline-2 ${iconOnly ? 'justify-center' : 'gap-1.5 pr-1 pl-2'}`}
         >
-          {label.glyph || label.file || label.icon ? <TabMark label={label} className="text-inherit" /> : iconOnly && <span aria-hidden>{title.slice(0, 1).toUpperCase()}</span>}
+          {iconOnly && label.short !== undefined ? <span aria-hidden className="font-medium">{label.short}</span> : label.glyph || label.file || label.icon ? <TabMark label={label} className="text-inherit" /> : iconOnly && <span aria-hidden>{title.slice(0, 1).toUpperCase()}</span>}
           {!iconOnly && (
             <span className={preview ? 'truncate italic' : 'truncate'}>
               {title}

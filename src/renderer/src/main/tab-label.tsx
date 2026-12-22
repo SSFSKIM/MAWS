@@ -45,6 +45,8 @@ export interface TabLabel {
   file: boolean; // it shows a file, marked by the file glyph (the word cut, W13: its extension is in its name)
   path?: string; // that file's, its tab's tooltip
   icon?: ComponentType<{ className?: string }>; // a tool's
+  by?: string; // who made what it shows (a mod's pane): in its tooltip and accessible name, never drawn
+  short?: string; // drawn in the icon's stead where the icon would stand alone, being that of others too
   tool?: boolean; // drawn as its icon alone behind the front one while its row is tight
   preview?: boolean; // Files' preview tab, in italics
   dirty?: boolean; // a file with unsaved edits
@@ -85,9 +87,11 @@ function useToolLabel(tab: PanelTabRef | null): TabLabel {
   const several = useLayout((s) => tab !== null && toolRefs(s, shownKey(s)).filter((ref) => ref.toolId === tab.toolId && !paramsHoldFile(s.panelParams[ref.id])).length > 1);
   const params = useLayout((s) => (tab === null ? undefined : s.panelParams[tab.id]));
   const session = useLayout((s) => s.shown);
+  const named = usePanelHost((s) => (tab === null ? undefined : s.names[tab.id]));
   const file = tab?.toolId === FILES_TOOL_ID ? fileOfTab(params) : null;
   const dirty = useViewer((s) => file !== null && (s.entries.get(fileKey(machineFor(session), file.file))?.dirty ?? false));
   if (file !== null) return { title: basename(file.file), secondary: null, glyph: null, file: true, path: file.file, tool: true, preview: file.preview === true, dirty };
+  if (named !== undefined) return { title: named.title, secondary: null, by: named.by, short: named.short, glyph: null, file: false, icon: tool?.icon, tool: true };
   const title = tool?.title ?? tab?.toolId ?? '';
   return { title: several && number !== undefined && tool?.menu !== false ? `${title} ${number}` : title, secondary: suffix, glyph: null, file: false, icon: tool?.icon, tool: true };
 }
@@ -162,7 +166,7 @@ export function useSessionOffline(tab: TabRef): boolean {
 }
 
 /** A tab's full name, its accessible name and tooltip: the title, then its secondary mark (an agent's, a tool's own word). */
-export const tabName = (label: TabLabel): string => (label.secondary ? `${label.title} · ${label.secondary}` : label.title);
+export const tabName = (label: TabLabel): string => [label.title, label.secondary, label.by].filter(Boolean).join(' · ');
 
 // A file's name split before its extension, which stays drawn when the name clips (the word cut's fix wave for M4: two
 // long names that differ only in it stay told apart). A leading dot opens a name, not an extension; a "suffix" longer
