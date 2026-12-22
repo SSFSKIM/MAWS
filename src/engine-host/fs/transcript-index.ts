@@ -9,13 +9,19 @@
 // a row's uuid and timestamp are the strings its parse held. Most ids derive from their row: `derivedId(uuid, g, n)`,
 // proven at delivery by comparing it with the id sent (B-2's rule), so they need no entry of their own; the rest (K-18,
 // and every event with no row) are kept in a map by id.
+//
+// A checkpoint holds the whole table as plain data (docs/doperpowers/specs/2026-12-19-stored-index-design.md, SB-3):
+// `writeState` and `readState` below. What is measured or derived is left out and made again: B-6's kept sizes (measured
+// again when a placement first needs one, to the same numbers), the revision counter (a restored index has no report
+// cached against it), the codec's indexed line (let go at each delivery's end) and the byte sums the report keeps.
 import type { SessionEvent } from '@shared/graph/events';
 import type { EventId, MessageUuid } from '@shared/graph/ids';
 import type { TranscriptRecord } from '@shared/wire/transcript';
 import type { DeliveryOrigin, DeliveryRecorder, ResolverFootprint } from './chain-follower';
 import { arrayBytes, bufferBytes, mapBytes, objectBytes, stringBytes } from './index-footprint';
-import { TimeColumn, UuidKeys } from './row-columns';
-import { HistoryLookups } from './history-lookups';
+import { CheckpointFormatError, type CheckpointReader, type CheckpointWriter } from './checkpoint-bytes';
+import { expectState, inRange, TimeColumn, UuidKeys } from './row-columns';
+import { HistoryLookups, type LookupSource } from './history-lookups';
 import { ByteWriter, deepFreeze, derivedId, FormCodec } from './index-form';
 
 /** What placement reads of an occurrence (B-5): the fields today's placement functions read of an event, and nothing else. */
@@ -147,7 +153,38 @@ class Pool {
   bytes(): number {
     return arrayBytes(this.values.length) + mapBytes(this.ids.size) + this.strings;
   }
+
+  writeState(w: CheckpointWriter): void {
+    w.varint(this.values.length);
+    for (const value of this.values) w.str(value);
+  }
+
+  // The values in their numbers' order; the map by value is made again
+  static readState(r: CheckpointReader): Pool {
+    const pool = new Pool();
+    const count = r.varint();
+    for (let i = 0; i < count; i++) {
+      const value = r.str();
+      if (pool.ids.has(value)) throw new CheckpointFormatError('a pooled string numbered twice');
+      pool.id(value);
+    }
+    return pool;
+  }
 }
+
+const INDEX_STATE = 0x49; // I: the first byte of an index's state
+// The extras' fields, a bit each in the order an occurrence's extras are made (`add`)
+const EXTRA_AT = 1 << 0;
+const EXTRA_SEQ = 1 << 1;
+const EXTRA_AGENT = 1 << 2;
+const EXTRA_PARENT_TOOL = 1 << 3;
+const EXTRA_TASK = 1 << 4;
+const EXTRA_MESSAGE = 1 << 5;
+const EXTRA_USER_MESSAGE = 1 << 6;
+const EXTRA_TARGET = 1 << 7;
+const EXTRA_RETRACTED = 1 << 8;
+const EXTRA_SUPERSEDES = 1 << 9;
+const EXTRA_TOOL_NAME = 1 << 10;
 
 // Nineteen bytes an occurrence
 type Columns = {
@@ -186,16 +223,16 @@ function resized(column: Int32Array<ArrayBuffer>, capacity: number, length: numb
 const growInt32 = (column: Int32Array<ArrayBuffer>, need: number): Int32Array<ArrayBuffer> => (need <= column.length ? column : resized(column, Math.max(need, column.length * 2), column.length));
 
 export class TranscriptIndex implements DeliveryRecorder {
-  private readonly codec: FormCodec;
+  private codec: FormCodec;
   private readonly check: boolean;
   private arena = new ByteWriter(4096);
   private cols = columns(256);
   private count = 0;
   private literal = 0;
   private sliceBytes = 0;
-  private readonly kinds = new Pool();
-  private readonly names = new Pool(); // variety: tool names, agent ids, task ids
-  private readonly keys = new Pool(); // message uuids that are not their row's own (few)
+  private kinds = new Pool();
+  private names = new Pool(); // variety: tool names, agent ids, task ids
+  private keys = new Pool(); // message uuids that are not their row's own (few)
   // The tool use ids, one after another: a varint of twice the length (plus one for two-byte text), then the text. Not
   // pooled: a pool's map entry costs more than the second copy of an id it saves
   private idArena = new ByteWriter(1024);
@@ -205,11 +242,11 @@ export class TranscriptIndex implements DeliveryRecorder {
   // The source rows, by their uuids' key numbers (row-columns.ts, M2b: the follower's when it shares them), and the
   // timestamp each row's record had at its first delivered event. A key is a source once `numbered` says so: a shared
   // numbering also holds rows that delivered nothing, and parents never read
-  private readonly sources: UuidKeys;
-  private readonly sharedKeys: boolean;
+  private sources: UuidKeys;
+  private sharedKeys: boolean;
   private numbered = new Uint8Array(0);
   private sourceSpan = 0; // the highest source's number, plus one
-  private readonly sourceAt = new TimeColumn();
+  private sourceAt = new TimeColumn();
   private lastSource = -1; // the source numbered last, and its record's timestamp: what most occurrences' `at` is compared with
   private lastAt: string | null = null;
   private lastUuid: string | null = null; // the uuid numbered last, and its number
@@ -226,12 +263,7 @@ export class TranscriptIndex implements DeliveryRecorder {
   private lostBits = new Uint8Array(0);
   private lostCount = 0;
   // The newest window's cron history and an agent's slice, noted at delivery (history-lookups.ts)
-  private readonly lookups = new HistoryLookups({
-    row: (uuid) => this.sourceNumber(uuid),
-    key: (uuid) => this.keys.find(uuid),
-    name: (value) => this.names.find(value),
-    toolUseIdAt: (p) => (this.cols.toolUseId[p] === NO_TOOL ? null : this.toolUseIdAt(this.cols.toolUseId[p]!)),
-  });
+  private lookups = new HistoryLookups(this.lookupSource());
 
   private changes = 0;
 
@@ -239,7 +271,7 @@ export class TranscriptIndex implements DeliveryRecorder {
     this.sources = options.keys ?? new UuidKeys();
     this.sharedKeys = options.keys !== undefined;
     this.check = options.check ?? false;
-    this.codec = new FormCodec({ measureSlices: options.measureSlices ?? false, ...(options.deepStringMin !== undefined && { deepStringMin: options.deepStringMin }) });
+    this.codec = new FormCodec(this.codecOptions(options));
   }
 
   get occurrences(): number {
@@ -340,6 +372,210 @@ export class TranscriptIndex implements DeliveryRecorder {
     this.count = p + 1;
 
     if (this.check) this.verify(p, event, record);
+  }
+
+  /**
+   * The table as plain data (SB-3): the codec's dictionaries, the columns to the occurrence count and the arenas to their
+   * used length (never a capacity: SB-3a), the pools, the extras, the id maps, the source bookkeeping with its last-seen
+   * caches, and the lookups' notes. The numbering is written here only when it is the index's own; a shared one is the
+   * follower's to write, before this (M2b). Throws on an index that holds a lost occurrence: SB-2 takes no checkpoint of
+   * one, so its lost bits are never state.
+   */
+  writeState(w: CheckpointWriter): void {
+    if (this.lostCount > 0) throw new Error('transcript index: no state is written of an index that holds a lost occurrence (SB-2)');
+    const count = this.count;
+    const cols = this.cols;
+    w.u8(INDEX_STATE);
+    w.bool(!this.sharedKeys);
+    if (!this.sharedKeys) this.sources.writeState(w);
+    this.codec.writeState(w);
+    w.varint(count);
+    w.u16s(cols.kind, count);
+    w.bytes(cols.flags, count);
+    w.bytes(cols.g, count);
+    w.bytes(cols.n, count);
+    w.i32s(cols.source, count);
+    w.u32s(cols.form, count);
+    w.u32s(cols.toolUseId, count);
+    w.u16s(cols.toolName, count);
+    this.arena.writeState(w);
+    this.idArena.writeState(w);
+    w.varint(this.literal);
+    w.varint(this.sliceBytes);
+    this.kinds.writeState(w);
+    this.names.writeState(w);
+    this.keys.writeState(w);
+    w.varint(this.extras.size);
+    for (const [p, extras] of this.extras) {
+      w.varint(p);
+      writeExtras(w, extras);
+    }
+    // the mapped ids by position, then the id map as its positions (the id at each is the mapped id there)
+    w.varint(this.mappedIds.size);
+    for (const [p, id] of this.mappedIds) {
+      w.varint(p);
+      w.str(id);
+    }
+    w.varint(this.idMap.size);
+    for (const [id, p] of this.idMap) {
+      if (this.mappedIds.get(p) !== id) throw new Error('transcript index: an id map entry its position does not hold');
+      w.varint(p);
+    }
+    const span = this.sourceSpan;
+    w.varint(span);
+    w.bytes(this.numbered, span);
+    this.sourceAt.writeState(w, span);
+    w.i32s(this.sourceFirst, span);
+    w.i32s(this.sourceMessage, span);
+    w.svarint(this.lastSource);
+    w.strOrNull(this.lastAt);
+    w.strOrNull(this.lastUuid);
+    w.svarint(this.lastUuidSource);
+    w.varint(this.laterGroups.size);
+    for (const [source, later] of this.laterGroups) {
+      w.varint(source);
+      w.varint(later.length);
+      for (let i = 0; i < later.length; i++) w.svarint(later[i] ?? -1); // a hole (a count skipped) as -1
+    }
+    w.varint(this.messageFirst.size);
+    for (const [message, p] of this.messageFirst) {
+      w.str(message);
+      w.varint(p);
+    }
+    this.lookups.writeState(w, span);
+  }
+
+  /**
+   * An index as `writeState` wrote it, answering what the original answered and taking the next occurrence as the original
+   * would. `options` are this index's, never the state's: the check, the codec's dials, and `keys`, the shared numbering
+   * already restored (M2b), which must be given exactly when the state was written over one.
+   */
+  static readState(r: CheckpointReader, options: TranscriptIndexOptions = {}): TranscriptIndex {
+    expectState(r, INDEX_STATE, 'a transcript index');
+    const own = r.bool();
+    if (own === (options.keys !== undefined)) throw new CheckpointFormatError(own ? 'an index with its own numbering, given another' : 'an index over a shared numbering, given none');
+    const index = new TranscriptIndex(options);
+    if (own) index.sources = UuidKeys.readState(r);
+    index.codec = FormCodec.readState(r, index.codecOptions(options));
+    index.restore(r);
+    return index;
+  }
+
+  // The rest of `readState`, from the occurrence count on, each number checked against the array it names
+  private restore(r: CheckpointReader): void {
+    const count = r.varint();
+    const kind = r.u16s();
+    const flags = new Uint8Array(r.bytes());
+    const g = new Uint8Array(r.bytes());
+    const n = new Uint8Array(r.bytes());
+    const source = r.i32s();
+    const form = r.u32s();
+    const toolUseId = r.u32s();
+    const toolName = r.u16s();
+    for (const column of [kind, flags, g, n, source, form, toolUseId, toolName]) if (column.length !== count) throw new CheckpointFormatError('an occurrence column of another length');
+    this.arena = ByteWriter.readState(r);
+    this.idArena = ByteWriter.readState(r);
+    this.literal = r.varint();
+    this.sliceBytes = r.varint();
+    this.kinds = Pool.readState(r);
+    this.names = Pool.readState(r);
+    this.keys = Pool.readState(r);
+    const names = this.names.values.length;
+    const keys = this.keys.values.length;
+    const extras = r.varint();
+    for (let i = 0; i < extras; i++) {
+      const p = inRange(r.varint(), 0, count, 'an occurrence');
+      this.extras.set(p, readExtras(r, names, keys));
+    }
+    const mapped = r.varint();
+    for (let i = 0; i < mapped; i++) {
+      const p = inRange(r.varint(), 0, count, 'an occurrence');
+      const id = r.str();
+      this.mappedIds.set(p, id);
+    }
+    const idMap = r.varint();
+    for (let i = 0; i < idMap; i++) {
+      const p = inRange(r.varint(), 0, count, 'an occurrence');
+      const id = this.mappedIds.get(p);
+      if (id === undefined || this.idMap.has(id)) throw new CheckpointFormatError('an id map entry its position does not hold');
+      this.idMap.set(id, p);
+      this.keyStrings += stringBytes(id);
+    }
+    const span = r.varint();
+    if (span > this.sources.size) throw new CheckpointFormatError('sources past the numbering');
+    const numbered = new Uint8Array(r.bytes());
+    const sourceAt = TimeColumn.readState(r);
+    const sourceFirst = r.i32s();
+    const sourceMessage = r.i32s();
+    if (numbered.length !== span || sourceAt.length > span || sourceFirst.length !== span || sourceMessage.length !== span) throw new CheckpointFormatError('a source column of another length');
+    for (let s = 0; s < span; s++) {
+      inRange(numbered[s]!, 0, 2, 'a source mark');
+      inRange(sourceFirst[s]!, -1, count, 'a first position');
+      inRange(sourceMessage[s]!, -1, count, 'a first position');
+    }
+    if (span > 0 && numbered[span - 1] !== 1) throw new CheckpointFormatError('a source span past its last source');
+    this.lastSource = inRange(r.svarint(), -1, span, 'a source');
+    this.lastAt = r.strOrNull();
+    this.lastUuid = r.strOrNull();
+    this.lastUuidSource = r.svarint();
+    if (this.lastUuid === null ? this.lastUuidSource !== -1 : this.sources.find(this.lastUuid) !== this.lastUuidSource) throw new CheckpointFormatError('a last uuid that is not its number');
+    const groups = r.varint();
+    for (let i = 0; i < groups; i++) {
+      const s = inRange(r.varint(), 0, span, 'a source');
+      const length = r.varint();
+      if (length === 0 || this.laterGroups.has(s)) throw new CheckpointFormatError('a source\'s later deliveries listed twice');
+      const later = new Array<number>(length);
+      for (let k = 0; k < length; k++) {
+        const p = inRange(r.svarint(), -1, count, 'a delivery\'s position');
+        if (p >= 0) later[k] = p; // -1 is a hole: a count no event was delivered under
+      }
+      if (later[length - 1] === undefined) throw new CheckpointFormatError('a later delivery list ending in a hole');
+      this.laterGroups.set(s, later);
+    }
+    const messages = r.varint();
+    for (let i = 0; i < messages; i++) {
+      const message = r.str();
+      if (this.messageFirst.has(message)) throw new CheckpointFormatError('a message listed twice');
+      this.messageFirst.set(message, inRange(r.varint(), 0, count, 'a first position'));
+      this.keyStrings += stringBytes(message);
+    }
+    // each occurrence's numbers name what the table holds, and its flags what its fields are read from
+    const arena = this.arena.length;
+    const idArena = this.idArena.length;
+    for (let p = 0; p < count; p++) {
+      inRange(kind[p]!, 0, this.kinds.values.length, 'a kind');
+      inRange(form[p]!, p === 0 ? 0 : form[p - 1]! + 1, arena, 'a form'); // each form is at least its tag, after the one before
+      const s = source[p]!;
+      if (s !== -1 && numbered[inRange(s, 0, span, 'a source')] !== 1) throw new CheckpointFormatError('an occurrence of a row the table never numbered');
+      if (toolUseId[p] !== NO_TOOL) inRange(toolUseId[p]!, 0, idArena, 'a tool use id');
+      if (toolName[p] !== NO_NAME) inRange(toolName[p]!, 0, names, 'a tool name');
+      const f = flags[p]!;
+      if (f >= 32 || ((f & EXTRAS) !== 0) !== this.extras.has(p) || ((f & ID_MAPPED) !== 0) !== this.mappedIds.has(p)) throw new CheckpointFormatError('an occurrence\'s flags and its fields disagree');
+      if (s === -1 && (f & (AT_ROW | MESSAGE_ROW | USER_ROW) || !(f & ID_MAPPED))) throw new CheckpointFormatError('a row field of an occurrence with no row');
+      if (!(f & AT_ROW) && this.extras.get(p)?.at === undefined) throw new CheckpointFormatError('an occurrence with no time');
+    }
+    this.cols = { kind, flags, g, n, source, form, toolUseId, toolName };
+    this.count = count;
+    this.numbered = numbered;
+    this.sourceSpan = span;
+    this.sourceAt = sourceAt;
+    this.sourceFirst = resized(sourceFirst, Math.max(256, span), span);
+    this.sourceMessage = resized(sourceMessage, Math.max(256, span), span);
+    this.lookups = HistoryLookups.readState(r, this.lookupSource(), { count, rows: span, keys, names });
+  }
+
+  // What the lookups read of this table: closures, so never state; made again for a restored index
+  private lookupSource(): LookupSource {
+    return {
+      row: (uuid) => this.sourceNumber(uuid),
+      key: (uuid) => this.keys.find(uuid),
+      name: (value) => this.names.find(value),
+      toolUseIdAt: (p) => (this.cols.toolUseId[p] === NO_TOOL ? null : this.toolUseIdAt(this.cols.toolUseId[p]!)),
+    };
+  }
+
+  private codecOptions(options: TranscriptIndexOptions): { measureSlices: boolean; deepStringMin?: number } {
+    return { measureSlices: options.measureSlices ?? false, ...(options.deepStringMin !== undefined && { deepStringMin: options.deepStringMin }) };
   }
 
   /** The placement fields of the occurrence at `p` (B-5), read from the table alone. */
@@ -664,6 +900,53 @@ export class TranscriptIndex implements DeliveryRecorder {
     if (JSON.stringify(this.fields(p)) !== JSON.stringify(placementFieldsOf(event))) throw new IndexCheckError('the table holds other placement fields', event);
     if (this.position(event.id) !== p) throw new IndexCheckError('the id resolves elsewhere', event);
   }
+}
+
+// An occurrence's extras: which fields it has, then each, in the order of the EXTRA_ bits
+function writeExtras(w: CheckpointWriter, extras: Extras): void {
+  let mask = 0;
+  if (extras.at !== undefined) mask |= EXTRA_AT;
+  if (extras.seq !== undefined) mask |= EXTRA_SEQ;
+  if (extras.agentId !== undefined) mask |= EXTRA_AGENT;
+  if (extras.parentToolUseId !== undefined) mask |= EXTRA_PARENT_TOOL;
+  if (extras.taskId !== undefined) mask |= EXTRA_TASK;
+  if (extras.messageUuid !== undefined) mask |= EXTRA_MESSAGE;
+  if (extras.userMessageUuid !== undefined) mask |= EXTRA_USER_MESSAGE;
+  if (extras.targetMessageUuid !== undefined) mask |= EXTRA_TARGET;
+  if (extras.retractedMessageUuids !== undefined) mask |= EXTRA_RETRACTED;
+  if (extras.supersedes !== undefined) mask |= EXTRA_SUPERSEDES;
+  if (extras.toolName !== undefined) mask |= EXTRA_TOOL_NAME;
+  w.varint(mask);
+  if (extras.at !== undefined) w.str(extras.at);
+  if (extras.seq !== undefined) w.f64(extras.seq);
+  for (const value of [extras.agentId, extras.parentToolUseId, extras.taskId, extras.messageUuid, extras.userMessageUuid, extras.targetMessageUuid]) if (value !== undefined) w.varint(value);
+  for (const list of [extras.retractedMessageUuids, extras.supersedes]) {
+    if (list === undefined) continue;
+    w.varint(list.length);
+    for (const key of list) w.varint(key);
+  }
+  if (extras.toolName !== undefined) w.varint(extras.toolName);
+}
+
+function readExtras(r: CheckpointReader, names: number, keys: number): Extras {
+  const mask = r.varint();
+  if (mask === 0 || mask >= EXTRA_TOOL_NAME << 1) throw new CheckpointFormatError(`bad extras ${mask}`);
+  const extras: Extras = {};
+  if (mask & EXTRA_AT) extras.at = r.str();
+  if (mask & EXTRA_SEQ) extras.seq = r.f64();
+  const name = () => inRange(r.varint(), 0, names, 'a name');
+  const key = () => inRange(r.varint(), 0, keys, 'a key');
+  if (mask & EXTRA_AGENT) extras.agentId = name();
+  if (mask & EXTRA_PARENT_TOOL) extras.parentToolUseId = name();
+  if (mask & EXTRA_TASK) extras.taskId = name();
+  if (mask & EXTRA_MESSAGE) extras.messageUuid = key();
+  if (mask & EXTRA_USER_MESSAGE) extras.userMessageUuid = key();
+  if (mask & EXTRA_TARGET) extras.targetMessageUuid = key();
+  const list = () => Object.freeze(Array.from({ length: r.varint() }, key));
+  if (mask & EXTRA_RETRACTED) extras.retractedMessageUuids = list();
+  if (mask & EXTRA_SUPERSEDES) extras.supersedes = list();
+  if (mask & EXTRA_TOOL_NAME) extras.toolName = name();
+  return extras;
 }
 
 function isLatin1(value: string): boolean {

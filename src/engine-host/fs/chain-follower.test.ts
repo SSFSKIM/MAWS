@@ -1396,7 +1396,7 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
     reader.rewriteInPlaceAt(u2.offset, rewrite);
     await follower.poke();
     expect(reader.renamed).toBe(true);
-    expect(await reader.stat()).toEqual({ ino: 1, size });
+    expect(await reader.stat()).toMatchObject({ ino: 1, size });
     expect(follower.snapshot().chain).toEqual(['u1', 'u2', 'u4']);
     expect(out.of('user.message').map((e) => e.id)).toEqual(['u1#1', 'u2#1', 'u3#1', 'u2@2#1', 'u4#1']);
     expect(out.states().slice(-2)).toEqual(['reloading', 'following']);

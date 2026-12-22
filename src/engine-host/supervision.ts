@@ -84,6 +84,7 @@ export interface SupervisionDeps {
   // P5 O16 M3b fix wave 4: told once the drain is armed, to fail the host's work that cannot finish before it goes (the
   // dataset refreshes, whose connector leg runs only on a ready host); their calls answer, and the drain waits for that
   handingOver?(): void;
+  stopIndexStore?(): Promise<void>; // SB-17: one writer across the handover; bounded by the store
   // P5 O16 M3c fix wave 2: the e2e's race into a deferred handover (e2e-handover-race.ts), under MAWS_E2E alone
   e2eRace?: HandoverRace;
   // MAWS #974 (spawner.ts ENGINE_HOST_IDLE_RELEASE_ENV): false where the daemon that spawned this host said it runs no
@@ -250,7 +251,7 @@ export class Supervision {
     if (!freeze) throw new HostCommandError({ code: 'internal', message: 'this host cannot hand over' });
     const rows = freeze.call(this.deps.table);
     // fix wave 2: the status says detached once every row's detach has ended, before the exit order closes the links
-    this.drain = new HandoverDrain(rows, { log: this.deps.log, settled: () => this.handoverDue(), detached: () => {
+    this.drain = new HandoverDrain(rows, { storeStopped: this.deps.stopIndexStore?.(), log: this.deps.log, settled: () => this.handoverDue(), detached: () => {
       this.detached = true;
       this.publish(false);
     } });

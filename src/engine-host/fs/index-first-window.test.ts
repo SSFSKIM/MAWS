@@ -13,7 +13,7 @@ import { shadowFollow } from '../../../test/support/index-shadow';
 import { longTranscript } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { oracleFollow } from '../../../test/support/oracle-follow';
-import type { FileReader } from './chain-follower';
+import type { FileReader, FileStat } from './chain-follower';
 import { Follow, QuietFollow, SEAM_READING, type AnswerInfo, type FollowOptions } from './follow';
 import { PinBudget, jsonFloor } from './follow-index';
 import { PageCache } from './page-cache';
@@ -45,7 +45,7 @@ class OnceReader implements FileReader {
     return this.inner.path;
   }
 
-  stat(): Promise<{ ino: number; size: number } | null> {
+  stat(): Promise<FileStat | null> {
     return this.inner.stat();
   }
 
@@ -725,7 +725,7 @@ class PlannedReader implements FileReader {
     return this.inner.path;
   }
 
-  stat(): Promise<{ ino: number; size: number } | null> {
+  stat(): Promise<FileStat | null> {
     return this.inner.stat();
   }
 

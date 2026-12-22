@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { INDEX_EVICT_REQUEST } from '../../src/engine-host/fs/service';
-import { attemptReadThrough, eventFollowFigures, followEnded, openTiming, evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, pinReading, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
+import { INDEX_EVICT_REQUEST, INDEX_STORE_REQUEST } from '../../src/engine-host/fs/service';
+import { attemptReadThrough, counterBetween, INDEX_STORE_REQUEST_FILE, loadAfter, openCpuAfter, storeReadingsEnv, storeSwitchedAfter, storeWriteBefore, storeWritesOf, eventFollowFigures, followEnded, openTiming, evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, pinReading, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -423,5 +423,78 @@ describe('followReleaseEnv', () => {
   });
   test('the follow-release launch sets the test switch to its grace', () => {
     expect(followReleaseEnv(20_000)).toEqual({ MAWS_E2E_FOLLOW_RELEASE_MS: '20000' });
+  });
+});
+
+// the stored index's M4 (docs/doperpowers/specs/2026-12-19-stored-index-design.md, Acceptance 5): a load told apart from a
+// backfill, and the entries each reading rests on
+describe('the stored index: loads, writes, switches and the per-open CPU', () => {
+  const figures = { checkMs: 25, checkBytes: 300 * 1_048_576, suffixMs: 3, suffixBytes: 65_536, prefixRowBytes: 0 };
+  const load = (at: number, cause: 'fast' | 'checked', role: 'history' | 'events' = 'history', usable: 'window' | 'answer' | 'prime' = 'answer') => ({ session: S, role, at, ms: 140, kind: 'load' as const, cause, usable, bytesRead: figures.checkBytes + figures.suffixBytes, ...figures });
+
+  test('a load is ready as a load, with its cause and its figures; a backfill stays a rebuild with none', () => {
+    const lines = [line(1_000, { evictions: [{ session: S, at: 900, bytes: 10 }] }), line(3_000, { wakes: [load(2_000, 'checked')] })];
+    expect(readyAfter(lines, S, 1_500)).toEqual({ how: 'load', cause: 'checked', at: 2_000, ms: 140, bytesRead: figures.checkBytes + figures.suffixBytes, pid: 41, load: { cause: 'checked', usable: 'answer', ...figures } });
+    // the store off: no load, and the fresh follow's read-through is the eviction's rebuild, as before the store
+    const off = [lines[0]!, line(9_000, { backfills: [{ session: S, quiet: true, at: 2_000, ms: 6_000, bytesRead: 5_000 }] })];
+    expect(readyAfter(off, S, 1_500)).toEqual({ how: 'rebuild', cause: 'eviction', at: 2_000, ms: 6_000, bytesRead: 5_000, pid: 41 });
+    // a load that failed its check is read again: a rebuild caused by the store, its wake read over its read-through
+    const failed = [line(9_000, { backfills: [{ session: S, quiet: true, at: 2_000, ms: 6_000, bytesRead: 5_000 }], wakes: [{ session: S, role: 'history', at: 2_000, ms: 6_000, kind: 'rebuild', cause: 'store', bytesRead: 5_000 }] })];
+    expect(readyAfter(failed, S, 0)).toMatchObject({ how: 'rebuild', cause: 'store' });
+    // an event follow's load is not the history follow's readiness
+    expect(readyAfter([line(3_000, { wakes: [load(2_000, 'fast', 'events', 'window')] })], S, 0)).toBeNull();
+  });
+
+  test("a role's first load at or after a moment, with its host", () => {
+    const lines = [line(3_000, { wakes: [load(2_000, 'fast', 'events', 'window'), { ...load(2_100, 'checked'), session: 'other' }] }), line(6_000, { pid: 52, wakes: [load(5_000, 'checked')] })];
+    expect(loadAfter(lines, S, 'events', 0)).toEqual({ ...load(2_000, 'fast', 'events', 'window'), pid: 41 });
+    expect(loadAfter(lines, S, 'history', 0)).toEqual({ ...load(5_000, 'checked'), pid: 52 });
+    expect(loadAfter(lines, S, 'events', 2_001)).toBeNull();
+    expect(loadAfter([line(3_000, { wakes: [{ session: S, role: 'events', at: 2_000, ms: 1, kind: 'rebuild', cause: 'store', bytesRead: 1 }] })], S, 'events', 0)).toBeNull();
+  });
+
+  test('the writes the store reported, oldest first; the write a reading rests on is the last of its session and role by a moment', () => {
+    const write = (at: number, role: 'history' | 'events', session = S) => ({ session, role, at, encodeMs: 80, writeMs: 40, bytes: 30_000_000 });
+    const lines = [line(5_000, { storeWrites: [write(4_000, 'events'), write(4_500, 'history')] }), line(2_000, { storeWrites: [write(1_500, 'history', 'other')] }), line(9_000, { role: 'main', storeWrites: [write(8_000, 'history')] })];
+    expect(storeWritesOf(lines).map((w) => [w.session, w.role, w.at, w.pid])).toEqual([['other', 'history', 1_500, 41], [S, 'events', 4_000, 41], [S, 'history', 4_500, 41]]);
+    expect(storeWritesOf(lines, 4_100).map((w) => w.at)).toEqual([4_500]);
+    expect(storeWriteBefore(lines, S, 'history', 9_000)).toEqual({ ...write(4_500, 'history'), pid: 41 });
+    expect(storeWriteBefore(lines, S, 'history', 4_499)).toBeNull();
+    expect(storeWriteBefore(lines, S, 'events', 9_000)).toMatchObject({ at: 4_000 });
+  });
+
+  test("the store switch's acknowledgement at or after a moment, by the state it names", () => {
+    const lines = [line(3_000, { storeSwitches: [{ at: 2_000, enabled: false }] }), line(6_000, { storeSwitches: [{ at: 5_000, enabled: true }] })];
+    expect(storeSwitchedAfter(lines, false, 0)).toEqual({ at: 2_000, enabled: false, pid: 41 });
+    expect(storeSwitchedAfter(lines, false, 2_001)).toBeNull();
+    expect(storeSwitchedAfter(lines, true, 0)).toEqual({ at: 5_000, enabled: true, pid: 41 });
+  });
+
+  test("an open's CPU entry at or after a moment", () => {
+    const cpu = (at: number, isLoad: boolean, session = S) => ({ session, role: 'events' as const, at, ms: 300, userMs: 200, systemMs: 20, load: isLoad });
+    const lines = [line(3_000, { openCpu: [cpu(2_000, true, 'other'), cpu(2_100, true)] }), line(9_000, { openCpu: [cpu(8_000, false)] })];
+    expect(openCpuAfter(lines, S, 0)).toEqual({ ...cpu(2_100, true), pid: 41 });
+    expect(openCpuAfter(lines, S, 2_101)).toEqual({ ...cpu(8_000, false), pid: 41 });
+    expect(openCpuAfter(lines, S, 8_001)).toBeNull();
+  });
+
+  test("a counter's moves between two moments, from one host's lines on each side, or unread", () => {
+    const counted = (at: number, n: number | null, pid = 41) => line(at, { pid, counters: n === null ? {} : { 'fs.store.tail': { n } } });
+    const lines = [counted(1_000, 2), counted(2_000, 2), counted(5_000, 2), counted(6_000, 3)];
+    expect(counterBetween(lines, 'fs.store.tail', 2_500, 4_500)).toBe(0); // 2_000's line to 5_000's
+    expect(counterBetween(lines, 'fs.store.tail', 2_500, 5_500)).toBe(1);
+    expect(counterBetween([counted(1_000, null), counted(5_000, null)], 'fs.store.tail', 2_000, 4_000)).toBe(0); // never counted
+    expect(counterBetween(lines, 'fs.store.tail', 500, 4_500)).toBeNull(); // no line before
+    expect(counterBetween(lines, 'fs.store.tail', 2_500, 7_000)).toBeNull(); // none after yet
+    expect(counterBetween([counted(1_000, 2), counted(5_000, 0, 52)], 'fs.store.tail', 2_000, 4_000)).toBeNull(); // another host after
+    expect(counterBetween([counted(1_000, 2), line(5_000)], 'fs.store.tail', 2_000, 4_000)).toBeNull(); // a line without counters
+    expect(counterBetween([counted(1_000, 2), line(5_000, { role: 'main', counters: {} }), counted(6_000, 2)], 'fs.store.tail', 2_000, 4_000)).toBe(0);
+  });
+
+  test('the store seam and the open CPU hook are armed only where asked, and the request file is the one the engine host serves', () => {
+    expect(storeReadingsEnv(undefined)).toEqual({});
+    expect(storeReadingsEnv(false)).toEqual({});
+    expect(storeReadingsEnv(true)).toEqual({ MAWS_E2E_INDEX_STORE: '1', MAWS_E2E_OPEN_CPU: '1' });
+    expect(INDEX_STORE_REQUEST_FILE).toBe(`${INDEX_STORE_REQUEST}-request-engine-host`);
   });
 });
