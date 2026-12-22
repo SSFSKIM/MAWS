@@ -5741,23 +5741,6 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
     });
     await reset(page);
 
-    // ---- the archive sheet (W146) of a session on this Mac: what archiving does in its shortest words on M4
-    await shot(page, m4Meta('m4-archive-sheet', 'W146', 'The archive sheet', 'Right-click a session in the sidebar, Archive', 'The sheet’s paragraph: on M4 “Stops it and hides it. Find it again under Archived sessions.”; master’s sentence on the engine process, the project, the transcript and the worktree', ['sessions', 'sidebar']), async () => {
-      await closeOverlays(page);
-      const row = await sidebarRow(page, { appSessionId: idOf('archive') });
-      await row.click({ button: 'right' });
-      await page.getByRole('menuitem', { name: M4_WORDS.archive, exact: true }).click();
-      await expect(page.getByRole('dialog').first()).toBeVisible({ timeout: 10_000 });
-      await pointerAside(page);
-    }, {
-      check: async () => {
-        const sheet = page.getByRole('dialog').first();
-        if (m4Cut()) await inView(sheet.getByText(M4_WORDS.archiveBody.m4, { exact: true }), 'the sheet’s paragraph');
-        else await inView(sheet.getByText(new RegExp(`^${literal(M4_WORDS.archiveBody.master)}`)), 'master’s paragraph');
-      },
-      after: () => closeOverlays(page),
-    });
-
     // ---- the worktrees window (W155): a linked worktree no session uses, with nothing under it on M4
     const worktrees = () => page.getByRole('dialog').first().locator('ul[aria-label="Worktrees"]');
     const spare = () => worktrees().locator(':scope > li').filter({ hasText: orphan }).first();
@@ -5820,8 +5803,8 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
     await reset(page);
 
     // ---- a start under way (P523), in Session info's Refresh line, one of the M3 surfaces the dialogs' spinner reaches:
-    // Refresh pressed on a session nothing runs, its launch held by the engine binary that writes nothing. Last, since the
-    // start ends refused once the host gives up on it.
+    // Refresh pressed on a session nothing runs, its launch held by the engine binary that writes nothing. Last with the
+    // archive sheet, since each start ends refused once the host gives up on it.
     const gesture = () => surface(page, 'session-info').locator('[data-dormant-gesture]').first();
     await shot(page, m4Meta('m4-session-info-starting', 'P523', 'Session info while a start runs', 'A session nothing runs, View › More surfaces › Session info, Refresh pressed (its launch held: the engine binary writes nothing)', 'The Refresh line while the start runs: on M4 the quiet spinner named Starting… in the button’s place; master’s words “Starting…”', ['tools/session-info', 'widgets', 'panel']), async () => {
       await closeOverlays(page);
@@ -5835,6 +5818,30 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
         if (m4Cut()) await inView(gesture().getByRole('progressbar', { name: M4_WORDS.starting, exact: true }), 'the quiet spinner');
         else await inView(gesture().locator('[role="status"]').filter({ hasText: new RegExp(`^${literal(M4_WORDS.starting)}$`) }), 'master’s Starting…');
       },
+    });
+    await reset(page);
+
+    // ---- the archive sheet (W146) of a session on this Mac: what archiving does in its shortest words on M4. The sheet
+    // asks only over work under way, so its session is one whose start is held, as the scene above holds its own.
+    await shot(page, m4Meta('m4-archive-sheet', 'W146', 'The archive sheet', 'Session info’s Refresh pressed on a session nothing runs (its launch held), then right-click it in the sidebar, Archive', 'The sheet’s paragraph: on M4 “Stops it and hides it. Find it again under Archived sessions.”; master’s sentence on the engine process, the project, the transcript and the worktree', ['sessions', 'sidebar']), async () => {
+      await closeOverlays(page);
+      await opened('archive');
+      await sideSurface(app, page, 'session-info');
+      const refresh = gesture().getByRole('button', { name: M4_WORDS.refresh, exact: true });
+      await refresh.click();
+      await expect(refresh, 'its start is under way').toHaveCount(0);
+      const row = await sidebarRow(page, { appSessionId: idOf('archive') });
+      await row.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: M4_WORDS.archive, exact: true }).click();
+      await expect(page.getByRole('dialog').first()).toBeVisible({ timeout: 10_000 });
+      await pointerAside(page);
+    }, {
+      check: async () => {
+        const sheet = page.getByRole('dialog').first();
+        if (m4Cut()) await inView(sheet.getByText(M4_WORDS.archiveBody.m4, { exact: true }), 'the sheet’s paragraph');
+        else await inView(sheet.getByText(new RegExp(`^${literal(M4_WORDS.archiveBody.master)}`)), 'master’s paragraph');
+      },
+      after: () => closeOverlays(page),
     });
   } finally {
     await maws.cleanup();

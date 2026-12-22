@@ -954,10 +954,9 @@ test('§10.5 the archived deep session resumes from a terminal with claude --res
       await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
       // no question: the session is opened by this launch and nothing of it is under way
       await expect.poll(async () => (await records(page, true)).find((r) => r.appId === id)?.archived, { timeout: 30_000 }).toBe(true);
-      const cleanup = page.getByRole('dialog');
-      const offered = await cleanup.isVisible();
-      out.archive = { archived: true, cleanupDialogOffered: offered, cleanupTitle: offered ? await cleanup.getAttribute('aria-label') : null };
-      if (offered) await page.keyboard.press('Escape'); // the worktree stays for the terminal
+      // and no cleanup is offered after it: the worktree stays, for the terminal here
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      out.archive = { archived: true };
     });
 
     await step(`claude --resume in the worktree (${ENGINE_VERSION} under the scratch home)`, async () => {
