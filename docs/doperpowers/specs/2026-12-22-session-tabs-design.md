@@ -89,4 +89,13 @@ Work in `.claude/worktrees/ux-session-tabs`, on `ux-session-tabs`, which starts 
 
 ## Outcomes & Retrospective
 
-To be written at the finish.
+Every session has its own space: its chat, its tools and other sessions as tabs, in the main area and the right sidebar, each as it was left. A tab goes between the two places by drag, menu or key with one live body, so a terminal, a page and an unsaved file go over as they are. The build before this one reads the file this one leaves, and the other way round. What works against each acceptance item, what was not checked and what the owner might reverse is in the [report](2026-12-22-session-tabs-report.md); what was left has its rows of 2026-12-22 in `docs/tech-debt-tracker.md`.
+
+Not yet done: a first start over a copy of the owner's own profile, and the keyboard and screen reader tried by a person.
+
+What the work taught:
+
+- Moving was the small part. A body drawn into an element of its own, which the two places pass between them, settled it in the first milestone. Most of the review's serious faults were about lifetime: what may let go of a tool, a file or a terminal that no place on screen shows. Each such act has to ask every space, and one that a person made asks them first.
+- "Shown" stopped being one question. Which conversation is in view, which has the keyboard, whose space a tab stands in and whom an act is for were one answer while a window had one strip, and code written then read whichever was near. They now have one place each to ask (`session/in-view.ts`, `stores/spaces.ts`).
+- Two builds that take turns on one file need more than a reader for the older form: each has to tell what the other changed from what it merely left. A failed read is not an empty layout, and writing before the answer came was the way to lose one.
+- The cheapest new kind of tab is a registered tool: both places, the moves, the "+" menu, the stored form and what the older build reads come with it. One that is not a tool adds a member to the stored tab, its name and icon and a body in `main/TabBody.tsx`, and has to say what an older build finds in its place.
