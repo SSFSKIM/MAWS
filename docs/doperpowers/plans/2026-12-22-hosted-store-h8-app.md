@@ -26,6 +26,7 @@ Terms: the **hub** is the owner's hosted service. A **copy** is what the hub hol
 - [x] (2026-12-22) Written; one architectural review, its findings settled in the text.
 - [ ] The owner has seen L1's pictures.
 - [ ] **L1, other Macs' tasks:** T1 to T6 (section 8), T7 when its sminos change exists.
+  - [x] (2026-12-22) T2: the store's client is `src/shared/store-client/`, and a failed read is made again. On branch `hosted-store-h8-l1`, not merged.
 - [ ] The owner has seen L2's pictures.
 - [ ] **L2, questions while a Mac is offline:** Q1 to Q5.
 - [ ] **N, macOS notifications:** last, and it may be dropped.

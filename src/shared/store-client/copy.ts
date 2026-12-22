@@ -9,7 +9,9 @@
 // is the index's digest (H1 as it landed, 11): one that is not after reading what lies above the highest number held is
 // read again from its start, since the hub takes a replacement at a number it holds. The feed's frames only say when:
 // a machine's index is read again on its `store` frame, a press's fate on its `press` frame, everything on connecting
-// and every two minutes whatever the feed says.
+// and every two minutes whatever the feed says. A read that failed is made again without either (docs/doperpowers/plans/
+// 2026-12-22-hosted-store-h8-app.md, section 2): for that machine alone, after `READ_RETRY_MS`, doubling to
+// `READ_RETRY_MAX_MS`, until a read of it succeeds, it leaves the org, or the session ends.
 //
 // A press's fate is the summary's while it is open (`waiting`, `handed`); once answered it is read by its key, and read
 // again whenever the summary's `parts` rises past what was read (H1 as it landed, 3 to 5).
@@ -67,6 +69,9 @@ export const RE_READ_MS = 120_000;
 /** The first wait before the feed is opened again after it dropped; it doubles to `FEED_RETRY_MAX_MS`. */
 export const FEED_RETRY_MS = 2_000;
 const FEED_RETRY_MAX_MS = 60_000;
+/** The first wait before a failed read is made again; it doubles to `READ_RETRY_MAX_MS`. */
+export const READ_RETRY_MS = 2_000;
+export const READ_RETRY_MAX_MS = 60_000;
 /** The feed's close when what admitted it ended (H1's M2). */
 export const FEED_ENDED = 4403;
 
@@ -81,6 +86,9 @@ type Held = {
    * record and time. */
   fates: Map<string, Noted>;
 };
+
+/** Stands for the machines' own list among what failed to be read. */
+const ROSTER = Symbol('machines');
 
 type Noted = { fate: PressFate; parts: number; tick: number; kind: string; record: string | null; recorded: string };
 
@@ -127,6 +135,9 @@ export class LiveCopy implements StoreCopy {
   #retryMs: number;
   /** One read a machine at a time; a request made meanwhile runs once more after it. */
   #reading = new Map<string, { again: boolean; done: Promise<void> }>();
+  /** What is to be read again after a failure, by machine, or `ROSTER` for the machines themselves: the wait last taken,
+   * and its timer while it runs. */
+  #failures = new Map<string | typeof ROSTER, { ms: number; timer: ReturnType<typeof setTimeout> | null }>();
   /** Counts each fate noted, so an index read before a fate was noted does not drop it. */
   #tick = 0;
   /** The feed dropped, or did not open, and waits to be opened again: the page says it is not connected. */
@@ -225,6 +236,7 @@ export class LiveCopy implements StoreCopy {
     if (this.#timer !== null) clearInterval(this.#timer);
     if (this.#retry !== null) clearTimeout(this.#retry);
     this.#timer = this.#retry = null;
+    for (const read of [...this.#failures.keys()]) this.#settled(read);
     const feed = this.#socket;
     this.#socket = null;
     feed?.close();
@@ -250,7 +262,8 @@ export class LiveCopy implements StoreCopy {
     this.#publish();
   }
 
-  /** Reads the machines, then each machine's index and what it names. A read that fails leaves the copy as it was. */
+  /** Reads the machines, then each machine's index and what it names. A read that fails leaves the copy as it was, and
+   * is made again. */
   async refresh(): Promise<void> {
     this.options.heard?.();
     const generation = this.#generation;
@@ -258,11 +271,14 @@ export class LiveCopy implements StoreCopy {
     try {
       answer = await this.client.machines();
     } catch (error) {
-      return this.#failed('reading the machines', error);
+      if (generation === this.#generation && this.#failed('reading the machines', error)) this.#readLater(ROSTER);
+      return;
     }
     if (generation !== this.#generation) return;
+    this.#settled(ROSTER);
     const named = new Set(answer.machines.map((m) => m.ref));
     for (const ref of [...this.#held.keys()]) if (!named.has(ref)) this.#held.delete(ref);
+    for (const ref of [...this.#failures.keys()]) if (ref !== ROSTER && !named.has(ref)) this.#settled(ref);
     for (const machine of answer.machines) {
       const held = this.#held.get(machine.ref);
       if (held) held.machine = machine;
@@ -275,7 +291,7 @@ export class LiveCopy implements StoreCopy {
     await Promise.all(answer.machines.filter((m) => m.store).map((m) => this.readMachine(m.ref)));
   }
 
-  /** Reads one machine's index and reconciles its records and its presses against it. */
+  /** Reads one machine's index and reconciles its records and its presses against it; made again later if it failed. */
   readMachine(ref: string): Promise<void> {
     const running = this.#reading.get(ref);
     if (running) {
@@ -285,10 +301,14 @@ export class LiveCopy implements StoreCopy {
     const entry = { again: false, done: Promise.resolve() };
     entry.done = (async () => {
       try {
+        let failed: boolean;
         do {
           entry.again = false;
-          await this.#readMachine(ref);
+          failed = await this.#readMachine(ref);
         } while (entry.again);
+        if (this.#reading.get(ref) !== entry) return; // stopped meanwhile
+        if (failed) this.#readLater(ref);
+        else this.#settled(ref);
       } finally {
         if (this.#reading.get(ref) === entry) this.#reading.delete(ref);
       }
@@ -297,14 +317,15 @@ export class LiveCopy implements StoreCopy {
     return entry.done;
   }
 
-  /** Reads one press's fate by its key. */
+  /** Reads one press's fate by its key; one that failed is made good by its machine's index, which says how far the
+   * press is. */
   async readFate(ref: string, key: string): Promise<void> {
     const generation = this.#generation;
     try {
       const view = await this.client.fate(ref, key);
       if (generation === this.#generation) this.noteFate(ref, view);
     } catch (error) {
-      this.#failed(`reading the fate of ${key}`, error);
+      if (generation === this.#generation && this.#failed(`reading the fate of ${key}`, error)) this.#readLater(ref);
     }
   }
 
@@ -357,7 +378,8 @@ export class LiveCopy implements StoreCopy {
 
   // ---- Reading -----------------------------------------------------------------------------------------------------
 
-  async #readMachine(ref: string): Promise<void> {
+  /** Answers whether anything of it failed and is to be read again. */
+  async #readMachine(ref: string): Promise<boolean> {
     const generation = this.#generation;
     const live = () => generation === this.#generation && this.#held.has(ref);
     const since = this.#tick;
@@ -370,11 +392,11 @@ export class LiveCopy implements StoreCopy {
         const held = this.#held.get(ref)!;
         Object.assign(held, { index: null, whole: new Map(), streams: new Map(), fates: new Map() });
         this.#publish();
-        return;
+        return false;
       }
       return this.#failed(`reading ${ref}'s index`, error);
     }
-    if (!live()) return;
+    if (!live()) return false;
     const held = this.#held.get(ref)!;
     held.index = index;
     const kinds = new Set(index.kinds.map((k) => k.kind));
@@ -385,14 +407,15 @@ export class LiveCopy implements StoreCopy {
       for (const kind of index.kinds) {
         if (kind.form === 'whole') await this.#readWhole(ref, kind, live);
         else await this.#readStreams(ref, kind, live);
-        if (!live()) return;
+        if (!live()) return false;
         this.#publish();
       }
-      await this.#readFates(ref, index.presses, since, live);
+      const failed = await this.#readFates(ref, index.presses, since, live);
+      if (live()) this.#publish();
+      return failed;
     } catch (error) {
       return this.#failed(`reading ${ref}'s records`, error);
     }
-    if (live()) this.#publish();
   }
 
   async #readWhole(ref: string, kind: Extract<StoreIndexKind, { form: 'whole' }>, live: () => boolean): Promise<void> {
@@ -454,9 +477,10 @@ export class LiveCopy implements StoreCopy {
 
   /** Drops the fates of presses the index no longer names (but one noted since it was asked for), reads each open press
    * whose lines the page holds none of once with its lines, and each answered press whose `parts` rose past what was
-   * read. */
-  async #readFates(ref: string, presses: StorePressSummary[], since: number, live: () => boolean): Promise<void> {
+   * read. Answers whether a press's lines are to be read again. */
+  async #readFates(ref: string, presses: StorePressSummary[], since: number, live: () => boolean): Promise<boolean> {
     const held = this.#held.get(ref)!;
+    let failed = false;
     const keys = new Set(presses.map((p) => p.key));
     for (const [key, read] of [...held.fates]) if (!keys.has(key) && read.tick <= since) held.fates.delete(key);
     for (const summary of presses) {
@@ -469,20 +493,42 @@ export class LiveCopy implements StoreCopy {
           view = await this.client.pressLines(ref, summary.key);
         } catch (error) {
           // Asked again at the next read; the other presses are read meanwhile.
-          this.#failed(`reading the lines of ${summary.key}`, error);
-          if (!live()) return;
+          failed = this.#failed(`reading the lines of ${summary.key}`, error) || failed;
+          if (!live()) return false;
           continue;
         }
-        if (!live()) return;
+        if (!live()) return false;
         this.#linesAsked.add(id);
         this.#note(held, view);
         continue;
       }
       if ((held.fates.get(summary.key)?.parts ?? -1) >= summary.parts) continue;
       const view = await this.client.fate(ref, summary.key);
-      if (!live()) return;
+      if (!live()) return false;
       this.#note(held, view);
     }
+    return failed;
+  }
+
+  /** Reads again what failed (a machine, or the machines), once its wait has passed: twice the last one's, from
+   * `READ_RETRY_MS` to `READ_RETRY_MAX_MS`. A wait already running stands. */
+  #readLater(what: string | typeof ROSTER): void {
+    if (!this.#running) return;
+    const before = this.#failures.get(what);
+    if (before !== undefined && before.timer !== null) return;
+    const ms = before === undefined ? READ_RETRY_MS : Math.min(before.ms * 2, READ_RETRY_MAX_MS);
+    const timer = setTimeout(() => {
+      this.#failures.set(what, { ms, timer: null });
+      void (what === ROSTER ? this.refresh() : this.readMachine(what));
+    }, ms);
+    this.#failures.set(what, { ms, timer });
+  }
+
+  /** A read of it succeeded, or it is no longer to be read: no failure of it is left. */
+  #settled(what: string | typeof ROSTER): void {
+    const failure = this.#failures.get(what);
+    if (failure?.timer != null) clearTimeout(failure.timer);
+    this.#failures.delete(what);
   }
 
   // ---- The feed ----------------------------------------------------------------------------------------------------
@@ -540,10 +586,12 @@ export class LiveCopy implements StoreCopy {
 
   // ---- Telling ----------------------------------------------------------------------------------------------------
 
-  #failed(what: string, error: unknown): void {
-    // A lost session, and Access's own sign-in, were told to the client's listeners already.
-    if ((error instanceof StoreRefused && error.status === 401) || error instanceof AccessEnded) return;
+  /** Logs a failed read; answers whether it is to be made again. */
+  #failed(what: string, error: unknown): boolean {
+    // A lost session, and Access's own sign-in, were told to the client's listeners already, who end the copy.
+    if ((error instanceof StoreRefused && error.status === 401) || error instanceof AccessEnded) return false;
     (this.options.log ?? defaultLog)(what, error);
+    return true;
   }
 
   #feedState(down: boolean): void {
