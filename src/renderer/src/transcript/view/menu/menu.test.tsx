@@ -139,9 +139,8 @@ describe('the transcript’s menu', () => {
       restSession(KEY);
     });
     click(bubble);
-    expect(items()).toContain('Keep this');
-    // drawn in the same pass as the menu's box, whose place is not known yet
-    await waitFor(() => expect(screen.getByText('Keep this').closest<HTMLElement>('[data-mod-rows]')!.style.visibility).toBe(''));
+    // mounted in the same pass as the menu's box, whose place is not known yet; out of sight they are no items
+    await waitFor(() => expect(items()).toContain('Keep this'));
     expect(menuAsks()).toHaveLength(1);
   });
 });
