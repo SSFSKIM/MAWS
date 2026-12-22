@@ -3,7 +3,8 @@
 // a call's result, an echoed command. MAWS draws some of those inside another row (a run), folds some out of sight (a
 // closed turn's work, a closed stretch of the to-human view) and gives some no row (a result), so a row goes after the
 // nearest drawn row at or before its message. It is a row of the list alone, of no turn and no fold: a mod's row stays in
-// sight when the work around it folds. One whose message is not loaded, or was rewound away, is not in the list.
+// sight when the work around it folds. A command's output names no message of the engine's (it is a `system` record, which
+// the engine's own count skips), so a row that names a command stands after what the command put out. One whose message is not loaded, or was rewound away, is not in the list.
 import { carriedOf } from '@shared/engine/arrival-schema';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid } from '@shared/graph/ids';
@@ -11,6 +12,7 @@ import type { PlacedRow } from '@shared/engine/surface';
 import { cellId, rowId } from './keys';
 import type { TranscriptState, TurnState } from './reduce';
 import type { Row, TurnId } from './rows';
+import { commandLineOf, isLocalCommand, userTextOf } from './user-text';
 
 type ModRow = Extract<Row, { kind: 'mod_row' }>;
 const rowsMade = new WeakMap<PlacedRow, ModRow>();
@@ -44,6 +46,20 @@ const arrivalsOf = (event: SessionEvent): string[] => {
   const ends = event.arrival?.map((entry) => carriedOf([entry])[0]) ?? [undefined];
   return ends.map((end, i) => rowId.notice(end?.class === 'task' ? end.runId : null, event.messageUuid ?? event.id, i));
 };
+
+const isOutput = (event: SessionEvent) => event.kind === 'user.message' && !event.isSynthetic && isLocalCommand(event.origin, event.content);
+const isCommand = (event: SessionEvent) => event.kind === 'user.message' && !event.isSynthetic && !isOutput(event) && commandLineOf(userTextOf(event.content).text) !== null;
+// What the engine would have named in the command's place, had a row been put after it
+const isNamed = (event: SessionEvent) => (event.kind === 'user.message' && !event.isSynthetic && !isOutput(event)) || /^(assistant|tool)\./.test(event.kind);
+
+/** The last output of the command at `at` among a turn's events and those that came after the turn; the event itself for any other. */
+function lastOutputOf(turn: TurnState, at: number, state: TranscriptState): SessionEvent[] {
+  if (!isCommand(turn.events[at]!)) return turn.events.slice(0, at + 1);
+  const events = [...turn.events, ...state.loose.filter((event) => state.placement.get(event.id) === turn.id)];
+  const next = events.findIndex((event, i) => i > at && isNamed(event));
+  const last = events.slice(0, next === -1 ? undefined : next).findLastIndex(isOutput);
+  return events.slice(0, Math.max(at, last) + 1);
+}
 
 // What the rows an event draws can be known by, here and in `placesOf`
 function keysOf(event: SessionEvent): string[] {
@@ -95,7 +111,10 @@ function placeOf(uuid: string, state: TranscriptState, places: ReturnType<typeof
   for (let i = state.order.length - 1; i >= 0; i -= 1) {
     const turn = state.turns.get(state.order[i]!)!;
     const at = lastEventsOf(turn).get(uuid as MessageUuid);
-    if (at !== undefined) return of(turn.events, at) ?? before(i - 1);
+    if (at !== undefined) {
+      const events = lastOutputOf(turn, at, state);
+      return of(events, events.length - 1) ?? before(i - 1);
+    }
   }
   const loose = state.loose.findLast((event) => uuidOf(event) === uuid);
   if (loose === undefined) return null;

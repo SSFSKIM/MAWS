@@ -34,6 +34,7 @@ import { sideChildrenShown } from '../side/store';
 import { useCommentCard } from '../side/card/store'; // P2-E1
 import { askSheet } from '../tools/maws/ask/store';
 import { openAnchor, ownerAnchorOf } from './anchor'; // P2-C
+import { connectModNotices } from './mod-notice'; // the mod client repair's U4
 import { nextNeedsYou } from './derive';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { openListed } from '../sessions/remote-openers'; // P5 O7 M6
@@ -144,8 +145,8 @@ const toastId = (attentionId: AttentionId) => `attention:${attentionId}`;
 // the session's list has held it yet (main may announce an item before the page's list carries it).
 type ToastedItems = Map<AttentionId, { appSessionId: AppSessionId; held: boolean }>;
 
-function fallbackToast(toasted: ToastedItems, { appSessionId, attentionId, delivery, error, reply }: EventPayload<'attention.notified'>): void {
-  if (delivery === 'os') return;
+function fallbackToast(toasted: ToastedItems, { appSessionId, attentionId, delivery, error, reply, mod }: EventPayload<'attention.notified'>): void {
+  if (delivery === 'os' || mod !== undefined) return; // a mod's own: mod-notice.ts
   if (error) {
     // Add to the restored draft, never replace it. A busy or unmounted composer
     // keeps this queue until it can take the text; dismissing the toast loses nothing.
@@ -208,6 +209,7 @@ export function connectAttention(client: MawsBridge = ipc): () => void {
     client.on('attention.navigate', navigate),
     client.on('attention.notified', (notified) => fallbackToast(toasted, notified)),
     useAttention.subscribe(() => retractSettled(toasted)),
+    connectModNotices(client),
   ];
   // Subscribed first, then the snapshot (C1's rule): a click main could not deliver before this page listened (a
   // re-created or reloaded window) is pulled here, and the call tells main this page now hears the event. The answer is

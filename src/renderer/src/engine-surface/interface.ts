@@ -14,16 +14,15 @@ const TERMINAL = 'the terminal alone asks it';
 // 2.1.337 cli.pretty.js:628350 takes it off every tree but a terminal's; d.ts BoxProps `overflowY` says the same.
 const UNSENT = 'the engine takes it off a desktop’s tree before sending it, so Claude Desktop never has it either: the whole pane scrolls';
 const ENGINE = 'the engine’s own work, which no surface raises or answers';
-const LATER = (unit: string) => `it comes with ${unit} of the mod client repair`;
+const NOT_OFFERED = 'MAWS does not offer it to the engine (SURFACE_SUPPORT)';
 
 const { draws, answers, notifications } = SURFACE_SUPPORT;
-const claimed = (claim: boolean, unit: string, names: string): Table => (claim ? drawn(names) : out(LATER(unit), names));
+const claimed = (claim: boolean, names: string, reason: string = NOT_OFFERED): Table => (claim ? drawn(names) : out(reason, names));
 
 export const PLACES: Table = {
-  ...drawn('AbovePrompt AgentRow AskUserQuestion AssistantMessage CommandOutput ContextMenu Pane PromptHint SessionMode Spinner ToolGroup ToolResult ToolUse TurnDuration UserMessage'),
-  ...out(LATER('U4'), 'AbovePromptList BesidePrompt BesidePromptList CommandRow'),
-  ...claimed(draws.Placed, 'U4', 'Placed'),
-  ...claimed(draws.Theme, 'U6', 'Backdrop'),
+  ...drawn('AbovePrompt AbovePromptList AgentRow AskUserQuestion AssistantMessage BesidePrompt BesidePromptList CommandOutput CommandRow ContextMenu Pane PromptHint SessionMode Spinner ToolGroup ToolResult ToolUse TurnDuration UserMessage'),
+  ...claimed(draws.Placed, 'Placed'),
+  ...claimed(draws.Theme, 'Backdrop'),
   ...out(TERMINAL, 'CodeBlock Placeholder StatusLine Underlay UnderlayList Welcome'),
   ...out('a plugin draws there above the terminal’s dialog; MAWS’s own requests are its alone', 'Ask'),
   ...out('MAWS draws these lines itself', 'InfoNotice ToolProgress'),
@@ -46,8 +45,8 @@ export const PROPS: Readonly<Record<string, Table>> = {
   Progress: drawn('label value max valueText color'),
   Svg: drawn('source alt width height isInteractive'),
   Image: { ...drawn('source columns rows alt'), ...out('it addresses a swap of the picture, the terminal’s alone', 'key') },
-  Client: { ...drawn('key module props width height flexGrow'), ...claimed(draws.ClientFocus, 'U5', 'autoFocus') },
-  Shader: claimed(draws.Shader, 'U6', 'module values'),
+  Client: { ...drawn('key module props width height flexGrow'), ...claimed(draws.ClientFocus, 'autoFocus') },
+  Shader: claimed(draws.Shader, 'module values', 'MAWS draws the still picture a Shader holds'),
 };
 
 export const HOVER: Readonly<Record<string, Table>> = {
@@ -81,28 +80,27 @@ export const VALUES: Readonly<Record<string, Table>> = {
 };
 
 export const CALLS: Table = {
-  ...claimed(answers.ui_copy, 'U2', '$.ui.copy'),
+  ...claimed(answers.ui_copy, '$.ui.copy'),
   ...drawn('$.ui.close $.ui.focus $.ui.invalidate $.ui.log $.ui.open $.ui.panes $.ui.resolve $.ui.scroll $.ui.status $.ui.toast'),
-  ...claimed(answers.ui_prompt_read, 'U2', '$.prompt.read'),
-  ...claimed(answers.ui_prompt_fill, 'U2', '$.prompt.fill'),
-  ...claimed(answers.ui_prompt_suggest, 'U2', '$.prompt.suggest'),
+  ...claimed(answers.ui_prompt_read, '$.prompt.read'),
+  ...claimed(answers.ui_prompt_fill, '$.prompt.fill'),
+  ...claimed(answers.ui_prompt_suggest, '$.prompt.suggest'),
   ...drawn('$.ui.ask'), // through the engine's own question, which MAWS's request card answers
-  ...claimed(notifications, 'U4', '$.ui.notify $.ui.cancelNotify'),
-  ...claimed(draws.Placed, 'U4', '$.ui.place'),
-  ...claimed(answers.ui_read_selection, 'U4', '$.ui.selection'),
-  ...claimed(answers.ui_view, 'U4', '$.ui.view'),
-  ...claimed(draws.Theme, 'U6', '$.theme.set $.theme.clear'),
-  ...claimed(draws.Audio, 'U6', '$.audio.play'),
+  ...claimed(notifications, '$.ui.notify $.ui.cancelNotify'),
+  ...claimed(draws.Placed, '$.ui.place'),
+  ...claimed(answers.ui_read_selection, '$.ui.selection'),
+  ...claimed(answers.ui_view, '$.ui.view'),
+  ...claimed(draws.Theme, '$.theme.set $.theme.clear'),
+  ...claimed(draws.Audio, '$.audio.play', 'on macOS the engine plays the clip itself'),
   ...out('it swaps a picture or a cell grid in place, the terminal’s alone', '$.ui.blit'),
   ...out('it adds a line to the engine’s own dialog, which MAWS’s request card replaces', '$.ui.notice'),
   ...out(ENGINE, '$.ui.render $.prompt.compose $.prompt.media $.prompt.submit $.audio.speak'),
-  ...out('the message box has no painted words of a mod’s', '$.prompt.paint'),
+  ...out('the engine paints its own box alone: a surface has a mod’s marks with a rewrite or a fill', '$.prompt.paint'),
 };
 
 export const EVENTS: Table = {
-  ...drawn('ui.render ui.press ui.input ui.select ui.focus ui.scroll ui.message ui.fault prompt.fill prompt.suggest'),
-  ...out(LATER('U4'), 'prompt.edit'),
-  ...out(LATER('U6'), 'ui.pointer'),
+  ...drawn('ui.render ui.press ui.input ui.select ui.focus ui.scroll ui.message ui.fault prompt.edit prompt.fill prompt.suggest'),
+  ...out('a scene behind the conversation is a still picture that no pointer reaches', 'ui.pointer'),
   ...out('the message box asks no mod for rows', 'prompt.autocomplete'),
   ...out(TERMINAL, 'ui.key ui.tip'),
   ...out(ENGINE, 'ui.offer ui.resolve prompt.attachment prompt.change prompt.compose prompt.context prompt.mention prompt.section prompt.submit'),

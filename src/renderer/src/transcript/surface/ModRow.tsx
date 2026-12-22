@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { ipc } from '../../ipc/client';
 import { SurfaceBoundary } from '../../engine-surface/SurfaceBoundary';
 import { Resting, drawnTree } from '../../engine-surface/SurfaceSite';
+import { modEdges } from '../../engine-surface/edges';
 import { SurfaceTree } from '../../engine-surface/SurfaceTree';
 import { siteKey, useSurfaceAnswers, type SiteAnswer } from '../../engine-surface/registry';
 import { useSurfaceSite } from '../../engine-surface/site';
@@ -22,7 +23,7 @@ export function ModRow({ row }: { row: Extract<Row, { kind: 'mod_row' }> }) {
   const address = { appSessionId, component: 'Placed' as const, instanceId: row.requestId };
   return (
     <SurfaceBoundary answer={drawn} name={`Placed ${row.plugin} ${row.name}`} onError={setFailed}>
-      <div className="py-1" data-plugin-drawn="Placed" data-surface-row="Placed" data-request-id={row.requestId}>
+      <div {...modEdges(drawn.tree)} data-plugin-drawn="Placed" data-surface-row="Placed" data-request-id={row.requestId}>
         <SurfaceTree tree={drawn.tree!} site={{ ...address, client: ipc }} engine={null} />
         {resting && <Resting address={address} />}
       </div>

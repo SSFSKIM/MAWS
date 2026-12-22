@@ -5,7 +5,7 @@
 // own moves of them (`plugin.focus`, `plugin.scroll`, from live batches), and presses a Button by its hotkey while the
 // site holds the keyboard. Mod client repair, U3: a session at rest shows what its mods last drew (`RestingSite`), which
 // tells the engine nothing; acting on it wakes the session (wake.ts), said by a small line on the drawing meanwhile.
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { ScrollSite, SurfaceSite as SiteName, SurfaceViewport } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -18,7 +18,7 @@ import { forgetResting, setSiteGeometry, siteKey, useSurfaceAnswers, type SiteAd
 import { useSurfaceSite } from './site';
 import { SurfaceBoundary } from './SurfaceBoundary';
 import { SurfaceTree } from './SurfaceTree';
-import { drawsEngine } from './tree';
+import { drawsEngine, type SurfaceNode } from './tree';
 import { dropWaiting, restTyped, useWaking } from './wake';
 
 export interface SurfaceSiteProps {
@@ -32,6 +32,8 @@ export interface SurfaceSiteProps {
   engine?: ReactNode | ((answer: SiteAnswer | null) => ReactNode);
   // what wraps a drawn tree (the band's frame, the chip's look); absent, the tree alone
   frame?: (tree: ReactNode, answer: SiteAnswer) => ReactNode;
+  // U4: what of the drawing the person keeps in sight, the whole absent; null draws nothing in the place
+  shown?: (answer: SiteAnswer) => SurfaceNode | null;
   client?: MawsBridge;
 }
 
@@ -42,20 +44,22 @@ export function drawnTree(answer: SiteAnswer | null): SiteAnswer | null {
   return answer && answer.hooked && !drawsEngine(answer.tree) ? answer : null;
 }
 
-export function SurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled = true, engine = null, frame, client = ipc }: SurfaceSiteProps) {
+export function SurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled = true, engine = null, frame, shown, client = ipc }: SurfaceSiteProps) {
   const answer = useSurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled, client });
   const own = typeof engine === 'function' ? engine(answer) : engine;
   if (appSessionId === null) return <>{own}</>;
-  return <DrawnSite address={{ appSessionId, component, instanceId }} answer={answer} own={own} frame={frame} client={client} />;
+  return <DrawnSite address={{ appSessionId, component, instanceId }} answer={answer} own={own} frame={frame} shown={shown} client={client} />;
 }
 
-function DrawnSite({ address, answer, own, frame, client }: { address: SiteAddress & { component: SiteName }; answer: SiteAnswer | null; own: ReactNode; frame: SurfaceSiteProps['frame']; client: MawsBridge }) {
+function DrawnSite({ address, answer, own, frame, shown, client }: { address: SiteAddress & { component: SiteName }; answer: SiteAnswer | null; own: ReactNode; frame: SurfaceSiteProps['frame']; shown?: SurfaceSiteProps['shown']; client: MawsBridge }) {
   const { appSessionId, component, instanceId } = address;
   const drawn = drawnTree(answer);
   const resting = useSurfaceAnswers((s) => drawn !== null && s.resting.get(siteKey(address)) === drawn);
+  const kept = useMemo(() => (drawn !== null && shown ? shown(drawn) : (drawn?.tree ?? null)), [drawn, shown]);
   if (drawn === null) return <>{own}</>;
+  if (kept === null) return null;
   const site: Site = { ...address, client };
-  const tree = <SurfaceTree tree={drawn.tree!} site={site} engine={own} />;
+  const tree = <SurfaceTree tree={kept} site={site} engine={own} />;
   const body = isScrollSite(component) ? <ScrollingSite site={{ ...site, component }} resting={resting}>{tree}</ScrollingSite> : tree;
   return <SurfaceBoundary key={`${appSessionId}:${component}:${instanceId}`} answer={drawn} name={`${component} ${instanceId}`} fallback={own}>
     {frame ? frame(body, drawn) : body}

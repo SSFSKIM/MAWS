@@ -9,6 +9,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { IpcError, IpcErrorCode } from '@shared/ipc/errors';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { isUnsent } from '@shared/ipc/unsent';
+import { namePress } from './presses';
 import { isResting, restedNode } from './registry';
 import type { Press, SurfaceNode } from './tree';
 import { actResting, supersede, typeResting, type Sent } from './wake';
@@ -48,7 +49,10 @@ const ran = async (sent: Promise<Sent>): Promise<boolean> => (await sent) === 'r
 
 export function press(site: Site, element: Press, key: string, href?: string): Promise<boolean> {
   if (site.within) return site.within.act(element, key, { type: 'press' });
-  const send = ({ plugin, handle }: Press) => handled(`press on ${key}`, site.client.invoke('session.ui.press', { appSessionId: site.appSessionId, plugin, handle, key, ...(href !== undefined && { href }) }));
+  const send = ({ plugin, handle }: Press) => {
+    const pressId = namePress(site.appSessionId);
+    return handled(`press on ${key}`, site.client.invoke('session.ui.press', { appSessionId: site.appSessionId, plugin, handle, key, ...(href !== undefined && { href }), ...(pressId !== undefined && { pressId }) }));
+  };
   const rested = restedNode(element);
   if (rested) return actResting(site.client, site, rested, { kind: 'press', href }, send);
   supersede(site);

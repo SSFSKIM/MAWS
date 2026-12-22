@@ -307,6 +307,11 @@ export function parseTree(raw: unknown, limits: TreeLimits = LIMITS): SurfaceNod
 }
 const leftOut = new WeakMap<object, readonly string[]>();
 /** What the tree held that MAWS does not draw: an element's name, or `Element.property`. */
+/** Gives a tree made from another what was said of that one. */
+export function carryUndrawn(from: SurfaceNode, to: SurfaceNode): void {
+  const names = undrawnIn(from);
+  if (typeof to !== 'string' && names.length > 0) leftOut.set(to, names);
+}
 export const undrawnIn = (tree: SurfaceNode): readonly string[] => (typeof tree === 'string' ? [] : (leftOut.get(tree) ?? []));
 
 // Whether a drawn tree is MAWS's own drawing (the `engine` node at its root, or nothing drawn at all).

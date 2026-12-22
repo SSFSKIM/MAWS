@@ -381,11 +381,11 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         // R2: the engine's prompt requests on a plugin's behalf (engine-surface/asks.ts)
         prompt: {
           read: () => handle.current?.promptBox() ?? { text: '', cursor: 0 },
-          fill: (text, mode) => {
+          fill: (text, mode, dress) => {
             const { docked: covered, readOnly } = promptState.current;
             if (covered || readOnly || !handle.current) return false; // a card holds the box, or it takes no typing
             if (firstSendPending(appSessionId)) return false; // UX wave U6e: the box sends a handed document by itself
-            const filled = handle.current.fill(text, mode);
+            const filled = handle.current.fill(text, mode, dress);
             if (filled) setSuggestion(null);
             return filled;
           },
@@ -724,13 +724,14 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
               placeholder={placeholder}
               uploadsTo={uploadsTo}
               searchesFiles={spawnAt === null}
+              tellsMods
             />
           </div>
         }
         submit={<SubmitControl decision={decision} onPrimary={onPrimary} />}
       />
-      {/* R2: a plugin's hint under the frame, only while a plugin draws one; none in the bar (U10b, H11) */}
-      {!unstarted && !bar && <PluginHint appSessionId={appSessionId} isDraft={!draft.empty} isWorking={working} />}
+      {/* R2: a plugin's hint under the frame, only while a plugin draws one; none in the bar (U10b, H11) or under a card that asks */}
+      {!unstarted && !bar && !docked && <PluginHint appSessionId={appSessionId} isDraft={!draft.empty} isWorking={working} />}
     </section>
   );
 }

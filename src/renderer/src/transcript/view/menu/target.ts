@@ -44,7 +44,7 @@ const callOf = (cell: string): string | null => (cell.startsWith('cell:think:') 
 
 /** The row as a mod's own hook knows it, from the innermost site the element is drawn by (`SurfaceRow`). A call is a
  *  `ToolUse` by its own id wherever MAWS draws it: it can stand in a run, or alone, under the run's site. */
-function siteOf(element: Element): MenuProps['row'] {
+export function siteOf(element: Element): MenuProps['row'] {
   const site = element.closest<HTMLElement>('[data-surface-row][data-request-id]');
   const cell = element.closest<HTMLElement>('[data-cell-id]');
   const call = cell === null || (site !== null && cell.contains(site)) ? null : callOf(cell.dataset.cellId!);
