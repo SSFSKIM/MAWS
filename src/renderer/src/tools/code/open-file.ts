@@ -34,7 +34,7 @@ import { clickTarget, normalizeLexically, resolveRelative } from '@shared/files/
 import { workingFolder } from '@shared/sessions/working-folder';
 import { machineFor } from '../../ipc/machine';
 import { panelHost, shownSession } from '../../panel/host';
-import { landedIn, quietly, useLayout } from '../../stores/layout';
+import { landedIn, pageOpen, quietly, useLayout } from '../../stores/layout';
 import { HOME, placeOfTab } from '../../stores/spaces';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
@@ -166,6 +166,9 @@ function decide(request: Request): Opened {
 
 function place({ appSessionId, path, line, options }: Request): Opened {
   if (options.from !== undefined && options.asked !== 'agent') follow(appSessionId, path, options.from); // U6b-4c (W1)
+  // A person's open from a page (a task's link) leaves the page, and is followed to the session it lands in: what would
+  // show instead is a session the link says nothing of. One made over a session's space leaves that space shown (Binding 6)
+  if (options.asked !== 'agent' && appSessionId !== null && pageOpen(useLayout.getState())) useLayout.getState().goTo(appSessionId);
   const layout = useLayout.getState();
   const machine = machineFor(appSessionId);
   const key = fileKey(machine, path);
@@ -181,7 +184,6 @@ function place({ appSessionId, path, line, options }: Request): Opened {
     return { surface: surfaceOf(appSessionId, key), tabId: key };
   }
   const session = appSessionId!;
-  if (!agent) layout.closeDestination();
   const params = (preview: boolean, marked: boolean): FilesTabParams => ({ file: path, line, ...(preview ? { preview: true as const } : {}), ...(marked ? { agent: true as const } : {}) });
   // The branch review's fourth finding: a file whose one entry has unsaved edits or a save under way (made beside another
   // chat) opens kept, as its first edit keeps a preview: a preview of it could be replaced with no close question. U6e:

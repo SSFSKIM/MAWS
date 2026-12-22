@@ -1312,9 +1312,11 @@ test("a file by a path: a hostile PDF's link is a blocked navigation, its Downlo
     writeFileSync(path, minimalPdf('https://example.invalid/pdf-link'));
     const downloads = await scratchDownloads(s);
     const before = await created(s.page, s.maws.userData, id); // B8
-    await openByPath(s, id, path);
-    // moved to the main area, where Chromium's toolbar, and so its Download, shows (decision 15)
-    await sideColumn(s.page).locator(`[data-files-tab][data-file="${path}"] [data-move-to-main]`).click();
+    // opened in the main area, where Chromium's toolbar, and so its Download, shows (decision 15); one moved there keeps
+    // the frame it had on the right, which has none
+    await show(s, id);
+    await openSurface(s.page, 'Files');
+    await surface(s.page, 'files').locator(`[role="treeitem"][data-kind][data-path="${path}"]`).first().click({ modifiers: ['Meta'], timeout: 20_000 });
     const viewer = s.page.locator(`[data-region="main"] [data-file-viewer][data-path="${path}"]`);
     await expect(viewer).toHaveAttribute('data-frame', 'pdf', { timeout: 20_000 });
     const pdfFrame = viewer.locator('[data-artifact-frame="pdf"]');

@@ -351,6 +351,17 @@ describe('opening a file beside the chat (openFile)', () => {
     expect(paramsOf(filesOf(A)[0].id)).toMatchObject({ file: '/r/b.ts' });
   });
 
+  it('a person’s open from a page goes to the session it lands in; over a session’s space it leaves that one shown', () => {
+    act(() => void openFile(B, '/r/a.ts'));
+    expect(useLayout.getState().shown).toBe(A);
+    useLayout.setState({ destination: { kind: 'projects' } });
+    act(() => void openFile(B, '/r/b.ts', null, { asked: 'agent' }));
+    expect(useLayout.getState().shown).toBe(A);
+    act(() => void openFile(B, '/r/b.ts'));
+    expect(useLayout.getState()).toMatchObject({ shown: B, destination: null });
+    expect(paramsOf(filesOf(B)[0].id)).toMatchObject({ file: '/r/b.ts' });
+  });
+
   it('a session on another machine: its own list, the file keyed and read on that machine with no named key; this Mac’s with it', async () => {
     const main = mainFor({ '/r/a.ts': 'a\n' });
     render(<TestHost />);
