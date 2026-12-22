@@ -1002,6 +1002,7 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { launchId: 'L2', published: { url: 'https://github.com/o/r/pull/9', action: 'edited', at: 't2' } }) });
     fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { launchId: 'L3', created: [{ repository: 'O/R', number: 8, at: 't3' }, { repository: 'o/other', number: 8, at: 't3' }] }) });
     index.sessions.update(record.appId, { archived: true });
+    stop!(); // the source writes to the index until it is told
     index.close();
     index = new Index(join(dir.path, 'index.sqlite'));
     expect(index.sessions.get(record.appId)).toMatchObject({ archived: true, pullRequests: [...created, { repository: 'o/other', number: 8, at: 't3' }] });

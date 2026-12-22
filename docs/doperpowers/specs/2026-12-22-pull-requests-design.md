@@ -13,9 +13,9 @@ The approved drawing is [the clickable mockup](../../../mockups/pull-requests.ht
 - [x] (2026-12-22) Mockup approved by the owner.
 - [x] (2026-12-22) Architectural review of this document: page and phases sound; nine findings on what GitHub really promises, on whose pull request it is, and on who may read. Folded in, two of them differently than proposed (merge when checks pass, and waking an idle session).
 - [x] (2026-12-22) G1 — reading: one pull request, and the list.
-- [ ] G2 — acting: built, being checked in the app and reviewed.
+- [x] (2026-12-22) G2 — acting: the pinned acts, the menu, several at once, “Tell the session about changes”; tried in the app over an invented GitHub, and reviewed (xhigh, one round of fixes).
 - [ ] G3 — in a session: tab, links, mark (needs `ux-session-tabs` M2).
-- [ ] Review, checks on GitHub, pictures.
+- [ ] Review, checks on GitHub, pictures: done for G1 and G2 ([the report](2026-12-22-pull-requests-report.md)); again after G3.
 
 ## Binding
 
@@ -75,4 +75,11 @@ Work in `.claude/worktrees/ux-github`, on `ux-github`, which starts from `ux-att
 
 ## Outcomes & Retrospective
 
-To be written at the finish.
+**G1 and G2 (2026-12-22).** The page and one pull request's view answer the first question as the drawing has it, and every act but a merge's two known gaps holds what this document binds. What the build taught:
+
+- **GitHub holds a merge to its commit and to nothing else.** Rules, approvals and the base branch are read moments before, and an administrator's merge would pass one that changed in between. The API offers no condition for it; recorded as debt.
+- **A pull request's files belong to two ends.** They are kept by head and base, since a changed base alone gives another comparison.
+- **The login names no writer**, as agents post under it. “Tell the session” was settled with the design session from the ids of MAWS's own posts and the told session's turns (above).
+- **The told message goes in as a message to the session**, so the engine takes it for the person's. MAWS recognises it by its form: it grants nothing and counts as nobody's prompt in the attention facts.
+- **`gh` prints a log with colours only when told to** (2.97), and says so in its refusal; it is asked again then.
+- **The review's findings were mostly about the moment between a look and an act**: consent that ended while a session woke, a queue that came or went, trust answered for another commit. Each now carries what it was asked about and is looked at again last.
