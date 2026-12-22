@@ -15,7 +15,7 @@ import { assistantDrawingKey, useAssistantDrawings } from './assistant-drawings'
 import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
-import { forgetRenderSiteRefusal, forgetSession, hookKey, invalidateSession, retainSite, restSession, setSiteProps, siteKey, useSurfaceAnswers, wokenSession, type SiteAnswer } from './registry';
+import { forgetRenderSiteRefusal, forgetSession, hookKey, invalidateSession, retainSite, restSession, setSiteProps, siteKey, stillTrue, useSurfaceAnswers, wokenSession, type SiteAnswer } from './registry';
 
 const attachedNow = (status: EngineSessionStatus | undefined): boolean => status?.process === 'ready' && status.uiSurface !== undefined;
 
@@ -59,11 +59,13 @@ export function useSurfaceSite({ appSessionId, component, instanceId, props, vie
     // `props` and `viewport` are read through their key, so an equal object built anew asks nothing
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, address, propsKey]);
+  const last = useSurfaceAnswers((s) => (address ? s.resting.get(siteKey(address)) : undefined));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `props` through its key, as above
+  const resting = useMemo(() => stillTrue(component, last, props), [component, last, propsKey]);
   return useSurfaceAnswers((s) => {
     if (!enabled || !attached || !address) return null;
     if (live && s.hooked.get(hookKey(address.appSessionId, component)) === false) return UNHOOKED;
-    const key = siteKey(address);
-    return s.answers.get(key) ?? s.resting.get(key) ?? (live ? null : UNHOOKED);
+    return s.answers.get(siteKey(address)) ?? resting ?? (live ? null : UNHOOKED);
   });
 }
 

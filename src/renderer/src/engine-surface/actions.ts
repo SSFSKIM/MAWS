@@ -8,9 +8,10 @@ import { isRenderSiteOnly, type AskedSite, type ScrollSite, type SurfaceElement,
 import type { AppSessionId } from '@shared/graph/ids';
 import type { IpcError, IpcErrorCode } from '@shared/ipc/errors';
 import type { MawsBridge } from '@shared/ipc/schema';
+import { isUnsent } from '@shared/ipc/unsent';
 import { isResting, restedNode } from './registry';
 import type { Press } from './tree';
-import { actResting, typeResting, type Sent } from './wake';
+import { actResting, supersede, typeResting, type Sent } from './wake';
 
 export interface Site {
   appSessionId: AppSessionId;
@@ -26,32 +27,40 @@ const resolvedBy = (site: Site) => (isRenderSiteOnly(site.component) ? {} : { co
 const warn = (what: string, result: { ok: boolean; error?: { message: string } }): void => {
   if (!result.ok) console.warn(`[engine-surface] ${what} not sent: ${result.error?.message ?? 'unknown error'}`);
 };
-const NOT_SENT: ReadonlySet<IpcErrorCode> = new Set(['invalid_input', 'unknown_command', 'forbidden_sender', 'host_unavailable']);
+// Refused before the engine's host had it; any other failure may have lost only the answer.
+const NOT_SENT: ReadonlySet<IpcErrorCode> = new Set(['invalid_input', 'unknown_command', 'forbidden_sender']);
 async function handled(what: string, asked: Promise<{ ok: true; value?: { handled: boolean } } | { ok: false; error: IpcError }>): Promise<Sent> {
   const result = await asked;
   warn(what, result);
-  return result.ok ? (result.value?.handled ? 'ran' : 'none') : NOT_SENT.has(result.error.code) ? 'unsent' : 'unknown';
+  return result.ok ? (result.value?.handled ? 'ran' : 'none') : NOT_SENT.has(result.error.code) || isUnsent(result.error) ? 'unsent' : 'unknown';
 }
 const ran = async (sent: Promise<Sent>): Promise<boolean> => (await sent) === 'ran';
 
 export function press(site: Site, element: Press, key: string, href?: string): Promise<boolean> {
   const send = ({ plugin, handle }: Press) => handled(`press on ${key}`, site.client.invoke('session.ui.press', { appSessionId: site.appSessionId, plugin, handle, key, ...(href !== undefined && { href }) }));
   const rested = restedNode(element);
-  return rested ? actResting(site.client, site, rested, { kind: 'press', href }, send) : ran(send(element));
+  if (rested) return actResting(site.client, site, rested, { kind: 'press', href }, send);
+  supersede(site);
+  return ran(send(element));
 }
 
 export function input(site: Site, element: Press, key: string, kind: 'change' | 'submit', value: string): Promise<boolean> {
   const send = ({ plugin, handle }: Press) =>
     handled(`${kind} of ${key}`, site.client.invoke('session.ui.input', { appSessionId: site.appSessionId, plugin, handle, kind, value, key, ...resolvedBy(site) }));
   const rested = restedNode(element);
-  if (!rested) return ran(send(element));
+  if (!rested) {
+    supersede(site, kind === 'change' ? { plugin: element.plugin, key } : undefined);
+    return ran(send(element));
+  }
   return kind === 'change' ? typeResting(site.client, site, rested, value, send) : actResting(site.client, site, rested, { kind: 'submit', value }, send);
 }
 
 export function select(site: Site, element: Press, key: string, value: string): Promise<boolean> {
   const send = ({ plugin, handle }: Press) => handled(`pick in ${key}`, site.client.invoke('session.ui.select', { appSessionId: site.appSessionId, plugin, handle, value, key, ...resolvedBy(site) }));
   const rested = restedNode(element);
-  return rested ? actResting(site.client, site, rested, { kind: 'pick', value }, send) : ran(send(element));
+  if (rested) return actResting(site.client, site, rested, { kind: 'pick', value }, send);
+  supersede(site);
+  return ran(send(element));
 }
 
 // The keyboard moved in a scrolling site (the band, a pane): held or let go, and the element now holding it.

@@ -244,6 +244,51 @@ describe('what is said of an act that did not go as asked', () => {
     expect(said()).toEqual(['It is not known whether that was pressed: the session did not answer']);
   });
 
+  const site = () => ({ appSessionId: ID, component: 'AbovePrompt', instanceId: 'above-prompt', client: fake.client }) as const;
+
+  it('a Save whose field is still on its way is the person’s to take back, and goes by the drawing of its own turn', async () => {
+    let arrived!: (value: unknown) => void;
+    instead('session.ui.input', () => new Promise((resolve) => (arrived = resolve)));
+    await rest(drawn(field(1), button(2, 'Save')));
+    void input(site(), restingField().press, 'name', 'change', 'ab');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await wake(drawn(field(3), button(4, 'Save')));
+    next = drawn(field(5, 'ab'), button(6, 'Save'));
+    act(() => fake.event('session.eventBatch', { appSessionId: ID, events: [{ kind: 'plugin.invalidate', event: 'ui.render' }] }));
+    await later(0);
+    arrived({ ok: true, value: { handled: true, element: 'input', value: null } });
+    await later(0);
+    expect(fake.invoked('session.ui.press')).toMatchObject([{ handle: 6 }]);
+    attach(false);
+    void input(site(), restingField().press, 'name', 'change', 'abc');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await wake(drawn(field(7, 'ab'), button(8, 'Save'), button(9, 'Cancel', 'cancel')));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    arrived({ ok: true, value: { handled: true, element: 'input', value: null } });
+    await later(0);
+    expect(fake.invoked('session.ui.press').slice(1)).toMatchObject([{ handle: 9 }]);
+  });
+
+  it('what the person does on the fresh drawing takes the place of an act still waiting for its button', async () => {
+    await rest(drawn(button(1)));
+    fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+    await wake(drawn(button(2, 'Cancel', 'cancel')));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    next = drawn(button(3));
+    act(() => fake.event('session.eventBatch', { appSessionId: ID, events: [{ kind: 'plugin.invalidate', event: 'ui.render' }] }));
+    await later(REDRAW_MS);
+    expect(fake.invoked('session.ui.press')).toMatchObject([{ key: 'cancel' }]);
+  });
+
+  it('words typed at rest reach their field though its place is off screen when the session starts', async () => {
+    const view = await rest(drawn(field(1)));
+    void input(site(), restingField().press, 'name', 'change', 'ab');
+    view.unmount();
+    await wake(drawn(field(2)));
+    await later(1000);
+    expect(fake.invoked('session.ui.input')).toMatchObject([{ handle: 2, value: 'ab' }]);
+  });
+
   it('a card is another button when its words are, whatever its label', async () => {
     const card = (handle: number, words: string) => ({ ...button(handle, 'Card'), children: [{ type: 'Text', children: [words] }] });
     await rest(drawn(card(1, 'On')));

@@ -27,6 +27,7 @@ export const WAKE_COPY = {
   unreached: 'The session could not be reached',
   gone: 'The mod has drawn this differently since the session started',
   paneGone: (plugin: string) => `${plugin} has not opened this pane again`,
+  first: 'What was typed before it did not arrive',
   wentOn: 'You went on typing elsewhere',
   retype: 'The field has changed since the session started, so type it again',
   unknown: (act: keyof typeof DONE) => `It is not known whether that was ${DONE[act]}: the session did not answer`,

@@ -41,6 +41,17 @@ describe('a row of a session at rest', () => {
   });
 });
 
+describe('a row at rest whose text went on after its last answer', () => {
+  it('shows its text as it is, not as the mod last had it', async () => {
+    const view = render(<Row text="half" />);
+    await reply(answer(native, { rewritten: true, props: { ...props, text: 'half' } }));
+    view.unmount();
+    act(() => { useSessions.setState({ engine: new Map() }); restSession(ID); });
+    render(<Row text="half and the rest" />);
+    expect(screen.getByRole('button', { name: 'half and the rest' })).toBeTruthy();
+  });
+});
+
 describe('SurfaceRow outcomes', () => {
   it('draws native before hook knowledge, while disabled, and when no plugin hooks the component', async () => {
     const view = render(<Row enabled={false} />);

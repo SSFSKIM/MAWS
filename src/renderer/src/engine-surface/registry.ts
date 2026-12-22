@@ -232,6 +232,17 @@ export function forgetResting(address: SiteAddress): void {
   useSurfaceAnswers.setState((s) => ({ resting: without(s.resting, (other) => other === key) }));
 }
 
+const sameAsked = (props: Record<string, unknown> | undefined): string => JSON.stringify({ ...props, isExpanded: undefined });
+/** A resting drawing where it is still true: a transcript row's only for the content it was asked with, open or closed (an answer that streamed on after its last ask is not hidden behind its beginning). */
+export const stillTrue = (component: AskedSite, answer: SiteAnswer | undefined, props: Record<string, unknown>): SiteAnswer | null =>
+  answer === undefined || (isRow(component) && sameAsked(answer.asked ?? answer.props) !== sameAsked(props)) ? null : answer;
+
+/** What the place shows of a mod's: its engine's answer, or the one resting there. */
+export const answerAt = (s: Pick<SurfaceAnswers, 'answers' | 'resting'>, address: SiteAddress, props: Record<string, unknown>): SiteAnswer | undefined => {
+  const key = siteKey(address);
+  return s.answers.get(key) ?? stillTrue(address.component, s.resting.get(key), props) ?? undefined;
+};
+
 /** Whether the place shows the drawing of an engine that has gone, which no engine answers for. */
 export const isResting = (address: SiteAddress): boolean => useSurfaceAnswers.getState().resting.has(siteKey(address));
 /** The element of a resting drawing that carries this `press`, however long ago it rested; null for a live one's. */
