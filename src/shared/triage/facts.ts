@@ -5,13 +5,19 @@ import { MessageUuidSchema } from '../graph/ids';
 // "The facts it needs"; src/engine-host/fs/person-facts.ts). `v`, the rule that read it: a summary without these facts, or
 // with an older rule's, is read again, so an index an older build wrote to is made whole at the next scan.
 // The whole summary comes with that reading, so a mended rule of another of its fields (4: the first prompt) raises it too.
-export const PERSON_FACTS_VERSION = 4;
+// 5: an answer the turn went on from is no word to the person, a turn that ended is timed by its last answer, dismissing
+// a sheet's questions answers none of them, and a program's session is known as one at any age.
+export const PERSON_FACTS_VERSION = 5;
 const MomentSchema = z.strictObject({ uuid: MessageUuidSchema, at: z.string() });
 export const PersonFactsSchema = z.strictObject({
   v: z.number().int(),
   promptAt: z.string().nullable(), // the person's newest prompt, a steer or a queued one included
   presentAt: z.string().nullable(), // the newest local command typed at its terminal since (`/model`, `/exit`): they were there, and asked nothing
-  addressed: MomentSchema.nullable(), // the newest message to the person since that prompt, or end of a turn of theirs
+  addressed: MomentSchema.nullable(), // the newest message to the person since that prompt, or the answer that ended a turn of theirs
+  // Present only while the file cannot say whether a turn of theirs is over: its newest answer, which a Stop hook may
+  // still send the turn on from. Nothing may ever follow it (an SDK session writes no end), so whoever reads it asks
+  // whether the turn runs.
+  answer: MomentSchema.optional(),
   error: MomentSchema.nullable(), // a turn's error with no prompt of the person's since, whoever's turns followed it
   // null: the facts are known; else a word to the person may lie at or before this time that the reading did not find: the
   // file goes further back than it looks, or a turn ended here whose opening another file holds (a session moved midway)
@@ -22,6 +28,8 @@ export const PersonFactsSchema = z.strictObject({
   script: z.boolean(), // a program's session, which nobody typed in after its first prompt
 });
 export type PersonFacts = z.infer<typeof PersonFactsSchema>;
+/** The newest thing said to the person that is known of, whether or not its turn may still go on from it. */
+export const lastWord = (person: PersonFacts | undefined): z.infer<typeof MomentSchema> | null => person?.answer ?? person?.addressed ?? null;
 
 // How a session that a terminal or a background job holds stands, as its process says it in the engine's own files: its
 // registry record's `status`, and its job's `tempo`. Such a session reports its requests to MAWS only through a live

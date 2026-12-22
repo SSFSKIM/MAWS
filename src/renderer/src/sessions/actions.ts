@@ -22,7 +22,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { selectOffline, useMachines } from '../stores/machines';
 import { rowOfListed, rowProjects, selectOrgIndex, sessionsOfRow, type RowKey } from '../stores/org-projects';
 import { isRegistryRecord, locationAddress, type OrgProjectLocation } from '../stores/registry'; // the project registry
-import { cancelRemoval, removeLocation } from '../sidebar/registry-acts';
+import { addFolder, cancelRemoval, removeLocation } from '../sidebar/registry-acts';
 import { sayUndoable } from '../triage/acts';
 import { placesStore, type Listing } from '../triage/places';
 
@@ -108,14 +108,14 @@ export async function removeProjects(keys: readonly RowKey[]): Promise<boolean> 
     for (const project of removal.records) {
       const result = await ipc.invoke('session.projects.remove', { id: project.id }); // routed by the project's address
       if (!result.ok) fail(result.error.message);
-      else back.push({ name: removal.name, add: () => addAgain(project.directory, machineOf(project.id)) });
+      else back.push({ name: removal.name, add: () => addFolderAgain(project.directory, machineOf(project.id)) });
     }
     for (const location of removal.locations) {
       const linked = location.machine === ipc.localMachine || useMachines.getState().machines.get(location.machine)?.state === 'up';
       // the location's path and project, which another machine expects (panel 1, A2)
       const answer = await removeLocation({ address: locationAddress(location), machine: location.machine, pid: location.pid, path: location.path, project: removal.project!, local: location.machine === ipc.localMachine, up: linked }, nameOfMachine(location.machine));
       if (!answer.ok) fail(answer.words);
-      else back.push({ name: removal.name, add: () => (linked ? addAgain(location.path, location.machine) : letGo(location)) });
+      else back.push({ name: removal.name, add: () => (linked ? addFolderAgain(location.path, location.machine) : letGo(location)) });
     }
     if (back.length > before) removed += 1;
   }
@@ -132,7 +132,14 @@ export async function removeProjects(keys: readonly RowKey[]): Promise<boolean> 
   });
   return true;
 }
-async function addAgain(directory: string, machine: MachineRef): Promise<string | null> {
+// Another machine's link offers `addFolder` and no plain add. The folder's own link to its project, which removing left
+// on its machine, counts again there, so none is named.
+/** Lists a folder again on the machine it is on; the refusal in words, or null. */
+export async function addFolderAgain(directory: string, machine: MachineRef): Promise<string | null> {
+  if (machine !== ipc.localMachine) {
+    const answer = await addFolder(machine, nameOfMachine(machine), { directory });
+    return answer.ok ? null : answer.words;
+  }
   const result = await ipc.invoke('session.projects.add', { directory }, { machine });
   return result.ok ? null : result.error.message;
 }

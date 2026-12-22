@@ -35,6 +35,7 @@ import { sameJson, sameRefs } from './side-scopes';
 import { clampShare, surfaceRefs, surfaceSession, surfaceTabs, type SideGroupName } from '../panel/surface-model'; // UX wave U8b
 import { isWideColumn } from '../app/shell-geometry'; // UX wave U8b
 import type { SettingsSection } from '../settings-tab/SettingsView'; // UX wave U7b: a type only, so no view loads with the store
+import { openProjectOf } from './layout-persist';
 import { readLayout, type ReadOptions, type Unstored } from './layout-read';
 
 export { groupsAfterMove } from './side-scopes';
@@ -251,10 +252,13 @@ export const frontOf = (state: Pick<LayoutState, 'main'>): string => model.activ
 /** The logical answer the readers of §N ask: a page is open, so nothing behind it is on screen. It decides the size of nothing and unmounts nothing a page hides: what is hidden stays mounted at its box (M5, decision 2). */
 export const pageOpen = (state: Pick<LayoutState, 'destination'>): boolean => state.destination !== null;
 
-/** What the person is looking at: 'settings', 'page:<kind>', or the shown space and its tab in front. */
+/** What the person is looking at: 'settings', 'page:<kind>', a project's list by its project too, or the shown space and its tab in front. */
 export function placeOf(state: Pick<LayoutState, 'shown' | 'main' | 'destination' | 'settings'>): string {
   if (state.settings !== null) return 'settings';
-  if (state.destination !== null) return `page:${state.destination.kind}`;
+  if (state.destination !== null) {
+    const project = openProjectOf(state.destination);
+    return `page:${state.destination.kind}${project === null ? '' : `:${project}`}`;
+  }
   return `${space.shownKey(state)} ${frontOf(state)}`;
 }
 

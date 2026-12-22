@@ -18,16 +18,15 @@ const heldHere = (id: AppSessionId): boolean => useSessions.getState().records.h
 
 /** False where nothing could open it: another machine's session, listed here alone, with no opener for its kind. */
 export function openRow(id: AppSessionId, { here = false }: { here?: boolean } = {}): boolean {
-  if (here) {
-    if (!heldHere(id)) return openListed(id, { here });
-    useLayout.getState().openSession(id, { here });
-    return true;
-  }
+  // Another machine's goes through its lane's opener whether its record is held or not: the opener also tries again for one
+  // whose stream has ended
   const open = (session: AppSessionId): boolean => {
-    if (!heldHere(session)) return openListed(session);
-    useLayout.getState().openSession(session);
+    if (openListed(session, here ? { here } : undefined)) return true;
+    if (!heldHere(session)) return false;
+    useLayout.getState().openSession(session, here ? { here } : {});
     return true;
   };
+  if (here) return open(id);
   const oldest = waitingItem(selectPendingOf(useAttention.getState(), id))?.oldest;
   if (oldest === undefined || isBoardItem(oldest.id)) return open(id);
   const anchor = ownerAnchorOf(oldest);

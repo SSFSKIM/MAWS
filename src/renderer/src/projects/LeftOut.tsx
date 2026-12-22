@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import type { ProjectRecord } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';
 import { MachineChip } from '../app/MachineChip';
-import { ipc } from '../ipc/client';
+import { addFolderAgain } from '../sessions/actions';
 import { QUIET, SECONDARY } from '../sessions/ui';
 import { UNAVAILABLE_LOOK, UnavailableButton } from '../ui/tip';
 import { PROJECTS } from './copy';
@@ -38,8 +38,7 @@ function Folder({ project, why, gone }: LeftFolder): ReactNode {
     setAdding(true);
     setRefused(null);
     // what lists it is the project-list event, never this answer
-    const result = await ipc.invoke('session.projects.add', { directory: project.directory }, { machine: machineOf(project.id) });
-    if (!result.ok) setRefused(result.error.message);
+    setRefused(await addFolderAgain(project.directory, machineOf(project.id)));
     setAdding(false);
   };
   return (

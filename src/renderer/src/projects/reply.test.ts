@@ -5,7 +5,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { expectNoGrantSent, TYPED_CONSENT } from '../../../../test/support/grant-readers';
 import { clearReplies, sendReply, useReply, writeReply } from './reply';
 
-interface Answer { disposition: 'sent' | 'queued' | 'refused'; started: false; reason?: string }
+interface Answer { disposition: 'sent' | 'queued' | 'refused' | 'unconfirmed'; started: false; reason?: string; pendingKey?: { writer: string; seq: number } }
 const sendToSession = vi.hoisted(() => vi.fn<(id: unknown, content: unknown, options: unknown) => Promise<Answer>>());
 vi.mock('../session/controls/controls-for', () => ({ sendToSession }));
 
@@ -32,9 +32,9 @@ describe('the reply beside a project’s list', () => {
     writeReply(A, 'Use the second one');
     sendToSession.mockResolvedValueOnce({ disposition: 'refused', started: false, reason: 'It ended' });
     await act(() => sendReply(A));
-    expect(reply()).toEqual({ value: 'Use the second one', sending: false, told: { failed: true, text: 'It ended' } });
+    expect(reply()).toEqual({ value: 'Use the second one', sending: false, told: { as: 'failed', text: 'It ended' } });
     await act(() => sendReply(A));
-    expect(reply()).toEqual({ value: '', sending: false, told: { failed: false, text: 'Sent' } });
+    expect(reply()).toEqual({ value: '', sending: false, told: { as: 'said', text: 'Sent' } });
   });
 
   it('sends once while a send is out, and leaves what was written meanwhile', async () => {
@@ -49,6 +49,21 @@ describe('the reply beside a project’s list', () => {
       answer({ disposition: 'queued', started: false });
       await out;
     });
-    expect(reply()).toEqual({ value: 'two', sending: false, told: { failed: false, text: 'Queued' } });
+    expect(reply()).toEqual({ value: 'two', sending: false, told: { as: 'said', text: 'Queued' } });
+  });
+
+  it('keeps words whose arrival nothing will confirm, and says that they may have arrived', async () => {
+    writeReply(A, 'Use the second one');
+    sendToSession.mockResolvedValueOnce({ disposition: 'unconfirmed', started: false });
+    await act(() => sendReply(A));
+    expect(reply()).toMatchObject({ value: 'Use the second one', told: { as: 'unsure' } });
+    expect(reply().told!.text).toContain('may already have arrived');
+  });
+
+  it('hands words with a delivery to follow to the list that follows it, and calls them neither sent nor queued', async () => {
+    writeReply(A, 'Use the second one');
+    sendToSession.mockResolvedValueOnce({ disposition: 'unconfirmed', started: false, pendingKey: { writer: 'w', seq: 1 } });
+    await act(() => sendReply(A));
+    expect(reply()).toEqual({ value: '', sending: false, told: null });
   });
 });

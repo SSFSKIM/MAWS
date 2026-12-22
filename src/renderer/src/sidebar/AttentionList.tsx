@@ -46,13 +46,13 @@ export function AttentionList({ lists, tally, unlisted, open, nameOf, reconnecti
   const more = (key: PlacementKey, level: number) => lists[key].more > 0 && <WordRow id={moreNodeId(key)} label={SHOW_MORE} level={level} onPress={onMore} />;
   const body = (key: (typeof FOUR)[number]) => {
     if (key === 'attention' && lists.attention.groups.length === 0) {
-      return <p className="m-0 px-2 pt-0.5 pb-2 text-ui-sm text-fg-muted">{reconnecting ? SIDEBAR.reconnecting : SIDEBAR.nothing}</p>;
+      return <p className="m-0 px-2 pt-0.5 pb-2 text-ui-sm text-fg-muted">{unlisted > 0 ? SIDEBAR.listedSoon : reconnecting ? SIDEBAR.reconnecting : SIDEBAR.nothing}</p>;
     }
     return (
       <>
         {groups(key, 2)}
         {more(key, 2)}
-        {key === 'snoozed' && tally.quiet > 0 && (
+        {key === 'snoozed' && lists.quiet.any && (
           <>
             <Heading id={listNodeId('quiet')} labelId="list-quiet" label={QUIET_WORDS} count={tally.quiet} open={open.has('quiet')} level={2} place="snoozed" onToggle={onToggle} />
             {groups('quiet', 3)}

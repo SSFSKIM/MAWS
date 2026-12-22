@@ -257,6 +257,48 @@ describe('the sessions an earlier build hid', () => {
   });
 });
 
+describe('a session both hidden by an earlier build and dealt with in a terminal', () => {
+  const typed = (over: Record<string, unknown> = {}) => {
+    mkdirSync(folder, { recursive: true });
+    const path = join(folder, `${randomUUID()}.json`);
+    writeFileSync(path, JSON.stringify({ v: 1, sessionId: sessionIdFor(1), act: 'complete', until: null, at: t(-1), ...over }));
+    utimesSync(path, (START - HOUR) / 1000, (START - HOUR) / 1000);
+    return path;
+  };
+  const taken = (path: string) => vi.waitFor(() => expect(existsSync(path)).toBe(false), { timeout: 5_000 });
+
+  it('is where the terminal’s act put it, the hidden ones taken first', async () => {
+    const id = session();
+    expect(await call('triage.takeHidden', { sessions: [id] })).toEqual({ taken: true });
+    expect(stored(id)).toMatchObject({ state: 'snoozed', at: t(0) });
+    await taken(typed());
+    expect(stored(id)).toMatchObject({ state: 'completed', at: t(-1) });
+  });
+
+  it('is where the terminal’s act put it, the terminal’s read first', async () => {
+    const id = session();
+    await taken(typed());
+    await call('triage.takeHidden', { sessions: [id] });
+    expect(stored(id)).toMatchObject({ state: 'completed', at: t(-1), revision: 1 });
+  });
+
+  it('is raised by a question asked after a snooze with no end, which hiding would have covered', async () => {
+    const id = session();
+    items.set(id, [item(id, 'question', t(-0.5))]);
+    await call('triage.takeHidden', { sessions: [id] });
+    await taken(typed({ act: 'snooze' }));
+    expect(stored(id)).toMatchObject({ state: 'snoozed', at: t(-1), covers: { waits: [] } });
+  });
+
+  it('stays where a window’s later act put it', async () => {
+    const id = session();
+    await call('triage.takeHidden', { sessions: [id] });
+    act(id, 'open');
+    await taken(typed());
+    expect(stored(id)).toMatchObject({ state: 'open', revision: 2 });
+  });
+});
+
 describe('a snoozed session', () => {
   it('is kept from the archive until the person has seen it come back', () => {
     const id = session();

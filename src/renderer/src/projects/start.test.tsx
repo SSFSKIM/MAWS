@@ -138,3 +138,48 @@ it('keeps what was typed when the person looks at another page and comes back', 
   render(<NewSessionField project={orchard()} />);
   expect(field().value).toBe('Half a thought');
 });
+
+it('a start that needs an answer waits beside another project’s list or the grid, if the person went there', async () => {
+  await type('Fix the header{Enter}');
+  await waitFor(() => expect(fake.pending('session.start')).toBe(1));
+  act(() => useLayout.getState().openDestination({ kind: 'projects', project: 'another' }));
+  await act(() => fake.reply('session.start', { status: 'needs_trust', appSessionId: ID, trust: trustState() }));
+  await waitFor(() => expect(tabs()).toBe(1));
+  expect(useLayout.getState().destination).toEqual({ kind: 'projects', project: 'another' });
+});
+
+it('a start that is refused leaves the person on the grid they went to', async () => {
+  await type('Fix the header{Enter}');
+  await waitFor(() => expect(fake.pending('session.start')).toBe(1));
+  act(() => useLayout.getState().openDestination({ kind: 'projects' }));
+  await act(() => fake.reply('session.start', { status: 'missing_directory', appSessionId: ID, directory: '/Users/me/code/orchard' }));
+  await waitFor(() => expect([tabs(), words()]).toEqual([1, 'Fix the header']));
+  expect(useLayout.getState().destination).toEqual({ kind: 'projects' });
+});
+
+it('two projects’ words taken to the composer while neither chat is made yet go to a chat each', async () => {
+  const HARBOUR = at('harbour' as ProjectId);
+  const OTHER = at('22222222-2222-4222-8222-222222222222' as AppSessionId);
+  act(() => useSessions.setState((s) => ({ projects: new Map(s.projects).set(HARBOUR, project(HARBOUR, 1, { name: 'harbour', directory: '/Users/me/code/harbour' })) })));
+  const harbour = selectFiling(useSessions.getState(), useTriage.getState().gone).index.keyOf(useSessions.getState().projects.get(HARBOUR)!) as GroupKey;
+  const waiting: ((id: AppSessionId) => void)[] = [];
+  off();
+  off = registerSessionCreator((of) => {
+    made.push(of);
+    return new Promise((resolve) => waiting.push(resolve));
+  });
+  const take = async (text: string, group: GroupKey, name: string) => {
+    await type(text, group, name);
+    await userEvent.click(screen.getByRole('button', { name: 'Open in the full composer' }));
+    cleanup();
+  };
+  await take('Fix the header', orchard(), 'Start a session in orchard');
+  await take('Load the tiles', harbour, 'Start a session in harbour');
+  expect(made).toEqual([ORCHARD, HARBOUR]);
+  act(() => {
+    waiting[1]!(OTHER);
+    waiting[0]!(CHAT);
+  });
+  await waitFor(() => expect(words()).toBe('Fix the header'));
+  expect(useComposerStore.getState().prefills.get(OTHER)?.text).toBe('Load the tiles');
+});

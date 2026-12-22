@@ -147,6 +147,10 @@ describe('where a session is grouped, and who shows it', () => {
     expect(listing('script')).toMatchObject({ inAttention: false, inProject: true, placed: { why: 'error' } });
     useAttention.setState({ bySession: new Map([[id('script'), [item(id('script'), 'permission', iso(NOW))]]]) });
     expect(listing('script').inAttention).toBe(true);
+    useAttention.setState({ bySession: new Map() });
+    hold([{ name: 'script', person: facts({ script: true }) }]);
+    useTriage.setState({ entries: new Map([[id('script'), kept({ state: 'snoozed', until: iso(NOW - MIN) })]]) });
+    expect(listing('script'), 'the reminder they asked for').toMatchObject({ inAttention: true, placed: { place: 'attention', why: 'reminder' } });
   });
 
   it('counts another machine’s listed session by its listing, one wait until it says otherwise', () => {

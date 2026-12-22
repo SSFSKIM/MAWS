@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { gradeOf } from '@shared/ipc/grades';
 import { REGISTRY } from '@shared/ipc/registry';
 import { routeOf } from '@shared/ipc/routes';
+import { commands as triage } from '@shared/ipc/names/triage';
 import type { CommandName } from '@shared/ipc/schema';
 import { CLIENT_EVENTS, LINK_EVENTS, LINK_REGISTRY, onLink } from './link-surface';
 
@@ -26,11 +27,11 @@ describe('the link surface', () => {
     }
   });
 
-  it('presents every command that is neither client nor internal, as owner machine, with its own schemas', () => {
-    const expected = Object.keys(REGISTRY.commands).filter((name) => routeOf(name as CommandName) !== 'client' && gradeOf(name) !== 'internal' && !REGISTRY.mainOnly.has(name)).sort();
+  it('presents every command that is neither client nor internal nor the person’s own triage, as owner machine, with its own schemas', () => {
+    const expected = Object.keys(REGISTRY.commands).filter((name) => routeOf(name as CommandName) !== 'client' && gradeOf(name) !== 'internal' && !REGISTRY.mainOnly.has(name) && !name.startsWith('triage.')).sort();
     expect(Object.keys(LINK_REGISTRY.commands).sort()).toEqual(expected);
     expect(expected).toEqual(expect.arrayContaining(['session.list', 'session.drafts.get', 'machine.identity', 'engine.sessions', 'pty.spawn', 'git.status']));
-    for (const name of ['machines.list', 'browser.tabs.list', 'attention.viewing', 'engine.configure', 'host.configure']) expect(onLink(name), name).toBe(false);
+    for (const name of ['machines.list', 'browser.tabs.list', 'attention.viewing', 'engine.configure', 'host.configure', ...triage]) expect(onLink(name), name).toBe(false);
     for (const [name, spec] of Object.entries(LINK_REGISTRY.commands)) {
       const own = REGISTRY.commands[name as CommandName];
       expect(spec.owner, name).toBe('machine');

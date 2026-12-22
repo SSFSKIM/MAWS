@@ -1,7 +1,14 @@
 // What a session said to the person since they looked, read from its events (the status beside a project's list).
-import { describe, expect, it } from 'vitest';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import { messagesSince } from './unread';
+import type { AppSessionId } from '@shared/graph/ids';
+import { record } from '../../../../test/support/builders';
+import { fakeClient } from '../../../../test/support/fake-client';
+import { at as address } from '../../../../test/support/machine';
+import { useSessions } from '../stores/sessions';
+import { resetShellStores } from '../test-support/shell-stores';
+import { clearUnread, messagesSince, unreadSince, useUnread } from './unread';
 
 const at = (minute: number) => `2026-12-22T10:${String(minute).padStart(2, '0')}:00.000Z`;
 let n = 0;
@@ -49,5 +56,48 @@ describe('messagesSince', () => {
 
   it('gives a failed turn no answer', () => {
     expect(words([turn('human', 1), says('API Error: 529', 2, { isApiErrorMessage: true }), ended(3, { isError: true })], 0)).toEqual([]);
+  });
+});
+
+describe('useUnread', () => {
+  const ID = address('app-1' as AppSessionId);
+  type Page = { events: SessionEvent[]; complete: boolean; earlier?: string; provisional?: true };
+  const NEWEST: Page = { events: [event('tool.use', 40, { toolName: 'Read', toolUseId: 'r', input: {} })], complete: false, earlier: 'c1', provisional: true };
+  // `older`: each window before the newest, by its cursor
+  const reading = (older: Record<string, Page | undefined>) =>
+    fakeClient({ 'session.events': (input: unknown) => {
+      const { before } = input as { before?: string };
+      return before === undefined ? NEWEST : { ...older[before]!, lastSeq: 0 };
+    } });
+  beforeEach(() => {
+    resetShellStores();
+    clearUnread();
+    act(() => useSessions.setState({
+      loaded: true,
+      records: new Map([[ID, record(ID, { lastSeen: { messageUuid: null, at: at(5) }, person: { v: 1, promptAt: at(2), presentAt: null, addressed: { uuid: 'u' as never, at: at(20) }, error: null, unsure: null, script: false } })]]),
+    }));
+    expect(unreadSince(ID), 'the session has something unread').not.toBeNull();
+  });
+  afterEach(cleanup);
+  const read = async (fake: ReturnType<typeof fakeClient>) => {
+    const { result } = renderHook(() => useUnread(ID, true, fake.client));
+    await waitFor(() => expect(['read', 'failed']).toContain(result.current.status), { timeout: 3000 });
+    return result.current;
+  };
+
+  it('reads back past a long run of tools to where the person last looked', async () => {
+    const fake = reading({
+      c1: { events: [...tells('Which layout?', 20, 't1')], complete: false, earlier: 'c2' },
+      c2: { events: [turn('peer', 3), says('Old.', 4)], complete: false, earlier: 'c3' },
+    });
+    expect(await read(fake)).toMatchObject({ status: 'read', said: [{ text: 'Which layout?' }], more: false });
+    expect(fake.invoked('session.events').map((input) => (input as { before?: string }).before)).toEqual([undefined, 'c1', 'c2']);
+  });
+
+  it('stops after a bounded number of windows and says that there may be more', async () => {
+    const tools: Page = { events: [event('tool.use', 30, { toolName: 'Read', toolUseId: 'r', input: {} })], complete: false, earlier: 'c1' };
+    const fake = reading({ c1: tools });
+    expect(await read(fake)).toMatchObject({ status: 'read', said: [], more: true });
+    expect(fake.invoked('session.events').length).toBeLessThan(10);
   });
 });
