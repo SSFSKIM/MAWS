@@ -565,7 +565,7 @@ test('the Overview card answers with ⌘Enter on its article', async () => {
   try {
     const { app, page } = shell;
     const fix = 'Fix sidebar drag';
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     // ⌘0 (View › Overview), once the page has registered it: the item is disabled until then
     const openOverview = () =>
       app.evaluate(({ Menu }) => {

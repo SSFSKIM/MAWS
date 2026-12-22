@@ -109,7 +109,7 @@ async function settingsAddsNoTab(maws: MawsLaunch): Promise<void> {
   await expect(settingsDialog(maws.page)).toHaveCount(0);
 }
 async function openSession(page: Page): Promise<void> {
-  await expect(sidebar(page).locator('[data-kind="project"]').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 15_000 });
   await (await sidebarRow(page, 'Harness A')).click();
   await expect(page.locator('[data-chrome-tabs]').getByRole('tab', { name: 'Harness A', exact: true })).toHaveAttribute('aria-selected', 'true');
 }

@@ -27,7 +27,7 @@ import { launchDefaults } from '../src/shared/composer/launch-defaults';
 import { scratchConfigHome } from '../test/live/support/live';
 import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { CHARTER } from './support/panel-support';
-import { sidebarOf, sidebarRow } from './support/sidebar';
+import { sidebarRow } from './support/sidebar';
 import { openSurface } from './support/shell';
 import { FINISHED_TURN_LINE } from './support/turn-line';
 
@@ -142,7 +142,7 @@ test('live: Files, the viewer and Review over this checkout', async () => {
         const { page } = maws;
         const panel = page.locator('[data-region="panel"]');
         // W11: the row is in its project, expanded once the stub's records are in.
-        await expect(sidebarOf(page).locator('[data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+        await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
         await (await sidebarRow(page, CHARTER)).click();
 
         await test.step('Files: one root for the repository', async () => {
