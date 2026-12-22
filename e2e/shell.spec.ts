@@ -268,7 +268,10 @@ test('a session’s row of tabs: a project row changes none, ⌘1 counts over it
     await expect(guestHeader).toHaveCount(0);
     await (await sidebarRow(page, FIX)).click();
     await expect.poll(labels, { message: 'the row as it was left' }).toEqual(three);
-    await expect.poll(front, { message: 'the tab in front as it was left' }).toBe(SIP);
+    // Its permission waits from launch, so the visit is for its request and its own chat comes in view (Binding 5)
+    await expect.poll(front, { message: 'the chat of a session that asks' }).toBe(FIX);
+    await menu(app, 'tab.select:2');
+    await expect(guestHeader).toContainText(SIP);
 
     // the reveal the chip made is the palette's project row (the word cut, W4): the project's row, expanded and focused,
     // and nothing created

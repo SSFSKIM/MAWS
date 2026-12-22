@@ -315,7 +315,7 @@ function Tab({ tab, group, selected, shape, maxWidth, canPin, bodyId, onSelect, 
           role="tab"
           aria-selected={selected}
           aria-controls={selected ? bodyId : undefined}
-          aria-label={iconOnly || label.by !== undefined ? name : undefined}
+          aria-label={iconOnly || label.by !== undefined || label.glyph ? name : undefined} // a conversation's state is no part of its name
           tabIndex={selected ? 0 : -1}
           onClick={onSelect}
           onFocus={() => revealTab(outer.current)} // the F6 stop and the arrows focus without scrolling
