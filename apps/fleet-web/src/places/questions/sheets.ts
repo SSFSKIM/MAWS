@@ -7,9 +7,9 @@ import { sheetOfRecord, sheetsAt, summaryOf, type CopiedSheet } from '@shared/sh
 import type { SheetLine } from '@shared/sheet/model';
 import type { StorePress } from '@shared/store-host/host';
 import type { SheetPart } from '../../../../../src/renderer/src/sheet';
-import type { MachineCopy, StoreCopy } from '../../store/copy';
-import { sheetPresses } from '../hosts/sheet';
-import { partsOf } from '../parts';
+import type { MachineCopy, StoreCopy } from '@shared/store-client/copy';
+import { sheetPresses } from '../hosts/surface';
+import { partsOf } from '@shared/store-client/parts';
 
 const QUESTION = STORE_KINDS.question;
 

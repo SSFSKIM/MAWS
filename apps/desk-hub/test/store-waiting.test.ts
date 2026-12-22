@@ -252,7 +252,7 @@ describe('the count', () => {
     expect(await waitingOf(hugo)).toBe(2);
   });
 
-  it('is zero where nothing waits, and a private count’s push carries the member’s', async () => {
+  it('is zero where nothing waits, and a question’s push carries the member’s across machines', async () => {
     const [ivy, jack] = await members(2);
     const c = await machine([org.admin]);
     const q = await machine([org.admin]);
@@ -263,10 +263,10 @@ describe('the count', () => {
     const zero = await pushesOf(() => say(c, [ivy.id], 'quiet-thread'), 1);
     expect(zero[ivy.id]).toEqual([expect.objectContaining({ machine: c.ref, alias: 'quiet-thread', waiting: 0 })]);
     expect(await waitingOf(ivy)).toBe(0);
-    // Jack's question on C, of a private session: his private count's push carries his count, Q's 3 and C's 1.
-    const privately = { ...status([{ owners: [jack.id], count: 1 }]), private: [{ owners: [jack.id], count: 1, notices: ['private-q-0001'] }] };
-    const said = await pushesOf(() => c.sendList(c.list('question', [], { status: privately })), 1);
-    expect(said[jack.id]).toEqual([{ v: 1, store: 'private', machine: c.ref, name: c.rl1.name, kind: 'question', count: 1, waiting: 4 }]);
+    // Jack's question on C: its push carries his count, Q's 3 and C's 1.
+    const asked = wholeRecord('question', 'sheet-jack', { n: 1 }, { whose: { of: 'session', session: 's-jack', project: null, owners: [jack.id] }, notice: { id: 'q1', line: 'Which way?' } });
+    const said = await pushesOf(() => c.sync('question', [asked], new Map(), { status: status([{ owners: [jack.id], count: 1 }]) }), 1);
+    expect(said[jack.id]).toEqual([{ v: 1, store: 'notice', machine: c.ref, name: c.rl1.name, kind: 'question', record: 'sheet-jack', notice: 'q1', line: 'Which way?', session: 's-jack', waiting: 4 }]);
     expect(Object.keys(said)).toEqual([jack.id]);
   });
 

@@ -14,7 +14,7 @@ import { TestOrg } from '../../desk-hub/test/support/rl1';
 import { StoreMachine, streamRecord, wholeRecord } from '../../desk-hub/test/support/store-machine';
 import { StoreMember } from '../../desk-hub/test/support/store-member';
 import { FleetController, type FleetDeps, type FleetView, type LeaveNote } from '../src/fleet';
-import type { StoreTransport } from '../src/store/client';
+import type { StoreTransport } from '@shared/store-client/client';
 import { memoryPushMarks, type PushEnv, type PushMarks } from '../src/push/push';
 import { memoryDeviceStore, type DeviceStore } from '../src/session/device';
 import { memorySessionStore, type SessionStore } from '../src/session/sign-in';

@@ -8,7 +8,7 @@
 // written under the draw lock the retirement clears under, and only while the retirement epoch the read began in stands
 // and the copy it was read for still runs. A read that comes back after a sign-out in this tab finds its copy stopped;
 // one that comes back after a sign-out in another finds the epoch raised.
-import type { StoreClient } from '../store/client';
+import type { StoreClient } from '@shared/store-client/client';
 import type { GrantStore } from '../sw/grant';
 import type { PushEnv } from './push';
 

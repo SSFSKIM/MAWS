@@ -65,7 +65,6 @@ describe('the member’s shapes', () => {
     expectExact(isStoreFeedFrame, F.feedStore);
     expectExact(isStoreFeedFrame, F.feedPress);
     expectExact(isStorePush, F.pushNotice);
-    expectExact(isStorePush, F.pushPrivate);
     expectExact(isStoreMemberRefused, F.memberRefused, ['message', 'refusal', 'detail']);
     expectExact(isStorePressCall, { v: 1, press: await (await StoreSigner.make()).native() });
   });
@@ -106,23 +105,18 @@ describe('the member’s shapes', () => {
       'an auth secret of 15 bytes': { keys: { ...F.pushCall.keys, auth: 'A'.repeat(20) } },
     });
     expectRefused(isStoreFeedFrame, F.feedStore, { 'no kinds': { kinds: [] }, 'another frame': { t: 'grid' } });
-    expectRefused(isStorePush, F.pushNotice, { 'a line past its bound': { line: 'x'.repeat(241) }, 'a private push’s count': { count: 1 } });
-    expectRefused(isStorePush, F.pushPrivate, { 'a count of zero': { count: 0 } });
+    expectRefused(isStorePush, F.pushNotice, { 'a line past its bound': { line: 'x'.repeat(241) }, 'a count of a store before 2026-12-22': { store: 'private', count: 1 } });
     expectRefused(isStorePush, F.pushNotice, { 'a question id with a leading zero': { notice: 'q07' }, 'a question id of zero': { notice: 'q0' }, 'a notice that is neither a key nor a question id': { notice: 'Q7' }, 'a bare q': { notice: 'q' } });
     expectRefused(isStoreMemberRefused, F.memberRefused, { 'an error no route answers': { error: 'stale-link' }, 'a refusal no machine sends': { refusal: 'busy' } });
   });
 
   it('take a push that names its thread and what waits, and one of before (H5, M1)', () => {
     expectExact(isStorePush, F.pushMessage, ['alias', 'waiting']);
-    expectExact(isStorePush, { ...F.pushPrivate, waiting: 3 }, ['waiting']);
     expectExact(isStoreWaiting, F.waiting);
-    for (const push of [F.pushNotice, F.pushPrivate]) {
-      expect(isStorePush({ ...push, waiting: 0 }), 'nothing waits').toBe(true);
-      expectRefused(isStorePush, push, { 'a negative count': { waiting: -1 }, 'a count that is no integer': { waiting: 1.5 }, 'a count that is no number': { waiting: '5' } });
-    }
+    expect(isStorePush({ ...F.pushNotice, waiting: 0 }), 'nothing waits').toBe(true);
+    expectRefused(isStorePush, F.pushNotice, { 'a negative count': { waiting: -1 }, 'a count that is no integer': { waiting: 1.5 }, 'a count that is no number': { waiting: '5' } });
     expect(isStorePush({ ...F.pushNotice, alias: 'x'.repeat(64) }), 'an alias at its bound').toBe(true);
     expectRefused(isStorePush, F.pushMessage, { 'an empty alias': { alias: '' }, 'an alias past its bound': { alias: 'x'.repeat(65) } });
-    expectRefused(isStorePush, F.pushPrivate, { 'an alias on a private count': { alias: 'release-train' } });
     expect(isStoreWaiting({ v: 1, waiting: null }), 'a count that cannot be told').toBe(true);
     expect(isStoreWaiting({ v: 1, waiting: 0 })).toBe(true);
     expectRefused(isStoreWaiting, F.waiting, { 'a negative count': { waiting: -1 }, 'another version': { v: 2 } });

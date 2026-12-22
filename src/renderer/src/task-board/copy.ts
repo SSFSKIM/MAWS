@@ -216,7 +216,6 @@ export const BOARD_WORDS = {
   stubRow: 'too large to show here', // own (KS8; ux-wave): a stub row's second line, after its Mac
   stubRowAlone: 'Too large to show here', // own (KS8): the same, on a board with no Mac to name
   stubsHeading: 'Too large to show', // own (KS8; ux-wave): the heading of the stubs that are no blocking task's, after the class headings
-  privateMore: (count: number, mac: string) => `${count} more on ${mac}, from private sessions`, // KS9: the composite's section 6
   unreadOn: (count: number, mac: string) => `${count} ${count === 1 ? 'task' : 'tasks'} on ${mac} can’t be shown here. Open ${count === 1 ? 'it' : 'them'} on ${mac}.`, // own (KS9; ux-wave)
   partReadOnly: (mac: string) => `Nothing can be sent to ${mac} from here: it is set read-only.`, // own (KS10)
   partOff: (mac: string) => `Tasks are switched off on ${mac}.`, // own (KS10)

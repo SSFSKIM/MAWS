@@ -585,8 +585,9 @@ describe('every record a member is sent carries their own reading', () => {
     expect([...outputs].filter(([, text]) => text.includes('"pinned"')).map(([name]) => name).sort()).toEqual(['session.get', 'session.reader.update', 'session.update', 'session.rename', 'session.list', ...ARTIFACT_PINS].sort());
     // Bytes (`pty.attach`'s, an artifact's state and attributions, a terminal's and a browser's frames): no reading in them.
     // `sheet.view`: a question's video entries, each a plain object checked and taken as sent (the question sheet's C9, E1),
-    // a record's capture and no reading.
-    expect(unreadable.sort()).toEqual(['artifacts.attributions', 'artifacts.versionState', 'browser.remote.frame', 'pty.attach', 'pty.data', 'sheet.view']);
+    // a record's capture and no reading. `org.store.changed`: main's own, to its windows (the hosted store's H8); no member
+    // is sent it, and the store's records hold no reading.
+    expect(unreadable.sort()).toEqual(['artifacts.attributions', 'artifacts.versionState', 'browser.remote.frame', 'org.store.changed', 'pty.attach', 'pty.data', 'sheet.view']);
   });
 
   it('remote rows: a listing carries RL6’s five fields and no reading', async () => {

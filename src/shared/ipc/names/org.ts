@@ -48,6 +48,12 @@ export const commands = [
   'org.removals.cancel',
   'org.projectActs', // the project registry's M12 (§K): a terminal's request aimed at another machine
   'org.projectActs.decide',
+  'org.store.read', // the hosted store's H8: other Macs' tasks, as main's one client holds them
+  'org.store.press',
+  'org.store.again',
+  'org.store.cancel',
+  'org.store.file',
+  'org.store.told',
 ] as const;
 
-export const events = ['org.changed', 'org.rows.changed', 'org.channel.changed', 'org.policies.changed', 'org.grants.changed', 'org.projects.changed', 'org.projectActs.changed' /* M12 */] as const;
+export const events = ['org.changed', 'org.rows.changed', 'org.channel.changed', 'org.policies.changed', 'org.grants.changed', 'org.projects.changed', 'org.projectActs.changed' /* M12 */, 'org.store.changed' /* the hosted store's H8 */] as const;

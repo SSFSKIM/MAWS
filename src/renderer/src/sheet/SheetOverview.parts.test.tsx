@@ -18,7 +18,7 @@ const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString(
 const summary = (title: string, extra: Partial<SheetSummary> = {}): SheetSummary => ({
   session: SESSION, appSessionId: null, title, live: true, seq: 1, open: 1, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: false, ...extra,
 });
-const copy = (extra: Partial<PartCopy> = {}): PartCopy => ({ listed: minutesAgo(1), heard: minutesAgo(1), gone: false, on: true, readOnly: false, set: 4, private: 0, ...extra });
+const copy = (extra: Partial<PartCopy> = {}): PartCopy => ({ listed: minutesAgo(1), heard: minutesAgo(1), gone: false, on: true, readOnly: false, set: 4, ...extra });
 const part = (ref: string, name: string, extra: Partial<SheetPart> = {}): SheetPart => ({ machine: { ref, name }, sessions: [summary(`${name}’s import`)], stubs: [], copy: copy(), ...extra });
 const STUDIO = part('studio-0000000000a1', 'studio');
 const LOFT = part('loft-00000000000000a2', 'loft');
@@ -80,22 +80,20 @@ describe('SheetOverview with parts', () => {
     expect(document.querySelector('[data-sheet-behind-exact]')!.textContent).toMatch(/\d/);
   });
 
-  it('says at the head a part is off or dropped, and its private count at the foot', () => {
+  it('says at the head a part is off or dropped', () => {
     render(
       <SheetOverview
         sessions={[]}
-        parts={[part('studio-0000000000a1', 'studio', { copy: copy({ on: false, private: 2 }) }), part('loft-00000000000000a2', 'loft', { sessions: [], copy: copy({ gone: true, heard: null }) })]}
+        parts={[part('studio-0000000000a1', 'studio', { copy: copy({ on: false }) }), part('loft-00000000000000a2', 'loft', { sessions: [], copy: copy({ gone: true, heard: null }) })]}
         onOpen={() => {}}
       />,
     );
     expect([...document.querySelectorAll('[data-sheet-overview-line="head"]')].map((line) => line.textContent)).toEqual([W.takesNone.off('studio'), W.takesNone.gone('loft')]);
-    expect([...document.querySelectorAll('[data-sheet-overview-line="foot"]')].map((line) => line.textContent)).toEqual(['2 more on studio, from private sessions']);
   });
 
-  it('says there is nothing, with a part’s private count beside it, where no part lists a sheet', () => {
-    render(<SheetOverview sessions={[]} parts={[part('studio-0000000000a1', 'studio', { sessions: [], copy: copy({ private: 1 }) })]} onOpen={() => {}} />);
+  it('says there is nothing where no part lists a sheet', () => {
+    render(<SheetOverview sessions={[]} parts={[part('studio-0000000000a1', 'studio', { sessions: [] })]} onOpen={() => {}} />);
     expect(screen.getByText(SHEET_WORDS.overview.empty)).toBeTruthy();
-    expect(screen.getByText('1 more on studio, from private sessions')).toBeTruthy();
   });
 
   it('reads parts in place of sessions, and a machine’s own overview hands onOpen the session alone, as before', () => {

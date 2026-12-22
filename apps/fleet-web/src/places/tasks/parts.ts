@@ -5,9 +5,9 @@
 // copy hands its records and presses anew whenever anything of it changed.
 import { STORE_KINDS } from 'org-protocol';
 import type { BoardPart, StoreBoardHost } from '../../../../../src/renderer/src/task-board';
-import type { MachineCopy, StoreCopy } from '../../store/copy';
-import { boardPresses, copiedBoard } from '../hosts/board';
-import { partsOf } from '../parts';
+import type { MachineCopy, StoreCopy } from '@shared/store-client/copy';
+import { boardPresses, copiedBoard } from '@shared/store-client/hosts/board';
+import { partsOf } from '@shared/store-client/parts';
 
 const TASK = STORE_KINDS.task;
 

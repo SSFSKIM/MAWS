@@ -7,7 +7,7 @@
 // of reach does (`unreachable`), and end Access's own session, whose every request is then redirected to its sign-in
 // (`accessLapsed`).
 import type { LocalHub } from '../../../desk-hub/test/support/local';
-import type { FeedSocket, StoreTransport } from '../../src/store/client';
+import type { FeedSocket, StoreTransport } from '@shared/store-client/client';
 import { SITE_ORIGIN } from './site';
 
 type Asked = { method: string; path: string };
