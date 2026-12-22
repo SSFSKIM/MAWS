@@ -2466,7 +2466,8 @@ test('(triage, both ways) the sessions the peer hid are snoozed in this build; o
     const address = await addressed(first.page, id);
     const elsewhere = addressOf(NOT_CONNECTED, 'app-on-a-machine-that-is-off');
     const at = new Date().toISOString();
-    const stored = { version: 1, hidden: { [address]: { at, armedAt: null }, [elsewhere]: { at, armedAt: null } } };
+    // (`armedAt`: that build saw the session at rest since. It would set it itself on its second stay, for a session it can see)
+    const stored = { version: 1, hidden: { [address]: { at, armedAt: at }, [elsewhere]: { at, armedAt: null } } };
     value(await invoke(first.page, 'layout.set', { key: 'sidebar.hidden', value: stored } as never));
     expect(first.maws.consoleErrors()).toEqual([]);
     await s.quit(first);

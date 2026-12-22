@@ -103,7 +103,7 @@ test('legacy mark text stays unboxed; attention jumps and owner-channel read/ans
       await page.mouse.move(700, 450);
       await expect(card).toHaveCount(0);
     };
-    await cardSays(TO_HUMAN.essential);
+    await cardSays(`Must read — ${TO_HUMAN.essential}`);
 
     // The row opens the session at the mark, in the report. P3-F (tracker row 199, the must-read): a focus that
     // never lands reports the page's focus timeline, its frame rate and the window's state.
@@ -134,7 +134,7 @@ test('legacy mark text stays unboxed; attention jumps and owner-channel read/ans
     const asked = (await ownerState()).marks.find((mark) => mark.kind === 'need-input')!;
     value(await invoke(page, 'ownerChannel.markRead', { appSessionId: asking as never, markIds: [essential.id] }));
     await expect.poll(async () => (await ownerState()).marks.find((mark) => mark.id === essential.id)?.essential?.state).toBe('read');
-    await cardSays(TO_HUMAN.question);
+    await cardSays(`Question — ${TO_HUMAN.question}`);
     await expect(question.getByRole('button')).toHaveCount(0);
 
     await composer.click();
