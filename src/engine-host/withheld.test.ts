@@ -79,10 +79,8 @@ describe('what a journal row withholds', () => {
     }
   });
 
-  it('withholding twice changes nothing more, and an empty text stays empty', () => {
-    const held = new WithheldText();
-    const once = held.row('out', request('r', { subtype: 'ui_input', value: TYPED }));
-    expect(held.row('out', once)).toBe(once);
+  it('withholds a text that looks withheld already, and leaves an empty one empty', () => {
+    expect(rows({ subtype: 'ui_input', value: '[withheld: 12345 characters]' }, { handled: false }).ask.value).toBe('[withheld: 28 characters]');
     expect(rows({ subtype: 'ui_input', value: '' }, { handled: false }).ask.value).toBe('');
   });
 });

@@ -175,7 +175,11 @@ describe('the selection, and a view', () => {
     expect(await call('session.ui.reply', { requestId: 'v-1', answer: { ask: 'view', shown: true } })).toEqual({ outcome: 'not_pending' });
     const answers = transport.writes.filter((write) => write.type === 'control_response').map((write) => (write as { response: { response: unknown } }).response.response);
     expect(answers).toEqual([{ text: 'three words here', instance_id: 'm-1' }, { shown: true }]);
-    void session;
+    // a request of the closed command is not settled by this one, whatever it says it answers
+    transport.push(ask('c-1', { subtype: 'ui_copy', text: 't' }));
+    await settle();
+    await expect(call('session.ui.reply', { requestId: 'c-1', answer: { ask: 'copy', text: 'typed' } })).rejects.toMatchObject({ ipcError: { code: 'invalid_input' } });
+    expect(await session.answerSurface('c-1' as RequestId, { ask: 'copy', copied: true })).toBe('delivered');
     transport.exit(0);
   });
 

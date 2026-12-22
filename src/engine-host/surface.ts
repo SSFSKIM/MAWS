@@ -206,8 +206,9 @@ export class SessionSurface {
     return this.settle(requestId, answer.ask, wireAnswer(answer), respond);
   }
 
-  // The same for a request `session.ui.asked` carried.
-  reply(requestId: RequestId, reply: SurfaceReply, respond: (requestId: RequestId, response: unknown) => Promise<void>): Promise<'delivered' | 'not_pending'> {
+  // The same for a request `session.ui.asked` carried, and for no other: `ask` is open on the wire.
+  async reply(requestId: RequestId, reply: SurfaceReply, respond: (requestId: RequestId, response: unknown) => Promise<void>): Promise<'delivered' | 'not_pending'> {
+    if (reply.ask !== 'selection' && reply.ask !== 'view') throw new Error(`a surface's reply answers a selection or a view, not ${reply.ask}`);
     return this.settle(requestId, reply.ask, wireReply(reply), respond);
   }
 

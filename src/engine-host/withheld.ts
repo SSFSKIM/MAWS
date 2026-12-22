@@ -7,17 +7,15 @@
 import type { JournalDirection } from '@shared/wire/journal';
 
 type Bag = Record<string, unknown>;
-const MARK = /^\[withheld: \d+ characters\]$/;
 const REMEMBERED = 4_096; // requests awaiting an answer, a timed-out one's included; the oldest is then read by its shape
 
 const bag = (value: unknown): Bag | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Bag) : null);
 const mark = (value: unknown): unknown => {
   if (value === undefined || value === '') return value;
-  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
-  return MARK.test(text) ? text : `[withheld: ${text.length} characters]`;
+  return `[withheld: ${typeof value === 'string' ? value.length : (JSON.stringify(value) ?? '').length} characters]`;
 };
 const without = <T extends Bag>(from: T, ...keys: string[]): T => {
-  const held = keys.filter((key) => from[key] !== undefined && from[key] !== mark(from[key]));
+  const held = keys.filter((key) => from[key] !== undefined && from[key] !== '');
   return held.length === 0 ? from : { ...from, ...Object.fromEntries(held.map((key) => [key, mark(from[key])])) };
 };
 const within = (from: Bag, key: string, change: (value: Bag) => Bag): Bag => {
@@ -126,5 +124,5 @@ export class WithheldText {
   }
 }
 
-// A request's payload as a journal of today holds it, whichever journal it comes from (the replay compares by it).
+// A request's payload as its journal row holds it (the replay compares a live one with a recorded one by it).
 export const withheldRequest = (request: Bag): Bag => requestOf(request);
