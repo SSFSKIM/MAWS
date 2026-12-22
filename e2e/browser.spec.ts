@@ -441,7 +441,11 @@ test('the cover: the palette hides the view within 200 ms behind its picture and
     await expect(s.page.getByRole('dialog', { name: 'Rename' })).toHaveCount(0);
     await covered(false, 'the Rename sheet closed');
 
-    // a toast at the window's bottom right, over the panel's pane: covers until it is dismissed. The toast is a plugin's
+    await overflow(s, panel, 'Open in tab');
+    const main = browserIn(s, 'main');
+    await expectOnPane(s, t, paneIn(main), 'main');
+
+    // a toast, under the toolbar at the window's middle, over the main area's pane: covers until it is dismissed. The toast is a plugin's
     // (`plugin.toast` in the session's event batch, as the engine host sends it; the session is shown, so it toasts),
     // sent to the window directly since the e2e runs no engine. Any toast the app raises with the session shown would do.
     await s.maws.app.evaluate(
@@ -459,9 +463,6 @@ test('the cover: the palette hides the view within 200 ms behind its picture and
     await covered(false, 'the toast dismissed');
 
     // the Overview floats over the main area: it covers a browser main tab
-    await overflow(s, panel, 'Open in tab');
-    const main = browserIn(s, 'main');
-    await expectOnPane(s, t, paneIn(main), 'main');
     expect(await hiddenAfter(s, t, 'overview')).not.toBeNull();
     await covered(true, 'the Overview');
     await s.page.getByRole('dialog', { name: 'Overview' }).getByRole('button', { name: 'Close Overview' }).click();
