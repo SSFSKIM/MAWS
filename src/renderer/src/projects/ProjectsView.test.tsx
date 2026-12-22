@@ -289,17 +289,13 @@ describe('a project’s list', () => {
     expect(document.activeElement).toBe(row(/^second/));
   });
 
-  it('starts a new chat in the project with the words in its composer', async () => {
-    const user = userEvent.setup();
-    const made: (ProjectId | null)[] = [];
+  it('offers to start a session in a project that has none', () => {
     orchard([]);
-    offs.push(registerSessionCreator((of) => { made.push(of); return Promise.resolve(sid('fresh')); }));
+    offs.push(registerSessionCreator(() => Promise.resolve(null)));
     openList();
     render(<Page />);
     expect(screen.getByText('No sessions here yet.')).toBeTruthy();
-    await user.type(screen.getByRole('textbox', { name: 'Start a session in orchard' }), 'Fix the header{Enter}');
-    await waitFor(() => expect(made).toEqual([pid('orchard')]));
-    await waitFor(() => expect(useComposerStore.getState().prefills.get(sid('fresh'))).toEqual({ text: 'Fix the header' }));
+    expect(screen.getByRole('textbox', { name: 'Start a session in orchard' })).toBeTruthy();
   });
 
   it('goes back to the grid when its project is taken out of MAWS', async () => {

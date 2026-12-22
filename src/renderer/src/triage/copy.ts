@@ -1,5 +1,6 @@
 // The words of snoozing, completing and coming back, one set for the sidebar, the Projects surfaces and the composer
 // (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md).
+import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import { formatClock, formatDayTime, formatWeekdayClock } from '@shared/app/date-format';
 import { evening, nextWeek, tomorrowMorning } from '@shared/triage/when';
@@ -70,3 +71,6 @@ export const TOLD = {
 // needs in its agent's words, which stand as they are.
 const HELD_WAITS: Readonly<Record<string, string>> = { 'permission prompt': 'Asks for your permission', 'input needed': 'Waits for your answer', 'dialog open': 'Waits for your answer' };
 export const heldWords = (what: string | null | undefined): string | null => (what == null ? null : (HELD_WAITS[what] ?? what));
+
+/** What a request asks, in a line: its own words, a command's as what it would run. */
+export const requestWords = (item: Pick<AttentionItem, 'kind' | 'summary'>): string => (item.kind === 'permission' ? item.summary.replace(/^Bash: /, 'Run: ') : item.summary);

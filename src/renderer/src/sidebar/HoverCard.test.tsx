@@ -244,6 +244,7 @@ describe('a session row’s hover card', () => {
     render(<Sidebar />);
     const card = await open('Studio build');
     expect(within(card).getByTestId('hover-meta').textContent).toBe(REL.now);
+    expect(within(card).getByTestId('hover-machine').textContent).toBe('Studio'); // named alone, whatever carries the link (W70)
     expect(within(card).getByRole('img', { name: 'Working' })).toBeTruthy();
     act(() => useSessions.setState({ listed: listing('failed') }));
     expect(within(card).getByRole('img', { name: 'Failed' })).toBeTruthy();
@@ -495,15 +496,17 @@ describe('a session row’s hover card', () => {
     }
   });
 
-  // P5 O6 M5: the card always names the session's machine; an offline one's also says when it was last seen
-  it('names the session’s machine, and an offline machine’s last sighting', async () => {
+  // P5 O6 M5; this Mac is named only where it cannot be reached (the attention sidebar's one line of project and age)
+  it('names the session’s project, and an offline machine with its last sighting', async () => {
     withMain();
     const since = new Date(Date.now() - 5 * 60_000).toISOString();
     const roster = (state: 'up' | 'down') =>
       useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'Studio', local: true, state, since, generation: 0 }]);
     act(() => roster('up'));
     render(<Sidebar />);
-    expect(within(await open('Fix sidebar drag')).getByTestId('hover-machine').textContent).toBe('Studio');
+    const up = await open('Fix sidebar drag');
+    expect(within(up).getByTestId('hover-project').textContent).toBe('MAWS');
+    expect(within(up).queryByTestId('hover-machine')).toBeNull();
     cleanup();
     act(() => roster('down'));
     render(<Sidebar />);
@@ -513,26 +516,19 @@ describe('a session row’s hover card', () => {
   });
 
   // The UX wave, U9 (O-39, A2): a machine reconnecting within the minute an act is held is not said to be offline
-  it('names a reconnecting machine without “offline”, its row not greyed', async () => {
+  it('says nothing of a machine that is only reconnecting, its row not greyed', async () => {
     withMain();
     act(() => useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'Studio', local: false, state: 'down', since: new Date().toISOString(), generation: 1 }]));
     render(<Sidebar />);
-    expect(within(await open('Fix sidebar drag')).getByTestId('hover-machine').textContent).toBe('Studio');
+    expect(within(await open('Fix sidebar drag')).queryByTestId('hover-machine')).toBeNull();
   });
 
-  // P5 O7 M2 (A2): a machine that removed this device greys its rows with that in place of "offline". The word cut
-  // (W70): the machine's line names it alone, whatever carries the link
-  it('names the machine without its carrier, and says that the machine removed this device', async () => {
+  // P5 O7 M2 (A2): a machine that removed this device greys its rows with that in place of "offline".
+  it('says that the machine removed this device', async () => {
     withMain();
     const since = new Date(Date.now() - 5 * 60_000).toISOString();
-    const roster = (over: { state?: 'up' | 'down'; carrier?: 'socket' | 'direct' | 'relay'; refusal?: string }) =>
+    const roster = (over: { state?: 'up' | 'down'; refusal?: string }) =>
       useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'Studio', local: false, state: 'up', since, generation: 0, ...over }]);
-    for (const [carrier, words] of [['direct', 'Studio'], ['relay', 'Studio'], ['socket', 'Studio']] as const) {
-      act(() => roster({ carrier }));
-      render(<Sidebar />);
-      expect(within(await open('Fix sidebar drag')).getByTestId('hover-machine').textContent, carrier).toBe(words);
-      cleanup();
-    }
     act(() => roster({ state: 'down', refusal: 'removed' }));
     render(<Sidebar />);
     await hover(userEvent.setup(), needsRow('Fix sidebar drag, This Mac is no longer allowed on Studio'));

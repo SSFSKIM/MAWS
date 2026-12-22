@@ -12,3 +12,8 @@ export const SendIcon = ({ className = 'size-4' }: { className?: string }) => (
     <path d="M10 16V4M5 9l5-5 5 5" strokeWidth="2" />
   </Mark>
 );
+export const FullComposerIcon = ({ className = 'size-4' }: { className?: string }) => (
+  <Mark className={className}>
+    <path d="M11.5 4H16v4.5M16 4l-5 5M8.5 16H4v-4.5M4 16l5-5" />
+  </Mark>
+);

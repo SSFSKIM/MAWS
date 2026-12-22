@@ -1568,7 +1568,7 @@ describe('listed rows from another machine', () => {
     expect(row('Studio build').getAttribute('aria-selected')).toBe('true');
     const card = await screen.findByRole('dialog', { name: 'Studio build' });
     expect(within(card).getByTestId('hover-meta').textContent, 'the word cut (W77): the age alone').toMatch(/^(now|[^·]+ ago)$/);
-    expect(within(card).getByRole('img', { name: 'Idle' })).toBeTruthy(); // the state word is the glyph's name
+    expect(within(card).getByRole('img', { name: 'Open, nothing running' })).toBeTruthy(); // its row's word at rest is the mark's name
     expect(within(card).getByTestId('hover-machine').textContent).toBe('Studio');
     expect(useLayout.getState().main).toBe(tabsBefore);
     expect(row('Studio build').getAttribute('data-menu')).toBe(`session:${studio('b1')}`);

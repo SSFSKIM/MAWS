@@ -1,0 +1,139 @@
+// The field under a project's list (start.ts, NewSessionField.tsx): what it starts, where the person is left, and that no
+// way a start can end loses the words.
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import type { PreloadBridge } from '@shared/ipc/schema';
+import { project } from '../../../../test/support/builders';
+import { fakeClient } from '../../../../test/support/fake-client';
+import { at } from '../../../../test/support/machine';
+import { registerSessionCreator } from '../keymap/actions-runtime';
+import { useSetup } from '../sessions/store';
+import { useComposerStore } from '../stores/composer';
+import { useLayout } from '../stores/layout';
+import { useNotices } from '../stores/notices';
+import { useSessions } from '../stores/sessions';
+import { ID, intent, putIntent, resetSetupStore, resources, trustState } from '../test-support/setup-intents';
+import { resetShellStores } from '../test-support/shell-stores';
+import { CHATS, selectFiling, type GroupKey } from '../triage/places';
+import { useTriage } from '../triage/store';
+import { NewSessionField } from './NewSessionField';
+import { clearStartWords } from './start';
+
+const ORCHARD = at('orchard' as ProjectId);
+const CHAT = at(ID);
+let fake: ReturnType<typeof fakeClient>;
+let made: (ProjectId | null)[];
+let answer: () => AppSessionId | null;
+let off: () => void;
+
+beforeEach(() => {
+  resetShellStores();
+  resetSetupStore();
+  clearStartWords();
+  fake = fakeClient();
+  window.maws = fake.client as unknown as PreloadBridge;
+  made = [];
+  answer = () => {
+    putIntent(intent({ appSessionId: CHAT, projectId: ORCHARD }));
+    return CHAT;
+  };
+  off = registerSessionCreator((of) => {
+    made.push(of);
+    return Promise.resolve(answer());
+  });
+  act(() => useSessions.setState({ loaded: true, projects: new Map([[ORCHARD, project(ORCHARD, 0, { name: 'orchard', directory: '/Users/me/code/orchard' })]]) }));
+});
+afterEach(() => {
+  cleanup();
+  off();
+  delete (window as { maws?: PreloadBridge }).maws;
+});
+
+const orchard = () => selectFiling(useSessions.getState(), useTriage.getState().gone).index.keyOf(useSessions.getState().projects.get(ORCHARD)!) as GroupKey;
+const field = (name = 'Start a session in orchard') => screen.getByRole<HTMLTextAreaElement>('textbox', { name });
+const type = async (words: string, group: GroupKey = orchard(), name?: string) => {
+  act(() => useLayout.getState().openDestination({ kind: 'projects', project: group }));
+  render(<NewSessionField project={group} />);
+  await userEvent.type(field(name), words);
+};
+const onList = () => useLayout.getState().destination?.kind === 'projects';
+const tabs = () => useLayout.getState().main.panes.flatMap((pane) => pane.tabs).length;
+const words = () => useComposerStore.getState().prefills.get(CHAT)?.text;
+const starting = () => fake.reply('session.start', { status: 'starting', appSessionId: ID });
+
+it('Enter starts the session in the project and leaves the person on the list', async () => {
+  await type('Fix the header{Enter}');
+  await waitFor(() => expect(fake.invoked('session.start')).toHaveLength(1));
+  expect(made).toEqual([ORCHARD]);
+  expect(fake.invoked('session.start')[0]).toMatchObject({ appSessionId: ID, message: { content: 'Fix the header', display: 'Fix the header' }, options: {} });
+  await act(starting);
+  expect(field().value).toBe('');
+  expect([onList(), tabs(), words()]).toEqual([true, 0, undefined]);
+});
+
+it('starts a chat with no project from the list of those', async () => {
+  await type('What is a monad?', CHATS, 'Start a chat with no project');
+  await userEvent.click(screen.getByRole('button', { name: 'Start' }));
+  await waitFor(() => expect(made).toEqual([null]));
+  await waitFor(() => expect(fake.invoked('session.start')).toHaveLength(1));
+});
+
+it('two Enters start one session', async () => {
+  await type('Fix the header{Enter}{Enter}');
+  await waitFor(() => expect(fake.invoked('session.start')).toHaveLength(1));
+  expect(made).toHaveLength(1);
+});
+
+it('a start that needs trust opens the chat, whose card holds the words', async () => {
+  await type('Fix the header{Enter}');
+  await waitFor(() => expect(fake.pending('session.start')).toBe(1));
+  await act(() => fake.reply('session.start', { status: 'needs_trust', appSessionId: ID, trust: trustState() }));
+  await waitFor(() => expect([onList(), tabs()]).toEqual([false, 1]));
+  expect(useSetup.getState().cards.get(CHAT)?.message).toMatchObject({ content: 'Fix the header' });
+});
+
+it('a refused start opens the chat with the words in its composer, and says why', async () => {
+  await type('Fix the header{Enter}');
+  await waitFor(() => expect(fake.pending('session.start')).toBe(1));
+  await act(() => fake.reply('session.start', { status: 'missing_directory', appSessionId: ID, directory: '/Users/me/code/orchard' }));
+  await waitFor(() => expect([onList(), tabs(), words()]).toEqual([false, 1, 'Fix the header']));
+  expect(useNotices.getState().notices.map(({ text }) => text).join()).toContain('/Users/me/code/orchard');
+});
+
+it('a start that fails after it was taken brings its chat, beside what the person looks at by then', async () => {
+  await type('Fix the header{Enter}');
+  await waitFor(() => expect(fake.pending('session.start')).toBe(1));
+  await act(starting);
+  act(() => useLayout.getState().openSession(at('elsewhere' as AppSessionId))); // left the list meanwhile
+  act(() => useSetup.getState().applySetup({ appSessionId: CHAT, phase: 'failed', detail: null, outcome: { kind: 'error', message: 'The engine did not start', resources: resources() } }));
+  expect([tabs(), useLayout.getState().main.panes[0]!.activeTabId]).toEqual([2, `session:${at('elsewhere')}`]);
+});
+
+it('keeps the words in the field when no session can be made', async () => {
+  answer = () => null;
+  await type('Fix the header{Enter}');
+  await waitFor(() => expect(useNotices.getState().notices.at(-1)?.text).toBe('The session was not started'));
+  expect([field().value, onList()]).toEqual(['Fix the header', true]);
+});
+
+it('takes the words to the full composer, and starts nothing', async () => {
+  await type('Fix the header');
+  await userEvent.click(screen.getByRole('button', { name: 'Open in the full composer' }));
+  await waitFor(() => expect([onList(), tabs(), words()]).toEqual([false, 1, 'Fix the header']));
+  expect(fake.invoked('session.start')).toEqual([]);
+});
+
+it('leaves a command to the composer, which alone can answer it', async () => {
+  await type('/model{Enter}');
+  await waitFor(() => expect(words()).toBe('/model'));
+  expect(fake.invoked('session.start')).toEqual([]);
+});
+
+it('keeps what was typed when the person looks at another page and comes back', async () => {
+  await type('Half a thought');
+  cleanup();
+  render(<NewSessionField project={orchard()} />);
+  expect(field().value).toBe('Half a thought');
+});
