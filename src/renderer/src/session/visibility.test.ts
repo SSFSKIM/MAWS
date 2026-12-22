@@ -9,6 +9,7 @@ import { surfaceTabs } from '../panel/surface-model';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
 import { connectVisibility } from './visibility';
+import { connectWindowFocus } from '../app/window-active'; // ticket 979
 import { hideSideChild, showSideChild, useSidePane } from '../side/store'; // E3
 import { hideCardThread, showCardThread, useCommentCard } from '../side/card/store'; // P2-E1
 import { closeCard, dockSplit, floatSplit, openCard, useFloatingCard } from '../shell/floating'; // P3-G; P4-B3: the split's
@@ -134,6 +135,49 @@ describe('session visibility', () => {
       { appSessionId: A, visible: true },
       { appSessionId: B, visible: true },
     ]);
+  });
+
+  // Ticket 979: the in-app browser is a view of its own in the same window; while it holds the keys the page's document
+  // reports no focus, and the session beside it is still the one being read. Main says whose window has the native focus.
+  describe('while the in-app browser holds the keys', () => {
+    const viewing = () => fake.invoked('attention.viewing');
+    let offFocus: () => void;
+    beforeEach(async () => {
+      stop();
+      fake = fakeClient({ 'session.setVisible': undefined, 'attention.onScreen': undefined, 'attention.windowFocus': { focused: true } });
+      offFocus = connectWindowFocus(fake.client);
+      await Promise.resolve();
+      stop = connectVisibility(fake.client);
+      useLayout.getState().openSession(A);
+      expect([sent(), viewing()]).toEqual([[{ appSessionId: A, visible: true }], [{ appSessionId: A }]]);
+    });
+    afterEach(() => offFocus());
+    const keysTo = (where: 'page' | 'browser') => {
+      focused = where === 'page';
+      window.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
+    };
+
+    it('keeps the session visible and viewed as the keys pass to the browser and back, with nothing sent between', () => {
+      keysTo('browser');
+      keysTo('page');
+      keysTo('browser');
+      expect([sent(), viewing()]).toEqual([[{ appSessionId: A, visible: true }], [{ appSessionId: A }]]);
+    });
+
+    it('sends false and viewing none once the window itself loses the focus, and both again when it comes back to the browser', () => {
+      keysTo('browser');
+      fake.event('attention.windowFocusChanged', { focused: false });
+      expect([sent().slice(1), viewing().slice(1)]).toEqual([[{ appSessionId: A, visible: false }], [{ appSessionId: null }]]);
+      fake.event('attention.windowFocusChanged', { focused: true });
+      expect([sent().slice(2), viewing().slice(2)]).toEqual([[{ appSessionId: A, visible: true }], [{ appSessionId: A }]]);
+    });
+
+    it('is false while the page is hidden, whatever main says of the window', () => {
+      keysTo('browser');
+      visibility = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect([sent().slice(1), viewing().slice(1)]).toEqual([[{ appSessionId: A, visible: false }], [{ appSessionId: null }]]);
+    });
   });
 
   // perf-under-load M12 (board 951): what the page draws goes to main for the engine host's release of a quiet follow,

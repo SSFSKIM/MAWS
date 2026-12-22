@@ -12,6 +12,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import { waits } from '@shared/attention/kinds';
 import { PERMISSION_MODE_LABELS } from '@shared/sessions/permission-mode-labels';
 import { useNow } from '../../app/use-now';
+import { isWindowActive, onWindowActivity } from '../../app/window-active'; // ticket 979
 import { ipc } from '../../ipc/client';
 import { useRemoteUnavailable } from '../../lane-b/remote-unavailable'; // P5 O7 M8
 import { itemAge } from '../../sidebar/derive';
@@ -24,34 +25,29 @@ const acknowledge = ({ appSessionId, id }: Pick<AttentionItem, 'appSessionId' | 
 // front; a glance that turns away keeps the card in Needs you.
 export const SEEN_DWELL_MS = 2_000;
 
-// Seen: shown for SEEN_DWELL_MS while the document is visible and the window has focus, counted from mount or from
-// when the window comes forward; the document hiding or the window going behind restarts the count. Keyed by the item's
-// identity, so the same item re-read from the store does not restart it.
+// Seen: shown for SEEN_DWELL_MS while the document is visible and the window has focus (the in-app browser holding the
+// keys included), counted from mount or from when the window comes forward; the document hiding or the window going
+// behind restarts the count. Keyed by the item's identity, so the same item re-read from the store does not restart it.
 function useSeenWhileInFront({ appSessionId, id }: AttentionItem, enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const inFront = () => document.visibilityState === 'visible' && document.hasFocus();
     const check = () => {
-      if (!inFront()) {
+      if (!isWindowActive()) {
         if (timer !== null) clearTimeout(timer);
         timer = null;
         return;
       }
       timer ??= setTimeout(() => {
-        if (inFront()) acknowledge({ appSessionId, id }, 'seen');
+        if (isWindowActive()) acknowledge({ appSessionId, id }, 'seen');
         else timer = null;
       }, SEEN_DWELL_MS);
     };
     check();
-    window.addEventListener('focus', check);
-    window.addEventListener('blur', check);
-    document.addEventListener('visibilitychange', check);
+    const off = onWindowActivity(check);
     return () => {
       if (timer !== null) clearTimeout(timer);
-      window.removeEventListener('focus', check);
-      window.removeEventListener('blur', check);
-      document.removeEventListener('visibilitychange', check);
+      off();
     };
   }, [appSessionId, id, enabled]);
 }

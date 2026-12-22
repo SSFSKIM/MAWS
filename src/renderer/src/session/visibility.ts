@@ -1,5 +1,6 @@
 // Which sessions are on screen (residue *Unread*; §5.7): a session is visible while its tab is the active tab of a
-// pane, the main region is not covered by a maximized panel, the window has focus and the page is visible. Every change
+// pane, the main region is not covered by a maximized panel, the window has the focus (the in-app browser holding the
+// keys included: ../app/window-active.ts, ticket 979) and the page is visible. Every change
 // is reported to main as `session.setVisible`, which the source turns into the unread rule and `lastSeen`. A session
 // tab with no record yet (an unstarted session) is reported once its record arrives. E3: a side thread the Side pane
 // draws is visible too while the panel is open on its parent, maximized or not (the pane publishes it only while its
@@ -17,6 +18,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { isAddress, machineOf } from '@shared/machine/address'; // board 951
+import { isWindowActive, onWindowActivity } from '../app/window-active'; // ticket 979
 import { ipc } from '../ipc/client';
 import { surfaceSession, surfaceTabs } from '../panel/surface-model';
 import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
@@ -96,7 +98,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
   const update = () => {
     const layout = stores.layout.getState();
     const { main } = layout;
-    const windowActive = document.hasFocus() && document.visibilityState === 'visible';
+    const windowActive = isWindowActive();
     const next = visibleSessions(layout, stores.sessions.getState().records, windowActive, sideChildrenShown(stores.side.getState()));
     tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()))); // board 951: focused or not
     // P5 O8 M6a (Task 3's review, H2): the set is published before any send, since a send can change what this follows (a
@@ -122,9 +124,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
   const offSide = stores.side.subscribe((state, before) => state.panes !== before.panes && update()); // E3
   const offCard = useCommentCard.subscribe((state, before) => (state.shownThread !== before.shownThread || state.shownPeers !== before.shownPeers) && update()); // P2-E1; Peers M3: shownPeers
   const offFloating = useFloatingCard.subscribe((state, before) => state.closed !== before.closed && update()); // P3-G
-  window.addEventListener('focus', update);
-  window.addEventListener('blur', update);
-  document.addEventListener('visibilitychange', update);
+  const offWindow = onWindowActivity(update);
   update();
   return () => {
     offLayout();
@@ -132,9 +132,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
     offSide(); // E3
     offCard(); // P2-E1
     offFloating(); // P3-G
-    window.removeEventListener('focus', update);
-    window.removeEventListener('blur', update);
-    document.removeEventListener('visibilitychange', update);
+    offWindow();
     for (const id of reported) send(id, false);
     void client.invoke('attention.viewing', { appSessionId: null });
     tellOnScreen([]); // board 951
