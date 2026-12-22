@@ -35,19 +35,17 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { HostEmit } from '@shared/host/runtime';
 import { loginShell } from '@shared/host/shell-env';
 import type { CommandInput, CommandOutput, PtyCheckpoint, PtyId, PtyInfo, PtyOpAttach } from '@shared/ipc/schema';
-import { HIGH_WATERMARK, INITIAL_FLOW, stepFlow, type Flow, type FlowInput } from './flow';
+import { FLUSH_BYTES, RING_BYTES } from '@shared/terminal/output-window';
+import { INITIAL_FLOW, stepFlow, type Flow, type FlowInput } from './flow';
 import { foregroundOf } from './foreground';
 import { RingBuffer } from './ring';
 
-// Twice the high watermark: while a pty is paused, `total − acked` is at most HIGH plus the chunks node-pty had
-// already read, so the ring always reaches back to the acknowledged offset and a checkpoint (never below it) is
-// always replayable. That is what makes a reattach after a renderer reload exact.
-export const RING_BYTES = 512 * 1024;
-if (RING_BYTES !== 2 * HIGH_WATERMARK) throw new Error('the ring buffer must hold twice the high watermark');
+// The ring reaches back past the acknowledged offset by CHECKPOINT_LAG_BYTES, which is how far behind it the renderer
+// lets a checkpoint fall, so the checkpoint is replayable. That is what makes a reattach after a renderer reload exact.
+export { RING_BYTES };
 
 export const DEAD_ENTRY_TTL_MS = 60 * 60 * 1000;
 const LOGIN_ARGS = ['-l'];
-const FLUSH_BYTES = 64 * 1024;
 const FLUSH_INTERVAL_MS = 5;
 const IUTF8_WRAPPER = ['/bin/sh', '-c', 'stty iutf8 2>/dev/null; exec "$0" "$@"'] as const;
 

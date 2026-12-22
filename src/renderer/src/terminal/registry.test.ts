@@ -11,6 +11,7 @@ import { FakeRenderer } from './renderer.fake';
 import type { TerminalTheme } from './renderer';
 import { OUTPUT_LOST, TerminalRegistry, type Adopting } from './registry';
 import { alignReplay, explicitModes, INITIAL_STREAM } from './replay';
+import { CHECKPOINT_LAG_BYTES } from '@shared/terminal/output-window';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
@@ -180,6 +181,7 @@ beforeEach(() => {
   runAction = vi.fn();
   currentTheme = theme('light-bg');
   document.body.replaceChildren();
+  sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -260,6 +262,71 @@ describe('terminal registry acks, dedupes and throttles', () => {
       await vi.advanceTimersByTimeAsync(100);
     }
     expect(ipc.inputs('pty.checkpoint')).toEqual([]);
+  });
+
+  // Ticket 1049: each one serializes the whole buffer, so a line a second must not cost one a second.
+  it('takes no further checkpoint at a quiet gap until 128 KiB more has been parsed', async () => {
+    const registry = makeRegistry();
+    const { ptyId } = await openRunning(registry);
+    const offsets = () => ipc.inputs('pty.checkpoint').map((c) => c.offset);
+    const quietAfter = async (from: number, length: number) => {
+      ipc.data(ptyId, from, filled(length));
+      await vi.advanceTimersByTimeAsync(1_000);
+    };
+    await quietAfter(0, 10);
+    expect(offsets()).toEqual([10]);
+    await quietAfter(10, 100);
+    await quietAfter(110, CHECKPOINT_LAG_BYTES - 101); // one byte short of the lag
+    expect(offsets()).toEqual([10]);
+    await quietAfter(10 + CHECKPOINT_LAG_BYTES - 1, 1);
+    expect(offsets()).toEqual([10, 10 + CHECKPOINT_LAG_BYTES]);
+    await quietAfter(10 + CHECKPOINT_LAG_BYTES, 100);
+    expect(offsets()).toHaveLength(2);
+  });
+
+  it('takes one 500 ms after a size change, output or not, since a replay runs at one width', async () => {
+    const registry = makeRegistry();
+    const { ptyId, renderer } = await openRunning(registry);
+    ipc.data(ptyId, 0, bytes('text'));
+    await vi.advanceTimersByTimeAsync(500);
+    renderer.fitSize = { cols: 100, rows: 30 };
+    FakeResizeObserver.trigger();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(ipc.inputs('pty.resize')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(ipc.inputs('pty.checkpoint').map((c) => c.offset)).toEqual([4]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ipc.inputs('pty.checkpoint').map((c) => c.offset)).toEqual([4, 4]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(ipc.inputs('pty.checkpoint')).toHaveLength(2);
+  });
+
+  it('takes one after a Clear, which no replay of the stream would redo', async () => {
+    const registry = makeRegistry();
+    const { id, ptyId, renderer } = await openRunning(registry);
+    ipc.data(ptyId, 0, bytes('text'));
+    await vi.advanceTimersByTimeAsync(500);
+    registry.clear(id);
+    expect(renderer.clears).toBe(1);
+    window.dispatchEvent(new Event('pagehide')); // at once when the page goes first
+    expect(ipc.inputs('pty.checkpoint').map((c) => c.offset)).toEqual([4, 4]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(ipc.inputs('pty.checkpoint')).toHaveLength(2);
+    registry.clear(id);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(ipc.inputs('pty.checkpoint')).toHaveLength(3);
+  });
+
+  it('checkpoints at pagehide only what the ring may not reach by the next attach', async () => {
+    const registry = makeRegistry();
+    const quiet = await openRunning(registry, 't1');
+    const flooding = await openRunning(registry, 't2');
+    for (const { ptyId } of [quiet, flooding]) ipc.data(ptyId, 0, bytes('$ '));
+    await vi.advanceTimersByTimeAsync(500);
+    ipc.data(quiet.ptyId, 2, filled(CHECKPOINT_LAG_BYTES - 1));
+    ipc.data(flooding.ptyId, 2, filled(CHECKPOINT_LAG_BYTES));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(ipc.inputs('pty.checkpoint').slice(2).map((c) => [c.ptyId, c.offset])).toEqual([[flooding.ptyId, 2 + CHECKPOINT_LAG_BYTES]]);
   });
 
   it('defers a checkpoint that falls due inside an escape sequence to the next chunk that ends on a boundary', async () => {
@@ -504,6 +571,46 @@ describe('terminal registry reattaches without a gap', () => {
     const handle = registry.get(ids[0]!)!;
     expect(handle.info).toMatchObject({ status: 'exited', exit: { exitCode: 1, signal: null }, reconnect: 'exact' });
     expect((handle.renderer as FakeRenderer).writes).toEqual(['DEAD SCREEN']);
+  });
+
+  // Ticket 1049: the replayed tail is up to 128 KiB and more, so it can hold a query the last page's emulator answered
+  it('writes the checkpoint and the replay as a replay, whose queries were answered, and what came after as live', async () => {
+    const { renderer } = await adoptHeld({ checkpoint: { offset: 0, state: 'STATE' }, replay: replay(132), replayFrom: 0, nextOffset: 132 });
+    expect(renderer.replayed).toEqual(['STATE', 'r'.repeat(132)]);
+    expect(renderer.writes.at(-1)).toBe('live');
+  });
+
+  it('answers what the last page had not parsed when it went: the replay is one only up to there', async () => {
+    const before = makeRegistry();
+    const { ptyId } = await openRunning(before);
+    ipc.data(ptyId, 0, filled(100, 'a'));
+    window.dispatchEvent(new Event('pagehide'));
+    const { renderer } = await adoptHeld(
+      { checkpoint: { offset: 40, state: 'STATE' }, replay: bytes('a'.repeat(60) + 'b'.repeat(32)), replayFrom: 40, nextOffset: 132 },
+      ptyInfo({ ptyId }),
+    );
+    expect(renderer.replayed).toEqual(['STATE', 'a'.repeat(60)]);
+    expect(renderer.writes).toEqual(['STATE', 'a'.repeat(60), 'b'.repeat(32), 'live']);
+  });
+
+  it('writes a lossy tail as a replay too', async () => {
+    const { renderer } = await adoptHeld({ checkpoint: null, replay: bytes('x\r\ny\r\n'), replayFrom: 126, nextOffset: 132 });
+    expect(renderer.replayed).toEqual(['y\r\n']);
+  });
+
+  it('checkpoints a restored terminal again once quiet when its replay was long, and not when it was short', async () => {
+    const short = await adoptHeld({ checkpoint: { offset: 0, state: 'STATE' }, replay: replay(132), replayFrom: 0, nextOffset: 132 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ipc.inputs('pty.checkpoint')).toEqual([]);
+    short.registry.release(short.id);
+    ipc.calls.length = 0;
+    const length = CHECKPOINT_LAG_BYTES;
+    const info = ptyInfo({ offset: length });
+    ipc.handlers['pty.list'] = () => ({ ptys: [info] });
+    ipc.handlers['pty.attach'] = () => ({ info, checkpoint: { offset: 0, state: 'STATE' }, replay: replay(length), replayFrom: 0, nextOffset: length });
+    await makeRegistry().adopt();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ipc.inputs('pty.checkpoint').map((c) => c.offset)).toEqual([length]);
   });
 
   it('drops a chunk below nextOffset after the reattach', async () => {
@@ -804,6 +911,7 @@ describe('terminal registry across a reconnect to the pty host', () => {
     held.resolve(attachOf(ptyId, bytes('hello meanwhile'.slice(0, 12)), 0));
     await settle();
     expect(renderer.writes).toEqual(['hello', ' meanwh', 'live']); // the screen kept: only what it lacked, then live
+    expect(renderer.replayed).toEqual([]); // and no emulator has answered it yet
     expect(renderer.resets).toBe(0);
     expect(registry.get(id)!.info).toMatchObject({ status: 'running', reconnect: 'exact', pid: 1001 });
     ipc.data(ptyId, 16, bytes('!'));

@@ -8,6 +8,7 @@ import { GROWTH_BYTES, idleCollector } from '@shared/host/idle-collect';
 import { PROFILE_VARIABLE, writeScratchShellHome } from '../../test/support/shell-home';
 import { terminalEnvironment } from './env';
 import { runProbe } from './foreground';
+import { CHECKPOINT_LAG_BYTES } from '@shared/terminal/output-window';
 import { HIGH_WATERMARK, LOW_WATERMARK } from './flow';
 import { createPtyTable, RING_BYTES, type PtyTable } from './table';
 
@@ -223,6 +224,22 @@ describe('pty host checkpoint and replay window', () => {
     expect(attach.nextOffset).toBe(flow.total);
     expect(attach.replay).toEqual(h.bytes(ptyId).subarray(partial));
     expect(h.table.inspect(ptyId).flow).toMatchObject({ mode: 'flowing', acked: flow.total }); // attach resumed it
+  });
+
+  it('still reaches a checkpoint the renderer let fall CHECKPOINT_LAG_BYTES behind, after the pty has filled its allowance unacknowledged', async () => {
+    const h = harness();
+    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'yes | head -c 5000000'] }));
+    h.ackers.add(ptyId);
+    await h.until(() => h.table.inspect(ptyId).flow.acked > 1024 * 1024, WAIT_MS, 'a mebibyte acknowledged');
+    h.ackers.delete(ptyId); // the page goes: nothing more is acknowledged
+    await h.until(() => h.table.inspect(ptyId).flow.mode === 'paused', WAIT_MS, 'paused');
+    await new Promise((r) => setTimeout(r, 200));
+    const { flow } = h.table.inspect(ptyId);
+    const behind = flow.acked - CHECKPOINT_LAG_BYTES;
+    h.table.checkpoint({ ptyId, offset: behind, state: 'BEHIND' });
+    const attach = h.table.attach({ ptyId });
+    expect(attach.replayFrom).toBe(behind); // exact
+    expect(attach.replay).toEqual(h.bytes(ptyId).subarray(behind));
   });
 
   // P5 O2 M4: a remote viewer reads frames and the ring without taking the output credit from the reader that holds it

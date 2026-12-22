@@ -8,11 +8,14 @@
 // through `withNativeClipboard`, which serializes MAWS runs and writes back what it held unless something else has
 // copied since; support/clipboard.ts). The shells start over the launch's scratch shell home (support/launch.ts), so
 // none writes the owner's history.
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { logicalLines } from '../test/support/terminal-lines'; // UX wave U8b, Addendum 5
 import { PROFILE_VARIABLE } from '../test/support/shell-home';
 import { withNativeClipboard } from './support/clipboard';
-import { test } from './support/launch';
+import { REPO_ROOT, test } from './support/launch';
 import { latencyBudgets, MEASURED_WAIT_MS } from './support/latency';
 import { openSurface, pinSurfaceForSessions, showSessionCards, sideColumn, sideGroup, surface } from './support/shell';
 import { addressed } from './support/address'; // UX wave U6b-5a
@@ -549,6 +552,47 @@ test('re-adopts a live pty after reload exactly', async ({ maws }) => {
   });
 });
 
+// Ticket 1049: a checkpoint is not taken again for every quiet gap, so a reload replays what came after the last one. The
+// program here asks what a terminal answers by typing (device attributes, the cursor's place, a colour) and keeps every
+// byte typed to it, so an answer given again by the reloaded page would show.
+test('replays the output since an older checkpoint exactly after a reload, and answers none of its queries again', async ({ maws }) => {
+  test.setTimeout(120_000);
+  const h = await harnessOf(maws);
+  const typedTo = join(mkdtempSync(join(tmpdir(), 'maws-terminal-')), 'typed');
+  const typed = () => readFileSync(typedTo, 'latin1');
+  await guarded(h, async () => {
+    const { tabId, id } = await h.addTerminal();
+    await h.call('panel', 'maximize', true); // as reloadScene, for the size after the reload
+    await h.prompt(id);
+    await h.run(id, 'seq 1 30000'); // past what a checkpoint may lag, so one is taken after it
+    await h.expectLine(id, '30000');
+    await h.idle(id, 1_500);
+    await h.run(id, `'${process.execPath}' '${join(REPO_ROOT, 'test/support/terminal-asker.mjs')}' '${typedTo}'`);
+    await h.expectLine(id, 'asked everything');
+    await h.idle(id, 1_500); // a quiet gap, which used to cost a checkpoint
+
+    const host = await h.page.evaluate(async (ptyId) => {
+      const answer = await window.maws.invoke('pty.attach', { ptyId: ptyId as never, credit: false });
+      return answer.ok ? { checkpoint: answer.value.checkpoint?.offset ?? null, end: answer.value.nextOffset } : null;
+    }, bareOf((await h.info(id))!.ptyId!));
+    expect(host!.checkpoint, 'the host holds a checkpoint').not.toBeNull();
+    expect(host!.end - host!.checkpoint!, 'older than what the terminal shows').toBeGreaterThan(1_000);
+    const answers = typed();
+    expect(answers, 'each query was answered once').toMatch(/^\x1b\[\?1;2c\x1b\[\d+;\d+R\x1b\]11;rgb:[0-9a-f/]+\x1b\\$/);
+    const before = { ...(await h.snap(id)), lines: (await h.lines(id)).join('\n') };
+
+    const [again] = await reloadAndFind(h, [(await h.info(id))!.pid!]);
+    expect(again).toMatchObject({ reconnect: 'exact', status: 'running' });
+    await h.selectTerminalTab(tabId);
+    await h.idle(again!.id);
+    expect({ ...(await h.snap(again!.id)), lines: (await h.lines(again!.id)).join('\n') }).toEqual(before);
+    expect(typed(), 'and none again after the reload').toBe(answers);
+    await h.type(again!.id, 'x');
+    await expect.poll(typed, { message: 'the program still reads what is typed' }).toBe(`${answers}x`);
+    await h.type(again!.id, '\x03');
+  });
+});
+
 test('reconnects lossily with a notice when no checkpoint reaches the ring', async ({ maws }) => {
   test.setTimeout(120_000);
   const h = await harnessOf(maws);
@@ -900,6 +944,15 @@ test('falls back to the DOM renderer on context loss and returns to WebGL on nex
     await showSessionCards(h.page);
     await h.selectTerminalTab(tabId);
     await expect.poll(async () => (await h.info(id))!.acceleration, { timeout: 3_000 }).toBe('webgl');
+
+    // hiding gives the context up by losing it (ticket 1049), which is no loss to report, now or when the addon's three
+    // seconds for a lost context are over
+    await showSessionCards(h.page);
+    await expect.poll(async () => (await h.info(id))!.acceleration).toBe('dom');
+    await h.selectTerminalTab(tabId);
+    await expect.poll(async () => (await h.info(id))!.acceleration, { timeout: 3_000 }).toBe('webgl');
+    await sleep(3_500);
+    expect((await h.info(id))!.acceleration).toBe('webgl');
   });
 });
 

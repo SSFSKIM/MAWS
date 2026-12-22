@@ -22,6 +22,29 @@ vi.mock('@xterm/xterm', async (importOriginal) => {
   return { ...xterm, Terminal: RecordingTerminal };
 });
 
+// The WebGL addon without WebGL: its canvas holds a context whose losses are counted, beside a 2D layer as it draws.
+const contexts = vi.hoisted(() => [] as { losses: number }[]);
+vi.mock('@xterm/addon-webgl', () => ({
+  WebglAddon: class {
+    private readonly drawn: HTMLCanvasElement[] = [];
+    onContextLoss = () => ({ dispose() {} });
+    activate(terminal: { element?: HTMLElement }) {
+      const context = { losses: 0 };
+      contexts.push(context);
+      for (const kind of ['2d', 'webgl2']) {
+        const canvas = document.createElement('canvas');
+        const gl = { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext: () => context.losses++ } : null) };
+        canvas.getContext = ((asked: string) => (asked === kind && kind === 'webgl2' ? gl : null)) as never;
+        terminal.element!.append(canvas);
+        this.drawn.push(canvas);
+      }
+    }
+    dispose() {
+      for (const canvas of this.drawn.splice(0)) canvas.remove();
+    }
+  },
+}));
+
 const options: RendererOptions = {
   scrollback: 100,
   webgl: false,
@@ -149,6 +172,66 @@ describe('xterm adapter', () => {
     expect(fake.screenText()).toBe('abc   de\n\nf');
     fake.screen = [{ text: '  ' }, { text: '' }];
     expect(fake.screenText()).toBe(''); // only blank: nothing to attach
+  });
+
+  // Ticket 1049: a context the page only drops is freed at its next garbage collection, about 33 MiB later.
+  it('gives a hidden or closed terminal’s WebGL context back at once, and takes a new one when shown again', () => {
+    contexts.length = 0;
+    const renderer = createXtermRenderer({ ...options, webgl: true });
+    const changes: string[] = [];
+    renderer.onAccelerationChange((a) => changes.push(a));
+    renderer.setVisible(true);
+    expect(contexts).toEqual([{ losses: 0 }]);
+    renderer.setVisible(false);
+    expect(contexts).toEqual([{ losses: 1 }]);
+    renderer.setVisible(true);
+    expect(contexts).toEqual([{ losses: 1 }, { losses: 0 }]);
+    expect(changes).toEqual(['webgl', 'dom', 'webgl']);
+    renderer.dispose();
+    expect(contexts).toEqual([{ losses: 1 }, { losses: 1 }]);
+  });
+
+  // Every query xterm 6.0.0 answers with what the pty would read as typing: device attributes, status and cursor
+  // reports, mode and setting requests, colours.
+  const QUERIES = ['\x1b[c', '\x1b[>c', '\x1b[5n', '\x1b[6n', '\x1b[?6n', '\x1b[?2004$p', '\x1b[4$p', '\x1bP$qm\x1b\\', '\x1b]4;1;?\x07', '\x1b]10;?\x07', '\x1b]11;?\x07', '\x1b]12;?\x07'];
+  const write = (renderer: ReturnType<typeof createXtermRenderer>, data: string, replayed?: boolean) => new Promise<void>((resolve) => renderer.write(data, resolve, replayed));
+
+  it('answers a program’s queries, and none of them in a replay', async () => {
+    const renderer = createXtermRenderer(options);
+    const sent: string[] = [];
+    renderer.onData((data) => sent.push(data));
+    for (const query of QUERIES) {
+      sent.length = 0;
+      await write(renderer, query, true);
+      expect(sent, `replayed ${JSON.stringify(query)}`).toEqual([]);
+      await write(renderer, query);
+      expect(sent, `live ${JSON.stringify(query)}`).toHaveLength(1);
+    }
+    renderer.dispose();
+  });
+
+  it('sends what a person types while a replay is being parsed', async () => {
+    const renderer = createXtermRenderer(options);
+    const sent: string[] = [];
+    renderer.onData((data) => sent.push(data));
+    const terminal = instances.at(-1)!;
+    terminal.parser.registerOscHandler(7777, () => (terminal.input('typed', true), true)); // a keystroke inside the parse
+    await write(renderer, '\x1b[c\x1b]7777;\x07\x1b[c', true);
+    expect(sent).toEqual(['typed']);
+    renderer.dispose();
+  });
+
+  it('reports the focus once after a replay that leaves focus reporting on, and not after one that turned it off', async () => {
+    const renderer = createXtermRenderer(options);
+    const sent: string[] = [];
+    renderer.onData((data) => sent.push(data));
+    void write(renderer, '\x1b[?1004h', true); // a checkpoint of a program that had it on
+    await write(renderer, 'bye\x1b[?1004l', true); // which then ended, the shell reading again
+    expect(sent).toEqual([]);
+    void write(renderer, '\x1b[?1004h', true);
+    await write(renderer, 'still here', true);
+    expect(sent).toEqual(['\x1b[O']);
+    renderer.dispose();
   });
 
   // C1 (P2-F wave S): the IME's composing text is drawn in the terminal's tokens, never xterm's stock white text on black.
