@@ -16,7 +16,7 @@ import { sessionIdFor, summary } from '../../../test/support/index-fixture';
 import { SessionHarness } from '../../../test/support/session-harness';
 import { InvalidSideInput } from '@shared/anchor/invalid';
 import { ScreenshotRefused } from '@shared/anchor/screenshot';
-import type { MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
+import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 
 vi.mock('electron', () => {
   throw new Error('SessionService must not load Electron');
@@ -80,7 +80,9 @@ describe('side threads', () => {
 
   // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, D1): a side thread is a fork of its parent's
   // conversation, so it keeps the parent's set of MAWS's tools, and a parent with none gives it the full set
-  it('board ticket 421: a thread takes its parent’s set of MAWS’s tools, and the full set from a parent with none', async () => {
+  // The question sheet's C7, the flip: a set's `maws` question tool is served as the engine's, and the record a thread
+  // is made with holds what its launch served
+  it('board ticket 421: a thread takes its parent’s set of MAWS’s tools, and the full set from a parent with none; C7: either served the engine’s question tool', async () => {
     const set: MawsToolSet = { artifacts: true, documents: false, dashboards: true, auxiliary: false, question: 'maws' };
     h.trustDirectory(h.work);
     const withSet = randomUUID() as AppSessionId;
@@ -93,13 +95,14 @@ describe('side threads', () => {
     h.writeTranscript(h.work, engineId);
     const kept = await h.service.openSideThread(withSet, { kind: 'comment', anchor, text: 'Why?', screenshot: null });
     expect(await h.settled(kept.appSessionId)).toMatchObject({ phase: 'ready' });
-    expect(h.host.launches.find((s: LaunchSpec) => s.appSessionId === kept.appSessionId)!.mawsTools).toEqual(set);
-    expect(h.index.sessions.get(kept.appSessionId)!.mawsTools).toEqual(set);
+    expect(h.host.launches.find((s: LaunchSpec) => s.appSessionId === kept.appSessionId)!.mawsTools).toEqual({ ...set, question: 'engine' });
+    expect(h.index.sessions.get(kept.appSessionId)!.mawsTools).toEqual({ ...set, question: 'engine' });
+    expect(h.index.sessions.get(withSet)!.mawsTools, 'the parent’s set unchanged').toEqual(set);
     const plain = parentRecord();
     const full = await h.service.openSideThread(plain.appId, { kind: 'comment', anchor, text: 'Why?', screenshot: null });
     expect(await h.settled(full.appSessionId)).toMatchObject({ phase: 'ready' });
-    expect(h.host.launches.find((s: LaunchSpec) => s.appSessionId === full.appSessionId)).not.toHaveProperty('mawsTools');
-    expect(h.index.sessions.get(full.appSessionId)).not.toHaveProperty('mawsTools');
+    expect(h.host.launches.find((s: LaunchSpec) => s.appSessionId === full.appSessionId)!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
+    expect(h.index.sessions.get(full.appSessionId)!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
   });
 
   it('continues answered side questions as a thread titled "Side question", with the promotion as its first prompt', async () => {

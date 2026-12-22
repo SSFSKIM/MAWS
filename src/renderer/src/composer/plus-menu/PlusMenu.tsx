@@ -8,10 +8,12 @@
 // Add directory…'s wait is a spinner beside the "+" whose words are the "+"'s tooltip (C20). Board ticket 421
 // (docs/doperpowers/plans/2026-11-23-tool-choice.md, D11 and §H): after them, a chat not yet started offers Tools, the set
 // of MAWS's tools it will start with: the four groups as checkbox items (a choice keeps the menu open; Documents and
-// Dashboards refused, saying they need Artifacts, while it is off), then the question tool as a radio group, each item's
-// fact its row note; given the frame's binding, which is null wherever the choice would not be honoured.
+// Dashboards refused, saying they need Artifacts, while it is off), each item's fact its row note; given the frame's
+// binding, which is null wherever the choice would not be honoured. The question tool is no choice here since the
+// question sheet's C7 (docs/doperpowers/specs/2026-11-23-question-sheet-design.md §9): every launch is served the
+// engine's, and a choice writes the whole set, its stored question tool as it was.
 import { DropdownMenu } from 'radix-ui';
-import { useId, useRef, useState, type RefObject } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { withArtifacts, type MawsToolSet } from '@shared/maws/tool-set';
 import { ipc } from '../../ipc/client';
 import type { EditorHandle } from '../editor/controller';
@@ -125,7 +127,6 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
 type Group = keyof typeof MAWS_TOOLS.groups;
 const GROUPS = Object.keys(MAWS_TOOLS.groups) as Group[];
 const NEEDS_ARTIFACTS: readonly Group[] = ['documents', 'dashboards'];
-const QUESTION_TOOLS = ['engine', 'maws'] as const satisfies readonly MawsToolSet['question'][];
 const SUBMENU = 'z-50 min-w-56 max-w-80 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
 const CHOICE = `${ITEM} relative flex-row items-center gap-2 aria-disabled:text-fg-faint`;
 
@@ -176,7 +177,6 @@ function useToolEdits(tools: ChipBinding<MawsToolSet> | null): ToolEdits {
 }
 
 function ToolsSubmenu({ tools, edits }: { tools: ChipBinding<MawsToolSet>; edits: ToolEdits }) {
-  const questionLabel = useId();
   // the frame's one reason while the first send starts or its message is held: the whole submenu greyed with it
   if (tools.disabled !== null) return <RefusedMenuItem kit={DropdownMenu} label={TOOLS_MENU.label} reason={tools.disabled} className={CHOICE} />;
   const set = edits.shown(tools);
@@ -191,11 +191,6 @@ function ToolsSubmenu({ tools, edits }: { tools: ChipBinding<MawsToolSet>; edits
             if (NEEDS_ARTIFACTS.includes(group) && !set.artifacts) return <RefusedMenuItem key={group} kit={DropdownMenu} label={word} reason={MAWS_TOOLS.needsArtifacts} lead={<Check mark={false} />} className={CHOICE} />;
             return <GroupItem key={group} word={word} fact={fact} checked={set[group]} onChecked={(on) => choose((base) => (group === 'artifacts' ? withArtifacts(base, on) : { ...base, [group]: on }))} />;
           })}
-          <DropdownMenu.Separator className="my-1 h-px bg-border" />
-          <DropdownMenu.Label id={questionLabel} className="px-2 py-1 text-ui-sm text-fg-muted">{TOOLS_MENU.question}</DropdownMenu.Label>
-          <DropdownMenu.RadioGroup aria-labelledby={questionLabel} value={set.question} onValueChange={(question) => choose((base) => ({ ...base, question: question as MawsToolSet['question'] }))}>
-            {QUESTION_TOOLS.map((question) => <QuestionItem key={question} value={question} word={MAWS_TOOLS.questionTools[question]} fact={TOOLS_MENU.questionFacts[question]} />)}
-          </DropdownMenu.RadioGroup>
         </DropdownMenu.SubContent>
       </DropdownMenu.Portal>
     </DropdownMenu.Sub>
@@ -211,17 +206,5 @@ function GroupItem({ word, fact, checked, onChecked }: { word: string; fact: str
       {word}
       <RowNote note={note}>{fact}</RowNote>
     </DropdownMenu.CheckboxItem>
-  );
-}
-
-// A question tool's radio item: as a group's, a choice keeps the menu open over the submenu's other choices.
-function QuestionItem({ value, word, fact }: { value: MawsToolSet['question']; word: string; fact: string }) {
-  const note = useRowNote();
-  return (
-    <DropdownMenu.RadioItem value={value} onSelect={(event) => event.preventDefault()} aria-label={word} textValue={word} {...note.rowProps} className={CHOICE}>
-      <Check />
-      {word}
-      <RowNote note={note}>{fact}</RowNote>
-    </DropdownMenu.RadioItem>
   );
 }

@@ -23,9 +23,9 @@ export type TaskSource = {
   on(): Promise<boolean>;
   /** The wake switch, asked once; no spine. */
   wakes(): Promise<boolean>;
-  /** `boardStamp` of the store's file, the machine's local date and the wake switch; no spine. Null: no sminos home. */
+  /** `boardStamp` of the store's file, `receiptsStamp` of sminos's delivery receipts, the machine's local date and the wake switch; no spine. Null: no sminos home. */
   stamp(): Promise<string | null>;
-  /** The store's file as `boardStamp` words it, by a synchronous `stat`; null until the home is known. */
+  /** The store's file alone as `boardStamp` words it, by a synchronous `stat`; null until the home is known. */
   statNow(): string | null;
   /** The store's directory; no spine. Answers its stop. */
   watch(changed: () => void): () => void;
@@ -49,7 +49,7 @@ export type TaskSource = {
 };
 
 export const TASK_STORE_TIMING = {
-  linkWaitMs: 10_000, // T4: how long a stamp waits for sminos's restatement that is open before it answers null
+  linkWaitMs: 10_000, // T6: how long a stamp waits for sminos's restatement that is open before it answers null
 } as const;
 /** The timing's numbers as a test may give them (`as const` alone would hold each to its literal). */
 export type TaskStoreTiming = { -readonly [K in keyof typeof TASK_STORE_TIMING]: number };

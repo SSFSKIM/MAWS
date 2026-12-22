@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
 import { INDEX_EVICT_REQUEST, INDEX_STORE_REQUEST } from '../../src/engine-host/fs/service';
-import { attemptReadThrough, counterBetween, INDEX_STORE_REQUEST_FILE, loadAfter, openCpuAfter, storeReadingsEnv, storeSwitchedAfter, storeWriteBefore, storeWritesOf, eventFollowFigures, followEnded, openTiming, evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, pinReading, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
+import { attemptReadThrough, completeReadsSince, counterBetween, movesToTop, INDEX_STORE_REQUEST_FILE, loadAfter, openCpuAfter, storeReadingsEnv, storeSwitchedAfter, storeWriteBefore, storeWritesOf, eventFollowFigures, followEnded, openTiming, evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, pinReading, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -98,6 +98,27 @@ describe('newestWindowReads (the transcript index, §2 and §4)', () => {
     const lines = [line(3_000, { reads: [after, first, read('historySeam', 1_500, 3), read('eventsSnapshot', 1_600, 4, S, 'complete', 'older'), read('eventsSnapshot', 1_700, 5, 'other', 'complete')] }), line(9_000, { reads: [read('eventsSnapshot', 8_000, 2, S, 'complete')] })];
     expect(newestWindowReads(lines, S, 5_000)).toEqual([first, after]);
     expect(newestWindowReads(lines, S, 1_000)).toEqual([]);
+  });
+});
+
+describe("the shadow launch's paging", () => {
+  test("a session's complete reads for a page since a click: not the load's own read before it, nor one still reading", () => {
+    const setup = read('eventsSnapshot', 1_000, 30, S, 'complete');
+    const reading = read('eventsSnapshot', 5_000, 2, S, 'reading');
+    const shown = read('eventsSnapshot', 5_100, 40, S, 'complete');
+    const older = read('eventsSnapshot', 6_000, 4, S, 'complete', 'older');
+    const before = [line(2_000, { reads: [setup] }), line(5_050, { reads: [reading] })];
+    expect(completeReadsSince(before, S, 5_000, 'first')).toEqual([]);
+    const lines = [...before, line(7_000, { reads: [older, shown, read('eventsSnapshot', 5_200, 1, 'other', 'complete')] })];
+    expect(completeReadsSince(lines, S, 5_000, 'first')).toEqual([shown]);
+    expect(completeReadsSince(lines, S, 5_000, 'older')).toEqual([older]);
+  });
+
+  test('a list reaches its top by a move that changes its offset, or has no room to', () => {
+    expect(movesToTop({ top: 4_000, room: 9_000, view: 800 })).toEqual([0]);
+    expect(movesToTop({ top: 0, room: 9_000, view: 800 })).toEqual([800, 0]);
+    expect(movesToTop({ top: 0, room: 300, view: 800 })).toEqual([150, 0]);
+    expect(movesToTop({ top: 0, room: 0, view: 800 })).toBeNull();
   });
 });
 

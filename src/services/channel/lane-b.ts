@@ -24,7 +24,7 @@
 //   answer, whoever gave it, since it never holds the session: the engine asks it only while the session is idle, and a
 //   turn waits at most 10 s for it and goes on (2.1.337's `aheadOfTurn`), so leaving it out hides no stuck session.
 // - the question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F25, §Z): each entry a
-//   live call of the sheet's form added (`isSheetCall`, `callEntries`: the result's first line, the grammar's sentences),
+//   live call the sheet answered added (`isSheetAnswered`, in either of the tool's forms; `callEntries`: the result's first line, the grammar's sentences),
 //   a subagent's too, is a `question` with its options' labels; a revise, a refused entry and a call whose first line is
 //   not the sentences are none. Its outcome is the record's (`SheetService`): an `answered`, the answer pending (its picks
 //   and its text), else the closed question's receipt, a dismissal or a withdrawal, handed as structure (`outcome`) for the
@@ -33,7 +33,13 @@
 //   recorded (`questionRecorded`, which the journal's boundary calls for either lane's). Both are keyed by the sheet's own identity
 //   (`sheetSrc`), the one lane A's entry of the same question or outcome takes from sminos's `sheet:<session>:<id>`
 //   (src/endpoint/rl10/link.ts), on the project the question was first recorded under (`sheetPlace`; the journal's
-//   boundary moves either lane's entry there, ./register.ts), so the first arrival of each is the one kept.
+//   boundary moves either lane's entry there, ./register.ts), so the first arrival of each is the one kept. sminos's
+//   session is the record's storage session, which after the question sheet's C8 moved a conversation is not the session
+//   that asks (the record's keeper): lane B keys a question by the storage session of the record the sheet's service
+//   resolves the asking session to (`storageOf`), and by the asking session while the service holds no record for it (not
+//   written yet, or a keeper change not read yet), as before C8, where after a move the pair may then stand twice. An
+//   outcome is recorded beside its question under each session the record names (its storage session, its keeper, its
+//   former keepers) that the question stands under.
 // Only what a MAWS process said is read (an event with its journal row, `seq`): history read back from disk is no entry
 // (M7b, "Back-fill": none), and nor is a transcript followed while a terminal or a job holds the session, whose words are
 // lane A's, sminos's to tell.
@@ -51,9 +57,10 @@ import { askQuestionId, type AskAnswer } from '@shared/maws/tools';
 import { answersOf } from '@shared/owner/answer';
 import type { OwnerChannelState } from '@shared/owner/state';
 import { finishedTextOf, messageOfCall, toHumanOfText } from '@shared/owner/to-human-items';
-import { callEntries, isSheetCall } from '@shared/sheet/call';
-import type { SheetModel } from '@shared/sheet/model';
-import type { SheetListener } from '../sheet/service';
+import { callEntries } from '@shared/sheet/call';
+import { isSheetAnswered, maySheetAnswer } from '@shared/sheet/form';
+import { keeperOf, type SheetModel } from '@shared/sheet/model';
+import type { SheetListener, SheetResolved } from '../sheet/service';
 import { CHANNEL_BOUNDS } from './journal';
 import { joinQuestionOf } from '@shared/engine/engine-confirm'; // board ticket 1120
 
@@ -94,8 +101,9 @@ export interface LaneBDeps {
   recorded(src: string): boolean;
   sheetPlace(engineSessionId: string, id: string): { project: string; answered: boolean } | null; // where a sheet question is recorded, by either lane, and whether its outcome is
   log(line: string): void;
-  // the question sheet's service: a record's model, read on demand, and each change of a record (§Z)
-  sheet?: { read(session: string): Promise<SheetModel | null>; onChange(listener: SheetListener): () => void };
+  // the question sheet's service: the record a session has a role on, from the records it holds (C8's `resolve`), a
+  // record's model, read on demand, and each change of a record (§Z)
+  sheet?: { resolve(session: string): Pick<SheetResolved, 'storage'> | null; read(session: string): Promise<SheetModel | null>; onChange(listener: SheetListener): () => void };
 }
 
 // What a session said, waiting for its place. `requires`: the anchor of the question an answer answers, recorded first.
@@ -124,7 +132,7 @@ export class LaneBSource {
   private readonly unmatched = new Map<string, Map<string, Held>>(); // by its question's src: the answers waiting for it, by their src
   private readonly unmatchedOrder = new Map<string, string>(); // each waiting answer's src to its question's, oldest first
   private letGo = 0; // held entries let go past the bound since the last flush
-  private readonly sheetCalls = new Map<string, ToolUse>(); // `<appSessionId>/<toolUseId>`: a sheet call waiting for its result
+  private readonly sheetCalls = new Map<string, ToolUse>(); // `<appSessionId>/<toolUseId>`: a call the sheet may answer, waiting for its result
   private readonly offSheet: (() => void) | undefined;
   private stopped = false;
 
@@ -147,7 +155,7 @@ export class LaneBSource {
       (model) => {
         if (model === null || this.stopped) return;
         try {
-          this.outcomes(appSessionId, session, model);
+          this.outcomes(appSessionId, model);
         } catch (error) {
           this.deps.log(`the outcomes of ${session}'s sheet could not be recorded: ${messageOf(error)}`);
         }
@@ -203,7 +211,7 @@ export class LaneBSource {
       if (event.kind === 'tool.use' && event.toolName === MAWS_ASK && !hasBlocking(event.input)) this.noteUnstated(appSessionId, event.toolUseId);
       if (event.kind === 'tool.result') this.settleFate(appSessionId, event.toolUseId, !event.isError);
       // a sheet call, a subagent's too: the person answers its questions on the same sheet
-      if (event.kind === 'tool.use' && isSheetCall(event.input)) this.noteSheetCall(appSessionId, event);
+      if (event.kind === 'tool.use' && maySheetAnswer(event.toolName, event.input)) this.noteSheetCall(appSessionId, event);
       if (event.kind === 'tool.result') this.sheetResult(appSessionId, event);
       if (event.parentToolUseId !== null) continue; // a subagent's words: drawn in its own transcript, not its parent's
       if (event.kind === 'tool.use') this.called(appSessionId, event);
@@ -298,8 +306,9 @@ export class LaneBSource {
     const use = this.sheetCalls.get(key);
     if (use === undefined) return;
     this.sheetCalls.delete(key);
-    if (result.isError) return;
-    const { result: read, entries } = callEntries(use.input, resultTextOf(result.content));
+    const text = resultTextOf(result.content);
+    if (result.isError || !isSheetAnswered(use.toolName, use.input, { text, isError: false })) return;
+    const { result: read, entries } = callEntries(use.input, text);
     if (read?.form !== 'sentences') return;
     for (const entry of entries) {
       if (entry.outcome !== 'added' || entry.id === null) continue;
@@ -308,16 +317,39 @@ export class LaneBSource {
     }
   }
 
-  private outcomes(appSessionId: AppSessionId, session: string, model: SheetModel): void {
+  // Each outcome the record shows, beside its question under each session the record names that the question stands under
+  // with no outcome yet: its storage session, and a keeper (current or former) lane B keyed the question by (`storageOf`)
+  private outcomes(appSessionId: AppSessionId, model: SheetModel): void {
+    const sessions = new Set([model.session, keeperOf(model), ...(model.formerKeepers ?? [])]);
     const ids = new Set([...model.pending.map((outcome) => outcome.id), ...Object.keys(model.closed)]);
     for (const id of ids) {
-      const place = this.deps.sheetPlace(session, id);
-      if (place === null || place.answered) continue; // no lane recorded its question, or its outcome is recorded
+      const places = [...sessions].flatMap((session) => {
+        const place = this.deps.sheetPlace(session, id);
+        return place === null || place.answered ? [] : [{ session, project: place.project }]; // no lane recorded it, or its outcome is recorded
+      });
+      if (places.length === 0) continue;
       const found = sheetOutcomeOf(model, id);
       if (found === null) continue;
       // its words are the journal's boundary's, from `outcome`
-      this.deps.record({ project: place.project, appSessionId, engineSessionId: session as SessionId, lane: 'B', kind: 'answered', text: '', outcome: found.outcome, at: found.at, src: sheetSrc(place.project, session, id, 'answered') });
+      for (const { session, project } of places) {
+        this.deps.record({ project, appSessionId, engineSessionId: session as SessionId, lane: 'B', kind: 'answered', text: '', outcome: found.outcome, at: found.at, src: sheetSrc(project, session, id, 'answered') });
+      }
     }
+  }
+
+  // The session a sheet question is keyed by: the storage session of the record the asking session has a role on, as
+  // sminos keys it; the asking session itself while the sheet's service holds no record for it (a record not written yet,
+  // or a keeper change the service has not read yet), as before C8, or where no service runs
+  private storageOf(session: string): string {
+    return this.deps.sheet?.resolve(session)?.storage ?? session;
+  }
+
+  // A sheet question's `src`: by its storage session, unless the journal already holds it under the asking session (keyed
+  // so before the service read a keeper change), which a replay of its batch keeps, so the pair does not stand twice
+  private sheetKey(project: string, sheet: SheetQuestion): string {
+    const asked = sheetSrc(project, sheet.session, sheet.id, 'question');
+    const storage = this.storageOf(sheet.session);
+    return storage === sheet.session || this.deps.recorded(asked) ? asked : sheetSrc(project, storage, sheet.id, 'question');
   }
 
   private called(appSessionId: AppSessionId, use: ToolUse): void {
@@ -333,7 +365,7 @@ export class LaneBSource {
     if (place === null) return;
     if (place === 'pending') return this.hold({ appSessionId, engineSessionId, said, anchor, requires, ...(sheet === undefined ? {} : { sheet }) });
     const prefix = pathOf(place.project, 'lane-b', appSessionId);
-    const src = sheet === undefined ? `${prefix}/${anchor}` : sheetSrc(place.project, sheet.session, sheet.id, 'question');
+    const src = sheet === undefined ? `${prefix}/${anchor}` : this.sheetKey(place.project, sheet);
     if (requires !== undefined && !this.deps.recorded(`${prefix}/${requires}`)) return this.await(`${prefix}/${requires}`, src, { appSessionId, engineSessionId, said, anchor, requires });
     this.deps.record({ project: place.project, appSessionId, engineSessionId: engineSessionId ?? place.engineSessionId, lane: 'B', ...said, src });
     const answers = this.unmatched.get(src);

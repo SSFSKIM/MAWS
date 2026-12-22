@@ -4,6 +4,7 @@
 // (`record`). Each is recorded once (`UNIQUE(src)`), kept to the newest 2,000 per project and 30 days, and placed in its
 // project by sminos's id through the org-project join. A real index in a temporary directory; the engine host's events and
 // the services bus are stand-ins.
+import { ASYNC_RESULT } from '@shared/sheet/form';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -57,11 +58,16 @@ function harness() {
     const { appSessionId, events } = payload as { appSessionId: AppSessionId; events: SessionEvent[] };
     for (const read of ownerReads) read(appSessionId, events);
   });
-  // The question sheet's service (C5, §Z): a record per engine session, read on demand, and its changes announced.
+  // The question sheet's service (C5, §Z): a record per engine session, read on demand, and its changes announced. `models`
+  // is what it answers for an address: under the session that keeps a record stored under another (C8), that record.
   const models = new Map<string, SheetModel>();
   const sheetListeners = new Set<SheetListener>();
   let sheetReads = 0;
   const sheet = {
+    resolve: (session: string) => {
+      const model = models.get(session);
+      return model === undefined ? null : { storage: model.session };
+    },
     read: async (session: string) => {
       sheetReads += 1;
       return models.get(session) ?? null;
@@ -529,9 +535,13 @@ describe('the project channel journal', () => {
         toolResult(e, asked, 'toolu_sheet5', true, { content: [{ type: 'text', text: 'Added q9.' }] }),
         sheetCall(e, asked, 'toolu_sheet6', [sheetEntry('Denied?')]),
         sheetResult(e, asked, 'toolu_sheet6', 'The user doesn’t want to proceed with this tool use.'),
-        // today's form of the tool (`questions`) is no sheet call
+        // today's tool answered: in its own form, and given the sheet's; and another tool that holds `questions`
         toolUse(e, asked, 'toolu_today', SHEET_TOOL, { questions: [sheetEntry('Today’s form?')] }),
-        sheetResult(e, asked, 'toolu_today', 'Added q8.'),
+        sheetResult(e, asked, 'toolu_today', ASYNC_RESULT),
+        sheetCall(e, asked, 'toolu_today2', [sheetEntry('The sheet’s form?', ['a', 'b'])]),
+        sheetResult(e, asked, 'toolu_today2', `${ASYNC_RESULT}\nThis session has no question sheet now: its questions have no ids, and none can be revised or withdrawn.`),
+        toolUse(e, asked, 'toolu_other', 'mcp__other__quiz', { questions: [sheetEntry('Another tool’s?')] }),
+        sheetResult(e, asked, 'toolu_other', 'Added q8.'),
       ]);
       // a subagent's call, read the same way
       const sub = { parentToolUseId: 'toolu_task', agentId: 'agent-1' };
@@ -545,6 +555,30 @@ describe('the project channel journal', () => {
       expect(h.emitted).toHaveLength(3);
       await settled();
       expect(h.history({ project: 'proj-1' }).entries).toHaveLength(3); // the record holds no outcome
+    });
+
+    it('records a call of today’s form that the sheet answered as it records a sheet call: each added question once, under its sheet src, and its outcome once; a denied one records nothing', async () => {
+      const { appSessionId, engineSessionId: e } = h.session('proj-1');
+      const asked = iso(NOW - 60_000);
+      const change = 'This session\'s questions now go on the question sheet: this call returned at once; the answers reach you in a later message, so go on with what does not depend on them.';
+      const batch = [
+        toolUse(e, asked, 'toolu_crossed', SHEET_TOOL, { questions: [sheetEntry('Which backend?', ['Postgres', 'SQLite']), sheetEntry('Refused?', ['a', 'b']), sheetEntry('Which region?', ['eu', 'us'])], async: false }),
+        sheetResult(e, asked, 'toolu_crossed', `Added q1 (entry 1), q2 (entry 3).\nNot done: entry 2, the sheet holds 500 open questions.\n${change}`),
+        toolUse(e, asked, 'toolu_denied', SHEET_TOOL, { questions: [sheetEntry('Denied?', ['a', 'b'])] }),
+        toolResult(e, asked, 'toolu_denied', true, { content: [{ type: 'text', text: 'Added q9.' }] }),
+      ];
+      h.batch(appSessionId, batch);
+      h.batch(appSessionId, batch); // a replay
+      await settled();
+      const model = sheetModel(e, { closed: { q1: closed('answered', iso(NOW - 30_000), 'SQLite') } });
+      h.sheetChanged(e, appSessionId, model);
+      h.sheetChanged(e, appSessionId, model);
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.map(({ kind, text, choices, src }) => [kind, text, choices, src])).toEqual([
+        ['answered', 'SQLite', undefined, sheetSrc('proj-1', e, 'q1', 'answered')],
+        ['question', 'Which region?', ['eu', 'us'], sheetSrc('proj-1', e, 'q2', 'question')],
+        ['question', 'Which backend?', ['Postgres', 'SQLite'], sheetSrc('proj-1', e, 'q1', 'question')],
+      ]);
     });
 
     it('records each question’s outcome from the record, once: an answer pending as its picks and text, a dismissal; a closed one by its receipt, "Dismissed" or "Withdrawn"; at each change of the record', async () => {
@@ -624,6 +658,66 @@ describe('the project channel journal', () => {
         ['answered', 'Withdrawn', sheetSrc('proj-2', e, 'q2', 'answered')],
         ['question', 'Which name?', sheetSrc('proj-2', e, 'q2', 'question')],
       ]);
+      expect(h.logs).toEqual([]);
+    });
+
+    // The question sheet's C8 moved the conversation: the session MAWS runs, K, keeps the record of the session it
+    // continued, stored under that session, S, and its calls add to that record. sminos keys the record's questions by S
+    // (`sheet:<S>:<id>`), and so does lane B, by the record the sheet's service resolves K to; the service announces a
+    // change under S.
+    const STORED = '77777777-7777-4777-8777-777777777777' as SessionId;
+    const keptBy = (keeper: SessionId, over: Partial<SheetModel> = {}) => sheetModel(STORED, { keeper, keeperGen: 1, ...over });
+    const answeredQ1 = { closed: { q1: closed('answered', iso(NOW - 30_000), 'SQLite') } };
+    it('keys a moved conversation’s question and its outcome by the record’s storage session', async () => {
+      const { appSessionId, engineSessionId: k } = h.session('proj-1');
+      h.models.set(k, keptBy(k));
+      h.models.set(STORED, keptBy(k));
+      const asked = iso(NOW - 60_000);
+      h.batch(appSessionId, [sheetCall(k, asked, 'toolu_sheet', [sheetEntry('Which backend?', ['Postgres', 'SQLite'])]), sheetResult(k, asked, 'toolu_sheet', 'Added q1.')]);
+      await settled();
+      h.models.set(k, keptBy(k, answeredQ1));
+      h.sheetChanged(STORED, appSessionId, keptBy(k, answeredQ1));
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, text, src }) => [lane, kind, text, src])).toEqual([
+        ['B', 'answered', 'SQLite', sheetSrc('proj-1', STORED, 'q1', 'answered')],
+        ['B', 'question', 'Which backend?', sheetSrc('proj-1', STORED, 'q1', 'question')],
+      ]);
+      expect(h.logs).toEqual([]);
+    });
+
+    // The service holds no record for K yet (the keeper change reaches it a moment after the file): the question is keyed
+    // by K, as before, and its outcome stands beside it once a change of the record shows one, whoever keeps it by then
+    for (const [what, keeper] of [['K keeping it', 'k'], ['K a former keeper, another session keeping it since', '88888888-8888-4888-8888-888888888888']] as const) {
+      it(`keys it by the asking session while its record is not held, and its outcome beside it: ${what}`, async () => {
+        const { appSessionId, engineSessionId: k } = h.session('proj-1');
+        const asked = iso(NOW - 60_000);
+        h.batch(appSessionId, [sheetCall(k, asked, 'toolu_sheet', [sheetEntry('Which backend?', ['Postgres', 'SQLite'])]), sheetResult(k, asked, 'toolu_sheet', 'Added q1.')]);
+        await settled();
+        const model = keeper === 'k' ? keptBy(k, answeredQ1) : keptBy(keeper as SessionId, { keeperGen: 2, formerKeepers: [k], ...answeredQ1 });
+        h.models.set(k, model);
+        h.sheetChanged(STORED, appSessionId, model);
+        await settled();
+        expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, text, src }) => [lane, kind, text, src])).toEqual([
+          ['B', 'answered', 'SQLite', sheetSrc('proj-1', k, 'q1', 'answered')],
+          ['B', 'question', 'Which backend?', sheetSrc('proj-1', k, 'q1', 'question')],
+        ]);
+        expect(h.logs).toEqual([]);
+      });
+    }
+
+    // C7's review: a question keyed by the asking session before the service read the keeper change keeps that key when
+    // the engine host replays its batch after the service has read it, so the pair does not stand twice
+    it('keeps a question’s first key when its batch is replayed after its record is held', async () => {
+      const { appSessionId, engineSessionId: k } = h.session('proj-1');
+      const asked = iso(NOW - 60_000);
+      const batch = () => h.batch(appSessionId, [sheetCall(k, asked, 'toolu_sheet', [sheetEntry('Which backend?', ['Postgres', 'SQLite'])]), sheetResult(k, asked, 'toolu_sheet', 'Added q1.')]);
+      batch();
+      await settled();
+      h.models.set(k, keptBy(k));
+      h.models.set(STORED, keptBy(k));
+      batch();
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, src }) => [lane, kind, src])).toEqual([['B', 'question', sheetSrc('proj-1', k, 'q1', 'question')]]);
       expect(h.logs).toEqual([]);
     });
 

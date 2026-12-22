@@ -4,7 +4,8 @@
 // host), as store-seam.ts and fleet-seam.ts do, and answer a failure, never a throw, while the spine cannot be loaded or
 // the board's service fails. The calls the engine makes while nothing moves (`on`, `wakes`, `stamp`, `statNow`, `watch`)
 // load no spine and run no command: they are made from what the daemon knows of the sminos home and of the login shell's
-// environment (`own`), and the one thing they read under the home is the store's file's `stat` (stamp.ts).
+// environment (`own`), and all they read under the home is the `stat` of the store's file and of sminos's delivery
+// receipts (stamp.ts). The watch follows the store alone, so a delivery is met by the engine's slow pass.
 //
 // T2's switch is read here too, once, where the daemon builds the endpoint's extras (`taskExtras`).
 //
@@ -21,7 +22,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TaskSource, TaskStoreOptions } from '@shared/task-store/source';
 import type { SpineRoot } from '../services/spine-root';
-import { boardStamp, boardStampNow } from '../services/task-board/stamp';
+import { boardStamp, boardStampNow, receiptsStamp } from '../services/task-board/stamp';
 import type { LazySpine } from './spine-seam';
 import { watchStore } from './store-watch';
 
@@ -84,8 +85,8 @@ export function taskSource(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn): 
     async stamp() {
       const at = await homeOf();
       if (at === null) return null;
-      const [file, wake] = await Promise.all([boardStamp(at), wakesOf()]);
-      return `${file}|${today()}|${wake ? 'wakes' : 'no-wake'}`;
+      const [file, receipts, wake] = await Promise.all([boardStamp(at), receiptsStamp(at), wakesOf()]);
+      return `${file}|${receipts}|${today()}|${wake ? 'wakes' : 'no-wake'}`;
     },
 
     statNow: () => (home === null ? null : boardStampNow(home)),

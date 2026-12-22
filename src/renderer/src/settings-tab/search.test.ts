@@ -54,6 +54,15 @@ describe('Search settings', () => {
     expect(ids('relay')).toEqual(expect.arrayContaining(['gateway.defaultRoute', 'gateway.policy', 'gateway.offerDirect', 'gateway.directLogin', 'gateway.relay']));
   });
 
+  // The question sheet's C7 (docs/doperpowers/specs/2026-11-23-question-sheet-design.md §9): the question tool is no
+  // choice in Settings, so no row is found by its name or by the words that found it; "question" finds the one row whose
+  // note says it
+  it('finds no Question tool row', () => {
+    expect(SETTINGS_ROWS.map((row) => row.label)).not.toContain('Question tool');
+    expect(read('question')).toEqual(['Messages to you · Notifications']);
+    expect(ids('AskUserQuestion')).toEqual([]);
+  });
+
   it('requires every word of the query and ignores case', () => {
     expect(ids('MEMORY Budget')).toEqual(['supervisor.memoryBudget']); // its label until the word cut, now a keyword
     expect(ids('memory zebra')).toEqual([]);

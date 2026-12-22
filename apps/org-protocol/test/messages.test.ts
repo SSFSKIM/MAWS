@@ -206,8 +206,8 @@ describe('the pong clock', () => {
     }
   });
 
-  it('is at minor 20 of major 1 (the question sheet’s C6.3: `rl2.sheet-cards`, after its C6.1’s `rl2.sheet` at 19)', () => {
-    expect(RL2_PROTOCOL).toEqual({ major: 1, minor: 20 });
+  it('is at minor 21 of major 1 (the hosted store’s H8: `rl2.store-task` and `rl2.store-question`, after the question sheet’s C6.3 at 20)', () => {
+    expect(RL2_PROTOCOL).toEqual({ major: 1, minor: 21 });
   });
 });
 

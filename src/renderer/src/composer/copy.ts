@@ -13,12 +13,9 @@ export const PLUS_MENU = {
 };
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, §H's table): the "+" menu's Tools submenu. The group
-// words, their facts and "Needs Artifacts" are Settings › Sessions' (`MAWS_TOOLS`, settings-tab/copy.ts), shared; the
-// question tool's facts here are the submenu's own, each a row note.
+// words, their facts and "Needs Artifacts" are Settings › Sessions' (`MAWS_TOOLS`, settings-tab/copy.ts), shared.
 export const TOOLS_MENU = {
   label: 'Tools',
-  question: 'Question',
-  questionFacts: { engine: "The question sheet, or Claude Code's own", maws: "MAWS's question" },
 } as const;
 
 // The location popover's copy glyph, its name and its tooltip (C24)

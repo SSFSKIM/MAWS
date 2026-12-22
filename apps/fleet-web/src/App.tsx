@@ -15,7 +15,7 @@ import { idbSessionStore } from './session/sign-in';
 import { PLACE_KINDS } from './shell/places';
 import { Router } from './shell/router';
 import { Shell } from './shell/Shell';
-import { browserTransport } from './store/client';
+import { browserTransport } from './store/browser';
 import { idbGrants } from './sw/grant';
 
 /** The last reload into Access's sign-in, kept for the tab: a page whose fetches Access redirects reloads once, and one

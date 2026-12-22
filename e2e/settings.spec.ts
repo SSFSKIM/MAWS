@@ -243,12 +243,14 @@ test('settings: the to-human switch and the two notification groups for an agent
 });
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, M4, §H): Settings › Sessions, the machine's default
-// set of MAWS's tools for a new session. Its two rows are drawn and found by search; Artifacts off turns Documents and
-// Dashboards off and greys them; the switch and the Question segment write `machine-session-defaults.json` (which
-// `machine-settings.json` does not gain), and the choice stands after a relaunch over the same profile.
-test('settings: the machine’s default tools: two rows found by search; a switch and the segment write their file, and stand after a relaunch', async () => {
+// set of MAWS's tools for a new session. Its row is drawn and found by search; the question sheet's C7
+// (docs/doperpowers/specs/2026-11-23-question-sheet-design.md §9): the question tool's row is gone, and search finds none.
+// Artifacts off turns Documents and Dashboards off and greys them; the switch writes `machine-session-defaults.json`
+// (which `machine-settings.json` does not gain), the whole set with the question tool as the factory default holds it,
+// and the choice stands after a relaunch over the same profile.
+test('settings: the machine’s default tools: one row found by search, no question tool; a switch writes the file, and stands after a relaunch', async () => {
   const userData = realpathSync(mkdtempSync(join(tmpdir(), 'maws-421-settings-')));
-  const chosen = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' };
+  const chosen = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'maws' };
   const defaultsFile = join(userData, 'machine-session-defaults.json');
   try {
     let maws = await launchMaws({ userData });
@@ -260,13 +262,17 @@ test('settings: the machine’s default tools: two rows found by search; a switc
       const field = nav.getByRole('combobox', { name: 'Search settings' });
       const options = nav.getByRole('listbox', { name: 'Search settings' }).getByRole('option');
       const option = (name: string) => options.filter({ has: page.getByText(name, { exact: true }) }).filter({ has: page.getByText('Sessions', { exact: true }) });
-      for (const [query, name] of [['tools', 'MAWS tools'], ['question', 'Question tool']] as const) {
-        await field.fill(query);
-        await expect(option(name), query).toHaveCount(1);
-      }
-      await option('Question tool').click();
+      // "question" finds the row whose note says it (Messages to you), and no Question tool row
+      await field.fill('question');
+      await expect(options.filter({ has: page.getByText('Messages to you', { exact: true }) })).toHaveCount(1);
+      await expect(options.filter({ has: page.getByText('Question tool', { exact: true }) })).toHaveCount(0);
+      await field.fill('tools');
+      await expect(option('MAWS tools')).toHaveCount(1);
+      await option('MAWS tools').click();
       const sessions = view.getByRole('region', { name: 'Sessions', exact: true });
-      await expect(sessions.getByRole('group', { name: 'Question tool', exact: true })).toBeFocused();
+      await expect(sessions.getByRole('group', { name: 'MAWS tools', exact: true })).toBeFocused();
+      await expect(sessions.getByRole('group', { name: 'Question tool', exact: true })).toHaveCount(0);
+      await expect(sessions.getByRole('radiogroup', { name: 'Question tool' })).toHaveCount(0);
       expect(existsSync(defaultsFile), 'no file until the first choice').toBe(false);
 
       const tools = sessions.getByRole('group', { name: 'MAWS tools', exact: true });
@@ -276,7 +282,6 @@ test('settings: the machine’s default tools: two rows found by search; a switc
         await expect(toggle(name), name).toHaveAttribute('aria-checked', 'false');
         await expect(toggle(name), `${name}: greyed`).toBeDisabled();
       }
-      await sessions.getByRole('radiogroup', { name: 'Question tool' }).getByRole('radio', { name: 'Default', exact: true }).check();
       await expect.poll(() => (existsSync(defaultsFile) ? JSON.parse(readFileSync(defaultsFile, 'utf8')) : null)).toEqual({ version: 1, mawsTools: chosen });
       if (existsSync(join(userData, 'machine-settings.json'))) expect(readMachineSettings(userData), 'the machine file gains nothing').not.toHaveProperty('mawsTools');
       expect(maws.consoleErrors()).toEqual([]);
@@ -292,7 +297,7 @@ test('settings: the machine’s default tools: two rows found by search; a switc
       const sessions = panel(page).getByRole('region', { name: 'Sessions', exact: true });
       const tools = sessions.getByRole('group', { name: 'MAWS tools', exact: true });
       for (const [name, on] of [['Artifacts', false], ['Documents', false], ['Dashboards', false], ['Auxiliary', true]] as const) await expect(tools.getByRole('switch', { name, exact: true }), name).toHaveAttribute('aria-checked', String(on));
-      await expect(sessions.getByRole('radiogroup', { name: 'Question tool' }).getByRole('radio', { name: 'Default', exact: true })).toBeChecked();
+      await expect(sessions.getByRole('group', { name: 'Question tool', exact: true })).toHaveCount(0);
       expect(maws.consoleErrors()).toEqual([]);
     } finally {
       await maws.cleanup();

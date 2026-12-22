@@ -88,4 +88,15 @@ describe('toSessionRecordPatch', () => {
     expect(EngineSessionStatusSchema.parse(status({ work: { crons: [], unknown: 'resumed' }, kept: false })).work).toEqual({ crons: [], unknown: 'resumed' });
     expect(EngineSessionStatusSchema.parse(status()).work).toBeUndefined(); // additive: an older host's status still reads
   });
+
+  // The question sheet's C7 (the flip): the set the launch is served, which the record does not take, since the record
+  // keeps the set the session started with (D1)
+  it('the status may carry the set of MAWS’s tools the launch is served, and toSessionRecordPatch leaves it out', () => {
+    const served = { artifacts: true, documents: true, dashboards: true, auxiliary: true, question: 'engine' as const };
+    const s = status({ mawsTools: served });
+    expect(EngineSessionStatusSchema.parse(s).mawsTools).toEqual(served);
+    expect(EngineSessionStatusSchema.parse(status()).mawsTools).toBeUndefined(); // additive: an older host's status still reads
+    expect(() => EngineSessionStatusSchema.parse({ ...s, mawsTools: { ...served, artifacts: false } })).toThrow(); // the set's own rule: documents and dashboards need artifacts
+    expect(toSessionRecordPatch(s)).not.toHaveProperty('mawsTools');
+  });
 });

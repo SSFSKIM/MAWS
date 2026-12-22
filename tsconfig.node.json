@@ -110,6 +110,9 @@
     "src/renderer/src/stores/registry.ts", // the project registry's M11: org-projects.ts and sessions.ts import it
     "src/renderer/src/stores/sessions.ts",
     "src/renderer/src/stores/same.ts", // perf-under-load M7: sessions.ts keeps a write that says nothing new as held
+    // The hosted store's H8: src/shared/store-client/hosts/ answers these two interfaces, types alone
+    "src/renderer/src/sheet/host.ts",
+    "src/renderer/src/task-board/host.ts",
     "src/renderer/src/attention/derive.ts",
     "src/renderer/src/attention/glyph.ts",
     "src/renderer/src/overview/derive.ts",

@@ -108,6 +108,12 @@ export const ENDPOINT_CAPABILITIES = [
   // session; a device sends a machine that option only when its `h2` listed it (SPECULATIVE_ACQUIRE_CAPABILITY), since an
   // older one refuses the field as malformed.
   'rl2.speculative-acquire',
+  // The hosted store's H8 (T1; docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 5): the kinds this
+  // daemon's settings have it send to the hub, each listed exactly while they do (`Endpoint`'s `#lists`). Not an offer:
+  // a device that reads the hub's copy takes a kind not listed as switched off here, so a copy left behind by a machine
+  // put back to an older build, or switched off, is not shown.
+  'rl2.store-task',
+  'rl2.store-question',
   // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md):
   // this endpoint takes `session.interrupt`'s `presented` for an identified turn and hands it to an engine host
   // that checks it (`engine.turnBoundStop`), refusing it `unavailable`, unrun, where its engine host does not. A device
