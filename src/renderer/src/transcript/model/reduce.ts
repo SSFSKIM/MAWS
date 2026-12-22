@@ -112,11 +112,13 @@ export interface TranscriptUi {
   // handed from outside the store hold a message, as `Transcript` reports it; `noTurnFold`, set by the store while the
   // lane is on and the session holds a message (its events, a streaming block, or those outside rows): no turn folds,
   // in either view, and the mirror applies; `modDraws` (the second pull request), the mod draws the view here.
-  // `noTurnFold` reaches every turn's rows; the others are read by the mirror's callers.
+  // `noTurnFold` reaches every turn's rows; the others are read by the mirror's callers. `heldMessage`: a message stood
+  // among the loaded events while the view was in force, which keeps it so while older history waits unloaded.
   openStretches?: Set<string>;
   tailMessage?: boolean;
   noTurnFold?: boolean;
   modDraws?: boolean;
+  heldMessage?: true;
   // UX wave U3 (UC-3; the U3a document, Interfaces F): the target of the tab's last jump (`jumpTo`, the cell jump,
   // `jumpToMessage`), each replacing the last; absent before the first. Where a mod draws a fold MAWS cannot open, the
   // row or cell it names asks no mod's site and MAWS draws it; U2 reads it for its own asks and may clear it by its rule.

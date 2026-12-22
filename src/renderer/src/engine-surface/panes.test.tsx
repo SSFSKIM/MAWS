@@ -252,12 +252,13 @@ describe('plugin panes as panel tabs (R2)', () => {
     connect({ 'session.ui.panes': roster([pane('mods-probe-pane', 'Probe pane')]), 'session.ui.render': PANE_ANSWER });
     render(<TestHost />);
     attach();
-    await screen.findByText(/MODS_PROBE_PANE/);
+    const drawn = 'MODS_PROBE_PANE picked=one focused=false placement=dock';
+    await screen.findByText(drawn);
     act(() => {
       restSession(A); // as App's connection to the surface does when the engine goes
       useSessions.getState().applyStatus({ appSessionId: A, status: status(A, { process: 'exited' }) }, TEST_MACHINE);
     });
-    expect(screen.getByText(/MODS_PROBE_PANE/)).toBeTruthy();
+    expect(screen.getByText(drawn)).toBeTruthy();
     expect(screen.queryByText(PANE_COPY.resting)).toBeNull();
     const address = { appSessionId: A, component: 'Pane', instanceId: 'mods-probe-pane' } as const;
     expect(isResting(address)).toBe(true);

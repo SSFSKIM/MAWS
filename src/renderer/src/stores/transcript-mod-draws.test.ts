@@ -2,8 +2,10 @@
 // lane off and the mod drawing, no turn folds once the session holds a message; a change of who draws closes every
 // stretch the mirror held open; a jump's reveal ends only for the row still revealed. Every text is invented.
 import { afterEach, describe, expect, it } from 'vitest';
+import { createStore } from 'zustand/vanilla';
 import { builder } from '../transcript/model/test-events';
 import type { RowId } from '../transcript/model/rows';
+import type { OlderPages, OlderPagesState } from '../transcript/source/types';
 import { useTranscriptStore } from './transcript';
 
 const KEY = 'app-mod-draws';
@@ -61,5 +63,24 @@ describe('who draws the view, in the store', () => {
     expect(ui().revealed).toBe(second);
     useTranscriptStore.getState().clearRevealed(KEY, second!);
     expect(ui().revealed).toBeUndefined();
+  });
+
+  // One turn that outgrows the newest window: the transcript read again on return holds none of the messages it showed.
+  it.each([
+    { older: true, name: 'keeps the view on return while the message waits in older history' },
+    { older: false, name: 'lets the view go on return when the whole history holds no message' },
+  ])('$name', async ({ older }) => {
+    await withSession(true);
+    view({ lane: true });
+    expect(ui().noTurnFold).toBe(true);
+    useTranscriptStore.getState().detach(KEY);
+    const b = builder();
+    b.turn('u2', 'Count again');
+    b.toolUse('t2', 'Bash', { command: 'ls' });
+    const events = b.events;
+    const pages: OlderPages = { state: createStore<OlderPagesState>(() => ({ more: older, loadingOlder: false, olderFailed: null, revision: 0 })), loadOlder: () => {} };
+    await useTranscriptStore.getState().attach(KEY, { subscribe: () => () => {}, snapshot: () => Promise.resolve(events), older: pages });
+    expect(useTranscriptStore.getState().rows(KEY).some((row) => row.kind === 'assistant_text')).toBe(false);
+    expect(ui().noTurnFold).toBe(older);
   });
 });
