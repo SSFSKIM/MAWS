@@ -19,7 +19,7 @@
 // spec does) and writes only counts and names.
 import { expect, type Page } from '@playwright/test';
 import { probeDelta, type LoadConfig } from '../../test/support/load';
-import { evictedAfter, followingAfter, INDEX_EVICT_REQUEST_FILE, readyAfter, releasedAfter, writeRequest, type ReadEntry, type Ready, type ReleaseLine } from '../../test/support/load-release';
+import { completeReadsSince, evictedAfter, followingAfter, INDEX_EVICT_REQUEST_FILE, movesToTop, readyAfter, releasedAfter, writeRequest, type ReadEntry, type Ready, type ReleaseLine } from '../../test/support/load-release';
 import { DIAG_FOLLOW_RELEASE_MS, buildLoad, eventFollowStep, launchScene, type Scene, type SceneSession } from './load-scene';
 import type { LoadPages } from './load-pages';
 import { probeLines } from './load-scratch';
@@ -44,16 +44,17 @@ export interface ShadowReading {
   // the second release, its dormant index dropped through the eviction seam, and the switch back after it: `back.ms` its
   // read-through; null fields for what did not happen (a release that kept no dormant index has none to drop)
   evicted: { dormant: boolean | null; evictedBytes: number | null; back: Pick<Ready, 'how' | 'cause' | 'ms' | 'bytesRead'> | null; olderPages: number; shadow: Array<ReadEntry['shadow'] | null> };
-  // the session read from disk (Stage 2): its complete first reads' and older pages' shadow outcomes, in order
+  // the session read from disk (Stage 2): the shadow outcomes of its complete first reads since the step's click on its tab
+  // and of its older pages, in order
   disk: { firstReads: Array<ReadEntry['shadow'] | null>; olderPages: number; shadow: Array<ReadEntry['shadow'] | null> };
   // IX-31's step on this path (eventFollowStep's reading), or why it failed: kept apart, so a failure loses no reading above
   eventFollow: Awaited<ReturnType<typeof eventFollowStep>> | { error: string };
 }
 
-async function until<T>(read: () => T | null, timeoutMs: number, what: string | (() => string)): Promise<T> {
+async function until<T>(read: () => T | null | Promise<T | null>, timeoutMs: number, what: string | (() => string)): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const value = read();
+    const value = await read();
     if (value !== null) return value;
     if (Date.now() > deadline) throw new Error(`the shadow launch: ${typeof what === 'string' ? what : what()}`);
     await sleep(SEC);
@@ -79,21 +80,51 @@ function sessionTrail(lines: readonly ReleaseLine[], session: string, since: num
   return `its releases [${releases.join(', ')}], wakes [${wakes.join(', ')}], evictions [${evictions.join(', ')}], read-throughs [${backfills.join(', ')}], last reads [${reads.join(', ')}], indexes on the last line (${last === undefined ? 'none' : s(last.at)}) [${states.join(', ')}]`;
 }
 
-/** The engine host's complete older pages of `session` read at or after `since` (each a scroll's, Design §9). */
-const olderPagesSince = (lines: readonly ReleaseLine[], session: string, since: number, page: ReadEntry['page'] = 'older'): ReadEntry[] =>
-  lines
-    .filter((l) => l.role === 'engine-host')
-    .flatMap((l) => l.reads ?? [])
-    .filter((r) => r.session === session && r.read === 'eventsSnapshot' && r.page === page && r.outcome === 'complete' && r.at >= since);
+type Phase = 'hydrating' | 'live' | 'failed';
+type PhasePage = { __maws_loadProbe?: { onTranscriptPhase?: (key: string, listener: (phase: Phase) => void) => () => void }; __shadowPhases?: Phase[] };
 
-/** The main region's transcript scrolled to its top, as a reader's wheel takes it, which asks the host for the page before. */
+/** Hears, from now on, each phase `key`'s transcript moves to in the page; the returned call reads those heard so far. */
+async function hearPhases(page: Page, key: string): Promise<() => Promise<Phase[]>> {
+  await page.evaluate((k) => {
+    const w = window as unknown as PhasePage;
+    if (typeof w.__maws_loadProbe?.onTranscriptPhase !== 'function') throw new Error('the page has no transcript phase reading');
+    const heard: Phase[] = [];
+    w.__shadowPhases = heard;
+    w.__maws_loadProbe.onTranscriptPhase(k, (phase) => void heard.push(phase));
+  }, key);
+  return () => page.evaluate(() => (window as unknown as PhasePage).__shadowPhases ?? []);
+}
+
+/**
+ * The main region's transcript scrolled to its top, as a reader's wheel takes it, which asks the host for the page before.
+ * The renderer asks only at a scroll event, and an ask made while the history is being read is lost, the list left at its
+ * top. So a transcript still being read, or with nothing to scroll, is refused, for the caller to try again, and one
+ * already at its top is scrolled away first (movesToTop): each call that returns has moved the offset.
+ */
 async function scrollToTop(page: Page): Promise<void> {
   const scroller = page.locator('[data-region="main"] [data-transcript-scroller]').first();
   await expect(scroller).toBeVisible({ timeout: 30 * SEC });
-  await scroller.evaluate((el) => {
-    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -400 }));
-    el.scrollTop = 0;
-  });
+  const at = await scroller.evaluate((el) => ({
+    hydration: el.closest('[data-hydration]')?.getAttribute('data-hydration') ?? null,
+    top: el.scrollTop,
+    room: el.scrollHeight - el.clientHeight,
+    view: el.clientHeight,
+  }));
+  const moves = at.hydration === 'ready' ? movesToTop(at) : null;
+  if (moves === null) throw new Error(`the transcript cannot be scrolled yet (history ${at.hydration ?? 'unknown'}, ${at.room} px past the view)`);
+  for (const to of moves) {
+    await scroller.evaluate(async (el, offset) => {
+      if (offset === 0) el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -400 }));
+      const from = el.scrollTop;
+      // heard before the next move, so the two are never one frame's, which could leave the offset where it was
+      const scrolled = new Promise<boolean>((resolve) => {
+        el.addEventListener('scroll', () => resolve(true), { once: true, passive: true });
+        setTimeout(() => resolve(false), 2_000);
+      });
+      el.scrollTop = offset;
+      if (el.scrollTop === from || !(await scrolled)) throw new Error(`the transcript did not scroll from ${from} px to ${offset} px`);
+    }, to);
+  }
 }
 
 export async function shadowLaunch(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; samples: string }): Promise<ShadowReading> {
@@ -129,13 +160,18 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   // follow still reads comes back incomplete and the renderer asks again)
   const scrollPages = async (count: number, session: SceneSession = longest) => {
     const from = Date.now();
+    const read = () => completeReadsSince(hostLines(), session.id, from, 'older');
     for (let n = 1; n <= count; n += 1) {
       await expect(async () => {
         await scrollToTop(scene.page);
-        await until(() => (olderPagesSince(hostLines(), session.id, from - SEC).length >= n ? true : null), 5 * SEC, `older page ${n} was not read`);
-      }).toPass({ timeout: 120 * SEC });
+        await until(() => (read().length >= n ? true : null), 5 * SEC, `older page ${n} was not read`);
+      })
+        .toPass({ timeout: 120 * SEC })
+        .catch((error: unknown) => {
+          throw new Error(`the shadow launch: older page ${n} of the ${session.role} session was not read within 120 s; ${sessionTrail(hostLines(), session.id, from)}; the last try: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+        });
     }
-    return olderPagesSince(hostLines(), session.id, from - SEC);
+    return read();
   };
   const outcomes = (pages: readonly ReadEntry[]) => pages.map((r) => r.shadow ?? null);
 
@@ -170,13 +206,21 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
     const pages = await scrollPages(1);
     evicted = { ...evicted, evictedBytes: dropped.bytes, back: { how: rebuilt.how, cause: rebuilt.cause, ms: rebuilt.ms, bytesRead: rebuilt.bytesRead }, olderPages: pages.length, shadow: outcomes(pages) };
   }
-  // Stage 2: the session read from disk shown, its newest window read complete from its follow's index (the tab was open
-  // since the load's build, so its first read is through), then two pages up
+  // Stage 2: the session read from disk shown, then two pages up. Its tab was open since the load's build, so an earlier
+  // read of it says nothing of this show: waited for are a complete newest window read after this click and, read after
+  // it, the page's own hydration from this click settled live
+  const phases = await hearPhases(scene.page, disk.address);
   const diskAt = Date.now();
   await select(disk);
-  await until(() => (olderPagesSince(hostLines(), disk.id, 0, 'first').length > 0 ? true : null), 180 * SEC, () => `the session read from disk answered no complete first page within 180 s of its tab being shown; ${sessionTrail(hostLines(), disk.id, diskAt)}`);
+  let heard: Phase[] = [];
+  const diskShown = async () => {
+    const complete = completeReadsSince(hostLines(), disk.id, diskAt, 'first').length > 0; // before the phases: a read's own hydration is heard first
+    heard = await phases();
+    return complete && heard.includes('hydrating') && heard.at(-1) === 'live' ? true : null;
+  };
+  await until(diskShown, 180 * SEC, () => `the session read from disk was not read complete and live within 180 s of its tab being shown (its phases since [${heard.join(', ')}]); ${sessionTrail(hostLines(), disk.id, diskAt)}`);
   const diskPages = await scrollPages(2, disk);
-  const diskReading: ShadowReading['disk'] = { firstReads: outcomes(olderPagesSince(hostLines(), disk.id, 0, 'first')), olderPages: diskPages.length, shadow: outcomes(diskPages) };
+  const diskReading: ShadowReading['disk'] = { firstReads: outcomes(completeReadsSince(hostLines(), disk.id, diskAt, 'first')), olderPages: diskPages.length, shadow: outcomes(diskPages) };
   await sleep(2 * SEC); // two probe periods, so the engine host's last line holds the step's counts
 
   // the whole launch's counts, the load's build included: a difference anywhere in it is one
