@@ -7,8 +7,10 @@
 // - It is drawn again when it asks (its state changed), for new props, a new size, or a change of what it can read of the
 //   window, never while a drawing is on its way, and in its mod's turns (./client-frames.ts).
 //   One that asks again after each of three drawings, with nothing happening between, is ended, as the engine says.
-// - Its clock (`surface.every`) runs only while it can be seen: not in a hidden window, off screen or at rest, and for a
-//   person who asked for less motion only while they are at it (a game still plays). A tick waits for the last one's end.
+// - Its clock (`surface.every`) runs only while it can be seen: not in a hidden window, off screen or at rest. Seen again
+//   it draws at once, a tick that fell due meanwhile first, so that nothing out of date stands. It runs on for a person
+//   who asked for less motion: the drawing is told, and knows a countdown from an animation. A tick waits for the last
+//   one's end.
 // - Its presses go to the engine first (`session.ui.clientPress`), which may refuse one; its own handler then runs in the
 //   frame. One made while the session rests waits as on any drawing at rest (./wake.ts).
 import type { KeyInput, PointerInput } from '@shared/client-frame/protocol';
@@ -68,7 +70,8 @@ function unwatch(instance: ClientInstance): void {
 
 interface Timer {
   ms: number;
-  running: ReturnType<typeof setInterval> | undefined;
+  due: number; // when it next ticks
+  running: ReturnType<typeof setTimeout> | undefined;
   turn: number; // the last tick's
 }
 
@@ -85,7 +88,8 @@ export class ClientInstance implements Within {
   private size = { columns: 0, rows: 0 };
   private focused = isWindowActive();
   private still = less?.matches === true;
-  private seen = { onScreen: false, resting: false, engaged: false };
+  private seen = { onScreen: false, resting: false };
+  private runs = false; // its clock
 
   private asked = false; // a drawing is on its way
   private owed = false; // and another is wanted after it
@@ -204,7 +208,7 @@ export class ClientInstance implements Within {
     unwatch(this);
     if (this.due !== undefined) cancelAnimationFrame(this.due);
     if (this.moving !== undefined) cancelAnimationFrame(this.moving);
-    for (const timer of this.timers.values()) clearInterval(timer.running);
+    for (const timer of this.timers.values()) clearTimeout(timer.running);
     this.timers.clear();
     Object.assign(this, { waits: false, due: undefined, asked: false, owed: false, loops: 0, sizes: 0, move: null, moving: undefined, moved: 0, post: null, posting: false, handles: [], retired: [], acts: 0, acted: 0 });
     for (const go of this.idle.splice(0)) go();
@@ -267,10 +271,11 @@ export class ClientInstance implements Within {
         return void this.deliver();
       case 'timer':
         if (this.timers.size >= TIMERS_MAX) return this.over('run', `it keeps more than ${TIMERS_MAX} timers`);
-        this.timers.set(message.timer, { ms: Math.min(TICK_MAX_MS, Math.max(TICK_MIN_MS, message.ms)), running: undefined, turn: 0 });
-        return this.runClock();
+        this.timers.set(message.timer, { ms: Math.min(TICK_MAX_MS, Math.max(TICK_MIN_MS, message.ms)), due: 0, running: undefined, turn: 0 });
+        this.wind(message.timer, true);
+        return;
       case 'untimer':
-        clearInterval(this.timers.get(message.timer)?.running);
+        clearTimeout(this.timers.get(message.timer)?.running);
         this.timers.delete(message.timer);
         return;
       case 'fault':
@@ -309,7 +314,7 @@ export class ClientInstance implements Within {
 
   // ---- its clock, and what it reads of the window -----------------------------------------------------------------------
 
-  /** Where it stands: on screen, in a session at rest, and whether the person is at it. */
+  /** Where it stands: on screen, and in a session at rest. */
   stand(seen: Partial<ClientInstance['seen']>): void {
     const woke = this.seen.resting && seen.resting === false;
     this.seen = { ...this.seen, ...seen };
@@ -334,19 +339,33 @@ export class ClientInstance implements Within {
   }
 
   private runClock(): void {
-    const { onScreen, resting, engaged } = this.seen;
-    const runs = onScreen && !resting && !document.hidden && (!this.still || engaged);
-    for (const [id, timer] of this.timers) {
-      if (!runs) {
-        clearInterval(timer.running);
-        timer.running = undefined;
-      } else
-        timer.running ??= setInterval(() => {
-          if (this.seat === null || !this.seat.handled(timer.turn)) return;
+    const runs = this.seen.onScreen && !this.seen.resting && !document.hidden;
+    if (runs === this.runs) return;
+    this.runs = runs;
+    if (runs && this.seat !== null) {
+      this.happened(true);
+      this.ask();
+    }
+    for (const id of this.timers.keys()) this.wind(id);
+  }
+
+  // Sets a timer for its next tick, which may have fallen due while the clock stood.
+  private wind(id: number, fresh = false): void {
+    const timer = this.timers.get(id);
+    if (!timer) return;
+    clearTimeout(timer.running);
+    const now = performance.now();
+    if (fresh) timer.due = now + timer.ms;
+    timer.running = !this.runs
+      ? undefined
+      : setTimeout(() => {
+        if (this.seat?.handled(timer.turn)) {
           this.happened(false);
           timer.turn = this.seat.send({ type: 'tick', timer: id });
-        }, timer.ms);
-    }
+        }
+        timer.due += timer.ms;
+        this.wind(id, timer.due <= performance.now()); // ticks missed are not made up for
+      }, Math.max(0, timer.due - now));
   }
 
   // ---- what the person does ---------------------------------------------------------------------------------------------
@@ -526,7 +545,7 @@ export function holdClient(instance: ClientInstance): () => void {
   const letGo = () => {
     if (entry.holds > 0) return;
     if (instances.get(name) !== entry) return instance.dispose();
-    instance.stand({ onScreen: false, engaged: false });
+    instance.stand({ onScreen: false });
     instances.delete(name);
     if (instance.snapshot().ended !== null) return instance.dispose(); // shown again, it starts again
     instances.set(name, entry);

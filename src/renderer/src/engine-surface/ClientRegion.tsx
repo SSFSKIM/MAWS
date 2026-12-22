@@ -51,7 +51,6 @@ export function ClientRegion({ site, node, children }: { site: Site; node: Clien
   const at = useRef({ x: 0, y: 0 });
   const covered = !useShown();
   const [near, setNear] = useState(true);
-  const [engaged, setEngaged] = useState(false);
 
   const measure = useCallback((own: boolean) => {
     const box = region.current?.getBoundingClientRect();
@@ -66,7 +65,7 @@ export function ClientRegion({ site, node, children }: { site: Site; node: Clien
     measure(false);
     return holdClient(instance);
   }, [instance, measure]);
-  useLayoutEffect(() => instance.stand({ onScreen: near && !covered, resting, engaged }), [instance, near, covered, resting, engaged]);
+  useLayoutEffect(() => instance.stand({ onScreen: near && !covered, resting }), [instance, near, covered, resting]);
   useLayoutEffect(() => instance.draw({ module, hash, props }), [instance, node, module, hash, props]);
   useLayoutEffect(() => {
     if (shown.tree === null) return;
@@ -87,20 +86,6 @@ export function ClientRegion({ site, node, children }: { site: Site; node: Clien
       seen.disconnect();
     };
   }, [measure]);
-
-  // the person is at it from a press on it, or the keyboard's coming, until they press elsewhere
-  useEffect(() => {
-    if (!engaged) return;
-    const elsewhere = (event: Event) => {
-      if (!region.current?.contains(event.target as Node)) setEngaged(false);
-    };
-    document.addEventListener('pointerdown', elsewhere, true);
-    document.addEventListener('focusin', elsewhere, true);
-    return () => {
-      document.removeEventListener('pointerdown', elsewhere, true);
-      document.removeEventListener('focusin', elsewhere, true);
-    };
-  }, [engaged]);
 
   // it listens for keys only once it runs, when the pane may have been given the keyboard already
   const waits = autoFocus === true && shown.keys;
@@ -147,9 +132,7 @@ export function ClientRegion({ site, node, children }: { site: Site; node: Clien
       aria-label={shown.keys ? `${plugin} ${key}` : undefined}
       role={shown.keys ? 'group' : undefined}
       style={style}
-      onFocus={() => setEngaged(true)}
       onPointerDown={(event) => {
-        setEngaged(true);
         if (ofIts(event.target) || !shown.pointer) return;
         region.current!.setPointerCapture?.(event.pointerId);
         tell('down', event, BUTTONS[event.button]);

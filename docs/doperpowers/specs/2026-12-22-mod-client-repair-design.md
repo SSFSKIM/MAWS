@@ -83,7 +83,8 @@ A mod's live drawing runs in a frame with `sandbox="allow-scripts"`, an opaque o
 As built (2026-12-22):
 
 - The mod's code runs in a worker inside that frame, not in the frame's document: a worker has no document to navigate, open windows or make images with, and no WebRTC, and it can be ended in the middle of a loop whichever process Chromium gave the frame. One frame serves all of a mod's drawings in a session, as the engine tells mod authors.
-- Its clock stops while it cannot be seen (a hidden window, off screen, a covered pane) and while the session rests. For a person who asked for less motion it runs only while they are at it (they pressed in it, or it has the keyboard), so a game still plays. The engine's types say timers run on; MAWS departs from that here on purpose, and a tick missed is not made up for.
+- Its clock stops while it cannot be seen (a hidden window, off screen, a covered pane) and while the session rests. Seen again, it draws at once, a tick that fell due meanwhile first, so that nothing out of date stands.
+- A person who asked for less motion does not stop it: the drawing is told (`isMotionReduced`) and its timers run on, as the engine's types say. MAWS cannot tell an animation from a countdown, and a countdown that stands still shows something false.
 - Leaving a pane does not end its drawings: the last eight stay as they were, still, for when it is shown again.
 
 ### U6. Themes, backdrop and sound (last)

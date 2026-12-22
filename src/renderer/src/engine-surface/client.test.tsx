@@ -359,24 +359,34 @@ describe('its clock', () => {
     hidden.mockRestore();
     act(() => void document.dispatchEvent(new Event('visibilitychange')));
     await later(1_000);
-    expect(ticks()).toBe(before + 10);
+    expect(ticks()).toBe(before + 11); // the one that fell due, and ten more
   });
 
-  it('for a person who asked for less motion runs only while they are at it', async () => {
-    motion.matches = true;
+  it('seen again, draws at once, with the tick that fell due meanwhile', async () => {
     await shows(live());
-    expect(sent('mount')[0]).toMatchObject({ still: true });
-    await draws(text('0'), { pointer: true });
+    await draws(text('0'));
+    await says({ type: 'timer', timer: 1, ms: 60_000 });
+    await says({ type: 'timer', timer: 2, ms: 3_600_000 });
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await later(90_000);
+    expect([ticks(), sent('render').length]).toEqual([0, 1]);
+    hidden.mockRestore();
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await later();
+    expect([sent('tick'), sent('render').length]).toEqual([[{ type: 'tick', id: idOf(), timer: 1 }], 2]);
+  });
+
+  it('runs on for a person who asked for less motion, and the drawing is told', async () => {
+    await shows(live());
+    await draws(text('0'));
     await says({ type: 'timer', timer: 1, ms: 100 });
+    motion.matches = true;
+    act(() => motion.listeners.forEach((heard) => heard()));
     await later(1_000);
-    expect(ticks()).toBe(0);
-    fireEvent.pointerDown(region(), { pointerId: 1 });
-    await later(1_000);
+    expect(sent('still')).toEqual([{ type: 'still', id: idOf(), on: true }]);
+    expect(sent('render'), 'called once more').toHaveLength(2);
     expect(ticks()).toBe(10);
-    fireEvent.pointerDown(document.body);
-    const before = ticks();
-    await later(1_000);
-    expect(ticks()).toBe(before);
   });
 
   it('rests with its session, keeping what it last drew; a press then starts the session and runs its handler', async () => {
