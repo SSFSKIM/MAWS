@@ -3296,9 +3296,13 @@ test('a press on a mod’s button reaches the mod and its band redraws (R2, pass
     await expect(pane.locator('.transcript-error[data-scope="plugin"]')).toContainText(['mods-probe: MODS_PROBE_PRESS 1']);
     const dir = join(userData, 'engine-host/journal', id);
     const presses = () => readdirSync(dir).filter((name) => name.endsWith('.jsonl')).flatMap((name) => readFileSync(join(dir, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { direction: string; frame: { request?: { subtype: string } } })).filter((r) => r.direction === 'out' && r.frame.request?.subtype === 'ui_press').map((r) => r.frame.request);
-    await expect.poll(presses).toEqual([{ subtype: 'ui_press', plugin: 'mods-probe', handle: 1, key: 'press', surface: 'desktop', client_id: 'maws-main' }]);
+    // named by MAWS anew at each press, which no recording can hold
+    const named = expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    await expect.poll(presses).toEqual([{ subtype: 'ui_press', plugin: 'mods-probe', handle: 1, key: 'press', press_id: named, surface: 'desktop', client_id: 'maws-main' }]);
   });
 });
+
+const MOD_CYAN = 'oklch(0.56 0.15 200)'; // a mod's `cyan` in the light theme: `--author-5` (engine-surface/color.ts)
 
 // R3 recorded answers over explicit disk history; no engine process or model turn runs in these tests.
 async function unfoldSeedWork(pane: ReturnType<Page['locator']>) {
@@ -3416,8 +3420,7 @@ test('R3 owner to-human draws every span as Markdown, folds the working record, 
     await expect(report.getByText('to human', { exact: false })).toBeVisible();
     const label = report.locator('[data-surface="text"]').filter({ hasText: 'to human' }).first();
     await expect(label).toHaveCSS('font-weight', '600');
-    const cyan = await label.evaluate((el) => { const probe = document.createElement('span'); probe.style.color = 'var(--term-ansi-cyan)'; el.appendChild(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; });
-    await expect(label).toHaveCSS('color', cyan);
+    await expect(label).toHaveCSS('color', MOD_CYAN);
     const bodies = report.locator('[data-surface="markdown"]');
     await expect(bodies).toHaveText(['First span.', 'Second span.', 'Which path?']);
     await expect(bodies.first().locator('[data-streamdown="strong"]')).toHaveText('span');
@@ -3805,7 +3808,7 @@ for (const { fixture, headers } of sittingReplays) test(`M3 owner sitting preser
     const labels = pane.locator('[data-surface="text"]').filter({ hasText: 'to human' });
     await expect(labels.first()).toHaveCSS('font-weight', '600');
     await expect(labels.first()).toContainText('●');
-    await expect(labels.first()).toHaveCSS('color', 'rgb(5, 152, 188)');
+    await expect(labels.first()).toHaveCSS('color', MOD_CYAN);
     const dir = join(userData, 'engine-host/journal', id);
     const asks = () => readdirSync(dir).filter((name) => name.endsWith('.jsonl')).flatMap((name) => readFileSync(join(dir, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { direction: string; frame: { request?: { subtype: string; component: string; instance_id: string; props: { text: string; isFirstOfReply: boolean } } } })).filter((r) => r.direction === 'out' && r.frame.request?.subtype === 'ui_render' && r.frame.request.component === 'AssistantMessage').map((r) => r.frame.request!);
     await expect.poll(() => new Set(asks().map((a) => a.instance_id)).size).toBe(3);

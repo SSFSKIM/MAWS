@@ -80,13 +80,16 @@ function sameControl(recorded: Frame, written: Frame): boolean {
   return recorded.type === 'control_request' && written.type === 'control_request' && (recorded as ControlRequest).request.subtype === (written as ControlRequest).request.subtype;
 }
 
+// A press's `press_id` is minted anew for each press (the mod client repair's U4), as an envelope's id is.
+const unnamedPress = (request: Frame): Frame => (request.subtype === 'ui_press' ? Object.fromEntries(Object.entries(request).filter(([key]) => key !== 'press_id')) : request);
+
 // Control request payloads match structurally after recorded ids are translated to this run's ids. Only the request's
-// freshly minted envelope id is excluded. Responses retain the existing id/behavior contract. Optional undefined properties do not travel over JSON stdin.
+// freshly minted envelope id and a press's name are excluded. Responses retain the existing id/behavior contract. Optional undefined properties do not travel over JSON stdin.
 function matches(recorded: Frame, written: Frame, idMap: ReadonlyMap<string, string> = new Map()): boolean {
   if (recorded.type !== written.type) return false;
   if (recorded.type === 'control_request') {
-    const asked = rewriteIds((recorded as ControlRequest).request, idMap);
-    const now = JSON.parse(JSON.stringify((written as ControlRequest).request));
+    const asked = unnamedPress(rewriteIds((recorded as ControlRequest).request, idMap) as Frame);
+    const now = unnamedPress(JSON.parse(JSON.stringify((written as ControlRequest).request)));
     return isDeepStrictEqual(asked, now) || isDeepStrictEqual(asked, withheldRequest(now)); // a journal holds no typed text (the mod client repair's U2)
   }
   if (recorded.type === 'control_response') {
