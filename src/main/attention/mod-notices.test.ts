@@ -26,7 +26,7 @@ function rig({ held = [] as SurfaceNotification[], claims = (): boolean | null =
   const claimed: string[] = [];
   const banners: { request: NotifyRequest; fire(event: NotifyEvent): void; close: ReturnType<typeof vi.fn> }[] = [];
   const state = { focused: false, viewing: false, settings: SETTINGS_DEFAULTS_V21, supported: true };
-  const emit = vi.fn((..._args: unknown[]) => true);
+  const emit = vi.fn<(...args: unknown[]) => boolean>(() => true);
   const navigate = vi.fn();
   const focus = vi.fn();
   const notices = startModNotices({

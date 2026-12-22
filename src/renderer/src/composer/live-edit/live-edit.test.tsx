@@ -41,7 +41,7 @@ async function mount(mod: Mod | null, { doc = null as ComposerDoc | null, delay 
     invoke: vi.fn(async (name: string, input: Box & { by: string }) => {
       if (name === 'session.history.list') return { ok: true, value: { entries: [] } };
       if (name !== 'session.ui.draftEdit') return { ok: false, error: { code: 'internal', message: 'no' } };
-      told.push(input);
+      told.push({ ...input });
       const after = { text: input.text, cursor: input.cursor };
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
       const answer = { ...after, ...(input.by === 'person' ? mod?.(box, after) : {}) };

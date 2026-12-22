@@ -78,6 +78,13 @@ describe('the composer’s plugin sites (R2)', () => {
     expect(container.querySelector('[data-plugin-hint]')).toBeNull();
   });
 
+  it('the hint a hook gave ends with what it put after it (`tail`), on one line', async () => {
+    fake = fakeClient({ 'session.ui.render': () => ({ tree: { type: 'engine', ref: 0 }, props: { hint: 'esc to\n stop', tail: 'g-tail' }, rewritten: true, hooked: true }) });
+    attach();
+    render(<PluginHint appSessionId={ID} isDraft={false} isWorking={false} />);
+    expect((await screen.findByLabelText('Plugin hint')).textContent).toBe('esc to stop g-tail');
+  });
+
   it('give the working label a plugin’s text only while a turn works', async () => {
     fake = fakeClient({ 'session.ui.render': (input: { component: string }) => ANSWERS[input.component] ?? ENGINE });
     attach();

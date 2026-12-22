@@ -40,6 +40,7 @@ export function useCommandDrawings(appSessionId: AppSessionId | null, names: rea
   return useSurfaceAnswers(useShallow((s) => (appSessionId === null ? [] : names.map((name) => answerAt(s, addressOf(appSessionId, name), NO_PROPS)))));
 }
 
+const SIZED = new Set(['size', 'wrap', 'maxLines']); // what would change the row's one line
 const STYLED = new Set(['Box', 'Text', 'div', 'span', 'b']);
 // A row is one line of words: a Box's children run on along it, and a picture, a control or a frame has no place there.
 function wordsOf(node: SurfaceNode): SurfaceNode[] {
@@ -48,7 +49,7 @@ function wordsOf(node: SurfaceNode): SurfaceNode[] {
   if (!STYLED.has(node.type) || !('children' in node) || !('props' in node)) return [];
   const children = node.children!.flatMap(wordsOf);
   if (node.type === 'Box' || node.type === 'div') return children;
-  const { size: _size, wrap: _wrap, maxLines: _maxLines, ...props } = node.props as Record<string, string | number | boolean>;
+  const props = Object.fromEntries(Object.entries(node.props as Record<string, string | number | boolean>).filter(([name]) => !SIZED.has(name)));
   return [{ type: 'Text', props, children }];
 }
 const spelled = (node: SurfaceNode): string => (typeof node === 'string' ? node : 'children' in node ? (node.children ?? []).map(spelled).join('') : '');

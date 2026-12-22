@@ -25,8 +25,7 @@ export function besideCells(tree: SurfaceNode): SurfaceNode[] {
     if (typeof node === 'string' || !('children' in node) || node.children === undefined) return node;
     const children = node.children.map(plain);
     if (node.type !== 'Text' || node.props.size === undefined) return { ...node, children } as SurfaceNode;
-    const { size: _size, ...props } = node.props;
-    return { ...node, props, children };
+    return { ...node, props: Object.fromEntries(Object.entries(node.props).filter(([name]) => name !== 'size')), children };
   };
   const cells = typeof tree !== 'string' && (tree.type === 'Box' || tree.type === 'fragment') ? tree.children : [tree];
   return cells.map((cell) => ({ type: 'Box', props: { mono: true, flexShrink: 0 }, children: [plain(cell)] }));
