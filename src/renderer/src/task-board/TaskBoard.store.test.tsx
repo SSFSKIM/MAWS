@@ -12,7 +12,7 @@ import { PRESS_ENDS, PRESS_REFUSALS, type PressFate, type StorePressView } from 
 import type { AttachedFileLoad, LinkedCopyLoad } from '@shared/attached-files/host';
 import type { PartCopy } from '@shared/store-host/host';
 import { boardOfCopy } from '@shared/task-board/copied';
-import { commentLine, doneLine } from '@shared/task-board/lines';
+import { commentLine, doneLine, undeferLine } from '@shared/task-board/lines';
 import { setNamesDeferral, setTakesReopen, type BoardActLine, type BoardActResult, type BoardFile, type BoardLink, type BoardRead, type BoardTask } from '@shared/task-board/model';
 import { taskKey } from '@shared/task-board/presses';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
@@ -523,6 +523,120 @@ describe('Later and Defer from a copy (S14; clause 7)', () => {
     await settle();
     expect(notes().map((note) => note.textContent)).toContainEqual(expect.stringContaining('Not applied: the task’s deferral changed before your Move to Open arrived. Look at it again, then choose Move to Open.'));
     expect(card().querySelector('[data-task-deferred]')!.textContent).toContain('after the holidays');
+  });
+
+  // H8 (T7): two presses made on one copy name the same deferral, so the second would lose to the first; the owner's
+  // later decision is made by taking the first back
+  describe('while a Defer or a Move to Open is out', () => {
+    const open: BoardTask = { ...deferred, deferred: null };
+    const onT4 = (task: () => BoardTask, host: FixtureStoreBoardHost) =>
+      mount(() => [copiedPart(STUDIO, [recordOf(T7_STUDIO), recordOf(task())], host, 12), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't4' } });
+    const deferOn = async (day: string | null) => {
+      await userEvent.click(button('Defer')!);
+      if (day === null) await userEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'No date' }));
+      else {
+        await userEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Pick a date…' }));
+        fireEvent.change(screen.getByLabelText('The day it comes back'), { target: { value: day } });
+        await userEvent.click(within(screen.getByRole('menu')).getByRole('button', { name: 'Defer' }));
+      }
+      await settle();
+    };
+    const offered = () => ['Defer', 'Move to Open'].filter((name) => button(name) !== null);
+    const others = () => ['Decline', 'Comment', 'Done'].filter((name) => button(name) === null);
+
+    it('offers no second Defer, waiting, handed and applied, until the copy shows the first; every other act stays', async () => {
+      wide();
+      const host = storeBoardHost({ takesDefer: true });
+      let t4 = open;
+      onT4(() => t4, host);
+      expect(offered()).toEqual(['Defer']);
+      await deferOn('2099-12-07');
+      expect(offered()).toEqual([]);
+      expect(others()).toEqual([]);
+      const { key, recorded } = host.fixture.presses[0]!;
+      act(() => host.fixture.summary({ key, kind: 'task', record: 't4', recorded: recorded!, state: 'handed', parts: 0 }));
+      await settle();
+      expect(offered()).toEqual([]);
+      act(() => host.fixture.fate(receipt(host, 0, { verdict: 'applied', task: 't4', revision: t4.revision, state: 'open', outcome: 't4.1', told: 'now' })));
+      await settle();
+      expect(card().querySelector('[data-task-press-standing]')!.textContent).toBe('Applied on studio · updating');
+      expect(offered()).toEqual([]);
+      const outcome = { key: 't4.1', seq: 7, kind: 'comment' as const, at: ago(1000), revision: t4.revision, text: '', wake: false, shown: null, send: null, endedLine: null, deferred: { until: '2099-12-07' } };
+      t4 = { ...deferred, deferred: { ...deferred.deferred!, until: '2099-12-07' }, outcomes: [...deferred.outcomes, outcome] };
+      await settle();
+      expect(offered()).toEqual(['Defer', 'Move to Open']);
+      expect(host.pressed).toHaveLength(1);
+    });
+
+    it('offers neither where the arrival of the first is not known', async () => {
+      wide();
+      const host = storeBoardHost({ takesDefer: true, outcome: () => ({ unknown: 'press-lost', retry: () => new Promise(() => {}) }) });
+      onT4(() => deferred, host);
+      await deferOn(null);
+      expect(card().querySelector('[data-task-press-is="unknown"]')).not.toBeNull();
+      expect(offered()).toEqual([]);
+    });
+
+    it('offers no Move to Open after a Defer, and no Defer after a Move to Open; both again once the first is not applied', async () => {
+      wide();
+      const host = storeBoardHost({ takesDefer: true });
+      onT4(() => deferred, host);
+      expect(offered()).toEqual(['Defer', 'Move to Open']);
+      await deferOn(null);
+      expect(offered()).toEqual([]);
+      act(() => host.fixture.fate(receipt(host, 0, { verdict: 'stale', task: 't4', revision: deferred.revision, state: 'open' })));
+      await settle();
+      expect(offered()).toEqual(['Defer', 'Move to Open']);
+      await pressAct('Move to Open');
+      expect(offered()).toEqual([]);
+      expect(others()).toEqual([]);
+      act(() => host.fixture.fate(receipt(host, 1, { verdict: 'applied', task: 't4', revision: deferred.revision, state: 'open' })));
+      await settle();
+      expect(offered(), 'applied, the copy still deferred').toEqual([]);
+    });
+
+    it('withholds both on a page that did not press, from the press its host shows, its line held or not yet read; and for no other act’s', async () => {
+      wide();
+      const host = storeBoardHost({ takesDefer: true });
+      onT4(() => deferred, host);
+      const shown = (key: string, lines: BoardActLine[] | null) => host.fixture.summary({ key, kind: 'task', record: 't4', recorded: ago(1000), state: 'waiting', parts: 0 }, lines);
+      act(() => shown('press-a', null));
+      await settle();
+      expect(offered()).toEqual([]);
+      const key = '00000000-0000-4000-8000-0000000000ee';
+      act(() => shown('press-a', [commentLine({ key, task: 't4', text: 'which domain?', wake: null })]));
+      await settle();
+      expect(offered()).toEqual(['Defer', 'Move to Open']);
+      act(() => shown('press-b', [undeferLine({ key, task: 't4', deferral: 't4.1' })]));
+      await settle();
+      expect(offered()).toEqual([]);
+    });
+
+    it('Take back gives the Defer’s note and day back, and the new Defer goes in its place', async () => {
+      wide();
+      const host = storeBoardHost({ takesDefer: true });
+      onT4(() => open, host);
+      type('after the release');
+      await deferOn('2099-12-07');
+      expect(field().value).toBe('');
+      await pressAct('Take back');
+      expect(field().value).toBe('after the release');
+      expect(notes()).toEqual([]);
+      await userEvent.click(button('Defer')!);
+      await userEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Pick a date…' }));
+      expect((screen.getByLabelText('The day it comes back') as HTMLInputElement).value).toBe('2099-12-07');
+      await userEvent.keyboard('{Escape}');
+      await deferOn('2099-12-11');
+      expect(host.pressed.map((line) => (line.act === 'defer' ? [line.text, line.until, line.deferral] : line.act))).toEqual([
+        ['after the release', '2099-12-07', null],
+        ['after the release', '2099-12-11', null],
+      ]);
+      act(() => host.fixture.cancel(host.fixture.presses[1]!.key));
+      await settle();
+      await userEvent.click(button('Defer')!);
+      await userEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Pick a date…' }));
+      expect((screen.getByLabelText('The day it comes back') as HTMLInputElement).value, 'the last one taken back').toBe('2099-12-11');
+    });
   });
 
   it('says an applied Move to Open on the card until a copy clears the deferral, at the revision the receipt names', async () => {
