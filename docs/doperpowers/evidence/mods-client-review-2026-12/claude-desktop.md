@@ -1,8 +1,33 @@
 # Claude Desktop 19.39161.4 as a client for Claude Code mods
 
-Evidence kind: read in code only (readable source of build `app-19.39161.4`); nothing here was seen running. Rows marked *(inferred)* follow from code but no single line states them.
+Evidence kind: read in code (readable source of build `app-19.39161.4`), except section 0, which was seen running. Rows marked *(inferred)* follow from code but no single line states them.
 
 File keys: `MP/x` = `main-process/index.chunk-x.js`; `W/x` = `web/app/v1/x*.js`. `W/c2719` = `c2719cf1b-DN2BHMsB.js` (drawing), `W/c95e4` = `c95e4d2cf-D8lqvMI-.js` (sites and mounts), `W/c4143` = `c4143eb19-ndSVGdT5.js` (protocol, store, tree check), `W/c9c43` = `c9c435469-B40VOv2b.js` (cloud and Remote Control bridge), `W/c3bdf` = `c3bdfa84c-B2bqAhK-.js` (backdrop), `W/ce9e6` = `ce9e6e377-Dt7n_zsg.js` (theme sound), `W/cc20d` = `cc20d4321-BOnTsR6S.js` (transcript parser).
+
+## 0. Seen running, 2026-12-22
+
+One session in a scratch folder holding the test mods, commands only, no model call, archived afterwards. Light theme, 2000 px window.
+
+| Check | Result |
+|---|---|
+| `/g-text` ([shot](shots/desktop-text.jpg)) | Sizes, weights, mono, theme names, hex and rgb text and backgrounds, two-line limit, cut end, right-to-left: all drawn. Pale hex colours come out darker, so they stay readable |
+| `/g-layout` ([shot](shots/desktop-layout.jpg)) | Named gaps, percent bar, borders, absolute card, blur, mono art, sideways scroll: all drawn |
+| `/g-controls` ([shot](shots/desktop-controls.jpg)) | Card button, `/` and `1` hotkey marks, four-line field, progress bars drawn. Progress without a value is "Running…" in words |
+| `/g-media` ([shot](shots/desktop-media.jpg)) | `Client` counter runs; code numbered from 40; diff; table; both Svg. The picture shows its words, because the test's PNG was damaged (since repaired) |
+| Band | drawn, with room between its parts |
+| Beside the message box | drawn for another installed mod; the test mod's own was not shown, since one mod holds the place |
+| Hint `tail` | on its own line under the message box |
+| `/g-place` | the row is drawn in the conversation |
+| `/c-status` | "g-calls pinned status from g-calls" in the line under the message box; with the panel open there is only "+1", which opens a list |
+| `/c-theme`, `/c-untheme` ([shot](shots/desktop-theme.jpg)) | The whole app takes the colours, sidebar and panel included; the backdrop is behind the conversation only. Nothing on the page says which mod did it |
+| `/c-widget` | "isPlaced: true", seated in the dock with `placement=dock` |
+| `/c-full` | takes the conversation's place, with a "show session" button |
+| Several panes | one tab for all mods, a second row of tabs inside it |
+| `/f-throw` ([shot](shots/desktop-failed-mod.jpg)) | "Nothing to show yet. g-faulty has not drawn in this pane." No reason |
+| Right-click a message ([shot](shots/desktop-menu-row.jpg)) | the mod's row with its second line; picking it reaches the mod |
+| Slash menu | the mod's drawn row, then the command's plain name, then a "Plugin" badge |
+| `/c-notify` | `{"isSent":false,"reason":"no-surface"}`: no notification, although the code to show one exists |
+| `/g-mask`: a field redrawn as dots, `correct-horse` typed | 90 ms a key: kept `crect-horse` ([shot](shots/desktop-masked-field.jpg)). 200 ms a key: correct. The whole word sent at once: correct |
 
 ## 1. Attach and lifecycle
 

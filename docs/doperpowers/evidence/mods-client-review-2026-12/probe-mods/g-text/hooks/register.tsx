@@ -63,7 +63,7 @@ export const register: Register = on => {
   })
   on('ui.render', { component: 'Pane', requestId: 'g-media' }, ($, e) => {
     const t = $.ui.resolve(e) as any; const { Box, Text, Code, Markdown, Svg, Image, Client } = t
-    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DwHwyBNBAw/GcAAEfDBfsX0JdBAAAAAElFTkSuQmCC'
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGM4UxHz//9/BiAGsgBBhAk7NgO7ZQAAAABJRU5ErkJggg=='
     return <Box flexDirection="column" gap={1}>
       <Text>Client:</Text>
       <Client key="counter" module="./counter.tsx" props={{ start: 3 }} width={40} height={4} />
