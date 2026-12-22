@@ -102,7 +102,7 @@ import { baseUrlFrom, ClaudeUsageControl } from './usage/claude-usage-control'; 
 import { shell } from 'electron';
 // C8c end
 // C10 start (emit comes with C3's imports, shell with C8c's)
-import { captureShellEnvironment } from '@shared/host/shell-env';
+import { captureShellEnvironment, SHELL_START_TIMEOUT_MS } from '@shared/host/shell-env';
 // C10 end
 // C11 start
 // (electron's `shell` comes with C8c's imports above, `onEmitted` with C7's)
@@ -718,7 +718,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // The engine's environment (the login-shell capture): main's gcloud lookup reads its PATH (mawsd captures its own for
   // the spine's launches, the checkouts' scm and Send to's gws).
   const home = app.getPath('home');
-  const engineEnv = captureShellEnvironment();
+  const engineEnv = captureShellEnvironment({ timeoutMs: SHELL_START_TIMEOUT_MS });
   // P5 O3-C (docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, Interfaces §D); P5 O3-D M5b: the spine is
   // `mawsd`'s; main holds of it only its view through main's mirror, the one way the code that stays in the app reads the
   // spine (the notifier, the quit guard, the chat panels, the interest report, the browser, the export authors, the org

@@ -115,7 +115,7 @@ import { BrowserRefused, type BrowserFeed } from '@shared/browser/screencast'; /
 import { eventNews, idleCollector, type Collect, type HeapSize } from '@shared/host/idle-collect';
 import { makePrivateDirectory, clearSocketPath } from '@shared/host/private-listen';
 import { PrivatePathError } from '@shared/host/private-path';
-import { captureShellEnvironment } from '@shared/host/shell-env';
+import { captureShellEnvironment, SHELL_START_TIMEOUT_MS } from '@shared/host/shell-env';
 import { writeToken } from '@shared/host/socket-host';
 import { CLOSE_GRACE_MS } from '@shared/host/socket-port';
 import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
@@ -552,7 +552,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       browserSocketPath: (appSessionId) => (cua === null ? null : daemonCuaSocketPath(cuaDir, appSessionId)),
       appBundles: () => front.appBundles(), // UX wave U6e: MAWS's own folders, as the apps told them (decision 8)
       trash: (path) => trashPath(path, { platform, home: homedir(), env }), // D10: mawsd's own move into the user's trash
-      engineEnv: captureShellEnvironment({ cache: false }), // one capture per load
+      engineEnv: captureShellEnvironment({ cache: false, timeoutMs: SHELL_START_TIMEOUT_MS }), // one capture per load
       env,
       packaged,
       appPath: join(dirname(options.modules.self), '..', '..'),

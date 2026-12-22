@@ -1021,6 +1021,37 @@ describe('the side column’s first read of a profile', () => {
 
 // UX wave U7b (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, Interfaces §F "At hydration"
 // and §G): the page under its own key, written while a page is open and deleted when none is.
+// The build before spaces keeps what a session's column last showed after its last side tab is closed, with no list left
+describe('a column with no tabs left, at the first start', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    running.splice(0).forEach((stop) => stop());
+    vi.useRealTimers();
+  });
+  const left = {
+    [`panel.${A}`]: { tabs: [{ id: 'files:1', toolId: 'files', pinned: false }], activeTabId: 'files:1' },
+    'panelTools.surfaces': { version: 2, stacks: { [A]: ['files:1'], [B]: [], [C]: ['files:closed'] }, pinnedTools: [], contexts: {} },
+  };
+
+  it('stays as it was, and the next launch finds nothing to change', async () => {
+    const file = await ours(left);
+    const again = over(file);
+    await again.hydrate();
+    expect(again.sets()).toEqual([]);
+    expect(again.store.getState().panelSurfaces.stacks).toEqual({ [A]: ['files:1'], [B]: [], [C]: ['files:closed'] });
+    expect(sideGroups(again.store.getState(), B).hidden).toBe(true);
+  });
+
+  it('goes with a session that is gone, all of it at once', async () => {
+    const known = (id: AppSessionId) => id !== B;
+    const file = await ours(left, known);
+    expect(JSON.stringify(file)).not.toContain(B);
+    const again = over(file);
+    await again.hydrate(known);
+    expect(again.sets()).toEqual([]);
+  });
+});
+
 describe('the page’s key', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => {
