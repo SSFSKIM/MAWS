@@ -158,6 +158,7 @@ export function TabOutlet({ space, tab, place }: { space: SpaceKey; tab: TabRef;
   const bodies = useContext(BodiesContext);
   const slot = useRef<HTMLDivElement>(null);
   const identity = identityOf(space, tab);
+  const shown = usePlaceShown(place);
   useLayoutEffect(() => {
     if (bodies === null || slot.current === null) return;
     const host = bodies.hostOf(identity);
@@ -176,7 +177,7 @@ export function TabOutlet({ space, tab, place }: { space: SpaceKey; tab: TabRef;
       if (bodies !== null && element?.firstElementChild) bodies.park(element.firstElementChild as HTMLElement);
     };
   }, [bodies]);
-  if (bodies === null) return <TabBody key={identity} space={space} tab={tab} place={place} shown />;
+  if (bodies === null) return <TabBody key={identity} space={space} tab={tab} place={place} shown={shown} />;
   return <div ref={slot} data-tab-outlet className="h-full min-h-0 min-w-0" />;
 }
 

@@ -2225,8 +2225,7 @@ async function moveSideTabByKeys(page: Page, name: string, to: 'below' | 'above'
   const item = page.getByRole('menuitem', { name: to === 'below' ? 'Move below' : 'Move above', exact: true });
   await expect(item).toBeVisible();
   await expect(page.getByRole('menuitem', { name: to === 'below' ? 'Move above' : 'Move below', exact: true }), 'a tab moves only to the other group').toHaveCount(0);
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('menuitem', { name: 'Move to main space', exact: true }), 'the menu’s first item').toBeFocused();
+  await expect(page.getByRole('menuitem', { name: 'Move to main space', exact: true }), 'the menu opened by keys focuses its first item').toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(item).toBeFocused();
   await page.keyboard.press('Enter');
