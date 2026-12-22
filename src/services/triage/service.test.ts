@@ -40,6 +40,7 @@ const start = () => {
     register: ((name: string, handler: (input: never) => unknown) => void handlers.set(name, handler)) as never,
     emit: ((_: string, { entry }: EventPayload<'triage.changed'>) => (changes.push(entry), true)) as never,
     generation: () => generation, capable: () => capable,
+    terminalMod: { status: async () => ({ state: 'off', folder: '/skills' }), set: async (on) => ({ state: on ? 'on' : 'off', folder: '/skills' }) },
     onReady: (listener) => { tellReady = listener; return () => {}; },
   });
 };

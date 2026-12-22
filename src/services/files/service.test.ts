@@ -4712,11 +4712,15 @@ describe('files service: the folders the record’s two facts name', () => {
     const own = join(p.base, 'MAWS', '2026-12-22-a2b7');
     mkdirSync(own, { recursive: true });
     writeFileSync(join(own, 'notes.md'), 'mine\n');
-    records.set(A, { directory: own, additionalDirectories: [], worktree: null });
-    const svc = service({ homes: HOMES });
-    expect((await svc.read({ appSessionId: A, path: join(own, 'notes.md') })).content).toBe('mine\n');
-    await expect(rootNames(svc, true)).rejects.toThrow(OUT);
-    await expect(svc.read({ appSessionId: A, path: join(own, 'notes.md') }, UNCLAIMED)).rejects.toThrow(OUT);
+    const svc = service({ homes: () => [p.base] });
+    // its folder; the parent that holds every chat's; both, beside a folder a remote caller does reach
+    for (const directories of [[own], [join(p.base, 'MAWS')], [own, join(p.base, 'MAWS'), p.other]]) {
+      records.set(A, { directory: directories[0]!, additionalDirectories: directories.slice(1), worktree: null });
+      expect((await svc.read({ appSessionId: A, path: join(own, 'notes.md') })).content).toBe('mine\n');
+      if (directories.includes(p.other)) expect(await rootNames(svc, true)).toEqual([p.other]);
+      else await expect(rootNames(svc, true)).rejects.toThrow(OUT);
+      await expect(svc.read({ appSessionId: A, path: join(own, 'notes.md') }, UNCLAIMED)).rejects.toThrow(OUT);
+    }
   });
 
   it.each(ADMISSION_CASES)('reads under a fact’s folder only where the table admits it: %s', async (_name, make) => {

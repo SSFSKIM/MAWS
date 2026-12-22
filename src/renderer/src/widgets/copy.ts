@@ -29,6 +29,8 @@ export const WIDGET_TITLE: Record<WidgetCommandName, string> = {
   status: 'Status',
   compact: 'Compact',
   context: 'Context',
+  complete: 'Complete', // the attention sidebar
+  snooze: 'Snooze',
   rename: 'Rename',
   resume: 'Resume session', // P2-D: the chooser's name
   export: 'Export',

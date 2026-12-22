@@ -138,7 +138,7 @@ describe('where a session is grouped, and who shows it', () => {
   });
 
   it('gives the chats with no project a group of their own', () => {
-    hold([{ name: 'chat', projectId: null, directory: '/Users/ann/MAWS/2026-12-22-ab2c' }]);
+    hold([{ name: 'chat', projectId: null, directory: '/Users/alice/MAWS/2026-12-22-ab2c' }]);
     expect(listing('chat')).toMatchObject({ group: CHATS, inAttention: true, inProject: true });
   });
 

@@ -17,7 +17,7 @@ export type TrustEntries = Record<string, { hasTrustDialogAccepted?: boolean }>;
 
 const TORN_READ_RETRY_MS = 50;
 
-export function homeOf(env: NodeJS.ProcessEnv): string {
+function homeOf(env: NodeJS.ProcessEnv): string {
   return env.HOME || homedir();
 }
 
