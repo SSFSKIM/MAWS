@@ -20,10 +20,10 @@ const memberFrame = (session: string, fields: Record<string, unknown> = {}): Rec
 
 /**
  * One start of the endpoint's members on a machine: the engine host's live rows (`live`, engine session to app session;
- * `away`, it does not answer), the listings at the hub (`listed`), and the joins kept on disk (`joins`, shared across
+ * `away`, it does not answer; `withdrawing`, what every withdrawal waits for), the listings at the hub (`listed`), and the joins kept on disk (`joins`, shared across
  * starts as the state directory is).
  */
-function start(disk: { joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { live?: Record<string, string>; away?: boolean; bindingsReady?: boolean; bound?: Record<string, { appSessionId: string; engineSessionId: string }>; get?: () => Promise<{ t: 'res'; id: string; ok: false; error: { code: 'internal'; message: string } }> } = {}) {
+function start(disk: { joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { live?: Record<string, string>; away?: boolean; withdrawing?: Promise<void>; bindingsReady?: boolean; bound?: Record<string, { appSessionId: string; engineSessionId: string }>; get?: () => Promise<{ t: 'res'; id: string; ok: false; error: { code: 'internal'; message: string } }> } = {}) {
   const asked: string[] = [];
   const withdrawn: string[] = [];
   const members = new Members({
@@ -37,6 +37,7 @@ function start(disk: { joins: Record<string, string> | null; listed: Map<string,
     listings: {
       report: async (report) => void disk.listed.set(report.session, report),
       gone: async (session) => {
+        await machine.withdrawing;
         if (disk.listed.delete(session)) withdrawn.push(session);
       },
     },
@@ -260,6 +261,60 @@ describe('a member held early at `restated` (the engine host not answering at st
       expect(after.members.appSessionId(ENG)).toBe(APP);
       expect(after.withdrawn).toEqual([OTHER]);
       expect([...disk.listed.keys()]).toEqual([APP]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves `linked()` false, `done` untold, until the last listing it deferred is withdrawn (MAWS #1098)', async () => {
+    vi.useFakeTimers();
+    try {
+      const disk = freshDisk();
+      const before = start(disk, { live: { [ENG]: APP } });
+      await before.members.member(memberFrame(ENG, { state: 'idle' }));
+      disk.listed.set(OTHER, { session: OTHER, project: P, lane: 'B', state: 'idle', title: 'left while away', owners: ['m-owner'] });
+      let release!: () => void;
+      const withdrawing = new Promise<void>((resolve) => (release = resolve));
+      const after = start(disk, { away: true, withdrawing });
+      const told: string[] = [];
+      after.members.onSeen((what) => void (what === 'opened' || what === 'done' || what === 'ended' ? told.push(what) : null));
+      after.members.welcome();
+      await after.members.member(memberFrame(ENG)); // held early
+      await after.members.restated();
+      expect(after.members.linked()).toBe(false);
+      await vi.advanceTimersByTimeAsync(EARLY_HOLD_MS);
+      expect(after.members.appSessionId(ENG)).toBe(APP);
+      expect(after.members.linked(), 'the hold is over, the withdrawal is not').toBe(false);
+      expect(told).toEqual(['opened']);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(after.withdrawn).toEqual([OTHER]);
+      expect(after.members.linked()).toBe(true);
+      expect(told).toEqual(['opened', 'done']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a link that ends while a deferred listing is withdrawn is not linked by that withdrawal (MAWS #1098)', async () => {
+    vi.useFakeTimers();
+    try {
+      const disk = freshDisk();
+      disk.listed.set(OTHER, { session: OTHER, project: P, lane: 'B', state: 'idle', title: 'left while away', owners: ['m-owner'] });
+      let release!: () => void;
+      const withdrawing = new Promise<void>((resolve) => (release = resolve));
+      const { members } = start(disk, { away: true, withdrawing });
+      members.welcome();
+      await members.member(memberFrame(ENG)); // held early
+      await members.restated();
+      await vi.advanceTimersByTimeAsync(EARLY_HOLD_MS); // the withdrawal begun
+      members.stop();
+      members.welcome(); // the next link's, its restatement open
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(members.linked()).toBe(false);
+      await members.restated();
+      expect(members.linked()).toBe(true);
     } finally {
       vi.useRealTimers();
     }

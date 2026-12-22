@@ -275,7 +275,7 @@ const recordSaysOf = (record: Record<string, unknown>): RecordSays => {
  * Fleet View FV2 (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md, M2's `watch`): what `onSeen` tells.
  * `frame`, a member frame taken that differs from the one held; `gone`, a session no longer held; `joined`, a lane B
  * session joined to its app session; `ended`, sminos's link ended; `opened`, a restatement opened; `done`, that
- * restatement closed, the last member it left out withdrawn, on the link it opened on.
+ * restatement closed, the last member it left out withdrawn (one it deferred included, MAWS #1098), on the link it opened on.
  */
 export type SeenWhat = 'frame' | 'gone' | 'joined' | 'ended' | 'opened' | 'done';
 
@@ -345,8 +345,12 @@ export class Members implements RecordSource, CheckoutSource {
   #hostLinks = 0;
   /** C6.3 (V21): the listings held across a restart for a sheet that still waits, each with its engine session. */
   readonly #kept = new Map<string, string>();
-  /** The hosted store's H4 (QS9): a restatement opened on the link still held is done (`linked()`). */
+  /** The hosted store's H4 (QS9): a restatement opened on the link still held is done, and what it deferred judged (`linked()`). */
   #linked = false;
+  /** MAWS #1098: the restatement of the link still held has closed, whatever it deferred. */
+  #restated = false;
+  /** MAWS #1098: the judgments of deferred listings under way on the link still held, whose withdrawals `linked()` waits for. */
+  #judging = 0;
 
   constructor(ctx: MembersContext) {
     this.#ctx = ctx;
@@ -359,8 +363,7 @@ export class Members implements RecordSource, CheckoutSource {
     this.#unrestated = new Set([...this.#members.keys(), ...this.#pins.held()]);
     this.#unreported = new Set(this.#ctx.listed());
     this.#deferred.clear(); // MAWS #974: the new restatement judges them again
-    this.#links += 1;
-    this.#linked = false;
+    this.#unlink();
     this.#see('opened');
   }
 
@@ -389,16 +392,32 @@ export class Members implements RecordSource, CheckoutSource {
       }
       await this.#withdraw(listing);
     }
-    if (link !== null && link === this.#links) {
-      this.#linked = true;
-      this.#see('done');
-    }
+    if (link === null || link !== this.#links) return;
+    this.#restated = true;
+    this.#whole();
+  }
+
+  /** MAWS #1098: linked, and `done` told, once the link's restatement closed and no listing it deferred is still to be judged or withdrawn. */
+  #whole(): void {
+    if (this.#linked || !this.#restated || this.#deferred.size > 0 || this.#judging > 0) return;
+    this.#linked = true;
+    this.#see('done');
+  }
+
+  /** The link opened or ended: nothing begun on the last one makes this one linked. */
+  #unlink(): void {
+    this.#links += 1;
+    this.#linked = false;
+    this.#restated = false;
+    this.#judging = 0;
   }
 
   /**
    * The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS9): true from the end of a
    * restatement opened on the link still held, false from a link's end or a restatement's opening, the moments `onSeen`
    * tells. While it is false the records held are what a link left behind, and prove nothing of a session turned private.
+   * MAWS #1098: a link ends as a newer connection replaces it (link.ts), not at the newer one's welcome; and a
+   * restatement that deferred a listing ends once that listing is judged, and withdrawn where nothing reports it.
    */
   linked(): boolean {
     return this.#linked;
@@ -409,10 +428,15 @@ export class Members implements RecordSource, CheckoutSource {
     if (this.#deferred.size === 0 || this.#pins.anyEarly) return;
     const listings = [...this.#deferred];
     this.#deferred.clear();
+    const link = this.#links;
+    this.#judging += 1; // a judgment that throws leaves it so: not linked until the next restatement, as `restated` failing
     for (const listing of listings) {
       if (this.#listedBy(listing) || (await this.#holdsKept(listing))) continue;
       await this.#withdraw(listing);
     }
+    if (link !== this.#links) return;
+    this.#judging -= 1;
+    this.#whole();
   }
 
   /**
@@ -1039,13 +1063,12 @@ export class Members implements RecordSource, CheckoutSource {
     return this.projectOfCheckout(path) !== null;
   }
 
-  /** The connection ended (or the endpoint stops): a restatement it left unfinished withdraws nothing. */
+  /** The connection ended or was replaced (or the endpoint stops): a restatement it left unfinished withdraws nothing. */
   stop(): void {
     this.#unrestated = null;
     this.#unreported = null;
     this.#deferred.clear(); // MAWS #974: what it deferred is the unfinished restatement's
-    this.#links += 1;
-    this.#linked = false;
+    this.#unlink();
     this.#see('ended');
   }
 
