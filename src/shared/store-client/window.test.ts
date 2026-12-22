@@ -132,6 +132,19 @@ describe('a window’s copy', () => {
     expect([copy.machines(), copy.connection()]).toEqual([[], { state: 'off' }]);
   });
 
+  it('begun again after a stop shows nothing of before until main has answered', async () => {
+    const { copy, answer, reads } = stand();
+    copy.start();
+    await answer(whole(7));
+    copy.stop();
+    copy.start();
+    expect([copy.machines(), ids(copy), copy.presses(A, 'task'), copy.connection(), copy.untold()]).toEqual([[], [], [], { state: 'connecting' }, []]);
+    reads.shift()!.reject(new Error('main is restarting'));
+    await vi.advanceTimersByTimeAsync(WHOLE_RETRY_MS);
+    await answer(whole(1)); // main began again, its numbers too
+    expect(ids(copy)).toEqual(['t1', 't2']);
+  });
+
   it('stopped hears nothing and asks for nothing', async () => {
     const { copy, reads, listening } = stand();
     copy.start();

@@ -474,6 +474,21 @@ describe('an act', () => {
     expect(untold).toMatchObject([{ fate: null, lines: [{ text: 'its window closed' }] }]);
   }, 30_000);
 
+  it('refused, and shown by its window only after the hub’s sign-in ended, is not told again', async () => {
+    const rig = start();
+    await ready(rig);
+    rig.hub.instead = (what) => (what.endsWith('/presses') ? new Response(JSON.stringify({ error: 'too-many' }), { status: 429, headers: { 'x-desk-build': 't' } }) : null);
+    const refused = (await rig.store.press(act(line()))) as { press: string };
+    rig.session.set(signedIn({}, null));
+    rig.store.told(refused.press);
+    await until(() => file()!.acts.length === 0, 'the act forgotten');
+    rig.session.set(signedIn());
+    rig.clock.ahead = 0;
+    await ready(rig);
+    await beat();
+    expect(rig.store.held().untold).toEqual([]);
+  });
+
   it('is not sent by a run that ended while it was signed', async () => {
     let release!: () => void;
     let held = false;
@@ -658,6 +673,31 @@ it('keeps what a link said while the hub was down', async () => {
   rig.hub.instead = () => null;
   await until(() => rig.store.held().machines[0]?.kinds[0]?.loading === false, 'the copy read', 10_000);
   expect(rig.store.held()).toMatchObject({ machines: [{ kinds: [{ status: { on: false } }] }], records: [{ records: [] }] });
+}, 15_000);
+
+it('keeps what a link said while no client ran: the hub’s sign-in ended, and the file not read yet', async () => {
+  const over = standInHub();
+  const rig = start(over, { says: ['task'] });
+  await ready(rig);
+  await until(() => file()?.kinds[STUDIO]?.length === 1, 'the link’s word kept');
+  rig.session.set(signedIn({}, null));
+  rig.says.kinds = [];
+  rig.says.tell();
+  rig.says.kinds = null;
+  rig.says.tell();
+  await until(() => file()!.kinds[STUDIO]!.length === 0, 'its newer word kept');
+  await rig.store.close();
+
+  const files = orgFiles({ userData, log: () => {} });
+  let fails = 1;
+  const next = start(over, { says: ['task'], more: { files: { ...files, text: async (name) => (fails-- > 0 ? Promise.reject(new Error('EIO')) : files.text(name)) } } });
+  await beat();
+  next.says.kinds = [];
+  next.says.tell();
+  next.says.kinds = null;
+  next.says.tell();
+  await ready(next);
+  expect(next.store.held()).toMatchObject({ machines: [{ kinds: [{ status: { on: false } }] }], records: [{ records: [] }] });
 }, 15_000);
 
 it('writes no record of another Mac to the disk', async () => {

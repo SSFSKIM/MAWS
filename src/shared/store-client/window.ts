@@ -95,6 +95,13 @@ export class WindowCopy {
     this.#ahead = [];
     this.#life++;
     this.#reading = false;
+    // Begun again, it knows nothing before main has answered: the session may have ended since.
+    this.#n = null;
+    this.#connection = { state: 'connecting' };
+    this.#machines = [];
+    this.#records = new Map();
+    this.#presses = new Map();
+    this.#untold = [];
   }
 
   #heard(change: StoreChange): void {

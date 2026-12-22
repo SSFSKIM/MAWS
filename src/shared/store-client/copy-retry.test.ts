@@ -133,6 +133,30 @@ describe('a read that failed', () => {
     copy.stop();
   });
 
+  it('of an answered press only the index named is made again, and with a record that will not read beside it the press is still read', async () => {
+    const { state, copy, times } = stand();
+    state.presses = [{ key: 'press-0001', kind: 'task', record: 't1', recorded: AT, state: 'answered', parts: 1 }];
+    state.fate = { key: 'press-0001', state: 'answered', at: AT, end: 'cancelled' } as PressFate;
+    state.fail = (what) => (what === `fate ${A}` ? down() : null);
+    copy.start();
+    await pass(0);
+    expect(times(`fate ${A}`)).toBe(1);
+    expect(copy.fate(A, 'press-0001')).not.toMatchObject({ end: 'cancelled' });
+    state.fail = () => null;
+    await pass(READ_RETRY_MS);
+    expect(times(`fate ${A}`)).toBe(2);
+    expect(copy.fate(A, 'press-0001')).toEqual(state.fate);
+    state.tasks = ['t1', 't2'];
+    state.presses = [...state.presses, { ...state.presses[0]!, key: 'press-0002' }];
+    state.fail = (what) => (what === `records ${A}` ? down() : null);
+    await copy.readMachine(A);
+    expect(times(`fate ${A}`)).toBe(3);
+    const reads = times(`records ${A}`);
+    await pass(READ_RETRY_MS);
+    expect(times(`records ${A}`)).toBe(reads + 1);
+    copy.stop();
+  });
+
   it('of an open press’s lines is made again', async () => {
     const { state, copy, times } = stand();
     state.refs = [A];

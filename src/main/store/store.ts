@@ -193,7 +193,6 @@ class Run {
     });
     this.copy.subscribe(() => {
       if (this.#over) return;
-      this.hearLinks();
       this.judge();
       on.changed();
     });
@@ -316,6 +315,7 @@ class Run {
   }
 
   #tell(act: KeptAct, fate: StoreUntold['fate']): void {
+    if (!this.file.acts().some((a) => a.press === act.press)) return; // told meanwhile
     this.untold.set(act.press, { ...act, fate });
     this.on.changed();
   }
@@ -393,11 +393,10 @@ class Run {
     timer.unref();
   }
 
+  /** A window has told of this act; the file forgets it beside this (`createStore`'s `told`). */
   told(press: string): void {
-    if (this.#refused.delete(press)) return this.file.drop(press);
-    if (!this.untold.delete(press)) return;
-    this.file.drop(press);
-    this.on.changed();
+    this.#refused.delete(press);
+    if (this.untold.delete(press)) this.on.changed();
   }
 
   // ---- What a window reads -------------------------------------------------------------------------------------------
@@ -419,16 +418,7 @@ class Run {
     return this.shows(machine, kind) ? this.copy.records(machine, kind) : [];
   }
 
-  /** Keeps what each linked Mac says it sends, for when its link is down. */
-  hearLinks(): void {
-    for (const ref of this.deps.links.linked()) {
-      const kinds = this.deps.links.kinds(ref);
-      if (kinds !== null) this.file.heard(ref, kinds);
-    }
-  }
-
   start(): void {
-    this.hearLinks();
     this.copy.start();
   }
 
@@ -449,6 +439,14 @@ export function createStore(deps: StoreDeps): Store {
   /** The hub said this device is gone: nothing begins before the session changes. */
   let parked = false;
   let closed = false;
+  /** The session `made` was made for. */
+  let making: SignedIn | null = null;
+  /**
+   * What is kept for the signed-in device, over every run it has: the file belongs to the member's device and not to a way
+   * to the hub, so a sign-in at the hub that ends, or a file that does not read yet, loses nothing said meanwhile. Until
+   * the file is open, what the links say and what the windows told wait here.
+   */
+  let keeping: { owner: string; file: ActsFile | null; heard: Map<string, readonly string[]>; told: Set<string> } | null = null;
   /** The file's work, one step at a time: opened, erased, opened again. */
   let filing: Promise<void> = Promise.resolve();
   /** The next try at a file that did not read, and its wait. */
@@ -522,70 +520,111 @@ export function createStore(deps: StoreDeps): Store {
   // ---- Its life ------------------------------------------------------------------------------------------------------
 
   /** Ends the run in place, or being made. The windows are told at once. */
-  function end(): Run | null {
-    if (reopen !== null) clearTimeout(reopen);
-    reopen = null;
-    const ended = run;
+  function end(): void {
+    run?.stop();
     run = null;
     made = null;
-    if (ended !== null) {
-      ended.stop();
-      const done = ended.file.close();
-      filing = filing.then(() => done); // the next run reads what this one wrote
-    }
+    making = null;
     changed();
-    return ended;
   }
 
-  function erase(ended: Run | null): void {
-    const erased = ended?.file.erase();
+  /** Lets go of the file, which stays on the disk. */
+  function release(): ActsFile | null {
+    if (reopen !== null) clearTimeout(reopen);
+    reopen = null;
+    const file = keeping?.file ?? null;
+    keeping = null;
+    return file;
+  }
+
+  function erase(): void {
+    const erased = release()?.erase();
     filing = filing.then(() => erased ?? ActsFile.wipe(deps.files)).catch((error: unknown) => log(`the kept acts could not be erased: ${(error as Error).message}`));
+  }
+
+  function leave(): void {
+    const left = release()?.close();
+    if (left !== undefined) filing = filing.then(() => left); // the next to open it reads what this one wrote
+  }
+
+  /** Keeps what each linked Mac says it sends, for when its link is down. */
+  function hear(): void {
+    if (keeping === null) return;
+    for (const machine of deps.links.linked()) {
+      const kinds = deps.links.kinds(machine);
+      if (kinds === null) continue;
+      if (keeping.file === null) keeping.heard.set(machine, kinds);
+      else keeping.file.heard(machine, kinds);
+    }
+  }
+
+  /** Opens the file of the signed-in device, where another's or none is held. */
+  function keep({ org, member, device }: SignedIn['identity']): void {
+    const owner = JSON.stringify([org, member, device]);
+    if (keeping?.owner === owner) return;
+    leave();
+    const held: NonNullable<typeof keeping> = { owner, file: null, heard: new Map(), told: new Set() };
+    keeping = held;
+    hear();
+    reopenMs = READ_RETRY_MS;
+    const openFile = () => {
+      filing = filing
+        .then(async () => {
+          if (closed || keeping !== held) return;
+          const file = await ActsFile.open(deps.files, { org, member, device }, log);
+          if (closed || keeping !== held) return;
+          held.file = file;
+          for (const [machine, kinds] of held.heard) file.heard(machine, kinds);
+          for (const press of held.told) file.drop(press);
+          begin();
+        })
+        .catch((error: unknown) => {
+          log(`the kept acts do not read, so the store’s client waits: ${(error as Error).message}`);
+          if (closed || keeping !== held) return;
+          reopen = setTimeout(openFile, reopenMs);
+          reopen.unref();
+          reopenMs = Math.min(2 * reopenMs, READ_RETRY_MAX_MS);
+        });
+    };
+    openFile();
+  }
+
+  /** Begins the run that is to be, once its file is open. */
+  function begin(): void {
+    if (closed || run !== null || made === null || making === null || keeping === null || keeping.file === null) return;
+    run = new Run(made, making, keeping.file, inner, { changed, removed });
+    run.start();
+    changed();
   }
 
   function removed(): void {
     log('the hub no longer takes this device');
     parked = true;
-    erase(end());
+    end();
+    erase();
   }
 
-  /** Brings the run in line with the session. */
+  /** Brings the file and the run in line with the session. */
   function reconcile(): void {
     if (closed) return;
     const signedIn = deps.session.current();
-    if (signedIn === null || signedIn.hub === null) {
-      const ended = end();
-      // Signed out, removed by a verified state, or admitted by the hub no more (which the session may hear before this
-      // client's own feed does): nothing of it stays. With only the hub's sign-in ended the acts do.
-      if (deps.standing() === 'out') erase(ended);
-      return;
+    // Signed out, removed by a verified state, or admitted by the hub no more (which the session may hear before this
+    // client's own feed does): nothing of it stays.
+    if (deps.standing() === 'out') {
+      end();
+      return erase();
     }
+    if (parked) return;
+    if (signedIn !== null) keep(signedIn.identity);
+    // With only the hub's sign-in ended the run ends, and what is kept stays.
+    if (signedIn === null || signedIn.hub === null) return end();
     const key = keyOf(signedIn);
-    if (made === key || parked) return;
+    if (made === key) return;
     end();
     made = key;
+    making = signedIn;
     changed();
-    const { org, member, device } = signedIn.identity;
-    filing = filing
-      .then(async () => {
-        if (closed || made !== key || run !== null) return;
-        const file = await ActsFile.open(deps.files, { org, member, device }, log);
-        if (closed || made !== key || run !== null) return;
-        const next = new Run(key, signedIn, file, inner, { changed, removed });
-        run = next;
-        reopenMs = READ_RETRY_MS;
-        next.start();
-        changed();
-      })
-      .catch((error: unknown) => {
-        log(`the kept acts do not read, so the store’s client waits: ${(error as Error).message}`);
-        if (closed || made !== key || run !== null) return;
-        reopen = setTimeout(() => {
-          made = null;
-          reconcile();
-        }, reopenMs);
-        reopen.unref();
-        reopenMs = Math.min(2 * reopenMs, READ_RETRY_MAX_MS);
-      });
+    begin();
   }
 
   const offSession = deps.session.onChanged(() => {
@@ -593,8 +632,7 @@ export function createStore(deps: StoreDeps): Store {
     reconcile();
   });
   const offLinks = deps.links.onChanged(() => {
-    if (run === null) return;
-    run.hearLinks();
+    hear();
     changed();
   });
   const offWake = deps.wake?.onWake(({ sleptMs }) => {
@@ -632,7 +670,11 @@ export function createStore(deps: StoreDeps): Store {
         return { ok: false, why: error instanceof StoreRefused && error.error === 'not-found' ? 'gone' : 'failed' };
       }
     },
-    told: (press) => run?.told(press),
+    told(press) {
+      run?.told(press);
+      if (keeping?.file) keeping.file.drop(press);
+      else keeping?.told.add(press);
+    },
     async close() {
       if (closed) return;
       closed = true;
@@ -640,6 +682,7 @@ export function createStore(deps: StoreDeps): Store {
       offLinks();
       offWake?.();
       end();
+      leave();
       await filing;
     },
   };

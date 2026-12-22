@@ -517,7 +517,7 @@ export class LiveCopy implements StoreCopy {
 
   /** Drops the fates of presses the index no longer names (but one noted since it was asked for), reads each open press
    * whose lines the page holds none of once with its lines, and each answered press whose `parts` rose past what was
-   * read. Answers whether a press's lines are to be read again. */
+   * read. Answers whether anything of a press is to be read again. */
   async #readFates(ref: string, presses: StorePressSummary[], since: number, live: () => boolean): Promise<boolean> {
     const held = this.#held.get(ref)!;
     let failed = false;
@@ -543,7 +543,14 @@ export class LiveCopy implements StoreCopy {
         continue;
       }
       if ((held.fates.get(summary.key)?.parts ?? -1) >= summary.parts) continue;
-      const view = await this.client.fate(ref, summary.key);
+      let view: StorePressView;
+      try {
+        view = await this.client.fate(ref, summary.key);
+      } catch (error) {
+        failed = this.#failed(`reading the fate of ${summary.key}`, error) || failed;
+        if (!live()) return false;
+        continue;
+      }
       if (!live()) return false;
       this.#note(held, view);
     }
