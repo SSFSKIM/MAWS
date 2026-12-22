@@ -29,6 +29,7 @@ import { useNotices } from '../../stores/notices';
 import { resetQueueStore } from '../../stores/queue';
 import { useSessions } from '../../stores/sessions';
 import { A, panelOf, resetPanelStores } from '../../test-support/panel';
+import { ShownProvider } from '../../app/shown';
 import { resetSetupStore, trustState } from '../../test-support/setup-intents';
 import { openCommentComposer, registerCommentComposer } from '../../tools/code/anchor/anchor';
 import { registerRequestRenderer, registerTranscriptActions, useTranscriptStore } from '../../transcript';
@@ -544,6 +545,24 @@ describe('Escape in a nested layer', () => {
 });
 
 describe('where the thread is drawn', () => {
+  // A main tab's card stays mounted under a side column that covers the main area
+  it('withdraws its thread while its host is covered, and publishes it again once revealed', async () => {
+    const under = (shown: boolean) => (
+      <ShownProvider shown={shown}>
+        <CommentCardHost subject="subject-1" hostId="h1" host="artifact-page" mode="tab" layout="anchored" accepts={() => true} frame={FRAME} visible />
+      </ShownProvider>
+    );
+    const view = render(under(true));
+    act(() => openCommentComposer(ANCHOR, { appSessionId: PARENT, placement: { kind: 'card', host: 'artifact-page', hostId: 'h1', rect: { x: 24, y: 0, width: 300, height: 90 } } }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), `${COMMENT}{Enter}`);
+    await waitFor(() => expect(useCommentCard.getState().shownThread).toMatchObject({ parent: PARENT, child }));
+    view.rerender(under(false));
+    expect(card()?.dataset.cardPhase, 'the card stays').toBe('thread');
+    expect(useCommentCard.getState().shownThread).toBeNull();
+    view.rerender(under(true));
+    expect(useCommentCard.getState().shownThread).toMatchObject({ parent: PARENT, child });
+  });
+
   it('Open as tab opens the thread as a main tab and closes the card', async () => {
     await intoThread();
     await userEvent.click(within(card()!.querySelector('header')!).getByRole('button', { name: 'Open as tab' }));

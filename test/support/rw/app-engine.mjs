@@ -218,9 +218,12 @@ function command(frame) {
   const ordinal = Number(number);
   const fixture = text.startsWith('rw ');
   const { barrier, expected } = armed();
-  const matched = !fixture && text === expected;
+  // The composer drops the marker's last LF. Like the terminal producer,
+  // witness that unique input independently of the exact-text violation.
+  const normalized = !fixture && typeof expected === 'string' && expected === text + '\n';
+  const matched = !fixture && (text === expected || normalized);
   const steering = !!user;
-  if (!fixture) trace(matched ? 'receive' : 'unexpected', { barrier });
+  if (!fixture) trace(matched ? 'receive' : 'unexpected', { barrier, ...(normalized && { normalized: true }) });
   if (steering) {
     if (matched && frame.priority === 'next') trace('admit', { barrier });
     const queued = { ...emit(201), command_uuid: frame.uuid };

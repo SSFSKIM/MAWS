@@ -96,8 +96,37 @@ test('older navigation yields to real wheel input on every prepend and brackets 
 });
 
 import { runApp } from '../../../e2e/support/rw/app';
+import * as sessions from '../../../e2e/support/rw/app-session';
+import * as views from '../../../e2e/support/rw/app-view';
 import { Observation } from './observation';
 import { roster } from './scenarios';
+
+test('a failed queued paint keeps real normalized entry without crediting the sender',async()=>{
+  const cell=roster.find(c=>c.key==='B/queued:local')!;
+  const observe=new Observation('a'.repeat(32),cell,0);
+  const {barrier}=observe;
+  const launch='original';
+  const subject={id:'session',address:'session',engine:seat.engine,ordinal:0,size:32,launch};
+  const trace=[{kind:'receive',launch,at:3,barrier,normalized:true},{kind:'admit',launch,at:5,barrier},
+    {kind:'entered',launch,at:7,barrier}];
+  const native={cell,ordinal:0,observe,barrier,scene:null,
+    appHost:{trace:async()=>trace,reads:async()=>({reads:0,repeated:0})}} as unknown as Native;
+  const create=vi.spyOn(sessions,'create').mockResolvedValue(subject);
+  const select=vi.spyOn(views,'select').mockImplementation(async()=>{
+    observe.start();
+    observe.mark('feedback');
+    observe.mark('queued');
+    throw new Error('renderer closed after queue release');
+  });
+  try {
+    const host=await runApp(native);
+    const trial=observe.finish({...host,wireBytes:0},{barrier,path:'local',rtt:[],ageMs:0},'na');
+    expect(trial.outcome).toBe('failed');
+    expect(trial.sender.marks.map(([name])=>name)).toEqual(['feedback','queued']);
+    expect(trial.executor).toMatchObject({result:'entered',marks:[['receive',0],['admit',2],['effect',4]]});
+    expect(trial.violations).toEqual(['text-loss']);
+  } finally { create.mockRestore(); select.mockRestore(); }
+});
 
 test('a renderer failure after the host sent the cold window keeps its interval but never earns a paint',async()=>{
   const cell=roster.find(c=>c.key==='B/cold-long:local')!;

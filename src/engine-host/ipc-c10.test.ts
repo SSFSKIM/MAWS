@@ -1,7 +1,8 @@
 // C10's engine-host commands (C10 execution document, X2 additions): `engine.models` over the catalogue cache and
 // `session.forget`, the whole erase behind delete conversation.
+import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,6 +11,11 @@ import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
 import { HostCommandError, type HostEmit, type HostOn } from '@shared/host/runtime';
 import { type CommandInput, type CommandName, type CommandOutput, type EventName } from '@shared/ipc/schema';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
+import { holdProbe, readProbe } from '@shared/perf/counters';
+import { StoreFixture } from '../../test/support/store-fixture';
+import type { SessionId } from '@shared/graph/ids';
+import { FsService } from './fs/service';
+import { IndexStore, indexStoreDir, IndexStoreEraseError } from './store/index-store';
 import { registerEngineIpc, type EngineIpcDeps } from './ipc';
 import { TESTED_ENGINE_VERSION } from './engine-compat'; // W13
 import { RELAY_URL } from './launch'; // P5 O7 M9
@@ -162,6 +168,73 @@ describe('engine.models on the machine route', () => {
 });
 
 describe('session.forget', () => {
+  it('a session.events falling through to disk during an accepted erase cannot recreate its checkpoint (SB-17)', async () => {
+    const fixture = await StoreFixture.create();
+    let writes = 0;
+    const index = new IndexStore({ dir: indexStoreDir(userData), buildId: 'build', platform: 'linux', floorBytes: 0, write: (...args) => {
+      writes++;
+      return atomicWriteChunks(...args);
+    } });
+    const fs = new FsService({ paths: fixture.paths, emit: () => true, indexStore: index, storeMinBytes: 1, log: () => {} });
+    const appSessionId = 'app-disk' as AppSessionId;
+    const sessionId = '11111111-1111-4111-8111-111111111111' as SessionId;
+    let release!: () => void;
+    let purged!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const waiting = new Promise<void>((resolve) => (purged = resolve));
+    try {
+      await fixture.addTranscript('/work', sessionId, [JSON.stringify({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/work', timestamp: '2026-11-01T00:00:00.000Z', message: { role: 'user', content: 'test' } })]);
+      await fs.start();
+      await fs.bind([{ appSessionId, sessionId }]);
+      const host = engineHost({
+        diskEvents: (id, request, quiet) => fs.eventsSnapshot(id, null, request, quiet),
+        purgeAppSession: async (id) => { await fs.purgeAppSession(id); purged(); await gate; },
+      });
+      const forgetting = host.call('session.forget', { appSessionId });
+      await waiting;
+      const page = await host.call('session.events', { appSessionId, afterSeq: null, limit: null });
+      expect(page.events.some((event) => event.kind === 'user.message')).toBe(true);
+      release();
+      await forgetting;
+      expect(host.emitted.some((e) => e.name === 'session.forgotten')).toBe(true);
+      await index.settled();
+      expect(await readdir(join(indexStoreDir(userData), 'build'))).toEqual([]);
+      expect(writes).toBe(0); // even a crash before rename must leave no private temp file
+    } finally {
+      release();
+      fs.stop();
+      await index.settled();
+      await fixture.dispose();
+    }
+  });
+
+  it('awaits the transcript purge before session.forgotten, even on an incomplete erase (SB-15)', async () => {
+    const release = holdProbe();
+    try {
+      const id = 'app-private' as AppSessionId;
+      const lines: string[] = [];
+      let began = false;
+      let finish!: () => void;
+      const waiting = new Promise<void>((resolve) => (finish = resolve));
+      const host = engineHost({ log: (line) => void lines.push(line), purgeAppSession: async (owner) => {
+        expect(owner).toBe(id);
+        began = true;
+        await waiting;
+        throw new IndexStoreEraseError(1, ['EACCES']);
+      } });
+      const result = host.call('session.forget', { appSessionId: id });
+      await until(() => began || host.emitted.some((e) => e.name === 'session.forgotten'), 'erase');
+      expect(host.emitted.some((e) => e.name === 'session.forgotten')).toBe(false);
+      finish();
+      await result;
+      expect(host.emitted.filter((e) => e.name === 'session.forgotten')).toHaveLength(1);
+      expect(readProbe()!.counters['fs.store.eraseFailed']?.n).toBe(1);
+      expect(lines.some((line) => line.includes('incomplete erase') && !line.includes(id))).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
   it('removes the state file and the journal directory, emits session.forgotten, and refuses already_live', async () => {
     const host = engineHost();
     const id = 'app-forget' as AppSessionId;

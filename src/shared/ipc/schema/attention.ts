@@ -65,15 +65,27 @@ const m12Commands = {
   'attention.onScreen': { input: z.strictObject({ shown: z.array(AppSessionIdSchema).max(1_000) }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
+// Ticket 979: whether the asking page's native window is the focused one, which its document cannot tell while the in-app
+// browser holds the keys. The snapshot, then each change, to that page alone (src/main/attention/window-focus.ts).
+const WindowFocusSchema = z.strictObject({ focused: z.boolean() });
+const windowFocusCommands = {
+  'attention.windowFocus': { input: z.void(), output: WindowFocusSchema, owner: 'main' },
+} as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+const windowFocusEvents = {
+  'attention.windowFocusChanged': WindowFocusSchema,
+} as const satisfies Record<`attention.${string}`, z.ZodType>;
+
 export const commands = {
   ...c3Commands, // C3
   ...c5Commands, // C5
   ...e11Commands, // E11 F2b
   ...c61Commands, // the question sheet's C6.1
   ...m12Commands, // perf-under-load M12
+  ...windowFocusCommands, // ticket 979
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
   ...c3Events, // C3
   ...c5Events, // C5
+  ...windowFocusEvents, // ticket 979
 } as const satisfies Record<`attention.${string}`, z.ZodType>;
