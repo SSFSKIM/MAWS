@@ -23,5 +23,13 @@ export const SIDEBAR = {
   projectCount: (shown: number, all: number) => (shown === all ? `${all} ${all === 1 ? 'project' : 'projects'}` : `${shown} of ${all} projects`),
 } as const;
 
+// The hover card's line for a session that needs the person with no request and no words to show
+export const CARD = {
+  waits: (what: string | null) => (what === null ? 'Waiting for you where it runs' : `Waiting for you where it runs: ${what}`),
+  failed: 'Its last turn stopped on an error',
+  reminder: 'Your snooze has run out',
+  wrote: 'It wrote to you',
+} as const;
+
 // The word cut (W41): the row under the search field while it holds a query, which it does not repeat
 export const SEARCH_IN_CONVERSATIONS = 'Search inside conversations';

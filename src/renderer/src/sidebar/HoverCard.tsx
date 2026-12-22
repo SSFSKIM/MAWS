@@ -55,6 +55,8 @@ import { useCompactingSince } from '../stores/compacting'; // UX wave U3b (M4)
 import { COMPACTING_SESSION } from '../transcript/model/copy'; // UX wave U3b (M4)
 import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { SidebarInteractionContext } from './interaction';
+import { CARD } from './copy';
+import { useListing } from '../triage/use-places';
 import { SIDE_COPY } from '../side/copy'; // E3
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { headingOf } from '@shared/attention/headings'; // the Task Board's B3 M3
@@ -361,6 +363,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
           {digest.lastAssistantLine}
         </p>
       )}
+      {waiting === null && <Wants appId={appSessionId} words={digest?.lastAssistantLine ?? null} />}
       {waiting && (
         <div className="mt-1 border-t border-border pt-3">
           {isBoardItem(waiting.oldest.id) ? <TaskPreview item={waiting.oldest} /> : <Request item={waiting.oldest} />}
@@ -405,13 +408,26 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
       </p>
       <Owners appId={appId} />
       <ReachLine address={appId} />
-      {waiting && isBoardItem(waiting.oldest.id) && (
+      {waiting === null ? (
+        <Wants appId={appId} words={null} />
+      ) : isBoardItem(waiting.oldest.id) ? (
         <div className="mt-1 border-t border-border pt-3">
           <TaskPreview item={waiting.oldest} />
         </div>
+      ) : (
+        <p data-testid="hover-wants" className="m-0 line-clamp-3 break-words">{waiting.oldest.summary}</p>
       )}
     </div>
   );
+}
+
+// Why the lists have it under Needs attention, where nothing else in the card says so: a dialog open in its terminal,
+// which no request here carries; a turn that ended in an error; a snooze that ran out; a message whose words are not known.
+function Wants({ appId, words }: { appId: AppSessionId; words: string | null }) {
+  const why = useListing(appId)?.placed.why;
+  const what = useSessions((s) => s.records.get(appId)?.held?.what);
+  const line = why === 'blocked' ? CARD.waits(what ?? null) : why === 'error' ? CARD.failed : why === 'reminder' ? CARD.reminder : why === 'addressed' && words === null ? CARD.wrote : null;
+  return line === null ? null : <p data-testid="hover-wants" className="m-0 break-words">{line}</p>;
 }
 
 // P5 O8 M5: the owners the listing at this address names, you first, by name (W71: no emails); nothing when it is you
