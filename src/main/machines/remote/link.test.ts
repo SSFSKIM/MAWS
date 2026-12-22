@@ -90,10 +90,17 @@ class FakeChannel implements Channel {
     this.#ends.add(listener);
     return () => this.#ends.delete(listener);
   }
+  /** As a SealedChannel: `close` marks the channel closed at once, and its end (`onClose`) waits (`end`). */
+  lingering = false;
   close(reason: string): void {
     if (this.closed) return;
     this.closedWith = reason;
-    this.end(reason);
+    if (this.lingering) this.closed = true;
+    else this.end(reason);
+  }
+  /** A message read before the close, handed over after it (a SealedChannel's buffered flush). */
+  flushed(message: ChannelMessage): void {
+    for (const listener of [...this.#listeners]) listener(message);
   }
   /** The endpoint's message. */
   deliver(message: ChannelMessage): void {
@@ -750,12 +757,200 @@ describe('probes and liveness', () => {
     expect(h.channels).toHaveLength(2);
   });
 
+  it('does not announce a stalled route as recovered when an earlier exchange or ordinary traffic arrives', async () => {
+    const h = await harness();
+    await settle();
+    const channel = h.last();
+    const settled = vi.fn();
+    h.link.onProbed(settled);
+    const before = h.link.ping();
+    const old = channel.of('ping')[0]!.at;
+    await advance(1);
+    h.link.probe('focus');
+    channel.deliver({ t: 'pong', at: old });
+    expect(await before).toMatchObject({ at: old });
+    channel.deliver({ t: 'ping', at: 19 });
+    expect(channel.of('pong')).toContainEqual({ t: 'pong', at: 19 });
+    expect(settled).not.toHaveBeenCalled();
+    await advance(2000);
+    expect(channel.closedWith).toBe('timeout');
+    expect(h.last()).not.toBe(channel);
+  });
+
+  it('a second trigger while probing pings at once, and its own deadline holds once the first echo arrives', async () => {
+    const h = await harness();
+    await settle();
+    const settled = vi.fn();
+    h.link.onProbed(settled);
+    const stalled = h.last();
+    h.link.probe('focus');
+    await advance(10);
+    h.link.probe('unlock');
+    const [first, second] = stalled.of('ping').map((m) => m.at as number);
+    expect(second).toBeGreaterThan(first!);
+    await advance(1980); // 1990: the first trigger's echo, and nothing for the second
+    stalled.deliver({ t: 'pong', at: first });
+    expect(settled).not.toHaveBeenCalled();
+    await advance(19);
+    expect(stalled.closed).toBe(false);
+    await advance(1); // 2010: the second trigger's own deadline, not 2 s after the first echo
+    expect(stalled.closedWith).toBe('timeout');
+    expect(settled).not.toHaveBeenCalled();
+
+    await settle();
+    const healthy = h.last();
+    expect(healthy).not.toBe(stalled);
+    expect(h.link.state()).toBe('up');
+    h.link.probe('focus');
+    await advance(10);
+    h.link.probe('unlock');
+    const [early, late] = healthy.of('ping').map((m) => m.at as number);
+    await advance(1980);
+    healthy.deliver({ t: 'pong', at: early });
+    healthy.deliver({ t: 'pong', at: late });
+    expect(settled).toHaveBeenCalledTimes(1);
+    await advance(3000);
+    expect(healthy.closed).toBe(false);
+  });
+
+  it('repeated triggers never postpone the oldest unanswered deadline', async () => {
+    const h = await harness();
+    await settle();
+    const channel = h.last();
+    const settled = vi.fn();
+    h.link.onProbed(settled);
+    h.link.probe('focus');
+    await advance(1500);
+    h.link.probe('unlock');
+    await advance(400);
+    h.link.probe('focus');
+    expect(channel.of('ping')).toHaveLength(3);
+    await advance(99);
+    expect(channel.closed).toBe(false);
+    await advance(1); // 2000: the first trigger's deadline
+    expect(channel.closedWith).toBe('timeout');
+    expect(settled).not.toHaveBeenCalled();
+  });
+
+  it('announces nothing for a probe echo handed over after its channel began closing, whatever closed it', async () => {
+    const h = await harness();
+    await settle();
+    const settled = vi.fn();
+    h.link.onProbed(settled);
+    const timedOut = h.last();
+    timedOut.lingering = true;
+    h.link.probe('focus');
+    const late = timedOut.of('ping').at(-1)!.at;
+    await advance(2000);
+    expect(timedOut.closedWith).toBe('timeout');
+    timedOut.flushed({ t: 'pong', at: late });
+    expect(settled).not.toHaveBeenCalled();
+    timedOut.end('timeout');
+    await settle();
+
+    const broken = h.last();
+    expect(broken).not.toBe(timedOut);
+    broken.lingering = true;
+    h.link.probe('focus');
+    const echo = broken.of('ping').at(-1)!.at;
+    broken.deliver({ t: 'pong' }); // malformed: the link closes the channel
+    expect(broken.closedWith).toBe('malformed');
+    broken.flushed({ t: 'pong', at: echo });
+    expect(settled).not.toHaveBeenCalled();
+  });
+
+  it('payload still arriving buys a probe bounded grace, never recovery; liveness frames and stale echoes buy none', async () => {
+    const h = await harness();
+    await settle();
+    const settled = vi.fn();
+    h.link.onProbed(settled);
+    const reply = (n: number) => ({ t: 'result', id: `bulk-${n}`, ok: true, output: { chunk: n } });
+
+    // a focus mid-transfer: the echo is queued behind replies that keep arriving
+    const busy = h.last();
+    h.link.probe('focus');
+    const echo = busy.of('ping').at(-1)!.at;
+    for (let n = 0; n < 6; n++) {
+      await advance(500);
+      busy.deliver(reply(n));
+    }
+    expect(busy.closed).toBe(false);
+    expect(settled).not.toHaveBeenCalled();
+    busy.deliver({ t: 'pong', at: echo });
+    expect(settled).toHaveBeenCalledTimes(1);
+    await advance(3000);
+    expect(busy.closed).toBe(false);
+
+    // the replies keep coming but the return path is dead: the bound holds, 10 s from the trigger
+    const start = Date.now();
+    h.link.probe('focus');
+    while (Date.now() - start < 9_750) {
+      busy.deliver(reply(0));
+      await advance(250);
+    }
+    expect(busy.closed).toBe(false);
+    busy.deliver(reply(0));
+    await advance(250);
+    expect(busy.closedWith).toBe('timeout');
+    expect(settled).toHaveBeenCalledTimes(1);
+
+    // late liveness alone (an earlier exchange's echo, the endpoint's ping) buys nothing
+    await settle();
+    const quiet = h.last();
+    expect(quiet).not.toBe(busy);
+    const bench = h.link.ping();
+    const stale = quiet.of('ping').at(-1)!.at;
+    await advance(1);
+    h.link.probe('focus');
+    await advance(1900);
+    quiet.deliver({ t: 'pong', at: stale });
+    quiet.deliver({ t: 'ping', at: 7 });
+    expect(await bench).toMatchObject({ at: stale });
+    await advance(99);
+    expect(quiet.closed).toBe(false);
+    await advance(1);
+    expect(quiet.closedWith).toBe('timeout');
+
+    // one late reply buys one window, no more
+    await settle();
+    const lone = h.last();
+    expect(lone).not.toBe(quiet);
+    h.link.probe('focus');
+    await advance(1999);
+    lone.deliver(reply(99));
+    await advance(1);
+    expect(lone.closed).toBe(false);
+    await advance(1999);
+    expect(lone.closed).toBe(false);
+    await advance(1);
+    expect(lone.closedWith).toBe('timeout');
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
+
+  it('a wall-clock correction cannot turn an expired bench pong into a fresh probe', async () => {
+    const h = await harness();
+    await settle();
+    const channel = h.last();
+    const settled = vi.fn();
+    h.link.onProbed(settled);
+    const before = Date.now();
+    const expired = h.link.ping({ timeoutMs: 10 });
+    await advance(25);
+    expect(await expired).toBeNull();
+    vi.setSystemTime(before);
+    h.link.probe('focus');
+    channel.deliver({ t: 'pong', at: before });
+    expect(settled).not.toHaveBeenCalled();
+    channel.deliver({ t: 'pong', at: channel.of('ping').at(-1)!.at });
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the channel when the probe is answered', async () => {
     const h = await harness();
     await settle();
     const channel = h.last();
     h.link.probe('focus');
-    channel.deliver({ t: 'pong', at: 1 });
+    channel.deliver({ t: 'pong', at: channel.of('ping').at(-1)!.at });
     await advance(3000);
     expect(channel.closed).toBe(false);
   });
@@ -771,8 +966,9 @@ describe('probes and liveness', () => {
     expect(probed).toBe(0);
     h.link.probe('network');
     expect(probed).toBe(0);
-    channel.deliver({ t: 'pong', at: 2 });
-    channel.deliver({ t: 'pong', at: 3 });
+    const echoed = channel.of('ping').at(-1)!.at;
+    channel.deliver({ t: 'pong', at: echoed });
+    channel.deliver({ t: 'pong', at: echoed });
     expect(probed, 'once per probe').toBe(1);
     h.link.probe('focus');
     await advance(2000); // unanswered: the channel lost (`timeout`)
@@ -890,19 +1086,25 @@ describe('the pong clock', () => {
     expect(h.link.pongs()).toHaveLength(1);
   });
 
-  it('never lets the link’s own ping share a pending exchange’s millisecond: a probe then leaves its ping out, and a ping after a probe waits for the next', async () => {
+  it('keeps the probe independent of a bench exchange sent in the same millisecond, in either order', async () => {
     const h = await harness();
     h.peer.capabilities = ['rl2.pong-clock'];
     await settle();
     const channel = h.last();
     const at = Date.now();
+    const probed = vi.fn();
+    h.link.onProbed(probed);
     const benched = h.link.ping();
-    h.link.probe('focus'); // the same millisecond: the exchange's pong answers the probe
-    expect(channel.of('ping')).toEqual([{ t: 'ping', at }]);
+    h.link.probe('focus');
     channel.deliver({ t: 'pong', at, received: T0 + 1, sent: T0 + 1 });
     expect(await benched).toMatchObject({ at, received: T0 + 1 });
+    expect(probed).not.toHaveBeenCalled();
+    const distinct = channel.of('ping').at(-1)!.at;
+    expect(distinct).not.toBe(at);
+    channel.deliver({ t: 'pong', at: distinct });
+    expect(probed).toHaveBeenCalledTimes(1);
     await advance(3_000);
-    expect(channel.closed).toBe(false); // the probe was answered
+    expect(channel.closed).toBe(false);
 
     await vi.advanceTimersByTimeAsync(10);
     const probeAt = Date.now();
@@ -914,6 +1116,42 @@ describe('the pong clock', () => {
     expect(channel.of('ping').at(-1)).toEqual({ t: 'ping', at: probeAt + 1 });
     channel.deliver({ t: 'pong', at: probeAt + 1, received: T0 + 6, sent: T0 + 6 });
     expect(await after).toMatchObject({ at: probeAt + 1, received: T0 + 6 });
+  });
+
+  it('waits out the milliseconds the link’s own pings ran ahead into: concurrent pings join, the stamp is the actual send', async () => {
+    const h = await harness();
+    h.peer.capabilities = ['rl2.pong-clock'];
+    await settle();
+    const channel = h.last();
+    const at = Date.now();
+    h.link.probe('focus');
+    h.link.probe('unlock'); // the same millisecond: the second probe's ping runs one ahead of the clock
+    expect(channel.of('ping').map((m) => m.at)).toEqual([at, at + 1]);
+    const [one, two] = [h.link.ping(), h.link.ping()];
+    await vi.advanceTimersByTimeAsync(1);
+    expect(channel.of('ping')).toHaveLength(2); // at + 1 is still the probe's
+    await vi.advanceTimersByTimeAsync(1);
+    expect(channel.of('ping')).toEqual([
+      { t: 'ping', at },
+      { t: 'ping', at: at + 1 },
+      { t: 'ping', at: at + 2 },
+    ]);
+    channel.deliver({ t: 'pong', at: at + 2, received: T0 + 1, sent: T0 + 1 });
+    expect(await one).toMatchObject({ at: at + 2, arrived: at + 2 });
+    expect(await two).toEqual(await one);
+
+    vi.setSystemTime(at - 60_000); // the wall clock stepped back: no send time to stamp, so no sample
+    const rolled = h.link.ping();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(await rolled).toBeNull();
+    expect(channel.of('ping')).toHaveLength(3);
+
+    vi.setSystemTime(at + 2); // the last stamp's millisecond: this one waits, and its channel ends meanwhile
+    const cut = h.link.ping();
+    channel.end('carrier');
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await cut).toBeNull();
+    expect(channel.of('ping')).toHaveLength(3);
   });
 
   it('settles a relay ping at once when a direct recheck takes the channel over', async () => {
@@ -1515,7 +1753,7 @@ describe('the window: opening', () => {
     const channel = h.last();
     h.link.wake(9_999);
     expect(channel.of('ping')).toHaveLength(1);
-    channel.deliver({ t: 'pong', at: 1 });
+    channel.deliver({ t: 'pong', at: channel.of('ping').at(-1)!.at });
     await advance(3_000);
     expect(channel.closed).toBe(false);
     expect(h.relay().closed).toBe(0);
@@ -1746,7 +1984,7 @@ describe('the window: the lanes', () => {
     await after(3_000);
     await after(3_000);
     h.link.probe('focus');
-    h.last().deliver({ t: 'pong', at: 1 });
+    h.last().deliver({ t: 'pong', at: h.last().of('ping').at(-1)!.at });
     await settle();
     expect(h.directDials()).toHaveLength(dials);
     h.window.answer(DIRECT);
