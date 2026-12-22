@@ -9,7 +9,7 @@ import { createLayoutStore, LAYOUT_WRITE_DELAY_MS, persistLayout, quietly, store
 import { sideGroups } from '../panel/surface-model'; // UX wave U8b
 import { buildFSchemaOf } from '../../../../test/support/layout-build-f'; // UX wave U8b
 import { allTabs } from './layout-model';
-import { stripOfSpace, type SpaceKey } from './spaces';
+import { HOME, stripOfSpace, type SpaceKey } from './spaces';
 
 const A = at('app-a' as AppSessionId);
 const B = at('app-b' as AppSessionId);
@@ -735,9 +735,10 @@ describe('panel tabs from the host', () => {
 
   it('with no session files the pins as shown everywhere and the rest as the home space’s own', () => {
     const store = createLayoutStore();
-    store.getState().setPanelTabs(null, { tabs: [{ id: 'p', toolId: 'terminal', pinned: true }, { id: 'o', toolId: 'files', pinned: false }], activeTabId: 'p' });
+    store.getState().setPanelTabs(null, { tabs: [{ id: 'p', toolId: 'terminal', pinned: true }, { id: 'o', toolId: 'files', pinned: false }, { id: 'o2', toolId: 'review', pinned: false }], activeTabId: 'p' });
     expect(store.getState().panelPinned.map((t) => t.id)).toEqual(['p']);
-    expect(store.getState().panelHome.map((t) => t.id)).toEqual(['o']);
+    // Binding 3: its main area is not empty while it holds a tab, so one of the two stands there
+    expect([tabsIn(store.getState(), HOME), store.getState().panelHome.map((t) => t.id)]).toEqual([['o'], ['o2']]);
     expect(store.getState().panelBySession.size).toBe(0);
     store.getState().openSession(A); // and no session is shown them
     expect(store.getState().effectivePanelTabs(A).map((t) => t.id)).toEqual(['p']);

@@ -235,7 +235,10 @@ function useTightRow(strip: RefObject<HTMLDivElement | null>, tabs: readonly Tab
     const measure = () => {
       element.removeAttribute('data-tight');
       const names = [...element.querySelectorAll<HTMLElement>('[data-tab-title]')];
-      const cut = element.scrollWidth > element.clientWidth + 1 || names.some((name) => name.scrollWidth > name.clientWidth + 1);
+      const last = element.querySelector<HTMLElement>('[role="tab"]:last-of-type');
+      // a name longer than any tab is drawn is cut in a row with room as well
+      const full = last === null || last.offsetLeft + last.offsetWidth >= element.clientWidth - 1;
+      const cut = element.scrollWidth > element.clientWidth + 1 || (full && names.some((name) => name.scrollWidth > name.clientWidth + 1));
       if (cut) element.setAttribute('data-tight', 'true');
     };
     measure();

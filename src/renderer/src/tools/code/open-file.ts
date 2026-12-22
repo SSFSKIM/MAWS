@@ -197,7 +197,7 @@ function place({ appSessionId, path, line, options }: Request): Opened {
     // tab takes the agent's mark with the agent's open; a selected one keeps the mark it has from the agent's show, and
     // loses it with a person's open or a keep
     const held = fileOfTab(layout.panelParams[placement.tabId]);
-    const preview = placement.how === 'reuse' ? !kept : held?.preview === true && !kept;
+    const preview = placement.how === 'reuse' ? !kept : held?.preview === true && !kept && placement.how !== 'move'; // a move keeps the tab
     mark = agent && !keeps && (placement.how === 'reuse' || held?.agent === true);
     layout.setPanelParams(placement.tabId, params(preview, mark));
     tabId = placement.tabId;

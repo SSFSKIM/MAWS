@@ -126,8 +126,8 @@ export interface LayoutState {
   retargetTab(id: string, target: TabTarget): void; // cua #90: `model.retargetTab`, wherever the tab is
   // The tab closed last in the shown space, back where it was; what came back, for the caller to give its focus.
   reopenClosed(): ClosedTab | null;
-  // Moves a tab of the shown space (Binding 1): the same tab, in another place. False when the move is refused.
-  moveTo(id: string, to: space.Place): boolean;
+  // Moves a tab of the shown space, or of `at` (Binding 1): the same tab, in another place. False when the move is refused.
+  moveTo(id: string, to: space.Place, at?: space.SpaceKey): boolean;
   moveTab(id: string, toPane: Pane, index: number): void; // within the main area
   reorderTab(id: string, index: number): void;
   selectTab(n: number): void;
@@ -460,10 +460,12 @@ export function createLayoutStore() {
         }, { focusedPlace: back.entry.place });
         return back.entry;
       },
-      moveTo(id, to) {
+      moveTo(id, to, at = space.shownKey(get())) {
         const state = get();
-        if (space.placeOfTab(state, space.shownKey(state), id) === null || space.moveRefusal(state, id, to.place) !== null) return false;
-        show((s) => space.moved(s, id, to), { focusedPlace: to.place });
+        if (space.placeOfTab(state, at, id) === null || space.moveRefusal(state, id, to.place, at) !== null) return false;
+        const move = (s: space.Held) => space.moved(s, id, to, at);
+        if (at === space.shownKey(state)) show(move, { focusedPlace: to.place });
+        else act(move); // nothing comes forward for another session's space
         return true;
       },
       moveTab: (id, toPane, index) => show(inMain((main) => model.moveTab(main, id, toPane, index)), { focusedPlace: 'main' }),

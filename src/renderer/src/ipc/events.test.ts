@@ -482,7 +482,7 @@ describe('shell event subscription', () => {
   describe('a local snapshot that fails (an upgrade’s mawsd restart)', () => {
     const retentions: (() => void)[] = [];
     afterEach(() => retentions.splice(0).forEach((off) => off()));
-    const savedTabs = (fake: FakeClient) => fake.invoked('layout.set').filter((input) => (input as { key: string }).key === 'main.tabs').map((input) => JSON.stringify(input));
+    const savedTabs = (fake: FakeClient) => fake.invoked('layout.commit').flatMap((input) => (input as { entries: { key: string }[] }).entries).filter(({ key }) => key === 'main.tabs').map((entry) => JSON.stringify(entry));
 
     it('keeps the restored tabs, takes the snapshot again when the local host is heard, and settles them once it is in', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

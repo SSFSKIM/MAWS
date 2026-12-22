@@ -51,7 +51,7 @@ import { ErrorPage } from './pages/ErrorPage';
 import { ShownElsewhere } from './pages/ShownElsewhere';
 import { paneRect, Placement, type PlacementMode } from './placement';
 import type { PaneRect } from './cover';
-import { regionOf, useRegion } from './region';
+import { regionOf, useRegion } from '../../panel/region';
 import { onShowRequest, useBrowser } from './store';
 import { pageBox, type Room } from './viewport'; // U12a
 import { useZoom } from '../../stores/zoom'; // UX wave U6b-5b: the device size in the window's CSS pixels

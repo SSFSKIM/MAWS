@@ -14,6 +14,7 @@ import { available, focusSurfaceStop, sideSurfaceOf } from '../keymap/shell-navi
 import { usePanes, openPaneTab } from '../engine-surface/panes';
 import { lastInViewOf, panelHost, requestFocus, usePanelHost } from './host';
 import { COPY } from './copy';
+import { SPACE_COPY } from '../shell/copy';
 import { sideGroups, surfaceRefs, surfaceSession, surfaceTabs } from './surface-model';
 import { cardColumnNow, useCardColumn, useShellView } from '../app/shell-view';
 
@@ -240,7 +241,7 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
             <DropdownMenu.SubTrigger onPointerLeave={preserveSubmenuPointer} className={ITEM}>{tab.toolId} (unavailable)</DropdownMenu.SubTrigger>
             <DropdownMenu.Portal><DropdownMenu.SubContent className={MENU}>
               <DropdownMenu.Item className={ITEM} onSelect={() => toggleSurface(tab.toolId)}>Show saved surface</DropdownMenu.Item>
-              {session && <DropdownMenu.Item className={ITEM} onSelect={() => state.setPanelTabPinned(session, tab.id, !tab.pinned)}>{tab.pinned ? COPY.unpinTab : COPY.pinTab}</DropdownMenu.Item>}
+              {session && <DropdownMenu.Item className={ITEM} onSelect={() => state.setPanelTabPinned(session, tab.id, !tab.pinned)}>{tab.pinned ? SPACE_COPY.onlyHere : SPACE_COPY.everywhere}</DropdownMenu.Item>}
               <DropdownMenu.Item className={ITEM} onSelect={() => void panelHost.closeTab(tab.id)}>Close saved tab</DropdownMenu.Item>
             </DropdownMenu.SubContent></DropdownMenu.Portal>
           </DropdownMenu.Sub>)}
@@ -259,7 +260,7 @@ function SurfaceContext({ toolId, children }: { toolId: string; children: ReactE
   const session = surfaceSession(state);
   const tool = usePanelHost((s) => s.tools.get(toolId));
   const pinned = state.panelSurfaces.pinnedTools.includes(toolId);
-  // UX wave U6b-1 (Decision 16): the tab "Pin tab" acts on (the word cut's P8; it read "Keep open for every session") is
+  // UX wave U6b-1 (Decision 16): the tab "Show in every session" acts on is
   // the tool's first that holds no file (for Files, the tree-only tab), and the item is absent when the scope has none
   const tab = toolRefs(state, spaceKeyOf(session)).find((tab) => tab.toolId === toolId && !paramsHoldFile(state.panelParams[tab.id]));
   const opened = !state.regions.panel.collapsed && surfaceTabs(state, session).some((tab) => tab.toolId === toolId);
@@ -276,7 +277,7 @@ function SurfaceContext({ toolId, children }: { toolId: string; children: ReactE
     }}>{children}</ContextMenu.Trigger>
     <ContextMenu.Portal><ContextMenu.Content onCloseAutoFocus={keepHandOver} className={MENU}>
       {toolbarPin && <ContextMenu.Item className={ITEM} onSelect={() => state.toggleSurfacePin(toolId)}>{pinned ? 'Unpin from toolbar' : 'Pin to toolbar'}</ContextMenu.Item>}
-      {tabPin && <ContextMenu.Item className={ITEM} onSelect={() => state.setPanelTabPinned(session, tab.id, !tab.pinned)}>{tab.pinned ? COPY.unpinTab : COPY.pinTab}</ContextMenu.Item>}
+      {tabPin && <ContextMenu.Item className={ITEM} onSelect={() => state.setPanelTabPinned(session, tab.id, !tab.pinned)}>{tab.pinned ? SPACE_COPY.onlyHere : SPACE_COPY.everywhere}</ContextMenu.Item>}
       {opened && <ContextMenu.Item className={ITEM} onSelect={() => toggleSurface(toolId)}>{COPY.hideSurface}</ContextMenu.Item>}
     </ContextMenu.Content></ContextMenu.Portal>
   </ContextMenu.Root>;

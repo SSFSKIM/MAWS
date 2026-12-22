@@ -28,6 +28,7 @@ import { consentMessage } from '../src/shared/engine/arrival';
 import { agentNotificationRecord, assistantRecord, backgroundAgentRecords, backgroundAgentSidecars, backgroundBashRecords, backgroundWorker, CATALOG, editTurnRecords, nestedAgentRecords, pluginStopNoteRecord, probeTerminalRecords, queuedNotificationRecords, taskNotificationRecord, terminalSession, turnEndRecords, userRecord, type BackgroundAgent, type BackgroundWorker, type TerminalSession } from './support/lane-a';
 import { continuedInRow, park, seam, stagedMove, successorRows, writeSuccessor, type StagedMove } from '../test/support/staged-move'; // board 940
 import { addressed } from './support/address';
+import { showChat } from './support/chat';
 import { menu } from './support/menu';
 import { backToTabs, openSurface, pageRegion, pageTitle, sessionCard, showSessionCards, sideColumn, surface } from './support/shell';
 import { unfoldInfoGroup } from './support/session-info'; // the word cut (T252)
@@ -1500,10 +1501,10 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(held, 'the keyboard is on nothing that answers').not.toBe('a request or a row');
     expect(await receiptLines(row), 'and the row unchanged').toEqual(elsewhere);
 
-    // remounted: the pane shows another tab, then the session again; the row reads the same
+    // remounted: the session's space shows another of its tabs, then the chat again; the row reads the same
     await menu(c.maws.app, 'diagnostics.open');
     await expect(row, 'the transcript left the page').toHaveCount(0);
-    await open(c);
+    await showChat(page, c.appId);
     await expect.poll(() => receiptLines(row), { timeout: 15_000, message: 'after the remount' }).toEqual(elsewhere);
     await expect(form, 'still no form').toHaveCount(0);
 

@@ -21,7 +21,8 @@ import { useFiles } from '../files/store';
 import { connectSideFiles } from '../files/tabs';
 import { openFile } from '../open-file';
 import { FileViewer } from '../viewer/FileViewer';
-import { sideFilesViewer, useViewer, VIEWER_ENTRIES_MAX } from '../viewer/viewer-store';
+import { useViewer, VIEWER_ENTRIES_MAX } from '../viewer/viewer-store';
+import { sideFilesViewer } from './register';
 import { showing } from '../../../test-support/spaces';
 import { HOME, stripOfSpace } from '../../../stores/spaces';
 

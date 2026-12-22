@@ -517,9 +517,9 @@ describe('a change of place', () => {
   const page = () => document.querySelector('[data-browser-pane]');
   const offs: (() => void)[] = [];
   beforeEach(() => {
-    main = installFakeMain((name) => (name.startsWith('browser.') ? ok() : fail(`unexpected ${name}`)));
     setWindowWidth(1440);
-    resetPanelStores();
+    resetPanelStores(); // puts a main of its own in the window, so the fake one comes after it
+    main = installFakeMain((name) => (name.startsWith('browser.') ? ok() : fail(`unexpected ${name}`)));
     registerSlot('panelHost', PanelHost);
     registerSlot('browserTab', () => <BrowserPane tab={browserTab(T1, HERE)} surface="main" />);
     offs.push(registerPanelTool(probeTool('browser', { multiInstance: false, render: () => <BrowserPane tab={browserTab(T1, HERE)} surface="panel" /> }).tool));

@@ -240,7 +240,7 @@ describe('a design’s compose card keeps its draft', () => {
 
   // Session tabs (2026-12-22, Binding 1): the tab goes over with its body, so the one card stays as it is
   it('a move of its tab to the right sidebar and back keeps the card and its typed comment, asking nothing', async () => {
-    const { threads, confirmDiscard, comment, tabId } = await mount({ tab: true });
+    const { threads, confirmDiscard, comment } = await mount({ tab: true });
     await comment();
     await userEvent.type(field(), 'Taller?');
     const card = field();

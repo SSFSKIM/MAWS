@@ -400,11 +400,15 @@ describe('session visibility', () => {
   it('counts the side pane’s child while a file tab of its parent is the shown tab (the panel shows that session)', () => {
     const CHILD = at('app-child' as AppSessionId);
     useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
-    useLayout.getState().setPanel({ collapsed: false });
+    useLayout.getState().openSession(A);
     useLayout.getState().openTab({ kind: 'file', path: '/work/a.ts', line: null, appSessionId: A, machine: TEST_MACHINE });
     showSurface(A, 'side');
     showSideChild(A, CHILD);
-    expect(sent()).toEqual([{ appSessionId: CHILD, visible: true }]);
+    expect(sent()).toEqual([
+      { appSessionId: A, visible: true },
+      { appSessionId: A, visible: false },
+      { appSessionId: CHILD, visible: true },
+    ]);
   });
 
   // P2-E1: a thread a comment card shows (published while its host is on screen) is on screen, so its unread mark clears

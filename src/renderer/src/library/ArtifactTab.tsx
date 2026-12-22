@@ -33,7 +33,9 @@ import { DocumentSessionSpace } from '../shell/DocumentSessionSpace';
 import { holdArtifactEditorState, releaseArtifactEditorState, useArtifactEditor, useHeldArtifactEditorState, type RegisteredArtifactEditor } from '../artifacts/registry';
 import { ipc } from '../ipc/client';
 import { useEditorHost, type EditorHostScope } from '../panel/editor-host';
+import { regionOf } from '../panel/region';
 import { useHosts } from '../stores/hosts';
+import { useLayout } from '../stores/layout';
 import { markArtifactViewed, undeleteArtifact } from './actions';
 import { KIND_LABELS, LIBRARY_COPY } from './copy';
 import { refreshLibrary, useLibraryRow, type LibraryRead } from './store';
@@ -149,12 +151,13 @@ function MountedEditor({ artifactId, machine, kind, editor, scope, visible, chil
     viewed.add(hold);
     void markArtifactViewed(hold.artifactId, hold.machine);
   }, [hold]);
+  const region = useLayout((state) => regionOf(state, scope.tabId, scope.surface));
   const Body = scope.surface === 'panel' ? editor.Panel : editor.Main;
   return (
     <div data-artifact-tab={scope.surface === 'main' ? artifactId : undefined} className="flex h-full flex-col">
       {children}
       <div className="relative min-h-0 flex-1">
-        <DocumentSessionSpace surface={scope.surface} enabled={visible && kind === 'document'}>
+        <DocumentSessionSpace surface={region} enabled={visible && kind === 'document'}>
           <DesignSystemHostContext.Provider value={artifactHost(machine)}>
             <Body artifactId={artifactId} machine={machine} state={hold.state} scope={scope} visible={visible} onShown={onShown} />
           </DesignSystemHostContext.Provider>

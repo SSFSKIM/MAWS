@@ -35,7 +35,7 @@ import { Notices } from './Notices';
 import { TabStrip } from './TabStrip';
 
 import type { Room } from '../viewport'; // U12a
-import { useRegion } from '../region';
+import { useRegion } from '../../../panel/region';
 
 export interface ChromeProps {
   appSessionId: AppSessionId;

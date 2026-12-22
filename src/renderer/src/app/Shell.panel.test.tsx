@@ -222,12 +222,12 @@ describe('shell renders the panel host in the region', () => {
         expect(pendingAdds().map((p) => p.id)).toEqual([own, pin]);
         expect(terminal.probe.created).toEqual([]);
         expect([pinIds(), panelOf(A)]).toEqual([[], undefined]);
+        expect(bridge.sets).toEqual([]);
       });
       expect(shownSession()).toBe(B);
       expect(panelOf(A)!.tabs).toEqual([ref(own)]);
       expect(pinIds()).toEqual([pin]);
       expect(effectiveIds()).toEqual([pin]); // B on screen: the pin alone
-      expect(bridge.sets.filter((s) => s.key.startsWith('panel.'))).toEqual([]); // not yet: C5's 250 ms write-back
       stopPersistence(); // flushes what is pending
       expect(bridge.written(`panel.${A}`)).toEqual({ tabs: [ref(own)], activeTabId: null });
       expect(bridge.written('panel.pinned')).toEqual([ref(pin, true)]);
@@ -295,8 +295,10 @@ describe('shell renders the panel host in the region', () => {
       stopPersistence();
       expect(bridge.written('panel.pinned')).toEqual([ref('t:pin00000', true)]);
       expect(bridge.written(`panel.${B}`)).toEqual({ tabs: [], activeTabId: 't:pin00000' });
-      // The prune writes the shown list back once through onChange; A's own tab and selection are unchanged.
-      expect(bridge.written(`panel.${A}`)).toEqual({ tabs: [ref('t:aaaaaaaa')], activeTabId: 't:aaaaaaaa' });
+      // The prune writes the shown list back once through onChange; A's own tab and selection are unchanged, so what the
+      // file holds of them stays as it was.
+      expect(panelOf(A)).toEqual({ tabs: [ref('t:aaaaaaaa')], activeTabId: 't:aaaaaaaa' });
+      expect(bridge.written(`panel.${A}`)).toBeUndefined();
     });
 
     it('a pending singleton replacing a restored pinned ref carries A’s, B’s and the no-session selection to the new id, opening nothing', async () => {
@@ -310,7 +312,7 @@ describe('shell renders the panel host in the region', () => {
       );
       // A pin selected on the Overview earlier in this launch, before the layout is read (it holds no
       // `panelTools.activeNoSession`, so this selection is the one hydration keeps).
-      useLayout.setState({ panelActiveNoSession: 'session-info:restored' });
+      useLayout.getState().showSurfaceTab(null, 'session-info:restored');
       const stopPersistence = persistLayout(bridge.client);
       connect();
       const info = probeTool('session-info', { multiInstance: false });

@@ -36,8 +36,8 @@ export interface AddToolOptions<P> {
   // UX wave U8b (M3, decision 3): the group the open comes from, while the column has two (a strip's "+"). Without it the
   // tab goes where `groupForOpen` says: the group holding a tab of its tool, else the one holding the keyboard, else above.
   group?: SideGroupName;
-  // A new tab goes into this place instead (the main area's "+"); none: the right sidebar.
-  at?: Extract<Place, { place: 'main' }>;
+  // A new tab goes into this place instead (a row's "+", a pane back where it was); none: the end of the right sidebar.
+  at?: Place;
   // UX wave U7b (its execution document, Interfaces §F, "Not the person's act"; M6, decision 5): an agent or a mod asked,
   // not the person. Kept on a queued add and on each queued open until the open is made.
   asked?: 'agent';

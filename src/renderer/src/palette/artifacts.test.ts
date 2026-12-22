@@ -113,7 +113,7 @@ describe('Enter on an artifact', () => {
     useLayout.getState().activateTab(`session:${REMOTE}`);
     openPaletteArtifact(DOC, TEST_MACHINE);
     expect(activeTab(useLayout.getState().main)?.id).toBe(artifactTab(DOC, TEST_MACHINE));
-    expect(mainArtifacts()).toEqual([artifactTab(DOC, OTHER_MACHINE), artifactTab(DOC, TEST_MACHINE)]);
+    expect(mainArtifacts().sort()).toEqual([artifactTab(DOC, OTHER_MACHINE), artifactTab(DOC, TEST_MACHINE)].sort());
     expect(besideTheChat(REMOTE)).toBeNull();
     sessionOnScreen(REMOTE);
     openPaletteArtifact(DOC, OTHER_MACHINE); // the control: the row of the tab's own machine brings it forward

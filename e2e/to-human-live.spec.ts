@@ -77,6 +77,7 @@ import { compareA15 } from '../test/support/owner-file';
 import { relaySkipReason } from '../test/support/relay-health';
 import { addressed } from './support/address';
 import { invoke, value } from './support/c7-replay';
+import { showChat } from './support/chat';
 import { cleanupFailure, launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { forwardingScript, spentUnder } from './support/live-budget';
 import { promptsEnded, sessionJournal, writtenPrompts } from './support/live-turns';
@@ -292,7 +293,7 @@ async function resume(page: Page, id: string): Promise<void> {
   await expect.poll(async () => (await status(page, id).catch(() => null))?.process ?? null, { timeout: 120_000 }).toBe('ready');
 }
 async function open(page: Page, id: string): Promise<void> {
-  await (await sidebarRow(page, { appSessionId: id })).click();
+  await showChat(page, id);
   await page.mouse.move(700, 450);
   await expect(paneOf(page).locator(`[data-composer="${await addressed(page, id)}"]`)).toBeVisible();
 }

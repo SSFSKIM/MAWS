@@ -176,6 +176,8 @@ describe('the own chat, once and never closed (Binding 3)', () => {
     expect([inMain(two), inSide(two)]).toEqual([['t1'], ['t2']]);
     const changed = moved(two, 't1', SIDE);
     expect([inMain(sound(changed)), inSide(changed)], 'the one in front on the right comes').toEqual([['t2'], ['t1']]);
+    const first = placed(space(null), HOME, tool('t3'), SIDE); // a tool opened with nothing else there
+    expect([inMain(sound(first)), model.activeTab(first.main)?.id, inSide(first)]).toEqual([['t3'], 't3', []]);
     const last = closed(two, HOME, 't1');
     expect([inMain(sound(last)), inSide(last)]).toEqual([['t2'], []]);
   });
@@ -439,7 +441,10 @@ describe('any order of acts', () => {
     const acts: Record<string, () => Held> = {
       visit: () => visit(state, pick([...sessions, HOME] as SpaceKey[])),
       guest: () => openGuest(state, pick(sessions), pick([undefined, places()])),
-      tool: () => placed(state, pick([shownKey(state), ...sessions] as SpaceKey[]), tool(`tool-${made++}`), places(), next(2) === 0),
+      tool: () => {
+        made += 1;
+        return placed(state, pick([shownKey(state), ...sessions] as SpaceKey[]), tool(`tool-${made}`), places(), next(2) === 0);
+      },
       file: () => { const tab = file(`/r/${next(6)}.ts`, pick(sessions)); return placeOfTab(state, shownKey(state), tab.id) === null ? placed(state, shownKey(state), tab, places()) : state; },
       move: () => (tabs().length === 0 ? state : moved(state, pick(tabs()), places())),
       close: () => (tabs().length === 0 ? state : closed(state, shownKey(state), pick(tabs()), { params: made })),

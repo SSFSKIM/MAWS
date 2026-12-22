@@ -6,13 +6,14 @@
 // killed and restarted (M7: with a write main's index had missed, through main's e2e seam). M7's upgrade case: an index rewound
 // to version 9 beside a populated host store migrates to the current version at launch and the first connection's snapshot fills it. M5b:
 // an HTML artifact a session made (on C3's replay transport, `support/library-session.ts`) in the panel's Artifacts
-// tool, its versions, P2's comment card and its Side thread, Move to tab and Export to PDF; a PDF, a video and an audio
+// tool, its versions, P2's comment card and its Side thread, Open in its own tab and Export to PDF; a PDF, a video and an audio
 // file played from the library. M6b: a profile with X12 records and an index at version 9 upgrades into the library.
 // P3-H (P3 Decision Log 92): a row menu's Export on its first opening.
 // UX wave U10b (M5, A4): an agent deletes its own draft while a tab shows it: the transcript's row, the Library without it,
 // the tab's notice over an editor that takes no keystroke, and the row's Undo bringing it back.
 // `pnpm e2e:library` silences node:sqlite's ExperimentalWarning (the upgrade case opens the index file).
-import { activeMainTab, backToTabs, mainTab, openAppDestination, openArtifactInPanel, pageRegion } from './support/shell';
+import { showChat } from './support/chat';
+import { activeMainTab, backToTabs, mainTab, openAppDestination, openSurface, pageRegion, sideColumn, sideTab } from './support/shell';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -446,7 +447,7 @@ async function pinnedUnder(element: Locator, card: Locator): Promise<boolean> {
   return box !== null && placed !== null && Math.abs(placed.y - (box.y + box.height + 4)) <= 1 && Math.abs(placed.x - box.x) <= 1;
 }
 
-test('an HTML artifact in the panel’s Artifacts tool: its versions switch, Comment opens P2’s card and its Side thread, Move to tab shows it in a main tab, and Export to PDF saves a PDF', async () => {
+test('an HTML artifact in the panel’s Artifacts tool: its versions switch, Comment opens P2’s card and its Side thread, Open in its own tab shows it in a main tab, and Export to PDF saves a PDF', async () => {
   test.setTimeout(180_000);
   scratch = mkdtempSync(join(tmpdir(), 'maws-e2e-library-viewer-'));
   const saved = join(scratch, 'saved');
@@ -468,7 +469,9 @@ test('an HTML artifact in the panel’s Artifacts tool: its versions switch, Com
 
   // the panel's Artifacts tool, This session: the page opens in the record view on its latest version
   const panel = page.locator('[data-region="panel"]');
-  await openArtifactInPanel(page, id);
+  await openSurface(page, 'Artifacts');
+  await panel.locator(`[data-artifacts-list] [data-artifact-row][data-artifact-id="${id}"]`).click();
+  await expect(panel.locator(`[data-artifact-record="${id}"]`)).toBeVisible();
   const viewer = panel.locator('[data-artifact-viewer]');
   const frame = viewer.locator('[data-artifact-frame="html"]');
   await expect(frame).toHaveAttribute('src', namesMachine(artifactUrl(id, seqs[1]!, 'index.html')));
@@ -511,8 +514,9 @@ test('an HTML artifact in the panel’s Artifacts tool: its versions switch, Com
   await expect(card.getByText(CARD_REPLY)).toBeVisible({ timeout: 20_000 });
   await expect(card.getByText(CARD_COMMENT, { exact: true })).toBeVisible();
 
-  // Move to tab: the same artifact in a main tab of its own
-  await panel.getByRole('button', { name: 'Move to tab' }).click();
+  // Open in its own tab: the same artifact in a main tab, the tool back on its list
+  await panel.getByRole('button', { name: 'Open in its own tab', exact: true }).click();
+  await expect(panel.locator('[data-artifacts-list]')).toBeVisible();
   const tab = page.locator(`[data-region="main"] [data-artifact-tab="${id}"]`);
   await expect(tab.locator('[data-artifact-viewer]')).toBeVisible();
   await expect(tab.frameLocator('[data-artifact-frame="html"]').locator('#version')).toHaveText('VERSION_TWO');
@@ -531,9 +535,10 @@ test('an HTML artifact in the panel’s Artifacts tool: its versions switch, Com
   expect(c.maws.consoleErrors()).toEqual([]);
 });
 
-// P4 W2-D (tracker 2026-10-19; P3-F wave S, F16): Move to tab's mirror, from the artifact main tab's context menu, over
-// C8a's synthetic sessions (main serves them, so a session's panel holds tools).
-test('an artifact main tab’s Show in panel, from its context menu, shows the record in the session’s panel and the tab is gone', async () => {
+// P4 W2-D (tracker 2026-10-19; P3-F wave S, F16), and session tabs' Binding 1 (2026-12-22): an artifact the Artifacts tool
+// shows goes into a tab of its own; that tab moves between the two areas as itself, never back into the tool. Over C8a's
+// synthetic sessions (main serves them, so a session's space holds tools).
+test('an artifact’s tab, opened from the Artifacts tool, moves to the right sidebar and back by its context menu as the tab it is, and the tool stays on its list', async () => {
   launch = await launchMaws({ env: { MAWS_HARNESS: '0', MAWS_SESSION_SOURCE: 'stub:test/fixtures/panel/harness-sessions.json' } });
   const { app, page } = launch;
   await expect.poll(async () => (await hostState(page)).state, { timeout: 20_000, message: 'the engine host is ready' }).toBe('ready');
@@ -543,24 +548,39 @@ test('an artifact main tab’s Show in panel, from its context menu, shows the r
   const panel = page.locator('[data-region="panel"]');
   const tab = mainTab(page, 'Quarterly page');
   const record = panel.locator(`[data-artifact-record="${id}"]`);
+  const beside = panel.locator(`[data-artifact-tab="${id}"]`);
 
-  // Harness A shown; the page from its panel's Artifacts tool (All) into a main tab beside it by the record's Move to tab
+  // Harness A shown; the page from its Artifacts tool (All) into a tab of its own, last in the main row, in front
   await (await sidebarRow(page, 'Harness A')).click();
-  await openArtifactInPanel(page, id);
+  await openSurface(page, 'Artifacts');
+  await panel.locator('[data-artifacts-list]').getByRole('button', { name: 'All', exact: true }).click();
+  await panel.locator(`[data-artifact-row][data-artifact-id="${id}"]`).click();
   await expect(record).toBeVisible();
-  await panel.getByRole('button', { name: 'Move to tab' }).click();
+  await panel.getByRole('button', { name: 'Open in its own tab', exact: true }).click();
   await expect(main.locator(`[data-artifact-tab="${id}"] [data-artifact-viewer]`)).toBeVisible();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await expect(record).toHaveCount(0);
 
-  // the tab's context menu: Show in panel
+  // its context menu: Move to right sidebar, where the tab itself is in view beside the tool's; the session's chat is in front
   await tab.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Move to side surface', exact: true }).click();
-  await expect(record).toBeVisible();
-  await expect(record.frameLocator('[data-artifact-frame="html"]').locator('#version')).toHaveText('IN_PANEL');
+  await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
+  await expect(beside).toBeVisible();
+  await expect(beside.frameLocator('[data-artifact-frame="html"]').locator('#version')).toHaveText('IN_PANEL');
+  await expect(sideTab(sideColumn(page), 'Quarterly page')).toHaveAttribute('aria-selected', 'true');
+  await expect(sideTab(sideColumn(page), 'Artifacts')).toHaveAttribute('aria-selected', 'false');
+  await expect(record).toHaveCount(0);
   await expect(tab).toHaveCount(0);
   await expect(main.locator(`[data-artifact-tab="${id}"]`)).toHaveCount(0);
   await expect(mainTab(page, /^Harness A/)).toHaveAttribute('aria-selected', 'true');
+
+  // and back, from the same menu
+  await sideTab(sideColumn(page), 'Quarterly page').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move to main space', exact: true }).click();
+  await expect(main.locator(`[data-artifact-tab="${id}"]`).frameLocator('[data-artifact-frame="html"]').locator('#version')).toHaveText('IN_PANEL');
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(beside).toHaveCount(0);
+  await expect(sideTab(sideColumn(page), 'Quarterly page')).toHaveCount(0);
+  await expect(panel.locator('[data-artifacts-list]')).toBeVisible();
   expect(launch.consoleErrors()).toEqual([]);
 });
 
@@ -977,7 +997,7 @@ test('an agent deletes its own draft while a tab shows it: the row reads Deleted
     await expect(library.getByRole('article', { name: 'Draft plan', exact: true })).toHaveCount(0, { timeout: 15_000 });
 
     // the session's row: Deleted with Undo; Undo brings the draft back
-    await (await sidebarRow(page, { appSessionId: parent })).click();
+    await showChat(page, parent); // the draft is a tab of this session's space, left in front
     const main = page.locator('[data-region="main"]');
     await expect(main.getByText(REPLY)).toBeVisible({ timeout: 20_000 });
     const row = main.locator(`section.transcript-artifact[data-artifact="${draft.artifactId}"]`);

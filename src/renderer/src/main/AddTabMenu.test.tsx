@@ -42,8 +42,10 @@ const row = (name: string) => screen.getByRole('tablist', { name }).parentElemen
 const offered = (menu: HTMLElement) => {
   const items = within(menu).getAllByRole('menuitem');
   const others = within(menu).getByRole('group', { name: SPACE_COPY.otherSession });
-  const text = (item: HTMLElement) => item.textContent;
-  return { tools: items.filter((item) => !others.contains(item)).map(text), sessions: items.filter((item) => others.contains(item)).map(text) };
+  return {
+    tools: items.filter((item) => !others.contains(item)).map((item) => item.textContent),
+    sessions: items.filter((item) => others.contains(item)).map((item) => item.textContent?.replace(/^○/, '')), // after its status mark
+  };
 };
 const tabIds = (name: string) => within(screen.getByRole('tablist', { name })).getAllByRole('tab').map((tab) => tab.closest<HTMLElement>('[data-tab-id]')!.dataset.tabId);
 const toolIn = (toolId: string) => useLayout.getState().effectivePanelTabs(A).find((tab) => tab.toolId === toolId)?.id;

@@ -9,7 +9,9 @@ import { launchMaws, type MawsLaunch, type ShellLaunchOptions } from './launch';
 import { CHARTER } from './panel-support';
 import { sidebarRow } from './sidebar';
 import { mainTabById, openSurface, sideColumn, surface } from './shell';
-import { storedMain, stripOf, type LayoutMain, type Strip, type TabRef } from '../../src/shared/ipc/schema/layout';
+import type { AppSessionId } from '../../src/shared/graph/ids';
+import type { StoredSpace, StoredSpaces } from '../../src/shared/layout/spaces';
+import type { LayoutRegions, TabRef } from '../../src/shared/ipc/schema/layout';
 
 // ---- themes: C5's smoke's scan, with the `--code-*` tokens in the palette -------------------------------------------------
 
@@ -467,21 +469,32 @@ export function numstat(scratch: CodeScratch): { files: number; added: number; r
   return rows.reduce((sum, [a, r]) => ({ files: sum.files + 1, added: sum.added + Number(a), removed: sum.removed + Number(r) }), { files: 0, added: 0, removed: 0 });
 }
 
-// A tab written into layout.json's focused pane beside the session's, then the window reloaded (C5's restore path).
-// UX wave U13a: `main.tabs` is the one strip, read with `stripOf` and written back through `storedMain`, the store's own.
+// Tabs written into layout.json's focused pane of the shown session's space, beside its chat, then the window reloaded
+// (C5's restore path; session tabs, 2026-12-22: `space.<address>`, absent while the chat stands there alone).
 export async function restoreWithTab(p: Product, tabs: TabRef[]): Promise<void> {
-  const stored = await p.page.evaluate(async () => {
-    const result = await window.maws.invoke('layout.get', { key: 'main.tabs' });
-    return result.ok ? (result.value.value as LayoutMain | null) : null;
-  });
-  expect(stored, 'the session tab reached layout.json').not.toBeNull();
-  const { strip, canonical } = stripOf(stored!);
-  expect(canonical, 'the strip as U13a stores it').toBe(true);
-  const pane = strip.panes[strip.focusedPane];
-  const next: Strip = { ...strip, panes: strip.panes.map((each) => (each === pane ? { tabs: [...each.tabs, ...tabs], activeTabId: tabs.at(-1)!.id } : each)) as Strip['panes'] };
-  await p.page.evaluate(async (value) => {
-    const result = await window.maws.invoke('layout.set', { key: 'main.tabs', value });
+  const session = await addressed(p.page, p.scratch.appSessionId);
+  const read = <T>(key: string) =>
+    p.page.evaluate(async (key) => {
+      const result = await window.maws.invoke('layout.get', { key: key as never });
+      return result.ok ? result.value.value : null;
+    }, key) as Promise<T | null>;
+  await expect.poll(async () => (await read<StoredSpaces>('spaces'))?.shown ?? null, { message: 'the session’s space reached layout.json, shown' }).toBe(session);
+  const chat: TabRef = { id: `session:${session}`, kind: 'session', appSessionId: session as AppSessionId, pinned: false };
+  const { width } = (await read<LayoutRegions>('regions'))?.panel ?? { width: 400 };
+  const space: StoredSpace = (await read<StoredSpace>(`space.${session}`)) ?? {
+    version: 1,
+    main: { panes: [{ tabs: [chat], activeTabId: chat.id }], focusedPane: 0, splitRatio: 0.5 },
+    side: { tabs: [], activeTabId: null },
+    panel: { width, collapsed: false, maximized: false, floating: false },
+    widths: { version: 1, wide: null, narrow: null },
+    params: {},
+    closed: [],
+  };
+  const { focusedPane } = space.main;
+  const panes = space.main.panes.map((each, index) => (index === focusedPane ? { tabs: [...each.tabs, ...tabs], activeTabId: tabs.at(-1)!.id } : each)) as StoredSpace['main']['panes'];
+  await p.page.evaluate(async ([key, value]) => {
+    const result = await window.maws.invoke('layout.set', { key: key as never, value });
     if (!result.ok) throw new Error(result.error.message);
-  }, storedMain(next));
+  }, [`space.${session}`, { ...space, main: { ...space.main, panes } }] as const);
   await p.page.reload();
 }

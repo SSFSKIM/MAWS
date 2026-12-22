@@ -7,7 +7,9 @@ import { registerShellActions } from '../app/shell-actions';
 import { runAction } from './actions-runtime';
 import { currentSet } from '../stores/layout-model';
 import { pageOpen, useLayout } from '../stores/layout';
+import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
+import { record } from '../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { TabStrip } from '../main/TabStrip';
 import { connectKeys } from './dispatcher';
@@ -158,6 +160,7 @@ describe('strip-order navigation', () => {
     act(() => runAction('tab.next'));
     expect(active()).toBe('diagnostics');
     act(() => useLayout.getState().goTo(at('chat-c' as AppSessionId)));
+    act(() => useSessions.setState({ records: new Map([[at('chat-a' as AppSessionId), record(at('chat-a' as AppSessionId))]]) }));
     act(() => runAction('tab.next'));
     expect(useLayout.getState().shown).toBe(at('chat-a'));
     expect(active(), 'its space as it was left').toBe('diagnostics');

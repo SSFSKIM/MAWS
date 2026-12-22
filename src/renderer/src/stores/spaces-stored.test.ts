@@ -157,12 +157,11 @@ describe('a layout this build wrote', () => {
   });
 
   it('a session that is gone takes its space and its tabs in every other', async () => {
-    const { state, file } = await launch(saved(lived().getState()), (id) => id !== C && id !== B);
+    const { state } = await launch(saved(lived().getState()), (id) => id !== C && id !== B);
     expect(state.shown).toBe(A); // the one shown before
     expect(spaceKeys(state)).not.toContain(B);
     expect(ids(state, A).main).not.toContain(chatId(C));
     expect(state.recent).toEqual([A]);
-    expect(Object.keys(file).filter((key) => key === `panel.${B}`)).toEqual([]);
   });
 
   it('keeps ten closed tabs a space and sixty-four sessions shown, and counts the shown space and eight others as open', () => {

@@ -292,7 +292,7 @@ describe('plugin panes as panel tabs (R2)', () => {
 
   it('Escape closes a closeOnEscape pane and gives the keyboard to the tab that takes its place', async () => {
     connect({ 'session.ui.panes': roster([pane('one', 'One'), { ...pane('dialog', 'Dialog'), closeOnEscape: true }], 'dialog'), 'session.ui.render': PANE_ANSWER, 'session.ui.close': { closed: true } });
-    render(<TestHost />);
+    render(<div id="region-panel" data-region="panel"><TestHost /></div>); // the region the shell draws it in
     attach();
     await waitFor(() => expect(tabs()).toEqual([['One', false], ['Dialog', true]]));
     const body = document.querySelector<HTMLElement>('[data-plugin-pane="dialog"]')!;
@@ -412,6 +412,7 @@ describe('plugin panes of a session on another machine', () => {
 // A session whose engine stops loses its panes; one the mod opens again is where the person had it (pane-places.ts).
 describe('a pane that comes back with its engine', () => {
   const stop = () => act(() => useSessions.getState().applyStatus({ appSessionId: A, status: { ...status(A), process: 'exited' } }, TEST_MACHINE));
+  const start = () => act(() => useSessions.getState().applyStatus({ appSessionId: A, status: { ...status(A), process: 'starting' } }, TEST_MACHINE));
   const mainIds = () => useLayout.getState().main.panes.flatMap((p) => p.tabs.map((tab) => tab.id));
 
   it('returns to the main space, at its spot and in front, though the engine shows another', async () => {
@@ -424,6 +425,7 @@ describe('a pane that comes back with its engine', () => {
     expect(mainIds()[0]).toBe(one!.id);
     stop();
     await waitFor(() => expect([mainIds().length, paneTabs().length]).toEqual([1, 0]));
+    start();
     push(fake, roster([], null), 5);
     push(fake, roster([pane('two', 'Two')]), 6); // in the mod's own order
     push(fake, roster([pane('two', 'Two'), pane('one', 'One')], 'two'), 7);
@@ -441,6 +443,7 @@ describe('a pane that comes back with its engine', () => {
     await waitFor(() => expect(tabs()).toEqual([['One', true], ['Two', false]]));
     stop();
     await waitFor(() => expect(paneTabs()).toEqual([]));
+    start();
     push(fake, roster([pane('one', 'One'), pane('two', 'Two')], 'two'), 6);
     await waitFor(() => expect(tabs()).toEqual([['One', true], ['Two', false]]));
   });

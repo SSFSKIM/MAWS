@@ -22,7 +22,8 @@
 //   `.deck-toolbar` rules, no longer the workbench's own).
 // - P4-B2 (D1 to D9, D12; F9's c43 rewritten): a board's text element ARMED on its first click, words typed replacing its
 //   text (C's overlay); a double-click on an inactive board's heading edits it in one gesture (T22).
-import { mainTab, openArtifactInPanel, openSurface, pinSurfaceForSessions } from './support/shell';
+import { localRef } from './support/address';
+import { mainTab, mainTabById, openArtifactReplicaInPanel } from './support/shell';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ScratchRepo } from '../test/support/scratch-repo';
 import { launchMaws, type MawsLaunch } from './support/launch';
@@ -82,28 +83,20 @@ async function ready(): Promise<Page> {
   return page;
 }
 
-/** The design in the panel's Artifacts tool (pinned) and in a main tab: two replicas in one window. */
+/** The design in the right sidebar's Artifacts tool and in a main tab: two replicas in one window. */
 async function inPanelAndTab(page: Page, id: string): Promise<{ panel: Locator; inPanel: Locator; inMain: Locator }> {
-  // a chat shown, so the panel takes tools; its Artifacts tool pinned, so it stays while a main tab shows the design
+  // a chat shown, whose space holds both: the design's own tab in the main area, and the Artifacts tool's record beside it
   repo = await ScratchRepo.create({ sentinels: false });
   const project = await ok<{ name: string }>(page, 'session.projects.add', { directory: repo.root });
   await openProject(page, project.name);
   await newChatIn(page, project.name);
   const panel = page.locator('[data-region="panel"]');
-  await openArtifactInPanel(page, id);
+  await openArtifactReplicaInPanel(page, id);
   const inPanel = panel.locator(`[data-design-artifact="${id}"]`);
   await expect(inPanel.locator('[data-design-editor]')).toBeVisible({ timeout: 15_000 });
-  await pinSurfaceForSessions(page, 'Artifacts');
-  await panel.getByRole('button', { name: 'Move to tab' }).click();
+  await mainTabById(page, `artifact:${await localRef(page)}:${id}`).click();
   const inMain = page.locator(`[data-region="main"] [data-design-artifact="${id}"]`);
   await expect(inMain.locator('[data-design-editor]')).toBeVisible({ timeout: 15_000 });
-  // Move to tab moves the design (P3-F wave S, F16): the pinned tab is back on its list. Opened from it again, it is the
-  // panel's replica beside the main tab's (the parent's Decision Log 8).
-  await openSurface(page, 'Artifacts');
-  await expect(inPanel).toHaveCount(0);
-  await panel.getByRole('button', { name: 'All', exact: true }).click();
-  await panel.locator(`[data-artifact-row][data-artifact-id="${id}"]`).click();
-  await expect(inPanel.locator('[data-design-editor]')).toBeVisible({ timeout: 15_000 });
   return { panel, inPanel, inMain };
 }
 
@@ -303,7 +296,7 @@ test('a design in the panel at its 280 px minimum: the toolbar wraps by whole co
   await openProject(page, project.name);
   await newChatIn(page, project.name);
   const panel = page.locator('[data-region="panel"]');
-  await openArtifactInPanel(page, id);
+  await openArtifactReplicaInPanel(page, id); // the tool's record view: the workbench's compact form
   const inPanel = panel.locator(`[data-design-artifact="${id}"]`);
   await expect(inPanel.locator('[data-design-editor]')).toBeVisible({ timeout: 15_000 });
   await resizePanel(page, 280);

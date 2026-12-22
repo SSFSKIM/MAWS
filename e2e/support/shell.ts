@@ -70,6 +70,7 @@ async function chooseSurface(page: Page, name: string): Promise<void> {
 
 // Idempotent even when narrow chrome folds active icons into More surfaces. A tool standing in the main space is not in the
 // right sidebar: its icon brings its tab to the front there, and the tab's own menu moves it over.
+// With no session shown and nothing else open, a tool stands in the main area and cannot leave it (Binding 3): show a session first.
 export async function openSurface(page: Page, name: string): Promise<void> {
   if (!await namedSurface(page, name).count()) {
     await chooseSurface(page, name);
@@ -156,12 +157,10 @@ export async function pinSurfaceForSessions(page: Page, name: string, pinned = t
     await entry.focus();
     await entry.press('Shift+F10');
   }
-  // the icon's menu says "Pin tab" and "Unpin tab" (the word cut, P8) for what a tab's own menu calls "Show in every
-  // session" and "Keep only in this session"
-  const action = page.getByRole('menuitem', { name: pinned ? 'Pin tab' : 'Unpin tab', exact: true });
+  const action = page.getByRole('menuitem', { name: pinned ? 'Show in every session' : 'Keep only in this session', exact: true });
   if (await action.count()) await action.click();
   else {
-    await expect(page.getByRole('menuitem', { name: pinned ? 'Unpin tab' : 'Pin tab', exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: pinned ? 'Keep only in this session' : 'Show in every session', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
   }
 }
@@ -193,7 +192,8 @@ async function openArtifactInMain(page: Page, artifactId: string): Promise<void>
   await expect(await artifactTab(page, artifactId)).toBeVisible();
 }
 
-// One artifact as a tab of its own in the right sidebar, opened from the Library: its body, `[data-artifact-tab]`.
+// One artifact as a tab of its own in the right sidebar, opened from the Library: its body, `[data-artifact-tab]`. A session
+// has to be shown: alone in the space of no session, the artifact's tab cannot leave the main area (Binding 3).
 export async function openArtifactInPanel(page: Page, artifactId: string): Promise<Locator> {
   await openArtifactInMain(page, artifactId);
   return moveMainArtifactToPanel(page, artifactId);

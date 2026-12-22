@@ -1,6 +1,6 @@
 // The rows of the chats not started yet (session tabs, 2026-12-22, "The rest of the behavior"): one with a draft, a first
 // message held back or a tab beside it is among the working sessions, titled by its draft, until it is sent or discarded.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SetupIntent } from '@shared/sessions/intent';
@@ -29,16 +29,7 @@ const hold = (...intents: SetupIntent[]) => {
   for (const one of intents) useSessions.getState().addUnstarted(one.appSessionId, { projectId: one.projectId, createdAt: one.createdAt });
 };
 
-let read: ReturnType<typeof useDrafts> = [];
-function Reader() {
-  const drafts = useDrafts();
-  read = drafts;
-  return null;
-}
-const drafts = () => {
-  render(<Reader />);
-  return read.map(({ id, title, group }) => ({ id, title, group }));
-};
+const drafts = () => renderHook(() => useDrafts()).result.current.map(({ id, title, group }) => ({ id, title, group }));
 const offs: (() => void)[] = [];
 beforeEach(() => {
   resetShellStores();
@@ -82,12 +73,12 @@ describe('which chats have a row', () => {
 
   it('goes as the draft is emptied, and as the chat begins', () => {
     hold(intent(ONE, { draft: text('First idea') }), intent(TWO, { draft: text('Second') }));
-    render(<Reader />);
-    expect(read).toHaveLength(2);
+    const { result } = renderHook(() => useDrafts());
+    expect(result.current).toHaveLength(2);
     act(() => hold(intent(ONE, { draft: text('') }), intent(TWO, { draft: text('Second') })));
-    expect(read.map((draft) => draft.id)).toEqual([TWO]);
+    expect(result.current.map((draft) => draft.id)).toEqual([TWO]);
     act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(TWO, record(TWO)) })));
-    expect(read).toEqual([]);
+    expect(result.current).toEqual([]);
   });
 
   it('a side thread and a request from another machine are no chats the person left', () => {

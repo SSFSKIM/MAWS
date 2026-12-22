@@ -53,7 +53,7 @@ import { showing } from '../test-support/spaces';
 vi.mock('./Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
 const A = at('app-a' as AppSessionId); // P5 O6 M2: the page's id
-const sessionTab = (id: string): TabRef => ({ id: `session:${id}`, kind: 'session', appSessionId: id as AppSessionId, pinned: false });
+const sessionTab = (id: string): Extract<TabRef, { kind: 'session' }> => ({ id: `session:${id}`, kind: 'session', appSessionId: id as AppSessionId, pinned: false });
 const withActive = (tab: TabRef): Strip => ({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [tab], activeTabId: tab.id }] });
 
 const region = (name: string) => document.querySelector<HTMLElement>(`[data-region="${name}"]`)!;
@@ -853,7 +853,7 @@ it('Delete on an arrow-focused inactive draft tab closes that tab alone, asking 
   await vi.waitFor(() => expect(document.activeElement).toBe(survivor));
   expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
   expect(fake.invoked('session.intent.discard')).toEqual([]);
-  expect(useSetup.getState().intents.get(at(ID))?.draft.doc).toMatchObject({ content: [{ content: [{ text: 'keep my draft' }] }] });
+  expect(useSetup.getState().intents.get(at(ID))?.draft?.doc).toMatchObject({ content: [{ content: [{ text: 'keep my draft' }] }] });
 });
 
 it('middle-closing the active left tab preserves the surviving right editor focus', async () => {

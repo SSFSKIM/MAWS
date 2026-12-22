@@ -20,7 +20,7 @@ import { checkoutKey, machineFor } from '../../../ipc/machine';
 import { ShownProvider } from '../../../app/shown'; // perf-under-load M7
 import { createGitStore, useGit } from '../../../stores/git'; // perf-under-load M7
 import { connectPanelEvents } from '../../../ipc/events';
-import { panelHost, registerPanelTool } from '../../../panel/host';
+import { connectPanelHost, panelHost, registerPanelTool } from '../../../panel/host';
 import { filesTool } from '../files/FilesTool'; // UX wave U6b-1
 import { FloatingSummary } from '../../../panel/summary/Summary';
 import { queryClient } from '../../../ipc/query';
@@ -2369,7 +2369,7 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     main().state.since = (input) =>
       ok(input.against === 'HEAD' ? { patch: APP_PATCH, files: APP_FILES, untracked: UNTRACKED } : { patch: COMMITTED + APP_PATCH, files: [COMMITTED_FILE, ...APP_FILES], untracked: UNTRACKED });
     useSessions.setState((s) => ({ records: new Map(s.records).set(A, record(A, { directory: '/repo' })) }));
-    offs.push(connectPanelEvents(), registerPanelTool(reviewTool), registerPanelTool(filesTool));
+    offs.push(connectPanelEvents(), connectPanelHost(), registerPanelTool(reviewTool), registerPanelTool(filesTool)); // connected: what waits for a session is opened as it is shown
   });
   afterEach(() => {
     cleanup();

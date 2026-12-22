@@ -18,7 +18,7 @@ import { FloatIcon, Icon, IconButton, MaximizeIcon, PanelIcon, PenIcon, RestoreI
 import { NARROW_AUTOMATIC_WIDTH } from '../app/shell-geometry';
 import { runAction } from '../keymap/actions-runtime';
 import { useLayout } from '../stores/layout';
-import { cardHost, cardSession, FLOAT_COPY, useFloatingCard } from '../shell/floating'; // P3-F L129; FLOAT_COPY: wave S (F6); cardHost: P4-B3
+import { cardHost, cardSession, chatFor, FLOAT_COPY, useFloatingCard } from '../shell/floating'; // P3-F L129; FLOAT_COPY: wave S (F6); cardHost: P4-B3
 import { ShowChat } from '../shell/ShowChat'; // UX wave U10b (O-43): Show chat, before the float control
 import { MARKUP_COPY, startMarkup, useMarkup } from '../markup/session'; // P3-G
 import { useMarkupSurface } from '../markup/surface'; // P3-G
@@ -209,7 +209,7 @@ export function RegionControls({ hide }: { hide: () => void }) {
   const shown = useLayout(cardSession);
   const split = useLayout((s) => cardHost(s) === 'split');
   const pill = closed && shown !== null;
-  const nothing = useLayout((s) => !s.regions.panel.floating && cardHost(s) === null && shownSession(s) === null);
+  const nothing = useLayout((s) => !s.regions.panel.floating && cardHost(s) === null && chatFor(s) === null);
   return (
     <>
       <ShowChat host="panel" />

@@ -344,11 +344,13 @@ export function placed<S extends Held>(state: S, key: SpaceKey, tab: TabRef, to:
   // the drawn row may be one group's part of the list: the tab goes before the row's tab at that index
   const next = row?.[to.index ?? 0];
   const at = next === undefined ? list.length : list.findIndex((entry) => entry.id === next.id);
-  const written = writeSide(state, key, [...list.slice(0, at), ref, ...list.slice(at)], to.group);
-  return activate ? openSide(showInSide(written, key, tab.id), key) : written;
+  // in a home space with nothing else open it stands in the main area instead (`settled`)
+  const written = settled(writeSide(state, key, [...list.slice(0, at), ref, ...list.slice(at)], to.group), key);
+  return activate ? reveal(written, key, tab.id) : written;
 }
 
-const paneFor = (main: Strip, target: model.PaneTarget | undefined): 0 | 1 => (typeof target === 'number' ? target : target === 'other' && main.panes.length === 2 ? ((1 - main.focusedPane) as 0 | 1) : main.focusedPane);
+// The pane a move names; the other of one pane is the one the move makes ("Open in split").
+const paneFor = (main: Strip, target: model.PaneTarget | undefined): 0 | 1 => (typeof target === 'number' ? target : target === 'other' ? ((main.panes.length === 2 ? 1 - main.focusedPane : 1) as 0 | 1) : main.focusedPane);
 
 // The tabs a group's row draws, less the one being moved.
 function rowOf(state: Held, key: SpaceKey, group: SideGroupName, id: string): readonly PanelTabRef[] {

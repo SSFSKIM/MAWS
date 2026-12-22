@@ -60,6 +60,9 @@ export function Tab({ tab, pane, domId, active, watchWaiting, stop, onKeyDown }:
   // the visible strip (or the title cap), so opening Files scrolls neighbours away before cutting it.
   const minWidth = Math.max(26, 18 + (label.glyph || label.file || label.icon ? 5 : 0) + (tab.pinned ? 5 : 0) + (label.dirty ? 4 : 0) + (label.secondary ? 16 : 0) + (holderMark ? 5 : 0));
 
+  // Behind the front one in a tight row a tool is its mark, or its two letters, with its pin and its dirty mark.
+  const compact = 8 + (tab.pinned ? 4.5 : 0) + (label.dirty ? 3.5 : 0);
+
   const onAuxClick = (event: MouseEvent) => {
     if (event.button === 1) void requestCloseTab(tab.id);
   };
@@ -92,8 +95,8 @@ export function Tab({ tab, pane, domId, active, watchWaiting, stop, onKeyDown }:
       }}
       data-tool={label.tool && !active ? 'true' : undefined} // its icon alone while the row is tight (`TabStrip`)
       data-preview={label.preview ? 'true' : undefined}
-      style={{ '--tab-min': `calc(var(--spacing) * ${minWidth})` } as CSSProperties}
-      className={`group/tab relative min-w-(--tab-min) data-tool:group-data-tight/strip:min-w-8 my-1.5 flex cursor-default items-center gap-1.5 rounded-sm px-2 text-ui-sm whitespace-nowrap outline-focus select-none focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+      style={{ '--tab-min': `calc(var(--spacing) * ${minWidth})`, '--tab-compact': `calc(var(--spacing) * ${compact})` } as CSSProperties}
+      className={`group/tab relative min-w-(--tab-min) data-tool:group-data-tight/strip:min-w-(--tab-compact) my-1.5 flex cursor-default items-center gap-1.5 rounded-sm px-2 text-ui-sm whitespace-nowrap outline-focus select-none focus-visible:outline-2 focus-visible:-outline-offset-2 ${
         active ? 'max-w-[min(100%,18rem)] shrink-0 bg-bg-active font-medium text-fg' : 'max-w-60 shrink text-fg-muted hover:bg-bg-hover hover:text-fg'
       }`}
     >

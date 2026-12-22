@@ -535,8 +535,9 @@ describe('a document tab’s state', () => {
     const w = world();
     const state = w.open();
     await ready(state);
-    const other = { surface: 'panel', tabId: 'view-1' } as const;
-    holdArtifactEditorState(other, A, TEST_MACHINE, 'document', { Panel: () => null, createState: () => null });
+    // this tab's own hold, and the other view's
+    const holds = [{ surface: 'main', space: HOME, tabId: 'view-2' }, { surface: 'panel', tabId: 'view-1' }] as const;
+    for (const scope of holds) holdArtifactEditorState(scope, A, TEST_MACHINE, 'document', { Panel: () => null, createState: () => null });
     try {
       unsent('Monthly?');
       expect(await state.closeGuard()).toBe(true);
@@ -548,7 +549,7 @@ describe('a document tab’s state', () => {
       expect(await state.closeGuard()).toBe(false);
       expect(w.confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Launch plan'));
     } finally {
-      releaseArtifactEditorState(other);
+      holds.forEach(releaseArtifactEditorState);
     }
   });
 

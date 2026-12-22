@@ -896,6 +896,7 @@ describe('the Files list’s menu (U6e)', () => {
   const COLUMN_BOUND = 'max-w-[min(24rem,calc(var(--files-menu-column,25rem)_-_1rem))]';
   const COLUMN_FLOOR = 'min-w-[min(12rem,calc(var(--files-menu-column,25rem)_-_1rem))]';
   const openTree = async (appSessionId: AppSessionId) => {
+    act(() => useLayout.getState().goTo(appSessionId));
     render(<TestHost />);
     act(() => void panelHost.addTool('files', { appSessionId }));
     return screen.findByRole('tree');
@@ -1769,6 +1770,7 @@ describe('the keyboard a surface’s key gives the tree', () => {
     held = deferred<void>();
     render(<Column />);
     act(() => toggleSurface('files'));
+    await act(() => asked.promise); // the listing is out: a tree under a page asks for none
     act(() => useLayout.getState().openDestination({ kind: 'projects' }));
     await act(async () => held!.resolve());
     await waitFor(() => expect(row('/r')).not.toBeNull());
@@ -1844,6 +1846,7 @@ describe('the Files list’s menu for a session on another machine (U6f)', () =>
     leaveRl2();
   });
   const menuRow = async (appSessionId: AppSessionId) => {
+    act(() => useLayout.getState().goTo(appSessionId));
     render(<TestHost />);
     act(() => void panelHost.addTool('files', { appSessionId }));
     fireEvent.contextMenu(await screen.findByRole('tree'));
@@ -1884,6 +1887,7 @@ describe('the Files list’s menu for a session on another machine (U6f)', () =>
 
   // UX wave U6b-4b (L11): a folder there is said with the machine's name
   it('a refused folder there reads the folder’s sentence that names the machine', async () => {
+    act(() => useLayout.getState().goTo(T));
     render(<TestHost />);
     act(() => void panelHost.addTool('files', { appSessionId: T }));
     fireEvent.click(await screen.findByText('docs'));

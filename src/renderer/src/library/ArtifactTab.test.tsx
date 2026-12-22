@@ -217,7 +217,7 @@ describe('an artifact in a main tab', () => {
     act(() => openArtifactTab(A));
     expect((await screen.findByText('shown editor')).dataset.visible).toBe('true');
     const { regions } = useLayout.getState();
-    act(() => useLayout.setState({ regions: { ...regions, panel: { ...regions.panel, collapsed: false, maximized: true } } }));
+    act(() => useLayout.setState({ panelPinned: [{ id: 'terminal:p', toolId: 'terminal', pinned: true }], panelActiveNoSession: 'terminal:p', regions: { ...regions, panel: { ...regions.panel, collapsed: false, maximized: true } } }));
     expect(screen.getByText('shown editor').dataset.visible).toBe('false');
   });
 

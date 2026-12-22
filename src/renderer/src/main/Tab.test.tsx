@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { LAYOUT_DEFAULTS, tabId, type Strip, type TabRef } from '@shared/ipc/schema/layout';
 import { resetSlots } from '../app/slots';
 import type { LibraryRow } from '@shared/ipc/schema/library';
+import { registerCloseGuard } from '../keymap/actions-runtime';
 import { resetLibrary } from '../library/store';
 import { SPACE_COPY } from '../shell/copy';
 import { showing as spaceShowing } from '../test-support/spaces';
@@ -114,13 +115,14 @@ describe('a main tab’s menu moves it to the right sidebar', () => {
   it('asks no guard, keeps the editor’s registration and leaves no entry for Reopen closed tab', async () => {
     show(showing(sessionTab(A), ARTIFACT));
     const closeGuard = vi.fn(async () => false);
+    offs.push(registerCloseGuard('artifact', closeGuard));
     const scope = { surface: 'main', space: A, tabId: ARTIFACT.id } as const;
-    act(() => void registerEditorHost(scope, { title: 'Deck', closeGuard }));
     render(<MainArea />);
+    await waitFor(() => expect(editorHostOf(scope)?.title).toBe(metadata.title)); // the artifact's body registers it
     fireEvent.click(itemOf(await menuOf(ARTIFACT.id), SPACE_COPY.toSide));
     expect(artifactTabOpen()).toBe(false);
     expect(closeGuard).not.toHaveBeenCalled();
-    expect(editorHostOf(scope)?.title).toBe('Deck');
+    expect(editorHostOf(scope)?.title).toBe(metadata.title);
     expect(useLayout.getState().main.closedTabs).toEqual([]);
   });
 

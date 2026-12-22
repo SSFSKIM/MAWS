@@ -977,6 +977,19 @@ describe('a press on a session’s row', () => {
     expect(tabs()).toEqual([`session:${HERE()}`, `session:${OTHER()}`]);
     expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${OTHER()}`);
   });
+
+  // Binding 5: a visit for something in particular uncovers it where the chat stands
+  it('a click on one that waits goes to its space with its conversation in front, whatever was left there', () => {
+    act(() => {
+      useLayout.getState().openTab({ kind: 'diagnostics' }); // over the chat that will wait
+      useLayout.getState().openSession(OTHER());
+      fillStores(nine);
+    });
+    act(() => void fireEvent.click(document.querySelector(`[data-testid="sidebar-tree"] [data-menu="session:${HERE()}"]`)!));
+    expect(useLayout.getState().shown).toBe(HERE());
+    expect(tabs()).toEqual([`session:${HERE()}`, 'diagnostics']);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${HERE()}`);
+  });
 });
 
 describe('new sessions from the sidebar', () => {

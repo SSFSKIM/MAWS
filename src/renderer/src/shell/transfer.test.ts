@@ -133,13 +133,13 @@ describe('a tab moved keeps what runs behind it', () => {
     expect(asked, 'a move asks no close question').not.toHaveBeenCalled();
   });
 
-  it('T20: a pinned main tab moved to the right and back returns unpinned, its state the same; what is shown in every session is unchanged', async () => {
+  it('T20: a tab pinned in front, moved to the right and back, keeps its pin and its state; what is shown in every session is unchanged', async () => {
     show([sessionTab(A), artifactTab(DOC, true)]);
     const pins = layout().panelPinned;
     const held = mounted(mainScope());
     expect(move(DOC_TAB.id, { place: 'side' })).toBe(true);
     expect(move(DOC_TAB.id, { place: 'main' })).toBe(true);
-    expect(allTabs(layout().main).find((tab) => tab.id === DOC_TAB.id)?.pinned).toBe(false);
+    expect(allTabs(layout().main).find((tab) => tab.id === DOC_TAB.id)?.pinned).toBe(true);
     expect(layout().panelPinned).toBe(pins);
     expect(heldArtifactEditorState(mainScope())).toBe(held);
     await swept();

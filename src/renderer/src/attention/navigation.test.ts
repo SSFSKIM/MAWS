@@ -217,7 +217,7 @@ describe('another machine’s items', () => {
   it('a notification click from the machine opens its item through the opener', () => {
     fake.event('attention.navigate', { appSessionId: onB('b1'), attentionId: b1.id, source: 'notification' }, OTHER_MACHINE);
     expect(opened.map((l) => l.appId)).toEqual([onB('b1')]);
-    expect(active()).toBeUndefined(); // the opener opens the tab (M2's), not the page's own path
+    expect(active()).toBe(`session:${onB('b1')}`); // and its conversation is uncovered where it stands (Binding 5)
   });
 
   it('a fallback toast names the listed row, and its action opens through the opener; it leaves with its item', () => {
@@ -583,12 +583,14 @@ it.each([
   ['next', 'floating'],
   ['notification', 'floating'],
 ] as const)('restores main when attention arrives through %s while the panel is %s', (via, state) => {
-  const idle = idOf('Settings idle probe');
-  useLayout.getState().openSession(idle);
-  showSurface(idle, 'terminal');
+  // the waiting session's own space, left with its column over its chat
+  const fix = idOf('Fix sidebar drag');
+  useLayout.getState().openSession(fix);
+  showSurface(fix, 'terminal');
   useLayout.getState().setPanel({ [state]: true, collapsed: false, width: 444 });
+  useLayout.getState().openSession(idOf('Settings idle probe'));
   if (via === 'next') runAction('attention.next');
-  else fake.event('attention.navigate', { appSessionId: idOf('Fix sidebar drag'), attentionId: null, source: 'notification' });
-  expect(active()).toBe(`session:${idOf('Fix sidebar drag')}`);
+  else fake.event('attention.navigate', { appSessionId: fix, attentionId: null, source: 'notification' });
+  expect(active()).toBe(`session:${fix}`);
   expect(useLayout.getState().regions.panel).toEqual({ maximized: false, floating: false, collapsed: false, width: 444 });
 });

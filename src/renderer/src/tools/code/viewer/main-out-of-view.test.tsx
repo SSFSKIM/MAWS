@@ -63,6 +63,7 @@ beforeEach(() => {
   registerSlot('fileTab', FileViewer);
   useSessions.setState({ records: new Map([[A, record(A)]]) });
   useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('background:aaaaaaaa')], activeTabId: 'background:aaaaaaaa' }]]) });
+  useLayout.getState().goTo(A); // on screen, as its files are
 });
 afterEach(() => {
   cleanup();

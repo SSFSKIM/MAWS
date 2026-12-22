@@ -19,8 +19,7 @@ export const COPY = {
   // session tabs: what a pin on a tab says
   pinnedTip: 'Shown in every session',
   pinnedFirst: 'Pinned: stays at the front of its row',
-  // the word cut (P8): what pins a tab for every session, in an icon's menu and an unavailable tab's submenu
-  pinTab: 'Pin tab',
+  // the menu of a tab pinned before session tabs
   unpinTab: 'Unpin tab',
   // UX wave U8b (its execution document, Interfaces §F): the control at the strip's right end, and an icon's context menu
   hideColumn: 'Hide side column',
