@@ -136,22 +136,18 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
   // a row on its way to Snoozed, in a list with none
   'projects-drop': async (page) => {
     await openList(page, 'canvas');
-    const row = (await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().boundingBox())!;
-    await page.mouse.move(row.x + 60, row.y + row.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(row.x + 72, row.y + row.height / 2, { steps: 4 });
+    // The page's own drag events: the system's drag follows the desktop's pointer, and the headings that come with it move
+    // under one that is elsewhere
+    const carried = await page.evaluateHandle(() => new DataTransfer());
+    await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().dispatchEvent('dragstart', { dataTransfer: carried });
     const heading = page.locator('[data-project-list]').getByRole('button', { name: /^Snoozed/ });
-    await expect(async () => {
-      const at = (await heading.boundingBox())!;
-      await page.mouse.move(at.x + 60, at.y + at.height / 2, { steps: 6 });
-      await page.mouse.move(at.x + 90, at.y + at.height / 2, { steps: 6 });
-      await expect(heading).toHaveAttribute('data-drop', 'true', { timeout: 500 });
-    }).toPass({ timeout: 15_000 });
+    await heading.dispatchEvent('dragover', { dataTransfer: carried });
+    await expect(heading).toHaveAttribute('data-drop', 'true');
   },
   // the first wait of a project comes while the pointer is in its list: no row moves, and the corner says so
   'projects-new': async (page) => {
     await page.keyboard.press('Escape');
-    await page.mouse.up();
+    await page.evaluate(() => window.dispatchEvent(new Event('dragend')));
     await openList(page, 'canvas');
     await page.getByRole('grid', { name: 'Working' }).getByRole('row').first().hover();
     failNow('Snap to grid while dragging several shapes that do not share an edge');

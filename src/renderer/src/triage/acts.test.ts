@@ -135,23 +135,35 @@ describe('completing twice', () => {
     invoke.mockImplementation((asked: string, input: unknown) => (asked === name ? value() : usual(asked, input)));
   };
 
-  it('archives a completed session where nothing of it is live, and undo brings it back', async () => {
+  it('archives a completed session where nothing is under way, and undo brings it back', async () => {
     await completeOrArchive(ID);
     await completeOrArchive(ID);
-    expect(archived()).toEqual([{ appSessionId: ID, onlyIfIdle: true }]);
+    expect(archived()).toEqual([{ appSessionId: ID, unlessWorking: true }]);
     expect(toastNow()).toBe(TOLD.archived('Orchard'));
     undoLast();
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('session.update', { appSessionId: ID, patch: { archived: false } }));
   });
 
-  it('asks first while the session runs', async () => {
+  it('goes by what the service finds, not by what this window saw', async () => {
     useSessions.setState({ digests: new Map([[ID, digest(ID, { phase: 'working', turnStartedAt: new Date().toISOString() })]]) });
+    expect(await archive(ID)).toBe(true); // the turn had ended
+    expect(useDialogs.getState().open).toBeNull();
+  });
+
+  it('asks first where a service of an earlier build cannot say', async () => {
+    answer('session.archive', () => ({ ok: false, error: { code: 'invalid_input', message: 'Unrecognized key: "unlessWorking"' } }));
     expect(await archive(ID)).toBe(false);
-    expect(archived()).toEqual([]);
     expect(useDialogs.getState().open).toEqual({ kind: 'archive', appSessionId: ID });
   });
 
-  it('asks first where the service finds a process this window saw at rest', async () => {
+  it('asks nothing of a session a terminal holds, and says where to archive it', async () => {
+    answer('session.archive', () => ok({ status: 'held', holder: { kind: 'terminal', pid: 4 } }));
+    expect(await archive(ID)).toBe(false);
+    expect(useDialogs.getState().open).toBeNull();
+    expect(toastNow()).toContain('archive it where it runs');
+  });
+
+  it('asks first where the service finds work this window did not see', async () => {
     answer('session.archive', () => ok({ status: 'skipped_live', holder: { kind: 'self' } }));
     await completeOrArchive(ID);
     expect(await completeOrArchive(ID)).toBe(false);

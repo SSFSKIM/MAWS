@@ -9,7 +9,7 @@ import type { SessionEvent } from '../../src/shared/graph/events';
 import type { WindowBudget } from '../../src/shared/graph/history-window';
 import type { SessionId } from '../../src/shared/graph/ids';
 import { collectCounts } from '../../src/shared/perf/counters';
-import { parseLine, type FileReader } from '../../src/engine-host/fs/chain-follower';
+import { parseLine, type FileReader, type FileStat } from '../../src/engine-host/fs/chain-follower';
 import type { Follow } from '../../src/engine-host/fs/follow';
 import { PAGE_CACHE_BYTES } from '../../src/engine-host/fs/service';
 import { setShadowCache, SHADOW_BUDGETS, shadowFollow, walkAnswers, type ShadowFollowOptions } from './index-shadow';
@@ -108,7 +108,7 @@ export class TestReader implements FileReader {
     return this.inner.path;
   }
 
-  async stat(): Promise<{ ino: number; size: number } | null> {
+  async stat(): Promise<FileStat | null> {
     if (this.failing > 0) {
       this.failing -= 1;
       throw new Error('a test reader that cannot stat');

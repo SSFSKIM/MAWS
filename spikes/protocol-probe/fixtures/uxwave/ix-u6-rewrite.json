@@ -1,0 +1,188 @@
+{
+ "probe": "transcript index U-6",
+ "spec": "docs/doperpowers/specs/2026-12-12-transcript-index-design.md",
+ "engineVersion": "2.1.337",
+ "model": "haiku",
+ "pollMs": 25,
+ "launches": [
+  {
+   "launch": "l1",
+   "cost": 0.0046847650000000005
+  },
+  {
+   "launch": "l2",
+   "cost": 0.004899785
+  }
+ ],
+ "phases": [
+  {
+   "label": "t1",
+   "launch": "l1",
+   "ms": 6688,
+   "present": true,
+   "ino": 530983,
+   "size": 157906,
+   "lines": 34,
+   "unparsed": 0,
+   "sameInode": null,
+   "sizeDelta": 157906,
+   "added": 14,
+   "changed": [],
+   "removed": [],
+   "events": []
+  },
+  {
+   "label": "t2",
+   "launch": "l1",
+   "ms": 6017,
+   "present": true,
+   "ino": 530983,
+   "size": 163130,
+   "lines": 42,
+   "unparsed": 0,
+   "sameInode": true,
+   "sizeDelta": 5224,
+   "added": 3,
+   "changed": [],
+   "removed": [],
+   "events": []
+  },
+  {
+   "label": "rewind",
+   "launch": "l1",
+   "ms": 3015,
+   "present": true,
+   "ino": 530983,
+   "size": 163379,
+   "lines": 43,
+   "unparsed": 0,
+   "sameInode": true,
+   "sizeDelta": 249,
+   "added": 0,
+   "changed": [],
+   "removed": [],
+   "events": []
+  },
+  {
+   "label": "t3",
+   "launch": "l1",
+   "ms": 6031,
+   "present": true,
+   "ino": 530983,
+   "size": 168542,
+   "lines": 51,
+   "unparsed": 0,
+   "sameInode": true,
+   "sizeDelta": 5163,
+   "added": 3,
+   "changed": [],
+   "removed": [],
+   "events": []
+  },
+  {
+   "label": "interrupt",
+   "launch": "l1",
+   "ms": 6101,
+   "present": true,
+   "ino": 530983,
+   "size": 174011,
+   "lines": 60,
+   "unparsed": 0,
+   "sameInode": true,
+   "sizeDelta": 5469,
+   "added": 4,
+   "changed": [],
+   "removed": [],
+   "events": []
+  },
+  {
+   "label": "compact",
+   "launch": "l1",
+   "ms": 12115,
+   "present": true,
+   "ino": 530983,
+   "size": 205201,
+   "lines": 76,
+   "unparsed": 0,
+   "sameInode": true,
+   "sizeDelta": 31190,
+   "added": 10,
+   "changed": [],
+   "removed": [],
+   "events": []
+  },
+  {
+   "label": "t4",
+   "launch": "l1",
+   "ms": 5983,
+   "present": true,
+   "ino": 530983,
+   "size": 342270,
+   "lines": 106,
+   "unparsed": 0,
+   "sameInode": true,
+   "sizeDelta": 137069,
+   "added": 8,
+   "changed": [],
+   "removed": [],
+   "events": []
+  },
+  {
+   "label": "resume",
+   "launch": "l2",
+   "ms": 4023,
+   "present": true,
+   "ino": 530983,
+   "size": 342875,
+   "lines": 107,
+   "unparsed": 0,
+   "sameInode": true,
+   "sizeDelta": 605,
+   "added": 0,
+   "changed": [],
+   "removed": [],
+   "events": []
+  },
+  {
+   "label": "t5",
+   "launch": "l2",
+   "ms": 6368,
+   "present": true,
+   "ino": 530983,
+   "size": 349857,
+   "lines": 117,
+   "unparsed": 0,
+   "sameInode": true,
+   "sizeDelta": 6982,
+   "added": 4,
+   "changed": [],
+   "removed": [],
+   "events": []
+  }
+ ],
+ "requests": {
+  "rewind": {
+   "subtype": "success",
+   "rewound": true,
+   "error": null
+  },
+  "interrupt": {
+   "streamedFirst": true,
+   "subtype": "success",
+   "error": null
+  },
+  "compact": {
+   "result": null,
+   "boundary": true
+  }
+ },
+ "polls": 2259,
+ "answer": {
+  "rewrittenBelowCursorSameInode": false,
+  "phasesRewritingBelowCursor": [],
+  "phasesReplacing": [],
+  "phasesShrinking": [],
+  "phasesChangingRowsInPlace": [],
+  "rowRewrittenUnderItsUuid": false
+ }
+}

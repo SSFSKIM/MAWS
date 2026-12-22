@@ -1,6 +1,12 @@
 // The supervisor's own life (E10 execution document, §Design 1 "Idle exit, and idle rows", "Stop all"; Task 2.3): the
 // idle exit's clock, exit-when-idle, the idle-row release's policy, the host.* commands and the status event, over a
 // fake process table and plugin runner with the clock faked.
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { atomicWriteChunks } from '@shared/fs/atomic-write';
+import { IndexStore } from './store/index-store';
+import { PrefixHasher } from './fs/prefix-digest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CommandInput, CommandName, CommandOutput } from '@shared/ipc/schema';
 import type { SupervisorStatus } from '@shared/ipc/schema/host';
@@ -23,7 +29,7 @@ const IDLE = 60_000;
 const IDENTITY: SupervisorIdentity = { pid: 4321, startedAt: T0.toISOString(), buildId: '0123456789abcdef', protocol: 1, wire: 'fedcba9876543210', socketPath: null, logPath: null };
 const DETACHED: SupervisorIdentity = { ...IDENTITY, socketPath: '/u/supervisor/host.sock', logPath: '/u/supervisor/host.log' };
 
-function harness(mode: 'utility' | 'detached' = 'detached', role: MachineRole = 'laptop', extra: Pick<SupervisionDeps, 'e2eRace' | 'idleRelease'> = {}) {
+function harness(mode: 'utility' | 'detached' = 'detached', role: MachineRole = 'laptop', extra: Pick<SupervisionDeps, 'e2eRace' | 'idleRelease' | 'stopIndexStore'> = {}) {
   const rows: { lifecycle: 'starting' | 'initializing' | 'ready' | 'exiting' | 'exited'; status: () => { holder: { pid: number; holderId: string; adopted: boolean } | null }; calls: number; tool: string | null; inFlightThroughDelivery(): number; deliveringTool(): string | null }[] = [];
   const statusListeners = new Set<() => void>();
   const deliveryListeners = new Set<() => void>(); // P5 O16 M3c fix wave 2
@@ -868,6 +874,47 @@ describe('the handover', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(row.detached).toEqual(['handover']);
     expect(adopting.exits).toEqual(['handover']);
+  });
+
+  it('fences the old host’s producer at the freeze and waits for it before detaching (SB-17)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'maws-freeze-'));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let started!: () => void;
+    const writing = new Promise<void>((resolve) => (started = resolve));
+    const store = new IndexStore({ dir, buildId: 'old', platform: 'linux', floorBytes: 0, write: async (...args) => {
+      started();
+      await gate;
+      return atomicWriteChunks(...args);
+    } });
+    try {
+      await store.open();
+      const key = { path: '/projects/session.jsonl', sessionId: 's', role: 'events' as const, agentId: null, parentToolUseId: null };
+      const hash = new PrefixHasher();
+      hash.update(Buffer.from('\n'));
+      const header = { appSessionId: 'app', stat: { dev: 1, ino: 1, size: 1, birthtimeNs: '1', mtimeNs: '1', ctimeNs: '1' }, end: 1, digest: hash.finish(1), counts: {} };
+      const put = store.put(key, header, [], store.generation(key, 'app'));
+      await writing;
+      const h = harness('detached', 'laptop', { stopIndexStore: () => store.stop() });
+      h.start();
+      const row = drainingRow(0);
+      h.draining.push(row);
+      const drain = h.supervision.armHandover();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(row.detached).toEqual([]);
+      expect(drain.settled).toBe(false);
+      expect(await store.put(key, header, [], store.generation(key, 'app'))).toMatchObject({ reason: 'stopped' });
+      release();
+      expect(await put).toMatchObject({ reason: 'fence' });
+      await store.settled();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(row.detached).toEqual(['handover']);
+      expect(await readdir(join(dir, 'old'))).toEqual([]);
+    } finally {
+      release();
+      await store.settled();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('exit now from any client runs the exit order at once, with no drain', () => {

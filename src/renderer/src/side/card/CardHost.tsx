@@ -54,6 +54,7 @@ import { caretOf, cardPosition, inlineCard /* UX wave U5b */, marginCard /* P4-B
 import { cardHostEntry, claimCard, closeCard, composingOf, editComment, leaveCard, placeNoteOf, registerCardHost, unsentOf, useCommentCard, type CardHostKind, type CardHostMode, type OpenCard, type PassComment, type PlaceNote, targetOf } from './store';
 import { QUIET } from '../../sessions/ui'; // UX wave U5a
 import { sameKey, useLaneA } from '../../stores/lane-a';
+import { useShown } from '../../app/shown';
 import { useLayout } from '../../stores/layout';
 import { pendingWords, SIDE_COPY } from '../copy';
 
@@ -98,7 +99,8 @@ interface Props {
 const cardOfComment = (card: OpenCard | null, comment: PassComment, host: CardHostKind, hostId: string): OpenCard =>
   card !== null && composingOf(card)?.comment.id === comment.id ? card : { serial: 0, parent: '' as OpenCard['parent'], anchor: comment.anchor, host, hostId, claimMode: null, openedAt: 0, target: targetOf(comment.anchor), rect: comment.rect, phase: { kind: 'composing', pass: '', comment: comment.id } };
 
-export function CommentCardHost({ hostId, host, mode, layout, accepts, frame, visible, restoreFocus, subject, row = null }: Props) {
+export function CommentCardHost({ hostId, host, mode, layout, accepts, frame, visible: hostShown, restoreFocus, subject, row = null }: Props) {
+  const visible = useShown() && hostShown; // a main tab's host is active still under a side column or a sheet that covers it
   const open = useCommentCard((s) => s.open);
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ width: 0, height: 0 });

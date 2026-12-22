@@ -1332,7 +1332,7 @@ export class SessionService {
     });
   }
 
-  archive(appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean; eligible?: () => Promise<boolean>; stillEligible?: () => boolean } = {}): Promise<ArchiveOutcome> {
+  archive(appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean; unlessWorking?: boolean; eligible?: () => Promise<boolean>; stillEligible?: () => boolean } = {}): Promise<ArchiveOutcome> {
     return this.serial(appSessionId, async () => {
       const outcome = await archiveRecord(await this.ready(), appSessionId, opts);
       if ('archived' in outcome) this.endRelease(this.deps.index.sessions.get(appSessionId)); // MAWS #974
