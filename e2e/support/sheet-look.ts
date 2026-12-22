@@ -180,9 +180,10 @@ export async function lookShot(page: Page): Promise<Buffer> {
 }
 
 // ---- the steps and what each draws -------------------------------------------------------------------------------------
-/** A session in front: its sidebar row pressed, the pointer moved off it before its hover card opens. */
+/** A session in front, by Open in its row's menu: a click on the row of one that waits goes to its question, and shows the sheet. */
 export async function openLookSession(page: Page, appId: string): Promise<void> {
-  await (await sidebarRow(page, { appSessionId: appId })).click();
+  await (await sidebarRow(page, { appSessionId: appId })).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open', exact: true }).click();
   await page.mouse.move(LOOK_WINDOW.width - 2, LOOK_WINDOW.height - 2);
   await expect(page.locator('[data-region="main"] .transcript-row[data-kind]').first(), 'the session’s transcript').toBeVisible({ timeout: 20_000 });
 }
@@ -193,7 +194,8 @@ export async function openLookSession(page: Page, appId: string): Promise<void> 
  * and the toolbar's Overview badge. The Attention view shows after it.
  */
 export async function calmRow(page: Page, appId: string): Promise<void> {
-  await showView(page, 'Projects');
+  await sidebarRow(page, { appSessionId: appId }); // its project, listed and open
+  await page.mouse.move(LOOK_WINDOW.width - 2, LOOK_WINDOW.height - 2); // the row's buttons take the count's place under the pointer
   await calmCount(sidebarOf(page).locator('[data-kind="project"] [data-tone]'), 'the project row’s waiting count');
   await calmCount(page.locator('[data-toolbar] [data-tone]'), 'the toolbar’s Overview badge');
   await calmMark((await sheetWaitingRow(page, appId)).getByRole('img', { name: 'Question waiting', exact: true }), 'the mark of its row under Needs attention');

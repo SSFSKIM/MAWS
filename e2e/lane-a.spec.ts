@@ -29,7 +29,7 @@ import { agentNotificationRecord, assistantRecord, backgroundAgentRecords, backg
 import { continuedInRow, park, seam, stagedMove, successorRows, writeSuccessor, type StagedMove } from '../test/support/staged-move'; // board 940
 import { addressed } from './support/address';
 import { menu } from './support/menu';
-import { backToTabs, openSurface, pageRegion, pageTitle, sessionCard, showSessionCards, sideColumn, surface } from './support/shell';
+import { activeMainTab, backToTabs, openSurface, pageRegion, pageTitle, sessionCard, showSessionCards, sideColumn, surface } from './support/shell';
 import { unfoldInfoGroup } from './support/session-info'; // the word cut (T252)
 import { END_ROW, rowOf } from './support/request-keys';
 import { stopRecord } from './support/stop-record';
@@ -216,6 +216,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   async function open(c: Case): Promise<void> {
     await (await sidebarRow(c.page, { appSessionId: c.appId })).click();
     await expect(editor(c.page), 'the composer, in place of the holder notice').toBeVisible({ timeout: 15_000 });
+    await c.page.mouse.move(700, 20); // off the row: its hover card would stand over the pane's forms
   }
 
   async function typeAndSend(page: Page, text: string): Promise<void> {
@@ -257,11 +258,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(notice(page)).toHaveCount(0);
     // the owner's Q1: its tab marks it Terminal, with the hover card's line. The word cut (W10): the mark is the ⌁ glyph,
     // the word its accessible name; the line (C130: who holds it, not how) is the tab's tip and description, no `title`
-    const marker = page.locator('[role="tab"][aria-selected="true"] [data-holder-marker]');
+    const marker = activeMainTab(page).locator('[data-holder-marker]');
     await expect(marker).toHaveText('⌁');
     await expect(marker).toHaveAccessibleName('Terminal');
     await expect(marker).not.toHaveAttribute('title');
-    await expect(page.locator('[role="tab"][aria-selected="true"]')).toHaveAccessibleDescription('Running in Terminal');
+    await expect(activeMainTab(page)).toHaveAccessibleDescription('Running in Terminal');
     // acceptance 2: each gap in place with its reason, the bridge's words from the capability fixture
     const reasonOf = (key: string) => sentence(FULL_CAPABILITIES.controls![key]!.reason!);
     // the O9 sitting: no mode is reported, so the chip names none, only why
@@ -376,12 +377,12 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const terminal = await drive(c);
     const row = await sidebarRow(page, { appSessionId: c.appId });
-    await expect(page.locator('[role="tab"][aria-selected="true"] [data-holder-marker]')).toHaveAccessibleName('Terminal'); // the word cut (W10): ⌁, named by the word
+    await expect(activeMainTab(page).locator('[data-holder-marker]')).toHaveAccessibleName('Terminal'); // the word cut (W10): ⌁, named by the word
     await terminal.close();
     c.terminal = null;
     await expect.poll(async () => value(await invoke(page, 'session.get', { appSessionId: c.appId }))?.holder.kind, { timeout: 10_000 }).toBe('none');
     await expect.poll(async () => value(await invoke(page, 'laneA.state', { appSessionId: c.appId })), { timeout: 10_000 }).toBeNull();
-    await expect(page.locator('[role="tab"][aria-selected="true"] [data-holder-marker]')).toHaveCount(0);
+    await expect(activeMainTab(page).locator('[data-holder-marker]')).toHaveCount(0);
     expect(value(await invoke(page, 'session.get', { appSessionId: c.appId }))?.archived).toBe(false);
     await expect(row, 'still listed once nothing holds it').toBeVisible();
     await expect((await sidebarRow(page, { appSessionId: c.appId })), 'and found again from the list').toBeVisible();
@@ -1945,8 +1946,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
 
   test('the question sheet: a call’s row reads its lines with Open, which shows the side sheet at the question; an answer sent reads its receipt queued, a withdrawn question reads Withdrawn', async () => {
     const c = await begin(undefined, look.sheetCallRecords, { sid: fixtureSession('batch'), env: sheetDoor() });
+    await drive(c); // before a question waits: a row opened while one does goes to it, and that shows the sheet
     seedRecord(c.maws.sminosHome, 'batch');
-    await drive(c);
     const { page } = c;
     const rows = main(page).locator('.transcript-row[data-kind="sheet"]');
     await expect(rows).toHaveCount(2, { timeout: 15_000 });

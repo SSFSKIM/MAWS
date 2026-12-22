@@ -294,6 +294,15 @@ async function expandSidebarRow(page: Page, row: ReturnType<typeof machineRow>):
   await openFolds(page, row);
 }
 const expandMachine = (page: Page, ref: MachineRef) => expandSidebarRow(page, machineRow(page, ref));
+// The row of a session that comes after its machine's row was opened, in whichever of its lists: a replayed session's last
+// turn is weeks old, which makes it Quiet unless it runs or is in front. The pointer is off the list, which lists nothing
+// new under it.
+async function arrivedRow(page: Page, ref: MachineRef, address: string): Promise<void> {
+  await expect(async () => {
+    await openFolds(page, machineRow(page, ref));
+    await expect(machineRow(page, ref).locator(`[role="treeitem"][data-tree-id="s:${address}"]`)).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
+}
 async function expandRegistryProject(page: Page, id: string): Promise<void> {
   const keyOf = async () => (await invoke<{ keys: Record<string, string> }>(page, 'org.projects', undefined)).keys[id] ?? null; // never changes once given
   await expect.poll(keyOf, { timeout: 60_000, message: `project ${id} has a row key in A's main\n${mainSaid(page)}` }).not.toBeNull();
@@ -2864,9 +2873,10 @@ test('machine first: a New chat tab with no project starts on B, in a folder wit
       return `the sidebar's project rows: ${projects.join('; ') || 'none'}\nits session rows: ${sessions.join('; ') || 'none'}\n${mainSaid(page)}`;
     };
     const underB = async (address: string, what: string) => {
+      await showProjectList(page);
       await quoting(expect(machineRow(page, b.ref), 'B’s machine row in A’s sidebar').toBeVisible({ timeout: 60_000 }), sidebarSaid);
       await expandMachine(page, b.ref);
-      await quoting(expect(machineRow(page, b.ref).locator(`[role="treeitem"][data-tree-id="s:${address}"]`), what).toBeVisible({ timeout: 60_000 }), sidebarSaid);
+      await quoting(arrivedRow(page, b.ref, address), async () => `${what}\n${await sidebarSaid()}`);
     };
 
     await test.step('a New chat tab with no project: its machine chip is enabled and opens, and B is chosen; on B no place is chosen yet', async () => {
@@ -3695,7 +3705,7 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
       expect(await sessionTabsOf(page), 'the source’s tab stays').toContain(address);
       // sminos lists the fork as it lists every session of B's: B's machine row keeps a row once the source is archived
       await scene.sminos.list({ engine: ACTS_FORK, app: bare, owners: [scene.member], project: bProject, title: 'B’s fork', cwd: join(root, 'b-checkout') });
-      await quoting(expect(sessionRow(page, forked!), 'the fork’s row in A’s sidebar').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+      await quoting(arrivedRow(page, b.ref, forked!), () => `the fork’s row in A’s sidebar\n${mainSaid(page)}`);
     });
 
     await test.step('Archive from the row’s menu: its tab closes, its row leaves A’s sidebar, and B’s record is archived', async () => {
@@ -5532,6 +5542,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         await quoting(expect(runRow, 'the MAWS-run session’s question under Needs attention').toBeVisible({ timeout: 60_000 }), s.said);
         await runRow.click();
         await quoting(expect(main(page).getByText(run.reply).first(), 'its session opens').toBeVisible({ timeout: 60_000 }), s.said);
+        await page.mouse.move(700, 20); // off the list, which under the pointer lists no new call
         await page.waitForTimeout(2_000); // what the sheet would have opened by
         await expect(sheetToolOf(page), 'no side sheet').toHaveCount(0);
         await expect(await waitingRowOnA(page, s.address(terminal)), 'no row for the terminal session').toHaveCount(0);
