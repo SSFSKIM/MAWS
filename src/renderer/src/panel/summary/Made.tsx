@@ -1,13 +1,14 @@
 // The Made card (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md, Binding 4; ./results.ts has the rule). An artifact
 // opens beside the conversation, a file in the viewer. The library is another read than the conversation: where it could
-// not be read the card says so, beside what the conversation alone gives. It is not asked for a session whose machine
-// sends none of it: another machine's terminal session, whose library this Mac cannot see.
+// not be read the card says so, beside what the conversation alone gives. It is not asked for another machine's terminal
+// session until its machine gave its record, by which what it made is filed there.
 import { useMemo, useState } from 'react';
 import { formatClock, formatShortDate } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useMachineMark } from '../../app/machine-mark';
 import { readable, useHoldsWhileShown, useWhileShown } from '../../app/shown';
 import { isRemoteLaneA } from '../../lane-a/remote-session';
+import { useHeldRecord } from '../../lane-a/terminal-records';
 import { KindIcon } from '../../library/icons';
 import { library, libraryList, refreshLibrary, watchLibraryList } from '../../library/store';
 import { useTranscriptStore } from '../../stores/transcript';
@@ -27,7 +28,8 @@ const NO_ROWS: never[] = [];
 
 export function MadeCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const { offline } = useMachineMark(appSessionId);
-  const listed = !isRemoteLaneA(appSessionId);
+  const record = useHeldRecord(appSessionId);
+  const listed = record !== null || !isRemoteLaneA(appSessionId);
   const filter = useMemo(() => ({ appSessionId, lineage: true }), [appSessionId]);
   useHoldsWhileShown(listed && !offline ? [appSessionId] : [], (key) => watchLibraryList({ appSessionId: key as AppSessionId, lineage: true }));
   const read = useWhileShown(libraryStore, (s) => libraryList(s, filter));

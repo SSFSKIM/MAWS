@@ -15,6 +15,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { LibraryFilter, LibraryRow } from '@shared/ipc/schema/library';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { applyRemoteTerminal, resetTerminalRecords } from '../../lane-a/terminal-records';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { artifactClient } from '../../artifacts/machine-client';
 import { createArtifactHost } from '../../artifacts/host';
@@ -125,9 +126,10 @@ describe('a remote session’s Artifacts tool', () => {
   });
 
   // the right sidebar's five states (2026-12-23): what such a session made is filed under an id this window does not have,
-  // so an answer would be empty whatever was made
+  // until its machine gives the session's record, so an answer would be empty whatever was made
   it('asks no list of a session a terminal runs there, says why rather than that nothing was made, and offers that machine’s library', async () => {
     useSessions.setState({ listed: new Map([[R, { lane: 'A' } as never]]) });
+    applyRemoteTerminal({ appSessionId: R, standing: 'too-old', record: null });
     try {
       await mount();
       expect(document.querySelector('[data-standing]')!.getAttribute('data-standing')).toBe('not-offered');
@@ -137,7 +139,7 @@ describe('a remote session’s Artifacts tool', () => {
       expect(sent('library.list').map((call) => [call.machine, call.input.filter])).toEqual([[OTHER_MACHINE, {}]]);
       expect(screen.getByText('Studio notes')).toBeTruthy();
     } finally {
-      act(() => useSessions.setState({ listed: new Map() }));
+      act(() => (useSessions.setState({ listed: new Map() }), resetTerminalRecords()));
     }
   });
 

@@ -43,7 +43,7 @@ import { Mark } from '../../ui/Mark';
 import { UnavailableButton } from '../../ui/tip';
 import { CARDS_COPY } from '../copy';
 import { panelHost } from '../host';
-import { useSessionRecord } from '../session-record';
+import { useHeldRecord } from '../../lane-a/terminal-records';
 import { backgroundList, withKept, type BackgroundItem, type BackgroundList } from './background-model';
 import { TAIL_LINES, useOutputTail, type Tail } from './output-tail';
 import { CardFrame, Counts, FOCUS, MoreButton, RunMark, useCardChoice, useHeldWhile } from './parts';
@@ -110,7 +110,7 @@ function useScheduled(appSessionId: AppSessionId): ScheduledRow[] {
   }, [history, hidden, loose, loaded]);
   const created = useMemo(() => createdCrons(activity), [activity]);
   const now = useTicker(created.length > 0, SLOW_TICK_MS);
-  const record = useSessionRecord(appSessionId);
+  const record = useHeldRecord(appSessionId);
   const shown = useShown();
   const file = useScheduledFile(appSessionId, shown && created.some((job) => job.durable) ? record : null);
   const durable = file?.status === 'ok' ? file.jobs : null;

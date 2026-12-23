@@ -11,6 +11,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { record } from '../../../../../../test/support/builders';
+import { applyRemoteTerminal, resetTerminalRecords } from '../../../lane-a/terminal-records';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { connectCodeEvents } from '../../../ipc/events';
 import { panelHost, registerPanelTool, usePanelHost } from '../../../panel/host';
@@ -763,19 +764,21 @@ describe('files tool', () => {
       expect(standing()).toBeNull();
     });
 
-    it('one a terminal runs on another machine is not offered there, and asks nothing', async () => {
+    it('one a terminal runs on another machine asks nothing until its machine gave its record, and says why it did not', async () => {
       put(null);
-      act(() => useSessions.setState({ listed: new Map([[A, { lane: 'A', mine: true } as never]]) }));
+      act(() => (useSessions.setState({ listed: new Map([[A, { lane: 'A', mine: true } as never]]) }), applyRemoteTerminal({ appSessionId: A, standing: 'reading', record: null })));
       try {
         render(<TestHost />);
         openTool();
-        await waitFor(() => expect(standing()).toBe('not-offered'));
+        await waitFor(() => expect(standing()).toBe('reading'));
+        act(() => applyRemoteTerminal({ appSessionId: A, standing: 'too-old', record: null }));
+        expect(standing()).toBe('not-offered');
         expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
         expect(rootsAsked()).toBe(0);
-        put(record(A, { directory: '/r', additionalDirectories: ['/docs'] }));
+        act(() => applyRemoteTerminal({ appSessionId: A, standing: 'held', record: record(A, { directory: '/r', additionalDirectories: ['/docs'] }) }));
         await waitFor(() => expect(item('r')).toBeTruthy());
       } finally {
-        act(() => useSessions.setState({ listed: new Map() }));
+        act(() => (useSessions.setState({ listed: new Map() }), resetTerminalRecords()));
       }
     });
   });

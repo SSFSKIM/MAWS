@@ -5,6 +5,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTabRef } from '@shared/ipc/schema/layout';
 import { requestCloseTab } from '../keymap/actions-runtime';
+import { useHeldRecord } from '../lane-a/terminal-records';
 import { useSessions } from '../stores/sessions';
 import { unavailable } from './copy';
 import { EditorHostScopeContext, type EditorHostScope } from './editor-host';
@@ -22,7 +23,7 @@ export function ToolBody({ tab, appSessionId, visible }: { tab: PanelTabRef; app
   const state = usePanelHost((s) => (s.version >= 0 ? instanceOf(tab.id)?.state : undefined));
   const registered = usePanelHost((s) => s.tools.has(tab.toolId));
   const focusRequest = usePanelHost((s) => s.focus[tab.id] ?? 0);
-  const session = useSessions((s) => (appSessionId ? (s.records.get(appSessionId) ?? null) : null));
+  const session = useHeldRecord(appSessionId);
   const status = useSessions((s) => (appSessionId ? (s.engine.get(appSessionId) ?? null) : null));
 
   if (!tool) {

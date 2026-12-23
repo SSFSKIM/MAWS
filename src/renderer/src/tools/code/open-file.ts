@@ -33,11 +33,11 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { clickTarget, normalizeLexically, resolveRelative } from '@shared/files/named';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { machineFor } from '../../ipc/machine';
+import { heldRecord } from '../../lane-a/terminal-records';
 import { panelHost, shownSession } from '../../panel/host';
 import { landedIn, pageOpen, quietly, useLayout } from '../../stores/layout';
 import { HOME, placeOfTab } from '../../stores/spaces';
 import { useMachines } from '../../stores/machines';
-import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore, type TranscriptActions, type TurnId } from '../../transcript';
 import { follow, type LinkSource } from './follow'; // UX wave U6b-4c
 import { fileKey, fileOfTab, FILES_TOOL_ID, placeOpen, sideFileOf, type FilesTabParams } from './files/tabs';
@@ -123,8 +123,8 @@ export function openFileWhenRead(appSessionId: AppSessionId, path: string, line:
 // base, else the working folder the session's record says now (none: no session, no record yet, a folder the index does
 // not know), then lexically normal.
 function resolvedPath(appSessionId: AppSessionId | null, path: string, options: OpenFileOptions): string {
-  const record = options.base !== undefined || appSessionId === null ? undefined : useSessions.getState().records.get(appSessionId);
-  const base = options.base !== undefined ? options.base : record === undefined ? null : workingFolder(record).path;
+  const record = options.base !== undefined || appSessionId === null ? null : heldRecord(appSessionId);
+  const base = options.base !== undefined ? options.base : record === null ? null : workingFolder(record).path;
   const home = useMachines.getState().machines.get(machineFor(appSessionId))?.home ?? null;
   return clickTarget(path, base, home);
 }
@@ -238,11 +238,10 @@ export function resetKeptOpens(): void {
 // session's own (`<appSessionId>`) or a child agent's (`<appSessionId>:<agentId>`), when the session is known.
 export function sessionOfTurn(turnId: TurnId): AppSessionId | null {
   const { entries } = useTranscriptStore.getState();
-  const { records } = useSessions.getState();
   for (const key of Object.keys(entries)) {
     if (!entries[key].state.turns.has(turnId)) continue;
     const candidates = (key.includes(':') ? [key, key.slice(0, key.indexOf(':'))] : [key]) as AppSessionId[];
-    const found = candidates.find((id) => records.has(id));
+    const found = candidates.find((id) => heldRecord(id) !== null);
     if (found) return found;
   }
   return null;

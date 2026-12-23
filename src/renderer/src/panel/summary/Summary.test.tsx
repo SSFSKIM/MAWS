@@ -27,6 +27,8 @@ import type { SessionEvent } from '@shared/graph/events';
 import { accessibleDescription, accessibleText } from '../../test-support/accessible-text';
 import { A, B, probeTool, resetPanelStores } from '../../test-support/panel';
 import { CARDS_COPY, SUMMARY_COPY } from '../copy';
+import { applyRemoteTerminal, resetTerminalRecords } from '../../lane-a/terminal-records';
+import type { TerminalStanding } from '@shared/ipc/schema/remote';
 import { panelHost, registerPanelTool } from '../host';
 import { SESSION_STANDING } from '../session-standing';
 import { filesTool } from '../../tools/code/files/FilesTool'; // UX wave U6b-1
@@ -65,6 +67,7 @@ const setAttention = (items: ReturnType<typeof item>[]) => act(() => useAttentio
 
 beforeEach(() => {
   resetPanelStores();
+  resetTerminalRecords();
   resetSlots();
   useAttention.setState((s) => ({ bySession: new Map(), version: s.version + 1 }));
   useSessions.setState({ projects: new Map([[P, project(P, 0, { name: 'Project A' })], [Q, project(Q, 1, { name: 'Project B' })]]), records: new Map([[A, record(A, { projectId: P })], [B, record(B, { projectId: Q })]]) });
@@ -469,6 +472,23 @@ describe('the card of another machine’s session that runs outside MAWS', () =>
     expect(within(region('Environment')).getByText(SUMMARY_COPY.runsOutside('Mac mini'))).toBeTruthy();
     expect(fake.invoked('git.watch')).toEqual([]);
     expect(fake.invoked('library.list'), 'its machine sends none of what it made').toEqual([]);
+  });
+
+  // 2026-12-23: its machine's record of it draws the record's cards, about that machine's folder; while there is none
+  // the card says why in the machine's own reason
+  it('draws the record’s cards once its machine gave its record, and says why while it has not', async () => {
+    const say = (standing: TerminalStanding, held: SessionRecord | null = null) => act(() => applyRemoteTerminal({ appSessionId: REMOTE, standing, record: held }));
+    render(summaryOf(REMOTE));
+    say('too-old');
+    expect(cardNames()).toEqual(['Now', 'Environment']);
+    expect(within(region('Environment')).getByText(SUMMARY_COPY.noRecord['too-old']('Mac mini'))).toBeTruthy();
+    say('no-access');
+    expect(within(region('Environment')).getByText(SUMMARY_COPY.noRecord['no-access']('Mac mini'))).toBeTruthy();
+    say('held', record(REMOTE, { projectId: maws.id }));
+    expect(cardNames()).toEqual(['Now', 'Environment']);
+    expect(within(region('Environment')).getByTestId('card-folder')).toBeTruthy();
+    await waitFor(() => expect(fake.invoked('git.watch')).toEqual([{ directory: `/work/${REMOTE}` }]));
+    expect(useSessions.getState().records.has(REMOTE), 'the sessions store holds none: the window still knows it for a terminal’s').toBe(false);
   });
 
   it('follows its row: a new state, a project the sidebar files it under no longer, an offline machine', () => {

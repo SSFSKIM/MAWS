@@ -23,7 +23,7 @@ export const LANE = {
 
 export const INFO = {
   title: 'Session info',
-  standing: { subject: 'Session info', open: 'Open a session to see its details', none: '', unsent: 'details' }, // StandingWords
+  standing: { subject: 'Session info', open: 'Open a session to see its details', none: '' }, // StandingWords
   sections: { engine: 'Engine', model: 'Model', gateway: 'Gateway', permissions: 'Permissions', usage: 'Usage' /* T249 */, hooks: 'Hooks and MCP' },
   // Engine
   version: 'Version',

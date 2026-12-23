@@ -103,6 +103,32 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
 export const SESSION_ACTS_CAPABILITY = 'rl2.session-acts';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
 export const SEND_NOW_CAPABILITY = 'rl2.send-now';
+/**
+ * The capability an endpoint lists once it answers which record its index keeps of a session a terminal holds, and serves
+ * that record's reads and acts to whom the terminal session's own record admits
+ * (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md).
+ */
+export const TERMINAL_RECORDS_CAPABILITY = 'rl2.terminal-records';
+/**
+ * The commands such an endpoint serves by that record's app session id, for a caller the terminal session's own record
+ * admits (src/endpoint/offers.ts' TERMINAL_ROWS): each is answered by the machine's services or its stores. One that
+ * reaches an engine process MAWS runs, or changes the session itself, is never one, and stays refused.
+ */
+export const TERMINAL_RECORD_COMMANDS = [
+  'session.get', 'session.observedFacts', 'session.capabilities',
+  'files.list', 'files.read', 'files.watch', 'files.unwatch', 'files.write',
+  'scm.status', 'scm.push.plan', 'scm.pr.plan', 'scm.remote.last', 'scm.pr.state',
+  'scm.stage', 'scm.unstage', 'scm.discard', 'scm.commit', 'scm.push', 'scm.pr.create', 'scm.remote.cancel',
+  'git.status', 'git.branches', 'git.diff', 'git.log', 'git.watch', 'git.unwatch', 'git.lsFiles',
+  'git.worktree.list', 'git.worktree.status', 'git.worktree.branch',
+  'git.branchCommits', 'git.commitDiff', 'git.changesSince',
+  'fs.tasks', 'artifacts.list',
+] as const satisfies readonly CommandName[];
+const BY_RECORD: ReadonlySet<string> = new Set<string>([...TERMINAL_RECORD_COMMANDS, ...OUTSIDE_ACTS]);
+/** Of those, what an artifact's, a terminal's and an outside file's commands say of sessions is under that id too. */
+const TAGGED = ['artifacts.', 'library.', 'pty.'];
+/** Whether another machine knows a terminal session by its record's app session id in `name`'s input and answer. */
+export const servedByTerminalRecord = (name: string): boolean => BY_RECORD.has(name) || TAGGED.some((namespace) => name.startsWith(namespace));
 /** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
 export const SHEET_CAPABILITY = 'rl2.sheet';
 
@@ -129,6 +155,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'git.changesSince': 'rl2.git-reads',
   // UX wave U6f (§C): the open, the chooser's listing, the pick and the save of a file outside a session's folders there
   ...(Object.fromEntries(OUTSIDE_ACTS.map((name) => [name, OUTSIDE_FILES_CAPABILITY])) as Record<(typeof OUTSIDE_ACTS)[number], string>),
+  'session.terminalRecord': TERMINAL_RECORDS_CAPABILITY, // main's own read (src/main/lane-b/remote-terminal.ts)
   // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2): a session's
   // sheet on another machine, read, fetched, answered and listed through main's adapter (src/main/lane-b/remote-sheet.ts);
   // reads and the one act, so no ACT_WORDS row

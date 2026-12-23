@@ -16,12 +16,12 @@ import { useSlot } from '../../app/slots';
 import { BlockedCard } from '../../blocked-call/BlockedCard'; // board ticket 703
 import { cardsSpeakOf } from '../../app/shell-view';
 import { checkoutKey, machineFor } from '../../ipc/machine';
+import { useHeldRecord } from '../../lane-a/terminal-records';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useGit } from '../../stores/git';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
 import { useTaskGraph } from '../../tools/agents/store';
-import { useSessionRecord } from '../session-record';
 import { AgentsCard } from './Agents';
 import { BackgroundCard } from './BackgroundWork';
 import { CardBoundary } from './CardBoundary';
@@ -50,7 +50,7 @@ export const FloatingSummary: FunctionComponent<SummaryProps> = ({ appSessionId 
 export const Summary = FloatingSummary;
 
 function SessionCards({ appSessionId }: { appSessionId: AppSessionId }) {
-  const record = useSessionRecord(appSessionId);
+  const record = useHeldRecord(appSessionId);
   const Waiting = useSlot('sessionCardWaiting');
   const Foot = useSlot('sessionCardFoot');
   // UC-1: the one predicate of a request that waits (U1b may replace this line with the selector it supplies).

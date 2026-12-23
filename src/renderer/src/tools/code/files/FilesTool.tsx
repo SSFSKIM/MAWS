@@ -45,7 +45,7 @@ import { Resizer } from '../../../app/Resizer';
 import { panelHost } from '../../../panel/host';
 import { followKeyShow } from '../../../panel/SurfaceRow'; // UX wave U6b-5a
 import { available } from '../../../keymap/shell-navigation'; // UX wave U6b-5a
-import { SESSION_STANDING, useSessionStanding } from '../../../panel/session-standing';
+import { SESSION_STANDING, useRecordOwed, useSessionStanding } from '../../../panel/session-standing';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
 import { ipc } from '../../../ipc/client';
 import { checkoutKey, machineFor } from '../../../ipc/machine';
@@ -158,14 +158,15 @@ const keyboardAsked = new WeakMap<FilesState, number>();
 const treeBar = 'flex min-h-8 shrink-0 items-center gap-x-2 border-b border-border bg-bg px-3 py-1 text-ui-sm';
 
 // The right sidebar's five states (2026-12-23): the sessions whose folders are not asked for, since no answer could list
-// them: one whose record names no folder, one a terminal runs on another machine, and one whose machine is away before
-// its record came. The state goes with what caused it, and the tree lists then. Every other session is asked with or
+// them: one whose record names no folder, one a terminal runs on another machine until that machine gave its record, and
+// one whose machine is away before its record came. The state goes with what caused it, and the tree lists then. Every other session is asked with or
 // without a record here: main and the other machine know the folders by their own, and a new chat's by its setup.
 function useUnlisted(appSessionId: AppSessionId, session: SessionRecord | null): StandingState | null {
   const standing = useSessionStanding(appSessionId, session, FILES_COPY.standing);
+  const owed = useRecordOwed(appSessionId);
   if (standing === null) return null;
   if (session !== null) return rootsFor(session).some((root) => root.path !== '') ? null : standing;
-  return standing.kind === 'away' || standing.kind === 'not-offered' ? standing : null;
+  return owed !== null || standing.kind === 'away' ? standing : null;
 }
 
 // A Files tab: the tree alone when it holds no file; with a file, the tree in a column at the file's right, folded away,

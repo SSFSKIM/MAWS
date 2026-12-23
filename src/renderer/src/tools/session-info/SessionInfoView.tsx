@@ -44,6 +44,7 @@ import { RouteSwitch } from './RouteSwitch';
 import { whyUnknown, withoutUnknown } from './unknown';
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M5
 import { remoteMachineName, useRemoteLaneA } from '../../lane-a/remote-session'; // P5 O9 M9
+import { useHeldRecord } from '../../lane-a/terminal-records';
 import { useBudget } from '../../budget/store'; // C12
 import { loadedTabs, useBrowser } from '../browser/store'; // E4a
 
@@ -119,10 +120,10 @@ const serverRow = (sections: { title: string; rows: { label?: string | null; val
 };
 
 function SessionInfo({ appSessionId, visible, fallback }: { appSessionId: AppSessionId; visible: boolean; fallback: PanelToolContext['session'] }) {
-  const record = useSessions((s) => s.records.get(appSessionId)) ?? fallback;
+  const record = useHeldRecord(appSessionId) ?? fallback;
   const remote = useRemoteLaneA(appSessionId); // P5 O9 M9
   const standing = useSessionStanding(appSessionId, record ?? null, INFO.standing); // why there is no record to read
-  if (!record && remote && standing?.kind === 'not-offered') return <RemoteSessionInfo appSessionId={appSessionId} standing={standing} />;
+  if (!record && remote && standing !== null && standing.kind !== 'away') return <RemoteSessionInfo appSessionId={appSessionId} standing={standing} />;
   if (!record) return standing && <Standing state={standing} />;
   return <SessionInfoBody appSessionId={appSessionId} visible={visible} record={record} />;
 }
@@ -179,6 +180,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   // P2-A (X17): with no live process the sections show what the engine last reported, labelled with when; a read, never
   // a start (the 30 s reads above stay enabled only while the process is ready)
   const controls = useSessionControls(appSessionId); // P5 O9 M5
+  const remote = useRemoteLaneA(appSessionId); // 2026-12-23: a terminal's on another machine, which no Refresh here starts
   const driven = controls !== null && controls.turn() !== null ? controls : null;
   const terminal = useTerminalFacts(appSessionId, visible && driven !== null);
   const observed = useObservedFacts(appSessionId, { enabled: visible && !live });
@@ -223,7 +225,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   return (
     <div data-session-info={appSessionId} className="h-full overflow-auto p-3 text-ui text-fg">
       {/* P2-A M3: not live, the owner's Refresh starts the session; the 30 s reads follow at ready */}
-      {!live && !firstLaunch && !driven && (
+      {!live && !firstLaunch && !driven && !remote && (
         <div className="mb-2">
           <DormantGesture appSessionId={appSessionId} label={FRAME.refresh} />
         </div>

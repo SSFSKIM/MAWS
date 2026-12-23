@@ -111,7 +111,7 @@ import { holdsArtifact, type ArtifactRanks, type PlacedArtifact } from './artifa
 import { BY_EFFECT, NO_RULE, QUESTION_REQUESTS, type EffectReads } from './by-effect';
 import { machineOwnerMembers } from './grants';
 import { higher, isMachineGrade, isRoutingClass, isSessionRank, owns, rankAtLeast, sessionRank } from './grades';
-import { OFFERS, type OfferRow, type Offers } from './offers';
+import { OFFERS, TERMINAL_ROWS, type OfferRow, type Offers } from './offers';
 import { aboveCeiling, MachineSetup, SETUP_DIRECTORY_COMMANDS, spawnRefusal, type Policy } from './policy';
 import { readerOf } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
@@ -349,8 +349,13 @@ class Reads implements EffectReads {
   async holdsArtifact(artifact: Pick<PlacedArtifact, 'sessions' | 'orphan'>, grade: SessionRank): Promise<boolean> {
     const owners = await this.owners();
     const member = this.who.member;
-    return holdsArtifact(artifact, owners.includes(member), (s) => rankAtLeast(sessionRank(this.record(s.target, s.launchedBy), member, owners), grade));
+    // 2026-12-23: a linked session a terminal holds is ranked on that record (at most one of the two lanes has one)
+    const holds = (record: SessionRecord | null) => rankAtLeast(sessionRank(record, member, owners), grade);
+    return holdsArtifact(artifact, owners.includes(member), (s) => holds(this.record(s.target, s.launchedBy)) || holds(this.record({ lane: 'A', session: s.target.session })));
   }
+
+  /** 2026-12-23 (targets.ts' `terminal`): whether `engineSession` is a terminal session's the asker holds `view` on. */
+  readonly terminal = async (engineSession: string): Promise<boolean> => rankAtLeast(sessionRank(this.record({ lane: 'A', session: engineSession }), this.who.member, await this.owners()), 'view');
 
   /** The same by the artifact's id (a by-effect rule's read): an owner before any placement; unknown, held by nobody else. */
   async holdsArtifactId(artifactId: string, grade: SessionRank): Promise<boolean> {
@@ -541,7 +546,7 @@ export class Authorizer {
     // 4. The caller's standing at the floor, before anything of the session is read.
     // An engine host act's engine session is checked against the live row where it runs (actions.ts's context check).
     // UX wave U9 (M1): a completion's act (a pane's answer) is placed by its record, with no status read (targets.ts)
-    const placing = reads.placing(!(kind === 'act' && row.executor === 'engine-host'), kind === 'act' && DRAIN_REPLIES.has(name));
+    const placing = { ...reads.placing(!(kind === 'act' && row.executor === 'engine-host'), kind === 'act' && DRAIN_REPLIES.has(name)), ...(TERMINAL_ROWS.has(name) ? { terminal: reads.terminal } : {}) };
     // P5 O7 M5a: a machine owner stands on every artifact, read before any link is placed; a listing by a session is
     // the session's, which they view as anyone does (the short cut admits artifacts, never a session).
     const shortCut = row.target === 'artifact' && (await reads.owners()).includes(who.member) ? artifactShortCut(name, input, action, reads.held()) : null;
@@ -574,10 +579,10 @@ export class Authorizer {
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
     if (resolved.kind === 'session' && resolved.unavailable === true) return no('unavailable');
     // A checkout read's path, read only for a caller who views the session: in its checkout, or no target of it.
-    if (row.target === 'checkout' && !(target?.lane === 'B' && (await withinCheckout(input, target.appSessionId, placing, this.#bounds, name)))) return no('no-target');
+    if (row.target === 'checkout' && !(target?.appSessionId !== undefined && (await withinCheckout(input, target.appSessionId, placing, this.#bounds, name)))) return no('no-target');
     // P5 O7 M8: a task list's read, likewise: the session's own list, or no target of it.
     if (row.target === 'task-list') {
-      const list = target?.lane === 'B' ? await ownTaskList(input, target, placing) : 'no-target';
+      const list = target === undefined ? 'no-target' : await ownTaskList(input, target, placing);
       if (list !== 'own') return no(list);
     }
 
@@ -717,7 +722,7 @@ export class Authorizer {
     const cards = message.view === 'cards';
     const webCards = who.clientClass === 'web-cards';
     if (webCards && !cards) return refuse('class');
-    const resolved: Resolved = await resolveSubscription(message.session, { dispatch: reads.dispatch, log: (line) => this.ctx.log(line) });
+    const resolved: Resolved = await resolveSubscription(message.session, { dispatch: reads.dispatch, log: (line) => this.ctx.log(line), ...(feed === 'checkout' ? { terminal: reads.terminal } : {}) });
     if (resolved.kind === 'refused') return refuse(resolved.reason);
     if (resolved.kind !== 'session') return refuse('grade');
     const record = reads.record(resolved.target, resolved.launchedBy);

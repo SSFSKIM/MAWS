@@ -22,7 +22,7 @@ import { standingOf } from '../../pulls/standing';
 import { useSessions } from '../../stores/sessions';
 import { Standing } from '../../ui/standing';
 import { CARDS_COPY } from '../copy';
-import { useSessionRecord } from '../session-record';
+import { useHeldRecord } from '../../lane-a/terminal-records';
 import { CardFrame, FOCUS, MoreButton, ROW, useCardChoice } from './parts';
 
 const COPY = CARDS_COPY.pulls;
@@ -30,7 +30,7 @@ const ASKED = { staleTime: 10_000, refetchInterval: EVERY_MS, refetchIntervalInB
 const NONE: readonly CreatedPull[] = [];
 
 export function PullsCard({ appSessionId }: { appSessionId: AppSessionId }) {
-  const made = useSessionRecord(appSessionId)?.pullRequests ?? NONE;
+  const made = useHeldRecord(appSessionId)?.pullRequests ?? NONE;
   if (made.length === 0) return null;
   return (
     <QueryClientProvider client={queryClient}>
