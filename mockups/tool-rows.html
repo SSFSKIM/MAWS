@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-look="new">
+<head>
+<meta charset="utf-8"><title>MAWS tool rows mockup</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+[data-theme=light]{--desk:#e7e5de;--bg:#fdfcf9;--raised:#fff;--hover:rgba(38,35,25,.055);--active:rgba(38,35,25,.095);--border:rgba(38,35,25,.11);--strong:rgba(38,35,25,.21);--fg:#24231f;--muted:#56554e;--faint:#63615a;--accent:#ac4422;--success:#22704f;--warning:#945315;--danger:#b1373d;--focus:#3065b6;--add:rgba(31,143,85,.11);--del:rgba(201,59,59,.1);--shine:#a9a69b;--c1:oklch(0.56 0.15 290);--c2:oklch(0.56 0.15 200);--c3:oklch(0.56 0.15 70);--c4:oklch(0.56 0.15 335)}
+[data-theme=dark]{color-scheme:dark;--desk:#0f0f0e;--bg:#20201f;--raised:#292927;--hover:rgba(255,255,250,.06);--active:rgba(255,255,250,.105);--border:rgba(255,255,250,.105);--strong:rgba(255,255,250,.22);--fg:#f1f0eb;--muted:#bcbab4;--faint:#aaa79f;--accent:#f79672;--success:#77d4a5;--warning:#f4af70;--danger:#ff8f90;--focus:#94beff;--add:rgba(76,195,138,.14);--del:rgba(242,109,109,.14);--shine:#fff;--c1:oklch(0.76 0.13 290);--c2:oklch(0.76 0.13 200);--c3:oklch(0.76 0.13 70);--c4:oklch(0.76 0.13 335)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:13.5px/24px -apple-system,"SF Pro Text",Inter,system-ui,sans-serif;color:var(--fg);background:var(--desk);display:flex;flex-direction:column;-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:7px}
+svg{flex:none;display:block}
+#lab{flex:none;height:46px;display:flex;align-items:center;gap:18px;padding:0 16px;font-size:12.5px;color:var(--muted)}
+.seg{display:flex;border:1px solid var(--strong);border-radius:8px;padding:2px;background:var(--bg)}
+.seg button{padding:1px 12px;border-radius:6px;line-height:22px}.seg button[aria-pressed=true]{background:var(--active);color:var(--fg);font-weight:600}
+#app{flex:1;min-height:0;margin:0 12px 12px;border:1px solid var(--border);border-radius:12px;background:var(--bg);overflow:auto}
+.col{max-width:804px;margin:0 auto;padding:26px 18px 90px}
+.me{margin:22px 0 20px auto;max-width:80%;width:fit-content;background:var(--hover);border-radius:14px;padding:8px 14px;font-size:14.5px;line-height:1.55}
+.say{font-size:14.5px;line-height:1.55;margin:12px 0}
+.head{font-size:12.5px;color:var(--faint);margin:34px 0 8px;border-top:1px solid var(--border);padding-top:14px}
+/* a quiet line */
+.row{position:relative;padding:1px 0 5px}
+.line{display:flex;align-items:center;gap:7px;max-width:100%;width:fit-content;color:var(--muted);min-width:0;line-height:24px}
+.line:hover,.line[aria-expanded=true]{color:var(--fg)}
+.t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fact{flex:none;font-size:12.5px;color:var(--faint);font-variant-numeric:tabular-nums;white-space:nowrap}
+.plus{color:var(--success)}.minus{color:var(--danger)}.bad{color:var(--danger)}.good{color:var(--success)}.warn{color:var(--warning)}
+.chev{flex:none;opacity:.65;transition:transform .16s}.line[aria-expanded=true] .chev,.item[aria-expanded=true] .chev{transform:rotate(90deg)}.line:hover .chev{opacity:1}
+.mark{position:absolute;left:-23px;top:5px;color:var(--faint)}
+.mark.out{color:var(--muted)}
+b,.name{font-weight:600;color:var(--fg)}
+.ring{flex:none;width:9px;height:9px;border:1.5px solid var(--strong);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(1turn)}}
+.item>.ring{margin:0 1.5px}.list .item>.dot{margin:0 2.5px}.half{flex:none;width:12px;color:var(--warning);font-size:11px;text-align:center}
+.row>.ring{position:absolute;left:-19px;top:9px}
+.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--faint)}.dot.on{background:var(--success)}.dot.run{background:var(--accent)}.dot.need{background:var(--warning)}.dot.off{background:none;box-shadow:inset 0 0 0 1.5px var(--faint)}
+.state{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:12.5px;color:var(--faint)}
+/* opened */
+.body{display:none;margin:3px 0 7px 0}.row.open>.body,.item.open+.body{display:block}
+.steps{margin-left:7px;padding-left:12px;border-left:1px solid var(--border)}
+.item{display:flex;align-items:center;gap:8px;width:100%;min-height:28px;padding:2px 8px;border-radius:7px;color:var(--muted);font-size:12.5px;line-height:20px;min-width:0}
+.item:hover,.item[aria-expanded=true]{background:var(--hover);color:var(--fg)}
+.item .r{margin-left:auto}
+.item .chev{opacity:0}.item:hover .chev{opacity:.8}
+.steps .body{margin:2px 8px 9px}
+.x{flex:none;width:12px;text-align:center;font-size:11px}
+/* message to and from another session */
+.words{margin:1px 0 3px;color:var(--muted);font-size:13.5px;line-height:21px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line;max-width:700px}
+.msg.open .who .chev{transform:rotate(90deg)}.row.open .words{display:block;color:var(--fg)}
+.who{color:var(--fg)}.who .t{overflow:visible}
+.link{color:var(--fg);font-weight:600;border-radius:5px}.link:hover{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--faint)}
+.more{font-size:12.5px;color:var(--faint)}.more:hover{color:var(--fg)}
+/* lists: sessions, machines, agents, pages */
+.list{margin:2px -8px 4px;max-width:784px}
+.list .item{min-height:31px;font-size:13px}
+.list .n{color:var(--fg);font-weight:500;flex:none;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .acts{display:none;gap:6px;margin-left:auto}.list .item:hover .acts{display:flex}.list .item:hover .r{display:none}
+.act{height:22px;line-height:20px;padding:0 9px;border:1px solid var(--strong);border-radius:6px;font-size:12px;color:var(--fg);background:var(--raised)}.act:hover{background:var(--active)}
+.foot{font-size:12px;color:var(--faint);padding:2px 8px}
+/* shell and fields */
+pre{margin:0;font:12px/19px "SF Mono",Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
+.sh{border-radius:9px;background:var(--hover);padding:8px 12px}.sh .cmd{color:var(--fg)}.sh .top{display:flex;gap:12px;justify-content:space-between;margin-bottom:5px}
+.diff div{padding:0 8px;margin:0 -8px}.diff .a{background:var(--add)}.diff .d{background:var(--del)}
+.film{display:flex;gap:8px;margin:4px 0 6px;overflow:hidden}
+.shot{width:150px;height:92px;border-radius:7px;border:1px solid var(--border);background:var(--raised);padding:9px;display:grid;gap:5px;align-content:start;flex:none}
+.shot i{display:block;height:5px;border-radius:3px;background:var(--active)}.shot i.h{width:45%;height:7px;background:var(--faint)}.shot i.r{background:var(--accent);width:60%}
+.shot.big{width:300px;height:184px;padding:18px;gap:10px}
+dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:1px 16px;font-size:12.5px;line-height:21px}dt{color:var(--faint)}dd{margin:0;color:var(--fg)}
+.end{color:var(--faint);font-size:12.5px;margin:14px 0 30px;display:flex;gap:7px;flex-wrap:wrap}
+.live .t{background:linear-gradient(90deg,var(--muted) 35%,var(--shine) 50%,var(--muted) 65%);background-size:220% 100%;-webkit-background-clip:text;color:transparent;animation:g 2.4s linear infinite}@keyframes g{from{background-position:120% 0}to{background-position:-100% 0}}
+@media (prefers-reduced-motion:reduce){.ring,.live .t{animation:none}}
+[data-look=now] .new,[data-look=new] .now{display:none}
+.now .line{color:var(--muted)}.now .thumb{width:150px;height:92px;margin:2px 0 4px 19px}
+</style>
+</head>
+<body>
+<div id="lab"><div class="seg" id="look"><button data-v="now">Today</button><button data-v="new">New</button></div><div class="seg" id="theme"><button data-v="dark">Dark</button><button data-v="light">Light</button></div><button id="all" class="act">Open every row</button><span>Example content. Click any row.</span></div>
+<div id="app"><div class="col" id="col"></div></div>
+<script>
+const svg=(p,s=15)=>`<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const I={out:'<path d="M3 10h13M11 5l5 5-5 5"/>',in:'<path d="M17 10H4M9 5l-5 5 5 5"/>',list:'<circle cx="4" cy="5" r="1.4"/><circle cx="4" cy="10" r="1.4"/><circle cx="4" cy="15" r="1.4"/><path d="M8.500 5H17M8.500 10H17M8.500 15H17"/>',mac:'<rect x="3" y="4" width="14" height="9.500" rx="1.800"/><path d="M1.800 16.500h16.400"/>',agents:'<circle cx="10" cy="4.500" r="2.200"/><circle cx="4.500" cy="15" r="2.200"/><circle cx="15.500" cy="15" r="2.200"/><path d="M10 6.700v3.300M4.500 12.800c0-2 1.200-2.800 3-2.800h5c1.800 0 3 .8 3 2.800"/>',web:'<circle cx="10" cy="10" r="7.200"/><path d="M2.800 10h14.400M10 2.800c2.200 2 3.200 4.400 3.200 7.200S12.200 15.200 10 17.200C7.800 15.200 6.800 12.800 6.800 10S7.800 4.800 10 2.800Z"/>',task:'<path d="m3 6 1.500 1.500L7.300 4.600M3 13.500 4.500 15l2.800-2.900M10.500 6H17M10.500 13.500H17"/>',pr:'<circle cx="5.500" cy="4.500" r="2"/><circle cx="5.500" cy="15.500" r="2"/><circle cx="14.500" cy="15.500" r="2"/><path d="M5.500 6.500v7M14.500 13.500V7.500c0-1.700-1-2.700-2.600-2.700H9.800M11.800 2.700 9.600 4.800l2.200 2.200"/>',clock:'<circle cx="10" cy="10" r="7.200"/><path d="M10 5.800V10l2.800 1.800"/>',eye:'<path d="M1.900 10S4.700 4.800 10 4.800 18.100 10 18.100 10 15.300 15.200 10 15.200 1.900 10 1.900 10Z"/><circle cx="10" cy="10" r="2.300"/>',pic:'<rect x="2.500" y="3.500" width="15" height="13" rx="2.500"/><circle cx="7" cy="8" r="1.400"/><path d="m3 14.500 4.500-3.800 3 2.500 3-3 4 3.800"/>'};
+const chev=`<span class="chev">${svg('<path d="m7.700 5.100 4.800 4.900-4.800 4.900" stroke-width="2"/>',12)}</span>`;
+const f=(t,c='')=>`<span class="fact ${c}">${t}</span>`;
+const pm=(a,d)=>f(`<span class="plus">+${a}</span> <span class="minus">−${d}</span>`);
+const state=(k,t)=>`<span class="state">${k?k==='need'?'<span class="half">◐</span>':`<span class="${k==='mine'?'ring':'dot '+k}"></span>`:''}${t}</span>`;
+const row=(text,facts='',body='',mark='',cls='')=>`<div class="row new ${cls}">${mark?`<span class="mark out">${svg(I[mark])}</span>`:''}<button class="line" ${body?'aria-expanded="false"':''}><span class="t">${text}</span>${facts}${body?chev:''}</button>${body?`<div class="body">${body}</div>`:''}</div>`;
+const item=(left,right='',body='')=>`<button class="item" ${body?'aria-expanded="false"':''}>${left}<span class="r fact">${right}</span>${body?chev:''}</button>${body?`<div class="body">${body}</div>`:''}`;
+const step=(t,facts='',body='',x='')=>item(`<span class="x ${x==='✕'?'bad':''}">${x}</span><span class="t">${t}</span>`,facts,body);
+const now=(...l)=>l.map(t=>`<div class="row now"><button class="line"><span class="t">${t}</span>${t.startsWith('Thought')||t.startsWith('Used')||t.startsWith('Agent')||t.includes('←')?'':chev}</button></div>`).join('');
+const sh=(cmd,out,exit='',more='')=>`<div class="sh"><div class="top"><pre class="cmd">${cmd}</pre>${exit?f(exit,'bad'):''}</div><pre>${out}</pre>${more?`<button class="more">${more}</button>`:''}</div>`;
+const msg=(dir,who,st,text,more)=>`<div class="row new msg"><span class="mark out">${svg(I[dir])}</span><div class="line who"><span class="t">${who}</span>${st}${more?`<button class="more" aria-label="${more}">${chev}</button>`:''}</div><div class="words">${text}</div></div>`;
+const L=n=>`<button class="link">${n}</button>`;
+const sess=(k,n,doing,where,acts='Open,Message')=>`<div class="item" tabindex="0">${k==='need'?'<span class="half">◐</span>':`<span class="dot ${k}"></span>`}<span class="n">${n}</span><span class="t">${doing}</span><span class="r fact">${where}</span><span class="acts">${acts.split(',').map(a=>`<button class="act">${a}</button>`).join('')}</span></div>`;
+const shot=(red,big='')=>`<div class="shot ${big}"><i class="h"></i><i></i><i style="width:80%"></i><i class="${red?'r':''}" style="width:60%"></i><i style="width:90%"></i><i style="width:70%"></i></div>`;
+const me=t=>`<div class="me">${t}</div>`,say=t=>`<div class="say">${t}</div>`,head=t=>`<div class="head">${t}</div>`;
+
+const work=`<div class="steps">${[
+ step('Read the import page\'s row parser'),
+ step('Looked for tests of empty dates','no matches'),
+ step('Wrote a failing test for empty dates',pm(18,0),`<pre class="diff"><div class="a">+ it('keeps a row whose date is empty', () => {</div><div class="a">+   expect(parseRows('Ada,,12')).toHaveLength(1)</div><div class="a">+ })</div></pre>`),
+ step('Kept rows whose date is empty',pm(13,6),`<pre class="diff"><div class="d">- if (!row.date) return null</div><div class="a">+ if (!row.date) return { ...row, date: undefined }</div></pre>`),
+ step('Check the types <span class="bad">Expected 2 arguments, but got 1</span>','2.1s',sh('npm run typecheck','src/import/table.tsx(41,7): error TS2554: Expected 2 arguments, but got 1.\nFound 1 error in src/import/table.tsx:41','exit 2'),'✕'),
+ step('Passed the date format to the table','<span class="plus">+2</span> <span class="minus">−1</span>'),
+ step('Ran the tests','<span class="good">412 passed</span> · 38s',sh('npm test','… 118 lines above\n ✓ src/import/parse-rows.test.ts (31 tests)\n ✓ src/import/table.test.tsx (12 tests)\n\n Tests  412 passed (412)\n Time   38.2s','','Show all 126 lines')),
+].join('')}</div>`;
+
+document.getElementById('col').innerHTML=[
+me('The import page drops rows with an empty date. Fix it, and find out whether the export has the same bug.'),
+now('Ran 5 commands, edited parse-rows.ts, +1 (1 failed)'),
+row('Wrote a failing test for empty dates, kept rows whose date is empty',pm(33,7)+f('412 passed','good')+f('7 steps'),work),
+say('Rows with an empty date now stay in the import and read “No date”. I\'ll ask the two sessions that work on the export.'),
+now('Used AgentRegistry','Used MessageAgent'),
+row('Looked up 5 sessions in <b>acme</b>',f('2 working · 1 needs you'),`<div class="list">${[
+ sess('run','planner','Splitting the export page into steps','feature/export · 3m'),
+ sess('run','builder','Building the CSV writer','studio · 1m'),
+ sess('need','release-notes','Asks which version to name','main · 12m'),
+ sess('off','import-review','Finished: no findings on the parser','feature/import · 2h'),
+ sess('off','dates','Moved every date to one format','studio · yesterday')].join('')}<div class="foot">Listed at 14:02. The marks show each session as it is now.</div></div>`,'list'),
+msg('out',`${L('planner')} and ${L('builder')}`,state('run','both working'),'The import dropped rows whose date is empty: the parser returned null for them. I fixed it in parse-rows.ts. Does the export do the same when it reads rows back?\n\nIf it does, please keep the row and write an empty cell, so a file survives an export and an import unchanged. No need to stop what you are doing: a yes or no is enough for now, and I will open the pull request for the import part either way.','Show the whole message'),
+now('Research date handling  ⌁','Check the date picker  ⌁','Review the parser change  ⌁'),
+`<div class="row new open"><span class="mark out">${svg(I.agents)}</span><button class="line" aria-expanded="true"><span class="t">Started 3 agents</span>${f('1 still working')}${chev}</button><div class="body"><div class="list">${[
+ `<div class="item"><span class="x good">✓</span><span class="n">Research date handling</span><span class="t">Two other pages read dates with the same helper and are safe</span><span class="r fact">4m 12s</span></div>`,
+ `<div class="item"><span class="x good">✓</span><span class="n">Check the date picker</span><span class="t">The picker already allows no date</span><span class="r fact">2m 40s</span></div>`,
+ `<div class="item"><span class="ring"></span><span class="n">Review the parser change</span><span class="t">Reading table.test.tsx</span><span class="r fact">6m · 31 steps</span></div>`].join('')}</div></div></div>`,
+now('← planner: &lt;artifact-content-authored-by-others/&gt;'),
+msg('in',L('planner'),state('','4 min later'),'Yes, same helper, same bug. I kept the row and write an empty cell. It is in my branch with a test, so you don\'t need to touch the export.',''),
+now('Used computer use','Used computer use 2 times (1 failed)','Used computer use').replace('</button></div>',`</button><div class="shot thumb"><i class="h"></i><i></i><i style="width:80%"></i></div></div>`),
+`<div class="row new pics"><span class="mark out">${svg(I.eye)}</span><button class="line" aria-expanded="false"><span class="t">Opened the import page and imported a file with empty dates</span>${f('4 pictures')}${chev}</button><div class="film">${shot(0)+shot(1)+shot(0)+shot(0)}</div></div>`,
+say('The page shows all 40 rows, the three without a date included.'),
+now('Ran 3 commands'),
+row(`Opened pull request <b>#214</b> Keep rows with an empty date`,state('mine','checks running'),'','pr'),
+now('Ran a command (1 failed)'),
+row('Sign the release build <span class="bad">The signing certificate “Acme Inc.” expired on 2026-12-20</span>',f('1m 04s'),sh('npm run release:sign','… 22 lines above\nerror: The signing certificate “Acme Inc.” expired on 2026-12-20.\n        Renew it and import it into the login keychain.','exit 1','Show all 24 lines')),
+now('Ran a command'),
+row('Put a task on your board: <b>Renew the signing certificate</b>',state('need','waiting for you'),`<div class="words" style="display:block">1. Open the developer portal, Certificates.\n2. Choose “Acme Inc.”, then Renew.\n3. Download it and open the file once.</div>`,'task'),
+say('The fix is in pull request #214 and planner has fixed the export. The release build can\'t be signed until the certificate is renewed; I put that on your board.'),
+`<div class="end now">14m 20s · Ran 10 commands, used MessageAgent, +4</div>`,
+`<div class="end new"><span>14m 20s</span>·<span>3 files <span class="plus">+33</span> <span class="minus">−7</span></span>·<span class="good">412 tests passed</span>·<span>#214</span>·<span class="bad">signing failed</span></div>`,
+me('Run the whole suite on the studio Mac.'),
+now('Used ListEnv','Used SpawnThread','Watch the suite on studio'),
+row('Checked 3 machines',f('2 online'),`<div class="list">${[
+ `<div class="item"><span class="dot on"></span><span class="n">This Mac</span><span class="t">6 sessions working, 41 open</span><span class="r fact">acme is here</span></div>`,
+ `<div class="item"><span class="dot on"></span><span class="n">studio</span><span class="t">1 session working, 8 open</span><span class="r fact">acme is here · can start sessions</span><span class="acts"><button class="act">New session here</button></span></div>`,
+ `<div class="item"><span class="dot off"></span><span class="n">vm-1</span><span class="t">Offline since Monday</span><span class="r fact"></span></div>`].join('')}</div>`,'mac'),
+msg('out',`Started ${L('suite-runner')} on studio`,state('run','Running the suite, 212 of 412'),'Run the whole test suite of acme on the branch feature/import, once, and message me the failures with their first error line. Change nothing.','Show the whole message'),
+now('◌ Wait for the suite to finish'),
+`<div class="row new live"><span class="ring"></span><button class="line"><span class="t">Waiting for the suite to finish</span>${f('48s')}</button></div>`,
+
+`<div class="new">${head('The other kinds, less common')}</div>`,
+row('Searched the web for “csv empty date convention”',f('8 results'),`<div class="list">${[['RFC 4180: Common Format for CSV Files','rfc-editor.org'],['How spreadsheets read an empty date','support.example.com'],['Empty cells and null: a survey','data.example.org']].map(([a,b])=>`<div class="item"><span class="n" style="max-width:none">${a}</span><span class="r fact">${b}</span></div>`).join('')}<div class="foot">5 more</div></div>`,'web'),
+row('Found 2 sessions about “export encoding”','',`<div class="list">${sess('off','export-utf8','Asked for the same change in November; it was put off','acme · 21 Nov')+sess('off','csv-spike','Compared three CSV writers','acme · 2 Dec')}</div>`,'list'),
+row('Watching for the first failure on GitHub',state('mine','1h 12m, nothing yet'),'','clock'),
+row('Scheduled “Check the nightly import”',f('weekdays at 9:00 · next tomorrow'),'','clock'),
+row('Stopped <b>suite-runner</b>',f('its work is kept')),
+row('Read the skill <b>review-code</b>'),
+row('Created an issue in Linear',f('ACM-88'),`<dl><dt>Title</dt><dd>Export writes “null” for an empty date</dd><dt>Team</dt><dd>Data</dd><dt>Priority</dt><dd>Medium</dd></dl><button class="more">Raw data</button>`),
+msg('out',`${L('planner')}, ${L('builder')} and 4 more`,`<span class="fact bad">2 not delivered</span>`,'The date helper changes today at 18:00. Please rebase before then.','Show who got it'),
+`<div class="row new"><span class="x bad" style="position:absolute;left:-19px;top:2px">⊘</span><button class="line"><span class="t"><span class="bad">Not allowed:</span> delete the old import folder</span></button> <button class="act">Approve and retry</button></div>`,
+`<div class="row new"><span class="x warn" style="position:absolute;left:-19px;top:2px">◐</span><button class="line"><span class="t warn">Waiting for your approval: push to the release branch</span></button></div>`,
+].join('');
+
+const set=(k,v)=>{document.documentElement.dataset[k]=v;document.querySelectorAll(`#${k} button`).forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v))};
+const q=new URLSearchParams(location.search);set('look',q.get('look')||'new');set('theme',q.get('theme')||'dark');
+for(const k of['look','theme'])document.getElementById(k).onclick=e=>{const v=e.target.dataset.v;if(v)set(k,v)};
+const toggle=(b,on)=>{const o=b.getAttribute('aria-expanded')!=='true';const v=on??o;b.setAttribute('aria-expanded',v);(b.classList.contains('item')?b:b.closest('.row')).classList.toggle('open',v);const p=b.closest('.pics');if(p)p.querySelectorAll('.shot').forEach(s=>s.classList.toggle('big',v))};
+document.getElementById('col').onclick=e=>{const more=e.target.closest('.more,.msg .words');if(more){const r=more.closest('.msg');if(r){const o=r.classList.toggle('open');}return}const b=e.target.closest('[aria-expanded]');if(b)toggle(b)};
+let all=false;document.getElementById('all').onclick=e=>{all=!all;document.querySelectorAll('.new[aria-expanded],.new>[aria-expanded],.new .item[aria-expanded]').forEach(b=>toggle(b,all));e.target.textContent=all?'Close every row':'Open every row'};
+if(q.has('open'))document.querySelectorAll('.msg').forEach((m,i)=>m.classList.toggle('open',i===0||q.get('open')==='all'));if(q.has('open'))document.querySelectorAll('.new>[aria-expanded]').forEach((b,i)=>(q.get('open')==='all'||q.get('open').split(',').includes(String(i)))&&toggle(b,true));
+if(q.has('bare')){document.getElementById('lab').style.display='none';document.getElementById('app').style.margin='0'}
+</script>
+</body>
+</html>
