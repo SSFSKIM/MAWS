@@ -2409,6 +2409,30 @@ describe('F2 session lifecycle regressions', () => {
     expect(logs.some((s) => s.includes('ENOSPC'))).toBe(true);
   });
 
+  it('samples the context again when the model changes, by a request or by the engine’s own word, whose window is another', async () => {
+    const { session, transport } = setup({ responder: defaultResponder({ get_context_usage: () => ({ error: 'not available' }) }) });
+    await session.start();
+    await flush();
+    const reads = () => transport.requestsOf('get_context_usage').length;
+    expect(reads()).toBe(1); // the ready read
+    session.noteRequested({ effort: 'high' });
+    await flush();
+    expect(reads()).toBe(1);
+    session.noteRequested({ model: 'haiku' });
+    await flush();
+    expect(reads()).toBe(2);
+    const init = (model: string) => ({ type: 'system', subtype: 'init', model, session_id: 's', uuid: `00000000-0000-4000-8000-00000000000${reads()}` });
+    transport.push(init('claude-haiku-5-5')); // the first it names: nothing it changed from
+    transport.push(init('claude-haiku-5-5'));
+    await flush();
+    expect(reads()).toBe(2);
+    transport.push(init('claude-opus-5-6'));
+    await flush();
+    expect(reads()).toBe(3);
+    transport.exit(0);
+    await session.exited;
+  });
+
   it('an unanswered title control request blocks budget release despite an unchanged event cursor', async () => {
     const { session, transport } = setup({ responder: defaultResponder({ get_context_usage: () => ({ error: 'not available' }) }) });
     await session.start();

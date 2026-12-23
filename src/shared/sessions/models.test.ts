@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { rowFor } from './model-label';
+import { listName, rowFor } from './model-label';
 import { autoModeNote, BUILTIN_MODELS, isGatewayModel, ModelCatalogueSchema, type ModelCatalogueEntry } from './models';
 
 const sonnet: ModelCatalogueEntry = { value: 'sonnet', displayName: 'Sonnet 5', supportsAutoMode: true };
@@ -26,7 +26,7 @@ describe('the model catalogue', () => {
   });
 
   it('notes the local auto-mode lane of a gateway model under auto or the settings default', () => {
-    const note = 'Auto-mode reviews for this model run locally on Sonnet 5 and count against your usage.';
+    const note = 'Auto-mode reviews for this model run locally and count against your usage.';
     expect(autoModeNote(astra, 'auto')).toBe(note);
     expect(autoModeNote(astra, null)).toBe(note);
     expect(autoModeNote(astra, 'default')).toBeNull();
@@ -44,11 +44,25 @@ describe('the model catalogue', () => {
 // W9 (H4): the built-in rows stand in until a launch lists the catalogue, so a running session's resolved id must find
 // its row among them (the selector's check mark and the mode menu's auto verdict match on it exactly).
 describe('the built-in catalogue', () => {
-  it('resolves Sonnet as the latest pass3 recording lists it, so a running Sonnet session finds its row', () => {
-    const recorded = readFileSync(join(__dirname, '../../../spikes/protocol-probe/fixtures/pass3/w4-question-partial.jsonl'), 'utf8');
-    const resolved = /\{"value":"sonnet","resolvedModel":"([^"]+)"/.exec(recorded)?.[1];
-    expect(resolved).toBe('claude-sonnet-5-5[1m]');
-    expect(BUILTIN_MODELS.find((m) => m.value === 'sonnet')?.resolvedModel).toBe(resolved);
-    expect(rowFor(BUILTIN_MODELS, resolved!)?.value).toBe('sonnet');
+  const frames = readFileSync(join(__dirname, '../../../spikes/protocol-probe/fixtures/uxwave/uxwave-builtin-models.jsonl'), 'utf8').trim().split('\n').map((line) => (JSON.parse(line) as { frame: { type?: string; response?: { response: { models: ModelCatalogueEntry[] } } } }).frame);
+  const recorded = frames.find((frame) => frame.type === 'control_response')!.response!.response.models;
+
+  it('is what the recorded engine lists for a profile with no model of its own, row for row', () => {
+    expect(BUILTIN_MODELS).toEqual(recorded.map(({ value, displayName, resolvedModel, supportedEffortLevels, supportsAutoMode, supportsFastMode }) => ({ value, displayName, resolvedModel, supportedEffortLevels, supportsAutoMode, ...(supportsFastMode !== undefined && { supportsFastMode }) })));
+  });
+
+  it('titles each with its version, and finds the row of a running model', () => {
+    expect(BUILTIN_MODELS.map((row) => listName(row, BUILTIN_MODELS))).toEqual(['Opus 5.6', 'Opus 5.6', 'Fable 5.2', 'Sonnet 5.6', 'Haiku 5.5']);
+    expect(rowFor(BUILTIN_MODELS, 'claude-sonnet-5-6')?.value).toBe('sonnet');
+  });
+
+  it('keeps “(1M context)” only on the row it tells from another of the same name', () => {
+    const rows = [
+      { value: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-opus-5-6' },
+      { value: 'opus', displayName: 'Opus', resolvedModel: 'claude-opus-5-6' },
+      { value: 'opus[1m]', displayName: 'Opus 5.6 (1M context)', resolvedModel: 'claude-opus-5-6[1m]' },
+      { value: 'sonnet[1m]', displayName: 'Sonnet 5.6 (1M context)', resolvedModel: 'claude-sonnet-5-6[1m]' },
+    ];
+    expect(rows.map((row) => listName(row, rows))).toEqual(['Opus 5.6', 'Opus 5.6', 'Opus 5.6 (1M context)', 'Sonnet 5.6']);
   });
 });

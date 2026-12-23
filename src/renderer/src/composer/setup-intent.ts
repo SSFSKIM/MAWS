@@ -26,7 +26,7 @@ type ModelOption = ListModelsResponse['models'][number]; // C3's landed `session
 // from `engine.models` (each as the catalogue entry carries it); W3 adds the resolved model (what `default` runs, and
 // how a live session's resolved id finds its alias), the description and `supportsEffort`.
 export type ModelInfo = Pick<ModelOption, 'value' | 'displayName'> &
-  Partial<Pick<ModelOption, 'resolvedModel' | 'description' | 'supportsEffort' | 'supportedEffortLevels' | 'supportsAutoMode' | 'supportsFastMode'>>;
+  Partial<Pick<ModelOption, 'resolvedModel' | 'description' | 'supportsEffort' | 'supportedEffortLevels' | 'supportsAutoMode' | 'supportsFastMode'>> & { effectiveWindow?: number }; // the window a session would run it with (`effectiveWindowOf`)
 
 // A cached list can come from a different version or route on the launch machine.
 export type ModelListOrigin = Pick<ModelCatalogue, 'source' | 'at'>;

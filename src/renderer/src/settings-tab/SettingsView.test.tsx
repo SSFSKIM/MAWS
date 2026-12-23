@@ -19,8 +19,10 @@ import { waitingStatus } from '../test-support/host-status';
 import { useLayout } from '../stores/layout';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 // C12 start
+import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import { status } from '../../../../test/support/builders';
+import { at } from '../../../../test/support/machine';
 import { resetBudgetStore, useBudget } from '../budget/store';
 import { useSessions } from '../stores/sessions';
 import { REL } from '../test-support/relative-time';
@@ -291,6 +293,19 @@ describe('settings tab writes one field per row', () => {
     fireEvent.click(within(row('Default route')).getByRole('radio', { name: 'Direct' }));
     await vi.waitFor(() => expect(useNotices.getState().notices.map((n) => n.kind === 'toast' && n.text)).toContain('This machine’s mawsd predates the machine route; choose gateway or direct until it runs this build.'));
     expect(within(row('Default route')).getByRole<HTMLInputElement>('radio', { name: 'Machine’s own' }).checked).toBe(true);
+  });
+
+  it('Gateway: asks a running Direct session its login as the page opens, and no other session', async () => {
+    const session = (id: string, over: Partial<EngineSessionStatus>) => ({ ...status(id), ...over, appSessionId: at(id as AppSessionId) });
+    const verified = (id: string, by: 'direct' | 'routed') => ({ gateway: { ...status(id).gateway, verified: by } });
+    const direct = session('app-direct', { process: 'ready', ...verified('app-direct', 'direct') });
+    useSessions.setState({ engine: new Map([[direct.appSessionId, direct], ...[session('app-relay', { process: 'ready', ...verified('app-relay', 'routed') }), session('app-ended', { process: 'exited', ...verified('app-ended', 'direct') })].map((s) => [s.appSessionId, s] as const)]) });
+    try {
+      renderView(SETTINGS_DEFAULTS_V21, null, { 'session.getStatus': () => ({ sections: [] }) });
+      await vi.waitFor(() => expect(b.calls.filter((c) => c.name === 'session.getStatus').map((c) => c.input)).toEqual([{ appSessionId: 'app-direct' }]));
+    } finally {
+      useSessions.setState({ engine: new Map() });
+    }
   });
 
   it("Gateway: the direct login the engine last reported, the sign-in command to copy, and the relay's line", async () => {

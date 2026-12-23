@@ -188,6 +188,15 @@ export class SessionReadModel {
     this.fire('visible', appSessionId, visible);
   }
 
+  // The last total a session's transcript recorded (transcript-facts.ts), for one whose cost no process here reported: a
+  // terminal's, or one MAWS ran before this start. Seen as it is first read: only a session on screen is read.
+  recordedCost(appSessionId: AppSessionId, totalUsd: number): void {
+    const current = this.digestsById.get(appSessionId);
+    if (current === undefined || this.ledgers.has(appSessionId) || this.live(appSessionId)) return;
+    if (current.cost === null) this.costAtSeen.set(appSessionId, totalUsd);
+    this.commit({ ...current, cost: { totalUsd, sinceSeenUsd: 0 } });
+  }
+
   on<K extends keyof ReadModelEvents>(event: K, listener: ReadModelEvents[K]): () => void {
     this.listeners[event].add(listener);
     return () => this.listeners[event].delete(listener);

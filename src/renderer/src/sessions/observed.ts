@@ -6,12 +6,13 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { EngineSessionStatus } from '@shared/engine/status';
-import type { Fact, ObservedFactsAnswer, ObservedPlugin, ObservedPluginError, ObservedPluginWarning } from '@shared/engine/observed-facts';
+import { TRANSCRIPT_LAUNCH, type Fact, type ObservedContextUsage, type ObservedFactsAnswer, type ObservedPlugin, type ObservedPluginError, type ObservedPluginWarning } from '@shared/engine/observed-facts';
 import type { AppSessionId } from '@shared/graph/ids';
 import { formatAgo } from '@shared/app/date-format';
 import { ipc } from '../ipc/client';
 import { IpcCommandError } from '../ipc/query';
 import type { AcquireOutcome } from '@shared/sessions/setup';
+import { useLaneA } from '../stores/lane-a';
 import { useSessions } from '../stores/sessions';
 import { operationLine, useOperation } from '../widgets/operation'; // P2-A M3
 import { lineFailed, reloadSummary } from '../widgets/plugins/reload'; // P2-A M3: E8's reload line
@@ -36,12 +37,17 @@ export const FRESHNESS = {
 
 // The facts of one session. Keyed with its engine status's launch and process, so an exit (whose facts the host has
 // just written) or a new launch reads again; a complete answer stays fresh until then, while a null or partial one
-// (`complete: false`, a recovery its reading budget cut short) is read again at the surface's next open.
+// (`complete: false`, a recovery its reading budget cut short) is read again at the surface's next open. Of a session no
+// process of MAWS's runs, part is read from its transcript, by the machine the session is on, whose growth its record's
+// `updatedAt` follows: that reads again too, the last answer standing meanwhile. One whose record this store does not
+// hold (a terminal's on another machine) has nothing to follow: it is read again at each open, and as it stays shown.
+const UNFOLLOWED_MS = 30_000;
 export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: boolean } = {}): { facts: ObservedFactsAnswer | null; loading: boolean } {
   const launch = useSessions((s) => {
     const status = s.engine.get(appSessionId);
-    return status ? `${status.launchId}|${status.process}` : 'none';
+    return status ? `${status.launchId}|${status.process}` : `none|${s.records.get(appSessionId)?.updatedAt ?? ''}`;
   });
+  const unfollowed = useSessions((s) => !s.engine.has(appSessionId) && !s.records.has(appSessionId));
   const query = useQuery<ObservedFactsAnswer | null, IpcCommandError>({
     queryKey: ['maws', 'session.observedFacts', { appSessionId }, launch],
     queryFn: async () => {
@@ -50,9 +56,33 @@ export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: b
       return result.value;
     },
     enabled: opts.enabled ?? true,
-    staleTime: (q) => (q.state.data?.complete ? Infinity : 0),
+    staleTime: (q) => (q.state.data?.complete && !unfollowed ? Infinity : 0),
+    refetchInterval: unfollowed ? UNFOLLOWED_MS : false,
+    placeholderData: (last, was) => ((was?.queryKey[2] as { appSessionId?: AppSessionId } | undefined)?.appSessionId === appSessionId ? last : undefined),
   });
   return { facts: query.data ?? null, loading: query.isLoading };
+}
+
+// How full the context of a session no process of MAWS's runs was: the last reading kept of it, with when; else the
+// digest's sample (`sampled`), which carries no time. `window` null: not known, and the tokens stand alone. Null while a
+// live bridge drives the session, whose own word stands or nothing does (`useLaneAContext`), and for a conversation
+// compacted since it was last read.
+export interface RestingContext {
+  totalTokens: number;
+  window: Omit<ObservedContextUsage, 'totalTokens'> | null;
+  at: string | null;
+}
+export function useRestingContext(appSessionId: AppSessionId, { enabled, sampled }: { enabled: boolean; sampled: ObservedContextUsage | null }): RestingContext | null {
+  const bridged = useLaneA((s) => s.states.get(appSessionId)?.bridge === 'live');
+  const { facts } = useObservedFacts(appSessionId, { enabled: enabled && !bridged });
+  return useMemo(() => {
+    if (!enabled || bridged) return null;
+    const kept = facts?.contextUsage ?? null;
+    const usage = kept?.value ?? (facts?.model?.launchId === TRANSCRIPT_LAUNCH ? null : sampled);
+    if (usage === null) return null;
+    const { totalTokens, ...window } = usage;
+    return { totalTokens, window: window.maxTokens > 0 ? window : null, at: kept?.at ?? null };
+  }, [enabled, bridged, facts, sampled]);
 }
 
 export interface LoadedPlugins {

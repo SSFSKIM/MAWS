@@ -26,6 +26,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { useSessions } from '../../stores/sessions';
 import { openCustomize } from '../../customize/open';
 import { useConnectorMenu } from '../../widgets/connector-menu'; // UX wave U11a: the Connectors submenu's rows and line
+import { usePluginMenu } from '../../widgets/plugin-menu';
 import { QuietSpinner } from '../../ui/spinner';
 import { PLUS_MENU, TOOLS_MENU } from '../copy';
 import { Tip } from '../../ui/tip';
@@ -54,10 +55,11 @@ export interface PlusMenuProps {
 export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null }: PlusMenuProps) {
   const widgets = useRegisteredWidgets();
   const [open, setOpen] = useOpenWhileShown(); // closed as a docked card hides the toolbar
-  const status = useWhileShown(sessionsStore, (s) => appSessionId ? s.engine.get(appSessionId) : undefined);
   const projectId = useWhileShown(sessionsStore, (s) => (appSessionId ? s.records.get(appSessionId)?.projectId : null) ?? [...s.projects.values()].find((project) => project.directory === cwd)?.id ?? null);
   const addDirectory = useAddDirectory(directories ?? NO_DIRECTORIES, cwd);
   const connectors = useConnectorMenu(appSessionId, { enabled: open });
+  const [pluginsOpen, setPluginsOpen] = useState(false);
+  const plugins = usePluginMenu(appSessionId, { enabled: open && pluginsOpen });
   const toolEdits = useToolEdits(tools); // board ticket 421: held here, so a menu closed and opened again keeps a write still out
   const pick = async (kind: 'files' | 'photos') => {
     const result = await ipc.invoke('layout.pickFiles', { kind, directory: cwd === '' ? null : cwd, multiple: true });
@@ -65,10 +67,8 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
     await editor.current?.attachPicked(result.value.files);
   };
   const widgetItem = (label: string, name: Extract<WidgetCommandName, 'mcp' | 'plugins'>) => {
-    const ready = status?.process === 'ready';
-    const rows: { name: string; detail?: string }[] = name === 'mcp' ? connectors.rows : !ready ? [] : status.plugins.map((plugin) => ({ name: plugin.name }));
-    const empty = name === 'mcp' ? connectors.empty : ready ? PLUS_MENU.noPlugins : null;
-    return <DropdownMenu.Sub>
+    const { rows, empty }: { rows: { name: string; detail?: string }[]; empty: string | null } = name === 'mcp' ? connectors : plugins;
+    return <DropdownMenu.Sub onOpenChange={name === 'plugins' ? setPluginsOpen : undefined}>
       <DropdownMenu.SubTrigger className={ACTION}>
         {name === 'mcp' ? <ConnectorIcon /> : <PluginIcon />}
         <span>{label}</span>

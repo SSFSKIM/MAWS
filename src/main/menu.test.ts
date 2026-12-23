@@ -476,6 +476,14 @@ describe('the installed menu', () => {
     expect(Array.from({ length: 9 }, (_, i) => byId(numbered, `tab.select:${i + 1}`)?.accelerator)).toEqual(Array.from({ length: 9 }, (_, i) => `Cmd+Alt+${i + 1}`));
   });
 
+  it('leaves Diagnostics out of a packaged app’s Help, and keeps every other row', () => {
+    const menu = startMenu({ settings: () => SETTINGS, emit: vi.fn(), developer: false });
+    const packaged = actionItems(installed()).map((item) => item.id);
+    menu.stop();
+    startMenu({ settings: () => SETTINGS, emit: vi.fn(), developer: true }).stop();
+    expect(actionItems(installed()).map((item) => item.id).filter((id) => !packaged.includes(id))).toEqual(['diagnostics.open']);
+  });
+
   it('does not rebuild for an unchanged enabled set', () => {
     const menu = startMenu({ settings: () => SETTINGS, emit: vi.fn() });
     menu.setEnabled(['panel.toggle', 'sidebar.toggle']);

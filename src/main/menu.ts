@@ -13,7 +13,7 @@ import { BrowserWindow, Menu, webContents, type BaseWindow, type MenuItemConstru
 import { appWindows } from './windows'; // E2
 import type { Settings, ThemeSetting } from '@shared/ipc/schema';
 import type { EditOp } from '@shared/ipc/schema/layout'; // P4-B2 K6
-import { ACTIONS, PICKED_FROM_MENU, effectiveChord, idsOf, tabChords, type ActionId, type ActionSpec, type ActionTable, type KeymapOverrides } from '@shared/keymap/actions';
+import { ACTIONS, DEVELOPER_ACTIONS, PICKED_FROM_MENU, effectiveChord, idsOf, tabChords, type ActionId, type ActionSpec, type ActionTable, type KeymapOverrides } from '@shared/keymap/actions';
 import { pageOf } from './ipc/clients';
 import type { emit as emitEvent } from './ipc/events';
 import { emitTo, onEmitted } from './ipc/events';
@@ -136,6 +136,7 @@ export function menuTemplate(
   enabled: ReadonlySet<ActionId>,
   emit: Emit,
   theme: ThemeSetting | null = null,
+  developer = true, // the rows a packaged app leaves out (`DEVELOPER_ACTIONS`)
 ): Item[] {
   const item = (id: ActionId, label: string, accelerator: string | null, arg: number | null, extra: Partial<Item> = {}): Item => ({
     id: arg === null ? id : `${id}:${arg}`,
@@ -173,7 +174,7 @@ export function menuTemplate(
     entries.flatMap((entry, i) => (i > 0 && entries[i - 1]!.group !== entry.group ? [{ type: 'separator' } as Item, ...entry.items] : entry.items));
 
   const section = (placement: Placement, keep: (id: ActionId) => boolean = () => true): Item[] => {
-    const ids = idsOf(actions).filter((id) => actions[id].sink === 'menu' && actions[id].menu === placement && keep(id));
+    const ids = idsOf(actions).filter((id) => actions[id].sink === 'menu' && actions[id].menu === placement && (developer || !DEVELOPER_ACTIONS.has(id)) && keep(id));
     // the rows in table order, those of one submenu gathered where its first row stands
     const entries: ({ id: ActionId } | { submenu: string; ids: ActionId[] })[] = [];
     for (const id of ids) {
@@ -239,8 +240,8 @@ export function menuTemplate(
   ];
 }
 
-export function buildMenu(actions: ActionTable, overrides: KeymapOverrides, enabled: ReadonlySet<ActionId>, emit: Emit, theme: ThemeSetting | null = null): Menu {
-  return Menu.buildFromTemplate(menuTemplate(actions, overrides, enabled, emit, theme));
+export function buildMenu(actions: ActionTable, overrides: KeymapOverrides, enabled: ReadonlySet<ActionId>, emit: Emit, theme: ThemeSetting | null = null, developer = true): Menu {
+  return Menu.buildFromTemplate(menuTemplate(actions, overrides, enabled, emit, theme, developer));
 }
 
 export interface AppMenu {
@@ -249,10 +250,10 @@ export interface AppMenu {
 }
 
 // Installs the menu now (every action disabled until the page reports its handlers) and keeps it current.
-export function startMenu(deps: { settings(): Settings; emit: Emit }): AppMenu {
+export function startMenu(deps: { settings(): Settings; emit: Emit; developer?: boolean }): AppMenu {
   let settings = deps.settings();
   let enabled = new Set<ActionId>();
-  const install = () => Menu.setApplicationMenu(buildMenu(ACTIONS, settings.keymap, enabled, deps.emit, settings.theme));
+  const install = () => Menu.setApplicationMenu(buildMenu(ACTIONS, settings.keymap, enabled, deps.emit, settings.theme, deps.developer));
   const off = onEmitted('settings.changed', (state) => {
     settings = state.settings;
     install();
