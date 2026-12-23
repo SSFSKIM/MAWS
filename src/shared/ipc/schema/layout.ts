@@ -977,7 +977,6 @@ const u6b4aCommands = {
 // UX wave U6b-5b start (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, S3; Interfaces §G): a step of the
 // window's zoom, its return to 100 % or its reading (`current`), answered with the factor; every app page hears a change.
 // Main's own, outside the wire's manifest
-const SavedSessionSchema = z.string().min(1).max(256);
 const u6b5bCommands = {
   'layout.zoom': { input: z.strictObject({ to: ZoomToSchema }), output: z.strictObject({ factor: z.number() }), owner: 'main' },
   // Mod client repair, U6: the page colour of the look the window wears, behind the page while it draws; null: MAWS's own.
@@ -986,8 +985,8 @@ const u6b5bCommands = {
   // What a session's mods last had on screen (`@shared/engine/saved-drawings`), kept across a restart of the app; null:
   // none. `session` is the page's name for it, its address, a key here as in `LayoutKeySchema`: an id's schema would send
   // another machine's session there.
-  'layout.readDrawings': { input: z.strictObject({ session: SavedSessionSchema }), output: z.strictObject({ text: z.string().nullable() }), owner: 'main' },
-  'layout.keepDrawings': { input: z.strictObject({ session: SavedSessionSchema, text: z.string().max(SAVED_TEXT_MAX).nullable() }), output: z.void(), owner: 'main' },
+  'layout.readDrawings': { input: z.strictObject({ session: z.string().min(1).max(256) }), output: z.strictObject({ text: z.string().nullable() }), owner: 'main' },
+  'layout.keepDrawings': { input: z.strictObject({ session: z.string().min(1).max(256), text: z.string().max(SAVED_TEXT_MAX).nullable() }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 // UX wave U6b-5b end
 
