@@ -274,13 +274,11 @@ function peerRowOf(el: HTMLElement): PeerRowView | null {
     const state = message.querySelector<HTMLElement>('.transcript-peer-state');
     const error = message.querySelector('.transcript-peer-error');
     const line = message.querySelector('[data-part="peer-line"]');
-    const owners = message.querySelector('[data-owners]'); // P5 O15 M2b: drawn after the name, inside the line's who
-    const named = who?.cloneNode(true) as Element | undefined;
-    named?.querySelector('[data-owners]')?.remove();
+    const owners = message.querySelector('[data-owners]'); // P5 O15 M2b
     return {
       kind: 'message',
       direction: message.dataset.peer as 'inbound' | 'outbound',
-      who: text(named),
+      who: text(who),
       owners: owners ? text(owners) : null,
       address: message.dataset.address ?? null, // board ticket 815: the address is the line's tip, no longer a title
       preview: text(message.querySelector('.transcript-peer-body')), // its words, cut to two lines by the styles alone
