@@ -108,8 +108,8 @@ describe('a streamed thinking block’s time', () => {
     overlay.receive({ kind: 'messages', messages: [thinking(1, 1)] });
     expect(drawn.filter((row) => row.kind === 'thinking')).toHaveLength(1);
     renderRow(thinkingRow(), { storeKey: store.key });
-    act(() => vi.advanceTimersByTime(1_000)); // the label reads the window's one-second tick
-    expect(label()).toBe('Still thinking · 13s');
+    act(() => vi.advanceTimersByTime(1_000)); // the label's clock moves at each whole second
+    expect(label()).toBe('Still thinking · 12s');
     cleanup();
     overlay.receive({ kind: 'messages', messages: [tool(2, 2)] });
     expect(drawn.filter((row) => row.kind === 'thinking')).toHaveLength(1);

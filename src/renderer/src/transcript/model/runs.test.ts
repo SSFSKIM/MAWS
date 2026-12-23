@@ -128,8 +128,8 @@ describe('a thought written as two blocks, its time and then its summary, is one
     b.text('m2', 2, 'Done.');
     b.end(['u1']);
     expect(thoughts(drawn(b.events))).toEqual([
-      { id: rowId.think('m1', 1), uuid: uuid('m1-u1'), text: 'Read the parser first.', live: false, durationMs: 14_035, recordedMs: 14_035 },
-      { id: rowId.think('m2', 1), uuid: uuid('m2-u1'), text: 'It passes.', live: false, durationMs: 4_012, recordedMs: 4_012 },
+      { id: rowId.think(api('m1'), 1), uuid: uuid('m1-u1'), text: 'Read the parser first.', live: false, durationMs: 14_035, recordedMs: 14_035 },
+      { id: rowId.think(api('m2'), 1), uuid: uuid('m2-u1'), text: 'It passes.', live: false, durationMs: 4_012, recordedMs: 4_012 },
     ]);
   });
 
@@ -140,7 +140,7 @@ describe('a thought written as two blocks, its time and then its summary, is one
     streams(b, 'm1', 1, 'Read the');
     const started = Date.parse(b.events.at(-1)!.at);
     const [row] = work(drawn(b.events));
-    expect(row).toMatchObject({ kind: 'thinking', id: rowId.think('m1', 1), live: true, at: new Date(started - 14_000).toISOString() });
+    expect(row).toMatchObject({ kind: 'thinking', id: rowId.think(api('m1'), 1), live: true, at: new Date(started - 14_000).toISOString() });
     expect(work(drawn(b.events))).toHaveLength(1);
   });
 
