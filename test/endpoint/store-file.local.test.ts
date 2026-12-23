@@ -40,6 +40,7 @@ import { createEndpoint, type Endpoint } from '../../src/endpoint';
 import type { StoreTiming } from '../../src/endpoint/store/timing';
 import { fakeServices, type FakeServices } from './fake-services';
 import { ADMIN, startMiniflareHub, type LocalHub } from './miniflare-hub';
+import { FakeSminos } from './rl10/fake-sminos';
 import { TestKind } from './store-kind';
 
 let hub: LocalHub;
@@ -122,7 +123,18 @@ async function startOver(services: FakeServices, kindDir: string): Promise<{ end
   const endpoint = createEndpoint({ build: 'h3-m1-suite', sleep: (ms) => sleep(Math.min(ms, 50)), fetch: wire.fetch, store: { kinds: [kind], timing: TIMING } });
   await endpoint.start(services);
   cleanups.push(() => endpoint.stop());
+  await linkSminos(services.machine.stateDir);
   return { endpoint, kind, wire };
+}
+
+/** sminos's link, whole: with none the endpoint asks the hub for no press (H8). */
+async function linkSminos(stateDir: string): Promise<void> {
+  const info = await until(async () => (fs.existsSync(join(stateDir, 'rl10.json')) ? (JSON.parse(fs.readFileSync(join(stateDir, 'rl10.json'), 'utf8')) as { socket: string; token: string }) : null), 'rl10.json');
+  const sminos = await FakeSminos.open(info.socket);
+  cleanups.push(() => sminos.close());
+  sminos.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities: [], token: info.token, sminos: { version: 'store-file' }, policy: { read_only: false, ceiling: 'settings' } });
+  await sminos.next((f) => f.t === 'welcome', 'the welcome');
+  sminos.send({ t: 'restated' });
 }
 
 /** `endpoint` enrolled through its command line as `name`, listed by the admin with the admin as its one owner, linked. */
