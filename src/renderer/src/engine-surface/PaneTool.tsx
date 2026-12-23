@@ -5,8 +5,9 @@
 // panes under "Plugin panes". Showing a tab tells the engine which pane the surface shows (`session.ui.paneShow`); the
 // keyboard moving into its body or out of it says so (`session.ui.paneFocus`); the person's close asks the engine
 // (`session.ui.close`), which a plugin may refuse, and a pane the engine closed closes its tab without asking. While its
-// session has no engine the tab stays and says so; the person's close of it asks nobody.
-import { useEffect, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent } from 'react';
+// session has no engine the tab stays with the pane's last drawing, which wakes the session when it is pressed (mod client
+// repair, U3), or says that it rests where there is none; the person's close of it asks nobody.
+import { useEffect, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { Icon } from '../app/IconButton';
 import { useComposerStore } from '../stores/composer';
@@ -17,7 +18,8 @@ import { PANE_COPY } from './copy';
 import { rememberPlace, type PaneName } from './pane-places';
 import { panesClient, usePaneRoster, usePaneRosters } from './pane-roster';
 import { useCells } from './cells';
-import { SurfaceSite } from './SurfaceSite';
+import { PaneNothingDrawn } from './NothingDrawn';
+import { closeRestingPane, SurfaceSite } from './SurfaceSite';
 
 export const PLUGIN_PANE_TOOL = 'plugin-pane';
 
@@ -42,14 +44,6 @@ const focusSeen = new WeakMap<PluginPaneState, number>();
 
 const COLUMNS = 60;
 const ROWS = 20;
-
-function Placeholder({ plugin }: { plugin: string }) {
-  return (
-    <div role="status" className="flex h-full flex-col items-center justify-center p-4 text-center">
-      <p className="m-0 text-ui text-fg-muted">{PANE_COPY.notDrawn(plugin)}</p>
-    </div>
-  );
-}
 
 function PaneBody({ state, ctx }: { state: PluginPaneState; ctx: PanelToolContext }) {
   const roster = usePaneRoster(state.appSessionId);
@@ -95,6 +89,13 @@ function PaneBody({ state, ctx }: { state: PluginPaneState; ctx: PanelToolContex
     if (appSessionId === null || paneId === null || focusedId === paneId || unavailable !== null) return;
     void client.invoke('session.ui.paneFocus', { appSessionId, id: paneId });
   };
+  // a pane an engine has again, the keyboard in it through its rest: no focus event will say so
+  const rested = useRef(false);
+  useEffect(() => {
+    if (present && rested.current && ref.current?.contains(document.activeElement)) onFocus();
+    rested.current = !present;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once each time an engine has it again
+  }, [present]);
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (appSessionId === null || ref.current?.contains(event.relatedTarget as Node | null) || focusedId !== paneId || unavailable !== null) return;
     void client.invoke('session.ui.paneFocus', { appSessionId, id: null });
@@ -110,29 +111,29 @@ function PaneBody({ state, ctx }: { state: PluginPaneState; ctx: PanelToolContex
     else if (appSessionId !== null) useComposerStore.getState().focusTargets.get(appSessionId)?.focusFrame();
   };
 
-  const why = pane === null ? PANE_COPY.resting : unavailable;
-  if (pane === null || why !== null)
-    return (
-      <div ref={ref} tabIndex={-1} data-plugin-pane={paneId ?? undefined} className="flex h-full min-h-0 flex-col outline-none" onKeyDown={onKeyDown}>
-        <p role="status" className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">
-          {why}
-        </p>
-      </div>
-    );
+  // one site through the engine's going and its coming back, so that a field in it keeps its keyboard and its words
+  const site = appSessionId !== null && paneId !== null && (pane === null || unavailable === null);
   return (
-    <div ref={ref} tabIndex={-1} data-plugin-pane={pane.id} className="flex h-full min-h-0 flex-col outline-none" onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown}>
-      <SurfaceSite
-        appSessionId={appSessionId}
-        component="Pane"
-        instanceId={pane.id}
-        viewport={{ columns, rows, isFullscreen: true }}
-        props={{ title: pane.title, isFocused: focusedId === pane.id, bodyColumns: columns, placement: 'dock', scroll: { offset: 0, bodyRows: rows }, view: {} }}
-        engine={<Placeholder plugin={pane.plugin} />}
-        frame={(tree) => <div className="flex min-h-0 flex-1 flex-col p-3 text-ui text-fg [&>*]:flex-1">{tree}</div>}
-        client={client}
-      />
+    <div ref={ref} tabIndex={-1} data-plugin-pane={paneId ?? undefined} className="flex h-full min-h-0 flex-col outline-none" onFocus={pane === null ? undefined : onFocus} onBlur={pane === null ? undefined : onBlur} onKeyDown={onKeyDown}>
+      {site ? (
+        <SurfaceSite
+          appSessionId={appSessionId}
+          component="Pane"
+          instanceId={paneId}
+          asking={pane !== null}
+          viewport={{ columns, rows, isFullscreen: true }}
+          props={{ title: pane?.title ?? '', isFocused: focusedId === paneId, bodyColumns: columns, placement: 'dock', scroll: { offset: 0, bodyRows: rows }, view: {} }}
+          engine={(answer) => (pane === null ? <PaneLine>{PANE_COPY.resting}</PaneLine> : <PaneNothingDrawn appSessionId={appSessionId} plugin={pane.plugin} answer={answer} />)}
+          frame={(tree) => <div className="flex min-h-0 flex-1 flex-col p-3 text-ui text-fg [&>*]:flex-1">{tree}</div>}
+          client={client}
+        />
+      ) : <PaneLine>{pane === null ? PANE_COPY.resting : unavailable}</PaneLine>}
     </div>
   );
+}
+
+function PaneLine({ children }: { children: ReactNode }) {
+  return <p role="status" className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{children}</p>;
 }
 
 function PaneIcon({ className }: { className?: string }) {
@@ -159,7 +160,11 @@ export const pluginPaneTool: PanelTool<PluginPaneState, PluginPaneParams | undef
     if (appSessionId === null || pane === null) return true;
     const drop = dropped.get(state);
     rememberPlace(appSessionId, pane, state.tabId, drop?.rested ?? false);
-    if (drop !== undefined || !usePaneRosters.getState().rosters.get(appSessionId)?.panes.some(({ id }) => id === pane.id)) return true;
+    if (drop !== undefined) return true;
+    if (!usePaneRosters.getState().rosters.get(appSessionId)?.panes.some(({ id }) => id === pane.id)) {
+      closeRestingPane(appSessionId, pane.id); // the person's own close at rest: neither its drawing nor a press on it waits for another start
+      return true;
+    }
     if (remoteUnavailableOf(appSessionId, 'session.ui.close') !== null) return true; // P5 O7 M8: closed here alone
     const result = await panesClient().invoke('session.ui.close', { appSessionId, id: pane.id });
     return !result.ok || result.value.closed;

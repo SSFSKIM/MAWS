@@ -295,9 +295,10 @@ describe('the hidden row', () => {
     await hiddenReady(host, 'app-p');
     const t = host.transports[0]!;
     expect(t.requestsOf('ui_attach')).toEqual([]);
-    const asks = [['c1', { subtype: 'ui_copy', text: 'secret', surface: 'desktop', client_id: 'maws-desktop' }], ['r1', { subtype: 'ui_prompt_read', surface: 'desktop', client_id: 'maws-desktop' }], ['f1', { subtype: 'ui_prompt_fill', text: 'x', surface: 'desktop', client_id: 'maws-desktop' }], ['s1', { subtype: 'ui_prompt_suggest', text: 'y', surface: 'desktop', client_id: 'maws-desktop' }]] as const;
+    const asks = [['c1', { subtype: 'ui_copy', text: 'secret', surface: 'desktop', client_id: 'maws-desktop' }], ['r1', { subtype: 'ui_prompt_read', surface: 'desktop', client_id: 'maws-desktop' }], ['f1', { subtype: 'ui_prompt_fill', text: 'x', surface: 'desktop', client_id: 'maws-desktop' }], ['s1', { subtype: 'ui_prompt_suggest', text: 'y', surface: 'desktop', client_id: 'maws-desktop' }], ['l1', { subtype: 'ui_read_selection' }], ['v1', { subtype: 'ui_view' }]] as const;
     for (const [request_id, request] of asks) t.push({ type: 'control_request', request_id, request });
     t.push({ type: 'system', subtype: 'ui_toast', plugin: 'p', text: 'hi', session_id: 's' });
+    t.push({ type: 'system', subtype: 'ui_notify', plugin: 'p', source: 'p@m', title: 't', text: 'hi', session_id: 's' }); // the mod client repair's U2
     await sleep(30);
     const answers = t.writes.filter((w) => w.type === 'control_response').map((w) => (w as { response: { request_id: string; response: unknown } }).response);
     expect(answers).toEqual([
@@ -305,10 +306,14 @@ describe('the hidden row', () => {
       { subtype: 'success', request_id: 'r1', response: { text: '', cursor: 0 } },
       { subtype: 'success', request_id: 'f1', response: { filled: false } },
       { subtype: 'success', request_id: 's1', response: { shown: false } },
+      { subtype: 'success', request_id: 'l1', response: {} },
+      { subtype: 'success', request_id: 'v1', response: { shown: false } },
     ]);
     await host.call('session.launch', { spec: spec('app-p'), adopt: { key: 'key-1' } });
     await sleep(40);
     expect(host.events('app-p').filter((e) => e.kind === 'plugin.ask' || e.kind === 'plugin.toast')).toEqual([]);
+    expect(host.of('app-p').filter((e) => e.name.startsWith('session.ui.'))).toEqual([]);
+    expect(await host.call('session.ui.held', { appSessionId: 'app-p' as AppSessionId })).toEqual({ placed: [], notifications: [] });
     await until(() => t.requestsOf('ui_attach').length === 1, 'the surface attached at the reveal');
   });
 

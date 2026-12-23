@@ -3,6 +3,7 @@ import * as z from 'zod';
 import type { AgentId, AppSessionId } from '../../graph/ids';
 import type { MachineRef } from '../../machine/ref';
 import { BoardViewSchema, DEFAULT_BOARD_VIEW } from '../../task-board/view'; // the Task Board's B6 M4
+import { FRAME_FILES_MAX, FRAME_SOURCES_MAX } from '../../client-frame/protocol'; // the mod client repair's U5
 import { SEALED_DOCUMENT_MAX } from '../../sealed-frame/policy'; // the Task Board's B7
 import { fitsSealedDocument } from './layout'; // the Task Board's B7
 import { type ClosedTab, commands, DestinationSchema, StoredDestinationSchema, EMPTY_STRIP, events, ExportFolderSchema, LAYOUT_DEFAULTS, type LayoutMain, type LayoutMainV1, type MainTabRef, LayoutKeySchema, LayoutMainSchema, PanelActiveNoSessionSchema, PanelParamsSchema, PanelSurfacesSchema, LayoutRegionsSchema, PanelPinnedSchema, PanelSessionStateSchema, storedMain, storedMainSchema, storedPanelSurfacesSchema, storedRegionsSchema, type Strip, stripOf, type TabRef, TabRefSchema, type TabTarget, tabId, UsageBannersSchema, retiredFront, pageAtStart, type Destination, QuitWaitSchema, BtwSizeSchema, FILES_TREE_EXPANDED_MAX, FilesTreeSchema, WindowZoomSchema, ZOOM_MAX, ZOOM_MIN } from './layout'; // the Task Board's B3 M2: the destination's schemas; C7: UsageBannersSchema; C12: QuitWaitSchema; UX wave U13a: the strip
@@ -562,10 +563,21 @@ describe('layout value shapes', () => {
       'layout.frameFile': 'main', // UX wave U6b-2: a file frame's token, issued to the asking page
       'layout.releaseFrame': 'main', // UX wave U6b-2: its release by that page
       'layout.sealedFrame': 'main', // the Task Board's B7: a sealed frame's token, for a document the page hands
+      'layout.codeFrame': 'main', // the mod client repair's U5: a code frame's token, for the modules the page hands
       'layout.openInApps': 'main', // UX wave U6b-4a: the apps Open in lists
       'layout.openIn': 'main', // UX wave U6b-4a: the hand-off, after main's files.admit
+      'layout.ground': 'main', // mod client repair, U6: the page colour of a mod's look
       'layout.zoom': 'main', // UX wave U6b-5b: the window's zoom, stepped, returned to 100 % or read
     });
+  });
+
+  it('a code frame takes its modules by name, bounded together', () => {
+    const { input } = commands['layout.codeFrame'];
+    const file = (size: number) => ({ key: 'surface:///a.ts', source: 'a'.repeat(size) });
+    expect(input.safeParse({ files: [file(0)] }).success).toBe(true);
+    expect(input.safeParse({ files: [file(FRAME_SOURCES_MAX - 1), file(1)] }).success).toBe(true);
+    expect(input.safeParse({ files: [file(FRAME_SOURCES_MAX), file(1)] }).success).toBe(false);
+    for (const files of [[], Array.from({ length: FRAME_FILES_MAX + 1 }, () => file(0)), [{ key: '', source: '' }], [{ ...file(0), url: 'x' }]]) expect(input.safeParse({ files }).success).toBe(false);
   });
 
   // Session tabs (docs/doperpowers/specs/2026-12-22-session-tabs-design.md, Binding 7): the spaces' keys, and the write

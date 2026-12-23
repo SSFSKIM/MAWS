@@ -37,7 +37,7 @@ describe('adapters against installed-engine transcript asks', () => {
     const props = recorded('tool-use', 'ToolUse'); const b = builder(); b.turn('u'); b.toolUse(props.tool_use_id, props.tool, props.input as Record<string, unknown>);
     b.result(props.tool_use_id, 'R3', { structured: props.output }); b.end(['u']);
     const { rows, turn } = setup(b); const input = toolInputs(first(rows, 'cell'), turn)[0];
-    expect(input.props).toEqual(props);
+    expect(input.props).toEqual({ ...props, isExpanded: input.cell.expanded }); // the prop is later than the recording
     expect(resultInput(input)?.props).toEqual(recorded('tool-result', 'ToolResult'));
     expect(resultInput({ ...input, props: { ...input.props, isRunning: true } })).toBeNull();
   });
@@ -59,6 +59,6 @@ describe('adapters against installed-engine transcript asks', () => {
     b.toolUse('q', 'AskUserQuestion', { questions: props.questions });
     const { turn } = setup(b);
     const row: Extract<Row, { kind: 'question' }> = { id: 'question:q' as never, turnId: turn.id, at: turn.startedAt, kind: 'question', toolUseId: tool('q'), questions: nativeQuestionsOf(props.questions)!, answers: { 'Which path?': 'One' }, error: null };
-    expect(questionInput(row, turn)?.props).toEqual(props);
+    expect(questionInput(row, turn)?.props).toEqual({ ...props, tool_use_id: tool('q') }); // the prop is later than the recording
   });
 });

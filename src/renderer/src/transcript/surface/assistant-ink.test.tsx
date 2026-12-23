@@ -299,7 +299,7 @@ it.each([false, true])('R4 retains local promotion through resume with its divid
 
 it.each([
   { marked: true, mounted: true }, { marked: false, mounted: true }, { marked: true, mounted: false },
-])('R4 hands off attached promotion on detach with divider virtualized (marked=$marked, mounted=$mounted)', async ({ marked, mounted }) => {
+])('R4 keeps attached promotion while the session rests, and hands it off once it is closed, with divider virtualized (marked=$marked, mounted=$mounted)', async ({ marked, mounted }) => {
   const text = marked ? '<to-human>Local report.</to-human>' : 'Ordinary commentary.';
   const b = builder(); b.turn('u'); b.text('first', 0, text);
   b.toolUse('t', 'Bash', { command: 'pwd' }); b.result('t', '/tmp');
@@ -323,6 +323,10 @@ it.each([
       fake.event('session.status', { appSessionId: id, status: next });
       useSessions.setState({ engine: new Map([[id, next]]) });
     });
+    // mod client repair, U3: the mark outlives its engine, and so does the row it opened
+    expect(screen.queryAllByText('Mod report')).toHaveLength(mounted ? 1 : 0);
+    expect(store.rows().filter((r) => r.kind === 'assistant_text')).toHaveLength(2);
+    act(() => fake.event('session.removed', { appSessionId: id, revision: 99 }));
     expect(screen.queryByText('Mod report')).toBeNull();
     if (marked && mounted) {
       expect(screen.getByText('Local report.')).toBeTruthy();

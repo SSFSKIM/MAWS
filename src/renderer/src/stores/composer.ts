@@ -10,6 +10,7 @@
 // them; the model chip names its model from `engine.models`). W3 (B6): the user bubble a session edits in place, with
 // its text, which outlives the virtualised row it sits in; the composer has no edit mode any more.
 import { create } from 'zustand';
+import type { TextRun } from '@shared/engine/surface';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { ListModelsResponse } from '@shared/wire/control';
 import type { DictationSink } from '../composer/editor/controller'; // E9
@@ -65,7 +66,7 @@ export interface FocusTarget {
   // turn runs)
   prompt?: {
     read(): { text: string; cursor: number };
-    fill(text: string, mode: 'replace' | 'append' | 'insert'): boolean;
+    fill(text: string, mode: 'replace' | 'append' | 'insert', dress?: { cursor?: number; runs?: readonly TextRun[] }): boolean; // the caret and the paint it asked for
     suggest(text: string): boolean;
   };
   // UX wave U4a M5 (decision 21): whether the box and its toolbar are shown, false while a card holds the composer's

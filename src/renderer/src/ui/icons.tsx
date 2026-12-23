@@ -98,6 +98,12 @@ export const BranchIcon = (props: MarkSize) => (
 export const SortIcon = (props: MarkSize) => (
   <Mark {...props}><path d="M3 5h8M3 10h5M3 15h3m8.5-10.5v11m-3.25-3.25 3.25 3.25 3.25-3.25" /></Mark>
 );
+export const SpeakerIcon = (props: MarkSize) => (
+  <Mark {...props}><path d="M3 7.6v4.8h2.9l3.9 3.3V4.3L5.9 7.6Zm9.9-.2q1.5 2.6 0 5.2m2.4-7.6q3 5 0 10" /></Mark>
+);
+export const SpeakerOffIcon = (props: MarkSize) => (
+  <Mark {...props}><path d="M3 7.6v4.8h2.9l3.9 3.3V4.3L5.9 7.6Zm10 .4 4 4m0-4-4 4" /></Mark>
+);
 export const GearIcon = (props: MarkSize) => (
   <Mark {...props}>
     <path d="M8.5 2.15q1.5-.3 3 0l.55 1.8 1.6.93 1.85-.45q1.06 1.06 1.5 2.6l-1.28 1.39v1.86l1.28 1.4q-.44 1.53-1.5 2.6l-1.85-.45-1.6.92-.55 1.8q-1.5.3-3 0l-.55-1.8-1.6-.92-1.85.45q-1.06-1.07-1.5-2.6l1.28-1.4V8.42L3 7.03q.44-1.54 1.5-2.6l1.85.45 1.6-.93Z" transform="translate(0 .65)" />

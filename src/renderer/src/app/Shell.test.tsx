@@ -909,7 +909,7 @@ describe('a page beside the sidebar', () => {
     renderShell();
     const [area, cards, columns] = [mainArea(), region('cards'), grid().style.gridTemplateColumns];
     const padding = area.parentElement!.style.paddingRight;
-    expect(padding).toBe('304px');
+    expect(padding).toBe('296px');
     act(() => useLayout.getState().openDestination(PAGE));
     expect([mainArea(), region('cards')]).toEqual([area, cards]);
     expect([hiddenNow(area), hiddenNow(cards)]).toEqual([[true, true], [true, true]]);

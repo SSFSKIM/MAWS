@@ -31,7 +31,7 @@ import { captureMainLog } from './log-file'; // P5 O15 M2b §H: main's log file
 import { describeMainBuild, loadedBundlePath, mainBuildOf, olderInstanceNotice, staleBuildCheck, type MainBuild } from './build-identity'; // E11 §2.7; F2b 2.7b
 import { builtAtLabel } from '@shared/app/build-time'; // E11 §2.7
 import { registerPtyOpenLink } from './pty-links'; // C9
-import { appUrl, createWindow, installContentSecurityPolicy, prepareHarness } from './window'; // C9: prepareHarness
+import { applyLookGround, appUrl, createWindow, installContentSecurityPolicy, prepareHarness } from './window'; // C9: prepareHarness
 // C3 start (the attention service is the spine's: src/services/spine-root.ts)
 import { emit, emitFrom, emitTo } from './ipc/events'; // P5 O9 M9: emitFrom, remote lane A's events; P5 O17 M9b: emitTo, the remote view's
 import { registerMachineHandler, registerMainHandler } from './ipc/router'; // P5 O6 M1: registerMachineHandler
@@ -1030,6 +1030,11 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // UX wave U6b-5b: the window's zoom (`window.zoom`, main's own key; S3), before any window, which is made at it
   // (`openAt`), and with the browser, whose placements follow it
   startZoom({ layout, windows: appWindows, placeAgain: (win) => browser.placeAgain(win as BrowserWindow), emit, register: registerMainHandler });
+  // Mod client repair, U6: what shows behind the page follows the look it wears
+  registerMainHandler('layout.ground', ({ color }) => {
+    applyLookGround(color);
+    return {};
+  });
   // P5 O5 M5 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, Interfaces §H): a launch is told
   // mawsd's socket, which checks the engine's peer and relays the connection here from its own process; every session's
   // socket admits that relay by the daemon the machine link is connected to: its socket's peer, pid and start read
@@ -1218,6 +1223,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     port: clientPort,
     // P5 O7 M6: other machines' items, from remote lane B's attention feeds, titled by their listed rows
     remote: remoteLaneB.attention,
+    mods: { hosts, view }, // the mod client repair's U4: a mod's own notifications
     remoteTitle: (machine, app) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === app)?.title ?? null,
     // the question sheet's C6.2 (Z8): another machine's sheet questions told once, across the app's restarts
     remoteQuestions: openRemoteQuestions(join(app.getPath('userData'), 'attention', 'remote-questions.json')),

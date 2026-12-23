@@ -1849,12 +1849,12 @@ const COLOUR_TOKENS = [
 ] as const;
 type Palette = Record<(typeof COLOUR_TOKENS)[number], string>;
 
-// Every colour token resolved to its computed colour under each theme, by probing inside a `[data-theme]` element.
+// Every colour token resolved to its computed colour under each theme, by probing inside a `[data-own-look]` element (tokens.css).
 async function themeTokens(page: Page): Promise<{ light: Palette; dark: Palette }> {
   return page.evaluate((names) => {
     const resolve = (theme: string) => {
       const host = document.createElement('div');
-      host.setAttribute('data-theme', theme);
+      host.setAttribute('data-own-look', theme);
       const probe = document.createElement('span');
       host.append(probe);
       document.body.append(host);

@@ -27,6 +27,7 @@ import { FRAME_HEAD_BYTES } from './charset';
 import type { RawRead } from './source';
 import { FRAME_TOKENS_MAX } from './tokens';
 import { FRAME_COPIES_DIR, SEALED_FRAME_NAME, startFileFrames, type FileFramesDeps } from '.';
+import { codeFramePolicy } from '@shared/client-frame/serve'; // the mod client repair's U5
 import { validateCommandInput } from '@shared/ipc/validate'; // the Task Board's B7: the router validates before the handler
 import { SEALED_DOCUMENT_MAX, SEALED_FRAME_POLICY } from '@shared/sealed-frame/policy'; // the Task Board's B7
 
@@ -589,7 +590,7 @@ describe('layout.sealedFrame', () => {
     expect(validateCommandInput('layout.sealedFrame', { document: 'a'.repeat(SEALED_DOCUMENT_MAX + 1) })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
   });
 
-  it('counts against the page’s bound as any token: the 33rd is refused with main’s words, and another page still has its own', async () => {
+  it('counts against the page’s bound as any token: one past it is refused with main’s words, and another page still has its own', async () => {
     const l = await lab();
     const owner = l.pageOf(7);
     const path = join(l.root, 'ledger.pdf');
@@ -629,5 +630,48 @@ describe('layout.sealedFrame', () => {
     const owner = l.pageOf(7);
     owner.end();
     expect(await l.call('layout.sealedFrame', { document: DOCUMENT }, owner)).toEqual({ ok: false, error: ipcError('internal', 'layout.sealedFrame: the window that asked has gone') });
+  });
+});
+
+// The mod client repair's U5 (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md)
+describe('layout.codeFrame', () => {
+  type Framed = { token: string; url: string };
+  const FILES = [
+    { key: 'surface:///hooks/board.tsx', source: 'import { cell } from "surface:///hooks/cell.ts"; export default () => cell("가")' },
+    { key: 'surface:///hooks/cell.ts', source: 'export const cell = (text) => text' },
+  ];
+
+  it('serves a document and the scripts it runs at the token’s address, each under a policy with no network, and nothing else', async () => {
+    const l = await lab();
+    const owner = l.pageOf(7);
+    const answer = await l.call<Framed>('layout.codeFrame', { files: FILES }, owner);
+    if (!answer.ok) throw new Error(JSON.stringify(answer));
+    const { token, url } = answer.value;
+    const at = (name: string) => `maws-artifact://${token}/${name}`;
+    expect(url).toBe(at('frame.html'));
+    expect(l.started.tokens.ownerOf(token)).toBe(7);
+    expect(l.started.tokens.sealedOf(token), 'no passage to the network').toBe(false);
+    const document = await l.get(url);
+    expect(document.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(document.headers.get('access-control-allow-origin')).toBeNull();
+    const board = await l.get(at('0.js'));
+    expect(board.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+    expect(board.headers.get('access-control-allow-origin')).toBe('*'); // its worker's origin is none
+    expect(await board.text()).toBe(`import { cell } from "${at('1.js')}"; export default () => cell("가")`);
+    for (const name of ['frame.html', 'shell.js', 'worker.js', '0.js', '1.js']) {
+      const served = await l.get(at(name));
+      expect(served.status, name).toBe(200);
+      expect(served.headers.get('content-security-policy'), name).toBe(codeFramePolicy(token));
+    }
+    for (const name of ['2.js', 'hooks/board.tsx', '0.js?x', '']) expect((await l.get(at(name))).status, name).toBe(404);
+    expect(await l.call('layout.releaseFrame', { token }, owner)).toEqual({ ok: true, value: undefined });
+    for (const name of ['frame.html', '0.js']) expect((await l.get(at(name))).status, name).toBe(404);
+  });
+
+  it('is one of the page’s frames, bounded with the rest', async () => {
+    const l = await lab();
+    const owner = l.pageOf(7);
+    for (let n = 0; n < FRAME_TOKENS_MAX; n++) expect((await l.call<Framed>('layout.codeFrame', { files: FILES }, owner)).ok).toBe(true);
+    expect(await l.call('layout.codeFrame', { files: FILES }, owner)).toEqual({ ok: false, error: ipcError('invalid_input', 'layout.codeFrame: too many file frames in this window') });
   });
 });

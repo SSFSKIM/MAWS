@@ -149,7 +149,10 @@ describe('mounted transcript surface integration', () => {
     const result = asks().find((x) => x.component === 'ToolResult')!;
     expect(result.props).toEqual({ tool_use_id: 't', tool: 'mcp__maws__show_pane', output: 'original', isErrored: false });
     const stored = structuredClone(useTranscriptStore.getState().rows(store.key));
-    await act(() => fake.reply('session.ui.render', answer(rewrite ? { ...result.props, output: 'ToolResult output' } : result.props, engine, rewrite)));
+    // the call is asked again as it opens (`isExpanded`), beside its result: the result is answered, the call's drawing stands
+    const waiting = asks().slice(-fake.pending('session.ui.render'));
+    expect(waiting.find((x) => x.component === 'ToolUse')?.props).toMatchObject({ isExpanded: true });
+    await act(() => fake.reply('session.ui.render', answer(rewrite ? { ...result.props, output: 'ToolResult output' } : result.props, engine, rewrite), waiting.indexOf(result)));
     expect(view.container.textContent).toContain('RenamedShell');
     expect(view.container.textContent).toContain(rewrite ? 'ToolResult output' : 'ToolUse output');
     expect(view.container.textContent).not.toContain(rewrite ? 'ToolUse output' : 'ToolResult output');

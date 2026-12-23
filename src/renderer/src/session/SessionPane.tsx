@@ -29,6 +29,8 @@ import { useRef, type ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { SurfaceViewportProvider } from '../engine-surface/viewport';
+import { LookBackdrop } from '../look/LookBackdrop'; // mod client repair, U6
+import { LookLine } from '../look/LookLine';
 import { useSlot } from '../app/slots';
 import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { useSessions } from '../stores/sessions';
@@ -49,6 +51,7 @@ import { useCantRead, useWhomToAsk } from '../sessions/share/reader'; // board 5
 import { useReaderPane } from '../sessions/share/reader-connect'; // board 525
 import { ComputerUseStrip } from '../computer-use/Strip'; // UX wave U12a
 import { BtwCard } from '../side/BtwCard'; // UX wave U4a
+import { BesidePrompt } from '../composer/frame/BesidePrompt'; // the mod client repair's U4
 import { selectWaitingRequests, useAttention } from '../stores/attention'; // UX wave U1b
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3: the waiting line names its tasks
 import { showWaiting, waitingBoardTask } from '../request-card/show-waiting'; // UX wave U1b; the Task Board's B3: waitingBoardTask
@@ -72,9 +75,10 @@ export function SessionPane({ appSessionId, paneIndex, compact = false }: { appS
   useReaderPane(appSessionId); // board 525
   const cantRead = useCantRead(appSessionId); // board 525
   const envelope = useRef<HTMLDivElement>(null);
-  return <div ref={envelope} data-conversation={appSessionId} className="h-full min-h-0 min-w-0"><SurfaceViewportProvider element={envelope}>
+  // Mod client repair, U6: a mod's scene lies under the pane's content, inside the pane's own layer; whose look it is, under it
+  return <div ref={envelope} data-conversation={appSessionId} className="relative flex h-full min-h-0 min-w-0 flex-col has-[>[data-look-backdrop]]:isolate"><LookBackdrop appSessionId={appSessionId} /><div className="min-h-0 flex-1"><SurfaceViewportProvider element={envelope}>
     {cantRead ? <CantReadPane appSessionId={appSessionId} /> : record || remote ? <StartedPane appSessionId={appSessionId} record={record ?? null} paneIndex={paneIndex} compact={compact} /> : remoteB ? <OpeningRemotePane appSessionId={appSessionId} /> : <UnstartedPane appSessionId={appSessionId} paneIndex={paneIndex} compact={compact} />}
-  </SurfaceViewportProvider></div>;
+  </SurfaceViewportProvider></div><LookLine appSessionId={appSessionId} /></div>;
 }
 
 // P5 O7 M2: another machine's lane B session whose record main hasn't read there yet, or couldn't: main's reason (opening,
@@ -156,7 +160,7 @@ function StartedPane({ appSessionId: id, record, paneIndex, compact }: { appSess
   const thread = useTabStanding(id);
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       {!compact && <ComputerUseStrip appSessionId={id} /> /* UX wave U12a: no height, its line over the transcript's top edge */}
       {/* UX wave U4a (M7): a positioned box around the transcript's scroller, so the session's `/btw` card is a layer of the
           pane over the transcript's bottom right corner and not of the scroller. UX wave U1b (the branch review's rule of
@@ -203,6 +207,7 @@ function StartedPane({ appSessionId: id, record, paneIndex, compact }: { appSess
           )}
         </ComposerColumn>
       </div>
+      {!compact && !noticed && thread !== 'ended' && <BesidePrompt appSessionId={id} /> /* the mod client repair's U4: a layer over the pane, whose place it reads off the footer before it */}
     </div>
   );
 }

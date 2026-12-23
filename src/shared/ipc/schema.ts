@@ -308,6 +308,7 @@ export const HOST_EVENTS = [
   'connectors.directOperation', // P3-HD: a direct operation's end, its id alone
   'host.browserIdle', // P5 O17 (D20): to mawsd's permanent link alone, which drops the session's headless tabs
   'engine.prestart', // ticket 851, M2 (R4-6): a prestart's hidden row, committed or ended; the endpoint's
+  'session.ui.placed', 'session.ui.notified', 'session.ui.notifyCancelled', 'session.ui.asked', // the mod client repair's U2: what a mod tells its surface
 ] as const satisfies readonly EventName[];
 // E10 end
 // P5 O2 M4 (docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md): the events the pty host emits. Under the daemon shape

@@ -347,6 +347,7 @@ export function sceneMain(root: string): SceneMain {
     'layout.setEnabledActions': () => undefined,
     'layout.quitWait': () => ({ waiting: null }),
     'layout.zoom': () => ({ factor: 1 }),
+    'layout.ground': () => ({}),
     'session.setVisible': () => undefined,
     'attention.viewing': () => undefined,
     'attention.onScreen': () => undefined, // perf-under-load M12
