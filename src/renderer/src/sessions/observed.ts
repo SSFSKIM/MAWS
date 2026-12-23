@@ -38,13 +38,16 @@ export const FRESHNESS = {
 // The facts of one session. Keyed with its engine status's launch and process, so an exit (whose facts the host has
 // just written) or a new launch reads again; a complete answer stays fresh until then, while a null or partial one
 // (`complete: false`, a recovery its reading budget cut short) is read again at the surface's next open. Of a session no
-// process of MAWS's runs, part is read from its transcript, whose growth its record's `updatedAt` follows: that reads
-// again too, the last answer standing meanwhile.
+// process of MAWS's runs, part is read from its transcript, by the machine the session is on, whose growth its record's
+// `updatedAt` follows: that reads again too, the last answer standing meanwhile. One whose record this store does not
+// hold (a terminal's on another machine) has nothing to follow: it is read again at each open, and as it stays shown.
+const UNFOLLOWED_MS = 30_000;
 export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: boolean } = {}): { facts: ObservedFactsAnswer | null; loading: boolean } {
   const launch = useSessions((s) => {
     const status = s.engine.get(appSessionId);
     return status ? `${status.launchId}|${status.process}` : `none|${s.records.get(appSessionId)?.updatedAt ?? ''}`;
   });
+  const unfollowed = useSessions((s) => !s.engine.has(appSessionId) && !s.records.has(appSessionId));
   const query = useQuery<ObservedFactsAnswer | null, IpcCommandError>({
     queryKey: ['maws', 'session.observedFacts', { appSessionId }, launch],
     queryFn: async () => {
@@ -53,7 +56,8 @@ export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: b
       return result.value;
     },
     enabled: opts.enabled ?? true,
-    staleTime: (q) => (q.state.data?.complete ? Infinity : 0),
+    staleTime: (q) => (q.state.data?.complete && !unfollowed ? Infinity : 0),
+    refetchInterval: unfollowed ? UNFOLLOWED_MS : false,
     placeholderData: (last, was) => ((was?.queryKey[2] as { appSessionId?: AppSessionId } | undefined)?.appSessionId === appSessionId ? last : undefined),
   });
   return { facts: query.data ?? null, loading: query.isLoading };

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { emptyObservedFacts, type ObservedFactsAnswer } from '@shared/engine/observed-facts';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
-import { status } from '../../../../test/support/builders';
+import { record, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
 import { useSessions } from '../stores/sessions';
@@ -90,6 +90,7 @@ describe('useObservedFacts', () => {
   });
 
   it('keeps a complete answer until the launch or the process moves, then reads again', async () => {
+    useSessions.setState({ records: new Map([[A, record(A)]]) });
     const view = render(wrap(<Probe />));
     await act(() => fake.reply('session.observedFacts', answer({ model: { value: 'm1', at: TWO_DAYS_AGO, launchId: 'L1' } }, BARE_A)));
     expect(await screen.findByText('m1')).toBeTruthy();
@@ -98,6 +99,28 @@ describe('useObservedFacts', () => {
     expect(fake.invoked('session.observedFacts')).toHaveLength(1);
     act(() => useSessions.setState({ engine: new Map([[A, status(A, { process: 'exited' })]]) }));
     expect(fake.invoked('session.observedFacts')).toHaveLength(2);
+  });
+
+  it('follows the record of a session no process here runs, the last answer standing meanwhile, and reads one with no record here again as it stays shown', async () => {
+    const reads = () => fake.invoked('session.observedFacts').length;
+    const model = (value: string) => answer({ model: { value, at: TWO_DAYS_AGO, launchId: 'transcript' } }, BARE_A);
+    const held = (updatedAt: string) => useSessions.setState({ records: new Map([[A, record(A, { holder: { kind: 'none' }, updatedAt })]]) });
+    held('2026-10-09T10:00:00.000Z');
+    const view = render(wrap(<Probe />));
+    await act(() => fake.reply('session.observedFacts', model('m1')));
+    act(() => held('2026-10-09T10:01:00.000Z')); // its transcript grew
+    expect(reads()).toBe(2);
+    expect(screen.getByText('m1')).toBeTruthy();
+    await act(() => fake.reply('session.observedFacts', model('m2')));
+    expect(await screen.findByText('m2')).toBeTruthy();
+    view.unmount();
+    useSessions.setState({ records: new Map() }); // a terminal's on another machine: its record is not among this store's
+    const other = render(wrap(<Probe />));
+    await act(() => fake.reply('session.observedFacts', model('m3')));
+    const before = reads();
+    other.unmount();
+    render(wrap(<Probe />));
+    expect(reads()).toBe(before + 1);
   });
 
   it('reads a null or partial answer again at the surface’s next open (a recovery its budget cut short continues)', async () => {
