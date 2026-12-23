@@ -81,6 +81,7 @@ describe('why a call failed', () => {
     ['{"error":{"message":"The team does not exist."}}', 'The team does not exist'],
     ['Traceback (most recent call last):\n  File "a.py", line 3, in <module>\n    main()\nsubprocess.TimeoutExpired: Command [\'seed\'] timed out after 30 seconds\n', "TimeoutExpired: Command ['seed'] timed out after 30 seconds"],
     ['RowTests.swift:12: error: -[AppTests.RowTests testDates] : XCTAssertEqual failed: ("1") is not equal to ("2")', 'XCTAssertEqual failed: ("1") is not equal to ("2")'],
+    ["FileNotFoundError: [Errno 2] No such file or directory: '/srv/acme/exports/2026-12-20/nightly/rows/parsed.csv'", "FileNotFoundError: No such file or directory: '…/rows/parsed.csv'"],
     ['The importer stopped at row 4', 'The importer stopped at row 4'],
   ])('%#', (text, reason) => expect(reasonOf(text)).toBe(reason));
   it('says nothing for a text that says nothing', () => {

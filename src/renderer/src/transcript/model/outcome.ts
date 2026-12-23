@@ -6,7 +6,7 @@ import type { Listing } from './listing';
 import { answersNone, commandKind, endsAsking, exitIsItsOwn, printsExit, stepsOf, type Step } from './shell';
 
 export interface TestCount { passed: number; failed: number }
-// `label` and `name` are the line's words ("Opened pull request", "#214"); `rest` what follows the name, faint
+// `label` and `name` are the line's words ("Opened pull request", then its number); `rest` what follows the name, faint
 export interface Landed { kind: 'pr' | 'merge' | 'auto_merge' | 'task' | 'push' | 'commit'; label: string; name: string; rest?: string; url?: string; task?: string /* its number on the board, `t12` */ }
 /** Whether it goes on standing somewhere, as a pull request or a task does: its line is its own, not a part of a run's. */
 export const livesOn = (landed: Landed | undefined): boolean => landed !== undefined && landed.kind !== 'push' && landed.kind !== 'commit';
@@ -40,9 +40,11 @@ const SENTENCE = /^\p{L}[\p{L}'’-]*(?:\s+\S+){2,}$/u;
 // The exception a trace ends in: the first unindented line after its frames
 const RAISED = /^[A-Za-z_][\w.]*(?::\s.*|)$/;
 
+const LONG_PATH = /(?<=^|[\s'"“(=])(?:~|\/[\w.@+-])[^\s'"”:),]{40,}/g; // read by its end: the file, and the folder it is in
 // A line as a sentence: the marks, the place in a file and the code of a compiler's or a linter's line left out
 function sentence(line: string): string {
   return line
+    .replace(/^<error>(.*)<\/error>$/, '$1') // the engine's own mark on what ended a command
     .replace(/^npm (?:err!|error)\s*/i, '')
     .replace(/^(?:[✖×✗✘●❯⨯•*-]|FAIL\b:?|\[(?:error|vite|\w+ error)\])\s+/i, '')
     .replace(/^\S+(?:\(\d+(?:,\d+)?\)|:\d+(?::\d+)?):?\s*(?:-\s*)?(?=(?:error|fatal)\b)/i, '')
@@ -50,6 +52,8 @@ function sentence(line: string): string {
     .replace(/^(?:bash|zsh|sh)(?::\s*line \d+)?:\s*/i, '')
     .replace(/^-\[[^\]]+\]\s*:\s*/, '') // XCTest's own name for the test
     .replace(/^(?:[a-z_]\w*\.)+(?=[A-Z]\w*(?::|$))/, '') // the module a Python exception lives in
+    .replace(/\[Errno \d+\] /, '')
+    .replace(LONG_PATH, (path) => `…/${path.split('/').filter(Boolean).slice(-2).join('/')}`)
     .replace(/(?<!\.)\.$/, '')
     .trim();
 }
@@ -197,7 +201,7 @@ function printedExit(command: string, text: string): number | null {
 
 const EXITED = /^Exit code (\d+)\s*\n?/;
 const PIPE_CLOSED = '141'; // `… | head -1` under pipefail: the reader had enough
-const unsaid = (body: string, code: string | undefined) => (body.trim() === '' || code === undefined ? 'failed with no output' : `ended with code ${code}`);
+const unsaid = (body: string, code: string | undefined) => (body.trim() === '' ? 'failed with no output' : code === undefined ? 'failed' : `ended with code ${code}`);
 /** What a shell call's result says. `failed`: the engine marked the result an error. */
 export function readShell(command: string, text: string, failed: boolean): Reading {
   const steps = stepsOf(command);

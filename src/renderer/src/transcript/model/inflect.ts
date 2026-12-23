@@ -51,7 +51,7 @@ function forms(verb: string): readonly [string, string] | null {
 const FIRST_WORD = /^([A-Za-z]+(?:-[a-z]+)?)(?=[\s:,]|$)/;
 // A later verb of the same sentence. A word that is a noun as often ("the logs and build output") counts as one only
 // before a determiner, right after a verb ("Commit and push"), or as the sentence's own last step ("Fix the test and push").
-const JOINED = /(, and then |, then |; then |; and |; | and then |, and | then | and |, )([a-z]+(?:-[a-z]+)?)(?=([\s,;.:]|$)(?:(the|a|an|its|their|his|her|my|our|your|all|any|both|each|every|it|them|that|this|these|those|whether|what|which|how|if|up|with|into|PRs?|CI|main|auto-merge|for (?:the|a|an|any|its|it|new|other|more)|until)\b)?)/g;
+const JOINED = /(, and then |, then |; then |; and |; | and then |, and | then | and |, )([a-z]+(?:-[a-z]+)?)(?=([\s,;.:]|$)(?:(the|a|an|its|their|his|her|my|our|your|all|any|both|each|every|it|them|that|this|these|those|whether|what|which|how|if|at|up|with|into|PRs?|CI|main|auto-merge|for (?:the|a|an|any|its|it|new|other|more)|until)\b)?)/g;
 const LAST_STEP = /^(?:push|commit|rerun|re-run|merge|deploy|retry|restart|stop)$/;
 const NOUN_TOO = new Set((
   'address answer append approach archive arm attempt audit back balance benchmark blame boot branch break build bump bundle cache call cancel capture catch cause change claim clean click clone close code comment commit compact compress copy '
