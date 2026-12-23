@@ -466,7 +466,8 @@ node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUT
   outcome shows no figures at all: `withheld` lists those ordinals.
 - A switch's cell counts in `reader` how many attempts found the session still subscribed when switched back to
   (`attached`) and how many had to subscribe again (`detached`). The app decides, not the scene. For A the page and the
-  host both have to say so, and a switch on which they differ is void; for B the page's own stream says it.
+  host both have to say so, and a switch on which they differ is void; for B the page's own stream says it. A page that
+  then replaces a reader it had kept failed that attempt, which stays in `n`.
   They are different actions: `sides` gives each one's figures, a cell with more than one side has no figure over
   both, and a switch in `failed` names its `reader`. One that no side was read for is `unknown`, a side of its own.
 - An invalid window voids its own slot: nothing in this run is matched against another cell of it. A

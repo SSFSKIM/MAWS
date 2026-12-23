@@ -123,7 +123,7 @@ function pageFinish(n:Native,s:Target,host:Awaited<ReturnType<Native['producer']
     const result=await host.finish();
     if (host.reader && prior && n.observe.started) {
       const current=await pageReader(n,s);
-      sameSide(host.reader,prior,typeof current==='string' ? current : null);
+      sameSide(n.observe,host.reader,prior,typeof current==='string' ? current : null);
       // The page still on a reader the host says closed is the rig's disagreement. Any other loss of it is the attempt's failure.
       if (host.reader==='attached' && current===prior && result.final.fault==='ambiguous') throw new Error('page and host disagree on the kept reader');
     }

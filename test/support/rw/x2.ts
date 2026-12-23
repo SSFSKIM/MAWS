@@ -178,8 +178,11 @@ export function endpointOf(pid:number, build:string|null, welcome:Endpoint):Endp
 
 // What a switch comes back to: the reader the page kept open, or one it has to open. The two never supply one attempt.
 const readerSide = z.enum(['attached','detached']);
-export function sameSide(armed:z.infer<typeof readerSide>,prior:string,current:string|null) {
-  requireEvidence(current === null || (current === prior) === (armed === 'attached'),'the switch ended on another reader than it was armed for');
+// A page still on the reader it said it had closed is the rig's fault. One that replaced a reader it had kept lost it
+// during the switch: that attempt failed, whatever the new reader then painted.
+export function sameSide(o:Observation,armed:z.infer<typeof readerSide>,prior:string,current:string|null) {
+  requireEvidence(armed === 'attached' || current !== prior,'the switch ended on the reader it was armed to replace');
+  if (armed === 'attached' && current !== null && current !== prior) o.unproven('current');
 }
 
 export function billFinal(o:Observation,final:z.infer<typeof finalSchema>) {

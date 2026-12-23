@@ -195,10 +195,27 @@ test('a switch is attached or detached by both sides\' word, never by one alone 
     await expect(armed(sub,reader)).rejects.toThrow(/disagree/);
 });
 
-test('a switch\'s page ends on the reader it was armed for: the kept one, or another',()=>{
-  expect(()=>sameSide('attached','old','old')).not.toThrow();
-  expect(()=>sameSide('detached','old','new')).not.toThrow();
-  expect(()=>sameSide('attached','old',null)).not.toThrow(); // no reader yet: the page's own failure, judged elsewhere
-  expect(()=>sameSide('attached','old','new')).toThrow(/reader/);
-  expect(()=>sameSide('detached','old','old')).toThrow(/reader/);
+test('a kept reader the page then replaced is the attempt\'s failure; a closed one still current is the rig\'s fault',()=>{
+  const {collection,trial}=example;
+  const cell=roster.find(c=>c.key==='A/switch:macos/direct/quick')!;
+  // The page painted the update and the host wrote it, so only the reader says which kind of switch this was.
+  const ended=(armed:'attached'|'detached',current:string|null)=>{
+    let now=0;
+    const o=new Observation(collection,cell,0,()=>now+=50);
+    o.start();
+    o.mark('warm');
+    o.effect('observed',cell.scene.bytes);
+    o.mark('current');
+    sameSide(o,armed,'old',current);
+    const {barrier}=o;
+    return o.finish({barrier,clock:'host',owner:'A',result:'observed',reads:1,repeated:0,wireBytes:9000,marks:[['receive',900],['snapshot',904]],
+      hops:{endpoint:'real',daemon:'real',bridge:'real',uplink:'real',inbox:'na'}},{...trial.probe,barrier,path:cell.path},'standin');
+  };
+  expect(ended('attached','old')).toMatchObject({outcome:'ok',violations:[]});
+  expect(ended('detached','new')).toMatchObject({outcome:'ok',violations:[]});
+  const replaced=ended('attached','new');
+  expect(replaced).toMatchObject({outcome:'failed',violations:['gap']});
+  expect(replaced.sender.marks.map(m=>m[0])).toEqual(['warm']);
+  expect(ended('attached',null)).toMatchObject({outcome:'ok'}); // no reader left: judged with the host's word, elsewhere
+  expect(()=>ended('detached','old')).toThrow(/reader/);
 });
