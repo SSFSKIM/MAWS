@@ -260,6 +260,7 @@ export interface PeerMessage {
   // its SpawnThread started, whose brief is the message. `parties` is then everyone it names; absent, the one above is
   parties?: MessageParty[];
   started?: { machine: string | null; outcome: 'started' | 'accepted' | 'failed' | 'unknown' };
+  repaired?: true; // it failed, and a later one of the turn got there
 }
 
 /** One a message names: a session MAWS may know by `address`, an agent of this transcript, or neither (a broadcast). */

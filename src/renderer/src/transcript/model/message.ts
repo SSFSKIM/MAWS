@@ -71,7 +71,10 @@ export function deliveryOf(row: MessageRow): { text: string; tone?: 'bad'; why: 
   const of = (delivery: MessageParty['delivery']) => parties.filter((party) => party.delivery === delivery);
   const said = (found: MessageParty[], words: string, tone?: 'bad') => ({ text: parties.length === 1 ? words : `${found.length} ${words}`, ...(tone !== undefined && { tone }), why: found.length === 1 ? found[0]!.why : null });
   const failed = of('failed');
-  if (failed.length > 0) return said(failed, row.peer.started === undefined ? MESSAGE.failed : MESSAGE.notStarted, 'bad');
+  if (failed.length > 0) {
+    const words = row.peer.started === undefined ? MESSAGE.failed : MESSAGE.notStarted;
+    return row.peer.repaired === true ? said(failed, `${words}, ${row.peer.started === undefined ? MESSAGE.sentLater : MESSAGE.startedLater}`) : said(failed, words, 'bad');
+  }
   const unsure = of('unknown').filter((party) => party.why !== null);
   if (unsure.length > 0) return said(unsure, MESSAGE.unsure);
   const held = of('held');

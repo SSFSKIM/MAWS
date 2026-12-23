@@ -45,9 +45,10 @@ function tokens(command: string): Token[] {
 const MAX_READ = 20_000; // a here-document's file can be long; what a command does is in its first lines
 const PREFIXES = new Set(['time', 'nice', 'nohup', 'env', 'sudo', 'command', 'exec', 'timeout', 'gtimeout', 'xargs']);
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
-const REDIRECT = /^\d*(?:>>?|<|>&|<<<?)-?/;
+const REDIRECT = /^(?:\d*(?:>>?|<|>&|<<<?)-?|&>>?)/;
+const NOWHERE = /^(?:\/dev\/|&|(?:\/private)?\/tmp\/|\$\{?TMPDIR)/; // nor does a file for the moment change anything
 
-export interface Step { words: string[]; piped: boolean /* its input is the step before it */; next: string | null /* the separator after it */ }
+export interface Step { words: string[]; piped: boolean /* its input is the step before it */; next: string | null /* the separator after it */; writes?: true /* its output goes to a file */ }
 const stepsMemo = new Map<string, Step[]>();
 /** The commands of a command line, each its words, without redirections, assignments and wrappers (`time`, `sudo`). */
 export function stepsOf(command: string): Step[] {
@@ -63,18 +64,28 @@ export function stepsOf(command: string): Step[] {
   let words: string[] = [];
   let piped = false;
   let skip = false;
+  let out = false; // the redirection before a file's name sends the output there
+  let writes = false;
   const flush = (next: string | null) => {
     let at = 0;
     while (at < words.length && (ASSIGNMENT.test(words[at]!) || PREFIXES.has(words[at]!) || (at > 0 && /^(?:-\S+|\d+[smh]?)$/.test(words[at]!)))) at += 1;
-    if (at < words.length) steps.push({ words: words.slice(at), piped, next });
+    if (at < words.length) steps.push({ words: words.slice(at), piped, next, ...(writes && { writes }) });
     words = [];
+    writes = false;
     piped = next === '|' || next === '|&';
     skip = false;
   };
   for (const { text, bare } of tokens(body.slice(0, MAX_READ))) {
     if (bare && SEPARATORS.has(text)) flush(text);
-    else if (skip) skip = false;
-    else if (bare && REDIRECT.test(text)) skip = REDIRECT.exec(text)![0].length === text.length; // the file is the next word
+    else if (skip) {
+      skip = false;
+      writes ||= out && !NOWHERE.test(text);
+    } else if (bare && REDIRECT.test(text)) {
+      const file = text.slice(REDIRECT.exec(text)![0].length);
+      skip = file === ''; // the file is the next word
+      out = /^[1&]?>>?(?!&)/.test(text);
+      writes ||= out && !skip && !NOWHERE.test(file);
+    }
     else words.push(bare ? text.replace(/^[({]+|[)}]+$/g, '') || text : text);
   }
   flush(null);
@@ -89,6 +100,14 @@ const CHECK_WORD = /^(?:test|tests|check|checks|lint|typecheck|type-check|types|
 const RUNNERS = new Set('npm pnpm yarn bun npx pnpx bunx uvx uv poetry cargo go make just node deno swift xcodebuild gradle mvn dotnet turbo python python3 sh bash zsh bazel'.split(' '));
 const SHELLS = new Set(['sh', 'bash', 'zsh']);
 const GIT_READS = new Set('status log diff show branch blame rev-parse ls-files ls-tree remote describe shortlog reflog cat-file rev-list merge-base grep fetch config for-each-ref name-rev worktree'.split(' '));
+// The commands above that change something by their next word or a flag
+const GIT_WRITES: Readonly<Record<string, RegExp>> = { branch: /^(?:-[dDmMcCf]|--(?:delete|move|copy|force))$/, worktree: /^(?:add|remove|prune|move|repair)$/, remote: /^(?:add|remove|rm|rename|set-url|prune)$/ };
+const gitWords = (words: readonly string[]): readonly string[] => {
+  let at = 1;
+  while (at < words.length && words[at]!.startsWith('-')) at += /^-[cC]$/.test(words[at]!) ? 2 : 1; // `git -C folder status`
+  return words.slice(at);
+};
+const METHOD = /^(?:POST|PUT|PATCH|DELETE)$/i;
 
 // The step's own words: a runner's script (`npm run typecheck` is `typecheck`), else the program
 function scriptOf(words: readonly string[]): string {
@@ -97,12 +116,18 @@ function scriptOf(words: readonly string[]): string {
   const rest = words.slice(1).filter((word) => !word.startsWith('-') && word !== 'run' && word !== 'exec' && word !== '-m');
   return rest[0] === undefined ? program : name(rest[0]).replace(/\.(?:sh|ts|js|mjs|cjs|py)$/, '');
 }
-function kindOfStep({ words }: Step): CommandKind {
+function kindOfStep({ words, writes, piped }: Step): CommandKind {
   const program = name(words[0]!);
-  if (READERS.has(program)) return 'read';
+  if (writes === true && /^(?:cat|echo|printf)$/.test(program)) return 'change';
+  if (READERS.has(program) || (program === 'tee' && piped)) return 'read'; // `npm test | tee run.log` keeps what it printed
   if (program === 'sed') return words.some((word) => /^-[a-zA-Z]*i/.test(word)) ? 'change' : 'read';
   const verb = words.slice(1).find((word) => !word.startsWith('-'));
-  if (program === 'git') return verb !== undefined && GIT_READS.has(verb) ? 'read' : verb === undefined ? 'other' : 'change';
+  if (program === 'git') {
+    const [command, ...rest] = gitWords(words);
+    if (command === undefined) return 'other';
+    return GIT_READS.has(command) && !rest.some((word) => GIT_WRITES[command]?.test(word)) ? 'read' : 'change';
+  }
+  if (program === 'gh' && words[1] === 'api') return words.some((word) => METHOD.test(word) || /^--method=(?!GET)/i.test(word)) ? 'change' : 'read';
   if (program === 'gh') return words.some((word) => /^(?:create|merge|close|edit|comment|reopen|delete|upload|rerun|cancel)$/.test(word)) ? 'change' : 'read';
   if (CHECK_WORD.test(scriptOf(words)) || CHECK_WORD.test(program)) return 'check';
   if (/^(?:rm|mv|cp|mkdir|touch|ln|chmod|tee|patch|install|dd|rsync|scp)$/.test(program)) return 'change';
@@ -143,55 +168,111 @@ export function endsAsking(command: string): boolean {
   return ASKS.test(name(last.words[0]!)) || QUIET.test(command.slice(-200));
 }
 
-// Flags that narrow what a check runs over keep their value; every other flag of a check says how, not what
-const NARROWING = /^(?:-t|-k|-run|--run|--grep|--testNamePattern|--test-name-pattern|--filter|--project|--package|-p|--test|--gates?|--lane)$/;
+// Flags that narrow what a check runs over, each with its value; and those that say how it runs or prints, which change
+// nothing of what it is about. Any other flag is taken to matter, so two commands that differ in one are two.
+const NARROWING = /^(?:-t|-k|-run|--grep|--testNamePattern|--test-name-pattern|--filter|--project|--package|-p|--test|--gates?|--lane)$/;
+const HOW = /^(?:-q|-s|-v|-vv|-x|-n|-j|-w|--(?:quiet|silent|verbose|pretty|colou?r|no-colou?r|reporters?|maxWorkers|workers|jobs|numprocesses|testTimeout|timeout|bail|coverage|noEmit|fix|run|watch|no-watch|ci|passWithNoTests|no-install|yes|if-present|nocapture|no-file-parallelism|runInBand|tb|format|output-logs|no-daemon|stacktrace))$/;
+const HOW_VALUE = /^(?:-n|-j|--(?:reporters?|maxWorkers|workers|jobs|numprocesses|testTimeout|timeout|format|output-logs))$/;
 const ASKS_ITSELF = /^(?:--version|-V|--help|-h|--list|--dry-run|--listTests)$/;
-const BESIDE = new Set(['cd', 'pushd', 'popd', 'echo', 'printf', 'sleep', 'true', 'mkdir', 'export', 'source', '.', 'set', 'unset', 'wait']);
-export interface Subject { kind: CommandKind; where: string | null /* the folder the command line moved to first */; words: readonly string[] }
+const BESIDE = new Set(['cd', 'pushd', 'popd', 'echo', 'printf', 'sleep', 'true', 'mkdir', 'export', 'source', '.', 'set', 'unset', 'wait', 'exit']);
+const MANY = new Set(['turbo', 'make', 'just', 'gradle', 'gradlew', 'mvn', 'bazel']); // each word after them is a thing to do
+const WHOLE = /^(?:\.\/?|\.\/\.\.\.)$/;
 
-// The step a command line is there for: what it checks, else changes, else runs, else reads
-function mainStep(steps: readonly Step[]): Step | undefined {
-  const order: CommandKind[] = ['check', 'change', 'other', 'read'];
-  return steps.filter((step) => !step.piped && !BESIDE.has(name(step.words[0]!))).toSorted((a, b) => order.indexOf(kindOfStep(a)) - order.indexOf(kindOfStep(b)))[0];
+/** What a step of a command line is about, in words that do not depend on how it is run. */
+export interface Subject {
+  kind: CommandKind;
+  where: string | null; // the folder the command line moved to first
+  what: string; // the program, with its script where it runs one
+  over: readonly string[]; // what it was given: files, targets
+  narrowed: readonly string[]; // the flags that narrow it, with their values
+  apart: readonly string[]; // its other flags
+  step: Step;
+  at: number; // which step of its command line
 }
 
-/** What a command is about, in words that do not depend on how it is run; null where it only asks a program about itself. */
-export function subjectOf(command: string): Subject | null {
-  const steps = stepsOf(command);
-  const step = mainStep(steps);
-  if (step === undefined || step.words.some((word) => ASKS_ITSELF.test(word))) return null;
+function subjectOf(step: Step, at: number, where: string | null): Subject | null {
   const kind = kindOfStep(step);
-  const where = steps.slice(0, steps.indexOf(step)).findLast((before) => name(before.words[0]!) === 'cd')?.words[1] ?? null;
-  const all = SHELLS.has(name(step.words[0]!)) && step.words.length > 1 ? step.words.slice(1) : step.words;
-  if (kind !== 'check') return { kind, where, words: [name(all[0]!), ...all.slice(1)] };
-  const words: string[] = [];
-  for (let i = 0; i < all.length; i += 1) {
-    const word = all[i]!;
-    if (NARROWING.test(word)) {
-      words.push(`${word} ${all[i + 1] ?? ''}`);
-      i += 1;
-    } else if (!word.startsWith('-') && !(i > 0 && (word === 'run' || word === 'exec'))) words.push(i === 0 ? name(word) : word);
-    else if (word.includes('=') && NARROWING.test(word.slice(0, word.indexOf('=')))) words.push(word);
+  if (kind === 'read' || step.piped || BESIDE.has(name(step.words[0]!)) || step.words.some((word) => ASKS_ITSELF.test(word))) return null;
+  let words = SHELLS.has(name(step.words[0]!)) && step.words.length > 1 ? step.words.slice(1) : step.words;
+  if (kind !== 'check') return { kind, where, what: name(words[0]!), over: words.slice(1), narrowed: [], apart: [], step, at };
+  if (/^(?:npx|pnpx|bunx|uvx)$/.test(name(words[0]!))) words = words.slice(words.findIndex((word, i) => i > 0 && !word.startsWith('-')));
+  else if (words.length > 2 && (words[1] === 'exec' || (words[1] === 'run' && /^(?:uv|poetry)$/.test(words[0]!)))) words = words.slice(2);
+  else if (words.length > 2 && words[1] === '-m') words = words.slice(2);
+  const program = name(words[0]!);
+  const over: string[] = [];
+  const narrowed: string[] = [];
+  const apart: string[] = [];
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (!word.startsWith('-')) {
+      if (word !== 'run' && word !== 'exec' && !WHOLE.test(word)) over.push(word);
+      continue;
+    }
+    const [flag, value] = [word.split('=', 1)[0]!, word.includes('=')];
+    if (word === '--') continue;
+    if (HOW.test(flag)) {
+      if (!value && (HOW_VALUE.test(flag) || /^(?:true|false)$/.test(words[i + 1] ?? ''))) i += 1;
+    } else if (NARROWING.test(flag) && !(program === 'tsc' && /^(?:-p|--project)$/.test(flag))) { // a compiler's project is which one, not a part of it
+      narrowed.push(value ? word : `${flag}=${words[i + 1] ?? ''}`);
+      if (!value) i += 1;
+    } else apart.push(word);
   }
-  return { kind, where, words };
+  const script = RUNNERS.has(program) && !MANY.has(program) ? over.shift() : undefined;
+  return { kind, where, what: script === undefined ? program : `${program} ${script}`, over, narrowed, apart, step, at };
 }
 
-/** Whether a later command's success answers an earlier one's failure: the same command, or a check that covers it. */
+const subjectsMemo = new Map<string, readonly Subject[]>();
+/** What a command line's steps are about, in order: those that check, change or run something. */
+export function subjectsOf(command: string): readonly Subject[] {
+  let known = subjectsMemo.get(command);
+  if (known === undefined) {
+    let where: string | null = null;
+    known = stepsOf(command).flatMap((step, at) => {
+      if (name(step.words[0]!) === 'cd') where = step.words[1] ?? null;
+      return subjectOf(step, at, where) ?? [];
+    });
+    if (subjectsMemo.size > 2000) subjectsMemo.clear();
+    subjectsMemo.set(command, known);
+  }
+  return known;
+}
+export const isTestRun = ({ what }: Subject): boolean => /\b(?:tests?|vitest|jest|pytest|mocha|rspec|playwright|e2e|unit|spec)\b/.test(what);
+export const isPush = ({ step }: Subject): boolean => name(step.words[0]!) === 'git' && gitWords(step.words)[0] === 'push';
+
+const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((word) => b.includes(word)) && b.every((word) => a.includes(word));
+/** Whether a later step's success answers an earlier one's failure: the same step, or a check over all that one was over. */
 export function covers(later: Subject, earlier: Subject): boolean {
-  if (later.kind !== earlier.kind || later.where !== earlier.where) return false;
-  if (later.words.length === earlier.words.length && later.words.every((word, i) => word === earlier.words[i])) return true;
-  return later.kind === 'check' && later.words.length < earlier.words.length && later.words[0] === earlier.words[0]
-    && scriptOf(later.words) === scriptOf(earlier.words) && later.words.every((word) => earlier.words.includes(word));
+  if (later.kind !== earlier.kind || later.where !== earlier.where || later.what !== earlier.what) return false;
+  if (later.kind !== 'check') return later.over.length === earlier.over.length && later.over.every((word, i) => word === earlier.over[i]);
+  if (!same(later.apart, earlier.apart) || (later.narrowed.length > 0 && !same(later.narrowed, earlier.narrowed))) return false;
+  if (later.over.length === 0) return earlier.over.length === 0 || !MANY.has(later.what);
+  return earlier.over.length > 0 && earlier.over.every((word) => later.over.includes(word));
 }
 
-/** Whether a command line's exit code is that of the step it is there for: nothing but `&&` stands after it. */
-export function exitIsItsOwn(command: string): boolean {
+/** The steps of a command line that ended with 0 that are known to have gone through, by their place in it: a pipe, a `;` and a `||` hide one. */
+export function provenSteps(command: string): ReadonlySet<number> {
   const steps = stepsOf(command);
-  const step = mainStep(steps);
-  if (step === undefined) return true;
-  const piped = /\bpipefail\b/.test(command);
-  const stops = steps.some((other) => name(other.words[0]!) === 'set' && /^-[a-z]*e/.test(other.words[1] ?? ''));
-  return steps.slice(steps.indexOf(step)).every(({ next }, i, after) => i === after.length - 1 || next === '&&' || (piped && next === '|') || (stops && (next === ';' || next === '\n')));
+  const pipefail = /\bpipefail\b/.test(command);
+  const stops = steps.some((step) => name(step.words[0]!) === 'set' && /^-[a-z]*e/.test(step.words[1] ?? ''));
+  const proven = new Set<number>();
+  let through = true; // the list the step is in is known to have gone through
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i]!;
+    const next = i === steps.length - 1 ? null : step.next;
+    if (next === ';' || next === '\n') through = stops;
+    else if (next === '&') through = false;
+    else if (next === '||') through = /^(?:exit|return|die)$/.test(name(steps[i + 1]!.words[0]!)); // what follows it was reached
+    if (through && (pipefail || (next !== '|' && next !== '|&')) && steps[i - 1]?.next !== '||') proven.add(i);
+  }
+  return proven;
+}
+
+/** Whether a command line's exit code tells of every step it is there for: of its checks, else of its changes. */
+export function exitIsItsOwn(command: string): boolean {
+  const subjects = subjectsOf(command);
+  const kind = (['check', 'change', 'other'] as const).find((one) => subjects.some((subject) => subject.kind === one));
+  const proven = provenSteps(command);
+  return subjects.every((subject) => subject.kind !== kind || proven.has(subject.at));
 }
 /** Whether it prints a step's exit code (`echo "exit $?"`). */
 export const printsExit = (command: string): boolean => /\$\?|PIPESTATUS|pipestatus/.test(command);

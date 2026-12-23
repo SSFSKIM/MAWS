@@ -73,6 +73,50 @@ describe('a failure', () => {
     expect(outcome(rows).failed).toEqual([]);
   });
 
+  const failedAfter = (...calls: [command: string, output: string, failed?: boolean, description?: string][]) =>
+    outcome(turnOf((b) => calls.forEach(([command, output, failed = false, description = `Step ${command}`], i) => sh(b, `t${i}`, command, description, output, failed)))).failed.length;
+  const bad = 'Exit code 1\n Tests  2 failed | 3 passed (5)';
+  const types = 'Exit code 2\na.ts(1,2): error TS2322: Type "x" is not assignable.';
+  it('stands until everything that may have failed was done again', () => {
+    expect(failedAfter(['npx vitest run a.test.ts b.test.ts', bad, true], ['npx vitest run a.test.ts', ' Tests  3 passed (3)'])).toBe(1);
+    expect(failedAfter(['npx tsc --noEmit && npx vitest run', bad, true], ['npx tsc --noEmit', ''])).toBe(1);
+    expect(failedAfter(['npx tsc --noEmit && npx vitest run', bad, true], ['npx vitest run', ' Tests  5 passed (5)'])).toBe(0);
+    expect(failedAfter(['npx tsc --noEmit && npx vitest run', types, true], ['npx tsc --noEmit', ''])).toBe(1);
+    expect(failedAfter(['npx tsc --noEmit && npx vitest run', types, true], ['npx tsc --noEmit', ''], ['npx vitest run', ' Tests  5 passed (5)'])).toBe(0);
+    expect(failedAfter(['sed -i "" s/a/b/ x.ts && npx tsc --noEmit', types, true], ['npx tsc --noEmit', ''])).toBe(0);
+    expect(failedAfter(['git push', 'Exit code 1\n ! [rejected]  main -> main (fetch first)', true], ['git pull --rebase && git push', '   1a2b3c4d..5e6f7a8b  main -> main'])).toBe(0);
+    expect(failedAfter(['npm test', bad, true], ['npm test | tail -1', 'done'])).toBe(1);
+  });
+  it('is not answered by the model’s words alone, unless the commands say nothing', () => {
+    expect(failedAfter(['cd a && npm test', bad, true, 'Run the tests'], ['cd b && npm test', ' Tests  5 passed (5)', false, 'Run the tests'])).toBe(1);
+  });
+  it('is not answered by a background command that was stopped', () => {
+    const rows = turnOf((b) => {
+      sh(b, 't1', 'npm test', 'Run the tests', bad, true);
+      b.toolUse('t2', 'Bash', { command: 'npm test', description: 'Run the tests', run_in_background: true });
+      b.result('t2', 'Command running in background with ID: k2', { structured: { ...BASH_RESULT(''), backgroundTaskId: 'k2' } });
+      b.emit('subagent.finished', { taskId: task('k2'), toolUseId: tool('t2'), status: 'stopped', summary: null, outputFile: null, reason: null });
+    });
+    expect(outcome(rows).failed).toHaveLength(1);
+  });
+  it('of two calls in the same words is two, of one command twice is one', () => {
+    expect(failedAfter(['npx vitest run a.test.ts', bad, true], ['npx vitest run b.test.ts', bad, true], ['npx vitest run b.test.ts', bad, true])).toBe(2);
+  });
+  it('of a message or an agent is answered by a later one that got there', () => {
+    const rows = turnOf((b) => {
+      b.toolUse('s1', 'SendMessage', { to: 'planner', message: 'hi' });
+      b.result('s1', '{"success":false}', { structured: { success: false, message: 'No agent named planner.' } });
+      b.toolUse('s2', 'SendMessage', { to: 'planner', message: 'hi' });
+      b.result('s2', '{"success":true}', { structured: { success: true, message: 'Sent.' } });
+      for (const [call, id, status] of [['a1', 'k1', 'failed'], ['a2', 'k2', 'completed']] as const) {
+        b.toolUse(call, 'Agent', { description: 'Survey the notes', prompt: 'p' });
+        b.emit('subagent.started', { taskId: task(id), toolUseId: tool(call), description: 'Survey the notes', subagentType: null, isBackground: true, spawnDepth: 1, prompt: null });
+        b.emit('subagent.finished', { taskId: task(id), status, summary: null, outputFile: null, reason: null });
+      }
+    });
+    expect(outcome(rows).failed).toEqual([]);
+  });
+
   it('of an app’s own row, a message or an agent is said once, in the words of each', () => {
     const rows = turnOf((b) => {
       b.toolUse('t1', 'mcp__maws__show_pane', { pane: 'tasks' });

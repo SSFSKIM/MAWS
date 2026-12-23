@@ -30,9 +30,25 @@ export function codePieces(text: string): LinePiece[] {
   return parts.flatMap((part, i): LinePiece[] => (i % 2 === 0 ? (part === '' ? [] : [plain(part)]) : i === parts.length - 1 ? [plain(`\`${part}`)] : [{ text: part, as: 'code' }]));
 }
 
+// The paths of one list by their file's name, read once however many of its lines are asked about
+const byName = new WeakMap<readonly string[], Map<string, Map<string, string[]>>>();
+function namesakes(peers: readonly string[]): Map<string, Map<string, string[]>> {
+  let held = byName.get(peers);
+  if (held === undefined) {
+    held = new Map();
+    for (const peer of peers) {
+      const name = baseName(peer);
+      const paths = held.get(name) ?? new Map<string, string[]>();
+      if (!paths.has(peer)) paths.set(peer, peer.split('/').filter(Boolean));
+      held.set(name, paths);
+    }
+    byName.set(peers, held);
+  }
+  return held;
+}
 export function shortestFileSuffix(path: string, peers: readonly string[]): string {
   const parts = path.split('/').filter(Boolean);
-  const others = peers.filter((peer) => peer !== path && baseName(peer) === baseName(path)).map((peer) => peer.split('/').filter(Boolean));
+  const others = [...(namesakes(peers).get(baseName(path)) ?? [])].flatMap(([peer, its]) => (peer === path ? [] : [its]));
   for (let depth = 1; depth <= parts.length; depth += 1) {
     const suffix = parts.slice(-depth).join('/');
     if (!others.some((other) => other.slice(-depth).join('/') === suffix)) return suffix;

@@ -8,6 +8,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { asTyped, NAME_LEFT_OUT, nameSlot, neutraliseGrant, quotesGrant } from '@shared/engine/grant'; // ticket 733a
 import { sendMessageOutcome } from '@shared/engine/peer-envelope';
+import { RELAY_COPY } from '../copy';
 import { parseMessageAgent } from '../../../transcript/model/sminos';
 import { RELAY_CONTINUE } from '@shared/maws/relay-text'; // UX wave U6e: the one copy of the form's words the reader claims
 
@@ -172,7 +173,7 @@ export function sendsToPeer(event: SessionEvent, target: PeerTarget): event is E
 export function relayOutcome(target: PeerTarget, result: Extract<SessionEvent, { kind: 'tool.result' }>): { ok: true } | { ok: false; message: string } {
   if (sendingTool(target) === 'SendMessage') return sendMessageOutcome(result);
   const sent = parseMessageAgent({ to: target.address, message: '' }, { text: textOf(result.content), isError: result.isError })?.to[0];
-  if (sent === undefined || sent.delivery === 'sent' || sent.why === null) return { ok: true };
-  return { ok: false, message: sent.why };
+  if (sent !== undefined && (sent.delivery === 'sent' || (sent.delivery === 'held' && sent.why === null))) return { ok: true };
+  return { ok: false, message: sent?.why ?? RELAY_COPY.unconfirmed };
 }
 // E7 end

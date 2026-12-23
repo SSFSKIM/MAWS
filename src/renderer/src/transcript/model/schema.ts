@@ -99,7 +99,7 @@ const ARRIVAL_CLASSES = ['peer', 'subagent', 'task', 'schedule', 'answer', 'comm
 // E7 start: a message between sessions (rows.ts's PeerMessage)
 const MessagePartySchema = z.strictObject({ name: z.string(), address: nullable(z.string()), agent: SubagentRefSchema.optional(), delivery: z.enum(['sent', 'held', 'failed', 'unknown']), why: nullable(z.string()) });
 const PeerMessageSchema = z.strictObject({
-  parties: z.array(MessagePartySchema).optional(), started: z.strictObject({ machine: nullable(z.string()), outcome: z.enum(['started', 'accepted', 'failed', 'unknown']) }).optional(),
+  parties: z.array(MessagePartySchema).optional(), started: z.strictObject({ machine: nullable(z.string()), outcome: z.enum(['started', 'accepted', 'failed', 'unknown']) }).optional(), repaired: z.literal(true).optional(),
   sender: nullable(z.strictObject({ name: nullable(z.string()), address: z.string(), session: nullable(z.string()), owners: nullable(z.array(z.string())) /* P5 O15 M2b */ })), recipient: nullable(z.strictObject({ name: nullable(z.string()), address: z.string() })), body: z.string(), preview: z.string(),
   replyTo: nullable(z.string()), toolUseId: nullable(z.string()), messageUuid: nullable(z.string()), result: nullable(z.enum(['pending', 'sent', 'failed', 'unanswered' /* E11 */])), resultText: nullable(z.string()), summary: nullable(z.string()),
 });

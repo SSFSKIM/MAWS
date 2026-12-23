@@ -1,6 +1,7 @@
 // Which of a transcript's message rows is the newest to name a session or an agent, and how long after a message to it
 // an answer came (spec 2026-12-23, bindings 4 and 5). A turn's rows are read once for each time they change, so a row
-// asks this of every change of the store.
+// asks this of every change of the store. The newest is among the rows drawn, since one a fold hides says nothing; an
+// answer's question is looked for among them all.
 import { keysOf, partiesOf } from './message';
 import type { TranscriptState } from './reduce';
 import type { Landed } from './outcome';
@@ -11,8 +12,8 @@ interface Naming { id: string; at: string; out: boolean; keys: string[] }
 
 const byRows = new WeakMap<readonly Row[], readonly Naming[]>();
 const NONE: readonly Naming[] = [];
-function namingsOf(state: TranscriptState, at: number): readonly Naming[] {
-  const rows = state.memo.get(state.order[at]!)?.rows;
+function namingsOf(state: TranscriptState, at: number, of: 'rows' | 'messages' = 'rows'): readonly Naming[] {
+  const rows = state.memo.get(state.order[at]!)?.[of];
   if (rows === undefined) return NONE;
   let held = byRows.get(rows);
   if (held === undefined) byRows.set(rows, (held = rows.flatMap((row): Naming[] => {
@@ -44,7 +45,7 @@ export function askedAt(state: TranscriptState, row: MessageRow): string | null 
   const keys = new Set(partiesOf(row).flatMap(keysOf));
   const own = state.order.indexOf(row.turnId);
   for (let at = own; at >= 0 && at > own - LOOK_BACK; at -= 1) {
-    const namings = namingsOf(state, at);
+    const namings = namingsOf(state, at, 'messages');
     const before = at === own ? namings.slice(0, namings.findIndex((naming) => naming.id === row.id)) : namings;
     const found = before.findLast((naming) => naming.keys.some((key) => keys.has(key)));
     if (found !== undefined) return found.out ? found.at : null;

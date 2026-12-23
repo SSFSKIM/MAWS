@@ -3,7 +3,7 @@
 // recognised gives nothing, and a result that says two things gives neither.
 import { stripAnsi } from '@shared/wire/ansi';
 import type { Listing } from './listing';
-import { answersNone, commandKind, endsAsking, exitIsItsOwn, printsExit, stepsOf, type Step } from './shell';
+import { answersNone, commandKind, endsAsking, exitIsItsOwn, printsExit, provenSteps, stepsOf, subjectsOf, type Step } from './shell';
 
 export interface TestCount { passed: number; failed: number }
 // `label` and `name` are the line's words ("Opened pull request", then its number); `rest` what follows the name, faint
@@ -136,7 +136,12 @@ function flag(step: Step, ...names: string[]): string | null {
 }
 const oneLine = (text: string | null) => (text === null || text.includes('$') || text.trim() === '' ? undefined : text.trim().split(/\r?\n/, 1)[0]); // a shell variable's value is not known here
 
-const PUSHED = /^\s*(?:[+*=]\s+)?(?:[0-9a-f]{7,}\.{2,3}[0-9a-f]{7,}|\[new branch\]|\[new tag\])\s+\S+\s+->\s+(\S+)/;
+const PUSHED = /^\s*(?:[+*=]\s+)?(?:[0-9a-f]{7,}\.{2,3}[0-9a-f]{7,}|\[new branch\]|\[new tag\])\s+(\S+)\s+->\s+(\S+)/;
+// Where a push's own line says the branch went; a fetch's, whose target is the remote's copy (`main -> origin/main`), says none
+function pushedTo(line: string): string | null {
+  const found = PUSHED.exec(line);
+  return found === null || found[2]!.endsWith(`/${found[1]!}`) ? null : found[2]!;
+}
 const COMMITTED = /^\[(\S+)(?: \([^)]*\))? ([0-9a-f]{7,})\] (.+)$/;
 const GIT_FAILED = /^(?:\s*!\s+\[(?:remote )?rejected\].*|error: failed to push .*|CONFLICT \(.*|fatal: .*|error: could not apply .*)$/;
 // The board's own line for a task it took: its number, its class and its title
@@ -150,13 +155,15 @@ const unquoted = (text: string): string => {
 };
 const MOVES = new Set(['push', 'merge', 'rebase', 'cherry-pick', 'pull', 'commit', 'revert', 'am', 'switch', 'checkout']);
 
-function landedOf(steps: readonly Step[], text: string): Landed | null {
+function landedOf(steps: readonly Step[], proven: ReadonlySet<number>, text: string): Landed | null {
   const gh = steps.filter((step) => program(step) === 'gh');
   const lines = text.split(/\r?\n/);
   const create = gh.find((step) => has(step, 'pr', 'create'));
   if (create !== undefined) {
-    const url = [...text.matchAll(/https:\/\/\S+\/pull\/(\d+)\b/g)].at(-1);
-    if (url !== undefined && !/already exists/.test(text)) return { kind: 'pr', label: 'Opened pull request', name: `#${url[1]}`, ...(oneLine(flag(create, '--title', '-t')) !== undefined && { rest: oneLine(flag(create, '--title', '-t'))! }), url: url[0] };
+    const url = [...text.matchAll(/https:\/\/\S+\/pull\/(\d+)\b/g)][0];
+    // another step that prints a pull request's address may have printed this one, where the create may have failed
+    const others = gh.some((step) => step !== create && step.words.some((word) => /^(?:view|list|status|api|search)$/.test(word)));
+    if (url !== undefined && !/already exists/.test(text) && (!others || proven.has(steps.indexOf(create)))) return { kind: 'pr', label: 'Opened pull request', name: `#${url[1]}`, ...(oneLine(flag(create, '--title', '-t')) !== undefined && { rest: oneLine(flag(create, '--title', '-t'))! }), url: url[0] };
   }
   if (gh.some((step) => has(step, 'pr', 'merge'))) {
     const where = (repository: string, number: string) => (/^[\w.-]+\/[\w.-]+$/.test(repository) ? { url: `https://github.com/${repository}/pull/${number}` } : {});
@@ -169,8 +176,8 @@ function landedOf(steps: readonly Step[], text: string): Landed | null {
   const assigned = task === undefined ? null : ASSIGNED.exec(text);
   if (assigned !== null) return { kind: 'task', label: 'Put a task on your board:', name: oneLine(flag(task!, '--title')) ?? unquoted(assigned[2]!), task: assigned[1]! };
   if (steps.some((step) => program(step) === 'git' && has(step, 'push'))) {
-    const pushed = lines.findLast((line) => PUSHED.test(line));
-    if (pushed !== undefined) return { kind: 'push', label: 'Pushed', name: PUSHED.exec(pushed)![1]! };
+    const pushed = lines.map(pushedTo).findLast((target) => target !== null);
+    if (pushed != null) return { kind: 'push', label: 'Pushed', name: pushed };
   }
   if (steps.some((step) => program(step) === 'git' && has(step, 'commit'))) {
     const committed = lines.findLast((line) => COMMITTED.test(line));
@@ -186,8 +193,9 @@ function gitFailure(steps: readonly Step[], text: string): string | null {
   const lines = stripAnsi(text).split(/\r?\n/);
   const failed = lines.findLastIndex((line) => GIT_FAILED.test(line));
   if (failed < 0) return null;
-  if (lines.slice(failed + 1).some((line) => PUSHED.test(line) || COMMITTED.test(line) || /^(?:Everything up-to-date|Merge made|Successfully rebased|Already up to date|Fast-forward)/.test(line))) return null;
   const first = lines.find((line) => GIT_FAILED.test(line))!;
+  const refused = /rejected\]|failed to push/.test(first); // only a push answers it
+  if (lines.slice(failed + 1).some((line) => pushedTo(line) !== null || /^Everything up-to-date/.test(line) || (!refused && (COMMITTED.test(line) || /^(?:Merge made|Successfully rebased|Already up to date|Fast-forward)/.test(line))))) return null;
   if (/rejected\]/.test(first)) return `Push rejected${/\(([^)]+)\)\s*$/.exec(first) ? `: ${/\(([^)]+)\)\s*$/.exec(first)![1]}` : ''}`;
   if (first.startsWith('CONFLICT')) return cut(first.replace(/^CONFLICT \([^)]*\):\s*/, ''));
   return cut(sentence(first));
@@ -195,16 +203,37 @@ function gitFailure(steps: readonly Step[], text: string): string | null {
 
 // A compiler's or a linter's own word that it found errors, for a check whose exit code a pipe took
 const CHECK_FAILED = /^\S.*\berror TS\d+: |^Found [1-9]\d* errors?\b|^✖ \d+ problems? \((?!0 errors)|^error(?:\[E\d+\])?: (?!0)|^\s*FAIL\s|^RED \d/m;
-const PRINTED_EXIT = /^\W*(?:[\w ]*\b(?:exit(?:ed)?(?: ?code| ?status)?|rc|status|code))\W*(\d+)\W*$/im;
+// A build's word that it failed
+const BUILD_FAILED = /^error during build:|\bBuild failed in\b|^Failed to compile\b|^\S+:\d+:\d+: (?:fatal )?error: |^\*\* [A-Z ]+ FAILED \*\*|^make(?:\[\d+\])?: \*\*\* |^BUILD FAILED\b|^npm (?:ERR!|error) code\b|\bELIFECYCLE\b|^FAILED \S+::/m;
+// What a passing test run beside another check never prints of its own
+const OTHER_FAILED = /^\S.*\berror TS\d+: |^Found [1-9]\d* errors?\b|^✖ \d+ problems? \((?!0 errors)/m;
+// Why a check failed, from the line that says it did: what came before may be anything the command printed
+function fromFailure(text: string, tested: boolean): string | null {
+  const marks = [OTHER_FAILED, ...(tested ? [] : [CHECK_FAILED, BUILD_FAILED])].map((mark) => text.search(mark)).filter((at) => at >= 0);
+  if (marks.length === 0) return tested ? null : reasonOf(text);
+  return reasonOf(text.slice(text.lastIndexOf('\n', Math.min(...marks)) + 1));
+}
+// The line that prints an exit code: "exit 2", "rc=1", or the word the command puts before its `$?`
+function exitLine(command: string): RegExp {
+  const words = [...command.matchAll(/([A-Za-z_][\w-]+)[^\w$\n]{0,3}\$(?:\?|\{?PIPESTATUS|\{?pipestatus)/g)].map((match) => match[1]!).filter((word) => word !== 'echo' && word !== 'printf');
+  return new RegExp(`^\\W*(?:(?:[\\w ]*\\b)?(?:exit(?:ed)?(?: ?code| ?status)?|rc)${words.map((word) => `|${word}`).join('')})\\W*(\\d{1,3})\\W*$`, 'gim');
+}
 function printedExit(command: string, text: string): number | null {
   if (!printsExit(command)) return null;
-  const all = [...text.split('\n').map((line) => line.slice(0, 80)).join('\n').matchAll(new RegExp(PRINTED_EXIT.source, 'gim'))].map((match) => Number(match[1]));
+  const all = [...text.split('\n').map((line) => line.slice(0, 80)).join('\n').matchAll(exitLine(command))].map((match) => Number(match[1])).filter((code) => code < 256);
   return all.length === 0 ? null : (all.find((code) => code !== 0) ?? 0);
 }
 
 const EXITED = /^Exit code (\d+)\s*\n?/;
 const PIPE_CLOSED = '141'; // `… | head -1` under pipefail: the reader had enough
 const unsaid = (body: string, code: string | undefined) => (body.trim() === '' ? 'failed with no output' : code === undefined ? 'failed' : `ended with code ${code}`);
+// A test run whose tests passed and which failed all the same: a file that did not load, an error outside the tests
+function runFailed(text: string): string | null {
+  const files = [...text.matchAll(/^ *Test (?:Files|Suites):? +(?:(\d+) failed)?/gm)].at(-1)?.[1];
+  if (files !== undefined) return `${files} test ${files === '1' ? 'file' : 'files'} failed`;
+  const errors = /^ *Errors +([1-9]\d*) errors? *$/m.exec(text)?.[1];
+  return errors === undefined ? null : `${errors} ${errors === '1' ? 'error' : 'errors'} outside the tests`;
+}
 /** What a shell call's result says. `failed`: the engine marked the result an error. */
 export function readShell(command: string, text: string, failed: boolean): Reading {
   const steps = stepsOf(command);
@@ -219,15 +248,18 @@ export function readShell(command: string, text: string, failed: boolean): Readi
   const runs = steps.length > 0 && commandKind(command) !== 'read';
   const tests = runs ? testsOf(stripAnsi(body)) : null;
   if (tests !== null && tests.failed > 0) return { tests, reason: `${tests.failed} ${tests.failed === 1 ? 'test' : 'tests'} failed` };
+  const broken = runs ? runFailed(stripAnsi(body)) : null;
+  if (broken !== null) return { reason: broken };
   const fine = failed && (code === PIPE_CLOSED || (code === '1' && endsAsking(command) && !tellsWhy(lastLine(body))));
   if (failed && !fine) return { reason: reasonOf(body) ?? unsaid(body, code) };
   const stopped = runs ? gitFailure(steps, body) : null;
   if (stopped !== null) return { reason: stopped };
   const own = !runs || (!fine && exitIsItsOwn(command));
   const printed = own ? null : printedExit(command, body);
-  const checks = commandKind(command) === 'check';
-  if (!own && tests === null && ((printed !== null && printed !== 0) || (printed === null && checks && CHECK_FAILED.test(stripAnsi(body))))) return { reason: reasonOf(body.replace(PRINTED_EXIT, '')) ?? unsaid(body, printed === null ? undefined : String(printed)) };
-  const landed = runs ? landedOf(steps, stripAnsi(body)) : null;
+  const checks = subjectsOf(command).filter((subject) => subject.kind === 'check').length;
+  const failing = (plain: string) => (tests === null ? CHECK_FAILED.test(plain) || BUILD_FAILED.test(plain) : checks > 1 && OTHER_FAILED.test(plain));
+  if (!own && (printed === null ? checks > 0 && failing(stripAnsi(body)) : printed !== 0)) return { reason: fromFailure(stripAnsi(body).replace(exitLine(command), ''), tests !== null) ?? unsaid(body, printed === null ? undefined : String(printed)) };
+  const landed = runs ? landedOf(steps, failed ? new Set() : provenSteps(command), stripAnsi(body)) : null;
   return { ...(fine && { fine }), ...(tests !== null && { tests }), ...(landed !== null && { landed }), ...(!own && tests === null && landed === null && printed !== 0 && { hidden: true as const }) };
 }
 // `ls` of what is not there has answered; any other word of trouble is one

@@ -6,6 +6,7 @@ import { stoppedMember } from './classify';
 import { doing } from './inflect';
 import { livesOn } from './outcome';
 import type { Cell, CellId, RowId, TurnOutcome } from './rows';
+import { subjectsOf } from './shell';
 import { factsOf, failedCall, LONG_LINE_MS, lowerFirst, rankOf, standingFailure, testsFact, textOf, withoutTool, wordsOfCall, type Fact, type LinePiece } from './told';
 
 export interface RunWords { pieces: LinePiece[]; facts: Fact[]; failure?: CellId /* the call its red words are about */ }
@@ -28,14 +29,13 @@ function unitsOf(cells: readonly Cell[], peers: readonly string[], tried: boolea
   const said = new Map<string, Unit>();
   for (const cell of cells) {
     const rank = cell.status === 'stopped' ? 4 : rankOf(cell);
-    const pieces = wordsOfCall(cell, peers, tried);
     const key = cell.status === 'stopped' ? null : fileKey(cell);
     const made = files.get('create');
     const kind = key === 'update' && made !== undefined && cell.paths.every((path) => made.paths.has(path)) ? 'create' : key; // a file made here and written on is made, once
     if (kind !== null) {
       const known = files.get(kind);
       if (known === undefined) {
-        const unit: Unit = { rank, pieces, calls: 1 };
+        const unit: Unit = { rank, pieces: wordsOfCall(cell, peers, tried), calls: 1 };
         files.set(kind, { unit, paths: new Set(cell.paths) });
         units.push(unit);
         continue;
@@ -45,9 +45,10 @@ function unitsOf(cells: readonly Cell[], peers: readonly string[], tried: boolea
       for (const path of fresh) known.paths.add(path);
       if (fresh.length === 0) continue;
       const verb = known.unit.pieces[0]!;
-      known.unit.pieces = known.paths.size === 2 ? [...known.unit.pieces, plain(' and '), pieces.at(-1)!] : [verb, plain(` ${known.paths.size} files`)];
+      known.unit.pieces = known.paths.size === 2 ? [...known.unit.pieces, plain(' and '), wordsOfCall(cell, peers, tried).at(-1)!] : [verb, plain(` ${known.paths.size} files`)];
       continue;
     }
+    const pieces = wordsOfCall(cell, peers, tried);
     // said once, its repeats are left to the count of steps: "Ran a command · 8 steps"
     if (!said.has(textOf(pieces))) {
       const unit: Unit = { rank, pieces, calls: 1 };
@@ -113,11 +114,12 @@ export function turnOutcome(cells: readonly Cell[], others: readonly OtherFailur
     const url = landed.url ?? pulls.get(landed.name)?.url;
     pulls.set(landed.name, { name: landed.name, state: landed.kind === 'merge' ? 'merged' : 'open', ...(url !== undefined && { url }) });
   }
+  const aboutOf = ({ detail }: Cell) => (detail.kind === 'shell' ? subjectsOf(detail.command).map(({ where, what, over, narrowed }) => [where, what, ...over, ...narrowed].join(' ')).join('\n') || detail.command : '');
   const failed = new Map<string, OtherFailure>();
   const standing = cells.filter(standingFailure);
   for (const cell of [...standing.filter((one) => rankOf(one) < 2), ...standing.filter((one) => rankOf(one) >= 2)]) {
     const words = failureWords(cell);
-    failed.set(words, { cell: cell.id, words, reason: cell.error ?? null }); // the same words again: the latest call
+    failed.set(`${words}\u0000${aboutOf(cell)}`, { cell: cell.id, words, reason: cell.error ?? null }); // the same call again: the latest
   }
   for (const one of others) failed.set(one.words, one);
   return { ...(tests !== undefined && tests.failed === 0 && { tests }), pulls: [...pulls.values()], failed: [...failed.values()] };

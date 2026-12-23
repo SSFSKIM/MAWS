@@ -428,6 +428,7 @@ function readResult(use: Event<'tool.use'>, result: Event<'tool.result'>): Readi
 const KILLED = new Set(['130', '137', '143']);
 const STANDS_BY = /^(?:watch|wait|monitor|keep|poll|follow|tail|serve|hold)$/;
 function endedInBackground(use: Event<'tool.use'>, end: TaskEnd): { reason?: string; ended?: string } {
+  if (end.outcome === 'stopped') return { ended: 'stopped' };
   if (end.outcome !== 'failed') return {};
   const found = /\bcode (\d+)/.exec(end.summary)?.[1];
   if (found !== undefined && KILLED.has(found)) return { ended: 'stopped' };
@@ -551,7 +552,10 @@ export function cellOf(rec: ToolRecord, turn: TurnContext, expanded: boolean, di
   const sentAway = result !== null && !result.isError && result.denial === null && (rec.moved === true || use.toolName === 'Monitor' || input.run_in_background === true || typeof record(result.structured).backgroundTaskId === 'string');
   const later = sentAway && rec.ended !== undefined ? endedInBackground(use, rec.ended) : {};
   const error = !ran || use.toolName === MAWS_TOOL_USE.show_pane ? undefined : (status === 'error' ? errorOf(rec) : undefined) ?? reading.reason ?? later.reason;
-  const outcome: Reading = { ...reading, ...(later.ended !== undefined && { ended: later.ended }) };
+  // one the session's process left running when it ended was stopped with it, as a call the engine moved there reads
+  const left = sentAway && rec.exited === true && !rec.backgroundDone && rec.ended === undefined && rec.moved !== true;
+  const ended = left ? 'stopped' : later.ended;
+  const outcome: Reading = { ...reading, ...(ended !== undefined && { ended }) };
   delete outcome.reason;
   const away = displayStatus === undefined && sentAway && rec.moved !== true && !rec.backgroundDone && rec.ended === undefined && rec.exited !== true;
   const blocked = classification.denial?.kind === 'automode-blocked' ? blockedCallOf(use.toolName, use.input) : null; // UX wave U1c (Design 3)

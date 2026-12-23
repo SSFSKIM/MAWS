@@ -113,6 +113,7 @@ function Pages({ cell, listing }: { cell: Cell; listing: Extract<Listing, { kind
 const Notes = ({ lines }: { lines: readonly string[] }) => (lines.length === 0 ? null : <p className="transcript-list-foot">{lines.join('\n')}</p>);
 
 export function ListingDetail({ cell, listing }: { cell: Cell; listing: Listing }) {
+  const live = useActions().known !== undefined; // a mount that knows no session draws every mark as it was listed
   switch (listing.kind) {
     case 'sessions': case 'found': {
       const sessions = listing.kind === 'sessions' ? listing.sessions : listing.found;
@@ -130,7 +131,7 @@ export function ListingDetail({ cell, listing }: { cell: Cell; listing: Listing 
             </>
           )}
           <Notes lines={listing.rest} />
-          {sessions.length > 0 && <p className="transcript-list-foot">{LISTING.listed(whenWords(made), wasToday(made))}</p>}
+          {sessions.length > 0 && <p className="transcript-list-foot">{LISTING.listed(whenWords(made), wasToday(made), live)}</p>}
         </div>
       );
     }

@@ -661,13 +661,13 @@ export const LISTING = {
   here: 'This Mac', hasProject: (project: string | null) => `${project ?? 'this project'} is here`,
   sessions: (working: number, open: number) => `${plural(working, 'session')} working, ${open} open`,
   offline: 'Offline', offlineSince: (when: string) => `Offline since ${when}`, retired: 'no longer in use',
-  listed: (when: string, today: boolean) => `Listed ${today ? 'at ' : ''}${when}. The marks show each session as it is now.`,
+  listed: (when: string, today: boolean, live: boolean) => `Listed ${today ? 'at ' : ''}${when}.${live ? ' The marks of sessions this app knows are live.' : ''}`,
   more: (n: number) => `${n} more`, fewer: 'Show fewer',
   kept: (branch: string | null) => (branch === null ? 'Its work is kept.' : `Its work is kept on ${branch}.`), notKept: 'Its folder was removed.',
 } as const;
 // Whether a message got there, said only where it did not or cannot be told
 export const MESSAGE = {
-  sending: 'sending', failed: 'not delivered', notStarted: 'not started', unsure: 'not confirmed', held: 'held', unanswered: 'the call was never answered',
+  sending: 'sending', failed: 'not delivered', notStarted: 'not started', unsure: 'not confirmed', held: 'held', sentLater: 'sent later', startedLater: 'started later', unanswered: 'the call was never answered',
   openNamed: (name: string) => `Open ${name}`, open: 'Show the whole message', both: 'both working', all: 'all working',
   later: (minutes: number) => (minutes < 60 ? `${minutes} min later` : `${Math.floor(minutes / 60)} h later`),
 } as const;

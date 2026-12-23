@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { doing, past } from './inflect';
 import { readShell, reasonOf, testsOf } from './outcome';
-import { answersNone, commandKind, covers, endsAsking, exitIsItsOwn, subjectOf } from './shell';
+import { answersNone, commandKind, covers, endsAsking, exitIsItsOwn, subjectsOf } from './shell';
 
 describe('a description in the past and in progress', () => {
   it.each([
@@ -30,7 +30,7 @@ describe('what a command does', () => {
   it.each([
     ['cat src/a.ts | head -20', 'read'], ['git status --short && git log -3', 'read'], ['npm run typecheck 2>&1 | tail -5', 'check'], ['cd app && npm test', 'check'],
     ['git add -A && git commit -m "Keep rows; fix dates"', 'change'], ['sed -i "" s/a/b/ x.ts', 'change'], ['sed -n 1,20p x.ts', 'read'], ['node scripts/seed.mjs', 'other'],
-    ['cat > notes.txt <<\'EOF\'\ngit push\nEOF', 'read'], ['FOO=1 time npx vitest run', 'check'], ['', 'other'],
+    ['cat > notes.txt <<\'EOF\'\ngit push\nEOF', 'change'], ['rg x src > /tmp/out.txt 2>/dev/null; cat a 2>&1 >/dev/null', 'read'], ['npm test | tee run.log', 'check'], ['git -C ../app status', 'read'], ['git worktree add ../b', 'change'], ['git branch -a', 'read'], ['gh api -X DELETE repos/acme/app/labels/x', 'change'], ['FOO=1 time npx vitest run', 'check'], ['', 'other'],
   ])('%s', (command, kind) => expect(commandKind(command)).toBe(kind));
 
   it('takes an empty search and a comparison as answers, alone or at the end of a pipe', () => {
@@ -50,7 +50,7 @@ describe('what a command does', () => {
   });
 
   it('answers a failed check with the same check, or one over more', () => {
-    const answers = (later: string, earlier: string) => covers(subjectOf(later)!, subjectOf(earlier)!);
+    const answers = (later: string, earlier: string) => covers(subjectsOf(later)[0]!, subjectsOf(earlier)[0]!);
     expect(answers('npm run typecheck', 'npm run typecheck -- --pretty')).toBe(true);
     expect(answers('npx vitest run', 'npx vitest run src/rows.test.ts')).toBe(true);
     expect(answers('npx vitest run src/other.test.ts', 'npx vitest run src/rows.test.ts')).toBe(false);
@@ -59,7 +59,13 @@ describe('what a command does', () => {
     expect(answers('npm run lint', 'npm run typecheck')).toBe(false);
     expect(answers('cd b && npm test', 'cd a && npm test')).toBe(false);
     expect(answers('git push --force origin main', 'git push origin main')).toBe(false);
-    expect(subjectOf('git push --dry-run origin main')).toBeNull();
+    expect(subjectsOf('git push --dry-run origin main')).toEqual([]);
+    expect(answers('npx vitest run a.test.ts', 'npx vitest run a.test.ts b.test.ts')).toBe(false);
+    expect(answers('npx vitest run b.test.ts a.test.ts', 'pnpm exec vitest run a.test.ts --reporter dot')).toBe(true);
+    expect(answers('make check', 'make check lint')).toBe(false);
+    expect(answers('npx vitest run --changed', 'npx vitest run')).toBe(false);
+    expect(answers('npx playwright test --shard=1/4', 'npx playwright test')).toBe(false);
+    expect(answers('npx vitest run', 'npx vitest run --config e2e.config.ts')).toBe(false);
   });
 
   it('knows when another step took the exit code', () => {
@@ -67,6 +73,9 @@ describe('what a command does', () => {
     expect(exitIsItsOwn('npm test | tail -3')).toBe(false);
     expect(exitIsItsOwn('set -o pipefail; npm test | tail -3')).toBe(true);
     expect(exitIsItsOwn('npm test; echo done')).toBe(false);
+    expect(exitIsItsOwn('npm run typecheck; npm test')).toBe(false);
+    expect(exitIsItsOwn('cd app || exit 1; npm test')).toBe(true);
+    expect(exitIsItsOwn('npm test || true')).toBe(false);
   });
 });
 
@@ -114,6 +123,15 @@ describe('a test run', () => {
 describe('a shell call', () => {
   it('fails by its tests whatever its exit code, and never by a search that found nothing', () => {
     expect(readShell('npm test | tail -3', ' Tests  2 failed | 410 passed (412)', false)).toEqual({ tests: { passed: 410, failed: 2 }, reason: '2 tests failed' });
+    const loaded = ' Test Files  1 failed | 3 passed (4)\n      Tests  20 passed (20)';
+    expect(readShell('npm test 2>&1 | tail -5', loaded, false)).toEqual({ reason: '1 test file failed' });
+    expect(readShell('npm test 2>&1 | tail; echo "exit ${PIPESTATUS[0]}"', ' Tests  20 passed (20)\nexit 1', false).reason).toBe('ended with code 1');
+    expect(readShell('npx vitest run | tail -3; npx tsc --noEmit | tail', ' Tests  20 passed (20)\na.ts(1,2): error TS2322: Type "x" is not assignable.', false).reason).toBe('Type "x" is not assignable');
+    expect(readShell('cat a.ts; npx tsc --noEmit | tail -3; tail -2 run.log', '.catch((error: unknown) => show(error))\na.ts(1,2): error TS2322: Type "x" is not assignable.', false).reason).toBe('Type "x" is not assignable');
+    for (const said of ['error during build:', '✗ Build failed in 812ms', 'Failed to compile.', '/x/A.swift:3:5: error: no such module', '** BUILD FAILED **', 'make: *** [build] Error 2'])
+      expect(readShell('npm run build 2>&1 | tail -5', `bundling\n${said}`, false).reason, said).toBeDefined();
+    expect(readShell('curl -s -w "HTTP status %{http_code}\\n" localhost; echo "exit $?"', 'HTTP status 200\nexit 0', false).reason).toBeUndefined();
+    expect(readShell('npm run seed; echo "status: $?"', 'rows\nstatus: 3', false).reason).toBeDefined();
     expect(readShell('rg dates src', 'Exit code 1', true)).toEqual({ none: 'no matches' });
     expect(readShell('rg dates src', 'Exit code 2\nrg: src: No such file or directory', true).reason).toContain('No such file');
     expect(readShell('npm run typecheck 2>&1 | tail -2', 'a.ts(1,2): error TS2322: Type "x" is not assignable.', false).reason).toBe('Type "x" is not assignable');
@@ -137,11 +155,14 @@ describe('a shell call', () => {
     expect(readShell("task assign-human --class account --title 'Renew the certificate' --body-file - <<'EOF'\nsteps\nEOF", 't12 blocking "Renew the certificate"', false).landed).toEqual({ kind: 'task', label: 'Put a task on your board:', name: 'Renew the certificate', task: 't12' });
     expect(readShell("task assign-human --class account --title 'Renew the certificate' | tail -1", 'the board is off', false).landed).toBeUndefined();
     expect(readShell('gh pr merge 9', '✓ Merged pull request acme/app#9 (Keep rows)', false).landed).toEqual({ kind: 'merge', label: 'Merged pull request', name: '#9', url: 'https://github.com/acme/app/pull/9' });
+    expect(readShell('gh pr create --fill 2>/dev/null || gh pr view --json url --jq .url', 'https://github.com/acme/app/pull/9', false).landed).toBeUndefined();
+    expect(readShell('git pull --rebase && git push', '   1a2b3c4d..5e6f7a8b  main       -> origin/main\nEverything up-to-date', false).landed).toBeUndefined();
     expect(readShell('git push origin main', 'To x\n   1a2b3c4d..5e6f7a8b  main -> main', false).landed).toEqual({ kind: 'push', label: 'Pushed', name: 'main' });
   });
   it('reads a push git refused behind a pipe as a failure, unless a later one went through', () => {
     const refused = ' ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs';
     expect(readShell('git push 2>&1 | tail -3', refused, false).reason).toBe('Push rejected: fetch first');
     expect(readShell('git push || (git pull --rebase && git push)', `${refused}\n   1a2b3c4d..5e6f7a8b  main -> main`, false).reason).toBeUndefined();
+    expect(readShell('git push 2>&1 | tail -5; git fetch origin', `${refused}\n   1a2b3c4d..5e6f7a8b  main       -> origin/main`, false).reason).toBe('Push rejected: fetch first');
   });
 });

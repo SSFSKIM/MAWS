@@ -160,6 +160,7 @@ export interface MemoEntry {
   uiVersion: number; // the ui's `global` when derived
   uiStamp: number; // the turn's own ui stamp when derived
   rows: Row[];
+  messages: Row[]; // its message rows, those a fold leaves out of `rows` included
   work: TurnWork;
   overlay?: { receipts: TranscriptUi['receipts']; spills: TranscriptUi['spills']; rows: Row[] }; // the reader state laid over `rows` (derive.ts)
   agents?: { read: AgentLookup | undefined }; // present when `rows` read the host's agent lookup: the one they read

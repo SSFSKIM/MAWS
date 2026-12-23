@@ -60,7 +60,7 @@ you: reviewer [0a1b2c3d]`);
       ['planner', 'reading the schema', 'macbook · feature-x · 3m', 'working'],
       ['builder', '', 'studio · main · 1h', 'idle'],
     ]);
-    expect(detail.textContent).toMatch(/Listed .*The marks show each session as it is now\./);
+    expect(detail.textContent).toMatch(/Listed .*The marks of sessions this app knows are live\./);
     expect(detail.textContent).not.toMatch(/[{}[\]"]|4f2a91c0/);
     fireEvent.click(within(lines[0]!).getByRole('button', { name: 'Message planner' }));
     expect(within(lines[0]!).getByRole('textbox')).toBeTruthy();
