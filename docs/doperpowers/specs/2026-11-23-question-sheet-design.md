@@ -84,6 +84,8 @@
 - [x] (2026-12-23) **The flip is turned back off, at the owner's word** ("Don't do it yet. Don't swap the default question tool yet."). It had been live in terminal sessions for about a day and never reached an installed app. doperpowers #970 (`9d44d0a44`, sminos 1.132.3) and MAWS #1234 (master `b5120190e`) restore the defaults of before it. What it needed stays: the start choice's fixes and a call answered in either form (doperpowers #967, sminos 1.132.1; MAWS #1230), wire minor 87 and `mawsTools`. This unit's one open step is the flip, and it waits for the owner alone.
 - [x] (2026-12-23) **An answer delivered twice, found by the closing live run and fixed** (doperpowers #971, sminos 1.132.4). An answer a subagent read inside a tool call was also given to the main conversation when the subagent ended. The engine stores a send to an agent as a user row where it runs the agent again, and as a `queued_command` attachment where the agent is inside a call; the landing search of §6 took the first alone since C8.
 - [x] (2026-12-22) **Private sessions sync like any other.** The owner reversed F3's exception ("Sync everything"; the store design's decision record). §2.3, §7, §8.4, Acceptance 15 and 21, X2 and X6 here, and sections 6 and 7 of C6's composite, no longer except them on the hosted store's road. Until H9 the older phone road still does: a private session has no card there.
+- [x] (2026-12-23) **When an agent asks, ruled again by the owner:** only when blocked on a decision that is really theirs, as the old tool says (§2.4). The wording and its evals: doperpowers #979 (sminos 1.134.1). On Opus 5.6 at medium effort both gates of Acceptance 14 pass, and every real decision was still asked (48 of 48 matters). A choice with a conventional default was asked about in 8 of 12 runs, against 12 of 12 under the wording before: fewer, not none. About US$58 at list price.
+- [x] (2026-12-23) **The recomposition's evidence is complete** but for the flip (Outcomes). The two scenes the redesign of the app touches (#1205), the page's and 17, pass on it too (MAWS `2f30268ccb`).
 - [ ] Children: see the Tracking Map.
 
 ## Terms
@@ -206,9 +208,11 @@ The rest is advisory. The copy is the plugin's command's, made in the step, and 
 
 #### 2.4 What the description asks of the agent
 
-Three things, each because one of the observed problems is behavioural and no mechanism fixes it: ask when a question comes up, then keep working; revise a question you asked instead of asking a second one that overrides it; and put in `context` and `references` what a reader who sees only the card needs to judge it, marking an option `recommended` when you have a recommendation.
+Three things, each because one of the observed problems is behavioural and no mechanism fixes it: ask only when blocked on a decision that is genuinely the human's to make, and then at once, and keep working; revise a question you asked instead of asking a second one that overrides it; and put in `context` and `references` what a reader who sees only the card needs to judge it, marking an option `recommended` when you have a recommendation.
 
-"When a question comes up" is the owner's ruling of 2026-11-23. It was made on C1's smoke run, in which agents told only to put every question in one call asked in the last response or two of their turn. C1's baseline then showed that was mostly the test's simulated shell, whose inconsistencies the agents spent their turns on: on a consistent session the earlier wording asks 2 to 4 responses after a question arises, and this wording asks no sooner. What it does change is what follows the call: the agent kept working after asking in 11 of 40 runs, against 3 of 40. On revising and on the cards the two wordings are equal. Shown this, the owner kept the ruling and shortened it (2026-11-23): "ask when a question comes up, then keep working", with no further eval for a change this small. The sentence on batching went with it: a call takes twenty entries, and in the baseline every run that asked put its questions in one call under either wording.
+**When to ask is the owner's ruling of 2026-12-23:** "I'd keep what old tool says 'ask only when blocked on a decision that is really yours.'" The description takes the old tool's sentences: a decision the agent cannot resolve from the request, the code or sensible defaults, whose answer changes what it does next; for a choice with a conventional default, or a fact it can verify, it picks the obvious option, says so and goes on. It replaces the sentence below, whose timing it keeps: such a decision is asked when it comes up, and the agent keeps working.
+
+"When a question comes up" was the owner's ruling of 2026-11-23. It was made on C1's smoke run, in which agents told only to put every question in one call asked in the last response or two of their turn. C1's baseline then showed that was mostly the test's simulated shell, whose inconsistencies the agents spent their turns on: on a consistent session the earlier wording asks 2 to 4 responses after a question arises, and this wording asks no sooner. What it does change is what follows the call: the agent kept working after asking in 11 of 40 runs, against 3 of 40. On revising and on the cards the two wordings are equal. Shown this, the owner kept the ruling and shortened it (2026-11-23): "ask when a question comes up, then keep working", with no further eval for a change this small. The sentence on batching went with it: a call takes twenty entries, and in the baseline every run that asked put its questions in one call under either wording.
 
 It does not ask the agent to withdraw a question the human's message has already answered: the human dismisses it (the owner's ruling, 2026-11-23: the agent's context is not spent on tending the sheet).
 
@@ -821,4 +825,29 @@ Tickets are on MAWS's board, children of #600; C8's and C10's are on doperpowers
 
 ## Outcomes & Retrospective
 
-Pending — written at finish.
+*(2026-12-23. Everything is built and checked; the unit stays open for one step, the flip, which waits for the owner's word. Acceptance 12's first clause and 13 hold only with it on; both were seen while it was.)*
+
+**What someone can do now, having opted in.** What the Purpose describes, in the terminal, the MAWS app and the local page, with recordings and live HTML since C9. A terminal session opts in with `SMINOS_QUESTION_SHEET=1`, a MAWS-run one with the question tool "Default".
+
+**The parent's acceptance.** Each item was mapped to the strongest evidence a child left, and what no child had seen was run on the current code (2026-12-22 and 2026-12-23, the second Mac, engines 2.1.355 and 2.1.357, about US$0.28; doperpowers #977, MAWS #1238):
+
+- *Seen for the first time:* a released MAWS-run session answered from the local page, started once and given each answer once, with "from <agent>" on the page's card and the app's (7, 8); a typed `/fork` with questions open, whose copy starts empty, is told so and asks under the next free id (17); a press put minutes late, whose age the agent reads from the press (22).
+- *Run again after the changes since November:* every scene of the MAWS-run rig, in parts over several commits and never whole on one, with the page's scene and scene 17 once more after the app's redesign (#1205); and the terminal check. Since sminos 1.133 changed the daemon and bridge beneath the sheet, its cases for rendering, a subset, a note, a dismissal, compaction, a stopped session, the import, a launch with no surface and one over ssh passed again on 1.134.1 with engine 2.1.357 (28 checks of 28), and the two on subagents on 1.133.1. Not run on 1.133 or later: `many`, `revise`, `withdraw`, `two-surfaces` and `fork`, last passed on 1.132.1, and the cases on moves, forks near a move, resumes, nested agents and the HTML preview, last passed on 1.132.4.
+- *Held by gated suites on seeded records and not seen live:* the frame host's refusals (11), old `ask` rows (12), an accepted answer that reads not delivered (20), and the seals and other surfaces of 21. An outstanding `ask` adopted by a new host (12) is held with a stand-in engine.
+- *Elsewhere:* 10's phone part is deferred by the owner; 21's sentence on the hosted page goes to the hosted store's own recomposition.
+
+**The review of the whole** (high, 2026-12-22) and the closing run found four faults that no child's checks had, all in the seams between children, and all are fixed (doperpowers #967 and #971):
+
+- a session on today's tool, moved to the background with a question open, lost sight of the question (C7 with C8);
+- a successor that never adopted its record, resumed in MAWS, did not look for the move (C5 with C8);
+- a `/resume` inside a running process kept the tool chosen for the session before it (C2, seen only once the sheet was the default);
+- an answer a subagent read inside a tool call was also given to the main conversation (C8 with C5: C8 made delivery rest on the agent's transcript and measured only one of the two rows the engine writes, and C5's rig, whose scene 11 shows it at once, was not run again after C8).
+
+**What to take from it.**
+
+- *Rerun an earlier child's live check when a later child changes what it checked.* The fourth fault stood for three weeks behind a check that already existed. A gated suite on a seeded record repeats its author's belief about what the engine writes.
+- *A default is a release.* The flip was landed on the roadmap's approval of a month before, while the owner had answered "not yet" on using the sheet daily. It was switched off again within a day at their word. A step that changes what the owner meets every day is asked for again when it is due.
+- *What the tool tells an agent to do is as much the product as its mechanism.* The owner's question on what the tool costs and adds found that it had dropped the old tool's rule on when to ask, a trade no child had put to them as one. Its measured size: about 1,670 tokens against about 1,350.
+- *Engine updates outrun a hand-run probe.* Recordings went off with 2.1.357 a day after 2.1.355 was cleared (MAWS #1224).
+
+**Open:** the flip (C7, MAWS #872). Logged and shipped: a copy prompted through its bridge learns one request late that its sheet is empty; a session begun on today's tool and resumed under the sheet is still offered today's form, so its model never sees `context`, `references`, revise or withdraw; one mix of versions at a `/background` (MAWS #989).

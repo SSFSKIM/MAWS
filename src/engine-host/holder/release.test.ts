@@ -16,7 +16,7 @@ import { MemorySessionStateStore } from '../store/memory-session-state-store';
 import { endableClientRef } from '@shared/ipc/client'; // perf-under-load M14
 import { FakeObserver } from './fake-observer';
 import { Gate } from './gate';
-import type { ReleaseTarget, ReleaseVerdict } from '../release-gate'; // MAWS #974
+import { releaseGate, type ReleaseCause, type ReleaseTarget, type ReleaseVerdict } from '../release-gate'; // MAWS #974
 import { adoptedSminosHome, type AdoptedEngine, type AdoptedHome } from '../adopted-home'; // MAWS #1131
 
 const IDLE_MS = 300;
@@ -57,7 +57,7 @@ const until = async (check: () => boolean, what: string, ms = 3_000) => {
 };
 const proc = (pid: number, ppid: number, command: string, stat = 'S') => `${pid} ${ppid} 1024 ${stat} ${command}`;
 
-async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number; releaseAsk?: (target: ReleaseTarget) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void; adopted?: boolean /* MAWS #974: an adopted launch whose arguments name no sminos home */; adoptedHome?: (engine: AdoptedEngine) => Promise<AdoptedHome> /* MAWS #1131 */ } = {}) {
+async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number; releaseAsk?: (target: ReleaseTarget, cause: ReleaseCause) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void; adopted?: boolean /* MAWS #974: an adopted launch whose arguments name no sminos home */; adoptedHome?: (engine: AdoptedEngine) => Promise<AdoptedHome> /* MAWS #1131 */ } = {}) {
   const logs: string[] = [];
   const table = new ProcessTable({ ps: opts.ps ?? (async () => tree.join('\n')), psSync: opts.psSync, sampleMs: 60_000, gate, log: (line) => void logs.push(line), ...(opts.attentionGraceMs !== undefined && { attentionGraceMs: opts.attentionGraceMs }), ...(opts.releaseAsk && { releaseAsk: opts.releaseAsk }), ...(opts.releaseEnd && { releaseEnd: opts.releaseEnd }), ...(opts.adoptedHome && { adoptedHome: opts.adoptedHome }) });
   tables.push(table);
@@ -672,6 +672,23 @@ describe('the idle release asks sminos first', () => {
     expect(asked[0]).toMatchObject({ appSessionId: 'a', engineSessionId: engineIdOf(s.a!) });
   });
 
+  it('a session sminos still lists a message for stays running past its idle times, and is released once the message is off the listing', async () => {
+    const home = join(root, 'held');
+    mkdirSync(join(home, 'released'), { recursive: true });
+    const list = (held: object[]) => writeFileSync(join(home, 'released', 'held.json'), JSON.stringify({ v: 1, held }));
+    const called: string[] = [];
+    const { table, s, logs } = await rows(['a'], { releaseAsk: releaseGate({ locate: async () => ({ path: '/bin/sminos', env: { SMINOS_HOME: home } }), call: async (_cli, session) => (called.push(session), 'done') }) });
+    list([{ session: engineIdOf(s.a!), project: 'p-1', key: 'peer:1', kind: 'say', owed: '2026-12-23T16:21:46.300Z' }]);
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    const kept = () => logs.filter((line) => line === 'idle release of a: kept running: sminos still holds 1 message for it').length;
+    await until(() => kept() === 2, 'kept at two idle dues', IDLE_MS * 4);
+    expect(called).toEqual([]);
+    expect(releasing(s.a!)).toBe(false);
+    list([]);
+    await until(() => releasing(s.a!), 'its release once nothing waits', IDLE_MS * 4);
+    expect(called).toEqual([engineIdOf(s.a!)]);
+  });
+
   it('one it accepts hands the row to its reap, which signals it', async () => {
     const asked: ReleaseTarget[] = [];
     const { table, s } = await rows(['a'], { releaseAsk: async (target) => (asked.push(target), MARKED) });
@@ -908,6 +925,42 @@ describe('the idle release asks sminos first', () => {
 
 // MAWS #974 (DL-57): the budget's stop marks the session with sminos first, and stops whatever the answer
 describe('the budget release marks the session with sminos first', () => {
+  it('a pick that shared an idle ask kept for a held message asks for the mark itself, and stops the session marked', async () => {
+    const asked: ReleaseCause[] = [];
+    let keep!: (verdict: ReleaseVerdict) => void;
+    const { table, s, logs } = await rows(['a'], { releaseAsk: (_target, cause) => (asked.push(cause), cause === 'idle' ? new Promise((resolve) => (keep = resolve)) : Promise.resolve(MARKED)) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => asked.length === 1, 'the idle ask');
+    tree = [proc(ENGINE, 1, 'claude')];
+    table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });
+    await table.sampleMemory();
+    await table.sampleMemory();
+    expect(table.budgetState().releasing).toBe('a');
+    keep({ stop: false, marked: false, answered: false, why: 'sminos still holds 1 message for it', awaiting: true });
+    await until(() => releasing(s.a!), 'the budget release');
+    expect(asked).toEqual(['idle', 'budget']);
+    expect(logs.filter((line) => line.includes('not marked with sminos'))).toEqual([]);
+  });
+
+  it('nor asks again for a row archived meanwhile: no mark is made after its end, and the budget is free to pick another', async () => {
+    const asked: ReleaseCause[] = [];
+    let keep!: (verdict: ReleaseVerdict) => void;
+    const { table, s } = await rows(['a'], { releaseAsk: (_target, cause) => (asked.push(cause), new Promise((resolve) => (keep = resolve))) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => asked.length === 1, 'the idle ask');
+    tree = [proc(ENGINE, 1, 'claude')];
+    table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });
+    await table.sampleMemory();
+    await table.sampleMemory();
+    expect(table.budgetState().releasing).toBe('a');
+    table.retired('a' as AppSessionId); // session.stop('archive'): the ask in flight, then the stop
+    void s.a!.session.stop('archive');
+    keep({ stop: false, marked: false, answered: false, why: 'sminos still holds 1 message for it', awaiting: true });
+    await until(() => table.budgetState().releasing === null, 'the pick given up');
+    expect(s.a!.session.lifecycle, 'before its exit').toBe('exiting');
+    expect(asked).toEqual(['idle']);
+  });
+
   async function overBudget(verdict: ReleaseVerdict | (() => Promise<ReleaseVerdict>)) {
     const asked: ReleaseTarget[] = [];
     const scene = await rows(['a'], { releaseAsk: (target) => (asked.push(target), typeof verdict === 'function' ? verdict() : Promise.resolve(verdict)) });
