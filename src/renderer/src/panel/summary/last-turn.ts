@@ -108,12 +108,20 @@ function activityOf(rows: readonly Row[]): string | null {
     if (row.kind === 'group') row.cells.forEach(take);
     else if (row.kind === 'cell') take(row);
   }
-  if (running !== null) return (running as Cell).label;
+  if (running !== null) return callWords(running);
   const last = rows.findLast((row) => row.kind !== 'divider');
   if (last?.kind === 'thinking' && last.live) return LAST_TURN_COPY.thinking;
   return last?.kind === 'assistant_text' && last.live ? LAST_TURN_COPY.writing : null;
 }
-export const LAST_TURN_COPY = { thinking: 'Thinking', writing: 'Writing' } as const;
+// A command by the description its caller gave it, else by itself without the time its row counts, which the card has.
+function callWords({ detail, label }: Cell): string {
+  if (detail.kind !== 'shell') return label;
+  const described = detail.description?.trim();
+  if (described) return described;
+  const [line = ''] = detail.command.trim().split('\n');
+  return line === '' ? label : LAST_TURN_COPY.running(line);
+}
+export const LAST_TURN_COPY = { thinking: 'Thinking', writing: 'Writing', running: (command: string) => `Running ${command}` } as const;
 
 const errorOf = (rows: readonly Row[]): string | null => {
   const row = rows.findLast((one): one is Extract<Row, { kind: 'error' }> => one.kind === 'error' && one.severity === 'error');
