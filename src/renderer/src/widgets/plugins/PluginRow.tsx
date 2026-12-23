@@ -20,6 +20,7 @@ import type { InstalledPlugin } from '@shared/ipc/schema/plugins';
 import { PLUGINS_SCOPES, type PluginsAction, type PluginsScope } from '@shared/plugins/cli';
 import { ItemImage } from '../../customize/image/ItemImage';
 import { KindWord } from '../../customize/KindWord';
+import { NarrowRow, useNarrowRow } from '../../customize/narrow';
 import { pluginSeedOf } from '../../customize/image/tile';
 import { LIBRARY as L } from '../copy';
 import { MORE, MoreIcon } from './icons';
@@ -127,6 +128,51 @@ export function PluginRow({ identity, now, iconUrl, onOpen, kindWord = false }: 
   const asking = useAsking(identity);
   const rowNote = useRowNote();
   const noted = noteWords.length > 0;
+  const narrow = useNarrowRow();
+  const fact = narrow ? '' : 'truncate text-ui-sm text-fg-muted'; // on the narrow row's line of facts, that line's own look
+  const image = <ItemImage kind="plugin" seed={pluginSeedOf(identity.id)} iconUrl={iconUrl} size="row" />;
+  const names = (
+    <>
+      <Tip content={identity.id} description={identity.id}>
+        <span tabIndex={0} className={`truncate font-medium text-fg ${FOCUSABLE_WORD}`}>
+          {name}
+        </span>
+      </Tip>
+      {isNew(updated, now) && (
+        <Tip content={L.newTooltip} description={L.newTooltip}>
+          <span tabIndex={0} className={`${BADGE} bg-accent-soft text-accent ${FOCUSABLE_WORD}`}>
+            {L.isNew}
+          </span>
+        </Tip>
+      )}
+    </>
+  );
+  const author = manifest?.author ? <span className={fact}>{L.by(manifest.author)}</span> : null;
+  const managedShown = managed && (
+    <Fact fact={managed.title} className={fact}>
+      {managed.text}
+    </Fact>
+  );
+  const under = (
+    <>
+      {target.errors.map((error, i) => (
+        <span key={`e${i}`} className="text-ui-sm text-danger [overflow-wrap:anywhere]">
+          {error}
+        </span>
+      ))}
+      <div className="text-ui-sm empty:hidden">
+        <OperationLine opKey={discovered ?? key} />
+      </div>
+    </>
+  );
+  // the word cut (G218, ruled): the version stays at rest at every width, Customize's narrow page included
+  const versionShown = version !== null && (
+    <span data-plugin-version className="relative shrink-0 text-ui-sm text-fg-muted tabular-nums">
+      {version}
+    </span>
+  );
+  const enable = <Switch checked={identity.enabledHere} label={L.enable(name)} disabled={busy} unavailable={actionable ? null : managedReason(identity, managed)} onClick={() => asking(identity.enabledHere ? 'disable' : 'enable')} />;
+  const menu = <span className="relative inline-flex shrink-0">{actionable ? <RowMenu identity={identity} name={name} busy={busy} /> : <span aria-hidden className="size-7" />}</span>;
   return (
     <li
       data-plugin-row={identity.id}
@@ -139,51 +185,34 @@ export function PluginRow({ identity, now, iconUrl, onOpen, kindWord = false }: 
       }}
     >
       <button type="button" data-row-open aria-label={L.view(name)} aria-describedby={noted ? rowNote.id : undefined} className="absolute inset-0 rounded-sm outline-accent -outline-offset-2 focus-visible:outline-2" />
-      <ItemImage kind="plugin" seed={pluginSeedOf(identity.id)} iconUrl={iconUrl} size="row" />
-      <div className="relative flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-2">
-          <Tip content={identity.id} description={identity.id}>
-            <span tabIndex={0} className={`truncate font-medium text-fg ${FOCUSABLE_WORD}`}>
-              {name}
-            </span>
-          </Tip>
-          {isNew(updated, now) && (
-            <Tip content={L.newTooltip} description={L.newTooltip}>
-              <span tabIndex={0} className={`${BADGE} bg-accent-soft text-accent ${FOCUSABLE_WORD}`}>
-                {L.isNew}
-              </span>
-            </Tip>
-          )}
-        </span>
-        {manifest?.author && <span className="truncate text-ui-sm text-fg-muted">{L.by(manifest.author)}</span>}
-        {managed && (
-          <Fact fact={managed.title} className="truncate text-ui-sm text-fg-muted">
-            {managed.text}
-          </Fact>
-        )}
-        {target.errors.map((error, i) => (
-          <span key={`e${i}`} className="text-ui-sm text-danger [overflow-wrap:anywhere]">
-            {error}
-          </span>
-        ))}
-        <div className="text-ui-sm empty:hidden">
-          <OperationLine opKey={discovered ?? key} />
-        </div>
-      </div>
+      {narrow ? (
+        <NarrowRow image={image} name={names} kind={kindWord && <KindWord kind="plugin" />} end={<>{enable}{menu}</>} facts={[versionShown, author, managedShown]}>
+          {under}
+        </NarrowRow>
+      ) : (
+        <>
+          {image}
+          <div className="relative flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex min-w-0 items-center gap-2">{names}</span>
+            {author}
+            {managedShown}
+            {under}
+          </div>
+        </>
+      )}
       {noted && (
         <RowNote note={rowNote} className="pl-14">
           {noteWords.join(' · ')}
         </RowNote>
       )}
-      {version !== null && (
-        // the word cut (G218, ruled): the version stays at rest at every width, Customize's narrow page included
-        <span data-plugin-version className="relative shrink-0 text-ui-sm text-fg-muted tabular-nums">
-          {version}
-        </span>
+      {!narrow && (
+        <>
+          {versionShown}
+          {kindWord && <KindWord kind="plugin" />}
+          {enable}
+          {menu}
+        </>
       )}
-      {kindWord && <KindWord kind="plugin" />}
-      <Switch checked={identity.enabledHere} label={L.enable(name)} disabled={busy} unavailable={actionable ? null : managedReason(identity, managed)} onClick={() => asking(identity.enabledHere ? 'disable' : 'enable')} />
-      <span className="relative inline-flex shrink-0">{actionable ? <RowMenu identity={identity} name={name} busy={busy} /> : <span aria-hidden className="size-7" />}</span>
     </li>
   );
 }
