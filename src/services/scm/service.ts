@@ -43,8 +43,8 @@ import type {
 } from '@shared/ipc/schema/scm';
 import { coversHome } from '@shared/machine/machine-home';
 import type { SpineView } from '@shared/spine/view';
-import { foundGone, goneFolder, managedWorktree, workingFolder } from '@shared/sessions/working-folder';
-import { admittedFolder } from '../files/allowlist';
+import { managedWorktree, workingFolder } from '@shared/sessions/working-folder';
+import { admittedFolder, goneCheckout } from '../files/allowlist';
 import { FILES_REFUSAL } from '../files/service';
 import { defaultRemote as defaultRemoteOf, remoteHeadBranch } from '../git/default-base';
 import type { MutateRun } from '../git/mutate';
@@ -354,9 +354,7 @@ export class ScmService {
   // branch the record keeps for the one that is gone. The disk is asked too: the record learns it at the session's next row.
   private async pullPlace(appSessionId: AppSessionId, guard?: FolderGuard): Promise<{ checkout: string | null; left: { branch: string | null } | null }> {
     const record = this.recordOf(appSessionId);
-    const { path } = workingFolder(record);
-    const missing = async () => path !== '' && (await realpath(path).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT'));
-    const gone = goneFolder(record) ?? ((await missing()) ? foundGone(record) : null);
+    const gone = await goneCheckout(record);
     if (gone === null) return { checkout: (await this.captureOf(record, guard)).checkout, left: null };
     const checkout = gone.runsIn ?? managedWorktree(gone.path)?.main ?? null; // null: nowhere left to ask from
     if (checkout !== null) await guard?.(checkout);

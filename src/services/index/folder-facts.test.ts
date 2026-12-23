@@ -227,6 +227,24 @@ describe("the record's two facts", () => {
       expect(workingFolder(upsert({ directory: at('repo'), newestCwd: at('repo/deleted') }))).toEqual({ path: at('repo'), cwd: at('repo'), launch: at('repo'), moved: false });
     });
 
+    it('is not: a session filed in a folder deleted inside a worktree that stands', () => {
+      const record = upsert({ directory: `${w1()}/deleted`, newestCwd: `${w1()}/deleted`, gitBranch: 'worktree-w1' });
+      expect(goneFolder(record)).toBeNull();
+      expect(workingFolder(record)).toEqual({ path: w1(), cwd: w1(), launch: w1(), moved: false });
+      expect(workingWorktree(record)).toEqual({ path: w1(), branch: 'worktree-w1' });
+    });
+
+    it('is not: a worktree made by hand deeper than the engine makes them, until it is removed', async () => {
+      const tree = await removed('deep/er', 'deeper');
+      const facts = { sessionId: sessionIdFor(++n), directory: at('repo'), newestCwd: tree.path };
+      const seen = (over: Partial<TranscriptSummary> = {}) => index.sessions.upsertFromSummary(summary({ ...facts, ...over })).record;
+      expect([goneFolder(seen()), workingFolder(seen()).path, workingBranch(seen())]).toEqual([null, tree.path, 'deeper']);
+      expect([goneFolder(seen({ newestCwd: `${tree.path}/deleted` })), workingFolder(seen()).path]).toEqual([null, tree.path]);
+      expect(index.sessions.refreshGoneFolders()).toBe(0);
+      await tree.remove();
+      expect(goneFolder(seen({ size: 200 }))).toMatchObject({ path: tree.path, branch: 'deeper', runsIn: at('repo') });
+    });
+
     it('is found at the next start for a session with no row since, once, and forgotten when the folder is there again', async () => {
       const [agent, filed] = [await removed('ended-a', 'ended-a'), await removed('ended-f', 'ended-f')];
       const by = index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(++n), directory: at('repo'), newestCwd: agent.path })).record;

@@ -653,6 +653,29 @@ describe("composer DOM under C5's dispatcher", () => {
     expect(invoked('git.watch')).toContainEqual({ directory: `${W1}/src`, shown: true }); // perf-under-load M19: shown, its host drawn
   });
 
+  // 2026-12-23 (that plan's Decision Log 26)
+  it('says before the first message where it runs once the worktree is gone, and goes on naming the worktree', async () => {
+    const W1 = '/work/app-a/.claude/worktrees/w1';
+    live(A, { record: { directory: '/work/app-a', holder: { kind: 'none' }, agentFolder: { checkout: W1, cwd: '', branch: 'feat/x', linked: true } } });
+    mount([{ index: 0, id: A }]);
+    const note = await waitFor(() => within(composerOf(0)).getByRole('note', { name: 'Where it runs' }));
+    expect(note.textContent).toContain('This worktree was removed. A message you send now runs in');
+    expect(note.textContent).toContain('/work/app-a.');
+    expect(within(composerOf(0)).getByRole('button', { name: `Location ${W1}` }).textContent).toContain('feat/x');
+    expect(invoked('git.watch')).toContainEqual({ directory: '/work/app-a', shown: true });
+  });
+
+  it('takes a folder deleted inside a checkout for no more than that: the checkout is asked itself', async () => {
+    live(A, { record: { directory: '/work/app-a', holder: { kind: 'none' }, agentFolder: { checkout: '/work/app-a', cwd: '/work/app-a/dist', branch: 'main', linked: false } } });
+    mount([{ index: 0, id: A }]);
+    await waitFor(() => expect(invoked('git.watch')).toContainEqual({ directory: '/work/app-a/dist', shown: true }));
+    await act(() => fake.fail('git.watch', "git rev-parse failed: cannot change to '/work/app-a/dist': No such file or directory"));
+    await waitFor(() => expect(invoked('git.watch')).toContainEqual({ directory: '/work/app-a', shown: true }));
+    expect(within(composerOf(0)).queryByRole('note', { name: 'Where it runs' })).toBeNull();
+    await act(() => fake.fail('git.watch', "git rev-parse failed: cannot change to '/work/app-a': No such file or directory"));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('note', { name: 'Where it runs' }).textContent).toContain('This folder is no longer there'));
+  });
+
   // P2-F wave S (S-chip; the sitting's A1.6): after a set_model on a live session the chip names the model asked for,
   // marked as the selector marks its row, until an init frame reports running it
   it('the model chip names a model asked for and not yet reported, marked setting…, until the engine reports it', async () => {

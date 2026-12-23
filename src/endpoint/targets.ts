@@ -731,9 +731,11 @@ export function withinBounds(bounds: readonly string[], real: string): boolean {
  * absolute path whose realpath is within the bounds of the session's record (`session.get`, read on the asker's
  * behalf). No record, no path, or a path that does not resolve: not within. 2026-11-06 (the desk track's round 3): and the
  * repository git would answer for at that path is no home's (`CheckoutBounds.reaches`), asked at each request, since a
- * root's own repository says nothing of a home's worktree checked out below it.
+ * root's own repository says nothing of a home's worktree checked out below it. 2026-12-23: `missing`, for a watch of the
+ * session's own working folder that is not there (a worktree removed since its last row): the call is answered as git
+ * answers it on that machine, and git is not run (calls.ts), so the window there learns what this one would.
  */
-export async function withinCheckout(input: unknown, appSessionId: string, placing: Placing, bounds: CheckoutBounds, name?: string): Promise<boolean> {
+export async function withinCheckout(input: unknown, appSessionId: string, placing: Placing, bounds: CheckoutBounds, name?: string): Promise<boolean | 'missing'> {
   const path = field(input, 'directory') ?? field(input, 'repoRoot');
   if (typeof path !== 'string' || !isAbsolute(path)) return false;
   // round 4: a worktree status's `path` names a place (the worktree whose state it reads), which is no home of the
@@ -746,8 +748,18 @@ export async function withinCheckout(input: unknown, appSessionId: string, placi
   const record = await placing.dispatch('machine', 'session.get', { appSessionId }).catch(() => null);
   if (record === null || !record.ok || record.value === null || typeof record.value !== 'object') return false;
   const [real, within] = await Promise.all([realpathOf(path), bounds.of(record.value, placing.dispatch)]);
+  if (real === null && name === 'git.watch' && ownFolder(record.value, path) && (await isMissing(path))) return 'missing';
   return real !== null && withinBounds(within.within, real) && (await bounds.reaches(real, placing.dispatch));
 }
+
+/** Whether `path` is the session's working folder or its agent's folder there, as its record names them. */
+function ownFolder(record: unknown, path: string): boolean {
+  if (!folderReadable(record)) return false;
+  const folder = workingFolder(record);
+  return path === folder.path || path === folder.cwd;
+}
+
+const isMissing = (path: string): Promise<boolean> => stat(path).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
 
 /**
  * A record's scm checkout, as the scm service reads it: the session's working folder (`workingFolder`, UX wave U8), of

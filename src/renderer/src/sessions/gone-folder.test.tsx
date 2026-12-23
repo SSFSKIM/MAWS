@@ -102,9 +102,9 @@ describe('Source control', () => {
   });
 
   it('lists the pull requests its engine reported, whatever branch is known', async () => {
-    show(byIndex({ pullRequests: [{ repository: 'o/r', number: 949, at: '2026-12-20T00:00:00.000Z' }], agentFolder: { checkout: W, cwd: '', branch: null, linked: true } }));
+    show(byIndex({ pullRequests: [{ repository: 'o/r', number: 12345, at: '2026-12-20T00:00:00.000Z' }], agentFolder: { checkout: W, cwd: '', branch: null, linked: true } }));
     open();
-    await waitFor(() => expect(screen.getByTestId('gone-pull').textContent).toMatch(/^PR #949/));
+    await waitFor(() => expect(screen.getByTestId('gone-pull').textContent).toMatch(/^PR #12345/));
     expect(main.callsOf('scm.pr.state')).toEqual([]);
   });
 

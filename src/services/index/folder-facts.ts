@@ -12,6 +12,7 @@
 // with the branch last known for it and an empty `cwd`, which says the folder is gone (`goneFolder`,
 // src/shared/sessions/working-folder.ts), and never the filed folder's in its place. For this alone the row as it was is
 // read too (`Before`): what named the checkout while it stood.
+import { dirname } from 'node:path';
 import type { SessionRecord } from '@shared/graph/session';
 import { branchName } from '@shared/sessions/branch';
 import { managedWorktree } from '@shared/sessions/working-folder';
@@ -80,12 +81,17 @@ export function folderColumns(summary: TranscriptSummary, home: Pick<Location, '
   const { directory: first, relocatedCwd: relocated, newestCwd: newest } = summary;
   if (newest === undefined) return NONE; // an older producer's summary
   const gone = (at: Checkout): FolderColumns['agent_folder'] => JSON.stringify({ checkout: at.checkout, cwd: '', branch: at.branch, linked: at.linked, ...stamp });
-  if (home.realpath === null || (home.worktreePath !== null && !standing(home.worktreePath, reads))) {
+  const folder = home.realpath ?? relocated ?? first;
+  if (folder === null || folder === '') return NONE;
+  if (home.realpath === null || (home.worktreePath !== null && standingAt(home.worktreePath, folder, reads) === null)) {
     // the folder the engine files the session under is gone: its rows' branch is that checkout's
-    const folder = home.worktreePath ?? relocated ?? first;
-    if (folder === null || folder === '') return NONE;
     const known = checkoutNamed(folder, before) ?? { checkout: folder, branch: null, linked: false };
-    return { launch_folder: null, agent_folder: gone({ ...known, branch: branchName(summary.gitBranch) ?? known.branch }) };
+    const branch = branchName(summary.gitBranch) ?? known.branch;
+    const root = known.linked ? standingAt(known.checkout, folder, reads) : null;
+    if (root === null) return { launch_folder: null, agent_folder: gone({ ...known, branch }) };
+    // a folder deleted inside a worktree that stands: the agent is in that worktree
+    const cwd = (newest === null ? null : reads.checkoutIn(root, newest))?.cwd ?? root;
+    return { launch_folder: JSON.stringify({ folder: root, ...stamp }), agent_folder: JSON.stringify({ checkout: root, cwd: within(root, cwd) ? cwd : root, branch, linked: true, ...stamp }) };
   }
   if (first === (relocated ?? first) && first === newest) return NONE; // one folder: nothing more is read
   const filed = home.worktreePath ?? home.realpath;
@@ -93,14 +99,15 @@ export function folderColumns(summary: TranscriptSummary, home: Pick<Location, '
   const launch = relocated !== null && relocated !== first ? launchOf(first, directory, reads) ?? filed : filed;
   const launch_folder = launch === filed ? null : JSON.stringify({ folder: launch, ...stamp });
   const known = newest === null ? null : worktreeNamed(newest, launch, before, reads);
-  if (known !== null && !standing(known.checkout, reads)) {
+  const root = known === null || newest === null ? null : standingAt(known.checkout, newest, reads);
+  if (known !== null && root === null) {
     return { launch_folder, agent_folder: gone({ ...known, branch: known.branch ?? branchLeft(summary, launch, reads) }) };
   }
   // Where the newest row names no checkout of the launch folder's repository (null, elsewhere, a deleted sub-folder), the
   // agent is taken to be in the filed folder's checkout (Decision Log 12): the filed folder itself, but for a home the
   // engine's `/cd` moved into a plain sub-folder of a checkout, whose checkout is that checkout's root, never the
   // sub-folder. A deleted folder inside a worktree that stands leaves the agent in that worktree.
-  const at = (newest === null ? null : reads.checkoutIn(launch, newest)) ?? (known === null ? null : reads.checkoutIn(launch, known.checkout)) ?? reads.checkoutIn(launch, directory);
+  const at = (newest === null ? null : reads.checkoutIn(launch, newest)) ?? (root === null ? null : reads.checkoutIn(launch, root)) ?? reads.checkoutIn(launch, directory);
   const agent =
     at === null || (at.checkout === filed && at.cwd === directory)
       ? null
@@ -143,17 +150,25 @@ function worktreeNamed(newest: string, launch: string, before: Before | null, re
   return there !== null && here !== null && there.commonDir === here.commonDir ? known : null;
 }
 
-// Whether a worktree still stands: its folder resolves, and git there answers for no other work tree. What is left of a
-// removed one (a folder some program made again) lies in the main checkout's, which would answer in its place.
-function standing(checkout: string, reads: FolderReads): boolean {
-  const real = reads.resolved(checkout);
-  return real !== null && (reads.repositoryAt(real)?.workTree ?? real) === real;
+// The root of the worktree that still stands around `folder`, at or below `checkout`; null when it is gone. The nearest of
+// the two's folders that is there is asked which work tree git finds: one at or below `checkout` stands (a worktree may lie
+// deeper than the place its path is known by), and one around it is the main checkout's, which would answer for what is left
+// of a removed worktree. A folder that is there in no repository stands as it is.
+function standingAt(checkout: string, folder: string, reads: FolderReads): string | null {
+  for (let at = folder; within(checkout, at); at = dirname(at)) {
+    const real = reads.resolved(at);
+    if (real === null) continue;
+    const top = reads.resolved(checkout) ?? checkout;
+    const workTree = reads.repositoryAt(real)?.workTree ?? top;
+    return within(top, workTree) ? workTree : null;
+  }
+  return null;
 }
 
-/** Whether a folder a row names is there, the worktree its path names still standing. */
+/** Whether a folder a row names is there, and the worktree its path names stands. */
 export function isThere(folder: string, reads: FolderReads): boolean {
   const managed = managedWorktree(folder);
-  return reads.resolved(folder) !== null && (managed === null || standing(managed.path, reads));
+  return reads.resolved(folder) !== null && (managed === null || standingAt(managed.path, folder, reads) !== null);
 }
 
 // The branch the rows name, for a removed worktree the index never read while it stood. The engine's worktree tool writes

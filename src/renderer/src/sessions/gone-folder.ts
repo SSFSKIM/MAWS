@@ -11,7 +11,9 @@ import type { ProjectRecord } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';
 import { branchName } from '@shared/sessions/branch';
 import { foundGone, goneFolder, managedWorktree, workingBranch, workingFolder, workingWorktree, type GoneFolder } from '@shared/sessions/working-folder';
-import { checkoutKey, machineFor } from '../ipc/machine';
+import { ipc } from '../ipc/client';
+import { checkoutKey } from '../ipc/machine';
+import { terminalMachine } from '../terminal/machine';
 import { entryOf, useGit } from '../stores/git';
 import { useSessions } from '../stores/sessions';
 
@@ -45,7 +47,7 @@ export interface Gone extends GoneFolder {
 // checkout no project names is not known to be there, so it is not offered.
 export function offerOf(gone: GoneFolder, record: Pick<SessionRecord, 'appId' | 'projectId'>, projects: ReadonlyMap<ProjectId, ProjectRecord>): Offer | null {
   const made = managedWorktree(gone.path)?.main;
-  const machine = machineOf(record.appId);
+  const machine = machineAt(record);
   const project =
     (record.projectId === null ? undefined : projects.get(record.projectId)) ??
     (made === undefined ? undefined : [...projects.values()].find((each) => each.directory === made && machineOf(each.id) === machine));
@@ -87,30 +89,42 @@ export const useGoneFolders = create<GoneStore>()((set) => ({
   take: (session, taken) => set((s) => ({ taken: withMember(s.taken, session, taken) })),
 }));
 
-const keyOf = (record: SessionRecord): string => checkoutKey(machineFor(record.appId), workingFolder(record).path);
+const machineAt = (record: Pick<SessionRecord, 'appId'>) => terminalMachine(record.appId, ipc.localMachine);
+// '' for a session with no folder, which is no checkout
+const keyOf = (record: SessionRecord): string => {
+  const { path } = workingFolder(record);
+  return path === '' ? '' : checkoutKey(machineAt(record), path);
+};
 
 /** The session's checkout where it is gone, and what may be offered for it; null while it is there, or is not known not to be. */
-// `asked`: an answer of git's for the working folder that the caller holds itself (the composer's own watch).
+// `asked`: an answer of git's at the working folder itself, never at a folder inside it, that the caller holds (the composer's
+// own watch).
 export function useGone(record: SessionRecord | null | undefined, asked?: GitAnswer): Gone | null {
   const projects = useSessions((s) => s.projects);
   const key = record ? keyOf(record) : '';
-  const held = useGit((s) => (record ? entryOf(s, machineFor(record.appId), workingFolder(record).path) : undefined));
+  const held = useGit((s) => (record ? entryOf(s, machineAt(record), workingFolder(record).path) : undefined));
   const says = record ? (gitSays(record, held) ?? gitSays(record, asked)) : null;
   const found = useGoneFolders((s) => s.found.has(key));
   useEffect(() => {
-    if (says !== null) useGoneFolders.getState().setFound(key, says === 'gone');
+    if (says !== null && key !== '') useGoneFolders.getState().setFound(key, says === 'gone');
   }, [says, key]);
   if (!record) return null;
-  // A folder that came back since the record was written (made again, its disk mounted): git answers there now. An answer
-  // from before is one kept from while the folder stood.
-  const back = says === 'there' && ((held?.status ?? asked?.status)?.checkedAt ?? '') > record.updatedAt;
-  const gone = (back ? null : goneFolder(record)) ?? (says === 'gone' || (says === null && found) ? foundGone(record) : null);
+  const gone = goneBy(record, says, held?.status ?? asked?.status ?? null, found);
   return gone === null ? null : { ...gone, offer: offerOf(gone, record, projects) };
+}
+
+// The record's word, git's answer there and what git was found to say before, as one. A folder that came back since the
+// record was written (made again, its disk mounted) has git answering there now; an answer from before the record is one
+// kept from while the folder stood.
+function goneBy(record: SessionRecord, says: ReturnType<typeof gitSays>, status: { checkedAt: string } | null, found: boolean): GoneFolder | null {
+  if (says === 'there' && status !== null && status.checkedAt > record.updatedAt) return null;
+  return goneFolder(record) ?? (says === 'gone' || (says === null && found) ? foundGone(record) : null);
 }
 
 /** The same as it stands now, for a caller outside a component. */
 export function goneNow(record: SessionRecord): Gone | null {
-  const gone = goneFolder(record) ?? (useGoneFolders.getState().found.has(keyOf(record)) ? foundGone(record) : null);
+  const held = entryOf(useGit.getState(), machineAt(record), workingFolder(record).path);
+  const gone = goneBy(record, gitSays(record, held), held?.status ?? null, useGoneFolders.getState().found.has(keyOf(record)));
   return gone === null ? null : { ...gone, offer: offerOf(gone, record, useSessions.getState().projects) };
 }
 

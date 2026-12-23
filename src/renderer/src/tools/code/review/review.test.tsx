@@ -27,7 +27,7 @@ import { queryClient } from '../../../ipc/query';
 import { useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
 import { useMachines } from '../../../stores/machines'; // UX wave U5b-2: a machine that serves the reads
-import { deferred, fail, installFakeMain, ok } from '../../../test-support/code';
+import { deferred, fail, answeredAt, installFakeMain, ok } from '../../../test-support/code';
 import { fakeHash } from '../../../test-support/code-disk';
 import { installResizeObserver } from '../../../test-support/resize';
 import { fakeStackLayout } from '../../../test-support/review-layout';
@@ -1079,7 +1079,7 @@ function reviewMain(options: ReviewMainOptions = {}) {
         return ok({ encoding: 'utf8', content, bytes: content.length, offset: 0, length: content.length, truncated: false, mime: 'text/plain', hash: fakeHash(content), utf8: true });
       }
       case 'git.watch':
-        return ok(state.status);
+        return ok(answeredAt(state.status, input));
       case 'git.diff': {
         const held = state.diff?.(input);
         if (held) return held;

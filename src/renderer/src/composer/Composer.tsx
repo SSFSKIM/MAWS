@@ -75,7 +75,7 @@ import { noteReleasedEdit } from '../sessions/typing-resume'; // board 951
 import { useEffectiveEffort } from './effective-effort'; // W3
 import { autoFallbackNotice } from '@shared/sessions/models'; // W3
 import { workingFolder } from '@shared/sessions/working-folder';
-import { GONE, useGone } from '../sessions/gone-folder';
+import { GONE, isFolderMissing, useGone } from '../sessions/gone-folder';
 import { OfferButton } from '../sessions/GoneFolder';
 import { ResubmitLine } from './InlineEdit'; // W3 (B6)
 import { endedBindings, intentBindings, workspaceDirectoriesOf, type FrameBindings } from './frame/bindings';
@@ -266,7 +266,10 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const known = useGone(setup ? null : record);
   const cwd = setup ? (location === null || setup.project?.ownFolder === true ? '' : locationPath(location)) : (known?.runsIn ?? here?.cwd ?? status?.cwd ?? '');
   const repo = useGitWatch(appSessionId, setup ? null : cwd || null, client);
-  const gone = useGone(setup ? null : record, cwd === here?.cwd ? repo : null);
+  // The agent's folder may be one deleted inside a checkout that stands, which says nothing of the checkout: asked itself then
+  const inside = !setup && here !== null && cwd === here.cwd && here.cwd !== here.path && isFolderMissing(repo?.error);
+  const around = useGitWatch(appSessionId, inside ? here.path : null, client);
+  const gone = useGone(setup ? null : record, inside ? around : cwd === here?.path ? repo : null);
   const [opened, setOpened] = useState({ models: false, rules: false });
   const ready = status?.process === 'ready';
   const reads = useLiveReads(appSessionId, { models: ready && opened.models, rules: ready && opened.rules }, setup ? null : cwd || null, repo, routeOf(status, record), status, client);

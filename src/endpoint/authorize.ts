@@ -138,7 +138,7 @@ export type Who = { member: string; device: string; clientClass: DeviceClass; cl
 const ROW_FOLDER_ACTS: ReadonlySet<string> = new Set(['session.projects.link', 'session.projects.remove']);
 // `opened` (M9's review 1, Fix 1c): the asking member's opens for an act that reads in a folder it names by its row, not
 // by a directory the setup policy checks (`session.projects.link`, `remove`)
-export type Decision = { ok: true; target?: SessionTarget; artifact?: ArtifactTarget; setup?: SetupTarget; opened?: string[]; reader?: Reader; stands?: () => boolean } | { ok: false; reason: RefusalReason; pastFloor?: PastFloor };
+export type Decision = { ok: true; target?: SessionTarget; artifact?: ArtifactTarget; setup?: SetupTarget; opened?: string[]; missing?: true /* the session's own folder, which is not there (`withinCheckout`) */; reader?: Reader; stands?: () => boolean } | { ok: false; reason: RefusalReason; pastFloor?: PastFloor };
 /**
  * The question sheet's C6.1: a sheet row's refusal reached past the floor (the policy's `read-only`, and any later): the
  * session and the rank the request had passed, on the placement the decision read. That placement can be stale by the
@@ -574,7 +574,8 @@ export class Authorizer {
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
     if (resolved.kind === 'session' && resolved.unavailable === true) return no('unavailable');
     // A checkout read's path, read only for a caller who views the session: in its checkout, or no target of it.
-    if (row.target === 'checkout' && !(target?.lane === 'B' && (await withinCheckout(input, target.appSessionId, placing, this.#bounds, name)))) return no('no-target');
+    const checkout = row.target !== 'checkout' || (target?.lane === 'B' && (await withinCheckout(input, target.appSessionId, placing, this.#bounds, name)));
+    if (checkout === false) return no('no-target');
     // P5 O7 M8: a task list's read, likewise: the session's own list, or no target of it.
     if (row.target === 'task-list') {
       const list = target?.lane === 'B' ? await ownTaskList(input, target, placing) : 'no-target';
@@ -626,7 +627,7 @@ export class Authorizer {
     const placed: Decision = artifact !== undefined ? { ok: true, artifact: { artifactId: artifact.artifactId } } : target === undefined ? { ok: true } : { ok: true, target };
     // P5 O8 M6a: whose reading its `machine` requests read and write, by the owners this decision read (readers.ts)
     const opened = ROW_FOLDER_ACTS.has(name) ? { opened: this.#setup.openedBy(who.member) } : {};
-    const granted: Decision = { ...placed, ...(setup === undefined ? {} : { setup }), ...opened, reader: readerOf(who.member, owners) };
+    const granted: Decision = { ...placed, ...(setup === undefined ? {} : { setup }), ...opened, ...(checkout === 'missing' ? { missing: true as const } : {}), reader: readerOf(who.member, owners) };
     if (kind !== 'act' && kind !== 'stream') return decided(granted);
     const device = deviceOf(org.head, who.member, who.device);
     if (device === undefined) return no('removed');
