@@ -21,7 +21,7 @@ import { useSessions } from '../../stores/sessions';
 import { selectSheetMemory, useSheets } from '../../stores/sheet';
 import { useTranscriptStore } from '../../stores/transcript';
 import { otherMacs } from '../../task-board-app/other-macs';
-import { chatRead, noted, useSheetsBeside } from '../../tools/sheet/in-main';
+import { chatRead, noted, ownerOf, useDrawnInMain, useHasBeside } from '../../tools/sheet/owner';
 import { storedOn, underWay } from '../../tools/sheet/stored';
 
 export interface WhatWaits {
@@ -56,23 +56,28 @@ export function useWhatWaits(appSessionId: AppSessionId, offline: boolean): { wa
   const under = new Set(lines(useSyncExternalStore(otherMacs.subscribe, () => keys.filter((key) => underWay(key, offline)).join('\n'))));
   const kept = new Set(lines(useSheets((s) => keys.filter((key) => noted(s, key)).join('\n'))));
   const typed = new Set(lines(useSheets((s) => keys.filter((key) => selectSheetMemory(s, key).drafts.size > 0).join('\n'))));
-  const beside = useSheetsBeside((s) => s.keys);
+  const told = useAttention((s) => s.offline.has(machineOf(appSessionId)));
+  const beside = useHasBeside(appSessionId);
   const stays = (key: string) => under.has(key) || kept.has(key);
+
+  // The roster and main's word of a Mac come in no fixed order: until both say the same, what was drawn stays
+  const away = offline && told;
+  const owner = ownerOf({ held: begun === null || begun.sheets === '' ? null : begun.full ? 'page' : 'strip', away, chat, beside });
+  const stand = away
+    ? lines(stored).filter((key) => waiting.has(key) || stays(key))
+    : lines(begun?.sheets ?? '').filter((key) => stays(key) || (waiting.has(key) && (offline || begun?.full || at || typed.has(key))));
+  const sheets = owner === 'beside' ? [] : stand;
 
   let waits: WhatWaits | null = null;
   if (offline) {
-    const all = lines(stored).filter((key) => waiting.has(key) || stays(key));
-    const sheets = chat ? all.filter((key) => !beside.has(key)) : all;
     const tasks = pending.filter((item) => isBoardItem(item.id));
     // over a chat, a request is drawn in it, where it was asked, and a question of a sheet is not
-    const others = pending.filter((item) => isActionable(item) && !isBoardItem(item.id) && (sheetOf(item) === null ? !chat : !all.includes(sheetOf(item)!)));
+    const others = pending.filter((item) => isActionable(item) && !isBoardItem(item.id) && (sheetOf(item) === null ? !chat : away && !stand.includes(sheetOf(item)!)));
     const unseen = !chat && saysWaiting && pending.length === 0 && sheets.length === 0;
     if (sheets.length + tasks.length + others.length > 0 || unseen) waits = { page: !chat, full: begun?.full ?? !chat, offline, sheets, tasks, others, unseen };
-  } else if (begun !== null) {
-    const sheets = lines(begun.sheets).filter((key) => !beside.has(key) && (stays(key) || (waiting.has(key) && (begun.full || at || typed.has(key)))));
-    if (sheets.length > 0) waits = { page: false, full: begun.full, offline, sheets, tasks: [], others: [], unseen: false };
-  }
+  } else if (sheets.length > 0) waits = { page: false, full: begun!.full, offline, sheets, tasks: [], others: [], unseen: false };
   const joined = waits?.sheets.join('\n') ?? '';
   if (waits === null ? begun !== null : begun === null || begun.sheets !== joined) setBegun(waits === null ? null : { sheets: joined, full: waits.full });
+  useDrawnInMain(appSessionId, { chat, sheets: joined, page: waits?.full === true });
   return { waits, onAt };
 }

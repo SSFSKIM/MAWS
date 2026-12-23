@@ -47,6 +47,8 @@ export interface AttentionState {
   textDrafts: Map<AttentionId, string>;
   // P5 O7 M6: the sessions of every machine whose attention main holds greyed.
   greyed: ReadonlySet<AppSessionId>;
+  // H8: the machines main holds so, whether or not anything of theirs waits: its word that they are offline.
+  offline: ReadonlySet<MachineRef>;
   // H8: of the greyed sessions' items, those that can be answered all the same; and the question records whose sheet the
   // store draws now, by `storedKey`.
   answerable: ReadonlySet<AttentionId>;
@@ -293,6 +295,7 @@ export function createAttentionStore() {
       textDrafts: new Map(),
       elicitationDrafts: new Map(),
       greyed: new Set(),
+      offline: new Set(),
       answerable: NONE_ANSWERABLE,
       stored: new Map(),
       receipts: new Map(),
@@ -350,6 +353,7 @@ export function createAttentionStore() {
           bySession,
           version: get().version + 1,
           pendingReplacements: buffered(), greyed: greyedAfter(p, before),
+          ...(get().offline.has(machine) === grey ? {} : { offline: new Set([...get().offline].filter((ref) => ref !== machine).concat(grey ? [machine] : [])) }),
           ...forgetSettled(get(), bySession), ...forgetClosedDrafts(get(), bySession), ...forgetClosedDeliveries(get().deliveries, bySession),
         });
       },

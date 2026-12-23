@@ -3,6 +3,7 @@
 // lands, and what stays on screen as the Mac goes and comes back. Main is the test's: `remote.attention` names what waits and
 // what the store draws, and `org.store.*` is what main would answer. "studio" and "loft" are fixture machines; every id and
 // sentence is invented.
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoreRead } from 'org-protocol';
@@ -24,13 +25,18 @@ import { fakeClient, type FakeClient } from '../../../../../test/support/fake-cl
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { askedQuestion, questionRead } from '../../../../../test/support/question-read';
 import { registerSlot, resetSlots } from '../../app/slots';
+import { queryClient } from '../../ipc/query';
 import { connectRemoteLaneA } from '../../lane-a/remote-connect';
 import { connectRemoteLaneB } from '../../lane-b/remote-connect';
 import { resetRemoteLaneBStore } from '../../lane-b/remote-session';
 import { SessionTab } from '../../main/TabBody';
 import { openTaskBoard } from '../../main/task-board';
 import { panelHost, registerPanelTool } from '../../panel/host';
+import { shownGroups } from '../../panel/shown-groups';
+import { toggleSurface } from '../../panel/SurfaceRow';
 import { SHEET_WORDS } from '../../sheet';
+import { cardSession, closeCard, floatPanel, floatSplit } from '../../shell/floating';
+import { SideOutlet, TabBodies, TabOutlet } from '../../shell/tab-bodies';
 import { openRow } from '../../sidebar/open-row';
 import { RowTitle, useRowGreyed } from '../../sidebar/RowTitle';
 import { useAttention } from '../../stores/attention';
@@ -38,11 +44,13 @@ import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { useNotices } from '../../stores/notices';
 import { useSessions } from '../../stores/sessions';
+import { floatingPane } from '../../stores/layout-model';
+import { chatId, shownKey } from '../../stores/spaces';
 import { connectSheets, listSheets, resetSheetStore, updateSheetMemory } from '../../stores/sheet';
 import { useTranscriptStore } from '../../stores/transcript';
 import { connectOtherMacs } from '../../task-board-app/other-macs';
 import { pinTask } from '../../task-board/test-support/pin';
-import { resetPanelStores, TestHost } from '../../test-support/panel';
+import { probeTool, resetPanelStores } from '../../test-support/panel';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { openSheet, sheetTool } from '../../tools/sheet/SheetTool';
 import { connectSheetRefusals } from '../../tools/sheet/not-applied';
@@ -72,6 +80,7 @@ let fake: FakeClient;
 let offs: Array<() => void>;
 let n: number;
 beforeEach(() => {
+  window.innerWidth = 1600; // the right sidebar stands beside the main area
   resetShellStores();
   resetPanelStores();
   resetSheetStore();
@@ -102,7 +111,7 @@ afterEach(() => {
   resetSheetStore();
   resetShellStores();
   useMachines.setState({ machines: new Map() });
-  useAttention.setState({ bySession: new Map(), greyed: new Set(), answerable: new Set(), stored: new Map() });
+  useAttention.setState({ bySession: new Map(), greyed: new Set(), offline: new Set(), answerable: new Set(), stored: new Map() });
   useTranscriptStore.setState({ entries: {} });
 });
 
@@ -117,9 +126,26 @@ const main = (items: AttentionItem[], { row = ROW, stored = true, beside = [], a
     useMachines.getState().applyRoster([roster]);
     useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items, greyed: roster.state !== 'up', answerable: answerable.map(({ id }) => id), stored: stored ? [{ session: S, row, settled: [], beside }] : [] } as never);
   });
+/** The two that tell of a Mac, each on its own: the roster, and main's word of what waits there. */
+const roster = (state: Partial<MachineState>) => act(async () => useMachines.getState().applyRoster([studio(state)]));
+const word = (items: AttentionItem[], away: boolean) =>
+  act(async () => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items, greyed: away, answerable: away ? items.map(({ id }) => id) : [], stored: away ? [{ session: S, row: ROW, settled: [], beside: [] }] : [] } as never));
 const back = (items: AttentionItem[] = []) => main(items, { stored: false, roster: studio({ state: 'up', generation: 2, since: ago(0) }) });
 const settle = () => act(async () => {});
 const mount = (row = ROW) => render(<SessionTab tab={{ id: tabId({ kind: 'session', appSessionId: row }), kind: 'session', appSessionId: row, pinned: false }} paneIndex={0} />);
+/** The main area and the right sidebar, each tab in front with its one body, as the shell draws them: a pane that has yielded to the floating chat draws none. */
+function Shell() {
+  const layout = useLayout();
+  const space = shownKey(layout);
+  return (
+    <QueryClientProvider client={queryClient}>
+      <TabBodies>
+        {layout.main.panes.map((pane, index) => index !== floatingPane(layout.main) && <TabOutlet key={index} space={space} tab={pane.tabs.find((tab) => tab.id === pane.activeTabId)!} place={index as 0 | 1} />)}
+        {!layout.regions.panel.collapsed && shownGroups(layout, layout.shown).map(({ shown }, index) => <SideOutlet key={index} space={space} tab={shown} />)}
+      </TabBodies>
+    </QueryClientProvider>
+  );
+}
 const readChat = (row = ROW) => act(() => useTranscriptStore.setState({ entries: { [row]: { rows: [{}] } as never } }));
 
 const here = () => document.querySelector<HTMLElement>('[data-what-waits]');
@@ -182,6 +208,71 @@ describe('opened from its row', () => {
     mount();
     await settle();
     expect(document.activeElement).toBe(card('q2'));
+  });
+});
+
+describe('opened where the main area does not show it', () => {
+  const PROBE = probeTool('probe').tool;
+  const showing = () => {
+    const layout = useLayout.getState();
+    return { floats: cardSession(layout), side: layout.regions.panel.floating || layout.regions.panel.maximized, page: layout.destination };
+  };
+  const beside = () => act(() => {
+    registerPanelTool(PROBE);
+    useLayout.getState().goToChat(ROW);
+    panelHost.addTool('probe', { appSessionId: ROW });
+  });
+  it.each([
+    ['in the floating chat', () => floatPanel()],
+    ['in the floating chat closed to its bar', () => (floatPanel(), closeCard())],
+    ['behind a maximized sidebar', () => useLayout.getState().setPanel({ maximized: true })],
+    ['in a split’s floating chat', () => {
+      useLayout.getState().openTab({ kind: 'diagnostics' }, { pane: 'other' });
+      expect(floatSplit(chatId(ROW))).toBe(true);
+    }],
+    ['behind Tasks', () => openTaskBoard()],
+  ])('%s, it comes on screen with the page, the keyboard on the question', async (_where, away) => {
+    listed(ROW);
+    await held([questionRead(S, { open: ['q1'] })]);
+    await main([asked('q1')]);
+    beside();
+    act(away);
+    const covered = showing();
+    expect(covered.floats !== null || covered.side || covered.page !== null).toBe(true);
+    render(<Shell />);
+    act(() => openSheet(ROW, 'q1', S));
+    await settle();
+    expect(showing()).toEqual({ floats: null, side: false, page: null });
+    expect(here()!.dataset.whatWaits).toBe('page');
+    expect(document.activeElement).toBe(card('q1'));
+  });
+
+  it('a side sheet brought into view by its own key gives way to the page each time, with the keyboard', async () => {
+    listed(ROW);
+    await held([questionRead(S, { open: ['q1'] })]);
+    await main([asked('q1')]);
+    act(() => useLayout.getState().goToChat(ROW));
+    render(<Shell />);
+    for (let press = 0; press < 2; press += 1) {
+      act(() => (document.activeElement as HTMLElement).blur());
+      await act(async () => toggleSurface('sheet'));
+      await settle();
+      expect(sideTools(ROW)).toEqual([]);
+      expect(cards('q1')).toHaveLength(1);
+      expect(document.activeElement).toBe(card('q1'));
+    }
+  });
+
+  it('a side sheet of what only its Mac can take gives way too, and no press is dead', async () => {
+    listed(ROW);
+    await held([]);
+    await main([asked('q1')], { stored: false, answerable: [] });
+    act(() => useLayout.getState().goToChat(ROW));
+    render(<Shell />);
+    await act(async () => toggleSurface('sheet'));
+    await settle();
+    expect(sideTools(ROW)).toEqual([]);
+    expect(document.activeElement).toBe(here());
   });
 });
 
@@ -344,6 +435,71 @@ describe('when its Mac comes back', () => {
     expect(fake.invoked('org.store.press')).toEqual([]);
   });
 
+  it('what is typed before its link has read the sheet is kept, and a Send then goes once, as it stands on screen', async () => {
+    listed(ROW);
+    await held([questionRead(S, { open: ['q1'] })]);
+    await main([asked('q1')]);
+    mount();
+    const typing = field('q1');
+    act(() => typing.focus());
+    await back([asked('q1')]);
+    fireEvent.change(typing, { target: { value: 'K' } });
+    expect(typing.value).toBe('K');
+    fireEvent.change(typing, { target: { value: `${typing.value}y` } });
+    expect(typing.value).toBe('Ky');
+    fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
+    await settle();
+    expect(fake.invoked('org.store.press')).toMatchObject([{ lines: [{ id: 'q1', text: 'Ky' }] }]);
+    await act(() => fake.reply('org.store.press', { sent: 'recorded', press: 'press-0001' }));
+    expect(screen.queryByRole('button', { name: 'Send 1 answer' })).toBeNull(); // still on its way
+    await changed({ machines: [machine(OTHER_MACHINE, 'studio', 'question', [pressOf({ state: 'waiting' })])] });
+    await serves('q1');
+    expect(within(card('q1')!).getByText('Ky')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send 1 answer' })).toBeNull();
+    expect(fake.invoked('org.store.press')).toHaveLength(1);
+    expect(fake.invoked('sheet.put')).toEqual([]);
+  });
+
+  it.each(['the roster', 'main'])('one that comes and goes keeps the field being typed in, %s telling of it first', async (first) => {
+    const tell = async (away: boolean) => {
+      const steps = [() => roster(away ? { generation: 2 } : { state: 'up', generation: 2, since: ago(0) }), () => word([asked('q1')], away)];
+      for (const step of first === 'main' ? steps.reverse() : steps) {
+        await step();
+        expect(field('q1')).toBe(typing);
+        expect(document.activeElement).toBe(typing);
+        fireEvent.change(typing, { target: { value: `${typing.value}x` } });
+      }
+    };
+    listed(ROW);
+    await held([questionRead(S, { open: ['q1'] })]);
+    await main([asked('q1')]);
+    mount();
+    const typing = field('q1');
+    act(() => typing.focus());
+    await tell(false);
+    await tell(true);
+    await tell(false);
+    expect(typing.value).toBe('xxxxxx');
+    expect(document.querySelector('[data-waits-on-mac]')).toBeNull();
+  });
+
+  it('the page’s sheet stays the one place of its question whatever is opened beside it', async () => {
+    listed(ROW);
+    await held([questionRead(S, { open: ['q1'] })]);
+    await main([asked('q1')]);
+    act(() => useLayout.getState().goToChat(ROW));
+    render(<Shell />);
+    act(() => field('q1').focus());
+    fireEvent.change(field('q1'), { target: { value: 'Tokyo, but' } });
+    await back([asked('q1')]);
+    await act(async () => toggleSurface('sheet'));
+    await settle();
+    expect(sideTools(ROW)).toEqual([]);
+    expect(cards('q1')).toHaveLength(1);
+    expect(here()!.dataset.whatWaits).toBe('over');
+    expect(field('q1').value).toBe('Tokyo, but');
+  });
+
   it('a question only read stays until it is answered or the session is left; what only the Mac could take is the chat’s again', async () => {
     listed(ROW);
     await held([questionRead(S, { open: ['q1'] })]);
@@ -409,8 +565,7 @@ describe('when its Mac goes with its chat on screen', () => {
     await back([asked('q1')]);
     act(() => void openRow(ROW));
     expect(sideTools(ROW)).toEqual(['sheet']);
-    render(<TestHost />);
-    mount();
+    render(<Shell />);
     await main([asked('q1')], { roster: studio({ generation: 2 }) });
     await settle();
     expect(cards('q1')).toHaveLength(1);
@@ -429,12 +584,34 @@ describe('when its Mac goes with its chat on screen', () => {
     act(() => void openRow(ROW));
     expect(sideTools(ROW)).toEqual(['sheet']);
     await main([asked('q1')], { roster: studio({ generation: 2 }) });
-    render(<TestHost />);
-    mount();
+    render(<Shell />);
     await settle();
     expect(sideTools(ROW)).toEqual([]);
     expect(cards('q1')).toHaveLength(1);
     expect(here()!.dataset.whatWaits).toBe('page');
+  });
+
+  it('a field typed in beside a session whose chat was never read goes on in the page, at the same place', async () => {
+    listed(ROW);
+    await held([questionRead(S, { open: ['q1'] })]);
+    await back([asked('q1')]);
+    act(() => void openRow(ROW));
+    render(<Shell />);
+    await act(() => fake.reply('sheet.list', { sessions: [], door: NEUTRAL_DOOR }));
+    act(() => listSheets(OTHER_MACHINE));
+    await act(() => fake.reply('sheet.list', { sessions: [{ session: S, appSessionId: null, title: null, live: true, seq: 4, open: 1, queued: 0, pending: 0, hidden: 0, oldestAskedAt: ago(MIN), unreadable: false }], door: NEUTRAL_DOOR }));
+    await act(() => fake.reply('sheet.view', { v: 1, page: 0, pages: 1, session: S, exists: true, seq: 4, cut: '0'.repeat(31) + '1', items: [{ part: 'open', question: askedQuestion('q1') }], door: NEUTRAL_DOOR } satisfies SheetViewPage));
+    const typing = field('q1');
+    act(() => typing.focus());
+    fireEvent.change(typing, { target: { value: 'Tokyo, but' } });
+    typing.setSelectionRange(5, 5);
+    await main([asked('q1')], { roster: studio({ generation: 2 }) });
+    await settle();
+    expect(sideTools(ROW)).toEqual([]);
+    expect(cards('q1')).toHaveLength(1);
+    expect(here()!.dataset.whatWaits).toBe('page');
+    expect(document.activeElement).toBe(field('q1'));
+    expect([field('q1').value, field('q1').selectionStart]).toEqual(['Tokyo, but', 5]);
   });
 });
 

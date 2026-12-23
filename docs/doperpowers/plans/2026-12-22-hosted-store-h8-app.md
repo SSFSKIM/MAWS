@@ -226,8 +226,9 @@ These commands and events belong to the app's main process alone. They add nothi
 **A session whose Mac is offline.** Its chat cannot be read, so the main area says that ‹Mac› is offline and draws under it what waits: the sheet in place, and a line for each blocking task, which opens it in Tasks. This is the one new arrangement H8 needs in the redesign.
 
 - *With no chat on screen,* that is the whole main area, under the session's title and "‹Mac› is offline · last seen …". What only its Mac can take is a line that says what it waits for.
-- *With the chat already read,* the chat and today's line stay, and what waits stands between them, its questions folded. A sheet the side column has in view stays there alone: a question is drawn once.
+- *With the chat already read,* the chat and today's line stay, and what waits stands between them, its questions folded.
 - *When the Mac is back,* the chat takes the main area. The page's sheet stays over it until it is answered or the session is left; one that stood over a chat, only while the owner is at it. An answer half written keeps its field and the keyboard.
+- *One place owns a session's sheet at any moment* (`tools/sheet/owner.ts`, read by all that draw or open one). With no chat to show it is the page, always: a side sheet that comes into view gives way to it and takes the keyboard to the question there, and an open brings the main area on screen where something covers it. Over a chat it is the side sheet if one is in view, else the strip. The owner never changes under a field being typed in.
 
 ### 7. macOS notifications: last, and only because they are cheap
 

@@ -21,10 +21,11 @@
 // and the successor's is the one shown; no call of the successor names the other, and the reader's entries name no call.
 // So the side sheet lists the session's other records on this Mac, each an entry keyed by its storage session with the
 // overview's counts, by the overview's rule, and an entry shows its record.
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type FocusEvent } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
+import { questionOfItem } from '@shared/attention/sheet-item';
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 import { Mark } from '../../ui/Mark';
 import { useShown } from '../../app/shown';
@@ -36,13 +37,14 @@ import { useLayout } from '../../stores/layout';
 import { mainInView } from '../../stores/spaces';
 import { countsOf, listed, SessionSheet, SHEET_WORDS } from '../../sheet';
 import { useMachines } from '../../stores/machines';
-import { useAttention } from '../../stores/attention';
+import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useSessions } from '../../stores/sessions';
 import { selectSheetSessions, selectSheetSummary, useSheets } from '../../stores/sheet';
 import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { sheetKnownOf, useSheetKnown } from './known';
-import { showInMain, useDrawnBeside } from './in-main';
-import { useSheetInView } from './in-view';
+import { showInMain } from './in-main';
+import { KeptSheet } from './KeptSheet';
+import { useDrawnBeside, useSheetOwner } from './owner';
 import { drawsStored, storedOn, storedRecord, storedSummary, waitingOn } from './stored';
 import { shownSheet, useSessionSheet } from './use-session-sheet';
 
@@ -159,8 +161,8 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
   // C9's E11: a running preview stops while the tab is out of view and while the window is hidden (minimized, another
   // Space), which the panel's `visible` does not see
   const inView = useShown() && visible;
-  useSheetInView(sheet.shown === 'sheet' ? sheet.session : null, inView); // H8
-  useDrawnBeside(sheet.shown === 'sheet' && inView ? sheet.session : null); // H8
+  const waits = useAttention((s) => isAddress(appSessionId) && selectPendingOf(s, appSessionId).some((item) => questionOfItem(item.id) !== null)); // H8
+  const { yields, onFocus, onBlur } = useGivesWay(appSessionId, tabId, state, visible); // H8
   const focus = useStore(state.focus);
   // An ask is handed to the sheet while the tab shows, and the sheet puts the keyboard on its card once the card is
   // listed. It is used for the tab's lifetime when the tab goes out of view, whether the body goes with it (another tab
@@ -192,23 +194,58 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
     state.sheet.setState(session, true);
   };
   const others = <OtherSheets appSessionId={appSessionId} shown={'session' in sheet ? sheet.session : null} onShow={show} />;
-  if (sheet.shown === 'sheet') {
-    return (
-      <>
-        {others}
-        {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
-            running preview are the record's they were drawn on (C9's branch review) */}
-        <SessionSheet pinNotes key={sheet.session} {...sheet.mount} focus={pending} inView={inView} />
-      </>
-    );
-  }
-  if (sheet.shown === 'reading') return null;
+  if (yields) return null;
   return (
-    <>
-      {others}
-      <Centered words={sheet.shown === 'unreadable' ? SHEET_WORDS.unreadable : SHEET_WORDS.empty} />
-    </>
+    <KeptSheet sheet={sheet} keep={waits} inView={inView}>
+      {(drawn) => (
+        <>
+          <DrawnBeside appSessionId={appSessionId} inView={visible} draws={drawn !== null || sheet.shown === 'reading'} />
+          {(drawn !== null || sheet.shown !== 'reading') && others}
+          {drawn !== null && (
+            <div className="contents" onFocus={onFocus} onBlur={onBlur}>
+              {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
+                  running preview are the record's they were drawn on (C9's branch review) */}
+              <SessionSheet pinNotes key={drawn.session} {...drawn.mount} focus={pending} inView={inView} />
+            </div>
+          )}
+          {drawn === null && sheet.shown !== 'reading' && <Centered words={sheet.shown === 'unreadable' ? SHEET_WORDS.unreadable : SHEET_WORDS.empty} />}
+        </>
+      )}
+    </KeptSheet>
   );
+}
+
+function DrawnBeside({ appSessionId, inView, draws }: { appSessionId: AppSessionId; inView: boolean; draws: boolean }) {
+  useDrawnBeside(appSessionId, inView, draws);
+  return null;
+}
+
+/**
+ * H8: a side sheet in view of a session whose page draws its sheet (./owner.ts) draws nothing, goes there and closes,
+ * whatever brought it into view. One that comes into view takes the keyboard along, to the question it was opened for;
+ * one that stood there as its Mac went, only where it had it, in the same field at the same place.
+ */
+function useGivesWay(appSessionId: AppSessionId, tabId: string, state: SheetToolState, visible: boolean) {
+  const yields = useSheetOwner(appSessionId) === 'page' && visible;
+  const stood = useRef(false);
+  const at = useRef<Element | null>(null); // where the keyboard is in the sheet
+  useLayoutEffect(() => {
+    if (!yields) return;
+    const field = at.current;
+    const had = field !== null && !field.isConnected && (document.activeElement === null || document.activeElement === document.body); // it left with the sheet
+    const asked = state.focus.getState();
+    const id = (had ? field.closest<HTMLElement>('[data-sheet-question]')?.dataset.sheetQuestion : undefined) ?? (asked?.used === false ? asked.id : null);
+    const caret = had && field instanceof HTMLTextAreaElement ? { start: field.selectionStart, end: field.selectionEnd } : null;
+    showInMain(appSessionId, id, state.sheet.getState(), { keyboard: !stood.current || had, caret });
+    void panelHost.closeTab(tabId);
+  }, [yields, appSessionId, tabId, state]);
+  useEffect(() => {
+    stood.current = visible && !yields;
+  }, [visible, yields]);
+  const onFocus = useCallback((event: FocusEvent) => void (at.current = event.target), []);
+  // a window that loses the keyboard keeps its place
+  const onBlur = useCallback(() => void (document.hasFocus() && (at.current = null)), []);
+  return { yields, onFocus, onBlur };
 }
 
 function SheetToolBody({ state, ctx }: { state: SheetToolState; ctx: PanelToolContext }) {

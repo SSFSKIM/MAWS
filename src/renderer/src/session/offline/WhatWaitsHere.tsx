@@ -16,13 +16,10 @@ import { TaskLine, useOtherBoard } from '../../attention/other-board';
 import { useTitle } from '../../projects/session-words';
 import { WAITING } from '../../request-card/copy';
 import { SHEET_WORDS } from '../../sheet';
-import { panelHost } from '../../panel/host';
-import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
-import { sideInView } from '../../stores/spaces';
 import { TASKS } from '../../task-board-app/copy';
 import { otherMacs } from '../../task-board-app/other-macs';
-import { dropAsk, useDrawnInMain, useSheetAsks } from '../../tools/sheet/in-main';
+import { dropAsk, useSheetAsks } from '../../tools/sheet/in-main';
 import { SheetInPlace } from '../../tools/sheet/SheetInPlace';
 import { copiedOf } from '../../tools/sheet/stored';
 import { useRegisteredActions } from '../../transcript/view/registry';
@@ -40,24 +37,32 @@ export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: App
   const { name } = useMachineMark(appSessionId);
   const actions = useRegisteredActions();
   const ask = useSheetAsks((s) => s.asks.get(appSessionId) ?? null);
-  const onFocused = useCallback(() => dropAsk(appSessionId), [appSessionId]);
-  useDrawnInMain(appSessionId, sheets.join('\n'));
-  // An open whose question had no card to go to is over once the Mac is back: nothing takes the keyboard then
-  useEffect(() => dropAsk(appSessionId), [appSessionId, offline]);
-
   const here = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     // the page gives its room to the chat: what the person is at stays in view, above Send (the box's scroll padding)
     const at = here.current?.contains(document.activeElement) === true ? document.activeElement : null;
     if (!page) at?.scrollIntoView?.({ block: 'nearest' });
   }, [page]);
-  // The page is the sheet's place: one that stood beside the session gives way to it, its drafts the same
-  const taken = page && sheets.length > 0;
+  // An open brings the keyboard: to its question's card, in the field it came from, or where there is no card, here
+  const onFocused = useCallback(() => {
+    const landed = useSheetAsks.getState().asks.get(appSessionId);
+    dropAsk(appSessionId);
+    if (landed?.caret == null) return;
+    const field = here.current?.querySelector<HTMLTextAreaElement>(`[data-sheet-question="${landed.id}"] textarea`);
+    field?.focus({ preventScroll: true });
+    field?.setSelectionRange(landed.caret.start, landed.caret.end);
+  }, [appSessionId]);
+  const bare = ask !== null && ask.id === null;
   useEffect(() => {
-    if (!taken) return;
-    const beside = sideInView(useLayout.getState(), appSessionId).find((tab) => tab.kind === 'tool' && tab.toolId === 'sheet');
-    if (beside !== undefined) void panelHost.closeTab(beside.id);
-  }, [taken, appSessionId]);
+    if (!bare) return;
+    here.current?.focus({ preventScroll: true });
+    dropAsk(appSessionId);
+  }, [bare, appSessionId]);
+  // One whose question got no card is over once the Mac is back, or this is left: nothing takes the keyboard then
+  useEffect(() => {
+    if (!offline) dropAsk(appSessionId);
+    return () => dropAsk(appSessionId);
+  }, [appSessionId, offline]);
   // The keyboard is here while an element of it is the page's active one, another window in front included
   const follow = () => onAt(here.current?.contains(document.activeElement) === true);
   useEffect(follow); // one that leaves the page takes the keyboard with it and says nothing
@@ -65,11 +70,12 @@ export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: App
   return (
     <section
       ref={here}
+      tabIndex={-1}
       aria-label={WAITING.title}
       data-what-waits={page ? 'page' : 'over'}
       onFocus={follow}
       onBlur={(event) => event.relatedTarget !== null && !event.currentTarget.contains(event.relatedTarget) && onAt(false)}
-      className={page ? 'h-full overflow-y-auto' : `max-h-1/2 shrink-0 overflow-y-auto border-b border-border ${full ? 'scroll-pb-14' : ''}`}
+      className={page ? 'h-full overflow-y-auto outline-none' : `max-h-1/2 shrink-0 overflow-y-auto border-b border-border outline-none ${full ? 'scroll-pb-14' : ''}`}
     >
       <div className={`thread-column flex flex-col ${page ? 'gap-5 py-8' : 'gap-3 py-3'}`}>
         {page && <Head appSessionId={appSessionId} sheets={sheets} />}
@@ -81,9 +87,9 @@ export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: App
             density={full ? 'full' : 'compact'}
             aged={false}
             className={full ? BARE : FRAME}
-            focus={ask?.key === key ? ask : null}
+            focus={ask !== null && ask.id !== null && ask.key === key ? { id: ask.id, request: ask.request } : null}
             onFocused={onFocused}
-            keep={!offline}
+            keep
           />
         ))}
         {tasks.length > 0 && (

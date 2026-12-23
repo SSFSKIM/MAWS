@@ -24,6 +24,7 @@ import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { useNotices } from '../../stores/notices';
 import { useSessions } from '../../stores/sessions';
+import { useTranscriptStore } from '../../stores/transcript';
 import { connectSheets, listSheets, resetSheetStore, updateSheetMemory, useSheets } from '../../stores/sheet';
 import { connectOtherMacs } from '../../task-board-app/other-macs';
 import { resetPanelStores } from '../../test-support/panel';
@@ -66,7 +67,8 @@ afterEach(() => {
   resetSheetStore();
   useMachines.setState({ machines: new Map() });
   useSessions.setState({ listed: new Map(), records: new Map() });
-  useAttention.setState({ bySession: new Map(), greyed: new Set(), answerable: new Set(), stored: new Map() });
+  useAttention.setState({ bySession: new Map(), greyed: new Set(), offline: new Set(), answerable: new Set(), stored: new Map() });
+  useTranscriptStore.setState({ entries: {} });
 });
 
 const held = (records: StoreRead[], more: Partial<StoreHeld> = {}) =>
@@ -84,7 +86,9 @@ const memoryOf = () => useSheets.getState().memories.get(KEY) ?? EMPTY_MEMORY;
 const draft = (id: string, picks = ['Yes'], images: string[] = []) => act(() => updateSheetMemory(KEY, (memory) => ({ ...memory, drafts: new Map(memory.drafts).set(id, { revision: 1, picks, text: '', images }) })));
 const settle = () => act(async () => {});
 
+// The side sheet, beside a chat this window has read: with none, the main area draws it (./owner.ts)
 function mountTool(row: AppSessionId = ROW, session?: string) {
+  act(() => useTranscriptStore.setState({ entries: { [row]: { rows: [{}] } as never } }));
   const state = sheetTool.createState({ appSessionId: row, session: record(row), instanceId: 'sheet:test', params: session === undefined ? undefined : { session } } as never);
   const Body = sheetTool.render;
   const ctx = { appSessionId: row, session: record(row), status: null, pinned: false, visible: true, focusRequest: 0, setTitle: () => {}, close: () => {}, openTool: () => '', editorHost: { surface: 'panel', tabId: 'sheet:test' } } as never;
