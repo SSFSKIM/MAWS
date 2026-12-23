@@ -56,7 +56,7 @@ function Ring({ record }: { record: SessionRecord }) {
     <Popover.Root open={open} onOpenChange={setOpen}>
       {/* board ticket 815: the ring's words are its name and its tooltip, which keyboard focus opens */}
       <Tip content={label}>
-        <Popover.Trigger aria-label={label} data-context-ring={ring.percent ?? ''} className={`${CHIP} size-7 justify-center`}>
+        <Popover.Trigger aria-label={label} data-context-ring={ring.percent ?? ''} className={`${CHIP} w-7.5 shrink-0 justify-center`}>
           <svg aria-hidden viewBox="0 0 16 16" className="size-4 -rotate-90">
             <circle cx="8" cy="8" r={R} fill="none" className="stroke-border-strong" strokeWidth="2" />
             {ring.percent !== null && ring.percent > 0 && (

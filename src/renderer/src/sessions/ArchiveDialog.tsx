@@ -16,6 +16,7 @@ import { useRemoteUnavailable } from '../lane-b/remote-unavailable';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
+import { sayArchived } from '../triage/acts';
 import { BackgroundWorkDisclosure } from './BackgroundWorkDisclosure';
 import { cleanupTargetOf } from './CleanupDialog';
 import { closeDialog, openDialog } from './dialogs';
@@ -45,6 +46,7 @@ export function ArchiveDialog({ appSessionId }: { appSessionId: AppSessionId }) 
   const [busy, setBusy] = useState(false);
   const unavailable = useRemoteUnavailable(appSessionId, 'session.archive'); // the UX wave, U9: null on this Mac
   if (record === null && listing === null) return null;
+  const title = record !== null ? displayTitle(record) : listedTitle(listing!);
 
   const submit = async () => {
     setBusy(true);
@@ -53,13 +55,14 @@ export function ArchiveDialog({ appSessionId }: { appSessionId: AppSessionId }) 
     setBusy(false);
     if ('error' in answer) return setError(answer.error);
     if ('skipped' in answer) return setError(`Live in ${answer.skipped}`);
+    sayArchived(appSessionId, title);
     const target = cleanup !== null && record !== null ? cleanupTargetOf(record) : null;
     if (target !== null) openDialog({ kind: 'cleanup', target });
     else closeDialog();
   };
 
   return (
-    <Sheet title={`Archive “${record !== null ? displayTitle(record) : listedTitle(listing!)}”?`}>
+    <Sheet title={`Archive “${title}”?`}>
       <SheetForm focusSubmit canSubmit={!busy && unavailable === null} onSubmit={() => void submit()} submitLabel="Archive" submitClass={PRIMARY}>
         <p className="m-0 text-fg-muted">{ARCHIVE_WORDS.body(machine)}</p>
         <BackgroundWorkDisclosure appSessionId={appSessionId} />

@@ -29,5 +29,5 @@ export function rowFonts(): { name: string; folder: string } {
   const style = typeof document === 'undefined' ? null : getComputedStyle(document.documentElement);
   const token = (name: string, fallback: string) => style?.getPropertyValue(name).trim() || fallback;
   const family = token('--font-ui', 'system-ui, sans-serif');
-  return { name: `${token('--text-ui', '13px')} ${family}`, folder: `${token('--text-ui-sm', '12px')} ${family}` };
+  return { name: `${token('--text-ui', '13.5px')} ${family}`, folder: `${token('--text-ui-sm', '12.5px')} ${family}` };
 }

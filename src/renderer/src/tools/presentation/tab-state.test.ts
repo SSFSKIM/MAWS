@@ -14,6 +14,7 @@ import { addThread, resolve } from '@artifacts/slides/threads'; // M7
 import { adoptStagedArtifactEditorState, artifactEditorFor, heldArtifactEditorState, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors, stageArtifactEditorState } from '../../artifacts/registry'; // P4-B3 M5
 import { registerPresentationEditor } from './index'; // P4-B3 M5
 import { DeckTabState } from './tab-state';
+import { HOME } from '@shared/layout/spaces';
 
 class FakeHandle implements DocumentHandle {
   readonly doc = newDoc();
@@ -87,6 +88,18 @@ describe('a deck tab’s state (X32’s lifetime rule)', () => {
     handle.set({ unsaved: 1 });
     await expect(state.closeGuard()).resolves.toBe(false);
     expect(confirmDiscard).toHaveBeenCalledWith('Q3 review');
+  });
+
+  // session tabs, 2026-12-22, Binding 2: what a removed session's tab is judged by, and where its edits go
+  it('says what the host does not have at once, and takes another tab’s edits unless that one keeps some of its own', async () => {
+    const [one, other] = [await opened(), await opened()];
+    expect(one.state.unsaved()).toBe(false);
+    one.handle.set({ unsaved: 1 });
+    expect([one.state.unsaved(), one.state.snapshot().saving]).toEqual([true, false]); // the header still says saved
+    one.handle.set({ unsaved: 0 });
+    expect(other.state.take(one.state)).toBe(true);
+    one.state.snapshot().session!.keepNotesDraft('a', { text: 'x'.repeat(4_001), from: '' });
+    expect([one.state.unsaved(), other.state.take(one.state)]).toEqual([true, false]);
   });
 
   // UX wave U10b fix wave 5 (the panel's P1): an edit the deletion's fence refused lives only in the parked, read-only replica
@@ -249,7 +262,7 @@ describe('a deck moved between the panel and a main tab', () => {
     const host = { open: vi.fn(async () => handle), assetUrl: () => '', identity: () => ({ actor: { kind: 'human' }, name: 'You', color: '--author-2' }) } as unknown as ArtifactHost;
     const off = registerPresentationEditor(() => ({ host, log: () => {}, confirmDiscard: async () => false, savingShownMs: 10 }));
     const panel = { surface: 'panel', tabId: 'p1' } as const;
-    const main = { surface: 'main', tabId: 'artifact:deck-1' } as const;
+    const main = { surface: 'main', space: HOME, tabId: 'artifact:deck-1' } as const;
     const { state } = holdArtifactEditorState<DeckTabState>(panel, 'deck-1', TEST_MACHINE, 'presentation', artifactEditorFor('presentation') as never);
     await vi.waitFor(() => expect(state.snapshot().session).not.toBeNull());
     const session = state.snapshot().session!;

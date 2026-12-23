@@ -13,7 +13,7 @@ import type { AppSessionId, EventId } from '@shared/graph/ids';
 import type { Row } from '../../transcript/model/rows';
 import { useLaneAState } from '../../stores/lane-a';
 import { useTranscriptStore } from '../../stores/transcript';
-import { latestTurn } from '../view/streaming-rows';
+import { joinsRun, latestTurn, underRun } from '../view/streaming-rows';
 import { watchLaneA } from '../watches';
 import { LaneAOverlay, placeCuts, type Cut } from './overlay';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
@@ -57,7 +57,11 @@ export function useLaneAStreaming(appSessionId: AppSessionId | null, storeKey: s
     };
   }, [watchable, appSessionId, storeKey]);
   const turn = useWhileShown(transcriptStore, (s) => (drawn.length === 0 ? null : latestTurn(s.entries[storeKey]?.rows ?? NONE)));
-  const tail = useMemo(() => (drawn.length === 0 || turn === null ? drawn : drawn.map((row) => ({ ...row, turnId: turn }))), [drawn, turn]);
+  const inRun = useWhileShown(transcriptStore, (s) => drawn.length > 0 && joinsRun(s.entries[storeKey]?.rows ?? NONE, turn));
+  const tail = useMemo(() => {
+    const shown = inRun ? underRun(drawn) : drawn;
+    return shown.length === 0 || turn === null ? shown : shown.map((row) => ({ ...row, turnId: turn }));
+  }, [drawn, turn, inRun]);
   const cuts = kept.key === storeKey ? kept.cuts : NO_CUTS;
   const state = useWhileShown(transcriptStore, (s) => (cuts.length === 0 ? undefined : s.entries[storeKey]?.state));
   const placed = useMemo(() => (cuts.length === 0 ? NONE : placeCuts(state, cuts)), [cuts, state]);

@@ -644,8 +644,8 @@ test.describe('interactive', () => {
 
   // W3 (C4, charter §5.4 as amended 2026-10-01 and by the UX wave's U4, l3-input-14): the chip reads the model's display
   // name and the effort in words, with the effort get_settings applied (pass2/dialogs seq 58: high), its tooltip the whole
-  // display name and the alias, and opens Codex's selector above itself: the effort view first, then the model list
-  test('the model chip says Sonnet 5 High and opens the selector: effort first, the list with no Default row, a pick applies at once, fast after its warning', async ({ backend }) => {
+  // display name and the alias, and opens the catalogue and effort together
+  test('the model chip says Sonnet 5 High and opens the selector: list first, with no Default row, a pick applies at once, fast after its warning', async ({ backend }) => {
     const { page } = backend;
     await openPage(page, { appSessionId: READY, mode: 'interactive' });
     const chip = page.getByRole('button', { name: /^Model / });
@@ -654,16 +654,13 @@ test.describe('interactive', () => {
     await chip.click();
     const menu = page.getByRole('dialog', { name: 'Model and effort' });
     const selector = menu.locator('[data-model-selector]');
-    await expect(selector).toHaveAttribute('data-model-selector', 'effort');
+    await expect(selector).toHaveAttribute('data-model-selector', 'model');
     await expect(selector.locator('[data-effort-title]')).toHaveText('High');
+    const list = selector.getByRole('menu', { name: 'Models' });
+    await expect(list.getByRole('menuitemradio', { checked: true })).toBeInViewport();
     const box = await menu.boundingBox();
-    expect(box?.width).toBe(254); // Codex's menu
     const chipBox = await chip.boundingBox();
     expect(box!.y + box!.height).toBeLessThanOrEqual(chipBox!.y); // anchored above the chip
-
-    await selector.getByRole('button', { name: 'Sonnet 5 · Select model' }).click();
-    await expect(selector).toHaveAttribute('data-model-selector', 'model');
-    const list = selector.getByRole('menu', { name: 'Models' });
     await expect(list.getByRole('group', { name: 'Claude models' }).getByRole('menuitemradio')).toHaveCount(4); // pass2/auto-routed seq 143, `default` drawn as no row (the owner's observation set 4)
     await expect(list.getByRole('group', { name: 'Gateway models' }).getByRole('menuitemradio')).toHaveCount(7);
     await expect(list.getByRole('menuitemradio', { name: /^Default/ })).toHaveCount(0);
@@ -679,7 +676,7 @@ test.describe('interactive', () => {
     // checked row, while the engine's last init frame still names Sonnet
     await expect(chip).toHaveAttribute('aria-label', 'Model Opus 5.5 High, setting…');
     // the word cut (P549): in the list the checked row says the change is on its way with a quiet spinner in its check's
-    // place, named "setting…", and no word; the menu closed and opened again comes back to the effort view
+    // place, named "setting…", and no word; reopening returns to the catalogue
     await selector.getByRole('button', { name: /Select model$/ }).click();
     const asked = list.getByRole('menuitemradio', { name: /^Opus/ });
     await expect(asked).toHaveAttribute('aria-checked', 'true');
@@ -687,7 +684,8 @@ test.describe('interactive', () => {
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await chip.click();
-    await expect(selector).toHaveAttribute('data-model-selector', 'effort');
+    await expect(selector).toHaveAttribute('data-model-selector', 'model');
+    await expect(asked).toBeInViewport();
     // UX wave U4a (decision 20): no lightning; fast mode is a row with its switch and a muted line, where the model offers it
     const fastRow = selector.locator('[data-fast-row]');
     await expect(fastRow).toContainText('Fast mode');
@@ -708,7 +706,6 @@ test.describe('interactive', () => {
     await effort.press('ArrowRight'); // the slider writes the effort for this session
     await expect.poll(async () => (await commandsOf(backend)).filter((c) => c.command === 'session.setEffort').map((c) => c.input)).toEqual([{ appSessionId: READY, effort: 'xhigh' }]);
 
-    await selector.getByRole('button', { name: /Select model$/ }).click();
     await list.getByRole('menuitemradio', { name: /^astra/ }).click(); // the session is in auto
     await expect(selector.getByRole('note')).toContainText(/Auto-mode reviews run locally and count against \S[^.]*\./); // the word cut (P534): one sentence, with whose account
     await page.keyboard.press('Escape');
@@ -1337,7 +1334,7 @@ test.describe('plugin management (E8)', () => {
     const w = await openSessionPlugins(backend);
     const backdrops = page.locator('[data-scrim]');
     await expect(backdrops).toHaveCount(1);
-    await expect(backdrops).toHaveClass(/\bbg-bg-active\b/);
+    await expect(backdrops).toHaveClass(/\bbg-scrim\b/);
     // A point of the window outside both layers: left of the dialog, at its middle.
     const box = (await page.locator('[data-widget-dialog="plugins"]').boundingBox())!;
     const point = { x: Math.floor(box.x / 2), y: Math.floor(box.y + box.height / 2) };
@@ -1347,8 +1344,8 @@ test.describe('plugin management (E8)', () => {
     const sheet = sheetOf(page, 'uninstall');
     await expect(sheet).toBeVisible();
     await expect(backdrops).toHaveCount(2);
-    await expect(page.locator('[data-scrim].bg-bg-active')).toHaveCount(1);
-    await expect(page.locator('[data-sheet-scrim]')).toHaveClass(/\bbg-bg-active\b/); // the confirmation's
+    await expect(page.locator('[data-scrim].bg-scrim')).toHaveCount(1);
+    await expect(page.locator('[data-sheet-scrim]')).toHaveClass(/\bbg-scrim\b/); // the confirmation's
     await expect(page.locator('[data-scrim]:not([data-sheet-scrim])')).toHaveClass(/\bbg-transparent\b/); // the dialog's, covered
     const apart = (a: number[], b: number[]) => Math.max(...a.map((channel, i) => Math.abs(channel - b[i]!)));
     const stacked = await pixelAt(page, point);
@@ -1361,7 +1358,7 @@ test.describe('plugin management (E8)', () => {
     await expect(w).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.querySelector('[data-widget-dialog]')?.contains(document.activeElement) ?? false), { message: 'the dialog under it holds the keyboard' }).toBe(true);
     await expect(backdrops).toHaveCount(1);
-    await expect(backdrops).toHaveClass(/\bbg-bg-active\b/); // the dialog's paints again
+    await expect(backdrops).toHaveClass(/\bbg-scrim\b/); // the dialog's paints again
     const single = await pixelAt(page, point);
     expect(apart(single, alone), 'the dialog alone dims the window as before').toBeLessThanOrEqual(2);
 
@@ -1375,7 +1372,7 @@ test.describe('plugin management (E8)', () => {
     await expect(w).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.querySelector('[data-widget-dialog]')?.contains(document.activeElement) ?? false), { message: 'after a press outside, the dialog holds the keyboard' }).toBe(true);
     await expect(backdrops).toHaveCount(1);
-    await expect(backdrops).toHaveClass(/\bbg-bg-active\b/);
+    await expect(backdrops).toHaveClass(/\bbg-scrim\b/);
     await page.keyboard.press('Escape');
     await expect(w).toBeHidden();
     await expect(backdrops).toHaveCount(0);

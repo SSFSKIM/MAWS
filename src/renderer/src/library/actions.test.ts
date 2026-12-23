@@ -4,7 +4,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
+import { LAYOUT_DEFAULTS, tabId } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import { ARTIFACTS_TOOL_ID } from '@shared/maws/panes';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
@@ -13,6 +13,7 @@ import { ipc } from '../ipc/client';
 import { surfaceTabs } from '../panel/surface-model';
 import { useLayout } from '../stores/layout';
 import { activeTab, allTabs } from '../stores/layout-model';
+import { HOME, spaceKeyOf, type SpaceKey } from '../stores/spaces';
 import { fail, installFakeMain, ok } from '../test-support/code';
 import { resetShellStores } from '../test-support/shell-stores';
 import { resetOpenRequests, takeOpenRequest, useOpenRequest } from '../tools/artifacts/viewers/requests';
@@ -85,13 +86,30 @@ describe('opening an artifact', () => {
   // plain open asks nothing of it (the tab keeps the version it shows)
   it('asks the main tab’s editor for the place it names, at the latest; a plain open asks nothing', () => {
     resetOpenRequests();
-    const asked = renderHook(() => useOpenRequest(A, TEST_MACHINE, 'main'));
+    const asked = renderHook(() => useOpenRequest(A, TEST_MACHINE, { surface: 'main', space: HOME, tabId: tabId({ kind: 'artifact', artifactId: A, machine: TEST_MACHINE }) }));
     act(() => openArtifactTab(A));
     expect(asked.result.current).toBeNull();
     act(() => openArtifactTab(A, { block: 'b7' }));
-    expect(asked.result.current).toMatchObject({ artifactId: A, at: 'latest', location: { block: 'b7' }, surface: 'main' });
+    expect(asked.result.current).toMatchObject({ artifactId: A, at: 'latest', location: { block: 'b7' } });
     expect(takeOpenRequest(asked.result.current!.serial)).toBe(true);
     expect(activeTab(useLayout.getState().main)?.id).toBe(`artifact:${TEST_MACHINE}:${A}`);
+  });
+
+  // session tabs, 2026-12-22: one artifact may be open in several spaces, each tab an editor of its own
+  it('asks the tab of the space it opens in, and no other tab of the artifact; two opens wait side by side, and one goes with its tab', () => {
+    resetOpenRequests();
+    const S1 = addressOf(TEST_MACHINE, 'app-one') as AppSessionId;
+    const S2 = addressOf(TEST_MACHINE, 'app-two') as AppSessionId;
+    const asked = (space: SpaceKey) => renderHook(() => useOpenRequest(A, TEST_MACHINE, { surface: 'main', space, tabId: `artifact:${TEST_MACHINE}:${A}` })).result;
+    const [home, one, two] = [asked(HOME), asked(spaceKeyOf(S1)), asked(spaceKeyOf(S2))];
+    act(() => useLayout.getState().goTo(S1));
+    act(() => openArtifactTab(A)); // the one in front, whose editor is mounted
+    act(() => openArtifactTab(A, { block: 'b7' }, TEST_MACHINE, S2));
+    expect([home.current, one.current, two.current?.location]).toEqual([null, null, { block: 'b7' }]);
+    act(() => openArtifactTab(A, { block: 'b1' }));
+    expect([one.current?.location, two.current?.location]).toEqual([{ block: 'b1' }, { block: 'b7' }]);
+    act(() => useLayout.getState().closeTab(`artifact:${TEST_MACHINE}:${A}`, { at: S2 }));
+    expect([one.current?.location, two.current]).toEqual([{ block: 'b1' }, null]);
   });
 });
 
@@ -101,6 +119,7 @@ describe('showing the main tab that already shows an artifact', () => {
   const LOCAL_SESSION = addressOf(TEST_MACHINE, 'app-local') as AppSessionId;
   const REMOTE_SESSION = addressOf(OTHER_MACHINE, 'app-remote') as AppSessionId;
   const artifactTabOn = (machine: string) => `artifact:${machine}:${A}`;
+  beforeEach(() => useLayout.getState().goTo(LOCAL_SESSION)); // the mention's session is shown, its tabs in its space
   afterEach(() => resetArtifactMachines());
 
   it('with no such tab does nothing and answers false', () => {
@@ -123,7 +142,7 @@ describe('showing the main tab that already shows an artifact', () => {
     useLayout.getState().openTab({ kind: 'diagnostics' });
     useLayout.getState().splitWithActive(); // the diagnostics tab moves to the second pane
     useLayout.getState().focusPane(1);
-    expect(useLayout.getState().main.panes[0]!.tabs.map((t) => t.id)).toEqual([artifactTabOn(TEST_MACHINE)]);
+    expect(useLayout.getState().main.panes[0]!.tabs.map((t) => t.id)).toEqual([`session:${LOCAL_SESSION}`, artifactTabOn(TEST_MACHINE)]);
     expect(showOpenArtifactTab(LOCAL_SESSION, A)).toBe(true);
     const main = useLayout.getState().main;
     expect([main.focusedPane, main.panes[0]!.activeTabId, main.panes[1]!.tabs.map((t) => t.kind)]).toEqual([0, artifactTabOn(TEST_MACHINE), ['diagnostics']]);
@@ -174,16 +193,17 @@ describe('showing the main tab that already shows an artifact', () => {
   it('asks the tab’s editor for the place the link names; with none, asks nothing', () => {
     resetOpenRequests();
     openArtifactTab(A);
-    const asked = renderHook(() => useOpenRequest(A, TEST_MACHINE, 'main'));
-    const other = renderHook(() => useOpenRequest(A, OTHER_MACHINE, 'main'));
+    const asked = renderHook(() => useOpenRequest(A, TEST_MACHINE, { surface: 'main', space: spaceKeyOf(LOCAL_SESSION), tabId: tabId({ kind: 'artifact', artifactId: A, machine: TEST_MACHINE }) }));
+    const other = renderHook(() => useOpenRequest(A, OTHER_MACHINE, { surface: 'main', space: spaceKeyOf(LOCAL_SESSION), tabId: tabId({ kind: 'artifact', artifactId: A, machine: OTHER_MACHINE }) }));
     act(() => void showOpenArtifactTab(LOCAL_SESSION, A));
     expect(asked.result.current).toBeNull();
     act(() => void showOpenArtifactTab(LOCAL_SESSION, A, { block: 'b7' }));
-    expect(asked.result.current).toMatchObject({ artifactId: A, at: 'latest', location: { block: 'b7' }, surface: 'main' });
+    expect(asked.result.current).toMatchObject({ artifactId: A, at: 'latest', location: { block: 'b7' } });
     expect(other.result.current, 'the other machine’s copy does not take the place').toBeNull();
   });
 
   it('for a session on another machine looks for that machine’s tab, and takes no tab of the same id on another machine', () => {
+    useLayout.getState().goTo(REMOTE_SESSION);
     openArtifactTab(A); // this Mac's
     expect(showOpenArtifactTab(REMOTE_SESSION, A)).toBe(false);
     openArtifactTab(A, undefined, OTHER_MACHINE);
@@ -200,8 +220,28 @@ describe('showing the main tab that already shows an artifact', () => {
     expect(showOpenArtifactTab(LOCAL_SESSION, A), 'only a remote copy is known').toBe(true);
     expect(activeTab(useLayout.getState().main)?.id).toBe(artifactTabOn(OTHER_MACHINE));
     await ipc.invoke('artifacts.get', { artifactId: A }, { machine: TEST_MACHINE });
-    expect(showOpenArtifactTab('app-bare' as AppSessionId, A)).toBe(true);
+    const BARE = 'app-bare' as AppSessionId;
+    useLayout.getState().goTo(BARE);
+    openArtifactTab(A, undefined, OTHER_MACHINE);
+    openArtifactTab(A, undefined, TEST_MACHINE);
+    useLayout.getState().openTab({ kind: 'diagnostics' });
+    expect(showOpenArtifactTab(BARE, A)).toBe(true);
     expect(activeTab(useLayout.getState().main)?.id).toBe(artifactTabOn(TEST_MACHINE));
+  });
+
+  // session tabs, 2026-12-22 (Binding 1 and 2): an artifact can be open in two spaces, and each session has its own tab of it
+  it('takes no tab of the artifact in another session’s space, and shows one in the right sidebar where it stands', () => {
+    openArtifactTab(A);
+    const elsewhere = addressOf(TEST_MACHINE, 'app-elsewhere') as AppSessionId;
+    expect(showOpenArtifactTab(elsewhere, A)).toBe(false);
+    expect(useLayout.getState().shown).toBe(LOCAL_SESSION);
+
+    useLayout.getState().moveTo(artifactTabOn(TEST_MACHINE), { place: 'side' });
+    useLayout.getState().setPanel({ collapsed: true });
+    expect(showOpenArtifactTab(LOCAL_SESSION, A)).toBe(true);
+    expect(allTabs(useLayout.getState().main).map((t) => t.kind), 'not moved, no second one').toEqual(['session']);
+    expect(surfaceTabs(useLayout.getState(), LOCAL_SESSION).map((tab) => tab.id)).toEqual([artifactTabOn(TEST_MACHINE)]);
+    expect(useLayout.getState().regions.panel.collapsed).toBe(false);
   });
 });
 

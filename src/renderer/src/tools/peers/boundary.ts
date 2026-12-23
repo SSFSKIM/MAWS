@@ -21,7 +21,7 @@
 // which cannot carry one). Otherwise, on a port its bridge drives, it is classed as that port classes it
 // (`commandRoute`): one the app has a control for runs through that control on the peer's port (`/compact` compacts
 // the peer), a chooser's (the model selector, and a bare `/mcp` as the tab opens it) is answered in the port's words
-// with Open in tab, and everything else goes to the port's send as typed. On a session MAWS runs it goes as the tab's
+// with Go to session, and everything else goes to the port's send as typed. On a session MAWS runs it goes as the tab's
 // composer sends it, for the engine to read.
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
@@ -59,7 +59,7 @@ export type PeerSend =
   | { state: 'sent' }
   | { state: 'pending'; key: DeliveryKey | MessageKey | null }
   | { state: 'held'; words: string; reason?: string } // `reason`: sminos's, for the wake's hold
-  | { state: 'refused'; words: string; chooser?: true } // `chooser`: a command whose control is a chooser, said with Open in tab
+  | { state: 'refused'; words: string; chooser?: true } // `chooser`: a command whose control is a chooser, said with Go to session
   | { state: 'unknown'; words: string };
 
 const RUNNING: ReadonlySet<string> = new Set(['starting', 'initializing', 'ready']);

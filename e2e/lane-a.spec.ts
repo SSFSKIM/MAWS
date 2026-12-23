@@ -28,15 +28,16 @@ import { consentMessage } from '../src/shared/engine/arrival';
 import { agentNotificationRecord, assistantRecord, backgroundAgentRecords, backgroundAgentSidecars, backgroundBashRecords, backgroundWorker, CATALOG, editTurnRecords, nestedAgentRecords, pluginStopNoteRecord, probeTerminalRecords, queuedNotificationRecords, taskNotificationRecord, terminalSession, turnEndRecords, userRecord, type BackgroundAgent, type BackgroundWorker, type TerminalSession } from './support/lane-a';
 import { continuedInRow, park, seam, stagedMove, successorRows, writeSuccessor, type StagedMove } from '../test/support/staged-move'; // board 940
 import { addressed } from './support/address';
+import { showChat } from './support/chat';
 import { menu } from './support/menu';
-import { backToTabs, openSurface, pageRegion, pageTitle, sessionCard, showSessionCards, sideColumn, surface } from './support/shell';
+import { activeMainTab, backToTabs, openSurface, pageRegion, pageTitle, sessionCard, showSessionCards, sideColumn, surface } from './support/shell';
 import { unfoldInfoGroup } from './support/session-info'; // the word cut (T252)
 import { END_ROW, rowOf } from './support/request-keys';
 import { stopRecord } from './support/stop-record';
 import { endProfileProcesses, processesNaming } from './support/processes'; // board 940: a restart ends the profile's daemon too; B8: the daemon found to restart it
 import { markPixels, minimalPdf } from './support/media-fixtures'; // UX wave U6b-2
 import { created } from './support/nothing-created'; // UX wave U6b-2: B8
-import { sidebarOf, sidebarRow } from './support/sidebar';
+import { listHeading, showView, sidebarOf, sidebarRow, waitingRow } from './support/sidebar';
 import { FINISHED_TURN_LINE } from './support/turn-line'; // the word cut (T1)
 import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutcome, stepToAfter, withdrawn } from '../test/support/sheet-records'; // the question sheet's C3 M4; C8: stepToAfter
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
@@ -216,6 +217,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   async function open(c: Case): Promise<void> {
     await (await sidebarRow(c.page, { appSessionId: c.appId })).click();
     await expect(editor(c.page), 'the composer, in place of the holder notice').toBeVisible({ timeout: 15_000 });
+    await c.page.mouse.move(700, 20); // off the row: its hover card would stand over the pane's forms
   }
 
   async function typeAndSend(page: Page, text: string): Promise<void> {
@@ -257,11 +259,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(notice(page)).toHaveCount(0);
     // the owner's Q1: its tab marks it Terminal, with the hover card's line. The word cut (W10): the mark is the ⌁ glyph,
     // the word its accessible name; the line (C130: who holds it, not how) is the tab's tip and description, no `title`
-    const marker = page.locator('[role="tab"][aria-selected="true"] [data-holder-marker]');
+    const marker = activeMainTab(page).locator('[data-holder-marker]');
     await expect(marker).toHaveText('⌁');
     await expect(marker).toHaveAccessibleName('Terminal');
     await expect(marker).not.toHaveAttribute('title');
-    await expect(page.locator('[role="tab"][aria-selected="true"]')).toHaveAccessibleDescription('Running in Terminal');
+    await expect(activeMainTab(page)).toHaveAccessibleDescription('Running in Terminal');
     // acceptance 2: each gap in place with its reason, the bridge's words from the capability fixture
     const reasonOf = (key: string) => sentence(FULL_CAPABILITIES.controls![key]!.reason!);
     // the O9 sitting: no mode is reported, so the chip names none, only why
@@ -376,12 +378,12 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const terminal = await drive(c);
     const row = await sidebarRow(page, { appSessionId: c.appId });
-    await expect(page.locator('[role="tab"][aria-selected="true"] [data-holder-marker]')).toHaveAccessibleName('Terminal'); // the word cut (W10): ⌁, named by the word
+    await expect(activeMainTab(page).locator('[data-holder-marker]')).toHaveAccessibleName('Terminal'); // the word cut (W10): ⌁, named by the word
     await terminal.close();
     c.terminal = null;
     await expect.poll(async () => value(await invoke(page, 'session.get', { appSessionId: c.appId }))?.holder.kind, { timeout: 10_000 }).toBe('none');
     await expect.poll(async () => value(await invoke(page, 'laneA.state', { appSessionId: c.appId })), { timeout: 10_000 }).toBeNull();
-    await expect(page.locator('[role="tab"][aria-selected="true"] [data-holder-marker]')).toHaveCount(0);
+    await expect(activeMainTab(page).locator('[data-holder-marker]')).toHaveCount(0);
     expect(value(await invoke(page, 'session.get', { appSessionId: c.appId }))?.archived).toBe(false);
     await expect(row, 'still listed once nothing holds it').toBeVisible();
     await expect((await sidebarRow(page, { appSessionId: c.appId })), 'and found again from the list').toBeVisible();
@@ -592,8 +594,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
 
     // the model chip: the catalog's models, a pick sending only the model
     await main(page).getByRole('button', { name: /^Model / }).click();
-    await page.getByRole('button', { name: /· Select model$/ }).click(); // the chip opens on the effort view
-    await page.getByRole('menuitemradio', { name: /^sonnet/ }).click();
+    await page.getByRole('menuitemradio', { name: /^Sonnet/ }).first().click();
     await expect.poll(() => bodies(bridge, 'model')).toEqual([{ op: 'model', model: 'sonnet', effort: null }]); // main keeps the effort the bridge holds
     await page.keyboard.press('Escape');
     // the effort on its own: main reads the model fresh and sends it unchanged beside the new effort
@@ -808,6 +809,27 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(background.getByRole('button', { name: 'Background 1 running', exact: true })).toBeVisible();
     const [agentsBox, tasksBox] = [await subagents.boundingBox(), await background.boundingBox()];
     expect(agentsBox !== null && tasksBox !== null && agentsBox.y < tasksBox.y, 'Agents above Background').toBe(true);
+    // The same counts at the right end of the row under the composer. In a row with no room for a marker the markers go
+    // and the folder keeps its width; the row is one line tall throughout.
+    const place = main(page).getByRole('group', { name: 'Session location' });
+    await expect(place.getByRole('button', { name: '1 agent running', exact: true })).toBeVisible();
+    await expect(place.getByRole('button', { name: '1 shell running', exact: true })).toBeVisible();
+    const placeHeight = (await place.boundingBox())!.height;
+    const squeezed = await place.evaluate((row: HTMLElement) => {
+      const chip = row.querySelector('[aria-label^="Location "]')!;
+      const marks = row.querySelector('[data-running-markers]')!;
+      const read = () => ({
+        chip: Math.round(chip.getBoundingClientRect().width),
+        height: row.getBoundingClientRect().height,
+        seen: Array.from(marks.querySelectorAll('button')).filter((b) => b.getBoundingClientRect().top < marks.getBoundingClientRect().bottom).length,
+      });
+      const roomy = read();
+      row.style.width = `${marks.previousElementSibling!.getBoundingClientRect().right - row.getBoundingClientRect().left + 14}px`;
+      const narrow = read();
+      row.style.width = '';
+      return { roomy, narrow };
+    });
+    expect(squeezed).toEqual({ roomy: { chip: squeezed.roomy.chip, height: placeHeight, seen: 2 }, narrow: { chip: squeezed.roomy.chip, height: placeHeight, seen: 0 } });
     const above = sessionCard(page, 'Connectors');
     // Read once the Environment card's own reads have answered, since each that lands grows it, which is no move the
     // card's leaving made: git's (its branch and push rows), then the pull request's, whose row is drawn only once
@@ -852,6 +874,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await c.store.appendLines(c.transcript, [JSON.stringify(taskNotificationRecord(c.sid, c.repo.root, agentEnd.uuid as string, { taskId: job.taskId, status: 'completed', summary: 'Background command "Watch the build" completed (exit code 0)', at: '2026-10-28T10:00:10.000Z' }))]);
     await expect(background, 'its last running task ended: the card leaves').toHaveCount(0, { timeout: 10_000 });
     expect(await above.boundingBox(), 'and the card above it has not moved').toEqual(before);
+    await expect(place.locator('[data-running-markers]'), 'nothing runs: no marker').toHaveCount(0);
+    expect((await place.boundingBox())!.height, 'and the row under the composer kept its height').toBe(placeHeight);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
@@ -999,28 +1023,30 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('a permission the bridge raised: Needs you and the pane within 1 s, the hover preview, the Overview card and the badge; allowed here, then answered in the terminal, then a late answer reading who won', async () => {
+  test('a permission the bridge raised: Needs attention and the pane within 1 s, the hover preview, the Overview card and the badge; allowed here, then answered in the terminal, then a late answer reading who won', async () => {
     test.setTimeout(120_000);
     const c = await begin();
     const { page, maws } = c;
     const { bridge } = await drive(c);
-    const sidebar = sidebarOf(page);
+    await showView(page, 'Attention');
+    await page.mouse.move(700, 20); // off the list, which holds still under the pointer
+    const heading = listHeading(page, 'Needs attention');
+    await expect(heading, 'nothing waits yet').toHaveAccessibleName('Needs attention, 0');
+    const asking = waitingRow(page, await addressed(page, c.appId), 'Needs approval');
 
     bridge.raise({ request: 'toolu_allow', tool: 'Bash', input: { command: 'ls -la' } });
     await expect(end(page).locator('[data-request-card]').getByRole('button', { name: 'Allow once', exact: true }), 'at the transcript’s end within 1 s').toBeVisible({ timeout: 1_000 });
     await expect(editor(page), 'U1b: the composer stays beside it').toBeEditable();
-    await expect(sidebar.getByRole('heading', { name: 'Needs you · 1' }), 'in Needs you within 1 s').toBeVisible({ timeout: 1_000 });
-    await expect(sidebar.getByRole('list', { name: 'Needs you' }).getByRole('button')).toHaveAccessibleName(/ · Approval needed$/);
+    await expect(heading, 'under Needs attention within 1 s').toHaveAccessibleName('Needs attention, 1', { timeout: 1_000 });
+    await expect(asking, 'its open item wins over the holder glyph (Q1)').toHaveCount(1);
     await expect(card(page), 'the terminal asks it too (Q3)').toContainText('Also asked in the terminal: the first answer wins');
     await expect.poll(() => badge(maws), 'the dock badge counts it (Q5)').toBe('1');
 
     // the hover preview and the Overview card show it as any session's
-    const row = await sidebarRow(page, { appSessionId: c.appId });
-    await expect(row.getByRole('img', { name: 'Needs approval' }), 'its open item wins over the holder glyph (Q1)').toBeVisible();
     const hover = page.locator('[data-hover-card]');
     await expect(async () => {
       await page.mouse.move(700, 20);
-      await row.hover();
+      await asking.hover();
       await expect(hover).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 10_000 });
     await expect(hover.getByRole('group', { name: /^Approval needed/ })).toBeVisible();
@@ -1032,21 +1058,21 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(overview).toHaveCount(0);
 
     // allowed in MAWS: the fake takes Interfaces §D's body. U1a §B: the request stops waiting when the bridge takes the
-    // answer (its 200), before its `settled`: the card, Needs you and the badge go then, and the settle changes nothing
+    // answer (its 200), before its `settled`: the card, its place under Needs attention and the badge go then, and the settle changes nothing
     await card(page).getByRole('button', { name: 'Allow once', exact: true }).click();
     await expect.poll(() => decided(bridge)).toEqual([{ request: 'toolu_allow', behavior: 'allow', ...AS_MAWS }]);
     await expect(card(page), 'gone at the 200, before the settle').toHaveCount(0, { timeout: 1_000 });
-    await expect(sidebar.getByRole('heading', { name: /^Needs you/ })).toHaveCount(0, { timeout: 1_000 });
+    await expect(heading).toHaveAccessibleName('Needs attention, 0', { timeout: 1_000 });
     await expect.poll(() => badge(maws)).toBe('');
     bridge.settle('toolu_allow', 'web', 'allow');
     await page.waitForTimeout(300);
     await expect(card(page), 'the settle changes nothing').toHaveCount(0);
-    await expect(sidebar.getByRole('heading', { name: /^Needs you/ })).toHaveCount(0);
+    await expect(heading).toHaveAccessibleName('Needs attention, 0');
     expect(await badge(maws)).toBe('');
 
     // answered in the terminal first, the only request at the end (UX wave U1b, acceptance 12; decision 20): the card goes
     // and its receipt stands where it stood, "<summary> · <the settlement's words>", a status line with no control that
-    // nothing counts as waiting (no Needs you, no badge), held by the store past the card; then it goes, and the end with it
+    // nothing counts as waiting (nothing under Needs attention, no badge), held by the store past the card; then it goes, and the end with it
     bridge.raise({ request: 'toolu_term', tool: 'Bash', input: { command: 'git status' } });
     await expect(end(page).locator('[data-request-card]').getByRole('button', { name: 'Allow once', exact: true })).toBeVisible({ timeout: 1_000 });
     // how long the receipt stands, read by the page itself (its own clock, from its drawing to its going): a lower bound
@@ -1068,7 +1094,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(receipt).toHaveRole('status');
     await expect(card(page), 'the card went with its request').toHaveCount(0);
     await expect(end(page).getByRole('button'), 'the receipt has no control').toHaveCount(0);
-    await expect(sidebar.getByRole('heading', { name: /^Needs you/ }), 'nothing counts it as waiting').toHaveCount(0);
+    await expect(heading, 'nothing counts it as waiting').toHaveAccessibleName('Needs attention, 0');
     await expect.poll(() => badge(maws)).toBe('');
     await expect(receipt, 'still held').toHaveCount(1);
     await expect(main(page).getByRole('button', { name: 'Needs your input. Scroll to the request' }), 'nor the jump button').toHaveCount(0);
@@ -1232,7 +1258,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await expect(dismiss).toBeVisible({ timeout: 5_000 });
       const row = await sidebarRow(page, { appSessionId: c.appId });
       await expect(row.getByRole('img', { name: 'Question waiting' }), 'the calm tone on its row').toBeVisible();
-      await expect(sidebarOf(page).getByRole('list', { name: 'Needs you' }).getByRole('button')).toHaveAccessibleName(/ · Question waiting$/);
+      await showView(page, 'Attention');
+      await expect(waitingRow(page, await addressed(page, c.appId), 'Question waiting'), 'under Needs attention').toHaveCount(1);
 
       // Esc on the form sends nothing (O-22). UX wave U1b: the keyboard on the transcript row that holds it, which owns
       // the card's keys (the session's file holds no call for it, so it is the end row)
@@ -1478,10 +1505,10 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(held, 'the keyboard is on nothing that answers').not.toBe('a request or a row');
     expect(await receiptLines(row), 'and the row unchanged').toEqual(elsewhere);
 
-    // remounted: the pane shows another tab, then the session again; the row reads the same
+    // remounted: the session's space shows another of its tabs, then the chat again; the row reads the same
     await menu(c.maws.app, 'diagnostics.open');
     await expect(row, 'the transcript left the page').toHaveCount(0);
-    await open(c);
+    await showChat(page, c.appId);
     await expect.poll(() => receiptLines(row), { timeout: 15_000, message: 'after the remount' }).toEqual(elsewhere);
     await expect(form, 'still no form').toHaveCount(0);
 
@@ -1795,7 +1822,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const inboxLines = (c: Case) => textLines(join(c.maws.sminosHome, 'sheet', c.sid, 'inbox.jsonl')).map((line) => JSON.parse(line) as Record<string, unknown>);
   const doorStarts = (c: Case) => textLines(doorFile(c, 'ran')).length;
   const sideTabs = (page: Page) => page.locator('[data-region="panel"] [data-side-strip] [role="tab"]').allTextContents();
-  const needsYouRow = async (page: Page, c: Case) => sidebarOf(page).locator(`[data-needs-you="${await addressed(page, c.appId)}"]`);
 
   test('the question sheet: a record appearing and a question added open nothing; a waiting line shows the sheet at its question; a withdrawn question’s card goes; three answers of one Send reach the door as one batch', async () => {
     const c = await begin(undefined, undefined, { sid: fixtureSession('batch'), env: sheetDoor() });
@@ -1847,13 +1873,13 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('the question sheet: a stopped session lists its question and its Needs you row is calm; an answer given reads queued and is taken back', async () => {
+  test('the question sheet: a stopped session lists its question and its row under Needs attention is calm; an answer given reads queued and is taken back', async () => {
     const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
     const { page } = c;
     seedRecord(c.maws.sminosHome, 'two-surfaces');
     await expect.poll(() => sheetItems(page, c.sid), { timeout: 15_000 }).toEqual(['q1']);
-    const row = await needsYouRow(page, c);
-    await expect(row.locator('[data-tone]'), 'the calm mark').toHaveAttribute('data-tone', 'calm');
+    const row = await look.sheetWaitingRow(page, c.appId);
+    await look.calmMark(row.getByRole('img', { name: 'Question waiting', exact: true }), 'the calm mark');
     await row.click();
     const sheet = sheetOf(page);
     const card = sheet.locator('[data-sheet-question="q1"]');
@@ -1885,7 +1911,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // the same pick in both: the stand-in replays the fixture's step, which takes the first line appended with its pick
     const sheets: Locator[] = [];
     for (const window of [page, second]) {
-      await (await needsYouRow(window, c)).click({ timeout: 30_000 });
+      await (await look.sheetWaitingRow(window, c.appId)).click({ timeout: 30_000 });
       const card = sheetOf(window).locator('[data-sheet-question="q1"]');
       await expect(card).toBeVisible({ timeout: 10_000 });
       await card.getByRole('radio', { name: 'Yes', exact: true }).click();
@@ -1921,8 +1947,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
 
   test('the question sheet: a call’s row reads its lines with Open, which shows the side sheet at the question; an answer sent reads its receipt queued, a withdrawn question reads Withdrawn', async () => {
     const c = await begin(undefined, look.sheetCallRecords, { sid: fixtureSession('batch'), env: sheetDoor() });
+    await drive(c); // before a question waits: a row opened while one does goes to it, and that shows the sheet
     seedRecord(c.maws.sminosHome, 'batch');
-    await drive(c);
     const { page } = c;
     const rows = main(page).locator('.transcript-row[data-kind="sheet"]');
     await expect(rows).toHaveCount(2, { timeout: 15_000 });
@@ -1955,7 +1981,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const lookDoorOf = (store: StoreFixture) => look.lookDoor(join(store.configHome, 'look-door'));
   const attachLook = async (page: Page, name: string) => test.info().attach(name, { body: await look.lookShot(page), contentType: 'image/png' });
 
-  test('the question sheet’s built look: the calm Needs you row, the waiting card’s lines, the side sheet at a question, a carried draft, a refused Send’s note, an answer queued while stopped', async () => {
+  test('the question sheet’s built look: the calm row under Needs attention, the waiting card’s lines, the side sheet at a question, a carried draft, a refused Send’s note, an answer queued while stopped', async () => {
     const c = await begin(undefined, look.sheetCallRecords, { sid: look.LOOK_SESSIONS.sheet, env: (store) => ({ MAWS_SMINOS_CLI: lookDoorOf(store).cli }) });
     const { page, maws } = c;
     const door = lookDoorOf(c.store); // the launch's own launcher, written again as it was
@@ -1977,6 +2003,10 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await look.carriedDraft(page);
     await attachLook(page, '1-carried-draft');
     await look.refusedSend(page, door);
+    await look.refusedNote(page);
+    // Looking back at the last answer must not hide the reason it was refused.
+    await look.cardOf(page, 'q3').evaluate((card) => card.scrollIntoView({ block: 'end' }));
+    await expect(look.cardOf(page, 'q3')).toBeInViewport();
     await look.refusedNote(page);
     expect(inboxLines(c), 'the refused Send appended nothing').toEqual([]);
     await attachLook(page, '8-refused-send');
@@ -2027,7 +2057,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     seedRecord(c.maws.sminosHome, 'keeper-adopted');
     await expect.poll(() => sheetItems(page, x), { timeout: 15_000 }).toEqual(['q1']);
     const items = await sheetItemIds(page);
-    await (await needsYouRow(page, c)).click();
+    await (await look.sheetWaitingRow(page, c.appId)).click();
     const sheet = sheetOf(page);
     await expect(sheet.locator('[data-sheet-question="q1"]')).toBeFocused({ timeout: 10_000 });
     for (const id of ['q2', 'q3']) await expect(sheet.locator(`[data-sheet-outcome="${id}"]`), 'accepted, before the move').toContainText(SHEET_WORDS.accepted);
@@ -2069,7 +2099,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     seedRecord(c.maws.sminosHome, 'fallback-asked');
     await expect.poll(() => sheetItems(page, x), { timeout: 15_000 }).toEqual(['q1', 'q5']);
-    await (await needsYouRow(page, c)).click();
+    await (await look.sheetWaitingRow(page, c.appId)).click();
     const sheet = sheetOf(page);
     await expect(sheet.locator('[data-sheet-question="q1"]')).toBeVisible({ timeout: 10_000 });
 
@@ -2956,7 +2986,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await wideWindows(c);
     seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions, nextId: questions.length + 1 }));
     await expect.poll(() => sheetItems(c.page, c.sid), { timeout: 15_000 }).toContain('q1');
-    await (await needsYouRow(c.page, c)).click();
+    await (await look.sheetWaitingRow(c.page, c.appId)).click();
     const sheet = sheetOf(c.page);
     await expect(sheet.locator('[data-sheet-question="q1"]')).toBeVisible({ timeout: 10_000 });
     return sheet;
@@ -3155,7 +3185,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await wideWindows(c);
     seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions: [placedQuestion(1, 'run.mp4')], nextId: 2 }), placedFiles());
     await expect.poll(() => sheetItems(page, c.sid), { timeout: 15_000 }).toContain('q1');
-    await (await needsYouRow(page, c)).click();
+    await (await look.sheetWaitingRow(page, c.appId)).click();
     const card = sheetOf(page).locator('[data-sheet-question="q1"]');
     await expect(card).toBeVisible({ timeout: 10_000 });
     const context = card.locator('[data-sheet-markdown]');
@@ -3271,7 +3301,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const question = onDisk(placedQuestion(1, 'run.mp4'), join(c.maws.sminosHome, 'c9-look-work'));
     seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions: [question], nextId: 2 }), placedFiles());
     await expect.poll(() => sheetItems(page, c.sid), { timeout: 15_000 }).toContain('q1');
-    await (await needsYouRow(page, c)).click();
+    await (await look.sheetWaitingRow(page, c.appId)).click();
     await expect(look.cardOf(page, 'q1')).toBeVisible({ timeout: 10_000 });
     await look.asTheRigDraws(maws);
     await look.closeNotices(page);
@@ -3705,20 +3735,26 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, M3's Proves; C.i, Q8 to Q13,
   // N4 to N11): the task's mark on the session the task's target names, the case's session given the pin's asker's id as
   // its engine id, so the stand-in's targets move its state. What the spine holds is read with `attention.list` (bare ids,
-  // as main holds them); what the window draws, on the sidebar, the tab, Needs you, the Overview and the session's cards.
+  // as main holds them); what the window draws, on the sidebar, the tab, the Overview and the session's cards.
   const boardItems = async (c: Case) => value(await invoke(c.page, 'attention.list', undefined)).filter((entry) => entry.appSessionId === c.appId && entry.id.startsWith('board:')).map((entry) => entry.id).sort();
   const seqOf = (fixture: string, side: 'before' | 'after') => (JSON.parse(storeOf(fixture, side)!) as { seq: number }).seq;
   const sessionTab = async (c: Case) => c.page.locator(`[role="tab"][data-tab-id="session:${await addressed(c.page, c.appId)}"]`);
   const mainTabs = (page: Page) => page.locator('[role="tab"][data-tab-id]').evaluateAll((tabs) => tabs.map((tab) => `${tab.getAttribute('data-tab-id')}:${tab.getAttribute('aria-selected')}`));
   const TASK_FOR_YOU = 'Task for you';
+  // The asker's row in the Attention view, or none: read there, and the Projects view back on screen, whose row these cases follow
+  const underNeedsAttention = async (c: Case, count: 0 | 1) => {
+    await showView(c.page, 'Attention');
+    await expect(waitingRow(c.page, await addressed(c.page, c.appId), TASK_FOR_YOU), 'the asker under Needs attention').toHaveCount(count);
+    await expect(listHeading(c.page, 'Needs attention')).toHaveAccessibleName(`Needs attention, ${count}`);
+    await showView(c.page, 'Projects');
+  };
 
-  test('the Task Board’s mark: a blocking task on this session marks its row and tab with □ by the poll alone, stands it in Needs you and the counts; its Waiting for you line, its Needs you row and its Overview card’s Open each show the board at the task with no tab moved; done through the board, the mark goes, and a needed task marks nothing (C.i)', async () => {
+  test('the Task Board’s mark: a blocking task on this session marks its row and tab with □ by the poll alone, stands it under Needs attention and in the counts; its Waiting for you line, its hover card’s Open and its Overview card’s Open each show the board at the task with no tab moved; done through the board, the mark goes, and a needed task marks nothing (C.i)', async () => {
     test.setTimeout(240_000);
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', side: 'after' }) });
     const { page, maws } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    const sidebar = sidebarOf(page);
     const row = await sidebarRow(page, { appSessionId: c.appId });
     // t1 done, t2 needed and open: the board is read (the row counts it) and nothing marks the session (N8)
     await expect(tasksRow(page).locator('[data-tasks-count="muted"]')).toHaveText('1 open task', { timeout: 30_000 });
@@ -3733,10 +3769,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(row.getByRole('img', { name: TASK_FOR_YOU }), 'the tree row').toHaveText(TASK_MARK, { timeout: 2_000 });
     await expect(tab.getByRole('img', { name: TASK_FOR_YOU }), 'the tab').toHaveText(TASK_MARK);
     expect(await boardItems(c)).toEqual(['board:t1']);
-    const needsYou = sidebar.getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page, c.appId)}"]`);
-    await expect(needsYou).toHaveAccessibleName(/ · Task for you$/);
-    await expect(needsYou.locator('[data-tone]'), 'the list’s ◐ in the warning tone').toHaveAttribute('data-tone', 'warning');
-    await expect(needsYou.locator('[data-tone]')).toHaveText('◐');
+    await page.mouse.move(700, 450);
+    await underNeedsAttention(c, 1);
+    const mark = row.getByRole('img', { name: TASK_FOR_YOU });
+    await expect(mark, 'the task mark in the warning tone').toHaveClass(/\btext-warning\b/);
+    await expect(mark.locator('svg')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Overview, 1 waiting', exact: true }), 'the Overview button’s count').toBeVisible();
     await expect.poll(() => badge(maws), 'the dock badge counts it').toBe('1');
 
@@ -3750,8 +3787,23 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(taskCard(page, 't1'), 'the board at t1').toBeVisible({ timeout: 15_000 });
     await backToTabs(page);
 
-    // Q12: the Needs you row shows the board at the task and moves no tab
-    await needsYou.click();
+    // The session's other open task, needed, stands on its Tasks for you card, which does not repeat t1; a press shows the board at it
+    const own = cards.getByRole('region', { name: 'Tasks for you', exact: true }).getByRole('button');
+    await expect(own).toHaveCount(1);
+    await expect(own).toHaveAccessibleName(/^t2 .* Needed$/);
+    await own.click();
+    await expect(taskCard(page, 't2'), 'the board at t2').toBeVisible({ timeout: 15_000 });
+    await backToTabs(page);
+
+    // Q12: the row's hover card names the task, and its Open shows the board at it and moves no tab
+    const hoverTask = page.locator(`[data-hover-card] [data-hover-task="${await addressed(page, 'board:t1')}"]`);
+    await expect(async () => {
+      await page.mouse.move(700, 450);
+      await row.hover();
+      await expect(hoverTask).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 10_000 });
+    await expect(hoverTask).toHaveAccessibleName(/^Task for you: Log in to the cloud console/);
+    await hoverTask.getByRole('button', { name: 'Open', exact: true }).click();
     await expect(taskCard(page, 't1')).toBeVisible({ timeout: 15_000 });
     await backToTabs(page);
     expect(await mainTabs(page), 'no tab opened or moved').toEqual(tabs);
@@ -3766,20 +3818,20 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(taskCard(page, 't1')).toBeVisible({ timeout: 15_000 });
     expect(board.acts(), 'an address writes nothing (Q6)').toEqual([]);
 
-    // done through the board: the mark, the Needs you row and the counts go; t2, needed, marks nothing
+    // done through the board: the mark, the place under Needs attention and the counts go; t2, needed, marks nothing
     await seeFirst(c, 't1');
     board.stageOn('done-current', 't1');
     await noteField(page, 't1').fill('logged in with account B');
     await cardButton(page, 't1', 'Done').click();
     await expect.poll(() => board.task('t1').state, { timeout: 10_000 }).toBe('done');
     await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0, { timeout: 5_000 });
-    await expect(sidebar.getByRole('list', { name: 'Needs you' })).toHaveCount(0);
+    await underNeedsAttention(c, 0);
     await expect.poll(() => badge(maws)).toBe('');
     expect(await boardItems(c)).toEqual([]);
     expect(maws.consoleErrors()).toEqual([]);
   });
 
-  test('the Task Board’s mark follows the target: ended, nothing is marked and the Tasks row still counts the task; stopped, the mark and the Needs you row stand (C.i, N7, N8)', async () => {
+  test('the Task Board’s mark follows the target: ended, nothing is marked and the Tasks row still counts the task; stopped, the mark and the row under Needs attention stand (C.i, N7, N8)', async () => {
     test.setTimeout(180_000);
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', targets: { state: 'ended', project_name: 'quayside' } }) });
     const { page } = c;
@@ -3789,14 +3841,14 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(tasksRow(page).locator('[data-tasks-count="warning"]'), 'the Tasks row counts it').toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
     expect(await boardItems(c), 'an ended target marks nobody').toEqual([]);
     await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0);
-    await expect(sidebarOf(page).getByRole('list', { name: 'Needs you' })).toHaveCount(0);
+    await underNeedsAttention(c, 0);
 
     // the asker stopped with no write: the page on screen reads the board every few seconds, and the mark follows
     await openBoard(page);
     board.targets(BOARD_STOPPED);
     await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveText(TASK_MARK, { timeout: 15_000 });
-    const needsYou = sidebarOf(page).getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page, c.appId)}"]`);
-    await expect(needsYou.locator('[data-tone]')).toHaveAttribute('data-tone', 'warning');
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveClass(/\btext-warning\b/);
+    await underNeedsAttention(c, 1);
     expect(await boardItems(c)).toEqual(['board:t1']);
     expect(board.acts()).toEqual([]);
     expect(c.maws.consoleErrors()).toEqual([]);
@@ -3954,13 +4006,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    const sidebar = sidebarOf(page);
     const row = await sidebarRow(page, { appSessionId: c.appId });
     const blocking = tasksRow(page).locator('[data-tasks-count="warning"]');
-    const needsYou = () => sidebar.getByRole('list', { name: 'Needs you' });
     await expect(blocking).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
     await expect(row.getByRole('img', { name: TASK_FOR_YOU }), 'the asker marked').toHaveText(TASK_MARK, { timeout: 15_000 });
-    await expect(needsYou()).toHaveCount(1);
+    await underNeedsAttention(c, 1);
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
     const cardBox = taskCard(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' });
@@ -3978,7 +4028,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // K51: out of the Tasks row's count and the mark; the asker's row shows its own glyph again
     await expect(tasksRow(page).locator('[data-tasks-count="muted"]')).toHaveText('1 open task', { timeout: 10_000 });
     await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0, { timeout: 10_000 });
-    await expect(needsYou()).toHaveCount(0);
+    await underNeedsAttention(c, 0);
     expect(await boardItems(c)).toEqual([]);
     await expect(cardBox, 'the card’s own box unmoved').toBeChecked();
 
@@ -5398,7 +5448,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(current.relaunched.consoleErrors()).toEqual([]);
   });
 
-  test('board 940: two rows that both existed before the continuation was known stay two, and a hidden one stays hidden, the predecessor’s or the successor’s (A15)', async () => {
+  test('board 940: two rows that both existed before the continuation was known stay two, and a completed one stays completed, the predecessor’s or the successor’s (A15)', async () => {
     test.setTimeout(180_000);
     const pairs = [stagedMove(randomUUID(), randomUUID(), ''), stagedMove(randomUUID(), randomUUID(), '')];
     const rowsOf = new Map<string, Record<string, unknown>[]>();
@@ -5421,18 +5471,16 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     for (const move of pairs) for (const engine of [move.x, move.y]) await expect.poll(() => appIdOf(engine), { message: `a row for ${engine}`, timeout: 30_000 }).not.toBeNull();
     const ids = new Map<string, string>();
     for (const move of pairs) for (const engine of [move.x, move.y]) ids.set(engine, (await appIdOf(engine))!);
-    // the first pair's predecessor hidden, the second pair's successor
-    const hiddenIds = [ids.get(pairs[0]!.x)!, ids.get(pairs[1]!.y)!];
-    for (const id of hiddenIds) {
+    // the first pair's predecessor completed, the second pair's successor
+    const completedIds = [ids.get(pairs[0]!.x)!, ids.get(pairs[1]!.y)!];
+    for (const id of completedIds) {
       const row = await sidebarRow(page, { appSessionId: id });
       await row.click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
-      await expect(row, 'hidden from its project’s list').toHaveCount(0);
+      await page.getByRole('menuitem', { name: 'Complete', exact: true }).click();
+      await expect(sidebarOf(page).locator(`[role="treeitem"][data-menu="session:${await addressed(page, id)}"]:not([data-place="completed"])`), 'out of the list it was in').toHaveCount(0);
     }
-    type Hidden = { version: 1; hidden: Record<string, unknown> };
-    const stored = async () => Object.keys(((value(await invoke(page, 'layout.get', { key: 'sidebar.hidden' })).value as Hidden | null)?.hidden ?? {})).sort();
-    const addresses = (await Promise.all(hiddenIds.map((id) => addressed(page, id)))).sort();
-    await expect.poll(stored, { message: 'both hides stored', timeout: 10_000 }).toEqual(addresses);
+    const stored = async () => value(await invoke(page, 'triage.list', undefined)).entries.filter((entry) => entry.state === 'completed').map((entry) => entry.session).sort();
+    await expect.poll(stored, { message: 'both acts stored', timeout: 10_000 }).toEqual([...completedIds].sort()); // this Mac's sessions, by their bare ids
 
     // the continuation becomes known: each old transcript's `continued-in` row names its successor
     for (const move of pairs) await seam(c.store, move, '2026-10-28T10:02:00.000Z');
@@ -5448,9 +5496,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
         expect(r ? { engineSessionId: r.engineSessionId, continuedFrom: r.continuedFrom ?? null } : 'gone', `${engine}’s row, as it was`).toEqual({ engineSessionId: engine, continuedFrom: null });
       }
     }
-    expect(await stored(), 'still hidden').toEqual(addresses);
-    for (const id of hiddenIds) await expect(sidebarOf(page).locator(`[role="treeitem"][data-menu="session:${await addressed(page, id)}"]`), 'still out of its project’s list').toHaveCount(0);
-    for (const id of [ids.get(pairs[0]!.y)!, ids.get(pairs[1]!.x)!]) await expect(await sidebarRow(page, { appSessionId: id }), 'the other row of each pair still listed').toHaveCount(1);
+    expect(await stored(), 'still completed').toEqual([...completedIds].sort());
+    for (const id of completedIds) await expect(await sidebarRow(page, { appSessionId: id }), 'still under its project’s Completed').toHaveAttribute('data-place', 'completed');
+    for (const id of [ids.get(pairs[0]!.y)!, ids.get(pairs[1]!.x)!]) await expect(await sidebarRow(page, { appSessionId: id }), 'the other row of each pair still listed, and not completed').not.toHaveAttribute('data-place', 'completed');
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 });

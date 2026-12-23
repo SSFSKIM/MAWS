@@ -1,7 +1,7 @@
 // The panel's Artifacts tool (docs/doperpowers/plans/2026-10-12-p3-l-library.md, M5a; Decision Log 8, 15, 21a, 23, 25b)
 // over a fake main: the session's list (its lineage's artifacts by kind) and All, "Open library", the record view
 // mounting the kind's registered `Panel` with the tab's state and X32 scope, `markViewed` once per showing, the state
-// given back on Back, on a re-target and when the instance goes, Move to tab, a kind with no editor yet, and a pinned
+// given back on Back, on a re-target and when the instance goes, Open in its own tab, a kind with no editor yet, and a pinned
 // tab following the shown session.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
@@ -24,6 +24,7 @@ import { A, B, heldBridge, hydrateHeld, panelOf, persisted, resetPanelStores, Te
 import { ARTIFACTS_TOOL_ID, artifactsTool, openArtifactInPanel, type ArtifactsHandle, type ArtifactsParams } from './ArtifactsTool';
 import { ArtifactsSummary } from './Summary';
 import { resetOpenRequests, useOpenRequest } from './viewers/requests';
+import { showing } from '../../test-support/spaces';
 
 // P5 O6 M2: main's rows and the filters it is asked with hold bare ids; the page's A and B are addresses.
 const MAIN_A = bareOf(A);
@@ -115,6 +116,8 @@ afterEach(() => {
 });
 
 const TAB = 'artifacts:test';
+// The Artifacts tab a session has, to ask of it what an open asked
+const useToolScope = (): EditorHostScope => ({ surface: 'panel', tabId: useLayout((s) => [...s.panelBySession.values()].flatMap(({ tabs }) => tabs).find((tab) => tab.toolId === ARTIFACTS_TOOL_ID)?.id ?? 'none') });
 const SCOPE: EditorHostScope = { surface: 'panel', tabId: TAB };
 
 const create = (params?: ArtifactsParams, appSessionId: AppSessionId | null = A) => {
@@ -502,7 +505,7 @@ describe('the record view', () => {
     const { handle } = await mount({ target: NOTES.id });
     await screen.findByText(`panel editor for ${NOTES.id} in panel:${TAB}`);
     function Asked() {
-      const request = useOpenRequest(OTHER.id, TEST_MACHINE, 'panel');
+      const request = useOpenRequest(OTHER.id, TEST_MACHINE, { surface: 'panel', tabId: TAB });
       return <p data-asked="">{request === null ? 'none' : JSON.stringify(request.at)}</p>;
     }
     render(<Asked />);
@@ -637,7 +640,7 @@ describe('restore', () => {
   async function launch(layoutJson: Record<string, unknown>) {
     cleanup();
     resetPanelHost();
-    useLayout.setState({ hydrated: false, regions: LAYOUT_DEFAULTS.regions, main: LAYOUT_DEFAULTS.main, panelPinned: [], panelBySession: new Map(), panelActiveNoSession: null, panelParams: {} });
+    useLayout.setState({ hydrated: false, regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), panelPinned: [], panelBySession: new Map(), panelActiveNoSession: null, panelParams: {} });
     const bridge = heldBridge(layoutJson);
     offs.push(persistLayout(bridge.client), connectPanelHost());
     registerPanelTool(artifactsTool);
@@ -679,7 +682,7 @@ describe('openArtifactInPanel (M6b)', () => {
   beforeEach(() => resetOpenRequests()); // every open asks, the earlier cases' too
   afterEach(() => resetOpenRequests());
   function Request() {
-    const request = useOpenRequest(NOTES.id, TEST_MACHINE, 'panel');
+    const request = useOpenRequest(NOTES.id, TEST_MACHINE, useToolScope());
     return <p data-request="">{request === null ? 'none' : JSON.stringify(request.at)}</p>;
   }
   const asked = () => document.querySelector('[data-request]')!.textContent;
@@ -703,7 +706,7 @@ describe('openArtifactInPanel (M6b)', () => {
   // on it or already shows it; a later plain open supersedes it
   it('asks for the place a link names, beside the version, also of a tab already showing the artifact', () => {
     function Place() {
-      const request = useOpenRequest(NOTES.id, TEST_MACHINE, 'panel');
+      const request = useOpenRequest(NOTES.id, TEST_MACHINE, useToolScope());
       return <p data-place="">{request === null ? 'none' : JSON.stringify([request.at, request.location ?? null])}</p>;
     }
     const place = () => document.querySelector('[data-place]')!.textContent;
@@ -777,21 +780,20 @@ describe('in the panel', () => {
   });
 
   // P3-F wave S (F16, obs 7a): the record bar's button moves the artifact to a main tab of its own. P4-B3 (X38; its
-  // Decision Log 19, 21): "Move to tab" (it was "Open in tab"), its editor's state going with it, so its guard has nothing
-  // to ask; the move's rows are the transfer's (shell/transfer.test.ts).
-  it('Move to tab moves the artifact to a main tab with its editor’s state, asking no guard: the record goes Back', async () => {
+  // Decision Log 19, 21): its editor's state goes with it, so its guard has nothing to ask. Session tabs (2026-12-22): "Open
+  // in its own tab", since "Move to main space" is now the whole tool's move (shell/transfer.test.ts).
+  it('Open in its own tab moves the artifact to a main tab with its editor’s state, asking no guard: the record goes Back', async () => {
     const editor = testEditor({ guarded: true }); // a guard that would keep it
     registerPanelTool(artifactsTool);
     render(<TestHost />);
     let tabId = '';
     act(() => void (tabId = panelHost.addTool(ARTIFACTS_TOOL_ID, { appSessionId: A, params: { target: NOTES.id } })));
     await screen.findByText(`panel editor for ${NOTES.id} in panel:${tabId}`);
-    expect(button('Open in tab'), 'renamed').toBeNull();
-    fireEvent.click(button('Move to tab')!);
+    fireEvent.click(button('Open in its own tab')!);
     await settle();
     expect(allTabs(useLayout.getState().main).filter((t) => t.kind === 'artifact')).toMatchObject([{ artifactId: NOTES.id }]);
     expect((instanceOf(tabId)!.state as ArtifactsHandle).snapshot().view).toEqual({ kind: 'list' });
-    expect(heldArtifactEditorState({ surface: 'main', tabId: `artifact:${TEST_MACHINE}:${NOTES.id}` })?.state).toBe(editor.createState.mock.results[0]!.value);
+    expect(heldArtifactEditorState({ surface: 'main', space: A, tabId: `artifact:${TEST_MACHINE}:${NOTES.id}` })?.state).toBe(editor.createState.mock.results[0]!.value);
     expect(editor.createState).toHaveBeenCalledTimes(1);
     expect(editor.dispose).not.toHaveBeenCalled();
   });

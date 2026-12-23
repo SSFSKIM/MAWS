@@ -21,6 +21,17 @@
     "turnId": "turn:21025d7d-f733-48bb-9a87-6da34b929707"
   },
   {
+    "at": "2026-10-06T12:53:07.006Z",
+    "durationMs": 2034,
+    "id": "think:msg_011Cfm1sux7MVNrG4bmMtNiA:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "f3787ff3-c0c0-4f4e-9840-1ae36ef59d3c",
+    "recordedMs": 2034,
+    "text": "",
+    "turnId": "turn:21025d7d-f733-48bb-9a87-6da34b929707"
+  },
+  {
     "at": "2026-10-06T12:53:07.404Z",
     "blockIndex": 1,
     "id": "text:msg_011Cfm1sux7MVNrG4bmMtNiA:1",
@@ -95,6 +106,17 @@
     "status": "done",
     "toolName": "ToolSearch",
     "toolUseId": "toolu_01LKw8WgZM6uf7C3poD5Xq7g",
+    "turnId": "turn:21025d7d-f733-48bb-9a87-6da34b929707"
+  },
+  {
+    "at": "2026-10-06T12:53:10.048Z",
+    "durationMs": 1439,
+    "id": "think:msg_011Cfm1tBbwJ6JNNPAkfmGyn:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "f16c5549-f3b5-4256-9e74-f63caaae471a",
+    "recordedMs": 1439,
+    "text": "",
     "turnId": "turn:21025d7d-f733-48bb-9a87-6da34b929707"
   },
   {
@@ -480,6 +502,17 @@
     "toolUseId": "toolu_015QRZbTFinGDSrYWvPk7YFv",
     "turnId": "turn:21025d7d-f733-48bb-9a87-6da34b929707",
     "version": null
+  },
+  {
+    "at": "2026-10-06T12:53:28.600Z",
+    "durationMs": 2473,
+    "id": "think:msg_011Cfm1uU1CzRgA1pJVJS4PL:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "b66dd281-712a-4e7d-8290-d23cf221e87f",
+    "recordedMs": 2473,
+    "text": "",
+    "turnId": "turn:21025d7d-f733-48bb-9a87-6da34b929707"
   },
   {
     "at": "2026-10-06T12:53:28.782Z",

@@ -47,6 +47,17 @@
     "turnId": "turn:3c95b09d-2759-4093-96c8-2b28c1a981eb"
   },
   {
+    "at": "2026-10-06T10:54:21.798Z",
+    "durationMs": 1008,
+    "id": "think:msg_011CfkrpqGCKVjQDLDrihhXw:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "1e76e612-81f2-4095-ac36-b32a06c3c381",
+    "recordedMs": 1008,
+    "text": "",
+    "turnId": "turn:3c95b09d-2759-4093-96c8-2b28c1a981eb"
+  },
+  {
     "agent": null,
     "at": "2026-10-06T10:54:22.889Z",
     "background": false,
@@ -218,6 +229,17 @@
     "turnId": "turn:ereplay:journal:106:0"
   },
   {
+    "at": "2026-10-06T10:54:30.763Z",
+    "durationMs": 1237,
+    "id": "think:msg_011CfkrqViisxKwrui5zvT1L:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "ba1f06e6-bafd-4409-8336-106ef65dc4f5",
+    "recordedMs": 1237,
+    "text": "",
+    "turnId": "turn:ereplay:journal:106:0"
+  },
+  {
     "at": "2026-10-06T10:54:32.001Z",
     "blockIndex": 1,
     "id": "text:msg_011CfkrqViisxKwrui5zvT1L:1",
@@ -312,6 +334,17 @@
     },
     "text": "@repo-h6xooi-51: E7 probe: reply from A",
     "to": null,
+    "turnId": "turn:ereplay:journal:142:0"
+  },
+  {
+    "at": "2026-10-06T10:54:50.535Z",
+    "durationMs": 1033,
+    "id": "think:msg_011CfkrrxFS3r8HxVTQj8Xn8:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "982e4407-6711-4a39-a6a5-f8ff24819554",
+    "recordedMs": 1033,
+    "text": "",
     "turnId": "turn:ereplay:journal:142:0"
   },
   {

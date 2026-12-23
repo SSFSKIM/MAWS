@@ -14,17 +14,22 @@ import { useSessions } from '../stores/sessions';
 import {
   createSession,
   currentRow,
+  discardChat,
   enabledActions,
   focusedProject,
   isActionEnabled,
   isSessionCreatorRegistered,
   registerAction,
+  registerCloseGuard,
   registerSessionCreator,
   runAction,
   sessionRow,
 } from './actions-runtime';
 import { connectActions } from './dispatcher';
 import { currentSet } from '../stores/layout-model';
+import { connectPanelHost, instanceOf, panelHost, registerPanelTool } from '../panel/host';
+import { A, panelOf, probeTool, resetPanelStores } from '../test-support/panel';
+import { showing } from '../test-support/spaces';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const disposers: (() => void)[] = [];
@@ -121,7 +126,7 @@ describe('session creator', () => {
   const NEW = 'app-new-1' as AppSessionId;
   afterEach(() => {
     disposers.splice(0).forEach((off) => off());
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     useSessions.setState({ unstarted: new Map() });
     resetComposerStore(); // W9 (H3): no focus mark outlives its case
   });
@@ -132,7 +137,7 @@ describe('session creator', () => {
     expect(useLayout.getState().main).toBe(LAYOUT_DEFAULTS.main);
   });
 
-  it('asks the creator, records the unstarted session with its project and opens its tab in the focused pane', async () => {
+  it('asks the creator, records the unstarted session with its project and shows its space, its chat alone in it', async () => {
     const creator = vi.fn(async () => NEW);
     disposers.push(registerSessionCreator(creator));
     expect(isSessionCreatorRegistered()).toBe(true);
@@ -176,18 +181,19 @@ describe('session creator', () => {
 
   // UX wave U10b (M8, ruled 2026-11-15): a caller that waited before calling (the Library's card, on a Space's folder)
   // gives the place in front at the press; the comparison at the answer is the same
-  it('with front given, the place captured at the press decides: a switch before the call opens the chat behind, none opens it in front', async () => {
+  it('with front given, the place captured at the press decides: a switch before the call leaves the chat’s space unshown, none shows it', async () => {
     disposers.push(registerSessionCreator(async () => NEW));
     const front = placeOf(useLayout.getState());
     useLayout.getState().openTab({ kind: 'session', appSessionId: 'app-meanwhile' as AppSessionId }); // the person moved during the caller's wait
     await createSession(P, { front });
-    const pane = currentSet(useLayout.getState().main).panes[0];
-    expect(pane.tabs.map((t) => t.id)).toEqual(['session:app-meanwhile', `session:${NEW}`]);
-    expect(pane.activeTabId).toBe('session:app-meanwhile');
+    expect(useLayout.getState().shown).toBe('app-meanwhile');
+    expect(currentSet(useLayout.getState().main).panes[0].tabs.map((t) => t.id)).toEqual(['session:app-meanwhile']);
+    expect(useLayout.getState().spaces.get(NEW)?.main.panes[0].tabs.map((t) => t.id)).toEqual([`session:${NEW}`]);
 
     const again = 'app-new-2' as AppSessionId;
     disposers.push(registerSessionCreator(async () => again));
     await createSession(P, { front: placeOf(useLayout.getState()) });
+    expect(useLayout.getState().shown).toBe(again);
     expect(currentSet(useLayout.getState().main).panes[0].activeTabId).toBe(`session:${again}`);
   });
 
@@ -214,7 +220,7 @@ describe('the current project', () => {
   const front = (id: AppSessionId) => useLayout.getState().openTab({ kind: 'session', appSessionId: id });
   const records = (...entries: [AppSessionId, ProjectId | null][]) => new Map(entries.map(([id, projectId]) => [id, record(id, { projectId })]));
   afterEach(() => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     useSessions.setState({ projects: new Map(), records: new Map() });
     useMachines.setState({ loaded: new Set() });
     delete (window as { maws?: PreloadBridge }).maws;
@@ -263,5 +269,33 @@ describe('the current project', () => {
     front(ON_B);
     expect(currentRow()).not.toBeNull();
     expect(focusedProject(), 'another machine’s project: no folder here').toBeNull();
+  });
+});
+
+describe('discarding an unstarted chat with a tool beside it', () => {
+  afterEach(() => disposers.splice(0).forEach((off) => off()));
+
+  it('ends nothing until the draft may go, and asks the tool first', async () => {
+    resetPanelStores();
+    let busy = true;
+    const { tool, probe } = probeTool('shell', { mayClose: async () => !busy });
+    const guard = vi.fn(async () => false);
+    disposers.push(connectPanelHost(), registerPanelTool(tool), registerCloseGuard('session', guard));
+    const id = panelHost.addTool('shell', { appSessionId: A });
+
+    await expect(discardChat(A)).resolves.toBe(false);
+    expect(guard, 'the tool keeps it').not.toHaveBeenCalled();
+    busy = false;
+    await expect(discardChat(A)).resolves.toBe(false);
+    expect(guard).toHaveBeenCalledOnce();
+    expect(probe.disposed).toEqual([]);
+    expect(probe.beforeClose).toEqual([]);
+    expect(instanceOf(id)).toBeDefined();
+    expect(panelOf(A)!.tabs.map((tab) => tab.id)).toEqual([id]);
+
+    guard.mockResolvedValue(true);
+    await expect(discardChat(A)).resolves.toBe(true);
+    expect(probe.disposed).toEqual([id]);
+    expect(panelOf(A)).toBeUndefined();
   });
 });

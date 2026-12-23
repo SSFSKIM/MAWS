@@ -6,6 +6,7 @@ import { mainShowing, ref } from '../test-support/panel';
 import { useLayout } from '../stores/layout';
 import { dockPanel, floatPanel, useFloatingCard } from './floating';
 import { DocumentSessionSpace } from './DocumentSessionSpace';
+import { showing } from '../test-support/spaces';
 
 let width = 1200;
 let resize: () => void;
@@ -15,7 +16,7 @@ beforeEach(() => {
   const session = 'a' as AppSessionId;
   const document = ref('artifacts:document');
   useLayout.setState({
-    main: mainShowing(session),
+    ...showing(mainShowing(session)),
     panelBySession: new Map([[session, { tabs: [document], activeTabId: document.id }]]),
   });
   floatPanel();

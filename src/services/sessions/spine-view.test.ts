@@ -171,7 +171,7 @@ describe('the in-process view', () => {
 
   it('acquires through the session service, and reads files’ admission from the library', async () => {
     const linked = new Map([[A, ['/files/a.pdf']]]);
-    const view = createSpineView(deps({ index: { unavailable: null, projects: index.projects, library: { fileLinkedPaths: (id) => linked.get(id) ?? [] } } })).view;
+    const view = createSpineView(deps({ index: { unavailable: null, projects: index.projects, library: { fileLinkedPaths: (id) => linked.get(id) ?? [] }, triage: index.triage } })).view;
     await expect(view.acquire(A, 'send')).resolves.toEqual({ status: 'ready' });
     expect(acquired).toEqual([[A, 'send']]);
     await expect(view.fileLinkedPaths(A)).resolves.toEqual(['/files/a.pdf']);
@@ -207,7 +207,7 @@ describe('the in-process view', () => {
   it('in launch mode scenario over a readable index still answers files’ admission from the profile’s library', async () => {
     const linked = new Map([[A, ['/files/a.pdf']]]);
     const library = { fileLinkedPaths: (id: AppSessionId) => linked.get(id) ?? [] };
-    const view = createSpineView(deps({ mode: 'scenario', model: new SessionReadModel('scenario'), index: { unavailable: null, projects: index.projects, library } })).view;
+    const view = createSpineView(deps({ mode: 'scenario', model: new SessionReadModel('scenario'), index: { unavailable: null, projects: index.projects, library, triage: index.triage } })).view;
     expect(view.unavailable()).toBe('launch mode scenario: the sessions shown are a scenario’s');
     await expect(view.fileLinkedPaths(A)).resolves.toEqual(['/files/a.pdf']);
   });

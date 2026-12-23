@@ -60,6 +60,7 @@ export function ptyHostRegister({ hostVersion, capture = captureShellEnvironment
     on('pty.op', (input) => ops.op(input));
     on('pty.opQuery', async (input) => ops.opQuery(input));
     on('pty.foreground', (input) => ptys.foreground(input));
+    on('pty.idle', (input) => ptys.idle(input));
     // P5 O2 M4: answered at once; the capture runs (within its own bound) behind it
     on('pty.recaptureEnv', async () => {
       invalidateShellEnvironment(); // the cached capture is the start's; this one is fresh

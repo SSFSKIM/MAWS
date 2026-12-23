@@ -12,7 +12,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
-import { tabId } from '@shared/ipc/schema/layout';
 import { editRowOf } from '../../composer/resubmit-seam'; // P2-F F-C1
 import type { HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import { sendToSession } from '../../session/controls/controls-for'; // P5 O9 M4
@@ -24,8 +23,8 @@ import { QuietSpinner } from '../../ui/spinner';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { toast } from '../../stores/notices';
-import { isOpen } from '../../stores/layout-model';
 import { useSessions } from '../../stores/sessions';
+import { chatId, placeOfTab, shownKey } from '../../stores/spaces';
 import { TranscriptSlot, useTranscriptStore } from '../../transcript';
 import type { TranscriptActions } from '../../transcript/view/context';
 import { registeredActions } from '../../transcript/view/registry';
@@ -34,7 +33,7 @@ import { SIDE_COPY } from '../copy';
 import { hostedInSidePane, useSidePane } from '../store';
 import type { CardFrame } from './CardHost';
 import { useDeliveredReplies } from './delivered'; // P2-F L121
-import { cardGone, closeCard, hideCardThread, showCardThread, type OpenCard } from './store';
+import { cardGone, closeCard, hideCardThread, showCardThread, type CardHostMode, type OpenCard } from './store';
 import { needsYouOf, replyOutcomeOf, threadStartOf } from './thread';
 import './card.css';
 
@@ -46,11 +45,12 @@ interface Props {
   echo: string | null;
   frame: CardFrame;
   visible: boolean;
+  mode: CardHostMode; // its host's placement, published with the thread
 }
 
 // The thread drawn somewhere else, or the card's own buttons sending it there: the card closes, the thread goes on.
 export const openThreadAsTab = (serial: number, child: AppSessionId) => {
-  useLayout.getState().openTab({ kind: 'session', appSessionId: child });
+  useLayout.getState().openSession(child, { here: true });
   closeCard(serial);
 };
 const openThreadInSidePane = (serial: number, parent: AppSessionId, child: AppSessionId) => {
@@ -58,7 +58,7 @@ const openThreadInSidePane = (serial: number, parent: AppSessionId, child: AppSe
   closeCard(serial);
 };
 
-export function CardThread({ card, child, echo, frame, visible }: Props) {
+export function CardThread({ card, child, echo, frame, visible, mode }: Props) {
   const { serial, parent } = card;
   const record = useSessions((s) => s.records.get(child) ?? null);
   const lineage = record?.lineage ?? null;
@@ -70,18 +70,18 @@ export function CardThread({ card, child, echo, frame, visible }: Props) {
     return entry !== undefined && start !== null && start < entry.rows.length;
   });
 
-  // one place draws a session with an input: the Side pane drawing this thread, or a main tab of it, closes the card
-  const inMain = useLayout((s) => isOpen(s.main, tabId({ kind: 'session', appSessionId: child })));
+  // one place draws a session with an input: the Side pane drawing this thread, or a tab of it, closes the card
+  const inTab = useLayout((s) => placeOfTab(s, shownKey(s), chatId(child)) !== null);
   const inSidePane = useSidePane((s) => hostedInSidePane(child, s));
   useEffect(() => {
-    if (inMain || inSidePane) closeCard(serial);
-  }, [inMain, inSidePane, serial]);
+    if (inTab || inSidePane) closeCard(serial);
+  }, [inTab, inSidePane, serial]);
 
   useEffect(() => {
     if (!visible) return;
-    showCardThread(parent, child);
+    showCardThread(parent, child, mode);
     return () => hideCardThread(child);
-  }, [visible, parent, child]);
+  }, [visible, parent, child, mode]);
 
   const replies = useDeliveredReplies(child); // P2-F L121
   const actions = useCardActions(card, child, frame, replies.delivered);

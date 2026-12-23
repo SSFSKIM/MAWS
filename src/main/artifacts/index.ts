@@ -53,7 +53,7 @@ import { composeRender } from '../../render/compose'; // P5 O5 M3
 import { installRenderSeams } from '../../render/e2e-seams'; // P5 O5 M3
 import { answerExportRequests, type ExporterRegistry, type ExportService } from '../../render/export';
 import type { DocumentAuthorDeps } from '../../render/export-document';
-import { appOriginOf, guardPermissions, installFramePolicies, type SealedHost, type StoreHostOwner } from '../../render/policies';
+import { appOriginOf, guardPermissions, installFramePolicies, type CodeScriptAt, type SealedHost, type StoreHostOwner } from '../../render/policies';
 import { inOrder, serveArtifacts, type ContentLookup, type SchemeResponder } from '../../render/scheme'; // P5 O5 M2; P5 O7 M5b: inOrder
 import type { RemoteResponder } from './remote-scheme'; // P5 O7 M5b
 import { presentationEmbeds } from '../presentations/present-embeds'; // P3-C M6
@@ -80,9 +80,11 @@ export interface ArtifactsDeps {
 // URL (window.ts), whose origin the frame policies trust to reach every artifact (P3-A M7 fix wave 2). UX wave U6b-2:
 // `ownerOf`, the file frames' tokens, whose owner's check the request filter asks first on both partitions (no capture
 // window owns a token, so every token asked there is cancelled). The Task Board's B7 (§34, J6): `sealedOf`, the same
-// tokens', which gives a sealed token's frame its passage to the public web on both partitions.
-export function installStorePolicies(env: NodeJS.ProcessEnv, appUrl: string, ownerOf?: StoreHostOwner, sealedOf?: SealedHost): void {
-  for (const target of [session.defaultSession, session.fromPartition(CAPTURE_PARTITION)]) installFramePolicies(target, env, appOriginOf(appUrl), ownerOf, sealedOf);
+// tokens', which gives a sealed token's frame its passage to the public web on both partitions. The mod client repair's
+// U5: `codeScriptAt`, the same tokens', on the window's session alone, since no capture draws a code frame.
+export function installStorePolicies(env: NodeJS.ProcessEnv, appUrl: string, ownerOf?: StoreHostOwner, sealedOf?: SealedHost, codeScriptAt?: CodeScriptAt): void {
+  installFramePolicies(session.defaultSession, env, appOriginOf(appUrl), ownerOf, sealedOf, codeScriptAt);
+  installFramePolicies(session.fromPartition(CAPTURE_PARTITION), env, appOriginOf(appUrl), ownerOf, sealedOf);
   guardPermissions(session.defaultSession, 'store-frames'); // a store frame's requests and checks denied
   guardPermissions(session.fromPartition(CAPTURE_PARTITION), 'all'); // the partition holds captures alone
 }

@@ -14,7 +14,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { artifactCopiesKnown, artifactMachineOf, sessionArtifactMachine } from '../artifacts/machines';
 import { ipc } from '../ipc/client';
 import { useLayout } from '../stores/layout';
-import { allTabs, isOpen } from '../stores/layout-model';
+import { heldTabs, placeOfTab, shownKey, spaceKeyOf } from '../stores/spaces';
 import { requestArtifactOpen } from '../tools/artifacts/viewers/requests'; // P4-B4
 import { refreshSpaceInstructions } from './store'; // UX wave U10b (M9)
 import { ARTIFACT } from '../transcript/model/copy'; // UX wave U10b: the row's words, shared with the editor's notice
@@ -76,35 +76,38 @@ export async function setSpaceInstructions(spaceId: string, text: string, client
 
 // ---- opening -----------------------------------------------------------------------------------------------------------
 
-// An artifact in a main tab of its own (one per machine and artifact: opened again, its tab is activated), in the current tab set.
-// The tab lives in the main area, so a maximized or floating panel docks first, as `openArtifacts` does for the library.
+// An artifact in a tab of its own (one per space, machine and artifact: opened again, its tab is brought forward where it
+// stands), in the space shown, or in `session`'s. A maximized or floating panel docks first, as `openArtifacts` does for
+// the library.
 // P4-B4: at the place `location` names (an artifact link's fragment), asked of the tab's editor at the latest version
 // unless it names one; a plain open asks nothing of the editor, so a tab opened again keeps the version it shows.
 // Use the chosen row or the link source's machine, when known. Bare links use the window's route hints; with no copy on
-// record, the one machine the strip already holds a tab of it on (a tab restored at launch), which is reused and is not
+// record, the one machine a tab of it is held on already (a tab restored at launch), which is reused and is not
 // taken as a confirmed copy.
-export function openArtifactTab(artifactId: string, location?: ArtifactLocation, machine?: MachineRef): void {
-  const on = machine ?? artifactMachineOf(artifactId) ?? (artifactCopiesKnown(artifactId) ? null : stripMachineOf(artifactId)) ?? ipc.localMachine;
-  if (location !== undefined) requestArtifactOpen(artifactId, on, 'latest', 'main', location);
+export function openArtifactTab(artifactId: string, location?: ArtifactLocation, machine?: MachineRef, session?: AppSessionId): void {
+  const on = machine ?? artifactMachineOf(artifactId) ?? (artifactCopiesKnown(artifactId) ? null : heldMachineOf(artifactId)) ?? ipc.localMachine;
   const layout = useLayout.getState();
-  layout.revealMain();
-  layout.openTab({ kind: 'artifact', artifactId, machine: on });
+  const target = { kind: 'artifact', artifactId, machine: on } as const;
+  const space = session === undefined ? shownKey(layout) : spaceKeyOf(session);
+  if (location !== undefined) requestArtifactOpen(artifactId, on, 'latest', { surface: 'main', space, tabId: tabId(target) }, location);
+  if (session === undefined || session === layout.shown) layout.revealMain();
+  layout.openTab(target, session === undefined ? {} : { space: session });
 }
 
-// The one machine the strip holds tabs of the artifact on; null for none or several.
-function stripMachineOf(artifactId: string): MachineRef | null {
-  const machines = new Set(allTabs(useLayout.getState().main).flatMap((tab) => (tab.kind === 'artifact' && tab.artifactId === artifactId ? [tab.machine] : [])));
+// The one machine a space holds a tab of the artifact on; null for none or several.
+function heldMachineOf(artifactId: string): MachineRef | null {
+  const machines = new Set(heldTabs(useLayout.getState()).flatMap(({ tab }) => (tab.kind === 'artifact' && tab.artifactId === artifactId ? [tab.machine] : [])));
   return machines.size === 1 ? [...machines][0]! : null;
 }
 
-// UX wave U6d (card C5, "Show that tab"; the execution document's decisions 1 to 3): the main tab that already shows the
-// artifact, brought forward at the place `location` names, as a mention's click asks before it opens beside the chat.
-// The tab is looked for in this window's one strip on the machine the side column would read the artifact on
+// UX wave U6d (card C5, "Show that tab"; the execution document's decisions 1 to 3): the tab of its own that already shows the
+// artifact in the session's space, brought forward at the place `location` names, as a mention's click asks before it opens beside the chat.
+// The tab is looked for on the machine the side column would read the artifact on
 // (`sessionArtifactMachine`, `openArtifactInPanel`'s rule), so a tab of the same id on another machine is not taken.
-// False, and nothing done, when the strip holds none; it awaits nothing.
+// False, and nothing done, when the space holds none; it awaits nothing.
 export function showOpenArtifactTab(appSessionId: AppSessionId, artifactId: string, location?: ArtifactLocation, on?: MachineRef): boolean {
   const machine = on ?? sessionArtifactMachine(appSessionId, artifactId, ipc.localMachine);
-  if (!isOpen(useLayout.getState().main, tabId({ kind: 'artifact', artifactId, machine }))) return false;
-  openArtifactTab(artifactId, location, machine);
+  if (placeOfTab(useLayout.getState(), appSessionId, tabId({ kind: 'artifact', artifactId, machine })) === null) return false;
+  openArtifactTab(artifactId, location, machine, appSessionId);
   return true;
 }

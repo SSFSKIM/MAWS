@@ -268,11 +268,22 @@ describe('the model chip names the model and the effort the engine uses', () => 
     const h = hook();
     h.options.models = catalogue;
     expect(intentBindings(h, { starting: false }).model.label).toBe('Opus 5.5');
-    expect(intentBindings(h, { starting: false }, { model: null, effortLevel: 'xhigh', defaultMode: null }).model.label).toBe('Opus 5.5 Extra high');
-    expect(intentBindings(h, { starting: false }, { model: 'fable', effortLevel: 'xhigh', defaultMode: 'auto' }).model.label).toBe('Fable 5.1 Extra high');
+    expect(intentBindings(h, { starting: false }, { model: 'fable', effortLevel: null, defaultMode: 'auto' }).model.label).toBe('Fable 5.1');
     const chosen = hook({ model: 'claude/sol', effort: 'high' });
     chosen.options.models = catalogue;
     expect(intentBindings(chosen, { starting: false }, { model: 'fable', effortLevel: 'xhigh', defaultMode: null }).model.label).toBe('sol High');
+  });
+
+  // A settings file with `effortLevel: high` and `modelSettings['claude-haiku-5-5'].effortLevel: low` starts Haiku at Low
+  // (spikes/protocol-probe/fixtures/pass3/uxwave/uxwave-models-claude-haiku-5-5.jsonl's settings), and only the first of
+  // the two is read here
+  it('an unstarted tab names no effort nobody chose: the settings’ top-level one is not what a model starts at', () => {
+    const h = hook({ model: 'fable' });
+    h.options.models = catalogue;
+    expect(intentBindings(h, { starting: false }, { model: null, effortLevel: 'high', defaultMode: null }).model.label).toBe('Fable 5.1');
+    const chosen = hook({ model: 'fable', effort: 'low' });
+    chosen.options.models = catalogue;
+    expect(intentBindings(chosen, { starting: false }, { model: null, effortLevel: 'high', defaultMode: null }).model.label).toBe('Fable 5.1 Low');
   });
 
   it('an unstarted mode is the intent’s, else the user’s defaultMode, else auto; auto is off for a row that does not say it holds auto', () => {

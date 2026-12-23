@@ -164,6 +164,29 @@ describe('the card while the read is out, and when it answers', () => {
   });
 });
 
+// The engine's own description of a Write or an Edit is the file's path, relative to its folder (every recorded one:
+// spikes/protocol-probe/fixtures), which the card shows over the change already
+describe('the file’s path', () => {
+  const written = (file_path: string, description: string | null) => permission({ toolName: 'Write', displayName: 'Write', input: { file_path, content: 'hi\n' }, description });
+  const paths = () => (document.querySelector('[data-request-card]')!.textContent!.match(/hello\.txt/g) ?? []).length;
+
+  it('is drawn once, over the change, beside the card’s first line', async () => {
+    mount(written(`${FOLDER}/hello.txt`, 'hello.txt'));
+    await act(() => fake.fail('files.read', `not found: ${FOLDER}/hello.txt`));
+    expect(heading()).toMatch(/Create hello\.txt$/);
+    expect(screen.getByTestId('request-input').textContent).toBe('hello.txt');
+    expect(paths()).toBe(2); // the first line and the path
+  });
+
+  it('is whole for a file outside the working folder, whatever the engine calls it; a reason that says more stays', () => {
+    mount(written('/etc/app/hello.txt', '../../etc/app/hello.txt'));
+    expect(screen.getByTestId('request-input').textContent).toBe('/etc/app/hello.txt');
+    cleanup();
+    mount(written(`${FOLDER}/hello.txt`, 'Write the greeting the page reads'));
+    expect(screen.getByText('Write the greeting the page reads')).toBeTruthy();
+  });
+});
+
 describe('the whole change, before the answer', () => {
   it('a change past the diff’s budget leaves lines out while collapsed and holds every line after "Show all", the buttons enabled throughout', async () => {
     const before = Array.from({ length: 100 }, (_, i) => `a${i} ${'x'.repeat(1000)}`).join('\n') + '\n';

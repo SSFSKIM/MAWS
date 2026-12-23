@@ -46,6 +46,7 @@ import type { StreamCursor } from '@shared/ipc/schema/session';
 import type { SetupIntent } from '@shared/sessions/intent';
 import type { AcquireOutcome } from '@shared/sessions/setup';
 import { bundleOf } from '@shared/files/bundle'; // UX wave U6e
+import type { TriageEntry } from '@shared/ipc/schema/triage';
 import { SCENARIO_UNAVAILABLE, type SpineView, type SpineViewEvents } from '@shared/spine/view';
 
 export type MirrorHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onStreaming' | 'streaming' | 'onState' | 'snapshot'>;
@@ -73,7 +74,7 @@ export interface SpineMirror {
 export const RETRY_MS = 2_000;
 export const RETRY_MAX_MS = 60_000;
 
-type Member = 'records' | 'projects' | 'digests' | 'attention' | 'intents' | 'visible' | 'mode' | 'statuses';
+type Member = 'records' | 'projects' | 'digests' | 'attention' | 'intents' | 'visible' | 'mode' | 'statuses' | 'triage';
 // What an event touched while its member's snapshot was out: ids, or the whole list
 type Raced = { ids: Set<string>; whole: boolean };
 
@@ -87,6 +88,7 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
   const attention = new Map<AppSessionId, readonly AttentionItem[]>();
   const intents = new Map<AppSessionId, SetupIntent>();
   const visible = new Set<AppSessionId>();
+  const triage = new Map<string, TriageEntry>();
   let mode: 'index' | 'scenario' = 'index';
   const statuses = new Map<AppSessionId, EngineSessionStatus>();
   const cursors = new Map<AppSessionId, StreamCursor>();
@@ -246,6 +248,20 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
         for (const status of answer.statuses) if (!race.ids.has(status.appSessionId)) takeStatus(status.appSessionId as AppSessionId, status);
       },
     },
+    {
+      // The attention sidebar: a daemon of an earlier wire keeps none, which leaves every session where it is
+      member: 'triage',
+      take: async (gen, race) => {
+        const answer = await hosts.dispatch('machine', 'triage.list', undefined);
+        if (gen !== generation) return;
+        if (!answer.ok) {
+          if (answer.error.code !== 'unknown_command') throw new Error(answer.error.message);
+          triage.clear();
+          return;
+        }
+        settle(triage, (answer.value as CommandOutput<'triage.list'>).entries, (entry) => entry.session, race, true, () => {});
+      },
+    },
   ];
 
   let retry: ReturnType<typeof setTimeout> | null = null;
@@ -398,6 +414,10 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
       touch('attention', id);
       fire('attention', id, items, new Set((silent ?? []) as AttentionId[]));
     }),
+    hosts.onEvent('triage.changed', ({ entry }) => {
+      triage.set(entry.session, entry);
+      touch('triage', entry.session);
+    }),
     hosts.onEvent('session.intent.changed', ({ appSessionId, intent }) => {
       const id = appSessionId as AppSessionId;
       if (intent) intents.set(id, intent);
@@ -450,6 +470,7 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
     allAttention: () => attention,
     engineStatuses: () => [...statuses.values()].filter(knownRecord),
     midTurnCount: () => midTurnCountOf([...statuses.values()].filter(knownRecord)),
+    triage: (id) => triage.get(id) ?? null,
     intent: (id) => intents.get(id) ?? null,
     intents: () => [...intents.values()],
     known: (id) => records.has(id) || intents.has(id),

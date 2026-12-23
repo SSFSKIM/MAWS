@@ -1,0 +1,1280 @@
+{
+ "provenance": {
+  "probe": "attention sidebar, the terminal commands",
+  "arm": "terminal",
+  "engineVersion": "2.1.337 (Claude Code)",
+  "mod": "mods/maws-triage",
+  "zone": "Asia/Seoul",
+  "api": "stub-api.mjs"
+ },
+ "steps": [
+  {
+   "step": "ready",
+   "at": "2026-12-21T23:11:52.794Z",
+   "rows": [],
+   "acts": [],
+   "requests": [],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts · ← for agents\n"
+  },
+  {
+   "step": "typeahead",
+   "at": "2026-12-21T23:11:55.815Z",
+   "rows": [],
+   "acts": [],
+   "requests": [],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  ❯ /snooze                     Snooze this session in MAWS, until a time or until you wake it\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ /snoo\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on\n"
+  },
+  {
+   "step": "idle, before any prompt: /snooze 2h",
+   "at": "2026-12-21T23:11:58.572Z",
+   "rows": [
+    {
+     "type": "mode"
+    },
+    {
+     "type": "permission-mode"
+    },
+    {
+     "parentUuid": null,
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>2h</command-args>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:11:57.132Z",
+     "uuid": "09506fc9-9217-4e15-84c8-c1ec8625f0d1",
+     "isMeta": false,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "09506fc9-9217-4e15-84c8-c1ec8625f0d1",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<local-command-stdout>maws-triage: Snoozed until today at 10:11.</local-command-stdout>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:11:57.132Z",
+     "uuid": "c04aaa97-e29a-4d42-b304-10fb76ad37f5",
+     "isMeta": false,
+     "commandRun": {
+      "command": "snooze",
+      "args": "2h",
+      "plugin": "maws-triage"
+     },
+     "isDisplayOnly": true,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    }
+   ],
+   "acts": [
+    {
+     "name": "e0b8b821-9118-471e-9323-f07761b309b2.json",
+     "mtimeMs": 1797894717114.4355,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-22T01:11:57.084Z\",\"at\":\"2026-12-21T23:11:57.084Z\"}"
+    }
+   ],
+   "requests": [],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n❯ /snooze 2h\n  ⎿  maws-triage: Snoozed until today at 10:11.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                                                                        ctrl+y to paste deleted text\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts\n"
+  },
+  {
+   "step": "idle: /snooze soon",
+   "at": "2026-12-21T23:12:00.811Z",
+   "rows": [
+    {
+     "parentUuid": "c04aaa97-e29a-4d42-b304-10fb76ad37f5",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>soon</command-args>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:11:59.322Z",
+     "uuid": "9e2c9aa9-9c12-472a-b95a-a8f4f01a6ae6",
+     "isMeta": false,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "9e2c9aa9-9c12-472a-b95a-a8f4f01a6ae6",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<local-command-stdout>maws-triage: “soon” is not a time. Try 45m, 3h, 2d, 16:30, tonight, tomorrow 9am or friday. Nothing changed.</local-command-stdout>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:11:59.322Z",
+     "uuid": "3e2e29ad-c710-4bad-b0a0-a2e350db1388",
+     "isMeta": false,
+     "commandRun": {
+      "command": "snooze",
+      "args": "soon",
+      "plugin": "maws-triage"
+     },
+     "isDisplayOnly": true,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    }
+   ],
+   "acts": [
+    {
+     "name": "e0b8b821-9118-471e-9323-f07761b309b2.json",
+     "mtimeMs": 1797894717114.4355,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-22T01:11:57.084Z\",\"at\":\"2026-12-21T23:11:57.084Z\"}"
+    }
+   ],
+   "requests": [],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n❯ /snooze 2h\n  ⎿  maws-triage: Snoozed until today at 10:11.\n\n❯ /snooze soon\n  ⎿  maws-triage: “soon” is not a time. Try 45m, 3h, 2d, 16:30, tonight, tomorrow 9am or friday. Nothing changed.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                                                                        ctrl+y to paste deleted text\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts\n"
+  },
+  {
+   "step": "turn running: /snooze tomorrow 9am",
+   "at": "2026-12-21T23:12:08.002Z",
+   "mainTurnsAnswered": 1,
+   "rows": [
+    {
+     "type": "file-history-snapshot"
+    },
+    {
+     "type": "api-request-route"
+    },
+    {
+     "parentUuid": "3e2e29ad-c710-4bad-b0a0-a2e350db1388",
+     "isSidechain": false,
+     "promptId": "e61d419e-9bda-4b78-9dc5-f02d8dcbcafe",
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "go"
+     },
+     "uuid": "6222bedc-26ef-49de-9518-e1ef4d2a985c",
+     "timestamp": "2026-12-21T23:12:01.560Z",
+     "permissionMode": "default",
+     "origin": {
+      "kind": "human"
+     },
+     "promptSource": "typed",
+     "turnOrigin": "human",
+     "turnPromptId": "e61d419e-9bda-4b78-9dc5-f02d8dcbcafe",
+     "turnPosition": {
+      "promptIndex": 1,
+      "turnIndex": 1
+     },
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "type": "attachment",
+     "attachment": "environment",
+     "timestamp": "2026-12-21T23:12:01.558Z"
+    },
+    {
+     "type": "attachment",
+     "attachment": "model",
+     "timestamp": "2026-12-21T23:12:01.558Z"
+    },
+    {
+     "type": "attachment",
+     "attachment": "deferred_tools_delta",
+     "timestamp": "2026-12-21T23:12:01.558Z"
+    },
+    {
+     "type": "attachment",
+     "attachment": "agent_listing_delta",
+     "timestamp": "2026-12-21T23:12:01.558Z"
+    },
+    {
+     "type": "attachment",
+     "attachment": "skill_listing",
+     "timestamp": "2026-12-21T23:12:01.559Z"
+    },
+    {
+     "type": "attachment",
+     "attachment": "total_tokens_reminder",
+     "timestamp": "2026-12-21T23:12:01.559Z"
+    },
+    {
+     "type": "atis-latch"
+    },
+    {
+     "type": "attachment",
+     "attachment": "session_context",
+     "timestamp": "2026-12-21T23:12:01.616Z"
+    },
+    {
+     "type": "attachment",
+     "attachment": "date",
+     "timestamp": "2026-12-21T23:12:01.616Z"
+    },
+    {
+     "type": "attachment",
+     "attachment": "remote_session_change",
+     "timestamp": "2026-12-21T23:12:01.618Z"
+    },
+    {
+     "type": "attachment",
+     "attachment": "prompt_snapshot",
+     "timestamp": "2026-12-21T23:12:01.621Z"
+    },
+    {
+     "type": "last-prompt"
+    },
+    {
+     "type": "mode"
+    },
+    {
+     "type": "permission-mode"
+    },
+    {
+     "type": "atis-latch"
+    },
+    {
+     "type": "api-request-route"
+    },
+    {
+     "type": "api-request-shape",
+     "timestamp": "2026-12-21T23:12:01.675Z"
+    },
+    {
+     "type": "api-request-blob"
+    },
+    {
+     "type": "api-request",
+     "timestamp": "2026-12-21T23:12:01.675Z"
+    },
+    {
+     "type": "tools-used"
+    },
+    {
+     "parentUuid": "fbe9c912-d2ce-4bf6-b407-906df520defa",
+     "isSidechain": false,
+     "message": {
+      "id": "msg_stub_1",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-haiku-4-5",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "toolu_slow",
+        "name": "Bash",
+        "input": {
+         "command": "perl -e 'select(undef,undef,undef,14)'; echo waited",
+         "description": "Wait"
+        }
+       }
+      ],
+      "stop_reason": "tool_use",
+      "stop_sequence": null,
+      "usage": {
+       "input_tokens": 1,
+       "cache_creation_input_tokens": 0,
+       "cache_read_input_tokens": 0,
+       "output_tokens": 1,
+       "output_tokens_details": {
+        "thinking_tokens": 0
+       },
+       "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+       },
+       "service_tier": "standard",
+       "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+       },
+       "inference_geo": "",
+       "iterations": [],
+       "speed": "standard",
+       "fallback_credit": null
+      },
+      "stop_details": null
+     },
+     "toolInputStreamMs": 2,
+     "apiBlockIndex": 0,
+     "requestRef": "d5a2f087-b74f-4f66-a677-55bc9b3b8441",
+     "requestedModel": "claude-haiku-4-5",
+     "promptCacheRequested": "5m",
+     "type": "assistant",
+     "uuid": "68a5df5b-5bbf-4f1b-a816-5de5adf3a8f5",
+     "timestamp": "2026-12-21T23:12:01.687Z",
+     "perTurnEffort": null,
+     "madeBy": "model",
+     "session_id": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "type": "last-prompt"
+    },
+    {
+     "type": "mode"
+    },
+    {
+     "type": "permission-mode"
+    },
+    {
+     "type": "atis-latch"
+    },
+    {
+     "type": "api-request-route"
+    }
+   ],
+   "acts": [
+    {
+     "name": "e0b8b821-9118-471e-9323-f07761b309b2.json",
+     "mtimeMs": 1797894717114.4355,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-22T01:11:57.084Z\",\"at\":\"2026-12-21T23:11:57.084Z\"}"
+    },
+    {
+     "name": "69800aab-c860-4dda-b371-9b932b536956.json",
+     "mtimeMs": 1797894725006.559,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-23T00:00:00.000Z\",\"at\":\"2026-12-21T23:12:05.001Z\"}"
+    }
+   ],
+   "requests": [
+    {
+     "n": 1,
+     "path": "/v1/messages",
+     "main": true,
+     "mainIndex": 1,
+     "stream": true,
+     "tools": [
+      "Agent",
+      "AskUserQuestion",
+      "Bash",
+      "Edit",
+      "ListAgents",
+      "Read",
+      "ReportFindings",
+      "ScheduleWakeup",
+      "Skill",
+      "ToolSearch",
+      "Workflow",
+      "DeferredToolPlaceholder",
+      "Write"
+     ],
+     "texts": [
+      {
+       "role": "system",
+       "text": "isted in the user-invocable skills section — don't guess.\n\n# auto memory\n\nYou have a persistent, file-based memory system at `<config>/projects/-private-tmp-maws-atm-work-uXH5Am/memory/`. This directory already exists — write to it directly with the Write tool (do not run mkdir or check for its existence).\n\nYou should build up this memory sys"
+      },
+      {
+       "role": "user",
+       "text": "<system-reminder>\n# Environment\nYou have been invoked in the following environment: \n - Primary working directory: <work>\n - Is a git repository: false\n - Platform: darwin\n - Shell: zsh (login shell: sh)\n - OS Version: Darwin xx.x.x\n - Downloaded files and extracted archives are untrusted data: put each in its own new, empty directory, keep scripts "
+      },
+      {
+       "role": "user",
+       "text": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>2h</command-args>\n"
+      },
+      {
+       "role": "user",
+       "text": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>soon</command-args>\n"
+      }
+     ]
+    }
+   ],
+   "pane": "                                                                                                                   ╭─────────────────────────────────╮\n ▐▛███▛█   Claude Code v2.1.337                                                                                    │ maws-triage                     │\n▝▜██████▀  Haiku 4.5 · API Usage Billing                                                                           │ Snoozed until tomorrow at 9:00. │\n ▝▝   ▝▝   <work>                                                                       ╰─────────────────────────────────╯\n\n\n❯ /snooze 2h\n  ⎿  maws-triage: Snoozed until today at 10:11.\n\n❯ /snooze soon\n  ⎿  maws-triage: “soon” is not a time. Try 45m, 3h, 2d, 16:30, tonight, tomorrow 9am or friday. Nothing changed.\n\n❯ go\n\n⏺ Waiting · 5s\n  ⎿  $ perl -e 'select(undef,undef,undef,14)'; echo waited (6s)\n     (ctrl+b ctrl+b (twice) to run in background)\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n· Honking… (6s · ↓ 1 tokens)\n  ⎿  Tip: Use Plan Mode to prepare for a complex request before making changes. Press shift+tab twice to enable.\n                                                tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · esc to interrupt\n"
+  },
+  {
+   "step": "turn running: /complete",
+   "at": "2026-12-21T23:12:11.727Z",
+   "mainTurnsAnswered": 1,
+   "rows": [],
+   "acts": [
+    {
+     "name": "e0b8b821-9118-471e-9323-f07761b309b2.json",
+     "mtimeMs": 1797894717114.4355,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-22T01:11:57.084Z\",\"at\":\"2026-12-21T23:11:57.084Z\"}"
+    },
+    {
+     "name": "69800aab-c860-4dda-b371-9b932b536956.json",
+     "mtimeMs": 1797894725006.559,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-23T00:00:00.000Z\",\"at\":\"2026-12-21T23:12:05.001Z\"}"
+    },
+    {
+     "name": "cc3b99e8-f07f-4848-9cf9-f1f1e8d88e1a.json",
+     "mtimeMs": 1797894728733.334,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"complete\",\"until\":null,\"at\":\"2026-12-21T23:12:08.726Z\"}"
+    }
+   ],
+   "requests": [],
+   "pane": "                                                                                                                                       ╭─────────────╮\n ▐▛███▛█   Claude Code v2.1.337                                                                                                        │ maws-triage │\n▝▜██████▀  Haiku 4.5 · API Usage Billing                                                                                               │ Completed.  │\n ▝▝   ▝▝   <work>                                                                                           ╰─────────────╯\n\n\n❯ /snooze 2h\n  ⎿  maws-triage: Snoozed until today at 10:11.\n\n❯ /snooze soon\n  ⎿  maws-triage: “soon” is not a time. Try 45m, 3h, 2d, 16:30, tonight, tomorrow 9am or friday. Nothing changed.\n\n❯ go\n\n⏺ Waiting · 9s\n  ⎿  $ perl -e 'select(undef,undef,undef,14)'; echo waited (9s)\n     (ctrl+b ctrl+b (twice) to run in background)\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n✢ Honking… (10s · ↓ 1 tokens)\n  ⎿  Tip: Use Plan Mode to prepare for a complex request before making changes. Press shift+tab twice to enable.\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · esc to interrupt\n"
+  },
+  {
+   "step": "the turn ended",
+   "at": "2026-12-21T23:12:20.010Z",
+   "rows": [
+    {
+     "type": "file-history-snapshot"
+    },
+    {
+     "parentUuid": "68a5df5b-5bbf-4f1b-a816-5de5adf3a8f5",
+     "isSidechain": false,
+     "promptId": "e61d419e-9bda-4b78-9dc5-f02d8dcbcafe",
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "tool_use_id": "toolu_slow",
+        "type": "tool_result",
+        "content": "waited",
+        "is_error": false
+       }
+      ]
+     },
+     "uuid": "c4450a9e-4edd-4317-a53b-c02e9d4b6962",
+     "timestamp": "2026-12-21T23:12:15.816Z",
+     "toolUseResult": {
+      "stdout": "waited",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false
+     },
+     "sandboxed": false,
+     "sourceToolAssistantUUID": "68a5df5b-5bbf-4f1b-a816-5de5adf3a8f5",
+     "toolResultScreened": false,
+     "permissionDecision": {
+      "decision": "accept",
+      "source": "config",
+      "reasonType": "rule",
+      "ruleSource": "cliArg"
+     },
+     "session_id": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "type": "attachment",
+     "attachment": "prompt_snapshot",
+     "timestamp": "2026-12-21T23:12:15.819Z"
+    },
+    {
+     "type": "api-request-blob"
+    },
+    {
+     "type": "api-request",
+     "timestamp": "2026-12-21T23:12:15.839Z"
+    },
+    {
+     "type": "attachment",
+     "attachment": "total_tokens_reminder",
+     "timestamp": "2026-12-21T23:12:15.822Z"
+    },
+    {
+     "parentUuid": "8cff0cb8-ea60-43a0-839f-59327698b144",
+     "isSidechain": false,
+     "message": {
+      "id": "msg_stub_2",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-haiku-4-5",
+      "content": [
+       {
+        "type": "text",
+        "text": "the turn is over"
+       }
+      ],
+      "stop_reason": "end_turn",
+      "stop_sequence": null,
+      "usage": {
+       "input_tokens": 1,
+       "cache_creation_input_tokens": 0,
+       "cache_read_input_tokens": 0,
+       "output_tokens": 1,
+       "output_tokens_details": {
+        "thinking_tokens": 0
+       },
+       "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+       },
+       "service_tier": "standard",
+       "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+       },
+       "inference_geo": "",
+       "iterations": [],
+       "speed": "standard",
+       "fallback_credit": null
+      },
+      "stop_details": null
+     },
+     "apiBlockIndex": 0,
+     "requestRef": "a7ba6560-5d53-4bb3-bfad-cc0b9e3c998b",
+     "requestedModel": "claude-haiku-4-5",
+     "promptCacheRequested": "5m",
+     "type": "assistant",
+     "uuid": "54d1b1a3-2994-4d59-928c-c6a636051eee",
+     "timestamp": "2026-12-21T23:12:15.841Z",
+     "perTurnEffort": null,
+     "madeBy": "model",
+     "session_id": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "54d1b1a3-2994-4d59-928c-c6a636051eee",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>tomorrow 9am</command-args>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:05.016Z",
+     "uuid": "cabd2cca-5b32-4fb8-9893-75f03fa84526",
+     "isMeta": false,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "cabd2cca-5b32-4fb8-9893-75f03fa84526",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<local-command-stdout>maws-triage: Snoozed until tomorrow at 9:00.</local-command-stdout>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:05.016Z",
+     "uuid": "eab31a41-051d-49c1-9f58-d04455da095d",
+     "isMeta": false,
+     "commandRun": {
+      "command": "snooze",
+      "args": "tomorrow 9am",
+      "plugin": "maws-triage"
+     },
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "eab31a41-051d-49c1-9f58-d04455da095d",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<command-name>/complete</command-name>\n            <command-message>complete</command-message>\n            <command-args></command-args>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:08.740Z",
+     "uuid": "8d529def-807c-49bc-9cfb-4b532d512b8b",
+     "isMeta": false,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "8d529def-807c-49bc-9cfb-4b532d512b8b",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<local-command-stdout>maws-triage: Completed.</local-command-stdout>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:08.740Z",
+     "uuid": "c58c0fc8-5ce0-4388-bc7b-51387cc0c1c6",
+     "isMeta": false,
+     "commandRun": {
+      "command": "complete",
+      "args": "",
+      "plugin": "maws-triage"
+     },
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "c58c0fc8-5ce0-4388-bc7b-51387cc0c1c6",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "turn_duration",
+     "durationMs": 14324,
+     "messageCount": 24,
+     "timestamp": "2026-12-21T23:12:15.857Z",
+     "uuid": "0f22d5fa-3e16-49ce-8445-8adeb9cb5ffc",
+     "isMeta": false,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "type": "last-prompt"
+    },
+    {
+     "type": "mode"
+    },
+    {
+     "type": "permission-mode"
+    },
+    {
+     "type": "atis-latch"
+    },
+    {
+     "type": "api-request-route"
+    }
+   ],
+   "acts": [
+    {
+     "name": "e0b8b821-9118-471e-9323-f07761b309b2.json",
+     "mtimeMs": 1797894717114.4355,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-22T01:11:57.084Z\",\"at\":\"2026-12-21T23:11:57.084Z\"}"
+    },
+    {
+     "name": "69800aab-c860-4dda-b371-9b932b536956.json",
+     "mtimeMs": 1797894725006.559,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-23T00:00:00.000Z\",\"at\":\"2026-12-21T23:12:05.001Z\"}"
+    },
+    {
+     "name": "cc3b99e8-f07f-4848-9cf9-f1f1e8d88e1a.json",
+     "mtimeMs": 1797894728733.334,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"complete\",\"until\":null,\"at\":\"2026-12-21T23:12:08.726Z\"}"
+    }
+   ],
+   "requests": [
+    {
+     "n": 2,
+     "path": "/v1/messages",
+     "main": true,
+     "mainIndex": 2,
+     "stream": true,
+     "tools": [
+      "Agent",
+      "AskUserQuestion",
+      "Bash",
+      "Edit",
+      "ListAgents",
+      "Read",
+      "ReportFindings",
+      "ScheduleWakeup",
+      "Skill",
+      "ToolSearch",
+      "Workflow",
+      "DeferredToolPlaceholder",
+      "Write"
+     ],
+     "texts": [
+      {
+       "role": "system",
+       "text": "isted in the user-invocable skills section — don't guess.\n\n# auto memory\n\nYou have a persistent, file-based memory system at `<config>/projects/-private-tmp-maws-atm-work-uXH5Am/memory/`. This directory already exists — write to it directly with the Write tool (do not run mkdir or check for its existence).\n\nYou should build up this memory sys"
+      },
+      {
+       "role": "user",
+       "text": "<system-reminder>\n# Environment\nYou have been invoked in the following environment: \n - Primary working directory: <work>\n - Is a git repository: false\n - Platform: darwin\n - Shell: zsh (login shell: sh)\n - OS Version: Darwin xx.x.x\n - Downloaded files and extracted archives are untrusted data: put each in its own new, empty directory, keep scripts "
+      },
+      {
+       "role": "user",
+       "text": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>2h</command-args>\n"
+      },
+      {
+       "role": "user",
+       "text": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>soon</command-args>\n"
+      }
+     ]
+    }
+   ],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n❯ /snooze 2h\n  ⎿  maws-triage: Snoozed until today at 10:11.\n\n❯ /snooze soon\n  ⎿  maws-triage: “soon” is not a time. Try 45m, 3h, 2d, 16:30, tonight, tomorrow 9am or friday. Nothing changed.\n\n❯ go\n\n  Ran 1 shell command\n\n⏺ the turn is over\n\n❯ /snooze tomorrow 9am\n  ⎿  maws-triage: Snoozed until tomorrow at 9:00.\n\n❯ /complete\n  ⎿  maws-triage: Completed.\n\n✻ Cogitated for 14s · done 8:12 AM\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts\n"
+  },
+  {
+   "step": "idle: /snooze",
+   "at": "2026-12-21T23:12:22.289Z",
+   "rows": [
+    {
+     "parentUuid": "0f22d5fa-3e16-49ce-8445-8adeb9cb5ffc",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args></command-args>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:20.832Z",
+     "uuid": "3ff7e101-ba38-4e8b-b879-87868bd82d1d",
+     "isMeta": false,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "3ff7e101-ba38-4e8b-b879-87868bd82d1d",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<local-command-stdout>maws-triage: Snoozed until you wake it.</local-command-stdout>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:20.832Z",
+     "uuid": "093da0e7-1ea0-43f3-9069-fde15bd75d1d",
+     "isMeta": false,
+     "commandRun": {
+      "command": "snooze",
+      "args": "",
+      "plugin": "maws-triage"
+     },
+     "isDisplayOnly": true,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    }
+   ],
+   "acts": [
+    {
+     "name": "e0b8b821-9118-471e-9323-f07761b309b2.json",
+     "mtimeMs": 1797894717114.4355,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-22T01:11:57.084Z\",\"at\":\"2026-12-21T23:11:57.084Z\"}"
+    },
+    {
+     "name": "69800aab-c860-4dda-b371-9b932b536956.json",
+     "mtimeMs": 1797894725006.559,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-23T00:00:00.000Z\",\"at\":\"2026-12-21T23:12:05.001Z\"}"
+    },
+    {
+     "name": "cc3b99e8-f07f-4848-9cf9-f1f1e8d88e1a.json",
+     "mtimeMs": 1797894728733.334,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"complete\",\"until\":null,\"at\":\"2026-12-21T23:12:08.726Z\"}"
+    },
+    {
+     "name": "a77ae84a-e61d-4945-9e96-1eee60874fc6.json",
+     "mtimeMs": 1797894740816.9048,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":null,\"at\":\"2026-12-21T23:12:20.794Z\"}"
+    }
+   ],
+   "requests": [],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n❯ /snooze 2h\n  ⎿  maws-triage: Snoozed until today at 10:11.\n\n❯ /snooze soon\n  ⎿  maws-triage: “soon” is not a time. Try 45m, 3h, 2d, 16:30, tonight, tomorrow 9am or friday. Nothing changed.\n\n❯ go\n\n  Ran 1 shell command\n\n⏺ the turn is over\n\n❯ /snooze tomorrow 9am\n  ⎿  maws-triage: Snoozed until tomorrow at 9:00.\n\n❯ /complete\n  ⎿  maws-triage: Completed.\n\n✻ Cogitated for 14s · done 8:12 AM\n\n❯ /snooze\n  ⎿  maws-triage: Snoozed until you wake it.\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts\n"
+  },
+  {
+   "step": "idle: /complete the report",
+   "at": "2026-12-21T23:12:24.516Z",
+   "rows": [
+    {
+     "parentUuid": "093da0e7-1ea0-43f3-9069-fde15bd75d1d",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<command-name>/complete</command-name>\n            <command-message>complete</command-message>\n            <command-args>the report</command-args>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:23.024Z",
+     "uuid": "1ef8ef7b-a90c-464b-a000-7f63b4d94fcc",
+     "isMeta": false,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "1ef8ef7b-a90c-464b-a000-7f63b4d94fcc",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<local-command-stdout>maws-triage: /complete takes nothing after it. Nothing changed.</local-command-stdout>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:23.024Z",
+     "uuid": "d70bd1b4-c138-47cb-8b12-79bac447d087",
+     "isMeta": false,
+     "commandRun": {
+      "command": "complete",
+      "args": "the report",
+      "plugin": "maws-triage"
+     },
+     "isDisplayOnly": true,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    }
+   ],
+   "acts": [
+    {
+     "name": "e0b8b821-9118-471e-9323-f07761b309b2.json",
+     "mtimeMs": 1797894717114.4355,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-22T01:11:57.084Z\",\"at\":\"2026-12-21T23:11:57.084Z\"}"
+    },
+    {
+     "name": "69800aab-c860-4dda-b371-9b932b536956.json",
+     "mtimeMs": 1797894725006.559,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-23T00:00:00.000Z\",\"at\":\"2026-12-21T23:12:05.001Z\"}"
+    },
+    {
+     "name": "cc3b99e8-f07f-4848-9cf9-f1f1e8d88e1a.json",
+     "mtimeMs": 1797894728733.334,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"complete\",\"until\":null,\"at\":\"2026-12-21T23:12:08.726Z\"}"
+    },
+    {
+     "name": "a77ae84a-e61d-4945-9e96-1eee60874fc6.json",
+     "mtimeMs": 1797894740816.9048,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":null,\"at\":\"2026-12-21T23:12:20.794Z\"}"
+    }
+   ],
+   "requests": [],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n❯ /snooze 2h\n  ⎿  maws-triage: Snoozed until today at 10:11.\n\n❯ /snooze soon\n  ⎿  maws-triage: “soon” is not a time. Try 45m, 3h, 2d, 16:30, tonight, tomorrow 9am or friday. Nothing changed.\n\n❯ go\n\n  Ran 1 shell command\n\n⏺ the turn is over\n\n❯ /snooze tomorrow 9am\n  ⎿  maws-triage: Snoozed until tomorrow at 9:00.\n\n❯ /complete\n  ⎿  maws-triage: Completed.\n\n✻ Cogitated for 14s · done 8:12 AM\n\n❯ /snooze\n  ⎿  maws-triage: Snoozed until you wake it.\n\n❯ /complete the report\n  ⎿  maws-triage: /complete takes nothing after it. Nothing changed.\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts\n"
+  },
+  {
+   "step": "a later prompt",
+   "at": "2026-12-21T23:12:29.017Z",
+   "rows": [
+    {
+     "type": "file-history-snapshot"
+    },
+    {
+     "parentUuid": "d70bd1b4-c138-47cb-8b12-79bac447d087",
+     "isSidechain": false,
+     "promptId": "1013f0ee-bb9e-4a5c-803d-45c1808cdcf0",
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "again"
+     },
+     "uuid": "18e955fd-c894-4f1c-b45a-a481b87a7f83",
+     "timestamp": "2026-12-21T23:12:25.264Z",
+     "permissionMode": "default",
+     "origin": {
+      "kind": "human"
+     },
+     "promptSource": "typed",
+     "turnOrigin": "human",
+     "turnPromptId": "1013f0ee-bb9e-4a5c-803d-45c1808cdcf0",
+     "turnPosition": {
+      "promptIndex": 2,
+      "turnIndex": 2
+     },
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "type": "attachment",
+     "attachment": "total_tokens_reminder",
+     "timestamp": "2026-12-21T23:12:25.264Z"
+    },
+    {
+     "type": "api-request-blob"
+    },
+    {
+     "type": "api-request",
+     "timestamp": "2026-12-21T23:12:25.302Z"
+    },
+    {
+     "parentUuid": "2c8031e6-f814-41bd-9125-b105b67bf4f3",
+     "isSidechain": false,
+     "message": {
+      "id": "msg_stub_3",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-haiku-4-5",
+      "content": [
+       {
+        "type": "text",
+        "text": "second answer"
+       }
+      ],
+      "stop_reason": "end_turn",
+      "stop_sequence": null,
+      "usage": {
+       "input_tokens": 1,
+       "cache_creation_input_tokens": 0,
+       "cache_read_input_tokens": 0,
+       "output_tokens": 1,
+       "output_tokens_details": {
+        "thinking_tokens": 0
+       },
+       "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+       },
+       "service_tier": "standard",
+       "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+       },
+       "inference_geo": "",
+       "iterations": [],
+       "speed": "standard",
+       "fallback_credit": null
+      },
+      "stop_details": null
+     },
+     "apiBlockIndex": 0,
+     "requestRef": "055a5431-d077-47e6-a137-6f2f54cde11c",
+     "requestedModel": "claude-haiku-4-5",
+     "promptCacheRequested": "5m",
+     "type": "assistant",
+     "uuid": "84100a59-288a-4afd-82e4-d6463752ced7",
+     "timestamp": "2026-12-21T23:12:25.303Z",
+     "perTurnEffort": null,
+     "madeBy": "model",
+     "session_id": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "84100a59-288a-4afd-82e4-d6463752ced7",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "turn_duration",
+     "durationMs": 43,
+     "messageCount": 32,
+     "timestamp": "2026-12-21T23:12:25.305Z",
+     "uuid": "28e290a9-2b31-443f-bd56-5faed67abd88",
+     "isMeta": false,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "4c231791-60ec-4d06-8e15-f50659b24e34",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    }
+   ],
+   "acts": [
+    {
+     "name": "e0b8b821-9118-471e-9323-f07761b309b2.json",
+     "mtimeMs": 1797894717114.4355,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-22T01:11:57.084Z\",\"at\":\"2026-12-21T23:11:57.084Z\"}"
+    },
+    {
+     "name": "69800aab-c860-4dda-b371-9b932b536956.json",
+     "mtimeMs": 1797894725006.559,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-23T00:00:00.000Z\",\"at\":\"2026-12-21T23:12:05.001Z\"}"
+    },
+    {
+     "name": "cc3b99e8-f07f-4848-9cf9-f1f1e8d88e1a.json",
+     "mtimeMs": 1797894728733.334,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"complete\",\"until\":null,\"at\":\"2026-12-21T23:12:08.726Z\"}"
+    },
+    {
+     "name": "a77ae84a-e61d-4945-9e96-1eee60874fc6.json",
+     "mtimeMs": 1797894740816.9048,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":null,\"at\":\"2026-12-21T23:12:20.794Z\"}"
+    }
+   ],
+   "requests": [
+    {
+     "n": 3,
+     "path": "/v1/messages",
+     "main": true,
+     "mainIndex": 3,
+     "stream": true,
+     "tools": [
+      "Agent",
+      "AskUserQuestion",
+      "Bash",
+      "Edit",
+      "ListAgents",
+      "Read",
+      "ReportFindings",
+      "ScheduleWakeup",
+      "Skill",
+      "ToolSearch",
+      "Workflow",
+      "DeferredToolPlaceholder",
+      "Write"
+     ],
+     "texts": [
+      {
+       "role": "system",
+       "text": "isted in the user-invocable skills section — don't guess.\n\n# auto memory\n\nYou have a persistent, file-based memory system at `<config>/projects/-private-tmp-maws-atm-work-uXH5Am/memory/`. This directory already exists — write to it directly with the Write tool (do not run mkdir or check for its existence).\n\nYou should build up this memory sys"
+      },
+      {
+       "role": "user",
+       "text": "<system-reminder>\n# Environment\nYou have been invoked in the following environment: \n - Primary working directory: <work>\n - Is a git repository: false\n - Platform: darwin\n - Shell: zsh (login shell: sh)\n - OS Version: Darwin xx.x.x\n - Downloaded files and extracted archives are untrusted data: put each in its own new, empty directory, keep scripts "
+      },
+      {
+       "role": "user",
+       "text": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>2h</command-args>\n"
+      },
+      {
+       "role": "user",
+       "text": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>soon</command-args>\n"
+      },
+      {
+       "role": "user",
+       "text": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args>tomorrow 9am</command-args>\n"
+      },
+      {
+       "role": "user",
+       "text": "<local-command-stdout>maws-triage: Snoozed until tomorrow at 9:00.</local-command-stdout>\n"
+      },
+      {
+       "role": "user",
+       "text": "<command-name>/complete</command-name>\n            <command-message>complete</command-message>\n            <command-args></command-args>\n"
+      },
+      {
+       "role": "user",
+       "text": "<local-command-stdout>maws-triage: Completed.</local-command-stdout>\n"
+      },
+      {
+       "role": "user",
+       "text": "<command-name>/snooze</command-name>\n            <command-message>snooze</command-message>\n            <command-args></command-args>\n"
+      },
+      {
+       "role": "user",
+       "text": "<command-name>/complete</command-name>\n            <command-message>complete</command-message>\n            <command-args>the report</command-args>\n"
+      }
+     ]
+    }
+   ],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n❯ /snooze 2h\n  ⎿  maws-triage: Snoozed until today at 10:11.\n\n❯ /snooze soon\n  ⎿  maws-triage: “soon” is not a time. Try 45m, 3h, 2d, 16:30, tonight, tomorrow 9am or friday. Nothing changed.\n\n❯ go\n\n  Ran 1 shell command\n\n⏺ the turn is over\n\n❯ /snooze tomorrow 9am\n  ⎿  maws-triage: Snoozed until tomorrow at 9:00.\n\n❯ /complete\n  ⎿  maws-triage: Completed.\n\n✻ Cogitated for 14s · done 8:12 AM\n\n❯ /snooze\n  ⎿  maws-triage: Snoozed until you wake it.\n\n❯ /complete the report\n  ⎿  maws-triage: /complete takes nothing after it. Nothing changed.\n\n❯ again\n\n⏺ second answer\n\n✻ Worked for 0s · done 8:12 AM\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts\n"
+  },
+  {
+   "step": "/clear",
+   "at": "2026-12-21T23:12:33.763Z",
+   "rows": [
+    {
+     "type": "cost-state"
+    },
+    {
+     "type": "mode"
+    },
+    {
+     "type": "api-request-route"
+    },
+    {
+     "type": "file-history-snapshot"
+    },
+    {
+     "parentUuid": null,
+     "isSidechain": false,
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user. It's recorded here as context for later messages.</local-command-caveat>"
+     },
+     "isMeta": true,
+     "rowSource": "harness",
+     "uuid": "8052f619-f66c-4c3c-8d54-7b6e9b837e0a",
+     "timestamp": "2026-12-21T23:12:29.790Z",
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "57645642-173b-4457-beee-7d7e12ac0c7a",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "8052f619-f66c-4c3c-8d54-7b6e9b837e0a",
+     "isSidechain": false,
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "<command-name>/clear</command-name>\n            <command-message>clear</command-message>\n            <command-args></command-args>"
+     },
+     "uuid": "28ef9047-4769-4ace-97b4-8d617f8c52b5",
+     "timestamp": "2026-12-21T23:12:29.763Z",
+     "rowSource": "local",
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "57645642-173b-4457-beee-7d7e12ac0c7a",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "28ef9047-4769-4ace-97b4-8d617f8c52b5",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<local-command-stdout></local-command-stdout>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:29.788Z",
+     "uuid": "2bd3a48a-68dc-4b22-9a3c-aa1ad02a9817",
+     "isMeta": false,
+     "commandRun": {
+      "command": "clear",
+      "args": ""
+     },
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "57645642-173b-4457-beee-7d7e12ac0c7a",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    }
+   ],
+   "acts": [
+    {
+     "name": "e0b8b821-9118-471e-9323-f07761b309b2.json",
+     "mtimeMs": 1797894717114.4355,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-22T01:11:57.084Z\",\"at\":\"2026-12-21T23:11:57.084Z\"}"
+    },
+    {
+     "name": "69800aab-c860-4dda-b371-9b932b536956.json",
+     "mtimeMs": 1797894725006.559,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-23T00:00:00.000Z\",\"at\":\"2026-12-21T23:12:05.001Z\"}"
+    },
+    {
+     "name": "cc3b99e8-f07f-4848-9cf9-f1f1e8d88e1a.json",
+     "mtimeMs": 1797894728733.334,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"complete\",\"until\":null,\"at\":\"2026-12-21T23:12:08.726Z\"}"
+    },
+    {
+     "name": "a77ae84a-e61d-4945-9e96-1eee60874fc6.json",
+     "mtimeMs": 1797894740816.9048,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":null,\"at\":\"2026-12-21T23:12:20.794Z\"}"
+    }
+   ],
+   "requests": [],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n❯ /clear\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts\n"
+  },
+  {
+   "step": "after /clear: /complete",
+   "at": "2026-12-21T23:12:35.997Z",
+   "rows": [
+    {
+     "parentUuid": "2bd3a48a-68dc-4b22-9a3c-aa1ad02a9817",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<command-name>/complete</command-name>\n            <command-message>complete</command-message>\n            <command-args></command-args>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:34.512Z",
+     "uuid": "9b56ffb6-d82b-4043-a49e-9d465c6ad909",
+     "isMeta": false,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "57645642-173b-4457-beee-7d7e12ac0c7a",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    },
+    {
+     "parentUuid": "9b56ffb6-d82b-4043-a49e-9d465c6ad909",
+     "isSidechain": false,
+     "type": "system",
+     "subtype": "local_command",
+     "content": "<local-command-stdout>maws-triage: Completed.</local-command-stdout>",
+     "level": "info",
+     "timestamp": "2026-12-21T23:12:34.512Z",
+     "uuid": "84bc79cf-02b2-4be8-a7db-f5ab2770471d",
+     "isMeta": false,
+     "commandRun": {
+      "command": "complete",
+      "args": "",
+      "plugin": "maws-triage"
+     },
+     "isDisplayOnly": true,
+     "userType": "external",
+     "entrypoint": "cli",
+     "cwd": "<work>",
+     "sessionId": "57645642-173b-4457-beee-7d7e12ac0c7a",
+     "version": "2.1.337",
+     "gitBranch": "HEAD"
+    }
+   ],
+   "acts": [
+    {
+     "name": "e0b8b821-9118-471e-9323-f07761b309b2.json",
+     "mtimeMs": 1797894717114.4355,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-22T01:11:57.084Z\",\"at\":\"2026-12-21T23:11:57.084Z\"}"
+    },
+    {
+     "name": "69800aab-c860-4dda-b371-9b932b536956.json",
+     "mtimeMs": 1797894725006.559,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":\"2026-12-23T00:00:00.000Z\",\"at\":\"2026-12-21T23:12:05.001Z\"}"
+    },
+    {
+     "name": "cc3b99e8-f07f-4848-9cf9-f1f1e8d88e1a.json",
+     "mtimeMs": 1797894728733.334,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"complete\",\"until\":null,\"at\":\"2026-12-21T23:12:08.726Z\"}"
+    },
+    {
+     "name": "a77ae84a-e61d-4945-9e96-1eee60874fc6.json",
+     "mtimeMs": 1797894740816.9048,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"4c231791-60ec-4d06-8e15-f50659b24e34\",\"act\":\"snooze\",\"until\":null,\"at\":\"2026-12-21T23:12:20.794Z\"}"
+    },
+    {
+     "name": "f3feed0c-afec-4206-96d2-77ca8e23c40a.json",
+     "mtimeMs": 1797894754507.383,
+     "mode": "600",
+     "body": "{\"v\":1,\"sessionId\":\"57645642-173b-4457-beee-7d7e12ac0c7a\",\"act\":\"complete\",\"until\":null,\"at\":\"2026-12-21T23:12:34.497Z\"}"
+    }
+   ],
+   "requests": [],
+   "pane": "\n ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Haiku 4.5 · API Usage Billing\n ▝▝   ▝▝   <work>\n\n\n❯ /clear\n\n❯ /complete\n  ⎿  maws-triage: Completed.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts\n"
+  }
+ ]
+}

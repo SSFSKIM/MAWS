@@ -207,7 +207,7 @@ test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390
     await page.getByRole('navigation', { name: 'Where you are' }).getByRole('link', { name: 'Tasks' }).click();
     await expect(page).toHaveURL(`${SITE}/tasks`);
     await expect(page.locator('[data-fleet-foot]')).toBeVisible();
-    // An input's text is 16 pixels by the shell's rule alone (the field itself says `text-ui`, 13): the gate's, signed
+    // An input's text is 16 pixels by the shell's rule alone (the field itself says `text-ui`): the gate's, signed
     // out, after the sign-out's confirmation.
     // The sign-out leaves the document that drew the store for a new one at the page's start (fleet.ts): what this one
     // marks on its window is gone after it.
@@ -223,9 +223,11 @@ test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390
     await expect(field).toBeVisible();
     expect(await field.evaluate((el) => [el.classList.contains('text-ui'), [...el.classList].some((c) => c.includes('16px'))])).toEqual([true, false]);
     expect(await field.evaluate((el) => getComputedStyle(el).fontSize)).toBe('16px');
-    // The same field at the wide width, under the same coarse pointer: the token's 13 pixels.
+    // The same field at the wide width, under the same coarse pointer: the shared MAWS size, without the phone override.
     await page.setViewportSize({ width: 1000, height: 844 });
-    expect(await field.evaluate((el) => getComputedStyle(el).fontSize)).toBe('13px');
+    const ui = await field.evaluate((el) => getComputedStyle(el).getPropertyValue('--text-ui').trim());
+    expect(ui).not.toBe('16px');
+    await expect(field).toHaveCSS('font-size', ui);
   } finally {
     await phone.context.close();
   }

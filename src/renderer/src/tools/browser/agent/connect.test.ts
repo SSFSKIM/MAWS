@@ -12,6 +12,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { fakeClient, type FakeClient } from '../../../../../../test/support/fake-client';
 import { panelHost, registerPanelTool } from '../../../panel/host';
 import { useLayout } from '../../../stores/layout';
+import { activeTab } from '../../../stores/layout-model';
 import { useSessions } from '../../../stores/sessions';
 import { browserTab, T1, T2, T3 } from '../../../test-support/browser';
 import { installFakeMain, ok } from '../../../test-support/code';
@@ -19,6 +20,7 @@ import { A, B, mainShowing, panelOf, probeTool, resetPanelStores } from '../../.
 import { browserTool } from '../BrowserTool';
 import { browser, resetBrowser, sessionTabs } from '../store';
 import { connectBrowserAgent } from './connect';
+import { showing } from '../../../test-support/spaces';
 
 let fake: FakeClient;
 let disconnect: () => void;
@@ -97,6 +99,17 @@ describe('the Browser tool follows the agent', () => {
     expect(panelOf(A)!.activeTabId).toBe(terminal);
   });
 
+  // Session tabs (2026-12-22, Binding 1): the one tool, wherever the person put it
+  it('a Browser tool the person moved to the main area, behind the chat, is left there and nothing is asked', async () => {
+    const browser = panelHost.addTool(browserTool.id, { appSessionId: A, params: { appSessionId: A }, activate: true });
+    useLayout.getState().moveTo(browser, { place: 'main' });
+    useLayout.getState().activateTab(`session:${A}`);
+    await acted(A);
+    expect(shows()).toEqual([]);
+    expect(browserTabs(A)).toHaveLength(0);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${A}`);
+  });
+
   it('a pinned Browser tool counts as open', async () => {
     const { tool } = probeTool('terminal', { multiInstance: false });
     registerPanelTool(tool);
@@ -134,7 +147,7 @@ describe('the Browser tool follows the agent', () => {
     await acted(B);
     expect(shows()).toEqual([]);
     expect(browserTabs(B)).toHaveLength(0);
-    useLayout.setState({ main: mainShowing(B) });
+    useLayout.setState({ ...showing(mainShowing(B)) });
     await acted(B);
     expect(browserTabs(B)).toHaveLength(1);
   });
@@ -244,7 +257,7 @@ describe("the window's sequence while main's answer is awaited", () => {
 
   it('the shown session changing during the wait opens nothing', async () => {
     acting(A);
-    useLayout.setState({ main: mainShowing(B) });
+    useLayout.setState({ ...showing(mainShowing(B)) });
     await fake.reply('browser.agent.show', answer(T1));
     expect(browserTabs(A)).toHaveLength(0);
     expect(browserTabs(B)).toHaveLength(0);
@@ -268,8 +281,8 @@ describe("the window's sequence while main's answer is awaited", () => {
 
   it('the shown session changing and coming back during the wait drops the opening', async () => {
     acting(A);
-    useLayout.setState({ main: mainShowing(B) });
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...showing(mainShowing(B)) });
+    useLayout.setState({ ...showing(mainShowing(A)) });
     await fake.reply('browser.agent.show', answer(T1));
     expect(browserTabs(A)).toHaveLength(0);
   });

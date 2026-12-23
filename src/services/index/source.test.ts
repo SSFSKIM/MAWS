@@ -9,6 +9,7 @@ import type { HostEmit, HostOn } from '@shared/host/runtime';
 import { endableClientRef, type HandlerContext } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import { UNFOLLOW_KEEP_MINOR, type SearchCheckpoint } from '@shared/ipc/schema/fs';
+import { PERSON_FACTS_VERSION, type PersonFacts } from '@shared/triage/facts';
 import type { CommandName, CommandResult, EventName, EventPayload, HostState } from '@shared/ipc/schema';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
@@ -155,6 +156,58 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
   const until = (check: () => void) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
   const applied = () => new Promise((resolve) => setImmediate(resolve)); // E11: discoveries apply at the end of the burst's turn
   const withHolders = (holders: { sessionId: SessionId; holder: Holder }[]) => ({ ...FS_STATE_EMPTY, holders: holders.map((h) => ({ ...h, appSessionId: null })) });
+
+  const person: PersonFacts = { v: PERSON_FACTS_VERSION, promptAt: '2026-12-22T10:00:00.000Z', presentAt: null, addressed: null, error: null, unsure: null, script: false };
+
+  // The attention sidebar ("The facts carry the version of the rule that made them"): a row an earlier build wrote, or
+  // one the rule has moved past, is asked for afresh; one an older engine host could only read again for nothing is not
+  it('has the transcripts read again whose facts of the person are not the current rule’s', async () => {
+    const [read, older, unread] = [summary({ person }), summary({ person: { ...person, v: 0 } }), summary()];
+    for (const one of [read, older, unread]) {
+      const { appId } = index.sessions.upsertFromSummary(one).record;
+      index.sessionSearch.replace(appId, one.sessionId, one.size, one.mtimeMs, 'text', true, null);
+    }
+    const fake = scriptedHost();
+    const known = () => new Map((fake.calls.filter((c) => c.name === 'fs.scan').at(-1)!.input as { known: { sessionId: SessionId; size: number }[] }).known.map((entry) => [entry.sessionId, entry.size]));
+    const running = begin(fake.host);
+    await until(() => expect(fake.names()).toContain('fs.state'));
+    expect(running.triageCapable()).toBe(true);
+    expect(known()).toEqual(new Map([[read.sessionId, 100], [older.sessionId, -1], [unread.sessionId, -1]]));
+    fake.host.peer = () => ({ major: 3, minor: 99, build: 'earlier', capabilities: [] });
+    fake.stream();
+    await until(() => expect(fake.names().filter((name) => name === 'fs.scan')).toHaveLength(2));
+    expect([...known().values()]).toEqual([100, 100, 100]);
+    expect(running.triageCapable()).toBe(false);
+    // the name says it, whatever the number of the build
+    fake.host.peer = () => ({ major: 3, minor: 88, build: 'another branch', capabilities: ['host.sessionFacts'] });
+    fake.stream();
+    await until(() => expect(fake.names().filter((name) => name === 'fs.scan')).toHaveLength(3));
+    expect([...known().values()]).toEqual([100, -1, -1]);
+    expect(running.triageCapable()).toBe(true);
+  });
+
+  it('puts the facts of the person on the record while they are of its transcript', () => {
+    const one = summary({ person });
+    const { appId } = index.sessions.upsertFromSummary(one).record;
+    expect(index.sessions.get(appId)!.person).toEqual(person);
+    index.sessions.upsertFromSummary({ ...one, person: undefined, size: 200, mtimeMs: 2_000 }); // an older engine host's
+    expect(index.sessions.get(appId)).not.toHaveProperty('person');
+  });
+
+  it('says on the record how the process that holds the session elsewhere stands, until it lets go', async () => {
+    const one = summary({ person });
+    const { appId } = index.sessions.upsertFromSummary(one).record;
+    const at = (state: 'busy' | 'waiting') => ({ state, since: '2026-12-22T10:00:00.000Z', what: state === 'waiting' ? 'input needed' : null });
+    const holder: Holder = { kind: 'terminal', pid: 7 };
+    const fake = scriptedHost();
+    fake.answers.set('fs.state', () => ({ ...FS_STATE_EMPTY, holders: [{ sessionId: one.sessionId, appSessionId: appId, holder, held: at('busy') }] }));
+    begin(fake.host);
+    await until(() => expect(index.sessions.get(appId)).toMatchObject({ holder, held: at('busy') }));
+    fake.fire('fs.heldChanged', { sessionId: one.sessionId, appSessionId: appId, held: at('waiting') });
+    await until(() => expect(events('session.changed').at(-1)!.record).toMatchObject({ appId, held: at('waiting') }));
+    fake.fire('fs.holderChanged', { sessionId: one.sessionId, appSessionId: appId, holder: { kind: 'none' }, registry: null, job: null });
+    expect(index.sessions.get(appId)).not.toHaveProperty('held');
+  });
 
   it('indexes every continuation page and retries a timed-out read before marking the stamp current', async () => {
     const transcript = summary();
@@ -924,6 +977,13 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     fake.fire('fs.sessionChanged', { summary: { ...found, size: found.size + 10 }, appSessionId: record.appId }); // a later record's re-seed keeps it
     await applied();
     expect(last()).toMatchObject({ phase: 'waiting', pendingRequests: 1 });
+    // the turn over, what it left running: the engine's record of the process says so, and says when that ends
+    src.setBridged(record.appId, { running: false, pending: 0, tool: null });
+    expect(last()).not.toHaveProperty('background');
+    fake.fire('fs.heldChanged', { sessionId: found.sessionId, appSessionId: record.appId, held: { state: 'shell', since: null, what: null } });
+    expect(last()).toMatchObject({ phase: 'idle', background: { waiting: 0 } });
+    fake.fire('fs.heldChanged', { sessionId: found.sessionId, appSessionId: record.appId, held: { state: 'idle', since: null, what: null } });
+    expect(last()).not.toHaveProperty('background');
     src.setBridged(record.appId, null);
     expect(last()).toMatchObject({ phase: 'foreign', activity: null, pendingRequests: 0 });
     index.sessions.applyEngineStatus(record.appId, { holder: { kind: 'self' } });
@@ -942,6 +1002,23 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     fake.fire('fs.sessionRemoved', { sessionId: s.sessionId, appSessionId: appId });
     expect(index.sessions.get(appId)).toMatchObject({ archived: true });
     await until(() => expect(events('session.changed').at(-1)).toMatchObject({ record: { appId, archived: true } }));
+  });
+
+  it('keeps the pull requests a status says the session created: both of one turn, after a restart, its branch gone and archived', async () => {
+    const { record } = index.sessions.createForLaunch({ directory: '/x', additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null } });
+    const fake = scriptedHost();
+    begin(fake.host);
+    const created = [{ repository: 'o/r', number: 7, at: 't1' }, { repository: 'o/r', number: 8, at: 't1' }];
+    fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { created }) });
+    expect(index.sessions.get(record.appId)?.pullRequests).toEqual(created);
+    // the next process of the session knows nothing of them, and a later one adds its own
+    fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { launchId: 'L2', published: { url: 'https://github.com/o/r/pull/9', action: 'edited', at: 't2' } }) });
+    fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { launchId: 'L3', created: [{ repository: 'O/R', number: 8, at: 't3' }, { repository: 'o/other', number: 8, at: 't3' }] }) });
+    index.sessions.update(record.appId, { archived: true });
+    stop!(); // the source writes to the index until it is told
+    index.close();
+    index = new Index(join(dir.path, 'index.sqlite'));
+    expect(index.sessions.get(record.appId)).toMatchObject({ archived: true, pullRequests: [...created, { repository: 'o/other', number: 8, at: 't3' }] });
   });
 
   it('a session.status event for a bound app id updates the engine id, holder and gateway through applyEngineStatus, and binds the host', async () => {

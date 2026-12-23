@@ -21,6 +21,7 @@ import { waitingAgents, waitingByCall, waits } from '@shared/attention/kinds';
 import { waitingForms, waitingRequests } from '@shared/attention/waiting'; // UX wave U1b
 import { needsYou, type NeedsYouRow } from '../attention/derive';
 import type { QuestionDraft } from '../request-card/question-steps';
+import type { FormValues } from '../request-card/variants/elicitation-form';
 import type { ListedSession } from './sessions';
 
 export interface AttentionState {
@@ -38,6 +39,7 @@ export interface AttentionState {
   // W4: a question card's answers in progress, beside its request, so a remount or a move between placements resumes
   // them (`request-card/question-steps.ts`); dropped once the item no longer waits (UC-1: at the answer).
   drafts: Map<AttentionId, QuestionDraft>;
+  elicitationDrafts: Map<AttentionId, FormValues>;
   // UX wave U1b (the branch review's ruling of 2026-11-15 UTC): beside them, by the same lifetime, the text a card's box
   // holds: a prompt's reason for denying, a plan's feedback. Present: the box is open with that text; absent: closed.
   textDrafts: Map<AttentionId, string>;
@@ -88,6 +90,7 @@ export interface AttentionState {
   loadRequest(client: MawsBridge, item: AttentionItem): Promise<void>; // once per item; a failed read is retried once
   retryRequest(client: MawsBridge, item: AttentionItem): Promise<void>; // an unreadable item's read, asked again (the card's Retry)
   setDraft(id: AttentionId, draft: QuestionDraft): void;
+  setElicitationDraft(id: AttentionId, values: FormValues): void;
   setTextDraft(id: AttentionId, text: string | null): void; // null: the box closed, its text gone
 }
 
@@ -191,14 +194,18 @@ function forgetSettled(state: Pick<AttentionState, 'requests' | 'unreadable'>, b
   return { requests, unreadable };
 }
 
-// The drafts of items that no longer wait (answered, retired, gone) are dropped: a question's answers in progress and a
-// box's text (UX wave U1b) alike.
-function forgetClosedDrafts(state: Pick<AttentionState, 'drafts' | 'textDrafts'>, bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> {
-  if (state.drafts.size === 0 && state.textDrafts.size === 0) return {};
+// Drop every kind of draft when its item stops waiting (answered, retired, gone).
+function forgetClosedDrafts(state: Pick<AttentionState, 'drafts' | 'textDrafts' | 'elicitationDrafts'>, bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> {
+  if (state.drafts.size === 0 && state.textDrafts.size === 0 && state.elicitationDrafts.size === 0) return {};
   const open = new Set([...bySession.values()].flatMap((items) => items.filter(waits).map((item) => item.id)));
   const drafts = new Map([...state.drafts].filter(([id]) => open.has(id)));
   const textDrafts = new Map([...state.textDrafts].filter(([id]) => open.has(id)));
-  return { ...(drafts.size !== state.drafts.size && { drafts }), ...(textDrafts.size !== state.textDrafts.size && { textDrafts }) };
+  const elicitationDrafts = new Map([...state.elicitationDrafts].filter(([id]) => open.has(id)));
+  return {
+    ...(drafts.size !== state.drafts.size && { drafts }),
+    ...(textDrafts.size !== state.textDrafts.size && { textDrafts }),
+    ...(elicitationDrafts.size !== state.elicitationDrafts.size && { elicitationDrafts }),
+  };
 }
 
 // UX wave U1b (§G "The delivery"): the deliveries of items that no longer wait (answered, retired, gone) go, as drafts do.
@@ -350,6 +357,7 @@ export function createAttentionStore() {
       unreadable: new Map(),
       drafts: new Map(),
       textDrafts: new Map(),
+      elicitationDrafts: new Map(),
       greyed: new Set(),
       receipts: new Map(),
       deliveries: new Map(),
@@ -448,6 +456,9 @@ export function createAttentionStore() {
       },
       setDraft(id, draft) {
         set({ drafts: new Map(get().drafts).set(id, draft) });
+      },
+      setElicitationDraft(id, values) {
+        set({ elicitationDrafts: new Map(get().elicitationDrafts).set(id, values) });
       },
       setTextDraft(id, text) {
         const textDrafts = new Map(get().textDrafts);

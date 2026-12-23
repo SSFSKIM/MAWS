@@ -30,10 +30,12 @@ import { ipc } from '../../../ipc/client';
 import { panelHost, shownSession, usePanelHost } from '../../../panel/host';
 import { pageOpen, useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
+import { toolRefs } from '../../../stores/spaces';
 import { browserTool, type BrowserParams } from '../BrowserTool';
 import { agentTabSelected } from '../store';
 
-const hasBrowserTool = (appSessionId: AppSessionId) => useLayout.getState().panelTabsOf(appSessionId).some((tab) => tab.toolId === browserTool.id);
+// The session's space has it, beside the chat or in the main area (session tabs, 2026-12-22)
+const hasBrowserTool = (appSessionId: AppSessionId) => toolRefs(useLayout.getState(), appSessionId).some((tab) => tab.toolId === browserTool.id);
 const inTurn = (appSessionId: AppSessionId) => useSessions.getState().engine.get(appSessionId)?.busy === true;
 // UX wave U7b (§N): the session the window shows, and not behind a page, where the Browser follows no agent.
 const onScreen = (appSessionId: AppSessionId) => shownSession() === appSessionId && !pageOpen(useLayout.getState());

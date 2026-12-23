@@ -15,6 +15,7 @@ import { ANSWER_ACTIONS } from '../../model/copy';
 import type { Row } from '../../model/rows';
 import { useRowSession, useTranscriptContext, type TranscriptActions } from '../context';
 import { copyText } from './parts';
+import { CopyIcon, ForkIcon } from './icons';
 
 const NOTHING = () => () => {};
 
@@ -32,7 +33,7 @@ export function AnswerActions({ row }: { row: Extract<Row, { kind: 'assistant_te
   return (
     <div className="transcript-answer-actions" data-find-skip="">
       <button type="button" onClick={copy}>
-        {ANSWER_ACTIONS.copy}
+        <CopyIcon />{ANSWER_ACTIONS.copy}
       </button>
       {forkFrom && <ForkButton forkFrom={forkFrom} appSessionId={session!} entry={entry} />}
       <span>{formatClock(Date.parse(row.at))}</span>
@@ -40,10 +41,14 @@ export function AnswerActions({ row }: { row: Extract<Row, { kind: 'assistant_te
   );
 }
 
+type ForkFrom = NonNullable<TranscriptActions['forkFrom']>;
+/** Why the mount's fork cannot run now for the session; null when it can (mod client repair, U4: the menu's item reads it too). */
+export const useForkRefusal = (forkFrom: ForkFrom, appSessionId: AppSessionId): string | null => forkFrom.useUnavailable(appSessionId);
+
 // Press, then disabled and busy until the act settles; a press meanwhile does nothing. The act runs on if the row leaves
 // the list; if it never settles, this mount of the row stays disabled until the act's own budget ends it.
-function ForkButton({ forkFrom, appSessionId, entry }: { forkFrom: NonNullable<TranscriptActions['forkFrom']>; appSessionId: AppSessionId; entry: AnswerAction }) {
-  const unavailable = forkFrom.useUnavailable(appSessionId);
+function ForkButton({ forkFrom, appSessionId, entry }: { forkFrom: ForkFrom; appSessionId: AppSessionId; entry: AnswerAction }) {
+  const unavailable = useForkRefusal(forkFrom, appSessionId);
   const [busy, setBusy] = useState(false);
   const out = useRef(false);
   const fork = async () => {
@@ -60,7 +65,7 @@ function ForkButton({ forkFrom, appSessionId, entry }: { forkFrom: NonNullable<T
   return (
     <UnavailableButton reason={unavailable}>
       <button type="button" disabled={busy} aria-busy={busy || undefined} onClick={() => void fork()}>
-        {ANSWER_ACTIONS.fork}
+        <ForkIcon />{ANSWER_ACTIONS.fork}
       </button>
     </UnavailableButton>
   );

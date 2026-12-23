@@ -246,7 +246,7 @@ describe('wire frames reject malformed input', () => {
       'model_refusal_no_fallback', 'notification', 'peer_message_hold', 'per_turn_effort_changed' /* P5 E312 */,
       'permission_check_status' /* P5 E312 */, 'permission_denied', 'session_state_changed', 'session_title_changed' /* P5 E312 */,
       'session_writes_lost' /* P5 E337 */, 'status', 'task_notification', 'task_progress', 'task_started', 'task_updated', 'thinking_tokens',
-      'ui_focus' /* R2 */, 'ui_invalidate', 'ui_log', 'ui_panes' /* R2 */, 'ui_placed' /* P5 E337 */, 'ui_scroll' /* R2 */, 'ui_status', 'ui_toast', // R1
+      'ui_focus' /* R2 */, 'ui_invalidate', 'ui_log', 'ui_notify', 'ui_notify_cancel' /* the mod client repair's U2 */, 'ui_panes' /* R2 */, 'ui_placed' /* P5 E337 */, 'ui_scroll' /* R2 */, 'ui_status', 'ui_toast', // R1
       'vcs_state_changed' /* P5 E312 */,
     ]);
   });

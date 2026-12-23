@@ -2,13 +2,14 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectId } from '@shared/graph/ids';
 import { project, record } from '../../../../test/support/builders';
-import { at, TEST_MACHINE } from '../../../../test/support/machine';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { ID, intent, putIntent, resetSetupStore } from '../test-support/setup-intents';
 import { resetShellStores } from '../test-support/shell-stores';
 import { NewSessionEmptyState } from './NewSessionEmptyState';
+import { useRemoteSpawn } from './remote-spawn';
 import { useSetup } from './store';
 import { currentSet } from '../stores/layout-model';
 
@@ -23,16 +24,21 @@ beforeEach(() => {
   useLayout.getState().openTab({ kind: 'session', appSessionId: ID });
   useMachines.setState({ loaded: new Set([TEST_MACHINE]) });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useRemoteSpawn.getState().choose(ID, null);
+});
 
 describe('the unstarted empty state', () => {
-  // the word cut (W86): the heading is not drawn; it stays for assistive technology
-  it('renders one heading naming the project, for assistive technology alone, and nothing else', () => {
+  it('names the actual target, not the inherited project after choosing a different machine', () => {
     putIntent(intent({ projectId: P }));
-    const { container } = render(<NewSessionEmptyState appSessionId={ID} />);
-    expect(screen.getByRole('heading', { level: 1, name: 'New chat in maws' }).classList.contains('sr-only')).toBe(true);
-    expect(container.children).toHaveLength(1); // the heading; no card waits
-    expect(container.textContent).toBe('New chat in maws');
+    render(<NewSessionEmptyState appSessionId={ID} />);
+    expect(screen.getByRole('heading', { level: 1, name: 'New chat in maws' })).toBeTruthy();
+    const other = { machine: OTHER_MACHINE, name: 'studio', checkout: null, key: null };
+    act(() => useRemoteSpawn.getState().choose(ID, other));
+    expect(screen.getByRole('heading').textContent).not.toContain('maws');
+    act(() => useRemoteSpawn.getState().choose(ID, { ...other, checkout: '/work/reader', label: 'Reader' }));
+    expect(screen.getByRole('heading', { name: 'New chat in Reader' })).toBeTruthy();
   });
 
   // New chat (2026-10-01): until the project row chooses a project, and for a chat that works in no project

@@ -87,6 +87,17 @@
     "turnId": "turn:386cd114-7010-4342-abb7-eac942bb2812"
   },
   {
+    "at": "2026-10-06T11:12:19.161Z",
+    "durationMs": 1058,
+    "id": "think:msg_011CfktCDHxm2noa46vdbsyk:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "e7d8a243-ec48-434f-9455-e2641a1075ef",
+    "recordedMs": 1058,
+    "text": "",
+    "turnId": "turn:386cd114-7010-4342-abb7-eac942bb2812"
+  },
+  {
     "at": "2026-10-06T11:12:20.220Z",
     "blockIndex": 1,
     "id": "text:msg_011CfktCDHxm2noa46vdbsyk:1",
@@ -421,6 +432,17 @@
     "placeholders": [],
     "steer": false,
     "text": "Use CronDelete to cancel the job with id 481abb0a. Then call CronList and reply with its output.",
+    "turnId": "turn:703e0237-f5f9-48f0-bac9-94cbb17c2692"
+  },
+  {
+    "at": "2026-10-06T11:16:26.561Z",
+    "durationMs": 1348,
+    "id": "think:msg_011CfktWHfQ38HF2EZrsfy46:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "f49b227c-5e5b-4b7f-a918-3be9a294eeea",
+    "recordedMs": 1348,
+    "text": "",
     "turnId": "turn:703e0237-f5f9-48f0-bac9-94cbb17c2692"
   },
   {

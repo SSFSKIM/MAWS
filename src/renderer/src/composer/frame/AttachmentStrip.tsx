@@ -3,6 +3,7 @@
 // P5 O7 M4 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Uploads in parts"): a file bound for a lane B
 // session on another machine shows its extension, and while its send's uploads run, each tile going up says how far its
 // parts have gone (or that it waits its turn), as main says them (`remote.upload`).
+import { CloseIcon } from '../../ui/icons';
 import type { Attachment } from '../editor/doc';
 import { useUploadProgress } from '../editor/remote-uploads';
 
@@ -47,8 +48,8 @@ export function AttachmentStrip({ attachments, onRemove }: { attachments: readon
             {!a.persisted && <span className="text-fg-faint">not kept in draft</span>}
             <UploadMark attachment={a} />
           </span>
-          <button type="button" aria-label={`Remove ${a.name}`} onClick={() => onRemove(a.id)} className="rounded-sm px-1 text-fg-faint outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
-            ×
+          <button type="button" aria-label={`Remove ${a.name}`} onClick={() => onRemove(a.id)} className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
+            <CloseIcon className="size-4" />
           </button>
         </li>
       ))}

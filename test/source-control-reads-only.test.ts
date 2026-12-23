@@ -103,7 +103,8 @@ describe('Source control reads only (S2)', () => {
 
 describe('one diff viewer (S12)', () => {
   it("finds the stack's file body imported only inside tools/code/review/, and the old one-file viewer imported nowhere under src/", () => {
-    const found = SRC.filter((file) => !file.startsWith(REVIEW) && viewImports(text(file)) > 0);
+    // The files of a pull request open in Review's own body (docs/doperpowers/specs/2026-12-22-pull-requests-design.md)
+    const found = SRC.filter((file) => !file.startsWith(REVIEW) && file !== 'src/renderer/src/pulls/Files.tsx' && viewImports(text(file)) > 0);
     expect(found, `Review's stack is the renderer's one diff viewer: these files outside tools/code/review/ import its file body or a ${OLD_VIEW}`).toEqual([]);
   });
 });

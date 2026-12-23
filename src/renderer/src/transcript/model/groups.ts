@@ -8,7 +8,7 @@
 import type { AttentionItem } from '@shared/graph/attention';
 import type { ToolUseId } from '@shared/graph/ids';
 import { caption, captionParts, finishedLines, stepsOfCells } from './caption';
-import { descriptionLabel } from './copy';
+import { descriptionLabel, saysTime } from './copy';
 import { thinkingCell } from './cells';
 import { rowId } from './keys';
 import type { TranscriptUi, TurnState } from './reduce';
@@ -35,10 +35,11 @@ export function groupItems(items: WorkItem[], turn: TurnState, ui: TranscriptUi 
   // never gets a tool cell or unwraps.
   const thinkingRows = new Map<string, RowOf<'thinking'>>();
   // A thought that leaves the machine as a row (a group with no call; the single-call unwrap) is dropped there when it
-  // finished with no text (W1: nothing to disclose), so a textless thought has a line only inside a run (ticket 479)
+  // finished with nothing to say: no text to disclose and no recorded time of a second or more. A thought with the time
+  // alone keeps it (the owner's note of 2026-12-22; a terminal's thoughts carry no text by default)
   const thoughtRow = (cell: Cell): Row[] => {
     const row = thinkingRows.get(cell.id)!;
-    return row.live || row.text.trim() !== '' ? [row] : [];
+    return row.live || row.text.trim() !== '' || saysTime(row.durationMs) ? [row] : [];
   };
   const flush = (active: boolean) => {
     if (!open) return;

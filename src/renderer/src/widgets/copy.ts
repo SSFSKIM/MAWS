@@ -29,6 +29,9 @@ export const WIDGET_TITLE: Record<WidgetCommandName, string> = {
   status: 'Status',
   compact: 'Compact',
   context: 'Context',
+  complete: 'Complete', // the attention sidebar
+  snooze: 'Snooze',
+  archive: 'Archive',
   rename: 'Rename',
   resume: 'Resume session', // P2-D: the chooser's name
   export: 'Export',
@@ -343,8 +346,13 @@ export const SELECTOR = {
   effortView: 'Effort',
   modelView: 'Select model', // the model view's group name; its heading is `model` (the word cut, P544)
   models: 'Models',
+  builtInFallback: 'Built-in fallback',
+  lastKnown: 'Last known',
+  lastKnownAt: (age: string) => `Last known · ${age}`,
+  underMinute: '<1m ago',
   effort: 'Effort',
   effortUnknown: 'Not known yet',
+  effortDefault: 'Your default', // a new chat with no effort chosen: the one Claude Code's settings give its model
   noEffort: 'No effort setting',
   position: (word: string, at: number, of: number) => `${word}, ${at} of ${of}`,
   faster: 'Faster',

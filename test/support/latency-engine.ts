@@ -20,6 +20,7 @@ export interface LatencyEngineOptions {
   initMs?: number;
   startsFile?: string;
   load?: LatencyEngineLoad;
+  surface?: string; // the mod client repair's U5: the module that answers for the desktop surface (client-surface.mjs)
 }
 
 // Performance under load, M1 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §B): the load
@@ -61,6 +62,7 @@ export function writeLatencyEngine(path: string, samples: string, options: Laten
     `MAWS_LATENCY_STUB_VERSION=${quote(FIXTURE_ENGINE_VERSION)}`,
     ...(options.initMs === undefined ? [] : [`MAWS_LATENCY_STUB_INIT_MS=${quote(String(options.initMs))}`]),
     ...(options.startsFile === undefined ? [] : [`MAWS_LATENCY_STUB_STARTS_FILE=${quote(options.startsFile)}`]),
+    ...(options.surface === undefined ? [] : [`MAWS_LATENCY_STUB_SURFACE=${quote(options.surface)}`]),
     ...(options.load === undefined ? [] : [
       `MAWS_LATENCY_STUB_LOAD=${quote(options.load.profile)}`,
       `MAWS_LATENCY_STUB_COUNTS_FILE=${quote(options.load.counts)}`,

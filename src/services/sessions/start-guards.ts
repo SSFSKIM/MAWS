@@ -14,7 +14,7 @@ import type { StartOutcome } from '@shared/sessions/setup';
 import type { TrustState } from '@shared/sessions/trust';
 import type { StartOptions } from '@shared/ipc/schema/session';
 import { attachCommand } from '@shared/sessions/attach';
-import { hostCall, isDirectory, pathExists, reservationOf, transcriptPathOf } from './context';
+import { hostCall, isDirectory, pathExists, realOrSelf, reservationOf, transcriptPathOf } from './context';
 import { holderAuthority, type PausedHolder } from './holders';
 import { checkAdditionalDirectories, checkLocation, retainedMatches, sessionDirectoryOf, trustDirectoryOf } from './intent-rules';
 import { runResume } from './resume';
@@ -23,6 +23,8 @@ import { resumeRouteOf } from './launch-mapping'; // P5 O7 M9
 import { guardMachineRoute, newWorktreeSettings, relayHealthOf, type SettingsSite } from './machine-route'; // P5 O7 M9
 import type { Setup } from './setup-steps';
 import { trustStateOf } from './trust';
+import { awaitedChatFolder } from '@shared/machine/chat-folder';
+import { ChatFolderRefused, makeChatFolder, mayTrustUnasked, type MadeFolder } from './chat-folders';
 
 export type Guarded = [StartOutcome, (() => Promise<void>) | null];
 type Rejection = Extract<StartOutcome, { status: 'invalid' | 'missing_directory' | 'refused' }>;
@@ -54,6 +56,27 @@ export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: Se
   if (verdict.kind === 'rejected') return [await ctx.rejectIntent(appSessionId, verdict.outcome), null];
   if (verdict.kind === 'card') return [verdict.outcome, null];
   const { route, directFallback } = verdict;
+  // a chat in no project: its folder, made once nothing else would stop the start, and its location from here on, so a
+  // retry goes back to it; trusted without a question here alone, in the start that made it (chat-folders.ts)
+  let madeFolder: MadeFolder | undefined;
+  if (verdict.ownFolder) {
+    // made for a first message alone: a start with none (a surface's own Start) has nothing for a folder to hold
+    if (intent.message === null) return [{ status: 'invalid', appSessionId, field: 'location', message: 'This chat starts with its first message' }, null];
+    let made: MadeFolder;
+    try {
+      made = await makeChatFolder(s.chatFolders);
+    } catch (error) {
+      if (!(error instanceof ChatFolderRefused)) throw error;
+      return [await ctx.rejectIntent(appSessionId, { status: 'invalid', appSessionId, field: 'location', message: error.message }), null];
+    }
+    const declined = intent.trust === 'declined';
+    intent = await ctx.putIntent({ ...intent, location: { kind: 'directory', path: made.path }, trust: 'unanswered', trustKey: null, progress: { ...intent.progress, trustRecorded: false }, updatedAt: s.now() });
+    const trust = await trustStateOf(made.path, { git: s.git, env: s.env });
+    if (!trust.trusted) {
+      if (declined || !(await mayTrustUnasked(made, await realOrSelf(made.path), trust))) return [{ status: 'needs_trust', appSessionId, trust }, null];
+      madeFolder = made;
+    }
+  }
 
   // guards passed: the pin is minted once and kept across retries; a bootstrap an interrupted attempt left goes
   let progress = intent.progress.lastFailure === null ? intent.progress : { ...intent.progress, lastFailure: null }; // a new attempt
@@ -62,7 +85,7 @@ export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: Se
   if (progress !== intent.progress) await ctx.putIntent({ ...intent, progress, updatedAt: s.now() });
   // ticket 851 (D4): an intent whose prestart this spine asked offers the host its engine
   const adopt = ctx.adopting?.(appSessionId) === true;
-  return [{ status: 'starting', appSessionId }, () => runIntentSetup(s, appSessionId, { route, directFallback, ...(adopt && { adopt }) })];
+  return [{ status: 'starting', appSessionId }, () => runIntentSetup(s, appSessionId, { route, directFallback, ...(adopt && { adopt }), ...(madeFolder !== undefined && { madeFolder }) })];
 }
 
 // What an intent's start guards answer of the intent as the start has written it, writing nothing: a rule's rejection
@@ -70,12 +93,13 @@ export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: Se
 // Ticket 851 (docs/doperpowers/plans/2026-11-24-prestart-engine.md, D8): the prestart asks the same with `relay:
 // 'cached'`: the relay's last health is read, never a fresh probe; one known down is the relay's card, with no fallback
 // to the direct route, and a cold cache (no fresh check) judges nothing.
-export type IntentVerdict = { kind: 'rejected'; outcome: Rejection } | { kind: 'card'; outcome: StartOutcome } | { kind: 'passed'; route: Route; directFallback: boolean };
+export type IntentVerdict = { kind: 'rejected'; outcome: Rejection } | { kind: 'card'; outcome: StartOutcome } | { kind: 'passed'; route: Route; directFallback: boolean; ownFolder: boolean /* a chat in no project whose folder is made next, its trust not judged yet */ };
 
 export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAnyway: boolean; relay: 'probe' | 'cached' }): Promise<IntentVerdict> {
   const appSessionId = intent.appSessionId;
   const reject = (outcome: Rejection): IntentVerdict => ({ kind: 'rejected', outcome });
-  const verdict = await checkLocation(s, intent, { forStart: true });
+  const ownFolder = intent.kind === 'create' && intent.projectId === null && intent.location?.kind === 'directory' && intent.location.path === awaitedChatFolder(s.chatFolders);
+  const verdict = ownFolder ? { ok: true as const } : await checkLocation(s, intent, { forStart: true });
   if (!verdict.ok) {
     return reject(verdict.kind === 'invalid' ? { status: 'invalid', appSessionId, field: verdict.field, message: verdict.message } : { status: 'missing_directory', appSessionId, directory: verdict.directory });
   }
@@ -103,8 +127,8 @@ export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAn
   if (machine !== null && 'refused' in machine) return reject({ status: 'invalid', appSessionId, ...machine.refused });
 
   // the card outcomes: the message stays with the intent until the card's continuation, a release or the handoff
-  const trust = await trustStateOf(trustDirectoryOf(location), { git: s.git, env: s.env });
-  if (!trust.trusted && intent.trust === 'unanswered') return { kind: 'card', outcome: { status: 'needs_trust', appSessionId, trust } };
+  const trust = ownFolder ? null : await trustStateOf(trustDirectoryOf(location), { git: s.git, env: s.env });
+  if (trust !== null && !trust.trusted && intent.trust === 'unanswered') return { kind: 'card', outcome: { status: 'needs_trust', appSessionId, trust } };
   if (machine !== null) return { kind: 'card', outcome: { status: 'relay_unreachable', appSessionId, health: machine.relay } };
   let directFallback = false;
   if (route === 'gateway') {
@@ -118,7 +142,7 @@ export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAn
       }
     }
   }
-  return { kind: 'passed', route, directFallback };
+  return { kind: 'passed', route, directFallback, ownFolder };
 }
 
 // P3-H (P3 Decision Log 88): a `requireEmptyMessage` start meeting a first message, in the request or retained (an

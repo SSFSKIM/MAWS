@@ -23,6 +23,7 @@ import { docPage, dsOverrides } from '@artifacts/document/meta'; // UX wave U10b
 import { DocumentTabState, EXPORT_ACK_WAIT_MS, type DocumentTabDeps } from './tab-state';
 import { EXPORT_COPY } from './header'; // UX wave U10b
 import { pageInForce } from './page'; // UX wave U10b
+import { HOME } from '@shared/layout/spaces';
 
 const A = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
 const row = (fields: Record<string, unknown> = {}) => ({ id: A, kind: 'document', title: 'Launch plan', lastViewedAt: 1_000, agentEditsAsSuggestions: false, revision: 3, ...fields });
@@ -191,6 +192,7 @@ describe('a document tab’s state', () => {
     expect(state.snapshot().saving).toBe(false);
 
     push({ unsaved: 1 });
+    expect([state.unsaved(), state.snapshot().saving], 'said at once to who asks, before the header').toEqual([true, false]);
     await until(() => state.snapshot().saving, 'saving after the delay');
     push({ unsaved: 0, revision: 3 });
     expect(state.snapshot().saving).toBe(false);
@@ -517,32 +519,39 @@ describe('a document tab’s state', () => {
     await ready(state);
     const views = { Panel: () => null, createState: () => null };
     holdArtifactEditorState({ surface: 'panel', tabId: 'view-1' }, A, TEST_MACHINE, 'document', views);
-    holdArtifactEditorState({ surface: 'main', tabId: 'view-2' }, A, other, 'document', views);
+    holdArtifactEditorState({ surface: 'main', space: HOME, tabId: 'view-2' }, A, other, 'document', views);
     try {
       unsent('Monthly?');
       expect(await state.closeGuard()).toBe(canClose);
       expect(w.confirm).toHaveBeenCalledTimes(canClose ? 0 : 1);
     } finally {
       releaseArtifactEditorState({ surface: 'panel', tabId: 'view-1' });
-      releaseArtifactEditorState({ surface: 'main', tabId: 'view-2' });
+      releaseArtifactEditorState({ surface: 'main', space: HOME, tabId: 'view-2' });
     }
   });
 
-  // P4-B3 (its Decision Log 39): asked as a move's (the move hands this tab's card to the view it keeps), the guard
-  // leaves out its own comment, and still asks about edits the host has not acknowledged.
-  it('asked as a move’s, leaves out its own comment and still asks about unacknowledged edits', async () => {
+  // The two parts of the guard at once: with another view of the document open, its comment is not this close's to ask about,
+  // and edits the host has not acknowledged still are
+  it('leaves out a comment another view keeps, and still asks about unacknowledged edits', async () => {
     const w = world();
     const state = w.open();
     await ready(state);
-    unsent('Monthly?');
-    expect(await state.closeGuard({ moving: true })).toBe(true);
-    expect(w.confirm).not.toHaveBeenCalled();
-    w.memory.dropConnections();
-    await until(() => w.handles[0]!.state().phase === 'off', 'the port to go');
-    w.handles[0]!.doc.get('scratch').setAttr('x', 2);
-    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 50 });
-    expect(await state.closeGuard({ moving: true })).toBe(false);
-    expect(w.confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Launch plan'));
+    // this tab's own hold, and the other view's
+    const holds = [{ surface: 'main', space: HOME, tabId: 'view-2' }, { surface: 'panel', tabId: 'view-1' }] as const;
+    for (const scope of holds) holdArtifactEditorState(scope, A, TEST_MACHINE, 'document', { Panel: () => null, createState: () => null });
+    try {
+      unsent('Monthly?');
+      expect(await state.closeGuard()).toBe(true);
+      expect(w.confirm).not.toHaveBeenCalled();
+      w.memory.dropConnections();
+      await until(() => w.handles[0]!.state().phase === 'off', 'the port to go');
+      w.handles[0]!.doc.get('scratch').setAttr('x', 2);
+      vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 50 });
+      expect(await state.closeGuard()).toBe(false);
+      expect(w.confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Launch plan'));
+    } finally {
+      holds.forEach(releaseArtifactEditorState);
+    }
   });
 
   // Fix wave 4 (the panel's P1): an edit the deletion's fence refused lives only in the parked, read-only replica; its

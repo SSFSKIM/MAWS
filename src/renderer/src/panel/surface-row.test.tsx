@@ -291,6 +291,16 @@ describe('the keyboard on show and hide', () => {
     expect(document.activeElement).toBe(box());
   });
 
+  it('keeps a folded tool discoverable by its name and keyboard shortcut when the strip runs out of room', async () => {
+    render(<><SurfaceRow maxIcons={0} /><Window /></>);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'More surfaces' }));
+    const item = await screen.findByRole('menuitem', { name: 'Terminal' });
+    expect(item.textContent).toContain('⌘J');
+    await user.click(item);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Shell input')));
+  });
+
   it('a tool chosen in More surfaces keeps the keyboard it took; the menu’s close does not take it back to its trigger', async () => {
     const answered = new WeakMap<ProbeState, number>();
     function Shell({ state, ctx }: { state: ProbeState; ctx: PanelToolContext }) {

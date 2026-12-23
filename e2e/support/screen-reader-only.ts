@@ -37,17 +37,13 @@ export async function expectDrawn(target: Locator, message = 'drawn, not only ke
   await expect.poll(async () => drawnNowhere(await drawOf(target)), { message }).toBe(false);
 }
 
-/** New chat's heading (W86): a screen-reader `h1` naming the project, drawn nowhere. */
+/** The visible heading in an unstarted tab names the project. */
 export function newChatHeading(root: Page | Locator, project: string): Locator {
   return root.getByRole('heading', { name: `New chat in ${project}` });
 }
 
-/**
- * The New chat page of `project` is the page in front: its heading is in the accessibility tree of the shown tab (a
- * tab behind has no box at all, so `toBeVisible` still tells the front from the back), and it is drawn nowhere.
- */
 export async function expectNewChatInFront(root: Page | Locator, project: string, options?: { timeout?: number; message?: string }): Promise<void> {
   const heading = newChatHeading(root, project);
   await expect(heading, options?.message).toBeVisible({ timeout: options?.timeout });
-  await expectScreenReaderOnly(heading, options?.message);
+  await expectDrawn(heading, options?.message);
 }

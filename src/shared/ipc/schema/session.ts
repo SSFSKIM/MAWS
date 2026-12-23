@@ -64,7 +64,10 @@ import { SessionCapabilitiesSchema } from './session-capabilities'; // P5 O5 M5
 import { ObservedFactsAnswerSchema } from '../../engine/observed-facts'; // P2-A
 import { TELL_TEXT_MAX } from '../../maws/tell'; // the direct tell
 // R2 start
-import { PaneRosterSchema, RenderAnswerSchema, ScrollSiteSchema, SURFACE_SITES, SurfaceAnswerSchema, SurfaceElementSchema, SurfaceViewportSchema } from '../../engine/surface';
+import {
+  ClientAddressSchema, ClientModuleSchema, PaneRosterSchema, PlacedRowSchema, RenderAnswerSchema, ScrollSiteSchema, SURFACE_SITES, SurfaceAnswerSchema, SurfaceElementSchema,
+  SurfaceNotificationSchema, SurfaceReplySchema, SurfaceViewportSchema, TextRunSchema,
+} from '../../engine/surface';
 // R2 end
 
 // C3 start
@@ -162,8 +165,10 @@ const c3Commands = {
   // engine host reads it from the start (a disk-backed session's newest, unbounded window; ignored otherwise)
   'session.events': host(input({ afterSeq: z.number().int().nullable(), limit: z.number().int().positive().nullable(), before: EventIdSchema.optional(), agentId: AgentIdSchema.optional(), seek: MessageUuidSchema.optional(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).optional(), provisional: z.literal(true).optional() }), EventsSnapshotSchema),
   // W7: `ifIdle` stops only while the process could end without losing work (`canYield`, decided in the host in the same
-  // step as the stop); otherwise nothing happens and the answer says `skipped`
-  'session.stop': host(input({ reason: z.enum(['stop', 'archive']), ifIdle: z.boolean().optional() }), z.strictObject({ exited: z.boolean(), code: z.number().int().nullable(), signal: z.string().nullable(), skipped: z.literal(true).optional() })),
+  // step as the stop); otherwise nothing happens and the answer says `skipped`. `unlessWorking`, a
+  // person's archive: stops only a process that waits for the next prompt, decided and answered alike; a message waiting
+  // in its queue holds it too, and a host of a build before it refuses the input rather than judge by less
+  'session.stop': host(input({ reason: z.enum(['stop', 'archive']), ifIdle: z.boolean().optional(), unlessWorking: z.literal(true).optional() }), z.strictObject({ exited: z.boolean(), code: z.number().int().nullable(), signal: z.string().nullable(), skipped: z.literal(true).optional() })),
   'session.pendingRequest': host(input({ requestId: RequestIdSchema }), z.strictObject({ event: SessionEventSchema.nullable() })),
   'session.catalog': host(input({}), CatalogSchema),
   // the composer: sends, the app queue, steer, interrupt, answers, `!` and `#`
@@ -515,6 +520,11 @@ export const SessionDigestSchema = z.strictObject({
   // null: the renderer words the two apart.
   released: z.strictObject({ at: z.string(), reason: z.enum(['budget', 'idle']), limitKiB: z.number().int().nullable() }).optional(),
   // C12 end
+  // Work that goes on in the background, whether or not a turn runs: commands, monitors and agents, the agents that wait
+  // on such work of their own (`waiting`, how many are known) among them. Of a session MAWS runs, the engine's own task
+  // list; of one a terminal holds, driven through its bridge, the engine's record of the process, which says no number.
+  // Absent for none, and from a service before wire minor 95.
+  background: z.strictObject({ waiting: z.number().int() }).optional(),
   availability: z.enum(AVAILABILITY), // P2-A (2026-10-09; X16): main's read model derives it at every commit
 });
 export type SessionDigest = z.infer<typeof SessionDigestSchema>;
@@ -564,7 +574,8 @@ const c7Events = {
 // answers synchronously only what is fast; a setup's phases stream as `session.setup` after `starting`.
 
 // What `session.archive` answers: archived, refused for a foreign holder, or (`onlyIfIdle`, the cleanup dialog's step)
-// skipped for a session live at the recheck, nothing stopped.
+// skipped for a session live at the recheck, nothing stopped. `unlessWorking`, the person's own act on one session: a
+// process that only waits is ended with it, and one with work under way, or whose work cannot be read, is skipped alike.
 // W7: `session.takeOver`'s answer. `released`: the holder exited (or already had); the resume is the renderer's next
 // `session.start`. `refused`: nothing more was done, for the reason in words.
 export const TakeOverOutcomeSchema = z.discriminatedUnion('status', [
@@ -684,7 +695,7 @@ const c10Commands = {
     owner: 'machine',
   },
   'session.archiveOlder': { input: z.strictObject({ projectId: ProjectIdSchema.nullable(), days: z.union([z.literal(7), z.literal(14), z.literal(30)]) }), output: z.strictObject({ archived: z.number().int(), skipped: z.number().int() }), owner: 'machine' },
-  'session.archive': { input: z.strictObject({ appSessionId: AppSessionIdSchema, onlyIfIdle: z.boolean().optional() }), output: ArchiveOutcomeSchema, owner: 'machine' },
+  'session.archive': { input: z.strictObject({ appSessionId: AppSessionIdSchema, onlyIfIdle: z.boolean().optional(), unlessWorking: z.literal(true).optional() }), output: ArchiveOutcomeSchema, owner: 'machine' },
   // W7 (D-12 as amended 2026-10-01): "Take over here": ends the holder the owner confirmed (`claude stop` for a `--bg`
   // job, SIGTERM to an interactive holder's verified pid) and waits for the registry to clear; on `released` the
   // renderer resumes the record with `session.start`
@@ -736,21 +747,25 @@ const newChatCommands = {
 // attached client (`ui_*` with `surface: "desktop"` and the host's client id) under the bounded 8 s budget, except
 // `session.ui.answer`, which writes the renderer's answer to one of the engine's requests (`plugin.ask`) at once. An
 // element is named by the `plugin` and `handle` its latest drawing carried (`press`), and by its `key`, site and instance
-// so a field redrawn under typing is re-resolved. A session not attached (no `ui_surface_v1`) answers `internal`.
+// so a field redrawn under typing is re-resolved; `site`, in place of `component`, names one the closed set does not
+// (the mod client repair's U2, as `pressId`: the engine names it back on what that press's handler asks of the surface).
+// A session not attached (no `ui_surface_v1`) answers `internal`.
 const ElementRefSchema = z.strictObject({ plugin: z.string(), handle: z.number().int() });
 const KeyedSchema = z.array(z.strictObject({ plugin: z.string(), key: z.string(), top: z.number().int().nonnegative(), bottom: z.number().int().nonnegative() })).max(512);
+const PromptKeySchema = z.strictObject({ key: z.string().min(1).max(32), ctrl: z.literal(true).optional(), shift: z.literal(true).optional(), meta: z.literal(true).optional() });
+const SiteSchema = z.string().min(1).max(64);
 const r2Commands = {
   'session.ui.render': host(
     input({ component: z.enum(SURFACE_SITES), instanceId: z.string().min(1).max(256), props: z.record(z.string(), z.unknown()), viewport: SurfaceViewportSchema.optional(), contentRows: z.number().int().nonnegative().optional(), keyed: KeyedSchema.optional() }),
     RenderAnswerSchema,
   ),
-  'session.ui.press': host(input({ ...ElementRefSchema.shape, key: z.string().optional(), href: z.string().max(2048).optional() }), z.strictObject({ handled: z.boolean(), element: z.string().nullable() })),
+  'session.ui.press': host(input({ ...ElementRefSchema.shape, key: z.string().optional(), href: z.string().max(2048).optional(), pressId: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/).optional() }), z.strictObject({ handled: z.boolean(), element: z.string().nullable() })),
   'session.ui.input': host(
-    input({ ...ElementRefSchema.shape, kind: z.enum(['change', 'submit']), value: z.string().max(SURFACE_VALUE_MAX), key: z.string().optional(), component: z.enum(SURFACE_SITES).optional(), instanceId: z.string().optional() }),
+    input({ ...ElementRefSchema.shape, kind: z.enum(['change', 'submit']), value: z.string().max(SURFACE_VALUE_MAX), key: z.string().optional(), component: z.enum(SURFACE_SITES).optional(), site: SiteSchema.optional(), instanceId: z.string().optional() }),
     z.strictObject({ handled: z.boolean(), element: z.string().nullable(), value: z.string().nullable() }),
   ),
   'session.ui.select': host(
-    input({ ...ElementRefSchema.shape, value: z.string().max(SURFACE_VALUE_MAX), key: z.string().optional(), component: z.enum(SURFACE_SITES).optional(), instanceId: z.string().optional() }),
+    input({ ...ElementRefSchema.shape, value: z.string().max(SURFACE_VALUE_MAX), key: z.string().optional(), component: z.enum(SURFACE_SITES).optional(), site: SiteSchema.optional(), instanceId: z.string().optional() }),
     z.strictObject({ handled: z.boolean(), element: z.string().nullable(), value: z.string().nullable() }),
   ),
   'session.ui.focus': host(
@@ -766,18 +781,53 @@ const r2Commands = {
   'session.ui.paneFocus': host(input({ id: z.string().nullable() }), z.strictObject({ focusedId: z.string().nullable() })),
   'session.ui.close': host(input({ id: z.string() }), z.strictObject({ closed: z.boolean() })),
   'session.ui.promptEdit': host(
-    input({ text: z.string().max(1_000_000), cursor: z.number().int().nonnegative(), key: z.strictObject({ key: z.string().min(1).max(32), ctrl: z.literal(true).optional(), shift: z.literal(true).optional(), meta: z.literal(true).optional() }).optional(), by: z.enum(['person', 'app']) }),
+    input({ text: z.string().max(1_000_000), cursor: z.number().int().nonnegative(), key: PromptKeySchema.optional(), by: z.enum(['person', 'app']) }),
     z.void(),
   ),
   'session.ui.answer': host(input({ requestId: RequestIdSchema, answer: SurfaceAnswerSchema }), z.strictObject({ outcome: z.enum(['delivered', 'not_pending']) })),
   // The UX wave, U2b (docs/doperpowers/plans/2026-11-15-ux-wave-U2b-to-human-view.md, Interfaces §E, "The command"):
   // `session.ui.render` for a site the closed set above does not name (an added member there is a wire major). Its
   // `component` is open on the wire and checked by the engine host against its own list where the ask runs
-  // (`TurnDuration` at this landing); an engine host of an earlier build answers `unknown_command`.
+  // (`RENDER_SITE_ONLY`); an engine host of an earlier build answers `unknown_command`, or refuses the component
+  // (`placesRefused`).
   'session.ui.renderSite': host(
-    input({ component: z.string().min(1).max(64), instanceId: z.string().min(1).max(256), props: z.record(z.string(), z.unknown()), viewport: SurfaceViewportSchema.optional(), contentRows: z.number().int().nonnegative().optional(), keyed: KeyedSchema.optional() }),
+    input({ component: SiteSchema, instanceId: z.string().min(1).max(256), props: z.record(z.string(), z.unknown()), viewport: SurfaceViewportSchema.optional(), contentRows: z.number().int().nonnegative().optional(), keyed: KeyedSchema.optional() }),
     RenderAnswerSchema,
   ),
+  // The mod client repair's U2 (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md). `held`: the session's
+  // placed rows and the notifications nobody has raised, for a window or an app that came after their events.
+  // `claimNotification`: true for the one caller that is to raise it, at once or when it is due. `reply`: the answer to a
+  // request `session.ui.asked` carried, within the same few seconds as `session.ui.answer`.
+  'session.ui.held': host(input({}), z.strictObject({ placed: z.array(PlacedRowSchema), notifications: z.array(SurfaceNotificationSchema) })),
+  'session.ui.claimNotification': host(input({ id: z.string() }), z.strictObject({ claimed: z.boolean() })),
+  'session.ui.reply': host(input({ requestId: RequestIdSchema, answer: SurfaceReplySchema }), z.strictObject({ outcome: z.enum(['delivered', 'not_pending']) })),
+  // One settled edit of the message box, answered with the box to show: the text given or a mod's rewrite, and its paint.
+  // `superseded`: a newer edit came first, so this answer is to be dropped; `unheard`: no mod listens, so nothing need be
+  // sent until an invalidate. In place of `session.ui.promptEdit`, whose hosts keep the text in their journals.
+  'session.ui.draftEdit': host(
+    input({ text: z.string().max(1_000_000), cursor: z.number().int().nonnegative(), key: PromptKeySchema.optional(), by: z.enum(['person', 'app']) }),
+    z.strictObject({ text: z.string(), cursor: z.number(), runs: z.array(TextRunSchema), superseded: z.boolean(), unheard: z.boolean() }),
+  ),
+  // A `Client`'s code, and what happens in its frame: a press, a typed text or a pick on the element keyed `element`,
+  // answered with the argument its handler in the frame runs with (null: none does); a message, answered with the next
+  // props when a mod gave some; a fault (`load`, `render`, `run`; `reason` one line). A message under component `Theme`
+  // is a click on the scene, `data` `{type: 'click', x, y}`.
+  'session.ui.clientModule': host(input({ plugin: z.string().max(256) }), ClientModuleSchema),
+  'session.ui.clientPress': host(
+    input({ ...ClientAddressSchema.shape, element: z.string().max(256), event: z.strictObject({ type: z.string().max(16), kind: z.string().max(16).optional(), value: z.string().max(SURFACE_VALUE_MAX).optional() }) }),
+    z.strictObject({ handled: z.boolean(), reached: z.record(z.string(), z.unknown()).nullable() }),
+  ),
+  'session.ui.clientMessage': host(input({ ...ClientAddressSchema.shape, data: z.unknown().optional() }), z.strictObject({ handled: z.boolean(), props: z.unknown().optional() })),
+  'session.ui.clientFault': host(input({ ...ClientAddressSchema.shape, phase: z.string().max(16), reason: z.string().max(200) }), z.strictObject({ handled: z.boolean() })),
+} as const;
+const r2Events = {
+  // the mod client repair's U2, each sent once: a window that comes later reads `session.ui.held`
+  'session.ui.placed': z.strictObject({ appSessionId: AppSessionIdSchema, rows: z.array(PlacedRowSchema) }), // the whole roster; empty once the conversation is cleared
+  'session.ui.notified': z.strictObject({ appSessionId: AppSessionIdSchema, notification: SurfaceNotificationSchema }),
+  'session.ui.notifyCancelled': z.strictObject({ appSessionId: AppSessionIdSchema, plugin: z.string(), source: z.string(), key: z.string().nullable() }), // a null key: every one of that source
+  // `$.ui.selection` (`selection`) and `$.ui.view` (`view`: the agent whose task is `agentId`, null the main conversation),
+  // answered by `session.ui.reply`; `answersPress`, the `pressId` of the press it came from: only that window acts on it
+  'session.ui.asked': z.strictObject({ appSessionId: AppSessionIdSchema, requestId: RequestIdSchema, at: z.string(), ask: z.string(), plugin: z.string().nullable(), agentId: z.string().nullable(), answersPress: z.string().nullable() }),
 } as const;
 export const R2_SESSION_COMMANDS = Object.keys(r2Commands) as (keyof typeof r2Commands)[];
 // R2 end ----------------------------------------------------------------------------------------------------------------
@@ -1035,4 +1085,5 @@ export const events = {
   ...c10Events, // C10
   ...o3dEvents, // P5 O3-D
   ...o5Events, // P5 O5 M5
+  ...r2Events, // R2
 } as const satisfies Record<`session.${string}`, z.ZodType>;

@@ -4,6 +4,7 @@
 // the intent is C10's whole `SetupIntent` (C7 reads a subset) and `patch` takes C10's patch (C7 writes a subset).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
+import { awaitsChatFolder } from '@shared/machine/chat-folder';
 import type { UserEngineDefaults } from '@shared/ipc/schema/settings';
 import type { PermissionMode } from '@shared/graph/enums';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -12,7 +13,7 @@ import { autoModeNote } from '@shared/sessions/models';
 import type { FirstMessage, Location, SetupIntent, SetupIntentPatch } from '@shared/sessions/intent';
 import type { SetupEvent } from '@shared/sessions/setup';
 import { defaultBranchName, type WorktreeInfo } from '@shared/sessions/worktree';
-import type { ModelInfo, SetupIntentHook as ComposerSetupIntentHook, SetupProject } from '../composer/setup-intent';
+import type { ModelInfo, ModelListOrigin, SetupIntentHook as ComposerSetupIntentHook, SetupProject } from '../composer/setup-intent';
 import { ipc } from '../ipc/client';
 import { useCommand } from '../ipc/query';
 import { useSessions } from '../stores/sessions';
@@ -32,6 +33,7 @@ export type { ModelInfo };
 
 export interface SetupIntentOptions {
   models: ModelInfo[];
+  modelListOrigin: ModelListOrigin | null;
   autoModeNote: string | null;
   modelsLoading: boolean; // the observation set 4: no catalogue answered for the launch yet
   modelsUnavailable: string | null; // why another machine's list can't be read, in words; null otherwise
@@ -88,6 +90,8 @@ function checkoutOf(worktrees: readonly WorktreeInfo[], path: string): WorktreeI
 }
 
 const NO_PROJECT_LABEL = 'No project';
+// Where a chat in no project works (the owner's ruling of 2026-12-22): a folder of its own, made at Send.
+export const OWN_FOLDER = 'This chat gets a new folder of its own when you send the first message';
 
 // What the project row shows of an intent, from the project the index knows and what git reported about the location's
 // repository (null while it is read): the chip's words and tooltip path, the read-only branch, and the Worktree
@@ -142,6 +146,8 @@ export function modelsOf(catalogue: ModelCatalogue): ModelInfo[] {
   return catalogue.models.map((listed) => {
     const entry = autoVerdictOf(catalogue, listed);
     const info: ModelInfo = { value: entry.value, displayName: entry.displayName };
+    // The built-in wire row kept reads.jsonl’s older title. The matching pair is in p4/p4-tool-summaries-live.jsonl:4.
+    if (catalogue.source === 'builtin' && entry.value === 'sonnet' && entry.displayName === 'Sonnet 5' && entry.resolvedModel === 'claude-sonnet-5-5[1m]') info.displayName = 'Sonnet 5.5';
     if (typeof entry.resolvedModel === 'string') info.resolvedModel = entry.resolvedModel;
     if (typeof entry.description === 'string') info.description = entry.description;
     if (typeof entry.supportsEffort === 'boolean') info.supportsEffort = entry.supportsEffort;
@@ -235,7 +241,7 @@ function unavailableWords(machine: string, error: IpcError): string {
 
 // The catalogue: the host answers the launch's catalogue from its cache, which every launch's initialize, every
 // list_models and (the owner's observation set 4) the prestart engine's initialize update, falling back to what a session
-// on the machine last listed, so each new tab sees what a running session would list for the route it would launch on.
+// on the machine last listed, possibly from a different route or engine version.
 // One cached read per launch context (the whole request is its key), shared by every caller of the hook (the composer's
 // chips and auto-mode note, the model menu): read at every mount, on every change of context and each time the menu
 // opens (`refreshModels`), and one refresh updates them all. Until the context's own read answers nothing is listed (the
@@ -283,9 +289,10 @@ function useSetupOptions(
   }, [machine, base, known]);
 
   const options = useMemo((): SetupIntentOptions => {
-    if (intent === null) return { models: [], autoModeNote: null, modelsLoading: false, modelsUnavailable: null, refreshModels, defaults: null };
-    if (catalogue === null) return { models: [], autoModeNote: null, modelsLoading: true, modelsUnavailable: null, refreshModels, defaults };
-    return { models: modelsOf(catalogue), autoModeNote: noteFor(catalogue, intent, defaults, elsewhere === null ? fallback : { machine: elsewhere }), modelsLoading: false, modelsUnavailable: unavailable, refreshModels, defaults };
+    if (intent === null) return { models: [], modelListOrigin: null, autoModeNote: null, modelsLoading: false, modelsUnavailable: null, refreshModels, defaults: null };
+    if (catalogue === null) return { models: [], modelListOrigin: null, autoModeNote: null, modelsLoading: true, modelsUnavailable: null, refreshModels, defaults };
+    const modelListOrigin = catalogue.models.length ? { source: catalogue.source, at: catalogue.at } : null;
+    return { models: modelsOf(catalogue), modelListOrigin, autoModeNote: noteFor(catalogue, intent, defaults, elsewhere === null ? fallback : { machine: elsewhere }), modelsLoading: false, modelsUnavailable: unavailable, refreshModels, defaults };
   }, [intent, catalogue, fallback, elsewhere, refreshModels, defaults, unavailable]);
   // A failed trust check is read again at Send (the directory may be readable now): the refusal stands only while the
   // check still fails.
@@ -325,7 +332,9 @@ export function useSetupIntent(appSessionId: AppSessionId): SetupIntentHook | nu
   const { options, facts, trustError, recheck } = useSetupOptions(appSessionId, intent, target);
   return useMemo(() => {
     if (intent === null || started) return null;
-    const shown = projectFacts(intent, project, facts);
+    const described = projectFacts(intent, project, facts);
+    const ownFolder = awaitsChatFolder(intent.location);
+    const shown = ownFolder ? { ...described, path: OWN_FOLDER, ownFolder } : described;
     return {
       intent,
       options,

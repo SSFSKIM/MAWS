@@ -29,7 +29,7 @@ describe('remote openers', () => {
     expect(remoteOpenerFor('A')).toBeNull();
   });
 
-  // UX wave U7, O-38 and ticket 559: the new-tab request reaches the lane's opener
+  // UX wave U7, O-38 and ticket 559: the request to open it here reaches the lane's opener
   describe('openListed', () => {
     const studio = (id: string) => addressOf(OTHER_MACHINE, id) as AppSessionId;
     const listing: ListedSession = { ...remoteRow(OTHER_MACHINE, 'b1'), appId: studio('b1') };
@@ -37,13 +37,13 @@ describe('remote openers', () => {
 
     it('passes the request to the listed session’s lane opener, and answers false for an address not listed or a lane with none', () => {
       useSessions.setState({ listed: new Map([[listing.appId, listing]]) });
-      expect(openListed(listing.appId, { newTab: true })).toBe(false); // lane B has no opener yet
+      expect(openListed(listing.appId, { here: true })).toBe(false); // lane B has no opener yet
       const open = vi.fn();
       const off = registerRemoteOpener('B', open);
-      expect(openListed(studio('b2'), { newTab: true })).toBe(false);
+      expect(openListed(studio('b2'), { here: true })).toBe(false);
       expect(openListed(listing.appId)).toBe(true);
-      expect(openListed(listing.appId, { newTab: true })).toBe(true);
-      expect(open.mock.calls).toEqual([[listing, undefined], [listing, { newTab: true }]]);
+      expect(openListed(listing.appId, { here: true })).toBe(true);
+      expect(open.mock.calls).toEqual([[listing, undefined], [listing, { here: true }]]);
       off();
     });
   });

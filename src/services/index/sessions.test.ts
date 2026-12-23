@@ -54,6 +54,18 @@ describe('session records in the index', () => {
     expect(index.sessions.upsertFromSummary(summary({ directory: dir.path })).record.projectId).not.toBeNull();
   });
 
+  // 2026-12-22: a chat in no project works in a folder of its own; neither that folder nor a repository made in it is a
+  // row of its own, unless the person adds it as a project
+  it('discovery makes no project of a chat’s own folder, nor of one inside it', () => {
+    const own = join(realpathSync(dir.path), 'MAWS', '2026-12-22-a2b7');
+    mkdirSync(join(own, 'repo'), { recursive: true });
+    expect(index.sessions.upsertFromSummary(summary({ directory: own })).record.projectId).toBeNull();
+    expect(index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xc401), directory: join(own, 'repo') })).record.projectId).toBeNull();
+    expect(index.projects.list({ includeHidden: true })).toEqual([]);
+    const added = index.projects.add(own);
+    expect(index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xc402), directory: own })).record.projectId).toBe(added.id);
+  });
+
   // The "watcher delete" flake (tracker): a transcript read before its first row landed names no folder. That says
   // nothing of where the session is, so the record keeps the membership it has, and nothing is located for it.
   describe('a summary that names no folder', () => {
@@ -133,6 +145,13 @@ describe('session records in the index', () => {
 
   // W11 (I1): a launched session has a title before its transcript is summarised, and after a `/clear` once the next
   // message's summary arrives; between the two it is empty (the renderer reads "New chat").
+  it("a first prompt an older build took from the engine's word for no content goes when the transcript is read again", () => {
+    const s = summary({ customTitle: null, aiTitle: null, firstPrompt: '(no content)' });
+    index.sessions.upsertFromSummary(s);
+    const { record } = index.sessions.upsertFromSummary({ ...s, firstPrompt: null });
+    expect(record.title).toEqual({ text: '', source: 'none' });
+  });
+
   describe('the first prompt seeded at launch', () => {
     it('titles the record until the first summary with a prompt overwrites it; a summary without one keeps it', () => {
       const { record } = index.sessions.createForLaunch({ ...LAUNCH, firstPrompt: 'Fix the  drag handle' });
@@ -667,7 +686,7 @@ describe('session records in the index', () => {
     expect(rebound).toMatchObject({ appId, engineSessionId: b, pinned: true, title: { text: 'Named in MAWS', source: 'user' } });
     // The app session no longer describes A's transcript: nothing tells the host A's size and mtime under this app id.
     expect(index.sessions.summaryOf(appId)).toBeNull();
-    expect(index.sessions.bindings().find((binding) => binding.appSessionId === appId)).toEqual({ sessionId: b, appSessionId: appId, size: null, mtimeMs: null, runsAs: null, earlier: [] });
+    expect(index.sessions.bindings().find((binding) => binding.appSessionId === appId)).toEqual({ sessionId: b, appSessionId: appId, size: null, mtimeMs: null, facts: false, runsAs: null, earlier: [] });
     const history = index.sessions.getByEngineId(a.sessionId)!;
     expect(history.appId).not.toBe(appId);
     expect(history).toMatchObject({ pinned: false, title: { text: 'Before clear', source: 'user' } });
@@ -855,7 +874,7 @@ describe('session records in the index', () => {
     const s = summary();
     const { record } = index.sessions.upsertFromSummary(s);
     expect(index.sessions.markTranscriptRemoved(s.sessionId)).toMatchObject({ appId: record.appId, archived: true });
-    expect(index.sessions.bindings()).toEqual([{ sessionId: s.sessionId, appSessionId: record.appId, size: null, mtimeMs: null, runsAs: null, earlier: [] }]);
+    expect(index.sessions.bindings()).toEqual([{ sessionId: s.sessionId, appSessionId: record.appId, size: null, mtimeMs: null, facts: false, runsAs: null, earlier: [] }]);
     expect(index.sessions.markTranscriptRemoved(sessionIdFor(12345))).toBeNull();
   });
 

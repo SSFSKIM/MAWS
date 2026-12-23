@@ -99,6 +99,9 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'session.ui.press': NO_RULE,
   'session.ui.input': NO_RULE,
   'session.ui.select': NO_RULE,
+  'session.ui.draftEdit': (input) => (input.key === undefined ? 'converse' : NO_RULE), // the mod client repair's U2: as promptEdit
+  'session.ui.clientPress': NO_RULE,
+  'session.ui.clientMessage': NO_RULE,
   'session.applyFlagSettings': NO_RULE,
   // The UX wave (U9, M1): offered as an unarchive alone (its row's `accepts`, offers.ts); whatever the patch, it takes the
   // record's owners' rank, never lower (a reader's own fields are `session.reader.update`, offered at `list`).
@@ -155,4 +158,12 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'taskBoard.stage': NO_RULE,
   // The Task Board's B9 (M2, J10): a linked copy's bytes, offered to no remote caller until B4
   'taskBoard.linked': NO_RULE,
+  // The attention sidebar: one person's view of their sessions, theirs alone at the machine they sit at
+  'triage.list': NO_RULE,
+  'triage.act': NO_RULE,
+  'triage.undo': NO_RULE,
+  'triage.takeHidden': NO_RULE,
+  'triage.folders': NO_RULE,
+  'triage.terminalMod': NO_RULE,
+  'triage.setTerminalMod': NO_RULE,
 };

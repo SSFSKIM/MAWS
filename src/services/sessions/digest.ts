@@ -10,6 +10,7 @@ import { basename } from 'node:path';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionDigest } from '@shared/ipc/schema';
+import type { HeldState } from '@shared/triage/facts';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { messageLine, previewLine } from '@shared/owner/preview';
 import { isMessageTool, messageCallText } from '@shared/owner/message-call'; // P4-R7
@@ -212,6 +213,7 @@ function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLe
     case 'subagent.finished':
       return { ...d, childAgents: { active: Math.max(0, d.childAgents.active - 1), done: d.childAgents.done + 1 } };
     case 'process.exited':
+      if (d.background !== undefined) return foldWithLedger(withBackground(d, null), event, ledger, messages); // it ends with the process
       // C12: a release under the memory budget reads idle with the released mark (an existing mark kept); E10: so does
       // the supervisor's idle release, with no limit
       if (event.reason === 'budget' && event.budget !== null) return { ...d, phase: 'idle', activity: null, pendingRequests: 0, released: d.released ?? { at: event.at, reason: 'budget', limitKiB: event.budget.limitKiB } };
@@ -265,6 +267,20 @@ export function foldEvents(
 // C12: a release (exit reason `budget`) reads idle with the released mark, an existing mark kept; a launch drops it.
 // E10: the supervisor's idle release (exit reason `idle`) too, its mark with no limit.
 export function applyStatusToDigest(d: SessionDigest, status: EngineSessionStatus): SessionDigest {
+  const tasks = status.process === 'exited' ? [] : status.backgroundTasks.filter((task) => !task.ambient);
+  return phaseOfStatus(withBackground(d, tasks.length === 0 ? null : { waiting: tasks.filter((task) => task.waiting === true).length }), status);
+}
+
+/** The digest with the work that goes on in the background; null for none, the field then left out. */
+function withBackground(d: SessionDigest, background: NonNullable<SessionDigest['background']> | null): SessionDigest {
+  if (background !== null) return { ...d, background };
+  if (d.background === undefined) return d;
+  const { background: _background, ...rest } = d;
+  void _background;
+  return rest;
+}
+
+function phaseOfStatus(d: SessionDigest, status: EngineSessionStatus): SessionDigest {
   switch (status.process) {
     case 'starting':
     case 'initializing':
@@ -294,9 +310,12 @@ export interface BridgedPhase {
   // requests but asynchronous questions, src/services/lane-a/attention.ts `stopping`), not the bridge's whole `pending`
   tool: { tool: string; input: unknown; running: boolean } | null; // the main loop's latest tool call of the turn
 }
-export function bridgedDigest({ running, pending, tool }: BridgedPhase): Pick<SessionDigest, 'phase' | 'activity' | 'pendingRequests'> {
+// A turn that is over leaves its commands and agents running, which the bridge does not count: the engine's record of the
+// process does (`held`), `busy` while an agent runs and `shell` while only commands do, an agent's own among them.
+export function bridgedDigest({ running, pending, tool }: BridgedPhase, held?: HeldState): Pick<SessionDigest, 'phase' | 'activity' | 'pendingRequests' | 'background'> {
   const activity = !running ? null : tool === null ? 'Thinking' : tool.running ? activityForTool(tool.tool, tool.input) : 'Working';
-  return { phase: pending > 0 ? 'waiting' : running ? 'working' : 'idle', activity, pendingRequests: pending };
+  const background = !running && (held?.state === 'busy' || held?.state === 'shell');
+  return { phase: pending > 0 ? 'waiting' : running ? 'working' : 'idle', activity, pendingRequests: pending, ...(background && { background: { waiting: 0 } }) };
 }
 
 // C12 start: the digest without the released mark (the field is optional, so it is left out rather than set undefined)

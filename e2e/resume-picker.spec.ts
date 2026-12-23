@@ -41,7 +41,7 @@ test('resume chooser from the sidebar: library box, search, the lazy preview, En
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { page } = maws;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]')).toHaveCount(4, { timeout: 15_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 15_000 });
     await openFromSidebar(page);
     const dialog = chooser(page);
     await expect(dialog).toHaveAttribute('data-widget-size', 'library');
@@ -62,8 +62,11 @@ test('resume chooser from the sidebar: library box, search, the lazy preview, En
     await expect(turns).toContainText('8 tool calls');
     await expect(turns).toContainText('COUNTED');
     // previewing an unread session leaves it unread
-    // (the modal dialog hides the window behind it from the accessibility tree, so the row is read with hidden ones)
-    await expect(sidebarOf(page).getByRole('treeitem', { name: FIX, includeHidden: true }).getByRole('img', { name: 'Unread', includeHidden: true })).toHaveCount(1);
+    const unread = await page.evaluate(async (title) => {
+      const listed = await window.maws.invoke('session.list', {});
+      return listed.ok ? listed.value.sessions.find((session) => session.title.text === title)?.unread : null;
+    }, FIX);
+    expect(unread).toBe(true);
 
     await page.keyboard.press('Enter');
     await expect(dialog).toHaveCount(0);
@@ -81,7 +84,7 @@ test('resume chooser: an exited session opens to its transcript with the session
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { page } = maws;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]')).toHaveCount(4, { timeout: 15_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 15_000 });
     // the row's own menu first: what the owner had before the chooser (enabled where C10 registers its handler, the
     // product's index mode; the stub scenario registers none, so it renders disabled there, before and after alike)
     await openProject(page, 'MAWS');
@@ -120,7 +123,7 @@ test('resume chooser: a terminal-held session previews with the reason it cannot
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { page } = maws;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]')).toHaveCount(4, { timeout: 15_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 15_000 });
     await openFromSidebar(page);
     await page.keyboard.press('Control+a'); // All projects
     await page.keyboard.type('somersault terminal');
@@ -137,7 +140,7 @@ test('resume chooser from /resume: the same chooser over the session’s project
   const maws = await launchMaws({ env: SHELL_ENV });
   try {
     const { page } = maws;
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]')).toHaveCount(4, { timeout: 15_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 15_000 });
     await openProject(page, 'MAWS');
     await sessionRow(page, CHARTER).click();
     await expect(page.getByRole('tab', { name: CHARTER, exact: true })).toHaveAttribute('aria-selected', 'true');

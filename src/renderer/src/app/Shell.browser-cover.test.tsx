@@ -68,6 +68,8 @@ afterEach(() => {
 describe('native Browser views under shell overlays', () => {
   it('covers the live main Browser under explicit Session cards only while the cards overlay it', async () => {
     const user = userEvent.setup();
+    // the cards are of the space's chat while it is in view (session tabs): it stands beside the page
+    useLayout.getState().moveTo(`browser:${A}:${T1}`, { place: 'main', pane: 1 });
     renderShell();
     await frames();
     expect(covers()).toEqual([]);

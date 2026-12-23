@@ -4,12 +4,14 @@ import type { ProjectRecord } from '@shared/ipc/schema';
 import { IconButton, PlusIcon } from '../app/IconButton';
 import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
-import { projectLabels } from './project-labels';
+import { projectNames } from './project-labels';
 import { isSidebarProject, projectGroups } from './project-groups';
 import { runAddProject, useAddProjectEnabled } from './project-actions';
 import { Search } from './Search';
 import { machineOf } from '@shared/machine/address';
 import { useMachines } from '../stores/machines';
+import { machineName } from '../stores/org-projects';
+import { MachineChip } from '../app/MachineChip';
 import { openDialog } from '../sessions/dialogs';
 import { Backdrop } from '../sessions/scrim'; // board 523 (U11a): the one scrim, which yields to a sheet opened over it
 import { machineChoices } from './AddProjectSheet';
@@ -23,7 +25,8 @@ export function AddProject() {
   const registered = useSessions((s) => s.registry.projects.length > 0);
   const elsewhere = useMachines((s) => machineChoices(s.machines, ipc.localMachine).length > 1);
   const groups = useMemo(() => projectGroups([...projects.values()]), [projects]);
-  const labels = useMemo(() => projectLabels([...projects.values()]), [projects]);
+  const machines = useMachines((s) => s.machines);
+  const labels = useMemo(() => projectNames([...projects.values()], (id) => (machineOf(id) === ipc.localMachine ? null : machineName(machines, machineOf(id), ipc.localMachine))), [projects, machines]);
   const canChooseFolder = useAddProjectEnabled();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -41,7 +44,7 @@ export function AddProject() {
   const q = query.trim().toLowerCase();
   const found = groups.map((group) => ({ ...group, projects: group.projects.filter((p) => `${p.name} ${p.directory}`.toLowerCase().includes(q)) })).filter((group) => group.projects.length > 0);
   return <Dialog.Root open={open} onOpenChange={(next) => { setOpen(next); if (next) { setQuery(''); setError(null); } }}>
-    <Dialog.Trigger asChild><IconButton label="Add project" className="size-[22px]"><PlusIcon className="size-[13px]" /></IconButton></Dialog.Trigger>
+    <Dialog.Trigger asChild><IconButton label="Add project" className="size-6!"><PlusIcon className="size-4" /></IconButton></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay asChild><Backdrop className="fixed inset-0 z-50" /></Dialog.Overlay>
       <Dialog.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[80vh] w-[min(480px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-md border border-border-strong bg-bg-overlay p-4 text-ui text-fg shadow-float">
@@ -54,7 +57,7 @@ export function AddProject() {
             <h2 className="m-0 px-2 py-1 text-ui-sm font-medium text-fg-muted">{group.label}</h2>
             {group.projects.map((p) => <button key={p.id} type="button" disabled={busy || isSidebarProject(p)} aria-label={isSidebarProject(p) ? `In sidebar: ${labels.get(p.id)}` : `Add ${labels.get(p.id)}`} onClick={() => void choose(p)}
               className="flex w-full flex-col rounded-sm px-2 py-2 text-left outline-accent enabled:hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-muted">
-              <span className="max-w-full truncate">{labels.get(p.id)}</span>{/* W136: greyed under In sidebar, with no tag of its own */}
+              <span className="flex max-w-full items-baseline gap-[5px]"><span className="truncate">{p.name}</span><MachineChip address={p.id} /></span>{/* W136: greyed under In sidebar, with no tag of its own */}
               <span className="max-w-full truncate text-ui-sm text-fg-muted" title={p.directory}>{p.directory}</span>
             </button>)}
           </div>)}

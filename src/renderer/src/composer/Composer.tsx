@@ -39,6 +39,8 @@ import type { PermissionMode } from '@shared/graph/enums'; // UX wave U6b-5a
 import { PERMISSION_MODE_LABELS } from '@shared/sessions/permission-mode-labels'; // UX wave U6b-5a
 import { useAttention, selectPendingOf } from '../stores/attention';
 import { clearStackNotice, inlineEditOf, isStarting, memoryTargetOf, registerFocusTarget, resubmitRecordOf, setStarting, showStackNotice, useComposerStore } from '../stores/composer';
+import { available } from '../keymap/shell-navigation';
+import { useLayout } from '../stores/layout';
 import { takeIntoBox } from './attach-pasted'; // UX wave U6b-5a
 import { toast, useNotices } from '../stores/notices';
 import { useSessionQueue } from '../stores/queue';
@@ -58,6 +60,7 @@ import { isEmptyDoc, rememberingRemoteDrafts } from './editor/drafts'; // P5 O7 
 import { isRemoteLaneB, useIsRemoteLaneB, useRemoteSending } from '../lane-b/remote-session'; // P5 O7 M2
 import { useReaderClosed } from '../sessions/share/reader'; // board 525
 import { remoteUnavailableOf, useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
+import { CloseIcon } from '../ui/icons';
 import { useMachineMark } from '../app/machine-mark'; // P5 O7 M2
 import { offlineActs, remoteStandingOf, useRemoteStanding } from '../lane-b/remote-standing'; // the UX wave, U9 (the ticket on a pane kept through a link's loss)
 import { followStop, useStopping } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
@@ -75,9 +78,11 @@ import { workingFolder } from '@shared/sessions/working-folder';
 import { ResubmitLine } from './InlineEdit'; // W3 (B6)
 import { endedBindings, intentBindings, workspaceDirectoriesOf, type FrameBindings } from './frame/bindings';
 import { ContextRing } from './frame/ContextRing';
+import { RunningMarkers } from './frame/RunningMarkers';
 import { Frame } from './frame/Frame';
 import { ComposerBarContext } from './frame/bar'; // UX wave U10b (O-43, §F.3)
 import { PluginBand, PluginHint } from './frame/PluginSites'; // R2
+import { PluginStatusLine } from './frame/PluginStatusLine'; // mod client repair, U3
 import { useGitWatch, type GitWatch } from './frame/git-watch';
 import { QueueList } from './queue/QueueList';
 import { firstToSend, newestToTake, STACK_WORDS, stackRows, type TakenRow } from './queue/stack'; // UX wave U4a M3
@@ -220,6 +225,10 @@ function useLiveReads(
   };
 }
 
+// The floating Overview is drawn over the main region that hosts it (destination/OverviewHost.tsx) and nothing else: while
+// it is open a composer placed in that region is covered, and one in the side column's conversation stays in view.
+const underOverview = (element: HTMLElement): boolean => useLayout.getState().overviewOpen && element.closest('[data-region="main"]') !== null;
+
 export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProps) {
   const hook = useSetupIntent(appSessionId);
   const bar = useContext(ComposerBarContext); // UX wave U10b (O-43, §F.3): the float's bar, the box alone
@@ -248,7 +257,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const location = setup?.intent.location ?? null; // New chat: null until a project is chosen
   // UX wave U8c-2 (M4 decision 1): the agent's folder the record says, which follows the agent on every route; the
   // engine's status folder (a turn late, a session MAWS runs only) only while the window holds no record
-  const cwd = setup ? (location === null ? '' : locationPath(location)) : record ? workingFolder(record).cwd : (status?.cwd ?? '');
+  // 2026-12-22: a chat in no project has no folder yet either, so a mention of a file keeps its whole path
+  const cwd = setup ? (location === null || setup.project?.ownFolder === true ? '' : locationPath(location)) : record ? workingFolder(record).cwd : (status?.cwd ?? '');
   const repo = useGitWatch(appSessionId, setup ? null : cwd || null, client);
   const [opened, setOpened] = useState({ models: false, rules: false });
   const ready = status?.process === 'ready';
@@ -295,7 +305,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const sendingRemote = useRemoteSending(appSessionId);
   // board 525: another member's session that refused the member's words at their grade: closed, saying whom to ask
   const readerClosed = useReaderClosed(appSessionId);
-  const machineName = useMachineMark(appSessionId).name;
+  const { name: machineName, local } = useMachineMark(appSessionId);
   // P5 O7 M4: a lane B session on another machine takes its files as uploads to that machine (remote-uploads.ts), and so
   // does a New chat tab whose machine menu chose another machine (sessions/remote-spawn.ts), where Send spawns it
   const remoteB = useIsRemoteLaneB(appSessionId);
@@ -350,6 +360,17 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           if (frame) frame.focus();
           else handle.current?.focus();
         },
+        addReference: (label, text) => {
+          // The handed draft goes automatically as soon as its remote session accepts a send.
+          if (firstSendPending(appSessionId)) return false;
+          const element = rootRef.current;
+          // Only a box in view that takes typing: an unstarted New chat's included (its first send carries the quote), not
+          // one under the open Overview, where the focus this gives would let Enter send and Escape interrupt unseen.
+          if (!element?.isConnected || element.dataset.composer !== appSessionId || !available(element) || underOverview(element) || bar || promptState.current.docked || promptState.current.disabled) return false;
+          const state = useComposerStore.getState();
+          if (takingBack(appSessionId) || inlineEditOf(state, appSessionId) || state.prefills.has(appSessionId) || isStarting(state, appSessionId)) return false;
+          return handle.current?.addReference(label, text) ?? false;
+        },
         insertText: (text, options) => handle.current?.insertText(text, options),
         attachFiles: async (files, options) => (await handle.current?.attachFiles(files, options)) ?? false, // P3-G: Mark-up's Add to chat; registering drains the store's attachment queue
         openWidget: (name, args) => handle.current?.openWidget(name, args) ?? false, // C11: openComposerWidget
@@ -360,11 +381,11 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         // R2: the engine's prompt requests on a plugin's behalf (engine-surface/asks.ts)
         prompt: {
           read: () => handle.current?.promptBox() ?? { text: '', cursor: 0 },
-          fill: (text, mode) => {
+          fill: (text, mode, dress) => {
             const { docked: covered, readOnly } = promptState.current;
             if (covered || readOnly || !handle.current) return false; // a card holds the box, or it takes no typing
             if (firstSendPending(appSessionId)) return false; // UX wave U6e: the box sends a handed document by itself
-            const filled = handle.current.fill(text, mode);
+            const filled = handle.current.fill(text, mode, dress);
             if (filled) setSuggestion(null);
             return filled;
           },
@@ -642,10 +663,10 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
       {/* W3 (C5): Claude Desktop's notice when the engine refused auto and MAWS set the fallback, or an unstarted tab's
           note on its model and mode (C10's autoModeNote) */}
       {modeNote !== null && modeNote !== dismissedNote && (
-        <p role="note" aria-label="Permission mode notice" className="m-0 flex items-baseline gap-2 text-ui-sm text-fg-muted">
+        <p role="note" aria-label="Permission mode notice" className="m-0 flex items-start gap-2 text-ui-sm text-fg-muted">
           <span className="min-w-0 flex-1">{modeNote}</span>
-          <button type="button" aria-label="Dismiss" className="shrink-0 rounded-sm px-1 text-fg-faint outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2" onClick={() => setDismissedNote(modeNote)}>
-            ×
+          <button type="button" aria-label="Dismiss" className="-my-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2" onClick={() => setDismissedNote(modeNote)}>
+            <CloseIcon className="size-4" />
           </button>
         </p>
       )}
@@ -665,6 +686,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
       <Frame
         appSessionId={appSessionId}
         bar={bar}
+        unstarted={unstarted}
+        machine={local ? 'This Mac' : machineName}
         docked={
           card ? <div key={`card:${card.id}`}>{card.render()}</div> : null
         }
@@ -675,6 +698,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         cwd={cwd}
         dirty={repo?.status?.dirty ?? false}
         ring={unstarted ? null : <ContextRing appSessionId={appSessionId} />}
+        running={unstarted ? null : <><PluginStatusLine appSessionId={appSessionId} /><RunningMarkers appSessionId={appSessionId} /></>}
         attachments={attachmentsOf(doc)}
         editorHandle={handle}
         editor={
@@ -700,13 +724,14 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
               placeholder={placeholder}
               uploadsTo={uploadsTo}
               searchesFiles={spawnAt === null}
+              tellsMods
             />
           </div>
         }
         submit={<SubmitControl decision={decision} onPrimary={onPrimary} />}
       />
-      {/* R2: a plugin's hint under the frame, only while a plugin draws one; none in the bar (U10b, H11) */}
-      {!unstarted && !bar && <PluginHint appSessionId={appSessionId} isDraft={!draft.empty} isWorking={working} />}
+      {/* R2: a plugin's hint under the frame, only while a plugin draws one; none in the bar (U10b, H11) or under a card that asks */}
+      {!unstarted && !bar && !docked && <PluginHint appSessionId={appSessionId} isDraft={!draft.empty} isWorking={working} />}
     </section>
   );
 }

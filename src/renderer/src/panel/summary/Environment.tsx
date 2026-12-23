@@ -12,12 +12,15 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { modelName } from '@shared/sessions/model-label';
 import type { WorkingFolder } from '@shared/sessions/working-folder';
+import { Icon } from '../../app/IconButton';
 import { useMachineMark } from '../../app/machine-mark';
 import { catalogueRoute } from '../../gateway/observed-route'; // P5 O7 M9
 import { machineFor } from '../../ipc/machine';
 import { useCommand } from '../../ipc/query';
 import { NOT_A_REPOSITORY } from '../../sessions/branch-label'; // C4's message (W9: one constant for every reader)
+import { useSessionControls } from '../../session/controls/controls-for';
 import { entryOf, useGit, type GitEntry } from '../../stores/git';
+import { useLaneAState } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { Tip } from '../../ui/tip';
 import { SUMMARY_COPY } from '../copy';
@@ -34,7 +37,12 @@ export function Environment({ appSessionId, record, folder, fold }: { appSession
   const machine = useMachineMark(appSessionId); // P5 O6 M5: where it runs, this Mac's as before, another's by name
   return (
     <FloatingCard title="Environment" summary={status ? (status.branch ?? SUMMARY_COPY.detached(status.head)) : watchFailure(entry)} {...fold}>
-      <Row><span className="text-fg-muted">{machine.local ? 'This Mac' : machine.offline ? SUMMARY_COPY.machineOffline(machine.name) : machine.name}</span></Row>
+      <Row>
+        <span className="flex items-center gap-2 text-fg-muted">
+          <Icon><path d="M3 11V4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v7M1 11h14l-1 2H2z" /></Icon>
+          <span className="min-w-0 wrap-anywhere">{machine.local ? 'This Mac' : machine.offline ? SUMMARY_COPY.machineOffline(machine.name) : machine.name}</span>
+        </span>
+      </Row>
       <Row action={<ToolButton toolId="files" label="Files" appSessionId={appSessionId} />}>
         {/* the plain CSS cut at the start: right to left, the browser's ellipsis falls at the path's start; the path itself is isolated left to right */}
         <span data-testid="card-folder" dir="rtl" className="block truncate text-left" title={folder.cwd}>
@@ -70,13 +78,17 @@ export function Environment({ appSessionId, record, folder, fold }: { appSession
 // Session info has the rest. UX wave U4a (decision 19): in
 // `modelName`'s words, "Opus 5.5 High", and "Fast" while a live process's status says fast mode is on (the record holds
 // no fast-mode state, so a session with no live process says none).
+// A session a terminal runs is read from its bridge's port, whose record holds at best an earlier MAWS run's model.
 function ModelLine({ record, directory }: { record: SessionRecord; directory: string }) {
   const status = useSessions((s) => s.engine.get(record.appId) ?? null);
   const fast = status !== null && status.process !== 'exited' && status.fastMode.state === 'on';
   const route = catalogueRoute(null, record); // P5 O7 M9: the catalogue of what the session was observed reaching
   const catalogue = useCommand('engine.models', route === null ? { refresh: false } : { refresh: false, gateway: route, cwd: directory }, { staleTime: 60_000 }, { machine: machineFor(record.appId) });
-  const id = record.model.resolved ?? record.model.requested;
-  const named = modelName(id, catalogue.data?.models ?? [], { effort: EffortSchema.safeParse(record.effort).data ?? null, fast });
+  const controls = useSessionControls(record.appId);
+  const terminal = useLaneAState(record.appId);
+  const driven = controls !== null && controls.turn() !== null ? controls.bindings().model.name ?? null : undefined; // undefined: not driven
+  const id = driven === undefined ? (record.model.resolved ?? record.model.requested) : (terminal?.override?.model ?? terminal?.model ?? null);
+  const named = driven !== undefined ? driven : modelName(id, catalogue.data?.models ?? [], { effort: EffortSchema.safeParse(record.effort).data ?? null, fast });
   return (
     <Tip content={id} description={id}>
       <span tabIndex={id ? 0 : undefined} className="block truncate rounded-sm text-fg-muted outline-accent focus-visible:outline-2">

@@ -14,6 +14,7 @@ import { useRowSession, useTranscriptContext } from '../context';
 import { useWaitingView } from '../waiting-view';
 import { AskCapsule } from './AskCapsule';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+import { OwnPart } from '../../../ui/own-look'; // mod client repair, U6
 const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
 
 type FormRow = Extract<Row, { kind: 'question' | 'plan' | 'ask' }>;
@@ -37,9 +38,9 @@ function useWaitingForm(row: FormRow): ReactNode {
   }, [item, row.turnId, row.at, row.toolUseId, row.kind]);
   if (renderRequest === null || item === undefined || item.kind === 'permission' || closed || slot === null) return null;
   return (
-    <div ref={tracked} className="transcript-waiting-form" data-waiting-form={item.id} data-request-waiting="">
+    <OwnPart ref={tracked} className="transcript-waiting-form" data-waiting-form={item.id} data-request-waiting="">
       {renderRequest(slot)}
-    </div>
+    </OwnPart>
   );
 }
 

@@ -130,11 +130,12 @@ class Harness {
     if (await back.isVisible()) await back.click();
   }
   tabs = () => this.panel('tabs');
+  // What layout.json holds of a session's right sidebar, in its space.
   layoutOf = async (id: 'A' | 'B') =>
     this.page.evaluate(async (key) => {
       const result = await window.maws.invoke('layout.get', { key: key as 'regions' });
-      return result.ok ? (result.value.value as { tabs: { id: string; toolId: string }[] } | null) : null;
-    }, `panel.${await addressed(this.page, id)}`);
+      return result.ok ? ((result.value.value as { side: { tabs: { id: string; toolId: string }[] } } | null)?.side ?? null) : null;
+    }, `space.${await addressed(this.page, id)}`);
 
   expectQuietConsole(): void {
     expect(this.maws.consoleErrors(), 'the console stays free of errors').toEqual([]);

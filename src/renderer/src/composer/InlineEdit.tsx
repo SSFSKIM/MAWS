@@ -18,6 +18,7 @@ import { useSessions } from '../stores/sessions';
 import { Backdrop } from '../sessions/scrim'; // board 523 (U11a): the one scrim
 import type { UserRow } from './edit-prefill';
 import { INLINE_EDIT_LINE } from './inline-edit-copy';
+import { CloseIcon } from '../ui/icons';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../ui/tip';
 import { cancelInlineEdit, cancelRewind, confirmRewind, forkInlineEdit, keepEditing, resubmitProvider, rewindAgain, sendInlineEdit } from './resubmit-seam';
 import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
@@ -203,8 +204,8 @@ export function ResubmitLine({ resubmit, onSend, onLeave }: { resubmit: Resubmit
         {resubmit.sendFailed ? 'Retry' : 'Send'}
       </button>
       <Tip content={`${LEAVE} · ${LEAVE_HELP}`} description={LEAVE_HELP}>
-        <button type="button" aria-label={LEAVE} className={BUTTON} disabled={resubmit.sending} onClick={onLeave}>
-          ×
+        <button type="button" aria-label={LEAVE} className={`${BUTTON} inline-flex min-h-6 items-center justify-center`} disabled={resubmit.sending} onClick={onLeave}>
+          <CloseIcon className="size-4" />
         </button>
       </Tip>
     </div>

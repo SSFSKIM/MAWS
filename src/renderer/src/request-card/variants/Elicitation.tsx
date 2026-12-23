@@ -3,6 +3,7 @@
 // content; Decline and Cancel (Esc) send nothing else. A schema the form cannot map leaves Decline as the only action.
 import { useLayoutEffect, useState } from 'react';
 import { ipc } from '../../ipc/client';
+import { useAttention } from '../../stores/attention';
 import { toAnswer } from '../answers';
 import { CardButton, Controls } from '../controls';
 import { CARD_WORDS } from '../copy';
@@ -61,11 +62,11 @@ function Field({ field, value, onChange, disabled }: { field: FormField; value: 
   );
 }
 
-export function ElicitationBody({ request, busy, submit, bindKeys }: VariantProps<'elicitation.requested'>) {
+export function ElicitationBody({ item, request, busy, submit, bindKeys }: VariantProps<'elicitation.requested'>) {
   const payload = (request.payload ?? {}) as { message?: unknown; requested_schema?: unknown; url?: unknown };
   const url = request.mode === 'url' && typeof payload.url === 'string' ? payload.url : null;
   const form = url === null ? elicitationForm(payload.requested_schema) : { ok: true as const, fields: [] };
-  const [values, setValues] = useState<FormValues>({});
+  const values: FormValues = useAttention((s) => s.elicitationDrafts.get(item.id)) ?? {};
   const [problem, setProblem] = useState<string | null>(null);
 
   const accept = () => {
@@ -100,7 +101,7 @@ export function ElicitationBody({ request, busy, submit, bindKeys }: VariantProp
             disabled={busy}
             onChange={(value) => {
               setProblem(null);
-              setValues((v) => ({ ...v, [field.name]: value }));
+              useAttention.getState().setElicitationDraft(item.id, { ...values, [field.name]: value });
             }}
           />
         ))

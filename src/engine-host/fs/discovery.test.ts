@@ -223,7 +223,7 @@ describe('discovery lists and summarises the store', () => {
         return spy.original.apply(this, args);
       });
       expect((await new Discovery(fixture.paths).summarizeOne(path))?.directory).toBe('/work/t');
-      expect(spy.reads.filter((r) => !WINDOW_READS.has(r.length))).toHaveLength(2); // the scan's chunk, read again
+      expect(spy.reads.filter((r) => !WINDOW_READS.has(r.length))).toHaveLength(3); // the scan's chunk, read again, and the look further back for the person's last prompt
       // a file that keeps shrinking: no summary of a stale stat, an error after the retries, never a loop
       truncations = Infinity;
       spy.reads.length = 0;

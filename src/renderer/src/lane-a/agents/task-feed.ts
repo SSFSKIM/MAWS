@@ -20,11 +20,12 @@
 //
 // UX wave U8d (Interfaces §C): the same function lays this Mac's body over the graph of a terminal session it drives
 // (`tools/agents/store.ts`); that body carries, beside DX4's facts, when each agent's call was made (`startedAt`), a
-// node's start before the agent file's first row.
+// node's start before the agent file's first row, and what an agent that waits on work of its own waits on (`waiting`).
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
 import type { AgentId, TaskId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
 import { SubagentMetaSchema } from '@shared/wire/store';
+import type { LaneAAgent } from '@shared/lane-a/agents';
 import type { SubagentMeta } from 'desk-hub/protocol';
 import { applyTaskEvents, emptyGraph, isEnded, mergeSidecars, type TaskGraph, type TaskNode } from '../../tools/agents/model/task-graph';
 
@@ -50,13 +51,15 @@ export const withEvents = (graph: TaskGraph, events: readonly SessionEvent[]): T
 /** The tree with the metas as they now stand (a meta only adds or fills; a wire fact is never overwritten). */
 export const withMetas = (graph: TaskGraph, metas: readonly SubagentMeta[]): TaskGraph => mergeSidecars(graph, sidecarsOf(metas));
 
-/** DX4's entry, and this Mac's addition to it: when the agent's call was made (absent from the shared contract). */
-export type StatusedMeta = SubagentMeta & { startedAt?: string };
-type StatusEntry = Extract<SubagentMeta, { status: string }> & { startedAt?: string };
+/** This Mac's additions to DX4's entry, absent from the shared contract: when the agent's call was made, and what one that waits waits on. */
+type Additions = Pick<LaneAAgent, 'startedAt' | 'waiting'>;
+/** DX4's entry, and this Mac's additions to it. */
+export type StatusedMeta = SubagentMeta & Additions;
+type StatusEntry = Extract<SubagentMeta, { status: string }> & Additions;
 const text = (value: string | null | undefined): string | null => (value ? value : null);
 
 /** One agent's node with DX4's facts laid over what the held rows and its meta gave. */
-function patchedNode(node: TaskNode, { status, evidence, spawn, outcome, file, startedAt }: StatusEntry): TaskNode {
+function patchedNode(node: TaskNode, { status, evidence, spawn, outcome, file, startedAt, waiting }: StatusEntry): TaskNode {
   const agent = node.agent;
   const next: TaskNode = {
     ...node,
@@ -75,6 +78,7 @@ function patchedNode(node: TaskNode, { status, evidence, spawn, outcome, file, s
   // Card C1 (the owner's answer, option 2): an exited row's word turns on what its status rests on
   if (status === 'exited') next.evidence = evidence;
   else delete next.evidence;
+  if (waiting !== undefined) next.waitsOn = waiting.on.join(', ');
   // DX4's status stands. An end the held rows claimed for another status is not this one's: its time and summary go.
   if (status !== node.status) {
     next.status = status;

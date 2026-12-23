@@ -9,8 +9,9 @@
 // is cleared here when the tab leaves `main` (closed, replaced, dropped), whatever registered it.
 import { createContext, useContext, useLayoutEffect, useRef, type ComponentType } from 'react';
 import { create } from 'zustand';
+import type { TabRef } from '@shared/ipc/schema/layout';
 import { useLayout } from '../stores/layout';
-import { allTabs } from '../stores/layout-model';
+import { heldTabs, type SpaceKey } from '../stores/spaces';
 import type { TipSide } from '../ui/tip';
 
 export type SavedState = 'saved' | 'saving' | 'unsaved' | 'reconnecting' | 'readonly';
@@ -30,23 +31,15 @@ export interface EditorHostRegistration {
   toolbarHost?: { element: HTMLElement; menuLabel: string } | null;
   breadcrumb?: readonly string[];
   saved?: SavedState | null; // absent or null: no indicator
-  // Edits the host has not acknowledged yet, said at once by an editor whose `saved` holds "Saving…" back for the quiet
-  // half second (the word cut, P23): what the replace rule reads, since replacing a tab skips its closeGuard.
-  pendingEdits?: boolean;
   unresolved?: number; // 0 or absent: no count
   actions?: readonly EditorHostAction[]; // version history, Open in tab, comments, …
   exports?: readonly EditorHostExport[];
-  closeGuard?: ((ask?: CloseAsk) => Promise<boolean>) | null; // false keeps the tab open (the editor shows its own confirmation)
+  closeGuard?: (() => Promise<boolean>) | null; // false keeps the tab open (the editor shows its own confirmation)
 }
-/**
- * P4-B3 (its Decision Log 39): why a close is asked, when it is not the owner's own. `moving`: a move onto a surface
- * already showing the artifact closes this tab and keeps that view, which takes what the editor hands over
- * (`ArtifactEditor.handOver`, as the tab closes); the guard leaves that out of what it asks about.
- */
-export interface CloseAsk {
-  moving?: true;
-}
-export type EditorHostScope = { surface: 'panel'; tabId: string } | { surface: 'main'; tabId: string };
+// Named by the tab and not by where it stands: `panel`, a tool instance, whose id is its own everywhere; `main`, a tab of
+// the main area's kinds, whose id says what it shows, so its space tells two tabs of one file apart. A tab keeps its scope
+// through a move.
+export type EditorHostScope = { surface: 'panel'; tabId: string } | { surface: 'main'; space: SpaceKey; tabId: string };
 export interface EditorHostHandle { update(patch: Partial<EditorHostRegistration>): void; dispose(): void }
 
 // The header's copy for each saved state (Claude Desktop's words; `unsaved` is MAWS's "not yet saved").
@@ -58,7 +51,10 @@ export const SAVED_COPY: Record<SavedState, string> = {
   readonly: 'Read-only',
 };
 
-const keyOf = (scope: EditorHostScope): string => `${scope.surface}:${scope.tabId}`;
+export const editorHostKey = (scope: EditorHostScope): string => (scope.surface === 'panel' ? `panel:${scope.tabId}` : `main:${scope.space}|${scope.tabId}`);
+const keyOf = editorHostKey;
+/** The scope a tab of a space registers under, wherever it stands. */
+export const scopeOfTab = (space: SpaceKey, tab: Pick<TabRef, 'id' | 'kind'>): EditorHostScope => (tab.kind === 'tool' ? { surface: 'panel', tabId: tab.id } : { surface: 'main', space, tabId: tab.id });
 
 // What the headers draw, by scope key; `tokens` names each scope's current registration, so a replaced or cleared
 // registration's handle is recognised as stale. `unmounted` holds the tokens whose registering hook's body has unmounted
@@ -91,6 +87,7 @@ function register(scope: EditorHostScope, host: EditorHostRegistration): { handl
   if (previous && !unmounted.has(previous) && import.meta.env.DEV) console.warn(`[editor-host] a second registration for ${key} replaces the first`);
   const token = Symbol(key);
   tokens.set(key, token);
+  if (scope.surface === 'main') mainScopes.set(key, scope);
   write(key, { ...host });
   const live = () => tokens.get(key) === token;
   const handle: EditorHostHandle = {
@@ -109,23 +106,33 @@ function register(scope: EditorHostScope, host: EditorHostRegistration): { handl
   return { handle, token };
 }
 
+/**
+ * A registration that goes with an editor's state to the tab that takes it (`artifacts/registry.ts`), so the tab's close
+ * asks the editor before its body has been drawn there. A body mounted in the scope already says its own.
+ */
+export function inheritEditorHost(scope: EditorHostScope, host: EditorHostRegistration): void {
+  const current = tokens.get(keyOf(scope));
+  if (current !== undefined && !unmounted.has(current)) return;
+  unmounted.add(register(scope, { ...host, toolbarHost: undefined }).token); // the toolbar is the body's that was left
+}
+
 // The scope's registration goes and its handle with it: the tab itself went (the panel host disposing its instance, a
 // main tab leaving `main`).
 export function clearEditorHost(scope: EditorHostScope): void {
   const key = keyOf(scope);
+  mainScopes.delete(key);
   if (!tokens.delete(key)) return;
   write(key, null);
 }
 
-// Main tabs: a registration whose tab is in no pane of any project's tab set any more (closed, replaced by another
-// session, dropped with its session) is cleared, whatever made it; a tab moving between panes or sets keeps it.
-const MAIN_PREFIX = 'main:';
+// A main-kind tab's registration whose tab no space holds any more (closed, dropped with its session) is cleared, whatever
+// made it; a tab moving between places, or whose space is not shown, keeps it.
+const mainScopes = new Map<string, EditorHostScope>();
 useLayout.subscribe((state, before) => {
-  if (state.main === before.main) return;
-  const stale = [...tokens.keys()].filter((key) => key.startsWith(MAIN_PREFIX));
-  if (stale.length === 0) return;
-  const open = new Set(allTabs(state.main).map((t) => t.id));
-  for (const key of stale) if (!open.has(key.slice(MAIN_PREFIX.length))) clearEditorHost({ surface: 'main', tabId: key.slice(MAIN_PREFIX.length) });
+  if (state.main === before.main && state.spaces === before.spaces && state.panelBySession === before.panelBySession && state.panelHome === before.panelHome) return;
+  if (mainScopes.size === 0) return;
+  const held = new Set(heldTabs(state).map(({ space, tab }) => keyOf({ surface: 'main', space, tabId: tab.id })));
+  for (const [key, scope] of [...mainScopes]) if (!held.has(key)) clearEditorHost(scope);
 });
 
 export const editorHostOf = (scope: EditorHostScope): EditorHostRegistration | null => useEditorHosts.getState().entries[keyOf(scope)] ?? null;
@@ -138,12 +145,12 @@ export function useEditorHostRegistration(scope: EditorHostScope | null): Editor
 // Asked by both close paths before the tab's own guard: the registration's closeGuard answer, a guard that throws keeping
 // the tab as the shell's kind guards do; null when the tab has no closeGuard, so a caller with nothing to ask awaits
 // nothing and its own guard runs in the same tick as before X32.
-export function askEditorHostClose(scope: EditorHostScope, ask?: CloseAsk): Promise<boolean> | null {
+export function askEditorHostClose(scope: EditorHostScope): Promise<boolean> | null {
   const guard = editorHostOf(scope)?.closeGuard;
   if (!guard) return null;
   return (async () => {
     try {
-      return await guard(ask);
+      return await guard();
     } catch (error) {
       console.error(`[editor-host] closeGuard for ${keyOf(scope)} failed; keeping the tab`, error);
       return false;
@@ -156,13 +163,14 @@ export const EditorHostScopeContext = createContext<EditorHostScope | null>(null
 export const useEditorHostScope = (): EditorHostScope | null => useContext(EditorHostScopeContext);
 
 // Every optional field named, so a render that drops one clears it from the registration.
-const CLEARED: Partial<EditorHostRegistration> = { breadcrumb: undefined, saved: undefined, pendingEdits: undefined, unresolved: undefined, actions: undefined, exports: undefined, closeGuard: undefined };
+const CLEARED: Partial<EditorHostRegistration> = { breadcrumb: undefined, saved: undefined, unresolved: undefined, actions: undefined, exports: undefined, closeGuard: undefined };
 
 // Registers on mount, updates with each render's fields. The registration outlives the body: an unmount (a tab switch)
 // keeps it for the tab, and the tab's body mounting again replaces it. A mounted body that changes its scope moves its
 // registration (the old scope's goes); a null scope (rendered outside any tab, or an editor withdrawing) registers nothing.
 export function useEditorHost(scope: EditorHostScope | null, host: EditorHostRegistration): void {
   const surface = scope?.surface ?? null;
+  const space = scope?.surface === 'main' ? scope.space : null;
   const tabId = scope?.tabId ?? null;
   const handle = useRef<EditorHostHandle | null>(null);
   const latest = useRef(host);
@@ -175,13 +183,13 @@ export function useEditorHost(scope: EditorHostScope | null, host: EditorHostReg
     handle.current?.dispose();
     handle.current = null;
     if (surface === null || tabId === null) return;
-    const registered = register({ surface, tabId }, latest.current);
+    const registered = register(surface === 'main' ? { surface, space: space!, tabId } : { surface, tabId }, latest.current);
     handle.current = registered.handle;
     return () => {
       // Unmounting, or about to register again: the registration stays with the tab, marked as having no body.
       unmounted.add(registered.token);
     };
-  }, [surface, tabId]);
+  }, [surface, space, tabId]);
 }
 
 // P3-L start (M6b fix wave 1; X32, additive): focus back to an action's control in the header drawn over a scope, for
@@ -214,5 +222,6 @@ export function useEditorHeaderFocus(scope: EditorHostScope | null, focus: (acti
 // Tests: forget every registration.
 export function resetEditorHosts(): void {
   tokens.clear();
+  mainScopes.clear();
   useEditorHosts.setState({ entries: {} });
 }

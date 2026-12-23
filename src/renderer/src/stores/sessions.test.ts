@@ -337,6 +337,16 @@ describe('what this window did to another machine’s session', () => {
     expect(store.getState().listed.has(B1)).toBe(true);
   });
 
+  it('keeps a session listed again, then renamed here, in the list: the archive it once was does not take it out', () => {
+    const store = createSessionsStore();
+    store.getState().applyRows(rows(remoteRow(OTHER_MACHINE, 'b1', { revision: 4 })));
+    store.getState().noteArchived(B1);
+    store.getState().applyRows(rows(remoteRow(OTHER_MACHINE, 'b1', { revision: 6 })));
+    store.getState().noteRenamed(B1, 'New title');
+    store.getState().applyRows(rows(remoteRow(OTHER_MACHINE, 'b1', { revision: 6 })));
+    expect(store.getState().listed.get(B1)?.title).toBe('New title');
+  });
+
   // M5's review, finding 2: the archive keeps the listing as it was, its live word among it; the word is the window's
   // to derive now, so the unarchive gives the listing the word the window holds at that moment, or none
   it('lists an unarchived session with the live word the window holds now, not the one it had at the archive', () => {
