@@ -2,9 +2,37 @@
 
 2026-12-22. Branch `ux-renewal` (build 9f67c07983), engine 2.1.355, Claude Desktop 19.39161.4. A review; the repairs follow on another branch.
 
-**MAWS is not a complete mod client.** Simple panes, bands, buttons, fields, toasts and marks on transcript rows work. Colours and spacing are mostly lost, about ten features of the interface are missing, and a session at rest shows no mod at all. None of it comes from the design: the engine gave a bare test client everything MAWS lacks.
+**Before the repairs, MAWS was not a complete mod client** (section 0 says what changed). Simple panes, bands, buttons, fields, toasts and marks on transcript rows work. Colours and spacing are mostly lost, about ten features of the interface are missing, and a session at rest shows no mod at all. None of it comes from the design: the engine gave a bare test client everything MAWS lacks.
 
 Evidence is of three kinds. **Seen**: running, in [seen-running.md](seen-running.md) and `shots/`. Claude Desktop was run once, with the same test mods and no model call. **Read**: in code, with Desktop's citations in [claude-desktop.md](claude-desktop.md). **Inferred**: said so where it stands.
+
+## 0. After the repairs (2026-12-23)
+
+Everything below describes MAWS **before** the repairs. Branch `mods-client-repair` changes it; the design is `docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md` there, and `src/renderer/src/engine-surface/interface.ts` is the table of every feature, held against the engine's own interface by a test.
+
+Seen running in a scratch copy, with the probe mods and with copies of installed ones:
+
+| Then | Now |
+|---|---|
+| A typed secret loses letters | stored exactly, cua's own `/secret` included; the typed text is kept out of the journal |
+| Colours, spacing, sizes, pictures, progress, several-line fields missing | drawn, each colour kept readable on what it stands on |
+| A session at rest shows no mod | the last band and pane stay; a press wakes the session and is carried out once, in the one element that is still the same |
+| Status line out of sight | one quiet line under the message box, the others behind a count |
+| No theme, backdrop | drawn, "Look by <mod>" with Undo, and "Looks by mods" in Settings |
+| No menu rows, placed rows, slash rows, agent labels, place beside the message box, notifications | drawn |
+| A mod's live drawing (`Client`) not run | run in a sandboxed frame |
+| A pane that is empty gives no reason | says what kept it from being drawn |
+
+Proved by tests and not looked at in the app: the text a mod is told while the person types, selection, viewing an agent.
+
+What a mod still cannot do in MAWS, or does differently:
+
+- Rows added with `$.session.append` are not drawn: the engine gives no desktop client a way to.
+- A pane that only a command opens is not opened again by its mod when the session wakes: a press in it at rest finds no pane, MAWS says so, and the tab closes.
+- A sound plays from the engine itself on macOS, so Undo of a look does not silence it.
+- Two band rows of text alone, from different mods, are hidden together.
+- A hover card in a conversation row is cut at the row; a `Client` scene does not answer the pointer, and a `Shader` shows its still picture.
+- Drawings at rest are lost when the window reloads.
 
 ## 1. The interface, item by item
 
