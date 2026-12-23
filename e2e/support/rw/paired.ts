@@ -352,6 +352,8 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
       check(!changed || matched);
       failure = routeFailure(cell.path,{before:origin.primary,after:final.primary,link:endLink ?? null,
         ...(changed && {recovered:!restored || await confirmed === true})});
+      // Asked after the load window's last sample is on its way: a host whose hub link redialed or went refuses.
+      if (!failure && !await target.ask('verify').then(reply => reply.barrier === barrier,() => false)) failure = 'host link changed';
       check(!failure || slot.witnessed);
     }
     if (died && !failure) throw died.error;
@@ -362,8 +364,7 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
       return stream[i].finish({...report,wireBytes},probes[i],'real',failure ? 'failed' : undefined);
     }));
     slot.witnessed?.(trials,failure);
-    // A host that failed with its route has nothing left to verify; its load samples still have to arrive.
-    if (!failure) check((await target.ask('verify')).barrier === barrier);
+    if (second) check((await target.ask('verify')).barrier === barrier);
     trials.forEach((trial,i)=>slot.timing?.observe(stream[i].startedAt,trial.end));
     slot.timing?.collected();
     return trials;

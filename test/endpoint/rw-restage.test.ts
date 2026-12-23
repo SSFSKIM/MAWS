@@ -94,7 +94,10 @@ test('a restaged endpoint opens on the same enrollment, and withdraws at the hub
   await two.listings.report(two.report('s3'));
 
   const three = await slot();
-  expect(three.made.carried).toBe(1); // settled withdrawals do not pile up
+  expect(three.made.carried).toBe(3); // s3, and the two withdrawals, whose arrival nothing on disk proves
+  await three.listings.welcome(); // a withdrawal slot two wrote with its link down leaves here
+  expect(three.sent.filter(({body}) => body.fields.state === 'gone').map(({body}) => body.session)).toEqual(['s1','s2']);
+  three.sent.length = 0;
   await three.restated();
   expect(three.sent.map(({body}) => body.session)).toEqual(['s3']);
 });

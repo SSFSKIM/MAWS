@@ -7,7 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { check, checkProfile, identity, liveListings, pairedAdmission, privatePath, readManifest, readPrivate, stagedHub, stateDigest,
+import { check, checkProfile, identity, machineListings, pairedAdmission, privatePath, readManifest, readPrivate, stagedHub, stateDigest, withdrawn,
   type Client, type Manifest, type Profile, type Stage } from './paired.ts';
 
 export class StagingError extends Error {}
@@ -158,6 +158,10 @@ export function snapshot(file:string,role:Role,harness:string,replace=false) {
 }
 
 const marker = 'restaged.json';
+// How many slots pass a withdrawn listing on. The daemon writes a withdrawal before it sends it, and sends every one its
+// file holds again at each welcome; nothing on disk says the hub took it. A few slots' welcomes are its resends, and the
+// bound keeps every slot's welcome the same size.
+const resends = 3;
 function removeOurs(root:string,role:Role) {
   // The mark is this tool's, and names the generation it made the root for: a root staged again by hand is not ours.
   const mine = (name:string) => { try { return z.object({generation:z.string(),role:z.literal(role)}).parse(readPrivate(join(root,name))); } catch { return null; } };
@@ -168,7 +172,7 @@ function removeOurs(root:string,role:Role) {
   return true;
 }
 
-function prepare(file:string,role:Role,harness:string,generation:string) {
+function prepare(file:string,role:Role,harness:string,generation:string,lost=false) {
   const {m,stage,master} = open(file,role,harness);
   must(existsSync(master),'no master snapshot beside the manifest; take one after enrollment');
   let digest:string|undefined;
@@ -180,16 +184,22 @@ function prepare(file:string,role:Role,harness:string,generation:string) {
   usable(m,stage,master);
   const last = m.roots.scratch;
   const had = existsSync(last);
-  let listings:Record<string,unknown> = {};
+  let listings:ReturnType<typeof machineListings> = {};
+  let sent:Record<string,number> = {};
+  must(had || role === 'client' || lost,'the last slot\'s root on the target is gone, and with it the list of sessions it left at the hub; clear them, then say lost');
   if (had) {
     must(!running(last),'the last slot is still running');
     advanced(m,master,last);
     // The hub keeps a machine's listings until that machine withdraws them, and the daemon withdraws, at sminos's first
     // restatement, those its own file names that no session answers for. Losing the file would leave each slot's sessions
-    // in every later roster. A withdrawn one is settled at the hub and goes no further.
+    // in every later roster. A withdrawn one goes on for `resends` slots.
     if (role === 'target' && existsSync(join(last,'p',endpoint+'listings.json'))) {
-      try { listings = liveListings(readPrivate(join(last,'p',endpoint+'listings.json')),stage.org.id,identity(m).ref); }
+      try { listings = machineListings(readPrivate(join(last,'p',endpoint+'listings.json')),stage.org.id,identity(m).ref); }
       catch { throw new StagingError('the last slot\'s listings are not this machine\'s'); }
+      const before = z.object({sent:z.record(z.string(),z.int())}).safeParse(existsSync(join(last,marker)) ? readPrivate(join(last,marker)) : null);
+      sent = Object.fromEntries(Object.entries(listings).filter(([,entry]) => withdrawn(entry))
+        .map(([session]) => [session,(before.data?.sent[session] ?? 0)+1]));
+      listings = Object.fromEntries(Object.entries(listings).filter(([session]) => (sent[session] ?? 0) <= resends));
     }
   }
   const root = mkdtempSync(join(realpathSync('/tmp'),'rw-'));
@@ -206,7 +216,8 @@ function prepare(file:string,role:Role,harness:string,generation:string) {
     if (carried) put(join(root,'p',endpoint+'listings.json'),JSON.stringify(listings));
     const notified = join(last,'p',endpoint+'notified.json'); // the pending counts the hub was told, settled as each is withdrawn
     if (role === 'target' && had && existsSync(notified)) { privatePath(notified); put(join(root,'p',endpoint+'notified.json'),readFileSync(notified)); }
-    for (const name of ['binding.json',marker]) put(join(root,name),JSON.stringify({generation,role}));
+    put(join(root,'binding.json'),JSON.stringify({generation,role}));
+    put(join(root,marker),JSON.stringify({generation,role,sent}));
     const next = {...m,pair:{...m.pair,generation},roots:{...m.roots,scratch:root}} as Manifest;
     for (const profile of profiles(m)) checkProfile(next,stage,profile);
     check(digest === seal(master));
@@ -221,7 +232,7 @@ function prepare(file:string,role:Role,harness:string,generation:string) {
   }
 }
 
-export const restage = (file:string,role:Role,harness:string,generation:string) => prepare(file,role,harness,generation).commit();
+export const restage = (file:string,role:Role,harness:string,generation:string,lost=false) => prepare(file,role,harness,generation,lost).commit();
 
 const said = z.strictObject({carried:z.int().nonnegative(),removed:z.boolean()});
 const apart = (pair:object) => ({...pair,generation:undefined});
@@ -229,10 +240,10 @@ const apart = (pair:object) => ({...pair,generation:undefined});
 // The target's half, answered by its fixed helper. The pairs may differ in nothing but the generation this replaces.
 export function restageTarget(file:string,harness:string,input:unknown):{restaged:z.infer<typeof said>}|{refused:string} {
   try {
-    const {pair,generation} = z.strictObject({pair:z.looseObject({}),generation:z.string().regex(/^[0-9a-f]{32}$/)}).parse(input);
+    const {pair,generation,lost} = z.strictObject({pair:z.looseObject({}),generation:z.string().regex(/^[0-9a-f]{32}$/),lost:z.boolean().optional()}).parse(input);
     const m = readManifest(file,'target');
     must(isDeepStrictEqual(apart(m.pair),apart(pair)),'the two manifests name different pairs');
-    return {restaged:restage(file,'target',harness,generation)};
+    return {restaged:restage(file,'target',harness,generation,lost)};
   } catch (error) {
     return {refused:reason(error)};
   }
@@ -241,7 +252,7 @@ export function restageTarget(file:string,harness:string,input:unknown):{restage
 type Channel = {ask(op:string,params:{input:unknown}):Promise<Record<string,unknown>>;close():Promise<unknown>};
 // The client's root is made and checked first and its manifest written last, so whatever stops this leaves it on the
 // slot it had. A target that already went on has a newer generation, which the next run replaces on both.
-export async function restageBoth(file:string,harness:string,connect:(m:Client,config:string)=>Channel) {
+export async function restageBoth(file:string,harness:string,connect:(m:Client,config:string)=>Channel,lost=false) {
   const {manifest:m,config} = pairedAdmission(file);
   must(!m.pair.initiator && !m.initiatorAlias,'a peer-RPC pair needs a one-use seat key for each slot; stage it by hand');
   const generation = randomBytes(16).toString('hex');
@@ -249,7 +260,7 @@ export async function restageBoth(file:string,harness:string,connect:(m:Client,c
   try {
     const channel = connect(m,config);
     let reply:Record<string,unknown>;
-    try { reply = await channel.ask('restage',{input:{pair:m.pair,generation}}); }
+    try { reply = await channel.ask('restage',{input:{pair:m.pair,generation,...(lost && {lost})}}); }
     catch { throw new StagingError('target: no answer from the fixture channel'); }
     finally { await channel.close().catch(() => {}); }
     must(typeof reply.refused !== 'string','target: '+reply.refused);

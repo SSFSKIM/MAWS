@@ -114,7 +114,7 @@ test('each slot gets a new root with preflight\'s exact layout and modes; the ma
   expect(files(join(rootOf(client.file),'p'))).toEqual(['device/keys.json','org/access.json','org/chain.json','org/registration.json']);
 });
 
-test('the listings the machine still has at the hub go forward to the next root; withdrawn ones and other state do not', () => {
+test('the listings the machine has at the hub go forward, a withdrawn one for three slots; other state does not', () => {
   const {harness,target,endpoint,snap}=rig();
   snap();
   staged(target.file,'target',harness,'1');
@@ -123,15 +123,17 @@ test('the listings the machine still has at the hub go forward to the next root;
   put(join(used,'notified.json'),{a:{project:'p',pending:1}});
   for (const name of ['projects.json','ops.jsonl','rl10.json']) put(join(used,name),{});
   put(join(used,'signatures/p.jsonl'),'');
-  expect(staged(target.file,'target',harness,'2')).toEqual({carried:2,removed:true});
+  expect(staged(target.file,'target',harness,'2')).toEqual({carried:3,removed:true});
   const next=endpoint(rootOf(target.file));
   expect(readdirSync(next).sort()).toEqual(['enrollment.json','grants.json','listings.json','machine-key.json','notified.json','org.json','policy.json','records-authority.json']);
-  expect(Object.keys(get(join(next,'listings.json')))).toEqual(['a','b']);
+  expect(Object.keys(get(join(next,'listings.json')))).toEqual(['a','b','c']);
   expect(get(join(next,'notified.json'))).toEqual({a:{project:'p',pending:1}});
   const m=readManifest(target.file,'target');
   expect(()=>checkProfile(m,stagedHub(m,harness))).not.toThrow();
-  // Owed until a slot withdraws them: a root that never ran passes them on.
-  expect(staged(target.file,'target',harness,'3')).toEqual({carried:2,removed:true});
+  // Owed until a slot withdraws them. A withdrawal may have been written with the hub's link down, so it goes on, bounded.
+  for (const [digit,carried] of [['3',3],['5',3],['6',2]] as const)
+    expect(staged(target.file,'target',harness,digit)).toEqual({carried,removed:true});
+  expect(Object.keys(get(join(endpoint(rootOf(target.file)),'listings.json')))).toEqual(['a','b']);
   // Another machine's records are not this one's to withdraw.
   put(join(endpoint(rootOf(target.file)),'listings.json'),{a:listing('a','idle','other-machine-ref')});
   expect(()=>restage(target.file,'target',harness,generation('4'))).toThrow(/listings/);
@@ -260,6 +262,18 @@ test('only a root this tool made, still the one it made, is removed; one that is
   expect(existsSync(root)).toBe(true);
   rmSync(rootOf(client.file),{recursive:true});
   expect(staged(client.file,'client',harness,'3')).toEqual({carried:0,removed:false});
+});
+
+test('a target whose last root is gone is refused until the operator says lost', () => {
+  const {harness,target,snap}=rig();
+  snap();
+  staged(target.file,'target',harness,'1');
+  rmSync(rootOf(target.file),{recursive:true});
+  const before=readFileSync(target.file,'utf8');
+  expect(()=>restage(target.file,'target',harness,generation('2'))).toThrow(/sessions it left at the hub/);
+  expect(readFileSync(target.file,'utf8')).toBe(before);
+  expect(restage(target.file,'target',harness,generation('2'),true)).toEqual({carried:0,removed:false});
+  dirs.push(rootOf(target.file));
 });
 
 test('one client command restages both sides under one generation, and says nothing private', async () => {

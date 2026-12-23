@@ -242,7 +242,11 @@ target's `listings.json`: the hub keeps a session's listing until this machine
 withdraws it, and the daemon withdraws only what that file names. Without it every
 slot would leave its 20 sessions in the roster of all later ones. `restage`
 carries the live ones, with `notified.json`, and the next slot's daemon withdraws
-them during setup.
+them during setup. A withdrawal is written before it is sent, so a withdrawn one
+goes on for three slots, whose daemons send it again. If the target's last root is
+gone (a restart clears `/tmp`), `restage` refuses, since that list went with it:
+clear that machine's leftover sessions from the hub, then run it once more with
+`lost` after the manifest.
 
 A peer-RPC pair (`initiator`) also needs a one-use seat key, so `restage` refuses it.
 

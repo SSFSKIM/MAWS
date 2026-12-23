@@ -226,7 +226,8 @@ async function start(payload:unknown,add:Add,python:string) {
       if (op === 'load') {
         if (input.phase === 'arm') check(await verify());
         const reading = load.read(input);
-        if (input.phase === 'finish') check(await verify());
+        // The Mac verifies its target once the attempt is kept: a hub link lost here is that attempt's failure, not a void.
+        if (input.phase === 'finish' && m.asInitiator) check(await verify());
         return {reading};
       }
       if (op === 'bulk-start') { check(pressure); return {value:await pressure.prepare()}; }

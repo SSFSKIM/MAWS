@@ -133,12 +133,12 @@ export function identity(m:Manifest) {
 export const stateDigest = (state:unknown) => createHash('sha256').update(canonicalize(state)).digest('base64url');
 
 // The sessions a machine's earlier slots left listed at the hub (staging.ts carries them), this machine's own only.
-export function liveListings(raw:unknown,org:string,ref:string) {
-  const listings = z.record(z.string(),z.looseObject({record:z.looseObject({body:z.looseObject({
+export function machineListings(raw:unknown,org:string,ref:string) {
+  return z.record(z.string(),z.looseObject({record:z.looseObject({body:z.looseObject({
     org:z.literal(org),machine:z.literal(ref),fields:z.looseObject({state:z.string()}),
   })})})).parse(raw);
-  return Object.fromEntries(Object.entries(listings).filter(([,{record}]) => record.body.fields.state !== LISTING_GONE));
 }
+export const withdrawn = ({record}:{record:{body:{fields:{state:string}}}}) => record.body.fields.state === LISTING_GONE;
 
 export type Profile = 'p'|'control'|'responder';
 // Only enrollment/registration at entry: no supervisor, app cache, layout, replay executable or symlinks.
@@ -224,7 +224,7 @@ export function checkProfile(m:Manifest,stage:Stage,role:Profile='p',root=m.root
       owned(head);
       privatePath(join(endpoint,'machine-key.json'));
       privatePath(join(endpoint,'grants.json'));
-      if (existsSync(join(endpoint,'listings.json'))) liveListings(read('listings'),org,actor.ref);
+      if (existsSync(join(endpoint,'listings.json'))) machineListings(read('listings'),org,actor.ref);
     }
     return p;
   } catch {

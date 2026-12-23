@@ -1,6 +1,6 @@
 // Operator commands, from the pinned harness checkout (paired.md, "A fresh profile for every slot"):
 //   restage.ts snapshot client|target MANIFEST [replace]   on each actor, once after enrollment
-//   restage.ts restage CLIENT_MANIFEST                     on the client, before every slot, for both actors
+//   restage.ts restage CLIENT_MANIFEST [lost]              on the client, before every slot, for both actors
 // The target's half runs in its fixed helper, over the runner's own SSH channel. Output is counts and fixed reasons.
 import { spawn } from 'node:child_process';
 import { excludeFromBackup } from '../../../src/shared/fs/backup-exclusion.ts';
@@ -15,11 +15,11 @@ async function main([verb,first,second,third,...extra]:string[]) {
     const backup = process.platform !== 'darwin' || await excludeFromBackup(master).catch(() => false);
     return {snapshot:first,...(!backup && {warning:'could not exclude the master from Time Machine'})};
   }
-  if (verb === 'restage' && first && !second) return restageBoth(first,process.cwd(),(m,config) => {
+  if (verb === 'restage' && first && (!second || second === 'lost') && !third) return restageBoth(first,process.cwd(),(m,config) => {
     const channel = control(spawn('/usr/bin/ssh',approvedSsh(m.alias,config),{env:{PATH:'/usr/bin:/bin'}}));
     return {ask:(op,params) => channel.ask(op,params),close:channel.close};
-  });
-  throw new StagingError('snapshot client|target MANIFEST [replace] | restage CLIENT_MANIFEST');
+  },second === 'lost');
+  throw new StagingError('snapshot client|target MANIFEST [replace] | restage CLIENT_MANIFEST [lost]');
 }
 
 main(process.argv.slice(2)).then(result => console.log(JSON.stringify(result))).catch(error => {
