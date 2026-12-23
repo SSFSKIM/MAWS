@@ -34,7 +34,7 @@ import { panelHost, setTitle, usePanelHost } from '../../panel/host';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../panel/tool';
 import { sideGroups, surfaceSession } from '../../panel/surface-model';
 import { useLayout } from '../../stores/layout';
-import { mainInView } from '../../stores/spaces';
+import { mainInView, sideInView } from '../../stores/spaces';
 import { countsOf, listed, SessionSheet, SHEET_WORDS } from '../../sheet';
 import { useMachines } from '../../stores/machines';
 import { selectPendingOf, useAttention } from '../../stores/attention';
@@ -163,7 +163,9 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
   const inView = useShown() && visible;
   const waits = useAttention((s) => isAddress(appSessionId) && selectPendingOf(s, appSessionId).some((item) => questionOfItem(item.id) !== null)); // H8
   const [at, onAt] = useState(false); // H8: the keyboard is in the sheet
-  const yields = useGivesWay(appSessionId, tabId, state, visible, at); // H8
+  // H8: in its place, though a page may cover it
+  const inPlace = useLayout((s) => surfaceSession(s) === appSessionId && [...mainInView(s), ...sideInView(s)].some((tab) => tab.id === tabId)) || visible;
+  const yields = useGivesWay(appSessionId, tabId, state, 'session' in sheet ? sheet.session : state.sheet.getState(), inPlace, at); // H8
   const focus = useStore(state.focus);
   // An ask is handed to the sheet while the tab shows, and the sheet puts the keyboard on its card once the card is
   // listed. It is used for the tab's lifetime when the tab goes out of view, whether the body goes with it (another tab
@@ -201,7 +203,7 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
       {(drawn) => (
         <>
           {(drawn !== null || sheet.shown !== 'reading') && others}
-          <DrawnBeside appSessionId={appSessionId} inView={visible} sheet={drawn?.session ?? (sheet.shown === 'reading' ? sheet.session : null)} at={at} onAt={onAt}>
+          <DrawnBeside appSessionId={appSessionId} inPlace={inPlace} sheet={drawn?.session ?? (sheet.shown === 'reading' ? sheet.session : null)} at={at} onAt={onAt}>
             {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
                 running preview are the record's they were drawn on (C9's branch review) */}
             {drawn !== null && <SessionSheet pinNotes key={drawn.session} {...drawn.mount} focus={pending} inView={inView} />}
@@ -215,10 +217,10 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
 
 /** H8: the side sheet's own drawing, which says what it draws and whether the person is at it: the keyboard in it, or an
  * answer begun. */
-function DrawnBeside({ appSessionId, inView, sheet, at, onAt, children }: { appSessionId: AppSessionId; inView: boolean; sheet: string | null; at: boolean; onAt(at: boolean): void; children: ReactNode }) {
+function DrawnBeside({ appSessionId, inPlace, sheet, at, onAt, children }: { appSessionId: AppSessionId; inPlace: boolean; sheet: string | null; at: boolean; onAt(at: boolean): void; children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   const begun = useSheets((s) => sheet !== null && selectSheetMemory(s, sheet).drafts.size > 0);
-  useDrawnBeside(appSessionId, inView, sheet, at || begun);
+  useDrawnBeside(appSessionId, inPlace, sheet, at || begun);
   const follow = () => onAt(root.current?.contains(document.activeElement) === true);
   useEffect(follow); // an element that goes takes the keyboard with it and says nothing
   return (
@@ -235,12 +237,12 @@ function DrawnBeside({ appSessionId, inView, sheet, at, onAt, children }: { appS
 }
 
 /**
- * H8: a side sheet in view of a session whose page has its sheet (./owner.ts) draws nothing and closes, whatever brought it
+ * H8: a side sheet in its place whose record the session's page has (./owner.ts) draws nothing and closes, whatever brought it
  * into view. One that has just come takes the keyboard to the page, at the question it was opened for, so that no press is
  * dead; one that was there moves it only where it had it.
  */
-function useGivesWay(appSessionId: AppSessionId, tabId: string, state: SheetToolState, visible: boolean, at: boolean): boolean {
-  const yields = useSheetOwner(appSessionId, visible) === 'page' && visible;
+function useGivesWay(appSessionId: AppSessionId, tabId: string, state: SheetToolState, key: string | null, inPlace: boolean, at: boolean): boolean {
+  const yields = useSheetOwner(appSessionId, key) === 'page' && inPlace;
   const was = useRef({ there: false, at: false });
   useLayoutEffect(() => {
     if (!yields) return;
@@ -249,8 +251,8 @@ function useGivesWay(appSessionId: AppSessionId, tabId: string, state: SheetTool
     void panelHost.closeTab(tabId);
   }, [yields, appSessionId, tabId, state]);
   useEffect(() => {
-    was.current = { there: visible && !yields, at };
-  }, [visible, yields, at]);
+    was.current = { there: inPlace && !yields, at };
+  }, [inPlace, yields, at]);
   return yields;
 }
 

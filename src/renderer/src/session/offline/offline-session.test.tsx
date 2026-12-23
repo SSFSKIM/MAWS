@@ -500,6 +500,37 @@ describe('when its Mac comes back', () => {
     expect(field('q1').value).toBe('Tokyo, but');
   });
 
+  it('a question on another record of the session opens beside the one the page holds, and stays there', async () => {
+    const S2 = '5e550000-0000-4000-8000-000000000002';
+    const second = { ...asked('q5', APP), id: addressOf(OTHER_MACHINE, `sheet:${S2}:q5` as AttentionId) };
+    const summary = (session: string) => ({ session, appSessionId: APP, title: null, live: true, seq: 4, open: 1, queued: 0, pending: 0, hidden: 0, oldestAskedAt: ago(MIN), unreadable: false });
+    listed(APP, { lane: 'B' });
+    await held([questionRead(S, { open: ['q1'], appSessionId: 'app-studio-1' })]);
+    await main([asked('q1', APP)], { row: APP });
+    act(() => useLayout.getState().goToChat(APP));
+    render(<Shell />);
+    const typing = field('q1');
+    fireEvent.change(typing, { target: { value: 'Tokyo, but' } });
+    await back([asked('q1', APP), second]);
+    await act(() => fake.reply('sheet.list', { sessions: [], door: NEUTRAL_DOOR })); // this Mac's own
+    act(() => listSheets(OTHER_MACHINE));
+    await act(() => fake.reply('sheet.list', { sessions: [summary(S), summary(S2)], door: NEUTRAL_DOOR }));
+    await act(() => fake.reply('sheet.view', view('q1')));
+    act(() => openSheet(APP, 'q5', S2));
+    await settle();
+    expect(sideTools(APP)).toEqual(['sheet']);
+    await act(() => fake.reply('sheet.view', { ...view('q5'), session: S2 }));
+    expect(sideTools(APP)).toEqual(['sheet']);
+    expect(document.activeElement).toBe(card('q5'));
+    expect(here()!.contains(card('q5'))).toBe(false);
+    expect(field('q1')).toBe(typing);
+    expect(here()!.contains(typing)).toBe(true);
+    act(() => openSheet(APP, 'q1', S)); // and the page's own is still where it is drawn
+    await settle();
+    expect(document.activeElement).toBe(card('q1'));
+    expect(cards('q1')).toHaveLength(1);
+  });
+
   it('a question only read stays until it is answered or the session is left; what only the Mac could take is the chat’s again', async () => {
     listed(ROW);
     await held([questionRead(S, { open: ['q1'] })]);
@@ -577,6 +608,27 @@ describe('when its Mac goes with its chat on screen', () => {
     expect(here()!.dataset.whatWaits).toBe('over');
   });
 
+  it('opened from under Tasks, the question is come to in the side sheet that has it', async () => {
+    listed(ROW);
+    readChat();
+    await held([questionRead(S, { open: ['q1'] })]);
+    await back([asked('q1')]);
+    act(() => void openRow(ROW));
+    render(<Shell />);
+    await main([asked('q1')], { roster: studio({ generation: 2 }) });
+    await settle();
+    act(() => (document.activeElement as HTMLElement).blur());
+    act(() => openTaskBoard());
+    await settle();
+    act(() => void openRow(ROW));
+    await settle();
+    expect(useLayout.getState().destination).toBeNull();
+    expect(sideTools(ROW)).toEqual(['sheet']);
+    expect(here()).toBeNull();
+    expect(cards('q1')).toHaveLength(1);
+    expect(document.activeElement).toBe(card('q1'));
+  });
+
   it('with no chat to show, the page takes the question from the side column', async () => {
     listed(ROW);
     await held([questionRead(S, { open: ['q1'] })]);
@@ -641,6 +693,44 @@ describe('when its Mac goes with a side sheet open and no chat ever read', () =>
     await settle();
     paged();
     expect(within(here()!).queryByText(OFFLINE.beside(1))).toBeNull();
+  });
+
+  const layout = () => useLayout.getState();
+  const width = (px: number) => { window.innerWidth = px; window.dispatchEvent(new Event('resize')); };
+  const COVERS: Array<[string, () => void, () => void]> = [
+    ['the sidebar maximised', () => layout().setPanel({ maximized: true }), () => layout().setPanel({ maximized: false })],
+    ['a narrow window', () => width(680), () => width(1600)],
+    ['the Overview', () => layout().setOverviewOpen(true), () => layout().setOverviewOpen(false)],
+    ['Tasks', () => openTaskBoard(), () => layout().closeDestination()],
+  ];
+  it.each(COVERS)('a field with an answer begun stays where it is through %s over the page, and after', async (_cover, on, off) => {
+    await beside();
+    const typing = field('q1');
+    fireEvent.change(typing, { target: { value: 'Tokyo, but' } });
+    await goes();
+    for (const step of [on, off]) {
+      await act(async () => step());
+      await settle();
+      expect(sideTools(ROW)).toEqual(['sheet']);
+      expect(field('q1')).toBe(typing);
+      expect(typing.value).toBe('Tokyo, but');
+      expect(cards('q1')).toHaveLength(1);
+    }
+    expect(within(here()!).getByText(OFFLINE.beside(1))).toBeTruthy();
+  });
+
+  it.each([['Tokyo, but', ['sheet']], ['', []]])('from under Tasks, an open of the question lands on it, with "%s" typed beside', async (words, tools) => {
+    await beside();
+    fireEvent.change(field('q1'), { target: { value: words } });
+    leave();
+    act(() => openTaskBoard());
+    await goes();
+    act(() => void openRow(ROW));
+    await settle();
+    expect(layout().destination).toBeNull();
+    expect(sideTools(ROW)).toEqual(tools);
+    expect(cards('q1')).toHaveLength(1);
+    expect(document.activeElement).toBe(card('q1'));
   });
 
   it('closed with an answer begun, it goes on in the page', async () => {

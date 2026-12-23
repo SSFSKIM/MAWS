@@ -23,7 +23,7 @@ import { useSessions } from '../../stores/sessions';
 import { selectSheetMemory, useSheets } from '../../stores/sheet';
 import { useTranscriptStore } from '../../stores/transcript';
 import { otherMacs } from '../../task-board-app/other-macs';
-import { chatRead, noted, onScreen, ownerOf, useBesideOf, useDrawnInMain } from '../../tools/sheet/owner';
+import { chatRead, noted, besideOf, drawsOf, onScreen, ownerOf, useBeside, useDrawnInMain } from '../../tools/sheet/owner';
 import { storedOn, underWay } from '../../tools/sheet/stored';
 
 export interface WhatWaits {
@@ -60,33 +60,33 @@ export function useWhatWaits(appSessionId: AppSessionId, offline: boolean): { wa
   const kept = new Set(lines(useSheets((s) => keys.filter((key) => noted(s, key)).join('\n'))));
   const typed = new Set(lines(useSheets((s) => keys.filter((key) => selectSheetMemory(s, key).drafts.size > 0).join('\n'))));
   const told = useAttention((s) => s.offline.has(machineOf(appSessionId)));
-  const beside = useBesideOf(appSessionId);
+  const beside = useBeside(appSessionId);
   useWindowWidth(); // what covers the main area turns with it
   const seen = useLayout((s) => onScreen(s, appSessionId));
   const stays = (key: string) => under.has(key) || kept.has(key);
 
   // The roster and main's word of a Mac come in no fixed order: until both say the same, what was drawn stays
   const away = offline && told;
-  const [stood, setStood] = useState(seen && !away); // on screen as its Mac went, and since
-  const stands = seen && (!away || stood);
-  if (stands !== stood) setStood(stands);
-  const owner = ownerOf({ held: begun === null || begun.sheets === '' ? null : begun.full ? 'page' : 'strip', away, chat, main: !seen ? 'no' : stands ? 'stood' : 'came', beside: beside === null ? null : beside.used ? 'used' : 'idle' });
+  const [stood, setStood] = useState(!away); // in front since before its Mac went: a cover ends no tab, and showing it anew does
+  if (!away && !stood) setStood(true);
+  const besideHas = (key: string) =>
+    ownerOf({ draws: drawsOf(begun?.sheets ?? '', begun?.full === true, key), away, chat, covered: !seen, stood: !away || stood, beside: besideOf(beside, key) }) === 'beside';
   const stand = away
     ? lines(stored).filter((key) => waiting.has(key) || stays(key))
     : lines(begun?.sheets ?? '').filter((key) => stays(key) || (waiting.has(key) && (offline || begun?.full || at || typed.has(key))));
-  const sheets = owner === 'beside' ? [] : stand;
+  const sheets = stand.filter((key) => !besideHas(key));
 
   let waits: WhatWaits | null = null;
   if (offline) {
     const tasks = pending.filter((item) => isBoardItem(item.id));
     // over a chat, a request is drawn in it, where it was asked, and a question of a sheet is not
-    const others = pending.filter((item) => isActionable(item) && !isBoardItem(item.id) && (sheetOf(item) === null ? !chat : away && !stand.includes(sheetOf(item)!) && !(owner === 'beside' && beside?.key === sheetOf(item))));
-    const elsewhere = !chat && owner === 'beside' ? pending.filter((item) => sheetOf(item) !== null).length : 0;
+    const others = pending.filter((item) => isActionable(item) && !isBoardItem(item.id) && (sheetOf(item) === null ? !chat : away && !stand.includes(sheetOf(item)!) && !besideHas(sheetOf(item)!)));
+    const elsewhere = chat ? 0 : pending.filter((item) => sheetOf(item) !== null && besideHas(sheetOf(item)!)).length;
     const unseen = !chat && saysWaiting && pending.length === 0 && sheets.length === 0;
     if (sheets.length + tasks.length + others.length + elsewhere > 0 || unseen) waits = { page: !chat, full: begun?.full ?? !chat, offline, sheets, elsewhere, tasks, others, unseen };
   } else if (sheets.length > 0) waits = { page: false, full: begun!.full, offline, sheets, elsewhere: 0, tasks: [], others: [], unseen: false };
   const joined = waits?.sheets.join('\n') ?? '';
   if (waits === null ? begun !== null : begun === null || begun.sheets !== joined) setBegun(waits === null ? null : { sheets: joined, full: waits.full });
-  useDrawnInMain(appSessionId, { chat, sheets: joined, page: waits?.full === true, stood: stands });
+  useDrawnInMain(appSessionId, { chat, sheets: joined, page: waits?.full === true, stood: !away || stood });
   return { waits, onAt };
 }

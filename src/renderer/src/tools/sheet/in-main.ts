@@ -47,11 +47,11 @@ function questionFor(appSessionId: AppSessionId, key: string, named: string | nu
 }
 
 /**
- * Shows a session's sheet, at `questionId` when one is named, in the main area where that owns it; false where the side
+ * Shows a sheet of a session, at `questionId` when one is named, in the main area where that owns it; false where the side
  * sheet does. `key`: the sheet the opener names; none, any of the session's.
  */
 export function showInMain(appSessionId: AppSessionId, questionId: string | null, key: string | null): boolean {
-  if (sheetOwner(appSessionId) === 'beside') return false;
+  if (sheetOwner(appSessionId, key, 'open') === 'beside') return false;
   const sheets = sheetsInMain(appSessionId);
   const sheet = key === null ? (sheets[0] ?? null) : (sheets.find((entry) => entry === key) ?? null);
   reveal(appSessionId);

@@ -229,10 +229,11 @@ These commands and events belong to the app's main process alone. They add nothi
 - *With no chat on screen,* that is the whole main area, under the session's title and "‹Mac› is offline · last seen …". What only its Mac can take is a line that says what it waits for.
 - *With the chat already read,* the chat and today's line stay, and what waits stands between them, its questions folded.
 - *When the Mac is back,* the chat takes the main area. The page's sheet stays over it until it is answered or the session is left; one that stood over a chat, only while the owner is at it. An answer half written keeps its field and the keyboard.
-- *One place owns a session's sheet at any moment* (`tools/sheet/owner.ts`, read by all that draw or open one).
-  - With no chat to show it is the page, from when the session is on screen in the main area. A side sheet that comes into view after that gives way to it and takes the keyboard to the question there, and an open of the question brings the main area on screen where something covers it.
-  - Over a chat it is the side sheet if one is in view, else the strip.
-  - The app never switches the main area by itself, and never moves a field that is typed in. A side sheet open as its Mac goes, over a chat never read, keeps the sheet until the owner next shows the session in the main area, or it is closed or answered. Where the page was on screen already, it keeps it while it has the keyboard or an answer begun, and the page says in one line that the question is beside it.
+- *One place owns each sheet of a session at any moment* (`ownerOf` in `tools/sheet/owner.ts`, read by all that draw or open one). A session can hold two records, so it is asked of one record: a question on another than the page holds opens beside it.
+  - With no chat to show it is the page, from when the session is shown in the main area. A side sheet that comes into view after that gives way to it and takes the keyboard to the question there, and an open of the question brings the main area on screen where something covers it.
+  - Over a chat it is the side sheet that draws it, else the strip.
+  - The app never switches the main area by itself, and never moves a field that is typed in. A side sheet open as its Mac goes, over a chat never read, keeps the sheet until the owner next shows the session in the main area, or it is closed or answered. Where the session's tab was in front there already, it keeps it while it has the keyboard or an answer begun, and the page says in one line that the question is beside it.
+  - What covers a place for a moment (Tasks, the Overview, the sidebar maximised or over a narrow window) moves no field in use: a side sheet counts while it is in its place, seen or not, and a session is shown anew only when its tab comes to the front again.
 
 ### 7. macOS notifications: last, and only because they are cheap
 
