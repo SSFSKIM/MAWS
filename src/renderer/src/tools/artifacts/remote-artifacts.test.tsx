@@ -32,6 +32,7 @@ import { editorHostOf, type EditorHostScope } from '../../panel/editor-host';
 import { panelHost, registerPanelTool } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
 import { useLayout } from '../../stores/layout';
+import { useSessions } from '../../stores/sessions';
 import { allTabs } from '../../stores/layout-model';
 import { fail, installFakeMain, ok } from '../../test-support/code';
 import { A, resetPanelStores } from '../../test-support/panel';
@@ -121,6 +122,23 @@ describe('a remote session’s Artifacts tool', () => {
     expect(screen.getByText('Studio notes')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open library' }));
     expect(useLibraryView.getState().machine).toBe(OTHER_MACHINE);
+  });
+
+  // the right sidebar's five states (2026-12-23): what such a session made is filed under an id this window does not have,
+  // so an answer would be empty whatever was made
+  it('asks no list of a session a terminal runs there, says why rather than that nothing was made, and offers that machine’s library', async () => {
+    useSessions.setState({ listed: new Map([[R, { lane: 'A' } as never]]) });
+    try {
+      await mount();
+      expect(document.querySelector('[data-standing]')!.getAttribute('data-standing')).toBe('not-offered');
+      expect(sent('library.list')).toEqual([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Show all artifacts there' }));
+      await settle();
+      expect(sent('library.list').map((call) => [call.machine, call.input.filter])).toEqual([[OTHER_MACHINE, {}]]);
+      expect(screen.getByText('Studio notes')).toBeTruthy();
+    } finally {
+      act(() => useSessions.setState({ listed: new Map() }));
+    }
   });
 
   it('opens a listed artifact on its machine: the record view reads there and the tab keeps the machine', async () => {

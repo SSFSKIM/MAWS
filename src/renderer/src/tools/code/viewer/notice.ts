@@ -24,7 +24,7 @@ export const failureOf = (error: { code: IpcErrorCode; message: string; issues?:
   return { code: error.code, message: error.message, refusal: typeof refusal === 'string' ? refusal : null };
 };
 
-export type NoticeCause = 'outside' | 'not-found' | 'unreachable' | 'not-on-record' | 'no-access' | 'said' | 'other';
+export type NoticeCause = 'outside' | 'not-found' | 'unreachable' | 'not-on-record' | 'not-offered' | 'no-access' | 'said' | 'other';
 
 export interface FileNotice {
   cause: NoticeCause;
@@ -38,7 +38,7 @@ export interface FileNotice {
 
 const LEAD = failureWords('files.readOutside', ''); // "Not opened: "
 
-export function classifyFailure(failure: FileFailure, where: { machine: string | null; mine: boolean | null; subject: 'file' | 'folder' }): FileNotice {
+export function classifyFailure(failure: FileFailure, where: { machine: string | null; mine: boolean | null; terminal?: boolean; subject: 'file' | 'folder' }): FileNotice {
   const { code, message, refusal } = failure;
   const { machine, mine, subject } = where;
   const viaAct = message.startsWith(LEAD);
@@ -46,7 +46,9 @@ export function classifyFailure(failure: FileFailure, where: { machine: string |
   const notice = (cause: NoticeCause, lines: readonly string[], retry: boolean): FileNotice => ({ cause, lines, retry, copyPath: cause === 'outside', detail: cause === 'other' ? message : '' });
 
   // The machine refused the plain read at its grade: what the listing says of the session decides the words.
+  // The files of a session a terminal runs there are sent to nobody, so asking again cannot help (`terminal`).
   if (machine !== null && !viaAct && refusal === 'grade') {
+    if (where.terminal === true) return notice('not-offered', [NOTICE_COPY.runsInTerminal(machine), NOTICE_COPY.openThere(machine)], false);
     if (mine === true) return notice('not-on-record', [NOTICE_COPY.notOnRecord(machine)], true);
     if (mine === false) return notice('no-access', [NOTICE_COPY.noAccess(machine)], false);
     return notice('other', [NOTICE_COPY.other[subject]], true);

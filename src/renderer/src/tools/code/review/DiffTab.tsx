@@ -8,8 +8,11 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 import type { TabRef } from '@shared/ipc/schema/layout';
 import { useWorkingFolder } from '../../../sessions/working-folder';
+import { useSessionStanding } from '../../../panel/session-standing';
 import { useLayout } from '../../../stores/layout';
+import { useSessions } from '../../../stores/sessions';
 import { heldTabs } from '../../../stores/spaces';
+import { Standing } from '../../../ui/standing';
 import { REVIEW_COPY } from '../copy';
 import { parseRef } from './review-model';
 import { useReview } from './review-store';
@@ -76,8 +79,11 @@ function Unavailable({ message, detail }: { message: string; detail: string }) {
 export function DiffTab({ tab }: { tab: DiffTabRef }) {
   const ref = parseRef(tab.ref);
   const directory = useWorkingFolder(tab.appSessionId)?.path || null; // '' is a session with no folder: no checkout
+  const record = useSessions((s) => s.records.get(tab.appSessionId) ?? null);
+  const standing = useSessionStanding(tab.appSessionId, record, REVIEW_COPY.standing); // why there is no folder to review
   if (!ref) return <Unavailable message={REVIEW_COPY.unavailable(REVIEW_COPY.unknownRef)} detail={tab.ref} />;
-  if (directory === null) return <Unavailable message={REVIEW_COPY.noSession} detail={tab.ref} />;
+  if (standing !== null) return <Standing state={standing} />;
+  if (directory === null) return null; // unreachable: no folder always has a standing
   return <DiffTabBody tab={tab} parsed={ref} directory={directory} />;
 }
 

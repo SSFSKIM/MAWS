@@ -14,6 +14,7 @@ import { useSessions } from '../../../stores/sessions';
 export interface NoticePlace {
   machine: string | null;
   mine: boolean | null;
+  terminal: boolean; // another machine's session a terminal runs, by its listing
 }
 
 const elsewhere = (appSessionId: AppSessionId | null): appSessionId is AppSessionId =>
@@ -24,5 +25,6 @@ export function useNoticePlace(appSessionId: AppSessionId | null, artifactMachin
     elsewhere(appSessionId) ? machineName(s.machines, machineOf(appSessionId), ipc.localMachine) : artifactMachine !== null && artifactMachine !== ipc.localMachine ? machineName(s.machines, artifactMachine, ipc.localMachine) : null,
   );
   const mine = useSessions((s) => (appSessionId === null ? null : (s.listed.get(appSessionId)?.mine ?? null)));
-  return { machine, mine };
+  const terminal = useSessions((s) => appSessionId !== null && s.listed.get(appSessionId)?.lane === 'A');
+  return { machine, mine, terminal };
 }

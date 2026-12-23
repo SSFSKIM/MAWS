@@ -554,7 +554,7 @@ test.describe('the #panel harness: the agent tools', () => {
     await expect.poll(tasks).toMatchObject({ heading: 'Tasks', rows: ['Task 2'], earlier: 1 });
     await h.agents('patchStatus', 'A', { taskListId: null });
     await expect.poll(tasks, 'no list known: no Tasks section').toEqual({ heading: '', label: null, rows: [], earlier: 0, unavailable: null });
-    expect((await h.background())!.notes, 'and no line about it').not.toContain('No list yet'); // the word cut (T233): the panel's words
+    expect((await h.background())!.notes, 'and no line about it').not.toContain('No tasks yet'); // the panel's words
     await h.panel('setStatus', 'A', null);
     await h.panel('setSession', 'A', { engineSessionId: 'sess-1' as never });
     // the word cut (T230): the disk-only session's list is no longer labelled `session list`
@@ -572,7 +572,7 @@ test.describe('the #panel harness: the agent tools', () => {
     await h.open('subagents');
     await expect.poll(async () => (await h.subagents())?.headings).toEqual(['Earlier 2']); // the word cut (T158): was On disk
     const lists = (await h.subagents())!;
-    expect(lists.notes).toContain('Status is known only while the session runs here');
+    expect(lists.notes).toContain('What each agent is doing is known only while this session runs');
     expect(lists.disk, 'Earlier is folded at first (the UX wave\'s U8b)').toEqual([]);
     await h.unfold('subagents', 'disk');
     // the word cut (T167): a row of unknown status has no second line
@@ -586,7 +586,7 @@ test.describe('the #panel harness: the agent tools', () => {
     // The UX wave's U8b (M7 decision 2): the past run is under Done, the shells' note at the top, nothing running.
     await h.open('background');
     await expect.poll(async () => (await h.background())?.headings).toEqual(['Done 1 · 1 workflow']);
-    expect((await h.background())!.notes).toEqual(['Shells and monitors are known only while the session runs here', 'Nothing running']);
+    expect((await h.background())!.notes).toEqual(['Commands and monitors are known only while this session runs', 'Nothing running']);
     await h.unfold('background', 'done');
     await expect.poll(async () => (await h.background())?.workflows).toEqual([expect.objectContaining({ status: 'completed', summary: 'Done' })]);
     const view = (await h.background())!;

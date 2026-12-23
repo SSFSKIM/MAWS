@@ -4,10 +4,11 @@
 // (E6 execution document, Design §5 and §8), its groups and sheets and the display helpers `shellWords` and
 // `destinationLabel`, left with its files in M11.
 import { formatCount } from '@shared/app/date-format';
+import type { StandingWords } from '../../panel/session-standing';
 
 export const SCM_COPY = {
   title: 'Source control',
-  noSession: 'Open a session to see its changes',
+  standing: { subject: 'Source control', open: 'Open a session to see its changes', none: 'Without one there is no repository to show.' } satisfies StandingWords,
   loading: 'Loading', // the word cut (P211): the quiet spinner's name while the page's first git read is out
   notRepository: 'Not a git repository', // C8a's sentence
   gitUnavailable: (message: string) => `Git unavailable: ${message}`,

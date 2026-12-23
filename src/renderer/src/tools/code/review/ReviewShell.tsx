@@ -23,7 +23,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore } from 'zustand';
-import type { StoreApi } from 'zustand/vanilla';
+import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { GitStatus } from '@shared/ipc/schema/git';
 import { useLinkPhase } from '../../../app/machine-mark';
@@ -31,7 +31,9 @@ import { machineFor } from '../../../ipc/machine';
 import { CommentCardHost, type CardFrame } from '../../../side/card/CardHost';
 import { focusAtEnd } from '../../../side/card/CommentCard';
 import { leaveCard, useCommentCard } from '../../../side/card/store';
-import { useTranscriptStore } from '../../../transcript';
+import { useRemoteLaneA } from '../../../lane-a/remote-session';
+import { ipcSource, useTranscriptStore } from '../../../transcript';
+import type { OlderPagesState } from '../../../transcript/source/types';
 import { QuietSpinner } from '../../../ui/spinner';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../../ui/tip';
 import { REFUSAL, REVIEW_COPY } from '../copy';
@@ -434,8 +436,23 @@ export function scopeWordsOf(scope: ReviewScope | null, data: ReviewData, listed
   return scope === 'staged' ? words.staged(branch) : words.uncommitted(branch);
 }
 
+// Whether the chat this window holds is all of it, so "no turn has changed files" is true of the session and not only of
+// what is loaded. A long chat is read one window at a time (`source.older`), so an earlier turn may have changed files
+// that no loaded row says; `load` brings one page of it, on a press alone. A chat this window has not read, and another
+// machine's terminal chat (its pages are not this source's), are not known whole either.
+const NO_OLDER = createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 }));
+function useLoadedChat(appSessionId: AppSessionId): { whole: boolean; load: (() => void) | null; loading: boolean; failed: string | null } {
+  const older = ipcSource(appSessionId).older;
+  const { more, loadingOlder, olderFailed } = useStore(older?.state ?? NO_OLDER);
+  const live = useTranscriptStore((s) => s.entries[appSessionId]?.phase === 'live');
+  const attached = useTranscriptStore((s) => s.attached(appSessionId)); // a page joins only a chat a transcript follows
+  const elsewhere = useRemoteLaneA(appSessionId);
+  return { whole: live && !more && !elsewhere, load: more && attached && older !== undefined ? () => older.loadOlder() : null, loading: loadingOlder, failed: olderFailed };
+}
+
 // Last turn is always listed (l5-code-12 c): chosen with no turn set, it shows the latest turn of the session's own
-// transcript whose divider lists files; with none it is disabled with its reason.
+// transcript whose divider lists files; with none it is disabled with its reason, which says so where only a part of the
+// chat is loaded, beside the way to load more of it.
 function ScopeChips({ ui, data, scope, appSessionId }: { ui: StoreApi<ReviewUi>; data: ReviewData; scope: ReviewScope | null; appSessionId: AppSessionId }) {
   const turnId = useStore(ui, (s) => s.turnId);
   const latest = useTranscriptStore((s) => latestTurnWithFiles(s.rows(appSessionId)));
@@ -452,6 +469,7 @@ function ScopeChips({ ui, data, scope, appSessionId }: { ui: StoreApi<ReviewUi>;
   };
   const branchReason = data.branch.settled && data.branch.base === null ? data.branch.reason : null;
   const turnAvailable = turnId !== null || latest !== null;
+  const chat = useLoadedChat(appSessionId);
   const stagedShown = data.staged || scope === 'staged';
   const commit = useStore(ui, (s) => s.commit); // UX wave U5b-2: listed while set, its words the subject
   const pressedWords = scope === null ? null : scopeWordsOf(scope, data, commit, false);
@@ -487,9 +505,22 @@ function ScopeChips({ ui, data, scope, appSessionId }: { ui: StoreApi<ReviewUi>;
     <div ref={group} role="group" aria-label={REVIEW_COPY.title} className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-1.5">
       {chipOf('uncommitted', false, null)}
       {chipOf('branch', !data.branch.settled || (data.branch.base === null && data.branch.failure === null), branchReason)}
-      {chipOf('turn', !turnAvailable, turnAvailable ? null : REVIEW_COPY.noTurnChangedFiles, turnId !== null && turnId !== latest ? REVIEW_COPY.selectedTurn : REVIEW_COPY.scopes.turn)}
+      {chipOf('turn', !turnAvailable, turnAvailable ? null : chat.whole ? REVIEW_COPY.noTurnChangedFiles : REVIEW_COPY.noLoadedTurnChangedFiles, turnId !== null && turnId !== latest ? REVIEW_COPY.selectedTurn : REVIEW_COPY.scopes.turn)}
       {stagedShown ? chipOf('staged', !data.staged, data.staged ? null : REVIEW_COPY.nothingStaged) : null}
       {commit ? chipOf('commit', false, null, REVIEW_COPY.commitChip(commit.sha)) : null}
+      {!turnAvailable && chat.load !== null && (
+        <Tip content={REVIEW_COPY.loadEarlierTip} description={REVIEW_COPY.loadEarlierTip}>
+          <button type="button" data-review-earlier aria-busy={chat.loading || undefined} onClick={chat.load} className={retryButton}>
+            {REVIEW_COPY.loadEarlier}
+          </button>
+        </Tip>
+      )}
+      {!turnAvailable && chat.loading && <QuietSpinner label={REVIEW_COPY.loadingEarlier} />}
+      {!turnAvailable && !chat.loading && chat.failed !== null && (
+        <span role="alert" className="min-w-0 text-ui-sm text-danger">
+          {REVIEW_COPY.earlierFailed(chat.failed)}
+        </span>
+      )}
     </div>
   );
 }

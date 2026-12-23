@@ -1000,7 +1000,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
           throw new Error(`${error instanceof Error ? error.message : String(error)}\n${await terminalSaid(page, reattached)}\n${mainSaid(page)}\nB's log:\n${bPtyLines()}`);
         });
       const bars = surface(page, 'terminal');
-      await expect(bars.getByRole('status', { name: 'terminal pending' }), 'the tab adopted its shell').toHaveCount(0, { timeout: 30_000 });
+      await expect(bars.locator('[data-terminal-pending]'), 'the tab adopted its shell').toHaveCount(0, { timeout: 30_000 });
       await expect(bars.getByRole('status', { name: 'previous shell' }), 'no lost-shell line: the shell is the same').toHaveCount(0);
       expect((await shellsOnB()).map((p) => p.ptyId), 'still the one shell on B').toEqual([shell!.ptyId]);
     });
