@@ -41,13 +41,14 @@ export interface SheetMemory {
   // the lines of one Send, held from the press until the door answers; `attempt` names the call that carries them now
   sending: { attempt: string; lines: readonly SheetLine[]; state: 'sending' | 'failed'; note: string | null } | null;
   // H7: on a store's host, the verdicts' keys this memory made an act of or whose note the person closed, so that a
-  // verdict the hub still holds is folded once (`foldVerdicts`, `closeStoreNote`); absent: none. A door's sheet never sets it.
+  // verdict the hub still holds is folded once (`foldVerdicts`, `closeStoreNote`); absent: none. A door's sheet sets it only
+  // for a line of a press (H8, `reconcileLink`).
   folded?: ReadonlySet<string>;
   // H8: a Send held to be sent again that the copy cannot carry (its question is not there as it was answered), set aside
   // while the sheet is the store's, so the sheet's other questions can be answered; held again where it can be sent
   parked?: { attempt: string; lines: readonly SheetLine[]; state: 'failed'; note: string | null };
   // H8: this device's presses whose lines the Mac has judged, by its link's word: nothing of them is under way, whatever
-  // the hub still says, so the link's sheet draws them no more
+  // the hub still says, so the link's sheet draws them no more, until main has noted it for every window and both roads
   over?: ReadonlySet<string>;
 }
 
@@ -499,7 +500,9 @@ export function reconcileLink(memory: SheetMemory, model: SheetModel, presses: r
   const under = mine.filter((press) => !over.includes(press));
   const held = under.filter((press) => isOut(press) || endWords(press.standing as Answered | { state: 'lost' }, mac) === undefined);
   const recalled = held.reduce((current, press) => recallSend(current, press.lines!, press.recorded === null ? Date.now() : Date.parse(press.recorded)), memory);
-  const known = over.length === 0 ? recalled : { ...recalled, over: new Set([...(memory.over ?? []), ...over.map((press) => press.key)]) };
+  // the link's verdict is the one folded, so the same one from the hub later makes nothing
+  const said = over.flatMap((press) => press.lines!.map((line) => line.key));
+  const known = over.length === 0 ? recalled : { ...recalled, over: new Set([...(memory.over ?? []), ...over.map((press) => press.key)]), folded: new Set([...(memory.folded ?? []), ...said]) };
   const carried = under.length === 0 ? seenPresses(known, model, presses) : endPresses(seenPresses(withHeaders(known), model, presses), model, under, mac);
   return reconcile(carryHold(carried, model, null), model, undefined, elsewhere);
 }

@@ -105,8 +105,9 @@ export interface Store extends StoreReading {
   file(input: { machine: string; kind: string; record: string; sha256: string; offset: number }): Promise<StorePage>;
   /** A window has told that this act was not applied. */
   told(press: string): void;
-  /** This act's lines are about to go over its Mac's link as well, so a Take back must withdraw them there too. */
-  tried(press: string): Promise<void>;
+  /** `tried`: this act's lines are about to go over its Mac's link as well, so a Take back must withdraw them there too.
+   * `over`: the link said what became of them, so nothing of it is under way, and what the hub says later is not told. */
+  note(press: string, note: 'tried' | 'over'): Promise<void>;
   /** A picture of an answer to `machine`, sent up before the press that names it by its hash. */
   upload(machine: string, bytes: Uint8Array): Promise<StoreUploaded>;
   close(): Promise<void>;
@@ -382,7 +383,9 @@ class Run {
   }
 
   #tell(act: KeptAct, fate: StoreUntold['fate']): void {
-    if (!this.file.acts().some((a) => a.press === act.press)) return; // told meanwhile
+    const kept = this.file.acts().find((a) => a.press === act.press);
+    if (kept === undefined) return; // told meanwhile
+    if (kept.over) return this.file.drop(act.press); // the sheet had it from the Mac's link
     this.untold.set(act.press, { ...act, fate });
     this.on.offered(act.press);
     this.on.changed();
@@ -467,8 +470,8 @@ class Run {
     if (this.untold.delete(press)) this.on.changed();
   }
 
-  async tried(press: string): Promise<void> {
-    await this.file.tried(press);
+  async note(press: string, note: 'tried' | 'over'): Promise<void> {
+    await this.file.note(press, note);
     this.on.changed();
   }
 
@@ -494,7 +497,7 @@ class Run {
     const pressesOf = (ref: string, kind: string): CopiedPress[] =>
       this.copy.presses(ref, kind).map((press) => {
         const act = kind === STORE_KINDS.question ? acts.get(press.key) : undefined;
-        return act === undefined || act.machine !== ref ? press : { ...press, lines: press.lines ?? act.lines, mine: true, ...(act.tried && { tried: true as const }) };
+        return act === undefined || act.machine !== ref ? press : { ...press, lines: press.lines ?? act.lines, mine: true, ...(act.tried && { tried: true as const }), ...(act.over && { over: true as const }) };
       });
     return this.copy.machines().flatMap((machine) => {
       if (!machine.store) return [];
@@ -799,7 +802,7 @@ export function createStore(deps: StoreDeps): Store {
       run?.told(press);
       keeping.file?.drop(press);
     },
-    tried: async (press) => run?.tried(press),
+    note: async (press, note) => run?.note(press, note),
     async close() {
       if (closed) return;
       closed = true;

@@ -14,8 +14,8 @@ import type { OrgFiles } from '../org/files';
 export const STORE_ACTS_FILE = 'store-acts.json';
 
 /** One act: its press's key, the Mac and its name, the record and its title, the lines (the act and the note), when; `tried`,
- * where its lines were tried over the Mac's link as well. */
-export type KeptAct = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string; tried?: true };
+ * where its lines were tried over the Mac's link as well; `over`, once the link said what became of them there. */
+export type KeptAct = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string; tried?: true; over?: true };
 export type ActsOwner = { org: string; member: string; device: string };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -30,6 +30,7 @@ const isKept = (value: unknown): value is KeptAct =>
   typeof value.title === 'string' &&
   isPressLines(value.lines) &&
   (value.tried === undefined || value.tried === true) &&
+  (value.over === undefined || value.over === true) &&
   isText(value.at) &&
   !Number.isNaN(Date.parse(value.at));
 
@@ -104,11 +105,11 @@ export class ActsFile {
     if (this.#erased) throw new Error('the session ended');
   }
 
-  /** Notes that an act's lines are about to go over its Mac's link too; resolved once that is on the disk. */
-  async tried(press: string): Promise<void> {
+  /** Notes of an act what `KeptAct` says of `tried` and `over`; resolved once that is on the disk. */
+  async note(press: string, note: 'tried' | 'over'): Promise<void> {
     const act = this.#acts.get(press);
-    if (act === undefined || act.tried) return;
-    const next: KeptAct = { ...act, tried: true };
+    if (act === undefined || act[note]) return;
+    const next: KeptAct = { ...act, [note]: true };
     this.#acts.set(press, next);
     try {
       await this.#write();

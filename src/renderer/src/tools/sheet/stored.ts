@@ -53,9 +53,9 @@ const linesOf = (act: StoreUntold): SheetLine[] => act.lines.flatMap((line) => {
 /** A told Send as a press its sheet folds: with its lines, and `lost` where the hub has no such press. */
 export const refusedPress = (act: StoreUntold): StorePress<SheetLine> => ({ key: act.press, record: act.record, recorded: null, lines: linesOf(act), standing: act.fate ?? { state: 'lost' } });
 
-/** The record's presses, those told as not applied among them with their lines. */
+/** The record's presses, less those its Mac's link ended, those told as not applied among them with their lines. */
 function pressesOf(all: readonly StorePress<SheetLine>[], machine: string, record: string): StorePress<SheetLine>[] {
-  const mine = all.filter((press) => press.record === record);
+  const mine = all.filter((press) => press.record === record && press.over !== true);
   const kept = [...refused.values()].filter((act) => act.machine === machine && act.record === record);
   if (kept.length === 0) return mine;
   const lines = new Map(kept.map((act) => [act.press, act]));
@@ -193,7 +193,7 @@ export function useCarried(key: string | null, memory: SheetMemory): { carried?:
 export function noteTried(key: string, lines: readonly SheetLine[]): Promise<unknown> | null {
   const keys = new Set(lines.map((line) => line.key));
   const under = (pressesNow(key)?.presses ?? []).filter((press) => press.mine === true && press.tried !== true && press.lines?.some((line) => keys.has(line.key)));
-  return under.length === 0 ? null : Promise.all(under.map((press) => otherMacs.tried(press.key)));
+  return under.length === 0 ? null : Promise.all(under.map((press) => otherMacs.note(press.key, 'tried')));
 }
 
 /** Whether the store draws a sheet of this session now, whatever its Mac's link serves. */

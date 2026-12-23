@@ -25,6 +25,7 @@ export type StorePress<Line> = {
   standing: PressStanding;
   mine?: true; // H8: an act this device made and has not settled, whichever window or run of the app made it
   tried?: true; // H8: its lines were tried over the Mac's link as well, so they may be in the record already
+  over?: true; // H8: the Mac's link said what became of its lines, so it stands over nothing, whatever `standing` says
 };
 
 /** What became of sending one press. `no`: the hub holds no press for it (its intake refused it, or nothing left the

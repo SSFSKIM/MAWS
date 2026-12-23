@@ -55,7 +55,7 @@ beforeEach(() => {
   resetSheetStore();
   useNotices.setState({ notices: [] });
   registerPanelTool(sheetTool);
-  fake = fakeClient({ 'org.store.told': undefined, 'org.store.cancel': undefined, 'org.store.again': undefined, 'org.store.tried': undefined });
+  fake = fakeClient({ 'org.store.told': undefined, 'org.store.cancel': undefined, 'org.store.again': undefined, 'org.store.note': undefined });
   n = 1;
   offs = [connectSheets(fake.client), connectOtherMacs(fake.client, { visible: () => true, watchVisibility: () => () => {} }), connectSheetRefusals({ visible: () => true, watchVisibility: () => () => {} })];
 });
@@ -197,7 +197,7 @@ describe('the sheet once its Mac is back', () => {
     await settle();
     expect((fake.invoked('sheet.put')[0] as { lines: { key: string }[] }).lines.map((line) => line.key)).toEqual(lines.map((line) => line.key));
     expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]);
-    expect(fake.invoked('org.store.tried')).toEqual([{ press: 'press-0001' }]); // main noted it before the link's try
+    expect(fake.invoked('org.store.note')).toEqual([{ press: 'press-0001', note: 'tried' }]); // main noted it before the link's try
   });
 
   it('draws a Send of another window or an earlier run on its card, and none of another device’s', async () => {
@@ -216,7 +216,15 @@ describe('the sheet once its Mac is back', () => {
     expect(fake.invoked('sheet.lookup')).toEqual([{ session: S, keys: ['line-q1-0001'] }]);
     await act(() => fake.reply('sheet.lookup', { sent: [{ key: 'line-q1-0001', state: 'retracted', verdict: 'retracted', kind: 'answer', id: 'q1', at: ago(0) }], closed: {}, tooLarge: { keys: [], ids: [] } }));
     expect(within(card('q1')!).queryByText(W.handedTo('studio'))).toBeNull();
-    expect(memoryOf().over).toEqual(new Set(['press-0001']));
+    expect(fake.invoked('org.store.note')).toEqual([{ press: 'press-0001', note: 'over' }]);
+    // so it covers nothing on the store's sheet either, with the Mac offline again and the hub still holding it
+    await changed({ machines: [machine([{ ...press('press-0001', 'q1'), mine: true, over: true }])] });
+    await main([asked('q1'), asked('q2')], [{ session: S, row: ROW }]);
+    expect(within(card('q1')!).queryByText(W.handedTo('studio'))).toBeNull();
+    // and the hub's own word of it, when it comes, is no news
+    await changed({ untold: [{ press: 'press-0001', machine: OTHER_MACHINE, name: 'studio', kind: 'question', record: S, title: 'Header q1', lines: lines('q1'), at: ago(MIN), fate: { key: 'press-0001', state: 'answered', at: ago(0), end: 'expired' } }] });
+    expect(useNotices.getState().notices).toEqual([]);
+    expect(memoryOf().acts).toEqual([]);
   });
 
   it('sends an answer with a picture pasted while the Mac was offline through the hub, which alone has it', async () => {

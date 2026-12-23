@@ -58,8 +58,8 @@ export interface StoreCopy {
 
 /** One press as a part's `presses` holds it (Z7's `StorePress`), its lines as signed: a host reads them back into its
  * unit's line. `record` is null for a press that names none; `recorded` is null while its arrival is not known; `lines`
- * null where the page holds none (S7). `mine` and `tried` (H8) are the app's main's to say, of its own kept acts. */
-export type CopiedPress = { key: string; record: string | null; recorded: string | null; lines: PressLine[] | null; standing: PressStanding; mine?: true; tried?: true };
+ * null where the page holds none (S7). `mine`, `tried` and `over` (H8) are the app's main's to say, of its own kept acts. */
+export type CopiedPress = { key: string; record: string | null; recorded: string | null; lines: PressLine[] | null; standing: PressStanding; mine?: true; tried?: true; over?: true };
 
 /** A press this page sent, as its sending settled: taken at the hub, or of unknown arrival. */
 export type SentPress = { key: string; kind: string; record: string | null; lines: PressLine[]; arrival: 'recorded' | 'unknown' };

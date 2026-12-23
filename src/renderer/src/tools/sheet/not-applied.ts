@@ -95,7 +95,12 @@ export function connectSheetRefusals(deps: RefusalDeps = {}): () => void {
       if (act.kind !== QUESTION || isKept(act.press)) continue;
       const key = addressOf(act.machine as MachineRef, act.record);
       keepRefused(act);
-      const mine = selectSheetMemory(useSheets.getState(), key).acts.some((sent) => act.lines.some((line) => line.key === sent.key));
+      const memory = selectSheetMemory(useSheets.getState(), key);
+      if (memory.over?.has(act.press)) { // the sheet had its verdict from the Mac's link
+        otherMacs.told(act.press);
+        continue;
+      }
+      const mine = memory.acts.some((sent) => act.lines.some((line) => line.key === sent.key));
       // One this window did not send, or has forgotten: its words may be nowhere but in main's file.
       if (!mine) updateSheetMemory(key, (memory) => recallSend(memory, refusedPress(act).lines ?? [], Date.parse(act.at)));
       const text = sendNotAppliedNotice(act, opened, now());

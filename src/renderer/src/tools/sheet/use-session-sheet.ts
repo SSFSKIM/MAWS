@@ -20,6 +20,7 @@ import { useAttention } from '../../stores/attention';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { readSheetAgain, selectSheetMemory, selectSheetSessions, selectSheetSummary, updateSheetMemory, useSheets, watchSheet, type SheetSessionKnown, type SheetsState } from '../../stores/sheet';
+import { otherMacs } from '../../task-board-app/other-macs';
 import { appSheetHost } from './host';
 import { useSheetKnown } from './known';
 import { needsHub, otherMacSheetHost, sendThroughHub } from './store-host';
@@ -83,6 +84,11 @@ export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen
   useEffect(() => {
     if (reads && session !== null) readSheetAgain(session);
   }, [reads, session, under]);
+  // what the link ended here is so for every window, for main's count, and for the store's sheet
+  const ended = (carried?.presses ?? []).flatMap((press) => (press.mine === true && memory.over?.has(press.key) === true ? [press.key] : [])).join('\n');
+  useEffect(() => {
+    if (ended !== '') for (const press of ended.split('\n')) void otherMacs.note(press, 'over').catch((error: unknown) => console.warn('[sheet] a press the link ended', error));
+  }, [ended]);
   const linked = useMemo(() => {
     if (machine === null) return host;
     // H8: a picture pasted while the Mac was offline is at the hub alone, so the Send that names it goes that way

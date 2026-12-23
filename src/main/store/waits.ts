@@ -164,6 +164,7 @@ export function createStoreWaits(deps: StoreWaitsDeps): StoreWaits {
 
   /** Where a press stands: on its way or at the hub or its Mac (`open`), of unknown arrival, in the record, or over. */
   function standing({ press, act }: Under): 'open' | 'unknown' | 'landed' | 'over' {
+    if (act?.over) return 'over'; // by the link's word, whatever the hub still says
     if (press === null) return act?.sending === true ? 'open' : 'unknown';
     const { standing: at } = press;
     if (at.state === 'waiting' || at.state === 'handed') return 'open';

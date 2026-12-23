@@ -145,11 +145,23 @@ describe('a Send to another Mac’s sheet', () => {
   it('notes that its lines went over the link after it was made, for a later run', async () => {
     const first = await start();
     await first.store.press(send(line('q1')));
-    await first.store.tried(first.hub.press!.key);
+    await first.store.note(first.hub.press!.key, 'tried');
     expect(first.store.acts()).toMatchObject([{ tried: true }]);
     await first.store.close();
     const { store } = await start(first);
     expect(store.held().machines[0]!.kinds[0]!.presses).toMatchObject([{ mine: true, tried: true }]);
+  });
+
+  it('that the Mac’s link ended is under way no more, and what the hub says of it later is not told', async () => {
+    const first = await start();
+    await first.store.press(send(line('q1')));
+    await first.store.note(first.hub.press!.key, 'over');
+    await first.store.close();
+    const { store, answers } = await start(first);
+    expect(store.held().machines[0]!.kinds[0]!.presses).toMatchObject([{ over: true, standing: { state: 'waiting' } }]);
+    answers(appended(verdict('q1', 'stale', { revision: 1, current: 2 })));
+    await until(() => store.acts().length === 0, 'the Send settled');
+    expect(store.held().untold).toEqual([]);
   });
 
   it('taken back, gives its words to a window that may not hold them; a take back taken back is forgotten', async () => {

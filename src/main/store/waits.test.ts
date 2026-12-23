@@ -283,6 +283,17 @@ describe('an answer under way', () => {
     expect(l.shows()).toEqual({ [S1]: `${q(S1, 'q1')} ${q(S1, 'q2')}` });
   });
 
+  it('puts it back once the Mac’s link ended the press, though the hub still holds it', () => {
+    const l = lab();
+    l.copy(S1, { open: ['q1'] });
+    l.offline();
+    l.press('press-0001', S1, [answer('q1')], { state: 'handed' });
+    expect(l.shows()).toEqual({});
+    l.store.acts = l.store.acts.map((act) => ({ ...act, over: true as const }));
+    l.tell();
+    expect(l.shows()).toEqual({ [S1]: q(S1, 'q1') });
+  });
+
   it('keeps it out once the line is in the record, until the copy has moved past it', () => {
     const l = lab();
     l.copy(S1, { open: ['q1'] });

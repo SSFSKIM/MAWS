@@ -131,9 +131,10 @@ export const otherMacs = {
   /** The card on screen, or null: a refusal of its task needs no notice. */
   shown: (card: TaskRef | null): void => controller?.shown(card),
   press: (act: OtherAct): Promise<Pressed> => controller?.press(act) ?? Promise.resolve(GONE),
-  /** Notes at main that a press's lines go over its Mac's link as well; rejects where that could not be kept. */
-  async tried(press: string): Promise<void> {
-    const result = await controller?.client.invoke('org.store.tried', { press });
+  /** Notes at main that a press's lines go over its Mac's link as well, or what the link said of them ended it; rejects where
+   * that could not be kept. */
+  async note(press: string, note: 'tried' | 'over'): Promise<void> {
+    const result = await controller?.client.invoke('org.store.note', { press, note });
     if (result?.ok === false) throw new Error(result.error.message);
   },
   again: (press: string): void => void controller?.client.invoke('org.store.again', { press }).then((result) => result.ok || failed('sending again')(result.error), failed('sending again')),

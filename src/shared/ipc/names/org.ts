@@ -54,7 +54,7 @@ export const commands = [
   'org.store.cancel',
   'org.store.file',
   'org.store.told',
-  'org.store.tried',
+  'org.store.note',
   'org.store.upload',
 ] as const;
 
