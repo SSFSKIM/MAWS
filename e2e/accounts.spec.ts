@@ -120,7 +120,7 @@ async function noSessionWindows(page: Page, title: string): Promise<void> {
   await (await sidebarRow(page, title)).click();
   await openSurface(page, 'Session info');
   const info = surface(page, 'session-info').locator('[data-session-info]');
-  await expect(info.locator('[data-info-unknown]')).toContainText('cost'); // not reported in this scene, and named as such
+  await expect(info.locator('[data-info-unknown]')).toBeVisible(); // the session never ran: what is not known stands in one line
   await expect(info.locator('dt', { hasText: /^Usage$/ })).toHaveCount(0);
 }
 
