@@ -20,6 +20,7 @@ import { machineOf } from '@shared/machine/address';
 import { customizePlace } from '../destination/discover'; // UX wave U7b
 import { CustomizeBody } from './bodies';
 import { CustomizeHead, type PageView } from './CustomizeHead';
+import { NarrowRows, useNarrowPage } from './narrow';
 import { dropOpenRequest, useOpenRequestHere, type CustomizeShow } from './page';
 import { CustomizePlace } from './place';
 
@@ -36,6 +37,7 @@ export function CustomizeView({ view, show }: { view: PageView; show: CustomizeS
   const engine = useSessions((s) => s.engine);
   const current = useCurrentRow(); // U13a: the current project
   const { go: goTo } = usePagePlace();
+  const [page, narrow] = useNarrowPage();
   const about = useCustomizeProjectHere();
   const requests = useOpenRequestHere();
   const chosen = useCustomizeProject((s) => s.projectId);
@@ -93,6 +95,7 @@ export function CustomizeView({ view, show }: { view: PageView; show: CustomizeS
   </label>;
   return (
     <div
+      ref={page}
       data-customize-page
       data-customize-view={view}
       data-customize-show={show}
@@ -106,7 +109,9 @@ export function CustomizeView({ view, show }: { view: PageView; show: CustomizeS
     >
       <CustomizePlace cwd={cwd} projectId={project?.id ?? null} name={project?.name ?? (cwd === null ? null : homeAbbreviated(cwd))} attached={attached?.appSessionId ?? null}>
         <CustomizeHead view={view} show={show} inDetail={inDetail} onView={onView} onShow={onShow} project={projectSelect} live={liveScope} />
-        <CustomizeBody view={view} show={show} onDetail={setInDetail} toList={toList} />
+        <NarrowRows value={narrow}>
+          <CustomizeBody view={view} show={show} onDetail={setInDetail} toList={toList} />
+        </NarrowRows>
       </CustomizePlace>
     </div>
   );
