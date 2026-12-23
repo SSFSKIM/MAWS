@@ -298,6 +298,34 @@ describe('the checkout feed of a terminal session', () => {
     expect(named(b, 'f1', 'files.changed')).toEqual([]);
   });
 
+  it('follows a session a terminal takes over from MAWS: what is taken back on the terminal’s record ends it', async () => {
+    const { f, s, git, b } = await world(shared('view'));
+    f.host.add('app-run', 'eng-run');
+    f.spine.set('app-run', 'eng-run', { appId: 'app-run', directory: git.root, additionalDirectories: [], worktree: null });
+    f.records.set({ lane: 'B', session: 'eng-run', owners: ['@machine'], ...shared('view') }, 'app-run');
+    expect(await feed(b, 'f1', 'app-run')).toMatchObject({ t: 'subbed' });
+    const member = (fields: Record<string, unknown>) => s.send({ t: 'member', ...laneAMember({ session: 'eng-run', cwd: git.root, ...fields }) });
+    member(shared('view'));
+    await until(() => f.records.record({ lane: 'A', session: 'eng-run' }) !== null, 'the terminal’s record');
+    f.host.emitHost('fs.tasksChanged', { listId: 'eng-run' }); // told once the feed is the terminal session's
+    await until(() => named(b, 'f1', 'fs.tasksChanged').length > 0 || (f.host.emitHost('fs.tasksChanged', { listId: 'eng-run' }), false), 'its own task list’s change');
+    f.records.map.delete('eng-run'); // sminos holds one record of a session: the terminal's took the place of MAWS's
+    member({ access: 'private', shares: [], policyRev: 2 });
+    expect(await waitFor(b, (m) => m.t === 'ended' && m.sub === 'f1', 'the feed’s end')).toMatchObject({ reason: 'removed' });
+  });
+
+  it('ends at a read that finds its record moved on, before any word of it, and a call placed before the move answers none of it', async () => {
+    const { f, b } = await world(shared('view'));
+    await feed(b, 'f1');
+    const here = f.spine.records.get(P)!;
+    // placement reads the record as nobody, the answer and the feed as the member
+    f.spine.handle('session.get', (_input: unknown, { reader }: { reader?: unknown }) => (reader === undefined ? here : { ...here, engineSessionId: 'eng-next' }));
+    expect(code(await call(b, 'session.get', { appSessionId: P }))).toBe('unavailable');
+    f.host.emitMachine('session.changed', { record: here, cause: 'update', revision: 2 });
+    expect(await waitFor(b, (m) => m.t === 'ended' && m.sub === 'f1', 'the feed’s end')).toMatchObject({ reason: 'unavailable' });
+    expect(JSON.stringify(b.inbox)).not.toContain('eng-next');
+  });
+
   it('ends without telling a record that has moved to another engine session', async () => {
     const { f, b } = await world(shared('view'));
     await feed(b, 'f1');

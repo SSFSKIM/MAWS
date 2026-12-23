@@ -452,6 +452,7 @@ export class Calls {
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
     else if (m.name === 'session.reader.update' && row?.executor === 'machine') run = this.#readerUpdate(dispatch, channel.member, m, decision);
     else if (m.name === 'engine.models' && row?.executor === 'engine-host') run = this.#launchModels(dispatch, m);
+    else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, m, decision.target.session);
     else if (row?.executor === 'engine-host' || (row?.executor === 'machine' && m.name !== 'daemon.status')) run = this.#forward(dispatch, row.executor, m);
     else if (row?.executor === 'sminos' && Object.hasOwn(LANE_A, m.name)) run = Promise.resolve(this.#laneA(channel, m));
     else if (row?.executor === 'machine') run = this.#daemonStatus(dispatch);
@@ -698,6 +699,12 @@ export class Calls {
     const legacy = answer.settings.gateway.defaultRoute;
     const route = answer.defaultRoute ?? legacy;
     return this.#forward(dispatch, 'engine-host', { ...m, input: { ...(m.input as object), ...(route === 'machine' ? { gateway: legacy, route } : { gateway: route }) } });
+  }
+
+  /** 2026-12-23: a terminal session's record, while it is still that session's: one that moved on after the decision is not answered. */
+  async #terminalRecord(dispatch: EndpointServices['dispatch'], m: CallMessage, session: string): Promise<Result> {
+    const result = await this.#forward(dispatch, 'machine', m);
+    return result.ok && isObject(result.output) && result.output.engineSessionId !== session ? { ok: false, code: 'unavailable' } : result;
   }
 
   /** A read its executor answers raw: the engine host's, or the machine's services', a failure with its message (M8). */

@@ -257,10 +257,7 @@ export class PlaneFeeds implements Plane {
         if (open.sub.session.id !== record.appId) continue;
         // a terminal session's feed was granted on the engine session its record named: a record that names another is
         // not told, and the device asks again whose it is
-        if (open.sub.target?.lane === 'A' && open.sub.target.session !== record.engineSessionId) {
-          open.sub.end('unavailable');
-          continue;
-        }
+        if (this.#moved(open, record)) continue;
         owners ??= this.#owners();
         this.#tell(open, { ...payload, record }, owners);
         void this.#readBounds(open, record);
@@ -359,7 +356,16 @@ export class PlaneFeeds implements Plane {
 
   async #record(open: Open, dispatch: EndpointServices['dispatch']): Promise<Record<string, unknown> | null> {
     const answer = await dispatch('machine', 'session.get', { appSessionId: open.sub.session.id });
-    return answer.ok && isObject(answer.value) ? answer.value : null;
+    const record = answer.ok && isObject(answer.value) ? answer.value : null;
+    return record === null || this.#moved(open, record) ? null : record;
+  }
+
+  /** Whether a terminal session's feed is over because `record` names another engine session now: the feed ends. */
+  #moved(open: Open, record: Record<string, unknown>): boolean {
+    const target = open.sub.target;
+    if (target?.lane !== 'A' || target.session === record.engineSessionId) return false;
+    open.sub.end('unavailable');
+    return true;
   }
 
   #send(open: Open, name: string, payload: unknown, stands?: () => boolean): void {

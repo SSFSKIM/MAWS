@@ -468,7 +468,7 @@ function useViewerHeader({ kind, artifactId, machine, title, state, scope, conte
   }
   if (content && machineShown !== null) actions.push({ id: 'reveal', label: VIEWERS_COPY.reveal, icon: RevealIcon, unavailable: VIEWERS_COPY.revealOn(machineShown), onSelect: () => {} });
   else if (content) actions.push({ id: 'reveal', label: VIEWERS_COPY.reveal, icon: RevealIcon, onSelect: () => void answered(ipc.invoke('library.reveal', { artifactId, ...at }, { machine })) });
-  if (content && session !== null && drawnKind !== null && OPENS_AS_FILE.has(drawnKind) && underSession(content.path, sessionRecord)) {
+  if (content && session !== null && drawnKind !== null && OPENS_AS_FILE.has(drawnKind) && underSession(content.path, sessionRecord ?? undefined)) {
     actions.push({ id: 'file', label: VIEWERS_COPY.openAsFile, icon: OpenAsFileIcon, onSelect: () => openFile(session, content.path) });
   }
   const exports: EditorHostExport[] = formats.map((format) => ({

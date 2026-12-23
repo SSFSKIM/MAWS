@@ -1222,7 +1222,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       chooser(deps.remote(machine)?.name ?? machine, read, startedAt, answeredAt);
     },
     artifacts: {
-      openCopy: (input, client) => artifacts.openCopy('appSessionId' in input.source ? { ...input, source: { ...input.source, appSessionId: terminals.machineId(input.machine, input.source.appSessionId) } } : input, client),
+      openCopy: (input, client) => artifacts.openCopy('appSessionId' in input.source ? { ...input, source: { ...input.source, appSessionId: terminals.machineId(input.machine as MachineRef, input.source.appSessionId) } } : input, client),
       files: (machine) => artifacts.files(machine),
       scheme: artifacts.scheme,
       assets: (machine) => artifacts.assets(machine),
