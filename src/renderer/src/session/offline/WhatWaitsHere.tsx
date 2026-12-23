@@ -16,7 +16,10 @@ import { TaskLine, useOtherBoard } from '../../attention/other-board';
 import { useTitle } from '../../projects/session-words';
 import { WAITING } from '../../request-card/copy';
 import { SHEET_WORDS } from '../../sheet';
+import { panelHost } from '../../panel/host';
+import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
+import { sideInView } from '../../stores/spaces';
 import { TASKS } from '../../task-board-app/copy';
 import { otherMacs } from '../../task-board-app/other-macs';
 import { dropAsk, useDrawnInMain, useSheetAsks } from '../../tools/sheet/in-main';
@@ -27,6 +30,9 @@ import { AttentionSymbol } from '../../ui/AttentionSymbol';
 import { OFFLINE } from '../copy';
 import type { WhatWaits } from './what-waits';
 
+// Its sheet in full, with no card around it: on the chat's column, Send in reach where the sheet is longer than its room,
+// and nothing in Send's place once no question takes an answer
+const BARE = '-mx-3 [&_[data-sheet-foot]]:sticky [&_[data-sheet-foot]]:bottom-0 [&_[data-sheet-foot]]:border-t-0 [&_[data-sheet-foot]]:pt-1 [&_[data-sheet-foot=idle]]:hidden';
 const FRAME = 'min-w-0 rounded-md border border-border bg-bg-raised p-3';
 
 export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: AppSessionId; waits: WhatWaits; onAt(at: boolean): void }) {
@@ -45,6 +51,13 @@ export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: App
     const at = here.current?.contains(document.activeElement) === true ? document.activeElement : null;
     if (!page) at?.scrollIntoView?.({ block: 'nearest' });
   }, [page]);
+  // The page is the sheet's place: one that stood beside the session gives way to it, its drafts the same
+  const taken = page && sheets.length > 0;
+  useEffect(() => {
+    if (!taken) return;
+    const beside = sideInView(useLayout.getState(), appSessionId).find((tab) => tab.kind === 'tool' && tab.toolId === 'sheet');
+    if (beside !== undefined) void panelHost.closeTab(beside.id);
+  }, [taken, appSessionId]);
   // The keyboard is here while an element of it is the page's active one, another window in front included
   const follow = () => onAt(here.current?.contains(document.activeElement) === true);
   useEffect(follow); // one that leaves the page takes the keyboard with it and says nothing
@@ -67,7 +80,7 @@ export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: App
             chosen={key}
             density={full ? 'full' : 'compact'}
             aged={false}
-            className={full ? '-mx-3' : FRAME}
+            className={full ? BARE : FRAME}
             focus={ask?.key === key ? ask : null}
             onFocused={onFocused}
             keep={!offline}
@@ -120,7 +133,7 @@ function Other({ item, mac }: { item: AttentionItem; mac: string }) {
   const why = isSheetItem(item.id) ? SHEET_WORDS.store.beside(mac) : waitsOnAnswer(item) || item.kind === 'async_input' ? OFFLINE.request(mac) : OFFLINE.other(mac);
   return (
     <div role="group" aria-label={text} data-waits-on-mac={item.id} className="flex min-w-0 gap-2 text-ui">
-      <span className="shrink-0 text-fg-faint"><AttentionSymbol char={char} /></span>
+      <span className="flex w-3.5 shrink-0 justify-center text-fg-faint"><AttentionSymbol char={char} /></span>
       <div className="min-w-0">
         <p className="m-0 text-fg [overflow-wrap:anywhere]">{item.summary}</p>
         <p className="m-0 mt-0.5 text-ui-sm text-fg-muted">{why}</p>

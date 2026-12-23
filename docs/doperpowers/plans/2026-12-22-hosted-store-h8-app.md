@@ -36,6 +36,7 @@ Terms: the **hub** is the owner's hosted service. A **copy** is what the hub hol
   - [x] (2026-12-22) Q1: the mark, the open ids, the MAWS session and the archived word, and the questions kind's marker. On branch `hosted-store-h8-q1`, not merged. `waitingQuestions` (`src/shared/sheet/model.ts`) is the one rule for what is open; Q2 judges the copy's word from the raw body with it, not from `sheetOfRecord`, which strikes lines by the presses.
   - [x] (2026-12-23) Q2: `src/shared/attention/offline.ts` is the rule and its table of cases; `src/main/store/waits.ts` is main's one judge of what waits, joined in `remote-attention.ts`. `remote.attention` names the items that can be answered and the records the store draws. On branch `hosted-store-h8-l2`, not merged.
   - [x] (2026-12-23) Q3: `src/renderer/src/tools/sheet/stored.ts` says what a window draws a sheet from, `src/renderer/src/sheet/memory.ts` folds one memory over the two roads. Acceptance 12 and 15 run against the hub's local runtime in `test/endpoint/question-app.local.test.ts`, with the link and the minute stood in for; the road's change under a Send at the component, in `src/renderer/src/sheet/roads.test.tsx`. On the same branch, not merged.
+  - [x] (2026-12-23) Q4: a session whose Mac is offline, `src/renderer/src/session/offline/`: `what-waits.ts` says what the main area draws, `offline-session.test.tsx` holds acceptance 15's window. An open of a question whose sheet the main area draws goes there (`tools/sheet/in-main.ts`). On branch `hosted-store-h8-q4`, not merged. Not yet seen between two Macs.
 - [ ] **N, macOS notifications:** last, and it may be dropped.
 
 ## Grounding: what exists, checked 2026-12-22
@@ -223,6 +224,10 @@ These commands and events belong to the app's main process alone. They add nothi
 **Rows are title only,** the owner's rule: a Mac's name is in the row's tooltip and the session's header.
 
 **A session whose Mac is offline.** Its chat cannot be read, so the main area says that ‹Mac› is offline and draws under it what waits: the sheet in place, and a line for each blocking task, which opens it in Tasks. This is the one new arrangement H8 needs in the redesign.
+
+- *With no chat on screen,* that is the whole main area, under the session's title and "‹Mac› is offline · last seen …". What only its Mac can take is a line that says what it waits for.
+- *With the chat already read,* the chat and today's line stay, and what waits stands between them, its questions folded. A sheet the side column has in view stays there alone: a question is drawn once.
+- *When the Mac is back,* the chat takes the main area. The page's sheet stays over it until it is answered or the session is left; one that stood over a chat, only while the owner is at it. An answer half written keeps its field and the keyboard.
 
 ### 7. macOS notifications: last, and only because they are cheap
 

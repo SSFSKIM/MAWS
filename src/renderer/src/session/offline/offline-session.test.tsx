@@ -29,7 +29,7 @@ import { connectRemoteLaneB } from '../../lane-b/remote-connect';
 import { resetRemoteLaneBStore } from '../../lane-b/remote-session';
 import { SessionTab } from '../../main/TabBody';
 import { openTaskBoard } from '../../main/task-board';
-import { registerPanelTool } from '../../panel/host';
+import { panelHost, registerPanelTool } from '../../panel/host';
 import { SHEET_WORDS } from '../../sheet';
 import { openRow } from '../../sidebar/open-row';
 import { RowTitle, useRowGreyed } from '../../sidebar/RowTitle';
@@ -42,7 +42,7 @@ import { connectSheets, listSheets, resetSheetStore, updateSheetMemory } from '.
 import { useTranscriptStore } from '../../stores/transcript';
 import { connectOtherMacs } from '../../task-board-app/other-macs';
 import { pinTask } from '../../task-board/test-support/pin';
-import { resetPanelStores } from '../../test-support/panel';
+import { resetPanelStores, TestHost } from '../../test-support/panel';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { openSheet, sheetTool } from '../../tools/sheet/SheetTool';
 import { connectSheetRefusals } from '../../tools/sheet/not-applied';
@@ -124,6 +124,7 @@ const readChat = (row = ROW) => act(() => useTranscriptStore.setState({ entries:
 
 const here = () => document.querySelector<HTMLElement>('[data-what-waits]');
 const card = (id: string) => document.querySelector<HTMLElement>(`[data-sheet-question="${id}"]`);
+const cards = (id: string) => [...document.querySelectorAll(`[data-sheet-question="${id}"]`)];
 const field = (id: string) => screen.getByRole<HTMLTextAreaElement>('textbox', { name: SHEET_WORDS.answerName(id) });
 const sideTools = (row: AppSessionId) => useLayout.getState().panelBySession.get(row)?.tabs.map((tab) => tab.toolId) ?? [];
 const pressOf = (standing: CopiedPress['standing']): CopiedPress => {
@@ -285,6 +286,7 @@ describe('an answer sent from it', () => {
     await main([]); // main takes it out of what waits while its answer is under way
     expect(within(card('q1')!).getByText(W.waitingFor('studio'))).toBeTruthy();
     expect(within(card('q1')!).getByText('Tokyo')).toBeTruthy();
+    expect(document.querySelector<HTMLElement>('[data-sheet-foot]')!.dataset.sheetFoot).toBe('idle'); // nothing left to send
     expect(placesStore.getState().of.get(ROW)?.placed.place).toBe('working');
     fireEvent.click(within(card('q1')!).getByRole('button', { name: SHEET_WORDS.takeBack }));
     await settle();
@@ -398,6 +400,41 @@ describe('when its Mac goes with its chat on screen', () => {
     await back([asked('q1')]);
     expect(card('q1')).toBeTruthy();
     expect(screen.getByTestId('chat')).toBe(chat);
+  });
+
+  it('a question the side column has in view stays there, drawn once; its tab closed, it stands over the chat', async () => {
+    listed(ROW);
+    readChat();
+    await held([questionRead(S, { open: ['q1'] })]);
+    await back([asked('q1')]);
+    act(() => void openRow(ROW));
+    expect(sideTools(ROW)).toEqual(['sheet']);
+    render(<TestHost />);
+    mount();
+    await main([asked('q1')], { roster: studio({ generation: 2 }) });
+    await settle();
+    expect(cards('q1')).toHaveLength(1);
+    expect(here()).toBeNull();
+    act(() => openSheet(ROW, 'q1', S)); // where it is
+    expect(sideTools(ROW)).toEqual(['sheet']);
+    await act(() => panelHost.closeTab(useLayout.getState().panelBySession.get(ROW)!.tabs[0]!.id));
+    expect(cards('q1')).toHaveLength(1);
+    expect(here()!.dataset.whatWaits).toBe('over');
+  });
+
+  it('with no chat to show, the page takes the question from the side column', async () => {
+    listed(ROW);
+    await held([questionRead(S, { open: ['q1'] })]);
+    await back([asked('q1')]);
+    act(() => void openRow(ROW));
+    expect(sideTools(ROW)).toEqual(['sheet']);
+    await main([asked('q1')], { roster: studio({ generation: 2 }) });
+    render(<TestHost />);
+    mount();
+    await settle();
+    expect(sideTools(ROW)).toEqual([]);
+    expect(cards('q1')).toHaveLength(1);
+    expect(here()!.dataset.whatWaits).toBe('page');
   });
 });
 

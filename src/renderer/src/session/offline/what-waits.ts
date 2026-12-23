@@ -4,7 +4,8 @@
 // (../../stores/attention.ts); nothing is judged here.
 //
 // - With no chat on screen it is the whole of the main area (`page`); over a chat that was read before the Mac went, it
-//   stands between the offline line and the chat, which stays as it was.
+//   stands between the offline line and the chat, which stays as it was. A sheet the side column has in view is not drawn
+//   a second time there.
 // - When the Mac is back the chat takes the main area, and a sheet stays over it only while the person is at it: the
 //   page's until its question has an answer, a chat's while it holds the keyboard or a half-written answer, and either
 //   while its answer is on the way or a note on it has not been put away. Leaving the session ends it.
@@ -20,7 +21,7 @@ import { useSessions } from '../../stores/sessions';
 import { selectSheetMemory, useSheets } from '../../stores/sheet';
 import { useTranscriptStore } from '../../stores/transcript';
 import { otherMacs } from '../../task-board-app/other-macs';
-import { noted } from '../../tools/sheet/in-main';
+import { chatRead, noted, useSheetsBeside } from '../../tools/sheet/in-main';
 import { storedOn, underWay } from '../../tools/sheet/stored';
 
 export interface WhatWaits {
@@ -38,8 +39,6 @@ const sheetOf = (item: AttentionItem): string | null => {
   const question = isAddress(item.id) ? questionOfItem(item.id) : null;
   return question === null ? null : addressOf(machineOf(item.id), question.session);
 };
-/** The session's chat, as this window has read it. */
-const chatRead = (appSessionId: AppSessionId) => (state: ReturnType<typeof useTranscriptStore.getState>): boolean => (state.entries[appSessionId]?.rows.length ?? 0) > 0;
 
 /** What the main area draws of what waits; null for nothing. `onAt`: the keyboard came to it, or left it. */
 export function useWhatWaits(appSessionId: AppSessionId, offline: boolean): { waits: WhatWaits | null; onAt(at: boolean): void } {
@@ -57,18 +56,20 @@ export function useWhatWaits(appSessionId: AppSessionId, offline: boolean): { wa
   const under = new Set(lines(useSyncExternalStore(otherMacs.subscribe, () => keys.filter((key) => underWay(key, offline)).join('\n'))));
   const kept = new Set(lines(useSheets((s) => keys.filter((key) => noted(s, key)).join('\n'))));
   const typed = new Set(lines(useSheets((s) => keys.filter((key) => selectSheetMemory(s, key).drafts.size > 0).join('\n'))));
+  const beside = useSheetsBeside((s) => s.keys);
   const stays = (key: string) => under.has(key) || kept.has(key);
 
   let waits: WhatWaits | null = null;
   if (offline) {
-    const sheets = lines(stored).filter((key) => waiting.has(key) || stays(key));
+    const all = lines(stored).filter((key) => waiting.has(key) || stays(key));
+    const sheets = chat ? all.filter((key) => !beside.has(key)) : all;
     const tasks = pending.filter((item) => isBoardItem(item.id));
     // over a chat, a request is drawn in it, where it was asked, and a question of a sheet is not
-    const others = pending.filter((item) => isActionable(item) && !isBoardItem(item.id) && (sheetOf(item) === null ? !chat : !sheets.includes(sheetOf(item)!)));
+    const others = pending.filter((item) => isActionable(item) && !isBoardItem(item.id) && (sheetOf(item) === null ? !chat : !all.includes(sheetOf(item)!)));
     const unseen = !chat && saysWaiting && pending.length === 0 && sheets.length === 0;
     if (sheets.length + tasks.length + others.length > 0 || unseen) waits = { page: !chat, full: begun?.full ?? !chat, offline, sheets, tasks, others, unseen };
   } else if (begun !== null) {
-    const sheets = lines(begun.sheets).filter((key) => stays(key) || (waiting.has(key) && (begun.full || at || typed.has(key))));
+    const sheets = lines(begun.sheets).filter((key) => !beside.has(key) && (stays(key) || (waiting.has(key) && (begun.full || at || typed.has(key)))));
     if (sheets.length > 0) waits = { page: false, full: begun.full, offline, sheets, tasks: [], others: [], unseen: false };
   }
   const joined = waits?.sheets.join('\n') ?? '';

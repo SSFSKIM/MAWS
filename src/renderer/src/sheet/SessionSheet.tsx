@@ -268,6 +268,9 @@ export function SessionSheet(props: SessionSheetProps) {
   const beside = stored?.beside ?? [];
   const nothing = beside.length === 0 && model.open.length === 0 && model.pending.length === 0 && model.hidden.length === 0 && withdrawn.length === 0;
 
+  // No question here takes an answer now: each has one under way
+  const idle = pressed !== null && takes.takes && unavailable === null && !retries && memory.parked == null && model.open.every((question) => question.queued !== undefined || standsOver(pressed.get(question.id)));
+
   const foot = (() => {
     if (unavailable !== null) return <p className="m-0 flex-1 text-ui-sm text-fg-muted">{unavailable}</p>;
     if (!takes.takes) return <p className="m-0 flex-1 text-ui-sm text-fg-muted" data-sheet-takes-none={takes.why}>{S.takesNone[takes.why](mac)}</p>;
@@ -417,7 +420,7 @@ export function SessionSheet(props: SessionSheetProps) {
       )}
       <div data-sheet-scroll="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{content}</div>
       {(!nothing || !takes.takes) && (
-        <div data-sheet-foot="" className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-bg p-3">
+        <div data-sheet-foot={idle ? 'idle' : ''} className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-bg p-3">
           {foot}
         </div>
       )}

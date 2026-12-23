@@ -41,7 +41,7 @@ import { useSessions } from '../../stores/sessions';
 import { selectSheetSessions, selectSheetSummary, useSheets } from '../../stores/sheet';
 import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { sheetKnownOf, useSheetKnown } from './known';
-import { showInMain } from './in-main';
+import { showInMain, useDrawnBeside } from './in-main';
 import { useSheetInView } from './in-view';
 import { drawsStored, storedOn, storedRecord, storedSummary, waitingOn } from './stored';
 import { shownSheet, useSessionSheet } from './use-session-sheet';
@@ -160,6 +160,7 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
   // Space), which the panel's `visible` does not see
   const inView = useShown() && visible;
   useSheetInView(sheet.shown === 'sheet' ? sheet.session : null, inView); // H8
+  useDrawnBeside(sheet.shown === 'sheet' && inView ? sheet.session : null); // H8
   const focus = useStore(state.focus);
   // An ask is handed to the sheet while the tab shows, and the sheet puts the keyboard on its card once the card is
   // listed. It is used for the tab's lifetime when the tab goes out of view, whether the body goes with it (another tab
