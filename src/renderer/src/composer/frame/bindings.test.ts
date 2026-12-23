@@ -5,7 +5,7 @@ import type { SetupIntentHook, SetupProject } from '../setup-intent';
 import { MESSAGE_HELD, STARTING } from '../submit/submit-state';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set';
 import { gitAnswerOf } from '../../sessions/branch-label';
-import { endedBindings, intentBindings, liveBindings, workspaceDirectoriesOf, type LiveReads } from './bindings';
+import { endedBindings, intentBindings, liveBindings, withLastRun, workspaceDirectoriesOf, type LiveReads } from './bindings';
 
 const APP = 'app-1';
 
@@ -338,6 +338,19 @@ describe('the model chip names the model and the effort the engine uses', () => 
     expect(liveBindings({ ...s, model: none }, record(APP, { model: none }), { modelNames: catalogue }).model).toMatchObject({ label: 'Model', requested: false });
     // a record with no process reads the same way: what it asked for, marked while its last run reported another
     expect(liveBindings(null, record(APP, { model: { requested: 'fable', resolved: 'claude-opus-5-5[1m]' } }), { modelNames: catalogue }).model).toMatchObject({ label: 'Fable 5.1', requested: true });
+  });
+
+  // A session a terminal ran and nothing runs now: its record names no model and no mode, its transcript does
+  it('what a session last ran names its chips where nothing nearer does, and never a model still being asked for', () => {
+    const last = { model: 'claude-opus-5-5[1m]', effort: 'medium' as const, mode: { value: 'plan' as const, at: '2026-12-01T10:00:00.000Z' }, at: '2026-12-01T10:00:00.000Z' };
+    const none = record(APP, { model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: null, effective: null, refusal: null } });
+    const atRest = withLastRun(liveBindings(null, none, { modelNames: catalogue }), last, catalogue);
+    expect(atRest.model).toMatchObject({ label: 'Opus 5.5 Medium', requested: false });
+    expect(atRest.mode).toMatchObject({ value: 'plan', reportedAt: Date.parse(last.at) });
+    expect(withLastRun(endedBindings(), last, []).model.label).toBe('Opus 5.5 Medium');
+    const asked = liveBindings(null, record(APP, { model: { requested: 'fable', resolved: 'claude-opus-5-5[1m]' } }), { modelNames: catalogue });
+    expect(withLastRun(asked, last, catalogue).model).toBe(asked.model);
+    expect(withLastRun(asked, null, catalogue)).toBe(asked);
   });
 
   // The review of S-chip: the chip reads the request the selector holds (widgets/model.ts), so a choice in flight and an

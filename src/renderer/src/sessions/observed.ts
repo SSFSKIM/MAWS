@@ -5,14 +5,16 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import type { Effort } from '@shared/engine/launch-spec';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { TRANSCRIPT_LAUNCH, type Fact, type ObservedContextUsage, type ObservedFactsAnswer, type ObservedPlugin, type ObservedPluginError, type ObservedPluginWarning } from '@shared/engine/observed-facts';
+import type { PermissionMode } from '@shared/graph/enums';
 import type { AppSessionId } from '@shared/graph/ids';
 import { formatAgo } from '@shared/app/date-format';
 import { ipc } from '../ipc/client';
 import { IpcCommandError } from '../ipc/query';
 import type { AcquireOutcome } from '@shared/sessions/setup';
-import { useLaneA } from '../stores/lane-a';
+import { laneARunningModel, plainModel, useLaneA, useLaneAContext, type LaneAContext } from '../stores/lane-a';
 import { useSessions } from '../stores/sessions';
 import { operationLine, useOperation } from '../widgets/operation'; // P2-A M3
 import { lineFailed, reloadSummary } from '../widgets/plugins/reload'; // P2-A M3: E8's reload line
@@ -63,6 +65,27 @@ export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: b
   return { facts: query.data ?? null, loading: query.isLoading, failed: query.isError };
 }
 
+// The model a session last ran, with its effort and when, where nothing nearer says it: no process of MAWS's runs it and
+// no bridge has named one. A record a terminal's session has holds none, or an earlier MAWS run's (`own`), which what its
+// transcript says is newer than. The one rule for every place that names the model a session is on (the composer's chip,
+// the Environment card), so none of them says less than another.
+export interface LastRun {
+  model: string;
+  effort: Effort | null;
+  mode: { value: PermissionMode; at: string } | null; // as its transcript says it
+  at: string;
+}
+export function lastRunOf(facts: ObservedFactsAnswer | null, own: string | null): LastRun | null {
+  const model = facts?.model ?? null;
+  if (model === null || (own !== null && model.launchId !== TRANSCRIPT_LAUNCH)) return null;
+  const mode = facts?.mode ?? null;
+  return { model: model.value, effort: facts?.effort?.value ?? null, mode: mode?.launchId === TRANSCRIPT_LAUNCH ? { value: mode.value, at: mode.at } : null, at: model.at };
+}
+export function useLastRun(appSessionId: AppSessionId, { enabled, own }: { enabled: boolean; own: string | null }): LastRun | null {
+  const { facts } = useObservedFacts(appSessionId, { enabled });
+  return useMemo(() => (enabled ? lastRunOf(facts, own) : null), [enabled, facts, own]);
+}
+
 // How full the context of a session no process of MAWS's runs was: the last reading kept of it, with when; else the
 // digest's sample (`sampled`), which carries no time. `window` null: not known, and the tokens stand alone. Null while a
 // live bridge drives the session, whose own word stands or nothing does (`useLaneAContext`), and for a conversation
@@ -83,6 +106,23 @@ export function useRestingContext(appSessionId: AppSessionId, { enabled, sampled
     const { totalTokens, ...window } = usage;
     return { totalTokens, window: window.maxTokens > 0 ? window : null, at: kept?.at ?? null };
   }, [enabled, bridged, facts, sampled]);
+}
+
+// How full the context of a session a bridge drives is: the bridge's own word (`useLaneAContext`), and where that gives the
+// tokens without the window, the window the session's machine worked out from the model and its settings
+// (`session.observedFacts`, src/engine-host/context-window.ts), while it is of the model that runs now and can hold them.
+export function useDrivenContext(appSessionId: AppSessionId): LaneAContext | null {
+  const said = useLaneAContext(appSessionId);
+  const running = useLaneA((s) => laneARunningModel(s, appSessionId));
+  const { facts } = useObservedFacts(appSessionId, { enabled: said !== null && said.window === null });
+  return useMemo(() => {
+    const kept = facts?.contextUsage?.value ?? null;
+    const model = facts?.model?.value ?? null;
+    if (said === null || said.window !== null || kept === null || model === null) return said;
+    if ((running !== null && plainModel(running) !== plainModel(model)) || kept.maxTokens === 0 || said.totalTokens > kept.maxTokens) return said;
+    const { maxTokens, autoCompactThreshold } = kept;
+    return { ...said, window: { percent: (said.totalTokens / maxTokens) * 100, maxTokens, autoCompactThreshold } };
+  }, [said, running, facts]);
 }
 
 export interface LoadedPlugins {

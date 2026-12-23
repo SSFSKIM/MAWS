@@ -1106,6 +1106,19 @@ describe('sending from the box', () => {
     };
     afterEach(() => resetLaneAStore());
 
+    // The Environment card names it the same way (panel/summary/Summary.test.tsx)
+    it('at rest names the model its transcript last asked for', async () => {
+      const at = new Date(Date.now() - 3_600_000).toISOString();
+      const fact = <T,>(value: T) => ({ value, at, launchId: 'transcript' });
+      live(A, { record: { holder: { kind: 'none' }, model: { requested: null, resolved: null }, effort: null } });
+      useSessions.setState({ engine: new Map() });
+      mount([{ index: 0, id: A }]);
+      expect(within(composerOf(0)).getByRole('button', { name: 'Model Model' }), 'nothing known yet').toBeTruthy();
+      await waitFor(() => expect(fake.invoked('session.observedFacts')).toEqual([{ appSessionId: A_ID }]));
+      await act(() => fake.reply('session.observedFacts', { version: 1, appSessionId: A_ID, engineSessionId: null, writtenAt: at, source: 'journal', launches: [], engineVersion: null, model: fact('claude-opus-5-6'), effort: fact('medium'), mode: null, outputStyle: null, plugins: null, contextUsage: null, complete: true }));
+      expect((await within(composerOf(0)).findByRole('button', { name: 'Model Opus 5.6 Medium' })).textContent).toBe('Opus 5.6Medium');
+    });
+
     it('reads Enter alone while its turn runs, and refuses ⌘Enter there with the sentence, the draft kept and nothing sent', async () => {
       terminalTurn(true);
       mount([{ index: 0, id: A }]);

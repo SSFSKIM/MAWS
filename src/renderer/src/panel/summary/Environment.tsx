@@ -9,7 +9,6 @@
 // "moved from <the launch folder's name>" sits directly under it. Every other row describes the checkout (`path`).
 import { EffortSchema } from '@shared/engine/launch-spec';
 import type { AppSessionId } from '@shared/graph/ids';
-import { TRANSCRIPT_LAUNCH } from '@shared/engine/observed-facts';
 import type { SessionRecord } from '@shared/graph/session';
 import { modelName } from '@shared/sessions/model-label';
 import type { WorkingFolder } from '@shared/sessions/working-folder';
@@ -20,7 +19,7 @@ import { useCommand } from '../../ipc/query';
 import { NOT_A_REPOSITORY } from '../../sessions/branch-label'; // C4's message (W9: one constant for every reader)
 import { GONE, type Gone } from '../../sessions/gone-folder';
 import { GonePulls, OfferButton } from '../../sessions/GoneFolder';
-import { FRESHNESS, useObservedFacts } from '../../sessions/observed';
+import { FRESHNESS, useLastRun } from '../../sessions/observed';
 import { useSessionControls } from '../../session/controls/controls-for';
 import { entryOf, useGit, type GitEntry } from '../../stores/git';
 import { useLaneAState } from '../../stores/lane-a';
@@ -109,13 +108,12 @@ function ModelLine({ record, directory }: { record: SessionRecord; directory: st
   const bridged = controls !== null && controls.turn() !== null;
   const driven = bridged ? (controls.bindings().model.name ?? null) : null; // null: not driven, or its bridge has not said yet
   // no process here and no bridge to ask: what the transcript last said, over the record of an earlier MAWS run
-  const { facts } = useObservedFacts(record.appId, { enabled: status?.process !== 'ready' && driven === null });
   const own = bridged ? null : (record.model.resolved ?? record.model.requested);
-  const last = driven === null && facts?.model && (own === null || facts.model.launchId === TRANSCRIPT_LAUNCH) ? facts.model : null;
-  const id = driven !== null ? (terminal?.override?.model ?? terminal?.model ?? null) : (last?.value ?? own);
-  const effort = last ? (facts?.effort?.value ?? null) : bridged ? null : (EffortSchema.safeParse(record.effort).data ?? null);
+  const last = useLastRun(record.appId, { enabled: status?.process !== 'ready' && driven === null, own });
+  const id = driven !== null ? (terminal?.override?.model ?? terminal?.model ?? null) : (last?.model ?? own);
+  const effort = last ? last.effort : bridged ? null : (EffortSchema.safeParse(record.effort).data ?? null);
   const named = driven ?? modelName(id, catalogue.data?.models ?? [], { effort, fast });
-  const tip = last ? `${last.value} · ${FRESHNESS.lastObserved(last.at)}` : id;
+  const tip = last ? `${last.model} · ${FRESHNESS.lastObserved(last.at)}` : id;
   return (
     <Tip content={tip} description={tip}>
       <span tabIndex={id ? 0 : undefined} className="block truncate rounded-sm text-fg-muted outline-accent focus-visible:outline-2">

@@ -26,6 +26,8 @@ import { workingBranch, workingFolder } from '@shared/sessions/working-folder'; 
 import { liveModeBinding, MODE_OPTIONS, MODE_REFUSAL_WORDS, type ModeBinding } from '../../statusline';
 import type { Availability } from '@shared/ipc/schema/session'; // P2-A
 import { acquireSession, refusalWords } from '../../sessions/acquire'; // P2-A
+import type { LastRun } from '../../sessions/observed';
+import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { availabilityRefusal } from '../../sessions/availability'; // P2-A
 import { locationPath, type HookResult, type ModelInfo, type SetupIntentHook, type SetupProject } from '../setup-intent';
 import { ENDED, MESSAGE_HELD, STARTING } from '../submit/submit-state';
@@ -265,6 +267,20 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
       },
     },
     tools: null, // board ticket 421: a started session keeps the set it started with (D1)
+  };
+}
+
+// A session's chips over what it last ran (`useLastRun`, ../../sessions/observed.ts), where neither its record nor its bridge
+// says: the model it is on, by the words the Environment card uses, and the mode it was in. A model still being asked for
+// keeps its own name. Only the words change: what a choice does is the port's.
+export function withLastRun(bindings: FrameBindings, last: LastRun | null, names: readonly ModelInfo[]): FrameBindings {
+  if (last === null) return bindings;
+  const { model, mode } = bindings;
+  const known = names.length > 0 ? names : model.options;
+  return {
+    ...bindings,
+    ...(!model.requested && { model: { ...model, ...modelWords(modelName(last.model, known, { effort: last.effort })) } }),
+    ...(last.mode !== null && mode.value === null && { mode: { ...mode, value: last.mode.value, unreported: false, reportedAt: Date.parse(last.mode.at), ...(mode.unreported && { disabled: LANE_A_WORDS.mode }) } }),
   };
 }
 

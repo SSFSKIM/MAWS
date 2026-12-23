@@ -78,7 +78,7 @@ import { workingFolder } from '@shared/sessions/working-folder';
 import { GONE, isFolderMissing, useGone } from '../sessions/gone-folder';
 import { OfferButton } from '../sessions/GoneFolder';
 import { ResubmitLine } from './InlineEdit'; // W3 (B6)
-import { endedBindings, intentBindings, workspaceDirectoriesOf, type FrameBindings } from './frame/bindings';
+import { endedBindings, intentBindings, withLastRun, workspaceDirectoriesOf, type FrameBindings } from './frame/bindings';
 import { ContextRing } from './frame/ContextRing';
 import { RunningMarkers } from './frame/RunningMarkers';
 import { Frame } from './frame/Frame';
@@ -298,7 +298,12 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   useEffect(() => {
     if (spawnsElsewhere) leftThisMachine(appSessionId, client);
   }, [spawnsElsewhere, appSessionId, client]);
-  const ownBindings: FrameBindings = setup ? intentBindings(setup, { starting }, startDefaults, tools) : controls ? controls.bindings() : endedBindings(heldWords(appSessionId));
+  const portBindings: FrameBindings = setup ? intentBindings(setup, { starting }, startDefaults, tools) : controls ? controls.bindings() : endedBindings(heldWords(appSessionId));
+  // Nobody here runs it, or its bridge has not said yet: what it last ran, as the Environment card names it
+  const bridged = !setup && (controls?.turn() ?? null) !== null;
+  const recorded = bridged ? null : (record?.model.resolved ?? record?.model.requested ?? null);
+  const lastRun = useLastRun(appSessionId, { enabled: !setup && !ready && !(bridged && portBindings.model.name !== null), own: recorded });
+  const ownBindings = reads.asked === null ? withLastRun(portBindings, lastRun, reads.modelNames ?? []) : portBindings;
   const bindings: FrameBindings = gone === null ? ownBindings : { ...ownBindings, location: { path: gone.path, branch: gone.branch, note: GONE.title(gone) } };
   // P5 O9 M5: a session another process runs and the port drives (lane A): its turn is that process's, and Send and Stop
   // go by the port's capabilities
