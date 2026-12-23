@@ -12,7 +12,8 @@
 // session it holds as one MAWS runs (targets.ts' `recordedPlacement`), and a terminal session's record is lane A's, so by
 // the placement alone its marks reached nobody. Only a device that places items by their session (`rl2.sheet` listed) is
 // sent a terminal session's: the app session the machine groups it under is in no listing, so to any other it stands on
-// no row.
+// no row. An app of before 2026-12-23 lists it and places questions alone so: until it is updated, its Dock counts such a
+// mark that no row shows (docs/tech-debt-tracker.md).
 import { isBoardItem } from '@shared/attention/board-item';
 import type { SessionRanks } from './authorize';
 import type { Placement } from './targets';

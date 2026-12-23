@@ -404,6 +404,19 @@ describe('a refusal is told once (section 4)', () => {
     expect(seconds()).toEqual([]);
   });
 
+  it.each<[string, () => void, () => void]>([
+    ['Settings', () => useLayout.getState().openSettings(), () => useLayout.getState().closeSettings()],
+    ['the Overview', () => useLayout.getState().setOverviewOpen(true), () => useLayout.getState().setOverviewOpen(false)],
+  ])('told by a notice over %s, which goes as that closes over the card', async (_what, cover, uncover) => {
+    await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
+    act(cover);
+    await changed({ machines: [mini({ presses: [pressAt(STALE)] })], untold: [untoldOf()] });
+    expect(toasts()).toHaveLength(1);
+    act(uncover);
+    expect(toasts()).toEqual([]);
+    expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
+  });
+
   it('this Mac’s own act that came second is still said at the list’s head, naming this Mac beside others', async () => {
     await opened(both());
     act(() => useTaskBoard.setState(({ memory }) => ({ memory: { ...memory, second: [{ task: 't7', state: 'done' }] } })));

@@ -325,6 +325,10 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
     useTaskBoard.subscribe((state, before) => {
       if (state.memory !== before.memory && copy.untold().some((act) => act.kind === TASK && !refused.has(act.press))) moved();
     }),
+    // Settings or the Overview closed over a card: what it says is on screen again
+    useLayout.subscribe((state, before) => {
+      if (state.settings !== before.settings || state.overviewOpen !== before.overviewOpen) moved();
+    }),
     useNotices.subscribe((state, before) => {
       if (before.toastHolds > 0 && state.toastHolds === 0) moved();
     }),
