@@ -20,6 +20,7 @@ import { mainInView, sessionOfSpace, sideInView, spaceKeys, toolRefs } from '../
 import { shortNames } from './pane-names';
 import { connectPanePlaces, takePlace, rememberPlace, resetPanePlaces, type PaneName } from './pane-places';
 import { panesClient, setPanesClient, usePaneRosters } from './pane-roster';
+import { siteKey } from './registry';
 import { useWaking } from './wake';
 import { markDropped, PLUGIN_PANE_TOOL, pluginPaneTool, type PluginPaneParams, type PluginPaneState } from './PaneTool';
 
@@ -85,7 +86,8 @@ const shownSeen = new Map<AppSessionId, string | null>(); // the pane each sessi
 
 // How long an engine just awake may take to open a pane that was at rest: the mods open theirs in turn as the session
 // starts, some a moment after it says it is ready, and a tab that went and came back would shut the sidebar under the
-// person's eyes. The tab waits at rest meanwhile.
+// person's eyes. The tab waits at rest meanwhile, and as long as a press in it waits for its pane (wake.ts), so that it goes
+// with the sentence that says so.
 export const PANES_BACK_MS = 3_000;
 const waits = new Map<AppSessionId, ReturnType<typeof setTimeout> | null>(); // null: that time is over
 function stillOpening(appSessionId: AppSessionId): boolean {
@@ -123,7 +125,7 @@ function reconcile(appSessionId: AppSessionId): void {
     // The engine has no such pane. One it never named since it started was at rest: it may only not be open yet, and if
     // the mod opens it later it takes this tab's place.
     const rested = pane !== null && !kept.has(pane.id) && !named.has(pane.id);
-    if (rested && (!awake || stillOpening(appSessionId))) continue;
+    if (rested && (!awake || stillOpening(appSessionId) || useWaking.getState().has(siteKey({ appSessionId, component: 'Pane', instanceId: pane.id })))) continue;
     if (state) markDropped(state, rested);
     else if (pane !== null) rememberPlace(appSessionId, pane, tab.id, rested); // never shown in this run, so nothing asks it
     if (shownSession() === appSessionId) void requestCloseTab(tab.id); // the keyboard, if it was in there, goes where a close puts it
@@ -243,8 +245,12 @@ export function connectPluginPanes(client: MawsBridge = ipc): () => void {
     pushed.set(id, (pushed.get(id) ?? 0) + 1);
     setRoster(id, latest);
   });
+  const offWaking = useWaking.subscribe(() => {
+    for (const id of usePaneRosters.getState().rosters.keys()) reconcile(id);
+  });
   return () => {
     disposed = true;
+    offWaking();
     offPlaces();
     offSessions();
     offLayout();

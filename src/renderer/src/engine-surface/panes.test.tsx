@@ -543,10 +543,10 @@ describe('a pane’s tab while its session rests', () => {
     held = roster([pane('two', 'Two')], 'two');
     push(fake, held, 6);
     attach();
-    await quiet();
+    await act(() => new Promise((resolve) => setTimeout(resolve, PANES_BACK_MS + 200)));
     expect(tabs()).toEqual([['Two', false], ['One', true]]);
-    act(() => useWaking.setState(new Set(), true));
-    await waitFor(() => expect(tabs()).toEqual([['Two', true]]), { timeout: PANES_BACK_MS + 2_000 }); // its mod did not open it again
+    act(() => useWaking.setState(new Set(), true)); // given up: its mod did not open it again
+    await waitFor(() => expect(tabs()).toEqual([['Two', true]]));
     push(fake, roster([pane('two', 'Two'), pane('one', 'One')], 'one'), 7);
     await waitFor(() => expect(tabs().find(([title]) => title === 'One')).toEqual(['One', true]));
   }, 15_000);
