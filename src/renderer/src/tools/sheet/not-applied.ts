@@ -21,13 +21,15 @@ import { isInView } from './in-view';
 import { forgetRefused, isKept, keepRefused, QUESTION, refusedPress } from './stored';
 import { openSheet } from './SheetTool';
 
-/** Why it was not applied, as a notice away from the sheet says it. `opened`: when this window began. */
-export function sendNotAppliedNotice(act: StoreUntold, opened: number, now: number): string {
+/** Why it was not applied, as a notice away from the sheet says it; null for one taken back, whose words return to their
+ * field and which there is nothing to say of. `opened`: when this window began. */
+export function sendNotAppliedNotice(act: StoreUntold, opened: number, now: number): string | null {
   const { standing, lines } = refusedPress(act);
   const at = Date.parse(act.at);
   const dated = at < opened;
   const title = act.title === '' ? 'A question' : act.title;
   const over = standing.state === 'answered' || standing.state === 'lost' ? endWords(standing, act.name) : undefined;
+  if (over === null) return null;
   const verdicts = 'verdicts' in standing ? standing.verdicts : {};
   const verdict = (lines ?? []).map((line) => (Object.hasOwn(verdicts, line.key) ? verdicts[line.key]!.verdict : null)).find((word) => word !== null && word !== 'applied' && word !== 'retracted');
   const what = typeof over === 'string'
@@ -94,13 +96,14 @@ export function connectSheetRefusals(deps: RefusalDeps = {}): () => void {
       const key = addressOf(act.machine as MachineRef, act.record);
       keepRefused(act);
       const mine = selectSheetMemory(useSheets.getState(), key).acts.some((sent) => act.lines.some((line) => line.key === sent.key));
-      // One this window did not send, of before it began: its words are nowhere but in main's file.
-      if (!mine && Date.parse(act.at) < opened) updateSheetMemory(key, (memory) => recallSend(memory, refusedPress(act).lines ?? [], Date.parse(act.at)));
-      if (!mine || !isInView(key)) {
+      // One this window did not send, or has forgotten: its words may be nowhere but in main's file.
+      if (!mine) updateSheetMemory(key, (memory) => recallSend(memory, refusedPress(act).lines ?? [], Date.parse(act.at)));
+      const text = sendNotAppliedNotice(act, opened, now());
+      if (text !== null && (!mine || !isInView(key))) {
         const id = `not-applied-${act.press}`;
         notices.add(id);
         const row = rowOf(act.machine as MachineRef, act.record);
-        useNotices.getState().toast({ id, level: 'warning', text: sendNotAppliedNotice(act, opened, now()), actions: row === null ? [] : [{ label: 'Open', run: () => open(act) }], dismissible: true, durationMs: Infinity });
+        useNotices.getState().toast({ id, level: 'warning', text, actions: row === null ? [] : [{ label: 'Open', run: () => open(act) }], dismissible: true, durationMs: Infinity });
       }
       otherMacs.told(act.press);
     }

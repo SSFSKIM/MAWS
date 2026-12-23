@@ -50,6 +50,6 @@ export function questionRead(session: string, { open = [], mark = markOf(3), app
   };
   QuestionBodySchema.parse(body);
   const notice = newest ?? questions.at(-1)?.id;
-  const envelope: StoreRead['envelope'] = { v: 1, kind: 'question', id: session, whose: { of: 'session', session: keeper, project: null, owners: [] }, lapses: null, bytes: [], ...(notice !== undefined && { notice: { id: notice, line: 'A question' } }) };
+  const envelope: StoreRead['envelope'] = { v: 1, kind: 'question', id: session, whose: { of: 'session', session: keeper, project: null, owners: ['0a1b2c3d4e5f60718293a4b5c6d7e8f9'] }, lapses: null, bytes: [], ...(notice !== undefined && { notice: { id: notice, line: 'A question' } }) };
   return { envelope, body: JSON.parse(JSON.stringify(body)) as StoreRead['body'], digest: recordDigest(envelope, body) };
 }

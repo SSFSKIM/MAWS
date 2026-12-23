@@ -128,7 +128,7 @@ describe('a question of a Mac that is offline', () => {
     useSessions.setState({ listed: new Map([[APP, { ...remoteRow(OTHER_MACHINE, APP, { title: 'Harbour import' }), appId: APP }]]) });
     await held([questionRead(S, { open: ['q1'], appSessionId: 'app-studio-1' })]);
     await main([asks], [{ session: S, row: APP }]);
-    render(<SessionCard target={{ id: APP, itemId: asks.id, requestId: asks.request.requestId } as never} paneIndex={null} onOpen={() => {}} />);
+    render(<SessionCard target={{ id: APP, itemId: asks.id, requestId: asks.request.requestId } as never} paneIndex={0} onOpen={() => {}} />);
     expect(cards()).toEqual(['q1']);
     await main([], [{ session: S, row: APP }]);
     expect(cards()).toEqual(['q1']);
@@ -215,7 +215,10 @@ describe('the sheet once its Mac is back', () => {
 });
 
 describe('a Send that was not applied is told once', () => {
-  const act1 = (over: Partial<StoreUntold> = {}): StoreUntold => ({ press: 'press-0001', machine: OTHER_MACHINE, name: 'studio', kind: 'question', record: S, title: 'Header q1', lines: [{ v: 1, key: 'line-0001-0001', kind: 'answer', id: 'q1', revision: 1, picks: ['Yes'], text: 'and soon', images: [], bound: { id: 'q1', revision: 1, digest: 'd'.repeat(64) } }] as never, at: ago(26 * 60 * MIN), fate: null, ...over });
+  const noon = new Date(NOW);
+  noon.setDate(noon.getDate() - 1);
+  const yesterday = new Date(noon.setHours(12, 0, 0, 0)).toISOString();
+  const act1 = (over: Partial<StoreUntold> = {}): StoreUntold => ({ press: 'press-0001', machine: OTHER_MACHINE, name: 'studio', kind: 'question', record: S, title: 'Header q1', lines: [{ v: 1, key: 'line-0001-0001', kind: 'answer', id: 'q1', revision: 1, picks: ['Yes'], text: 'and soon', images: [], bound: { id: 'q1', revision: 1, digest: 'd'.repeat(64) } }] as never, at: yesterday, fate: null, ...over });
   const toasts = () => useNotices.getState().notices.map(({ text }) => text);
 
   it('after a restart: a notice that opens the sheet, and the words back in their field', async () => {
@@ -231,6 +234,18 @@ describe('a Send that was not applied is told once', () => {
     await changed({ untold: [] });
     expect(memoryOf().drafts.get('q1')).toMatchObject({ picks: ['Yes'] });
     expect(toasts()).toHaveLength(1);
+  });
+
+  it('taken back a minute after its Mac came back, in a run of the app before this one: the words are in their field, and nothing is said', async () => {
+    const fate = { key: 'press-0001', state: 'answered' as const, at: ago(0), end: 'cancelled' as const };
+    await held([questionRead(S, { open: ['q1'] })], { machines: [machine([{ key: 'press-0001', record: S, recorded: ago(MIN), lines: null, standing: fate }])], untold: [act1({ fate })] });
+    expect(toasts()).toEqual([]);
+    expect(fake.invoked('org.store.told')).toEqual([{ press: 'press-0001' }]);
+    await main([asked('q1')], [{ session: S, row: ROW }]);
+    mountTool();
+    await settle();
+    expect(memoryOf().drafts.get('q1')).toMatchObject({ picks: ['Yes'], text: 'and soon' });
+    expect(memoryOf().acts).toEqual([]);
   });
 
   it('on a question answered there meanwhile, the note shows the answer that was sent', async () => {

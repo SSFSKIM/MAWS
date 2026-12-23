@@ -24,6 +24,9 @@ export interface SentAct {
   // H7: on a store's host, the press its host answered `recorded` or `unknown` with, until the host's presses show it:
   // its question waits meanwhile, so it is not sent again under a new key (`seenPresses` lets it go)
   press?: string;
+  // H8: it went through the store, so a sheet drawn from the Mac's link waits for it only where the store still shows its
+  // press: nothing the link says may ever name it
+  stored?: true;
   // H8: its line was first tried over a link whose answer never came, so it may be in the record already, or arrive there
   // later: a Take back of the press that carries it now must also withdraw the line itself
   tried?: true;
@@ -200,7 +203,9 @@ export function startSend(
   lines.forEach((line, i) => {
     const at = acts.findIndex((act) => act.key === line.key);
     if (at >= 0) {
-      acts[at] = { ...acts[at], state: 'sending', sentAt: now, ...(tried ? { tried: true as const } : {}) };
+      const was = { ...acts[at]! };
+      delete was.stored; // it goes by the road of this Send from now
+      acts[at] = { ...was, state: 'sending', sentAt: now, ...(tried ? { tried: true as const } : {}) };
       return;
     }
     const next = lines[i + 1];
@@ -228,7 +233,7 @@ export function settle(memory: SheetMemory, attempt: string, result: SheetPutRes
   if (held === null || held.attempt !== attempt || held.state !== 'sending') return memory;
   if (result.ok && press !== null) {
     const keys = new Set(held.lines.map((line) => line.key));
-    return { ...memory, sending: null, acts: memory.acts.map((act) => (keys.has(act.key) && act.state === 'sending' ? { ...act, press } : act)) };
+    return { ...memory, sending: null, acts: memory.acts.map((act) => (keys.has(act.key) && act.state === 'sending' ? { ...act, press, stored: true as const } : act)) };
   }
   if (result.ok) return { ...memory, sending: null };
   const keys = new Set(held.lines.map((line) => line.key));
@@ -485,7 +490,7 @@ export function recallSend(memory: SheetMemory, lines: readonly SheetLine[], sen
   const acts = lines.flatMap((line): SentAct[] => {
     if (line.kind === 'retract' || line.id === undefined || known.has(line.key) || memory.folded?.has(line.key)) return [];
     const draft = line.kind === 'answer' ? { revision: line.revision ?? 1, picks: line.picks ?? [], text: line.text ?? '', images: line.images ?? [] } : null;
-    return [{ key: line.key, kind: line.kind, id: line.id, draft, sentAt, state: 'sending', note: null }];
+    return [{ key: line.key, kind: line.kind, id: line.id, draft, sentAt, state: 'sending', note: null, stored: true }];
   });
   return acts.length === 0 ? memory : { ...memory, acts: [...memory.acts, ...acts] };
 }

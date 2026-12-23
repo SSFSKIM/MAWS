@@ -63,27 +63,42 @@ function pressesOf(all: readonly StorePress<SheetLine>[], machine: string, recor
   return [...mine.map((press) => (press.lines === null && lines.has(press.key) ? { ...press, lines: linesOf(lines.get(press.key)!) } : press)), ...kept.filter((act) => !held.has(act.press)).map(refusedPress)];
 }
 
+/** This member's presses of a record, as the window holds them, with its Mac's name. */
+type Presses = { name: string; presses: readonly StorePress<SheetLine>[] };
+/** What `make` gives, made anew only where one of `of` moved. */
+function kept<T>(of: readonly unknown[], cache: Map<string, { of: readonly unknown[]; value: T }>, key: string, make: () => T): T {
+  const held = cache.get(key);
+  if (held !== undefined && held.of.length === of.length && held.of.every((part, i) => part === of[i])) return held.value;
+  const value = make();
+  cache.set(key, { of, value });
+  return value;
+}
+const pressed = new Map<string, { of: readonly unknown[]; value: Presses }>();
 const made = new Map<string, { of: readonly unknown[]; value: Copied | null }>();
 
-/** The record of a sheet key at the hub; null where the copy has none this build reads whole. */
-export function copiedOf(key: string | null): Copied | null {
+/** The presses of a sheet key's record, whether the copy still has the record or not; null for a Mac the hub knows not. */
+function pressesNow(key: string | null): Presses | null {
   if (key === null || !isAddress(key)) return null;
   const machine = machineOf(key);
   const entry = otherMacs.machines().find((m) => m.ref === machine);
-  const read = otherMacs.records(machine, QUESTION).find((record: StoreRead) => record.envelope.id === bareOf(key));
-  if (entry === undefined || read === undefined) {
-    made.delete(key);
-    return null;
-  }
+  if (entry === undefined) return null;
   const all = sheetPresses(otherMacs, machine, 'maws');
-  const of = [entry, read, all, ...[...refused.values()].filter((act) => act.machine === machine && act.record === bareOf(key))];
-  const held = made.get(key);
-  if (held !== undefined && held.of.length === of.length && held.of.every((part, i) => part === of[i])) return held.value;
-  const presses = pressesOf(all, machine, bareOf(key));
-  const sheet = sheetOfRecord(read, presses);
-  const value = sheet?.is === 'sheet' ? { sheet, name: entry.name, copy: partCopyOf(entry, QUESTION), presses } : null;
-  made.set(key, { of, value });
-  return value;
+  const told = [...refused.values()].filter((act) => act.machine === machine && act.record === bareOf(key));
+  return kept([entry.name, all, ...told], pressed, key, () => ({ name: entry.name, presses: pressesOf(all, machine, bareOf(key)) }));
+}
+
+/** The record of a sheet key at the hub; null where the copy has none this build reads whole. */
+export function copiedOf(key: string | null): Copied | null {
+  const mine = pressesNow(key);
+  if (key === null || mine === null) return null;
+  const machine = machineOf(key);
+  const entry = otherMacs.machines().find((m) => m.ref === machine)!;
+  const read = otherMacs.records(machine, QUESTION).find((record: StoreRead) => record.envelope.id === bareOf(key));
+  if (read === undefined) return null;
+  return kept([entry, read, mine], made, key, () => {
+    const sheet = sheetOfRecord(read, mine.presses);
+    return sheet?.is === 'sheet' ? { sheet, name: entry.name, copy: partCopyOf(entry, QUESTION), presses: mine.presses } : null;
+  });
 }
 
 export const useCopied = (key: string | null): Copied | null => useSyncExternalStore(otherMacs.subscribe, () => copiedOf(key));
@@ -165,12 +180,12 @@ export function useStoreSheet(appSessionId: AppSessionId, key: string | null, li
  * copy lists, whose drafts are kept until the link has read the sheet again. */
 export function useCarried(key: string | null, memory: SheetMemory): { carried?: { presses: readonly StorePress<SheetLine>[]; mac: string }; elsewhere?: ReadonlySet<string> } {
   const copied = useCopied(key);
+  const all = useSyncExternalStore(otherMacs.subscribe, () => pressesNow(key));
   return useMemo(() => {
-    if (copied === null) return {};
     const mine = linesMine(memory);
-    const presses = copied.presses.filter((press) => press.lines?.some((line) => mine.has(line.key)) === true);
-    return { ...(presses.length > 0 && { carried: { presses, mac: copied.name } }), elsewhere: new Set(copied.sheet.model.open.map((question) => question.id)) };
-  }, [copied, memory]);
+    const presses = all === null ? [] : all.presses.filter((press) => press.lines?.some((line) => mine.has(line.key)) === true);
+    return { ...(presses.length > 0 && { carried: { presses, mac: all!.name } }), ...(copied !== null && { elsewhere: new Set(copied.sheet.model.open.map((question) => question.id)) }) };
+  }, [copied, all, memory]);
 }
 
 /** Whether the store draws a sheet of this session now, whatever its Mac's link serves. */

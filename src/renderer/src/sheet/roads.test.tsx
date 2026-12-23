@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/model';
 import { questionBody, sheetOfRecord } from '@shared/sheet/store';
 import type { QuestionDraft } from '@shared/sheet/words';
-import type { PartCopy } from '@shared/store-host/host';
+import type { PartCopy, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
 import { EMPTY_MEMORY, type SheetMemory } from './memory';
 import { SessionSheet } from './SessionSheet';
@@ -32,16 +32,16 @@ interface Scene {
   elsewhere?: ReadonlySet<string>;
 }
 const kept: { memory: SheetMemory } = { memory: EMPTY_MEMORY }; // as the surface last kept it
-function Window({ scene, door, host, memory: first }: { scene: Scene; door: RecordingHost; host: FixtureStoreSheetHost; memory: SheetMemory }) {
+function Window({ scene, door, host, presses, memory: first }: { scene: Scene; door: RecordingHost; host: FixtureStoreSheetHost; presses: readonly StorePress<SheetLine>[]; memory: SheetMemory }) {
   const [memory, setMemory] = useState(first);
   useEffect(() => {
     kept.memory = memory;
   }, [memory]);
   const common = { memory, onMemory: setMemory, live: null, elsewhere: scene.elsewhere };
-  if (scene.road === 'link') return <SessionSheet {...common} model={scene.link} host={door} carried={{ presses: host.fixture.presses, mac: STUDIO.name }} />;
-  const copied = sheetOfRecord(readOf(scene.copy), host.fixture.presses);
+  if (scene.road === 'link') return <SessionSheet {...common} model={scene.link} host={door} carried={{ presses, mac: STUDIO.name }} />;
+  const copied = sheetOfRecord(readOf(scene.copy), presses);
   if (copied?.is !== 'sheet') throw new Error('no sheet');
-  return <SessionSheet {...common} model={copied.model} shown={copied.shown} settling={copied.settling} presses={host.fixture.presses} host={host} machine={STUDIO} copy={COPY()} />;
+  return <SessionSheet {...common} model={copied.model} shown={copied.shown} settling={copied.settling} presses={presses} host={host} machine={STUDIO} copy={COPY()} />;
 }
 
 const pick = (question: SheetQuestion): QuestionDraft => ({ revision: question.revision, picks: [question.options[0]!.label], text: '', images: [] });
@@ -49,9 +49,10 @@ const drafted = (...questions: SheetQuestion[]): SheetMemory => ({ ...EMPTY_MEMO
 
 function mount(scene: Scene, options: { memory: SheetMemory; send?: (session: string, lines: SheetLine[]) => Promise<SheetPutResult>; host?: FixtureStoreSheetHost }) {
   let at = scene;
+  let erased = false;
   const door = fixtureHost({ send: options.send });
   const host = options.host ?? storeSheetHost({ by: 'maws' });
-  const surface = () => <Window scene={at} door={door} host={host} memory={options.memory} />;
+  const surface = () => <Window scene={at} door={door} host={host} presses={erased ? [] : host.fixture.presses} memory={options.memory} />;
   const view = render(surface());
   const settle = async () => {
     await act(async () => {});
@@ -62,6 +63,7 @@ function mount(scene: Scene, options: { memory: SheetMemory; send?: (session: st
     door,
     host,
     settle,
+    forget: () => void (erased = true),
     async to(next: Partial<Scene>) {
       at = { ...at, ...next };
       await settle();
@@ -206,6 +208,15 @@ describe('a Send begun by the store, once the sheet is the link’s again', () =
     expect(has(cardOf('q4'), SHEET_WORDS.takeBack)).toBe(false);
     await at.press(cardOf('q4'), SHEET_WORDS.sendAgain);
     expect(at.door.sent.map((entry) => entry.lines)).toEqual([at.host.pressed[0]!.lines]);
+  });
+
+  it('of which the hub says nothing more: the question can be answered over the link, its words in their field', async () => {
+    const at = mount({ ...both, road: 'store' }, { memory: drafted(CLASH), send: (_session, lines) => Promise.resolve(queuedResult(lines)) });
+    await at.press(document.body, 'Send 1 answer');
+    at.forget(); // signed out of the hub, or the press erased there
+    await at.to({ road: 'link' });
+    await at.press(document.body, 'Send 1 answer');
+    expect(at.door.sent[0]!.lines).toMatchObject([{ id: 'q4', picks: [CLASH.options[0]!.label] }]);
   });
 
   it('in the record: the link’s model draws it queued, once, and nothing is offered again', async () => {

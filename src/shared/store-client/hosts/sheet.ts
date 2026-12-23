@@ -25,7 +25,7 @@ export type SheetBy = ReturnType<typeof pressBy>;
 export type SheetHostDeps = {
   machine: string; // the machine's ref
   copy: Pick<StoreCopy, 'records' | 'presses'>;
-  acts: Pick<Pressing, 'press' | 'again' | 'cancelPress' | 'upload'>;
+  acts: Pick<Pressing, 'press' | 'again' | 'upload'> & { cancelPress(machine: string, key: string): Promise<unknown> };
   client: Pick<StoreClient, 'fileBytes'>;
   frames: Pick<SealedFrameHost, 'frame'>; // C9: an option's HTML preview runs on the frame host, as a task's block does
   by: SheetBy;

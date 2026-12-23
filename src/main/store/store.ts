@@ -370,7 +370,10 @@ class Run {
   }
 
   #end(act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): void {
-    const end = 'end' in fate && fate.end === 'cancelled' ? 'applied' : endOf(act, fate);
+    // An answer taken back holds words of the owner's, which go back to their field in a window: one that never held them
+    // (a restart since, or a press this app itself took back) is given them as it is given a refused one's, with no notice.
+    const words = act.kind === STORE_KINDS.question && questionsNamed(act.lines).size > 0;
+    const end = 'end' in fate && fate.end === 'cancelled' ? (words ? 'refused' : 'applied') : endOf(act, fate);
     if (end === 'open') return;
     if (end !== 'refused') return this.file.drop(act.press);
     this.#tell(act, fate);

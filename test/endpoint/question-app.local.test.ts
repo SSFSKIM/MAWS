@@ -144,7 +144,8 @@ function app(q: QuestionMachine) {
   };
   return {
     store, waits, host, sheet, offline, awake, answer,
-    ready: () => until(() => sheet(), 'the sheet in the app', 60_000),
+    // the hub's list of machines says that a new one serves the store at its next reading, after its first records may be here
+    ready: () => until(() => store.machines().some((m) => m.ref === machine) && sheet(), 'the sheet in the app', 60_000),
     /** A Send of the sheet as it is drawn; its press's key. */
     async send(...sent: SheetLine[]): Promise<string> {
       const pressed = await host.press(R, sent, sheet()!.shown);
