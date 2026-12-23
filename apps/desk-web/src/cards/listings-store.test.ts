@@ -91,6 +91,16 @@ describe('a listing', () => {
     await store.orgChanged();
     expect(keys()).toEqual([]);
   });
+
+  it('shows again at the revision it had, once the device is forgotten and paired again', async () => {
+    const listing = await listingOf(org.org, mini, 's1', 3);
+    await store.listing(listing);
+    store.clear();
+    expect(keys()).toEqual([]);
+    store.opened();
+    await store.page([listing], true);
+    expect(keys()).toEqual([`${mini.ref}/s1`]);
+  });
 });
 
 describe("a listing whose machine isn't resolved", () => {

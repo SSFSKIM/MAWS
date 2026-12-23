@@ -90,10 +90,12 @@ describe('the frames', () => {
     const first = await sealer.seal(Uint8Array.from([0]));
     now = REKEY_MS;
     const second = await sealer.seal(Uint8Array.from([0]));
-    expect([first[1], second[1]]).toEqual([0, 1]);
+    const third = await sealer.seal(Uint8Array.from([0]));
+    expect([first[1], second[1], third[1]]).toEqual([0, 1, 1]);
     const opener = new FrameOpener(keysOf(1));
     expect((await opener.open(first)).ok).toBe(true);
     expect((await opener.open(second)).ok).toBe(true);
+    expect((await opener.open(third)).ok).toBe(true); // the new epoch's key is kept, not only used once
   });
 });
 

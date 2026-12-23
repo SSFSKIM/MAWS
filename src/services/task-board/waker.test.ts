@@ -183,6 +183,18 @@ describe('a launch (C.d: the second predicate)', () => {
     waker.stop();
   });
 
+  it('a session the index did not hold yet is started once the index lists it', async () => {
+    const t = harness([waitingRow({ session: S1 })]);
+    const waker = t.start();
+    await settle(waker);
+    expect(t.count('acquire')).toBe(0);
+    t.fake.add(A, S1);
+    t.fake.change(A);
+    await settle(waker);
+    expect(t.fake.acquired.map((call) => call.appSessionId)).toEqual([A]);
+    waker.stop();
+  });
+
   it('a record whose holder is not none starts nothing, and joins no preflight: its process leaving starts it', async () => {
     const t = harness([waitingRow({ session: S1 })]);
     t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });

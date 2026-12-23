@@ -21,9 +21,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { FakeEndpoint } from '../fake-machine/endpoint';
 import { enrollDelegated, enrollV2, retirement, type DelegationKey, type V2Machine } from '../fake-machine/org';
+import { RelayApp } from '../fake-machine/relay-app';
 import { delegationFor, encodeEnrollmentCodeV2 } from '../src/protocol/identity';
 import { provisioningKey } from './support/clients';
-import { ADMIN, ORG, startLocalHub, type LocalHub } from './support/local';
+import { ADMIN, credentials, ORG, startLocalHub, type LocalHub } from './support/local';
 import { genesis, newDevice, next, signedBy, type TestDevice } from './support/org';
 
 let hub: LocalHub;
@@ -204,6 +205,11 @@ describe('desk-hub Phase 3 peer presence, certs push, rollout negotiation, and b
     const fromLease = epA.frames.length;
     const dBExpired = (await epA.next((f) => f.t === 'machines' && (f.machine as MachinePresence).ref === macB.ref && (f.machine as MachinePresence).online === false, 'B lease expiry', fromLease, 6000)) as unknown as { rev: number; machine: MachinePresence };
     expect(dBExpired.rev).toBeGreaterThan(dBReset.rev);
+    // Its own object let it go too (the presence above can be the Registry's sweep): an app's channel is refused, not left to hang.
+    const app = await RelayApp.open(hub.url, macB.ref, credentials(ADMIN));
+    const channel = await app.openChannel();
+    expect(await app.until(() => app.closes.find((c) => c.channel === channel), 'the refusal', 3000)).toMatchObject({ reason: 'endpoint-gone' });
+    app.close();
 
     await hub.timing(`ref:${macB.ref}`, { heartbeatMs: 15_000, leaseMs: 60_000, graceMs: 60_000 });
     await epB2.close();
