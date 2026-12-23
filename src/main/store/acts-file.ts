@@ -13,8 +13,10 @@ import type { OrgFiles } from '../org/files';
 
 export const STORE_ACTS_FILE = 'store-acts.json';
 
-/** One act: its press's key, the Mac and its name, the record and its title, the lines (the act and the note), when. */
-export type KeptAct = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string };
+/** One act: its press's key, the Mac and its name, the record and its title, the lines (the act and the note), when; `back`,
+ * while it is being taken back on this device, to which its words then return: an act the file `held`, or one `added` for
+ * that alone, pressed elsewhere or before a sign-out. */
+export type KeptAct = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string; back?: 'held' | 'added' };
 export type ActsOwner = { org: string; member: string; device: string };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -28,6 +30,7 @@ const isKept = (value: unknown): value is KeptAct =>
   isText(value.record) &&
   typeof value.title === 'string' &&
   isPressLines(value.lines) &&
+  (value.back === undefined || value.back === 'held' || value.back === 'added') &&
   isText(value.at) &&
   !Number.isNaN(Date.parse(value.at));
 
@@ -102,6 +105,32 @@ export class ActsFile {
     if (this.#erased) throw new Error('the session ended');
   }
 
+  /** Marks an act the file holds as being taken back here; resolved once that is on the disk, and rejected, with no mark
+   * made, where it cannot be. */
+  async takingBack(press: string): Promise<void> {
+    const act = this.#acts.get(press);
+    if (act === undefined) return;
+    const next: KeptAct = { ...act, back: act.back ?? 'held' };
+    this.#acts.set(press, next);
+    try {
+      await this.#write();
+    } catch (error) {
+      if (this.#acts.get(press) === next) this.#acts.set(press, act);
+      throw error;
+    }
+  }
+
+  /** The act was not taken back: the mark goes, and with it an act kept for that alone. */
+  notTakenBack(press: string): void {
+    const act = this.#acts.get(press);
+    if (act?.back === undefined) return;
+    if (act.back === 'added') return this.drop(press);
+    const next = { ...act };
+    delete next.back;
+    this.#acts.set(press, next);
+    this.#later();
+  }
+
   /** Forgets an act that is settled. One that could not be erased from the disk is judged again at the next start. */
   drop(press: string): void {
     if (this.#acts.delete(press)) this.#later();
@@ -110,6 +139,18 @@ export class ActsFile {
   /** The kinds `machine` said last that it sends; null where it was never heard over the link. */
   kinds(machine: string): readonly string[] | null {
     return this.#kinds.get(machine) ?? null;
+  }
+
+  /** Every kind some Mac said last that it sends. */
+  said(): string[] {
+    return [...new Set([...this.#kinds.values()].flat())].sort();
+  }
+
+  /** Forgets the last word of every Mac but those `named`: one that left the org sends nothing any more. */
+  only(named: ReadonlySet<string>): void {
+    const gone = [...this.#kinds.keys()].filter((machine) => !named.has(machine));
+    for (const machine of gone) this.#kinds.delete(machine);
+    if (gone.length > 0) this.#later();
   }
 
   heard(machine: string, kinds: readonly string[]): void {

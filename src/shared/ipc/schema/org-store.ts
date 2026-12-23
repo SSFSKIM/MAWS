@@ -47,7 +47,7 @@ export const commands = {
   'org.store.again': { input: z.strictObject({ press: Name }), output: z.void(), owner: 'main' }, // one of unknown arrival, the same bytes again
   'org.store.cancel': { input: z.strictObject({ machine: Name, press: Name }), output: z.void(), owner: 'main' }, // Take back
   'org.store.file': { input: z.strictObject({ machine: Name, kind: Name, record: Name, sha256: Sha256, offset: z.number().int().min(0) }), output: StorePageSchema, owner: 'main' },
-  'org.store.told': { input: z.strictObject({ press: Name }), output: z.void(), owner: 'main' }, // the window has shown that this act was not applied
+  'org.store.told': { input: z.strictObject({ press: Name }), output: z.boolean(), owner: 'main' }, // the window has shown what became of this act, or put its note back; false where another had
 } as const satisfies Record<`org.store.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

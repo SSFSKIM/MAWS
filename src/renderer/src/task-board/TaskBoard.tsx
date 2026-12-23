@@ -56,11 +56,11 @@ import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { StoreBoardHost, TaskBoardHost } from './host';
 import { appliedInCopy, drawnPress } from './press-words';
-import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, settlePress, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
-import type { BoardPart, BoardPartsProps, BoardStub, TaskRef } from './parts';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, dayBack, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, settlePress, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
+import { keyRef, type BoardPart, type BoardPartsProps, type BoardStub, type TaskRef } from './parts';
 import { NOTE_MAX, StubCard, TaskCard, type Deferral, type TaskAct } from './TaskCard';
 import { behindOf, Reading, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart, type RowFlag, FLAG_RANK } from './TaskList';
-import { cutTo, fullOf } from './words';
+import { cutTo } from './words';
 
 export const BOARD_WIDE_PX = 900; // K1: the board's own width at which the card stands beside the list
 
@@ -147,19 +147,21 @@ function partCannot(machine: StoreMachine | null, copy: PartCopy | null): string
 export function TaskBoard(props: TaskBoardProps) {
   const many = props.parts !== undefined;
   const { view, onView, memory, onMemory, onClosedShown } = props;
+  const hub = many ? (props.hub ?? null) : null;
   const parts: readonly Part[] = many
     ? props.parts.map((part) => ({ ...part, trouble: part.trouble ?? null, closedTrouble: part.closedTrouble ?? null, unread: part.unread ?? 0 }))
     : [{ machine: null, board: props.board, trouble: props.trouble ?? null, closed: props.closed, closedTrouble: props.closedTrouble ?? null, card: props.card, stubs: NO_STUBS, unread: 0, host: props.host, presses: NO_PRESSES, copy: null, pairing: props.pairing }];
   // a task's key, and the task it names (S3): on a board of one, its id
-  const chosen = many ? (props.chosen === null ? null : taskKey(props.chosen.machine, props.chosen.task)) : props.chosen;
-  const refOf = (key: string): TaskRef => ({ machine: refOfKey(key).machine ?? '', task: refOfKey(key).task });
+  const home = parts.find((part) => part.home === true)?.machine?.ref ?? null; // H8: the part whose tasks are keyed by their ids alone
+  const chosen = many ? (props.chosen === null ? null : taskKey(props.chosen.machine === home ? null : props.chosen.machine, props.chosen.task)) : props.chosen;
+  const refOf = (key: string): TaskRef => ({ machine: refOfKey(key).machine ?? home ?? '', task: refOfKey(key).task });
   const onChoose = (key: string | null) => (many ? props.onChoose(key === null ? null : refOf(key)) : props.onChoose(key));
   const onActed = (key: string) => (many ? props.onActed?.(refOf(key)) : props.onActed?.(key));
   const parentHref = props.hrefOf;
   const hrefOf = parentHref === undefined ? undefined : many ? (key: string) => (parentHref as (task: TaskRef) => string)(refOf(key)) : (parentHref as (task: string) => string);
   const partOf = (key: string): Part | undefined => {
     const { machine } = refOfKey(key);
-    return many ? parts.find((part) => part.machine?.ref === machine) : parts[0];
+    return many ? parts.find((part) => keyRef(part) === machine) : parts[0];
   };
   const idOf = (key: string) => refOfKey(key).task;
 
@@ -308,14 +310,15 @@ export function TaskBoard(props: TaskBoardProps) {
 
   // H7's M3: a line pressed at a store's hub. Recorded, or of unknown arrival, the pending act ends and what the line
   // carried leaves the field (the press is the part's from then on); refused at the hub's intake (`no`), it is a door's
-  // call refused whole: the pending act ends, the field is as it was, and the hub's words are the task's trouble
+  // call refused whole: the pending act ends, the field is as it was, a deferral's day goes back to its menu, and the
+  // hub's words are the task's trouble
   async function sendPress(key: string, part: Part, host: StoreBoardHost, line: BoardActLine): Promise<void> {
     const pairedAt = epoch(part);
     const sent = await host.press(line);
     if (epoch(part) !== pairedAt) return; // the memory the line was pressed in is let go
     if (sent.sent !== 'no') return onMemory((current) => recorded(current, line.key, key));
     const result: BoardActResult = { ok: false, why: 'refused', message: sent.message };
-    onMemory((current) => actTrouble(answered(current, line.key, result, key), line, result, false, key));
+    onMemory((current) => dayBack(actTrouble(answered(current, line.key, result, key), line, result, false, key), key, line));
   }
 
   function act(key: string, task: BoardTask, kind: TaskAct, deferral?: Deferral, names = false): void {
@@ -500,6 +503,7 @@ export function TaskBoard(props: TaskBoardProps) {
   };
   const listParts: ListPart[] = parts.map((part) => ({
     machine: part.machine,
+    home: part.home,
     board: seenOff(part),
     trouble: part.trouble,
     closed: part.closed,
@@ -510,11 +514,12 @@ export function TaskBoard(props: TaskBoardProps) {
     awaiting: part.presses.length === 0 || !part.board?.ok ? new Map() : awaiting(part.presses, part.board.board.tasks),
     flags: flagsOf(part),
   }));
-  // KS3: a part's line under a card's head, where its copy is behind
+  // KS3: a part's line under a card's head, where its copy is behind, or (H8) the hub cannot be used
   const behindOfPart = (part: Part) => {
     const { machine, copy } = part;
-    if (machine === null || copy === null || copy.gone || !copyBehind(copy, now)) return null;
-    return copy.listed === null ? { text: W.noCopy(machine.name) } : { text: behindOf(machine.name, copy.listed, now), exact: fullOf(copy.listed) };
+    if (machine === null || copy === null || copy.gone) return null;
+    if (hub !== null) return { text: hub.card };
+    return copyBehind(copy, now) ? behindOf(machine.name, copy, now, 'card') : null;
   };
 
   const cardView = () => {
@@ -552,6 +557,7 @@ export function TaskBoard(props: TaskBoardProps) {
           updated={task.updated || kept.seen !== null}
           since={kept.seen !== null ? (seenFrom[key] ?? task.seenSeq) : task.seenSeq}
           cannot={cannot}
+          paused={isStore(host) ? (hub?.acts ?? null) : null}
           trouble={failed !== null && !failed.cannot ? failed.message : null}
           unanswered={failed === null || !failed.answered}
           canReopen={host.takesReopen}
@@ -595,6 +601,7 @@ export function TaskBoard(props: TaskBoardProps) {
       chosen={chosen}
       onRow={chooseRow}
       hrefOf={hrefOf}
+      hubLine={hub?.list ?? null}
       second={memory.second}
       onCloseNote={(key) => onMemory((current) => ({ ...current, second: current.second.filter((note) => note.task !== key) }))}
       now={now}

@@ -11,9 +11,10 @@ import type { PressFate } from 'org-protocol';
 /** A machine as a surface of several names it: `ref` is the store's and the addresses' name for it (Z8); `name` is what a person reads. */
 export type StoreMachine = { ref: string; name: string };
 
-/** Where one press stands, as a card draws it: the hub's three states (Z2) with its answer (Z3), and one the surface
- *  alone knows. `unknown`: sent with no answer, and not found by its key (Z2); never drawn as not sent. */
-export type PressStanding = { state: 'unknown' } | { state: 'waiting' } | { state: 'handed' } | Extract<PressFate, { state: 'answered' }>;
+/** Where one press stands, as a card draws it: the hub's three states (Z2) with its answer (Z3), and two the surface
+ *  alone knows. `unknown`: sent with no answer, and not found by its key (Z2); never drawn as not sent. `lost`: an act the
+ *  surface kept, which the hub knows nothing of and will not take any more (H8's section 4), so it was not applied. */
+export type PressStanding = { state: 'unknown' } | { state: 'lost' } | { state: 'waiting' } | { state: 'handed' } | Extract<PressFate, { state: 'answered' }>;
 
 /** One press of the member's on a record of the part. `Line` is the unit's own line: `BoardActLine`, `SheetLine`. */
 export type StorePress<Line> = {
@@ -42,15 +43,21 @@ export type PartCopy = {
   on: boolean; // the kind is on at the machine
   readOnly: boolean;
   set: number | null; // the version of the kind's published set the machine's door takes; null: not known
+  /** Whether the machine can be reached now, where the surface has a link of its own to it (H8's section 5): true, or since
+   *  when it cannot (null where that is not known), which is how old its tasks are said to be. Absent: the surface cannot
+   *  tell, and `heard` decides. */
+  reachable?: true | { since: string | null };
 };
 
 /** S9: how long a machine may make no store call before its part says how old its copy is. The bound Fleet Web's shell
  *  draws a quiet machine by, so the list and the shell never disagree on one page. */
 export const COPY_BEHIND_MS = 10 * 60_000;
 
-/** S9: whether a part's copy is drawn as behind: its machine's last store call (`heard`) is more than COPY_BEHIND_MS
+/** S9: whether a part's copy is drawn as behind: its machine cannot be reached, where the surface knows (`reachable`);
+ *  elsewhere its machine's last store call (`heard`) is more than COPY_BEHIND_MS
  *  before `now`, or it was never heard from. Never by the copy's own time: a machine sends a list only when something
  *  changed, so an untouched board on a Mac that is awake has an old `listed`. */
-export function copyBehind(copy: Pick<PartCopy, 'heard'>, now: number): boolean {
+export function copyBehind(copy: Pick<PartCopy, 'heard' | 'reachable'>, now: number): boolean {
+  if (copy.reachable !== undefined) return copy.reachable !== true;
   return copy.heard === null || now - Date.parse(copy.heard) > COPY_BEHIND_MS;
 }
