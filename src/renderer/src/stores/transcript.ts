@@ -10,7 +10,7 @@ import { turnActivity, type TurnActivity } from '../transcript/model/activity';
 import { expandedTurnRows, rowsOf, turnRows } from '../transcript/model/derive';
 import { aloneInRun, disclosureKeyOf, runOfOneId } from '../transcript/model/groups'; // board ticket 852
 import { marksOfText } from '../transcript/model/owner-marks';
-import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
+import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
 import { applyEvents, createState, RECEIPT_APPLIED, withAgents, withReaderState, withUi, type AgentLookup, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi } from '../transcript/model/reduce';
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
 import { attachSource, type Attachment } from '../transcript/source/hydrate';
@@ -360,15 +360,39 @@ interface Attached {
   holding: (() => void) | null; // while they are held: looks again whether the wait is over
 }
 
-// A key shown again whose newest window is a resumed session's few rows since its launch (ipc.ts's seam): the rows drawn
+// Ticket 1247: a key shown again whose newest window is a resumed session’s few rows since its launch (ipc.ts’s seam): the rows drawn
 // before stay while the page before the launch is read, and both are installed as one. An idle session's wait at most
 // RETURN_HOLD_MS, over which nothing changes on screen but what happened while the reader was away; a session with a turn
 // running, at the return or from any moment of the wait, RUNNING_HOLD_MS, about as long as a page takes when the host has
 // the transcript at hand. Past either, or when the page fails, the window is installed alone and the page joins later.
 export const RETURN_HOLD_MS = 1_000;
 export const RUNNING_HOLD_MS = 200;
-// Rows enough to fill any pane by themselves: a window of so many shows the same end with or without its older history
+// Drawn rows enough to fill any pane by themselves: a window of so many shows the same end with or without its older history
 const FILLS_A_PANE = 60;
+
+/**
+ * Whether the state's rows fill any pane as its view draws them: the store's own, or, while MAWS draws the to-human view,
+ * their mirror (`mirrorRows`), where a stretch of work is one line however long it is. False where a mod draws the view:
+ * its lines are the mod's to count. Read from the newest turn back, no further than it takes: a long window's older turns
+ * are derived once, as the state is installed, and not here as well.
+ */
+function fillsAPane(state: TranscriptState): boolean {
+  if (state.ui.modDraws === true && state.ui.noTurnFold === true) return false;
+  const mirrored = mirrorsView(state.ui);
+  const newest: Row[][] = []; // each turn's rows, the newest turn's first
+  let held = 0;
+  let enough = FILLS_A_PANE; // the store's rows at which the count is (next) taken; the mirror's is over all of them, so not at each turn
+  const filled = () => (mirrored ? mirrorRows([...newest].reverse().flat(), state.ui, liveMarkedRowIds(state)).length : held) >= FILLS_A_PANE;
+  for (const id of state.order.toReversed()) {
+    const rows = turnRows(state, id) ?? [];
+    newest.push(rows);
+    held += rows.length;
+    if (held < enough) continue;
+    if (filled()) return true;
+    enough = held * 2;
+  }
+  return filled();
+}
 
 export function createTranscriptStore() {
   const attachments = new Map<string, Attached>();
@@ -428,13 +452,13 @@ export function createTranscriptStore() {
       const current = () => attachments.get(key) === attached && attached.attachment === attachment;
       // Whether the staged state would take rows away that older history the source has not answered yet brings back: it
       // starts after the oldest turn drawn (a turn's id is its prompt's, whichever form its events come in), and what it
-      // does hold leaves the pane short
+      // does hold leaves the pane short in the view the reader has now
       const reachesLess = (next: TranscriptState): boolean => {
         const drawn = entry(key);
         if (drawn === undefined || drawn.rows.length === 0 || !(attached.source.older?.state.getState().more ?? false)) return false;
         const oldest = drawn.state.order[0];
         if (oldest !== undefined && next.order.includes(oldest)) return false;
-        return rowsOf(next).length < Math.min(drawn.rows.length, FILLS_A_PANE);
+        return !fillsAPane({ ...next, ui: drawn.state.ui });
       };
       // Asks for the older page and settles when the wait is over: the page came (its rebuild hydrates the key again and
       // this hydration is no longer the current one), it failed, or the bound is past.

@@ -801,6 +801,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
       // A rebuild (an older page joined the history) answers the pager's history; any other snapshot asks the host.
       let events = pager.takeRebuilt();
       if (events === null) {
+        pager.asking();
         stale = false; // this read follows the transcript again
         tooLarge.delete('newest');
         // the UX wave, U9 (M5, the ticket on history read after a link's return): another machine's history is read once main settled that machine's generation, or
@@ -1091,6 +1092,7 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
       // A rebuild (an older page joined the disk history) answers the pager's history.
       const rebuilt = pager.takeRebuilt();
       if (rebuilt !== null) return rebuilt;
+      pager.asking();
       const attached = [...subscribers];
       const detached = () => attached.length > 0 && attached.every((subscriber) => !subscribers.has(subscriber));
       const revision = lifecycleRevision;

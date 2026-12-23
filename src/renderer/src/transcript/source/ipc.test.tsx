@@ -2624,7 +2624,7 @@ describe('ipcSource over a long transcript\'s window', () => {
 
 // A resumed session's stream is one launch's: its newest window holds that launch alone, however little it did, and a
 // cursor for the transcript before it. Shown again, the key keeps the rows it drew until the page before the launch is in
-// too, so a return never empties the transcript on its way back to what it showed.
+// too, so a return never empties the transcript on its way back to what it showed (ticket 1247).
 describe('a return to a session whose newest window is a launch’s few rows', () => {
   const SEAM = 'history-seam:last' as EventId;
   const turnsOf = (from: number, to: number) => {
@@ -2837,6 +2837,79 @@ describe('a return to a session whose newest window is a launch’s few rows', (
     expect(entry().phase).toBe('live');
     expect(shown()).toEqual(whole(live(turnsOf(9, 40))));
     expect(fake.calls).toHaveLength(3);
+    store().detach(APP);
+  });
+
+  // One long turn of a launch: more rows than any pane holds, drawn as a prompt and a record line in the to-human view
+  const longTurn = () => {
+    const b = builder();
+    b.turn('u9', 'Look at everything');
+    for (let i = 0; i < 90; i += 1) {
+      b.text(`w${i}`, 0, `Looking at part ${i}`);
+      b.toolUse(`t${i}`, 'Bash', { command: `ls ${i}` });
+      b.result(`t${i}`, 'ok');
+    }
+    return live(b.events);
+  };
+  const spoken = () => {
+    const events = turnsOf(1, 8);
+    return disk(events.map((event) => (event.kind === 'assistant.block.complete' && event.messageUuid === uuid('m1-u0') ? ({ ...event, block: { type: 'text', text: '<message>Three files.</message>' } } as SessionEvent) : event)));
+  };
+
+  it.each([
+    { name: 'the to-human view, which draws a launch’s one long turn in a few lines', view: { lane: true } },
+    { name: 'a view a mod draws, whose lines are not MAWS’s to count', view: { lane: false, modDraws: true } },
+  ])('$name: the rows drawn stay as well', async ({ view }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const fake = fakeClient();
+    const source = ipcSourceOver(fake.client, APP);
+    const attached = store().attach(APP, source);
+    fake.calls[0]!.answer(answer(spoken()));
+    await attached;
+    store().setToHumanView(APP, { tailMessage: false, ...view });
+    expect(entry().state.ui.noTurnFold).toBe(true);
+    store().detach(APP);
+    const before = entry().rows;
+    void store().attach(APP, source);
+    fake.calls[1]!.answer(answer(longTurn(), SEAM));
+    await settle();
+    expect(entry().rows).toBe(before);
+    fake.calls[2]!.answer(answer(spoken()));
+    await settle();
+    expect(entry().phase).toBe('live');
+    expect(entry().state.order).toHaveLength(9);
+    expect(entry().rows.length).toBeGreaterThan(90);
+    store().detach(APP);
+  });
+
+  it('the same long turn in the transcript itself fills a pane, so it is installed at once', async () => {
+    const { fake, source } = await left();
+    void store().attach(APP, source);
+    fake.calls[2]!.answer(answer(longTurn(), SEAM));
+    await settle();
+    expect(entry()).toMatchObject({ phase: 'live', working: true });
+    expect(fake.calls).toHaveLength(3);
+    store().detach(APP);
+  });
+
+  it('a page asked before the reader left and answered as they come back does not stand in for the read', async () => {
+    const { fake, source } = await left();
+    void store().attach(APP, source);
+    fake.calls[2]!.answer(answer(journal, SEAM));
+    await settle(); // the page before the launch is out (calls[3])
+    store().detach(APP);
+    void store().attach(APP, source); // turn 10 ran while nothing was subscribed
+    fake.calls[3]!.answer(answer(history));
+    await settle();
+    expect(entry().phase).toBe('hydrating');
+    const more = live(turnsOf(9, 10));
+    fake.calls[4]!.answer(answer(more, SEAM));
+    await settle();
+    fake.calls[5]!.answer(answer(history));
+    await settle();
+    expect(entry().phase).toBe('live');
+    expect(shown()).toEqual(whole(history, more));
     store().detach(APP);
   });
 
