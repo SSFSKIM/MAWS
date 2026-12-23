@@ -85,6 +85,11 @@ describe('why a call failed', () => {
     ["make: *** No rule to make target 'seed'.  Stop.", "No rule to make target 'seed'"],
     ['The importer stopped at row 4', 'The importer stopped at row 4'],
   ])('%#', (text, reason) => expect(reasonOf(text)).toBe(reason));
+  it('reads a line of a megabyte at once', () => {
+    const from = performance.now();
+    expect(reasonOf(`${'a'.repeat(1_000_000)}\nerror: the bundle is too large`)).toBe('the bundle is too large');
+    expect(performance.now() - from).toBeLessThan(2000);
+  });
   it('says nothing for a text that says nothing', () => {
     expect(reasonOf('Exit code 1\n\n---')).toBeNull();
     expect(reasonOf('rows 1 to 40\nrows 41 to 80\nrows 81 to 120')).toBeNull();
@@ -118,6 +123,7 @@ describe('a shell call', () => {
     expect(readShell('git log --format=%h | head -1', 'Exit code 141\n3f2a9c1', true)).toEqual({ fine: true });
     expect(readShell('npm run seed; grep -c dates out.txt', 'Exit code 1\n0', true)).toEqual({ fine: true, hidden: true });
     expect(readShell('npm run typecheck | tail -3; grep x out.txt', 'Exit code 1\na.ts(1,2): error TS2322: Type "x" is not assignable.', true).reason).toBe('Type "x" is not assignable');
+    expect(readShell('uname -a; ls exports', 'Exit code 1\nstudio\nls: exports: No such file or directory', true)).toEqual({ fine: true });
     expect(readShell('npm run seed', 'Exit code 3\nrow 1 of 40\nrow 2 of 40', true)).toEqual({ reason: 'ended with code 3' });
   });
   it('counts no tests of a log it only reads, and says where it cannot tell how a check went', () => {

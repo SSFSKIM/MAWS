@@ -22,6 +22,7 @@ export interface Outcome {
 }
 export interface Reading extends Outcome { reason?: string /* why it failed, whatever its exit code said */ }
 
+const LINE_READ = 400; // a line is read this far: one of a minified file runs to megabytes, and the patterns below walk it more than once
 const REASON_COLUMNS = 140;
 const cut = (text: string) => (text.length > REASON_COLUMNS ? `${text.slice(0, REASON_COLUMNS - 1).trimEnd()}…` : text);
 const EMPTY = /^[\s\p{P}\p{S}]*$/u;
@@ -72,7 +73,7 @@ export function reasonOf(text: string): string | null {
     } catch { /* not JSON: read as text */ }
   }
   const all = plain.split(/\r?\n/);
-  const lines = (all.length > 1200 ? [...all.slice(0, 200), ...all.slice(-1000)] : all).map((line) => line.trim()).filter((line) => !EMPTY.test(line) && !NOISE.some((noise) => noise.test(line)));
+  const lines = (all.length > 1200 ? [...all.slice(0, 200), ...all.slice(-1000)] : all).map((line) => line.slice(0, LINE_READ).trim()).filter((line) => !EMPTY.test(line) && !NOISE.some((noise) => noise.test(line)));
   if (lines.length === 0) return null;
   const line = raised(plain) ?? lines.find((candidate) => SAID.test(candidate))
     ?? lines.slice(-NEAR_END).find((candidate) => TELLS.test(candidate) || HINTS.test(candidate)) ?? lines.find((candidate) => TELLS.test(candidate))
@@ -197,7 +198,7 @@ const CHECK_FAILED = /^\S.*\berror TS\d+: |^Found [1-9]\d* errors?\b|^✖ \d+ pr
 const PRINTED_EXIT = /^\W*(?:[\w ]*\b(?:exit(?:ed)?(?: ?code| ?status)?|rc|status|code))\W*(\d+)\W*$/im;
 function printedExit(command: string, text: string): number | null {
   if (!printsExit(command)) return null;
-  const all = [...text.matchAll(new RegExp(PRINTED_EXIT.source, 'gim'))].map((match) => Number(match[1]));
+  const all = [...text.split('\n').map((line) => line.slice(0, 80)).join('\n').matchAll(new RegExp(PRINTED_EXIT.source, 'gim'))].map((match) => Number(match[1]));
   return all.length === 0 ? null : (all.find((code) => code !== 0) ?? 0);
 }
 
@@ -218,7 +219,7 @@ export function readShell(command: string, text: string, failed: boolean): Readi
   const runs = steps.length > 0 && commandKind(command) !== 'read';
   const tests = runs ? testsOf(stripAnsi(body)) : null;
   if (tests !== null && tests.failed > 0) return { tests, reason: `${tests.failed} ${tests.failed === 1 ? 'test' : 'tests'} failed` };
-  const fine = failed && (code === PIPE_CLOSED || (code === '1' && endsAsking(command) && !SAID.test(lastLine(body)) && !TELLS.test(lastLine(body))));
+  const fine = failed && (code === PIPE_CLOSED || (code === '1' && endsAsking(command) && !tellsWhy(lastLine(body))));
   if (failed && !fine) return { reason: reasonOf(body) ?? unsaid(body, code) };
   const stopped = runs ? gitFailure(steps, body) : null;
   if (stopped !== null) return { reason: stopped };
@@ -229,4 +230,6 @@ export function readShell(command: string, text: string, failed: boolean): Readi
   const landed = runs ? landedOf(steps, stripAnsi(body)) : null;
   return { ...(fine && { fine }), ...(tests !== null && { tests }), ...(landed !== null && { landed }), ...(!own && tests === null && landed === null && printed !== 0 && { hidden: true as const }) };
 }
-const lastLine = (text: string) => text.trimEnd().split(/\r?\n/).at(-1) ?? '';
+// `ls` of what is not there has answered; any other word of trouble is one
+const tellsWhy = (line: string) => !/^ls: .*: No such file or directory$/.test(line) && (SAID.test(line) || TELLS.test(line));
+const lastLine = (text: string) => text.slice(-20_000).trimEnd().split(/\r?\n/).at(-1)!.slice(0, LINE_READ);

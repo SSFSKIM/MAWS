@@ -368,7 +368,7 @@ describe('spilled result', () => {
     delete (window as { maws?: PreloadBridge }).maws;
   });
 
-  it('events/spill: Load full result (184 KB), then the last lines of the content from fs.readSpill, and all of it one press further, capped with the omitted marker over 64 KB', async () => {
+  it('events/spill: Load full result (184 KB), then the whole content from fs.readSpill, its last lines one press away, capped with the omitted marker over 64 KB', async () => {
     const content = `${'line of the build log\n'.repeat(5000)}BUILD OK`; // about 107 KB
     const invoke = vi.fn(() => Promise.resolve({ ok: true, value: { content, bytes: content.length, offset: 0, length: content.length, truncated: false } }));
     (window as { maws?: PreloadBridge }).maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
@@ -384,11 +384,11 @@ describe('spilled result', () => {
     view.rerenderRow(cellRow());
     expect(screen.queryByRole('button', { name: /Load full result/ })).toBeNull();
     const output = () => view.container.querySelector('.transcript-output')!;
-    expect(output().textContent).toMatch(/BUILD OK$/); // what a command printed last comes first
-    expect(output().textContent!.match(/line of the build log/g)).toHaveLength(9);
-    fireEvent.click(screen.getByRole('button', { name: 'Show all 5,001 lines' }));
-    expect(output().textContent).toMatch(/BUILD OK$/);
+    expect(output().textContent).toMatch(/BUILD OK$/); // who loads the whole asked for all of it
     expect(output().querySelector('[data-omitted]')?.textContent).toMatch(/\d+ KB omitted/);
+    fireEvent.click(view.container.querySelector('.transcript-shell-lines')!);
+    expect(output().textContent!.match(/line of the build log/g)).toHaveLength(9);
+    expect(output().textContent).toMatch(/BUILD OK$/);
   });
 
   // A spill whose size the engine did not report (a generic tool's spill), larger than the 2 MB the loader reads.
