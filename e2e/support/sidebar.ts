@@ -78,7 +78,7 @@ export async function closeProject(page: Page, name: string): Promise<void> {
 
 // The "+" on a project's row, revealed on hover: New chat in that project. The click makes the session first (a round
 // trip to main) and only then opens its tab, selected, so this returns once that tab is the selected one: a step taken
-// before it would lose its own tab to it (the library's, presentations-comments.spec.ts:248 on 2026-10-30).
+// before it would lose its own tab to it (the library's, seen on 2026-10-30).
 export async function newChatIn(page: Page, name: string): Promise<void> {
   await selectDiscoveredProject(page, name);
   await showProjectList(page);

@@ -132,7 +132,7 @@ const HAPPY_DOM_SETUP = ['test/support/artifacts-dom-setup.ts', 'test/support/re
 // default is read from LC_ALL, then LANG, when a worker starts, so it is set in the workers' environment; the rest of
 // the node suites keep the machine's, their child processes (git, the shells) writing as they always have.
 const OWNER_LOCALE = { LC_ALL: 'ko_KR.UTF-8', LANG: 'ko_KR.UTF-8' };
-const DISPLAY_NODE_TESTS = ['src/shared/app/*.test.ts', 'src/engine-host/documents/restore.test.ts'];
+const DISPLAY_NODE_TESTS = ['src/shared/app/*.test.ts'];
 
 // A project under the React Compiler as electron-vite builds the app, over happy-dom (C8a; the `renderer-compiled`
 // projects), each with its own plugin instance.

@@ -75,7 +75,7 @@ await keys('g k s r m f');
 await wait(300);
 await press(T.empty);
 // result: a reads 한글; Q2: the first keydown keyCode 229 not composing, compositionStartText '' (mode clear).
-// The run writes /tmp/maws-ime-live/l1-hangul.json: copy it to e2e/fixtures/ime/l1-hangul.json on the branch after.
+// The run writes /tmp/maws-ime-live/l1-hangul.json.
 
 // ---- cell: L2, the carried consonant: 하나, into b, whose text is one bold run (the clear keeps it bold through the
 // stored marks ProseMirror wraps the cursor in at compositionstart: a DOM write at the composition's start; findings Q2).

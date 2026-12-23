@@ -90,6 +90,9 @@ export function homePathsChange(cwd, { head = 'HEAD', baseRef = 'refs/remotes/or
   // The occurrence lines of each distinct blob, read through one `git cat-file --batch` at a time; null for a binary one.
   const blobs = new Map();
   const wanted = [...new Set(changes.flatMap((change) => [change.old, change.new]).filter(Boolean))];
+  // The docs job's sparse checkout is a blobless clone, where cat-file fetches each missing blob by a round trip of its own
+  // (a change of 500 files ran past the job's 5 minutes); a diff that reads contents fetches them all in one.
+  git(['diff', '--shortstat', '--no-renames', '--no-ext-diff', base, tested]);
   for (let start = 0; start < wanted.length; start += BATCH) {
     const output = git(['cat-file', '--batch'], `${wanted.slice(start, start + BATCH).join('\n')}\n`);
     let at = 0;

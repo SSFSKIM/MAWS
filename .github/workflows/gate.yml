@@ -343,7 +343,7 @@ env:
   # 40812578726 (9 passed, 1 flaky at lane-a.spec.ts:129, green on its retry) and 40814382935 (10 passed), each against
   # the `Lane: no-hosted` baseline 40831064338 on the same tree (10 passed, on ci-kit-mac-ec2). The flake was begin()
   # waiting expect's default 5 s for the main window after launchMaws, short of a fresh hosted Mac's first launch; it
-  # now waits 60 s, as c12-prerun does.
+  # now waits 60 s.
   # remote (P5 O7 M2, CI-opt): 3/3 green under `Lane: hosted` at master 3adf9c979 (tree aaf2effe6) in runs
   # 41231090341 (#410's merge gate), 41233011088 and 41233011061 (1 passed each), against the `Lane: no-hosted`
   # baseline 41233011649 on the same tree (1 passed, on ci-kit-mac-ec2).

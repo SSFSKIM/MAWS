@@ -812,8 +812,8 @@ describe('the spine and the checkouts composed under plain Node', () => {
     expect(await bus.invoke('files.read', { appSessionId: record.appId, path: join(outside, 'kept.txt'), named: true })).toEqual(REFUSED);
   });
 
-  // P5 O15 M1 (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md): what src/main/sessions/main-wiring.test.ts
-  // held of main's own session service, where the spine composes it now. An unstarted session's accepted additional
+  // P5 O15 M1 (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md): what main's own session
+  // service held, where the spine composes it now. An unstarted session's accepted additional
   // directory is a checkout's directory before its first send, and leaves with the intent's patch.
   it('admits an unstarted session’s additional directories to git.lsFiles before its first send, and revokes them when its intent changes', async () => {
     const directory = realpathSync(mkdtempSync(join(dir.path, 'additional-')));

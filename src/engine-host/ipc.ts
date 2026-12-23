@@ -21,7 +21,7 @@ import type { CommandInput, CommandName, CommandOutput } from '@shared/ipc/schem
 import type { C3_ENGINE_COMMANDS, O10_ENGINE_COMMANDS /* P5 O10 */ } from '@shared/ipc/schema/engine';
 import type { SessionEvent } from '@shared/graph/events'; // UX wave, ticket 777
 import { utf8Length } from '@shared/graph/history-window'; // UX wave, ticket 777
-import type { C3_SESSION_COMMANDS, E8_SESSION_COMMANDS, O10_SESSION_COMMANDS /* P5 O10 M8 */, O7M8_SESSION_COMMANDS /* P5 O7 M8 */, P2C_SESSION_COMMANDS /* P2-C */, P5O2_SESSION_COMMANDS /* P5 O2 M2 */, R2_SESSION_COMMANDS, TELL_SESSION_COMMANDS /* the direct tell */, U4A_SESSION_COMMANDS /* UX wave U4a */, EventsSnapshot } from '@shared/ipc/schema/session';
+import type { C3_SESSION_COMMANDS, E8_SESSION_COMMANDS, O10_SESSION_COMMANDS /* P5 O10 M8 */, O7M8_SESSION_COMMANDS /* P5 O7 M8 */, R2_SESSION_COMMANDS, TELL_SESSION_COMMANDS /* the direct tell */, U4A_SESSION_COMMANDS /* UX wave U4a */, EventsSnapshot } from '@shared/ipc/schema/session';
 import { SURFACE_CLIENT_ID } from '@shared/engine/surface'; // R2
 import { binaryInfoOf, createBinaryProbe, PROBE_BOUND_MS, type BinaryCheck } from './binary-info';
 import { TESTED_ENGINE_VERSION } from './engine-compat'; // W13
@@ -143,20 +143,14 @@ export const RENDER_SITE_COMPONENTS: readonly string[] = ['TurnDuration'];
 // E8: `session.reloadSkills`, an operation like its plugins sibling. The `plugins.*` and `marketplaces.*` reads are one
 // CLI run each under the bridge's 10 s deadline (accepted, E8 M1); their mutations are operations of the plugin runner.
 export const E8_DEADLINE_SHAPES: Record<(typeof E8_SESSION_COMMANDS)[number], DeadlineShape> = { 'session.reloadSkills': 'operation' };
-// P2-C start (2026-10-09): the steer cancel is one `cancel_async_message` round trip, bounded as `session.queue.hold`
-// is; the prompt record's read answers from the host's own journals on disk, as `session.events` does past its ring
-export const P2C_DEADLINE_SHAPES: Record<(typeof P2C_SESSION_COMMANDS)[number], DeadlineShape> = { 'session.steer.cancel': 'bounded', 'session.promptHistory': 'immediate' };
 // UX wave U4a: Send now is one `interrupt { send_now }` round trip, bounded as the steer cancel is
 export const U4A_DEADLINE_SHAPES: Record<(typeof U4A_SESSION_COMMANDS)[number], DeadlineShape> = { 'session.steer.sendNow': 'bounded' };
 // The direct tell: one checked mcp_call of the built-in mod's tool, bounded as a control round trip is
 export const TELL_DEADLINE_SHAPES: Record<(typeof TELL_SESSION_COMMANDS)[number], DeadlineShape> = { 'session.tellAgent': 'bounded' };
-// P5 O2 M2: the keep mark, one state-file write
-export const P5O2_DEADLINE_SHAPES: Record<(typeof P5O2_SESSION_COMMANDS)[number], DeadlineShape> = { 'session.setKeep': 'immediate' };
 // P5 O10 M8: the broker's items, answered from the session's own list; every session's at once, from each session's
 export const O10_DEADLINE_SHAPES: Record<(typeof O10_SESSION_COMMANDS)[number] | (typeof O10_ENGINE_COMMANDS)[number], DeadlineShape> = { 'session.pendingItems': 'immediate', 'engine.pendingItems': 'immediate' };
 // P5 O7 M8: the operations' outcomes, answered from the OperationTable at once
 export const O7M8_DEADLINE_SHAPES: Record<(typeof O7M8_SESSION_COMMANDS)[number], DeadlineShape> = { 'session.operations': 'immediate' };
-// P2-C end
 // E1: the `maws` tool server's commands (P1 ledger §5), each immediate: answered from the host's table or at the
 // answer's flushed write
 type MawsCommand = keyof typeof MawsCommands;
@@ -171,11 +165,6 @@ type HostHostCommand = { [N in keyof typeof HostCommands]: (typeof HostCommands)
 // `host.opQuery` reads the ledger at once; both registered by registerEngineIpc (ops.ts), not Supervision. P5 O3-D:
 // `host.attachment` sets the app's presence at once (declared at M1, served from M3)
 export const HOST_DEADLINE_SHAPES: Record<HostHostCommand, DeadlineShape> = { 'host.supervisorStatus': 'immediate', 'host.configure': 'immediate', 'host.stopAll': 'bounded', 'host.exitWhenIdle': 'immediate', 'host.interest': 'immediate' /* P5 O2 M2 */, 'host.op': 'bounded', 'host.artifactOp': 'bounded' /* P5 O7 M5a */, 'host.opQuery': 'immediate', 'host.attachment': 'immediate' /* P5 O3-D */, 'host.handover': 'bounded' /* P5 O16 M3b: its graceMs */, 'host.browserWork': 'immediate' /* P5 O17 */ };
-// P2-A (2026-10-09; X17): the observed-facts read, bounded: a file read, or a journal recovery under its 5 s reading
-// budget (observed-facts.ts), inside the bridge's 10 s
-export const P2A_DEADLINE_SHAPES: Record<'engine.observedFacts', DeadlineShape> = { 'engine.observedFacts': 'bounded' };
-// The question sheet's C5, M4: the table of what is owed, answered from memory (and the state files not read yet)
-export const SHEET_DEADLINE_SHAPES: Record<'engine.sheetOwed', DeadlineShape> = { 'engine.sheetOwed': 'immediate' };
 
 // The longest wait before a live launch spawns: its three checks run in parallel, each under its own bound (W13: the
 // binary probe's covers a PATH lookup that waits for the capture before `--version`).

@@ -69,7 +69,6 @@ import { createOrgPolicies } from './org/policy'; // P5 O8 M6b
 import type { GrantDoor } from './org/grants'; // P5 O8 M4b
 import { installOrgPageFixture } from './org/page-fixture'; // P5 O8 M4a Task 8: a harness build's only
 import { installChannelFixture } from './org/channel-fixture'; // P5 O8 M7a Task 3: a harness build's only
-import { installShareFixture } from './org/share-fixture'; // P5 O8 M6b Task 3: a harness build's only
 import { installRegistryFixture } from './org/registry-fixture'; // the project registry's M11: a harness build's only
 import { createRemoteLaneA, routeLaneA } from './lane-a/remote'; // P5 O9 M9
 import { createRemoteLaneB, routeLaneB, standInForMachines } from './lane-b/remote'; // P5 O7 M2; the project registry's M11: standInForMachines, its e2e fixture's
@@ -445,7 +444,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   orgSession?.attach(orgFeed);
   // P5 O8 M7a: the project channels (org/channel/), composed in the production session; org.channel.changed forwarded
   // for the app's life
-  let rowsHeld = false; // P5 O8 M6b Task 3: a harness build's Share fixture seeds the rows (org/share-fixture.ts)
+  let rowsHeld = false; // a harness build's registry fixture seeds the rows (org/registry-fixture.ts)
   const unpublishOrgStatus = registerOrgHandlers({
     register: registerMainHandler,
     emit: (name, status) => void emit(name, status),
@@ -461,10 +460,6 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     installOrgPageFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, unpublish: unpublishOrgStatus });
     // P5 O8 M7a Task 3: the Channel tab's e2e look seeds org.status and a project's org.channel.open (org/channel-fixture.ts)
     installChannelFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, unpublish: unpublishOrgStatus });
-    // P5 O8 M6b Task 3: the Share sheet's and the reach marks' e2e look seeds org.*, org.rows and machines.list
-    // (org/share-fixture.ts), holds the production rows' org.rows.changed, which signed out would clear the seed, and
-    // follows each production machines.changed (this Mac alone) with the seeded machines
-    installShareFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, unpublish: unpublishOrgStatus, holdRows: () => void (rowsHeld = true), emit, onEmitted });
     installRegistryFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, standIn: standInForMachines, emit, onEmitted, unpublish: unpublishOrgStatus, holdRows: () => void (rowsHeld = true) }); // the project registry's M11: org.* and org.projects seeded, the other machines' project acts stood in for (org/registry-fixture.ts)
   }
   // P5 O6 M3: every other machine through the connection manager (one link per machine; MAWS_LOCAL_MACHINES names another

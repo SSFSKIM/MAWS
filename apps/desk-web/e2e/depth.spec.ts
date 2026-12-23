@@ -39,7 +39,7 @@ test.beforeEach(({ page }) => {
   });
 });
 
-test.afterEach(async ({ page }) => {
+test.afterEach(() => {
   expect(pageErrors).toEqual([]);
 });
 

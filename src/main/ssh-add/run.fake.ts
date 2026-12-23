@@ -214,7 +214,6 @@ export type Harness = {
   members: { OWNER: string; BEA: string };
   online: boolean;
   links: Links;
-  linksFile: string;
   /** A successor of the hub's head signed by the admin's device, adopted here. */
   moveHead(edit: (s: OrgState) => void): Promise<void>;
   /** A successor of the hub's head that this Mac does not adopt: the hub is ahead of it. */
@@ -382,7 +381,6 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     members: { OWNER: o.OWNER, BEA: o.BEA },
     online: true,
     links: openLinks({ file: linksFile, log: (line) => void h.logs.push(line) }),
-    linksFile,
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   } as unknown as Harness;
 

@@ -1,8 +1,7 @@
 // The live specs' engine cap (P2-F W-T, Design §6's R1 and R2; the tracker's P2-A live-harness row). The product passes
 // no `--max-budget-usd` (`launch-mapping.ts`, untouched), so a live spec that must meet P1's "at most US$1" rule at the
-// engine reaches it through a forwarding script in its scratch root, P2-C's form (`e2e/to-human-live.spec.ts`, which
-// writes the same script with its own budget bookkeeping): every argument goes to the installed engine unchanged (D-1), and a session process (stream-json
-// input) also gets `--max-budget-usd` with what the run's cap leaves, written before each launch from the receipts
+// engine reaches it through a forwarding script in its scratch root: every argument goes to the installed engine
+// unchanged (D-1), and a session process (stream-json input) also gets `--max-budget-usd` with what the run's cap leaves, written before each launch from the receipts
 // spent so far. A launch's session processes each start with what was left at that launch. The script carries the
 // system-prompt snapshot flag's literal only when the engine's own bytes do, so the app's declaration scan reads it as
 // it reads the engine. With MAWS_LIVE_MAX_USD unset the spec launches the engine itself, as before.

@@ -320,7 +320,7 @@ export async function runDeck ({ profile = 'normal', months = 6, encoding = 'del
       docs.renderer.destroy(); docs.p.destroy(); docs.n.destroy()
       ph.total = +Object.values(ph).reduce((s: number, x: any) => s + x, 0).toFixed(1)
       out.preview = { versionAt: ISO(target.at), kind: target.kind, enc: target.enc, chain, provenanceRows: attrs.rows, changed, ms: ph }
-      // P3-F (opt-in --export, the final month only): the preview's inputs for e2e/presentations-scale.spec.ts and src/engine-host/presentations/history-bench.test.ts
+      // P3-F (opt-in --export, the final month only): the preview's inputs for e2e/presentations-scale.spec.ts
       if (exportDir && m === months) {
         const prev: any = new Y.Doc(); Y.applyUpdateV2(prev, prevState); const prevView = sha(filesView(prev)); prev.destroy()
         mkdirSync(exportDir, { recursive: true })
