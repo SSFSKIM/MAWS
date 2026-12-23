@@ -30,6 +30,7 @@ describe('how a session stands', () => {
     const item = (id: string, minute: number, requestId: string | null = id) => ({ id, state: 'pending', createdAt: `2026-12-20T10:0${minute}:00.000Z`, request: { requestId } }) as unknown as AttentionItem;
     expect(askedSince([item('r2', 7), item('r1', 5), item('notice', 1, null), item(boardItemId('t9'), 2), item(sheetItemId('a2a2d000-0000-4000-8000-000000000001', 'q9'), 3)])).toBe('2026-12-20T10:05:00.000Z');
     expect(askedSince([item(boardItemId('t9'), 2)])).toBeNull();
+    expect(askedSince([{ ...item('lane-a:r3', 2), kind: 'async_input' } as AttentionItem])).toBeNull(); // a question the agent works on beside
   });
 
   it('is over: how it ended, when and how long it took', () => {

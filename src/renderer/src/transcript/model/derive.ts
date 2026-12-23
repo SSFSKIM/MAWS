@@ -346,7 +346,7 @@ type Item =
 // UX wave U3: the questions of an ask call, by its tool-use id, for the words of an answer's line
 type CallQuestions = (call: string) => ReadonlyArray<{ question: string; header?: string }> | null;
 
-interface SubagentGroup { id: RowId; at: string; calls: Set<ToolUseId> /* the calls that started one, whose results are the agents' own */; ends: Map<TaskId, Event<'subagent.finished'>> /* each one's end, heard in this turn */; refs: SubagentRef[]; statuses: Map<TaskId, SubagentStatus>; lastTool: Map<TaskId, string | null>; phases: Map<TaskId, string> /* a workflow's phase, by its own task */; ended: boolean /* P5 O9: made before the session's process exited (TurnState.agentsEndedAt) */ }
+interface SubagentGroup { id: RowId; at: string; calls: Set<ToolUseId> /* the calls that started one, whose results are the agents' own */; ends: Map<TaskId, Event<'subagent.finished'>> /* each one's end, heard in this turn */; again: Map<TaskId, string> /* when the engine last started one again: a wait of its own ended */; refs: SubagentRef[]; statuses: Map<TaskId, SubagentStatus>; lastTool: Map<TaskId, string | null>; phases: Map<TaskId, string> /* a workflow's phase, by its own task */; ended: boolean /* P5 O9: made before the session's process exited (TurnState.agentsEndedAt) */ }
 interface Pending { kind: 'question' | 'plan'; use: Event<'tool.use'>; result?: Event<'tool.result'> /* a question's: what today's tool asked of a call in the sheet's form (questionsOfCall) */; answers: Record<string, string> | null; outcome: RowOf<'plan'>['outcome']; feedback: string | null; requestId: RequestId | null; error: string | null /* E1: the engine's refusal */ }
 
 // E1 start: what a turn's events say about one `ask` call (its capsule) and one `send_file` call (its delivery row). The
@@ -582,7 +582,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
     const last = previous?.kind === 'subagents' ? previous.group : null;
     const ended = turn.agentsEndedAt !== undefined && position < turn.agentsEndedAt;
     if (last !== null && last.ended === ended) return last;
-    const group: SubagentGroup = { id: key, at, refs: [], statuses: new Map(), lastTool: new Map(), phases: new Map(), calls: new Set(), ends: new Map(), ended };
+    const group: SubagentGroup = { id: key, at, refs: [], statuses: new Map(), lastTool: new Map(), phases: new Map(), calls: new Set(), ends: new Map(), again: new Map(), ended };
     subagents.push(group);
     items.push({ kind: 'subagents', group });
     return group;
@@ -783,6 +783,10 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
           if (at === 0) group.id = rowId.subagent(event.taskId);
         } else {
           addRef(group, { taskId: event.taskId, agentId: null, toolUseId: event.toolUseId, name: event.description, glyph: glyphFor(event.taskId), kind: kind === 'local_workflow' ? 'workflow' : 'agent', subagentType: event.kind === 'subagent.started' ? event.subagentType : null });
+        }
+        if (group.statuses.has(event.taskId)) {
+          group.again.set(event.taskId, event.at);
+          group.ends.delete(event.taskId);
         }
         group.statuses.set(event.taskId, 'started');
         break;
@@ -1405,9 +1409,10 @@ function agentsTold(group: SubagentGroup, results: ReadonlyMap<ToolUseId, Event<
     const text = result === undefined ? '' : resultText(result.content);
     const launched = answer.isAsync === true || answer.status === 'async_launched' || /^(?:Async agent|Workflow) launched/i.test(text.trimStart());
     const heard = group.ends.get(ref.taskId);
-    const later = [ref.toolUseId, ref.agentId, ref.taskId].map((key) => (key === null ? undefined : heardOf?.ends.get(key as string))).find((end) => end !== undefined && end.at >= group.at);
-    const reported = [ref.agentId, ref.taskId].map((key) => (key === null ? undefined : heardOf?.reports.get(key as string))).find((report) => report !== undefined && report.at >= group.at);
-    const waited = result !== undefined && !launched ? { outcome: !result.isError ? ('completed' as const) : stoppedCall(result, context) ? ('stopped' as const) : ('failed' as const), at: result.at } : undefined;
+    const since = group.again.get(ref.taskId) ?? group.at; // what was told of an agent before it was started again is not its end
+    const later = [ref.toolUseId, ref.agentId, ref.taskId].map((key) => (key === null ? undefined : heardOf?.ends.get(key as string))).find((end) => end !== undefined && end.at >= since);
+    const reported = [ref.agentId, ref.taskId].map((key) => (key === null ? undefined : heardOf?.reports.get(key as string))).find((report) => report !== undefined && report.at >= since);
+    const waited = result !== undefined && !launched && !(group.again.has(ref.taskId) && result.at < since) ? { outcome: !result.isError ? ('completed' as const) : stoppedCall(result, context) ? ('stopped' as const) : ('failed' as const), at: result.at } : undefined;
     const status = group.statuses.get(ref.taskId) ?? 'started';
     const own = AGENTS_ENDED.has(status) ? status : null;
     const outcome = own ?? (waited === undefined ? (later !== undefined ? AGENT_ENDED_AS[later.outcome] : reported !== undefined ? 'finished' : null) : AGENT_ENDED_AS[waited.outcome]);

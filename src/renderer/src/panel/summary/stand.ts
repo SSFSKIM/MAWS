@@ -52,9 +52,9 @@ export const STAND_COPY = {
 
 type Running = 'waiting' | 'starting' | 'working' | 'background' | 'rest' | 'unknown';
 
-/** Since when a request has held the turn. A task on the board and a question on the sheet hold none: it works on beside them. */
+/** Since when a request has held the turn. A question it asked and went on working beside holds none, nor does a task on the board or a question on the sheet. */
 export const askedSince = (items: readonly AttentionItem[]): string | null =>
-  items.filter((item) => waitsOnAnswer(item) && !isBoardItem(item.id) && !isSheetItem(item.id)).map((item) => item.createdAt).sort()[0] ?? null;
+  items.filter((item) => waitsOnAnswer(item) && item.kind !== 'async_input' && !isBoardItem(item.id) && !isSheetItem(item.id)).map((item) => item.createdAt).sort()[0] ?? null;
 
 /** Whether a turn runs, by the one source that knows; the failed phase is the digest's own word of an end. */
 export function runningOf({ turn, digest, held, listed, asks }: StandFacts): Running {

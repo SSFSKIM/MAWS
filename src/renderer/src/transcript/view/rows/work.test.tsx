@@ -212,7 +212,7 @@ describe('several agents in one row', () => {
       expect(head.querySelector('.transcript-run-label')?.textContent).toBe('Started 2 agents');
       expect([...head.querySelectorAll<HTMLElement>('.transcript-fact')].map((fact) => [fact.textContent, fact.dataset.tone])).toEqual([['1 still working', undefined], ['1 failed', 'bad']]);
       expect(screen.getAllByRole('img', { name: /Working|Failed/ }).map((mark) => mark.getAttribute('aria-label'))).toEqual(['Failed', 'Working']);
-      expect(line(container, 1)).toMatchObject({ name: 'Reviewer', says: 'Read' }); // its last tool, where none of its calls are heard
+      expect(line(container, 1)).toMatchObject({ name: 'Reviewer', says: 'Reading files' }); // by its last tool, where none of its calls are heard
       const seconds = () => Number(/^(\d+)s · 2 steps$/.exec(line(container, 1).fact!)![1]);
       const before = seconds();
       act(() => vi.advanceTimersByTime(3000));
@@ -231,7 +231,7 @@ describe('several agents in one row', () => {
       b.emit('subagent.progress', { taskId: task('k1'), description: 'Reviewer', usage: { totalTokens: 1, toolUses: 1, durationMs: 1 }, lastToolName: 'Read', summary: null });
       const store = await storeWith(b.events);
       const { container } = renderRow(rowOf(store.rows(), 'subagent'), { storeKey: store.key });
-      expect([line(container, 0), line(container, 1)]).toMatchObject([{ name: 'Echo twice', says: 'Echo' }, { name: 'Reviewer', says: 'Read' }]);
+      expect([line(container, 0), line(container, 1)]).toMatchObject([{ name: 'Echo twice', says: 'Echo' }, { name: 'Reviewer', says: 'Reading files' }]);
     });
   });
 

@@ -8,7 +8,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import { useLanded } from '../../../known/landed';
 import { useTranscriptStore } from '../../../stores/transcript';
 import type { Row } from '../../model/rows';
-import { BASH_RESULT, builder, task, tool, type Builder } from '../../model/test-events';
+import { BASH_RESULT, builder, task, tool, uuid, type Builder } from '../../model/test-events';
 import { renderRow, storeWith } from './test-support';
 
 afterEach(() => {
@@ -67,6 +67,27 @@ describe('the agents a row started', () => {
     act(() => setAgents(scene.store.key, undefined, undefined));
     scene.again();
     expect([scene.row().status, facts(scene.container)]).toEqual(['finished', []]);
+  });
+
+  it('says one the engine started again is at work, though its first end was told, until it ends again', async () => {
+    const told = (b: Builder, id: string, detail: string) => b.emit('user.message', {
+      messageUuid: uuid(`end-${id}`), content: detail, isReplay: true, isSynthetic: true, origin: 'task-notification', bash: null,
+      arrival: [{ class: 'task', taskId: id, toolUseId: 'a1', runId: null, outcome: 'completed', summary: 'Agent "Study the export" finished', durationMs: null, outputFile: null, detail }],
+    } as never);
+    const first = (b: Builder) => {
+      agent(b, 'a1', 'k1', 'Study the export');
+      over(b, 'k1', 'Started the full export');
+      told(b, 'k1', 'Still running, I will wait');
+    };
+    const again = (b: Builder) => {
+      b.emit('subagent.started', { taskId: task('k1'), toolUseId: tool('a1'), description: 'Study the export', subagentType: null, isBackground: true, spawnDepth: 1, prompt: null });
+      b.emit('subagent.progress', { taskId: task('k1'), description: 'Reading the exported rows', lastToolName: 'Read', summary: null, usage: { totalTokens: 1, toolUses: 6, durationMs: 1 } });
+    };
+    const working = await drawn((b) => { first(b); again(b); });
+    expect([working.row().status, says(working.container)]).toEqual(['working', [['working', 'Reading the exported rows']]]);
+    cleanup();
+    const ended = await drawn((b) => { first(b); again(b); over(b, 'k1', 'Every row is there'); });
+    expect(says(ended.container)).toEqual([['finished', 'Every row is there']]);
   });
 
   it('leaves one that failed as it is, and derives no turn again whose agents do not wait', async () => {

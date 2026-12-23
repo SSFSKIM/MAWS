@@ -9,6 +9,7 @@ import { registerAction } from '../keymap/actions-runtime';
 import { openMenuOnShiftF10 } from '../main/TabMenu';
 import { useLayout } from '../stores/layout';
 import { useTaskBoard } from '../stores/task-board';
+import { useOtherMacs } from '../task-board-app/other-macs';
 import { NamedGlyph } from '../ui/glyph';
 import { PanelIcon } from '../ui/icons';
 import { PAGES } from './copy';
@@ -73,6 +74,7 @@ export function connectPageActions(): () => void {
   const offs = [
     useLayout.subscribe((state, before) => state.shown !== before.shown && update()),
     useTaskBoard.subscribe((state, before) => state.state !== before.state && update()),
+    useOtherMacs.subscribe((state, before) => (state.counts === null) !== (before.counts === null) && update()),
   ];
   update();
   return () => {

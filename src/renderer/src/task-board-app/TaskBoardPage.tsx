@@ -11,7 +11,7 @@
 // tasks are read from the copy at the hub and pressed through it. Whether such a Mac can be reached is this app's own
 // link's word, with when that link dropped as how old its tasks are. With no other Mac's part the board is this Mac's
 // alone, as before there were others, but for one line where the hub cannot be used and other Macs send their tasks.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { formatClock, formatDayTime } from '@shared/app/date-format';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -21,7 +21,7 @@ import type { StoreConnection } from '@shared/store-client/window';
 import { usePhaseClock } from '../app/machine-mark';
 import { usePlaced } from '../app/shown';
 import { ipc } from '../ipc/client';
-import { usePagePlace } from '../pages/place';
+import { useKept, usePagePlace } from '../pages/place';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
@@ -136,7 +136,7 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
       }),
     [macs, machines, phaseAt, records],
   );
-  const [filter, setFilter] = useState<string | null>(null);
+  const [filter, setFilter] = useKept<string | null>('machine', null);
   // the card this page shows of another Mac's task, whose refused act needs no notice while it stands
   const shownCard = elsewhere && named !== null ? macs.find((mac) => mac.ref === ref)?.read.card(named) : undefined;
   const shownRef = elsewhere && shownCard !== undefined && shownCard !== 'none' && 'task' in shownCard ? ref : null;

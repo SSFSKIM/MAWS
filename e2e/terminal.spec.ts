@@ -17,7 +17,7 @@ import { PROFILE_VARIABLE } from '../test/support/shell-home';
 import { withNativeClipboard } from './support/clipboard';
 import { REPO_ROOT, test } from './support/launch';
 import { latencyBudgets, MEASURED_WAIT_MS } from './support/latency';
-import { hideSideColumn, openSurface, pinSurfaceForSessions, sideColumn, sideGroup, surface } from './support/shell';
+import { hideSideColumn, openSurface, pinSurfaceForSessions, showSessionCards, sideColumn, sideGroup, surface } from './support/shell';
 import { addressed } from './support/address'; // UX wave U6b-5a
 import { launchReady, turnsJournal } from './support/c7-replay'; // UX wave U6b-5a
 import { menu } from './support/menu'; // UX wave U6b-5a
