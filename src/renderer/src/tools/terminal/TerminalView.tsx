@@ -35,7 +35,7 @@ function useRemoteMachineName(appSessionId: AppSessionId | null): string | null 
 // renderer failed keeps its pty.
 const neverRan = (info: TerminalInfo | null): info is TerminalInfo & { error: string } => info !== null && info.status === 'exited' && info.error !== null && info.ptyId === null;
 
-const respawn = (id: string) => void terminals.respawn(id).catch(() => {} /* the reason is in info.error, which the tab shows */);
+const respawn = (id: TerminalInfo['id']) => void terminals.respawn(id).catch(() => {} /* the reason is in info.error, which the tab shows */);
 
 export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: PanelToolContext }) {
   const confirm = useStore(state.ui);

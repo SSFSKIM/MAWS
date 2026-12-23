@@ -1,7 +1,6 @@
 // Every sentence the code tools show (C8c execution document, Interfaces *Copy*; exact strings are decisions). M2 holds
 // the Files tool's and the viewer's; Review's join in M3.
 import { FILES_LIST_MAX_ENTRIES } from '@shared/ipc/schema/files';
-import type { StandingWords } from '../../panel/session-standing';
 
 // Sizes in binary units labelled KB and MB (`1.0 MB` is 1,048,576 bytes), as the acceptance reads them.
 export function formatSize(bytes: number): string {
@@ -22,7 +21,7 @@ export const FILES_COPY = {
   title: 'Files',
   refresh: 'Refresh',
   // why the tab has no folder to list (the right sidebar's five states, 2026-12-23)
-  standing: { subject: 'Files', open: 'Open a session to see its files', none: 'Without one there are no files to show.' } satisfies StandingWords,
+  standing: { subject: 'Files', open: 'Open a session to see its files', none: 'Without one there are no files to show.' }, // StandingWords
   reading: 'Reading the files of this session',
   noFolderYet: 'No folder yet', // a new chat whose setup names no project
   noFolderYetDetail: 'Choose a project for this session to see its files.',
@@ -140,7 +139,7 @@ const count = (n: number) => n.toLocaleString('en-US');
 
 export const REVIEW_COPY = {
   title: 'Review',
-  standing: { subject: 'Review', open: 'Open a session to review its changes', none: 'Without one there are no changes to review.' } satisfies StandingWords,
+  standing: { subject: 'Review', open: 'Open a session to review its changes', none: 'Without one there are no changes to review.' }, // StandingWords
   scopes: { uncommitted: 'Uncommitted', branch: 'This branch', turn: 'Last turn', staged: 'Staged', commit: 'Commit' }, // UX wave U5b-2: a commit's chip reads `commitChip`
   commitChip: (sha: string) => `Commit ${sha.slice(0, 7)}`, // UX wave U5b-2 (§I): a commit's chip, its title the subject
   // UX wave U5b (§I; card 1 at its default, built in `totalsWords`): the totals without the scope's name, which the

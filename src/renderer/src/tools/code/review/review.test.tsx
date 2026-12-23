@@ -33,8 +33,7 @@ import { installResizeObserver } from '../../../test-support/resize';
 import { fakeStackLayout } from '../../../test-support/review-layout';
 import { accessibleDescription } from '../../../test-support/accessible-text';
 import { A, B, panelOf, resetPanelStores, TestHost } from '../../../test-support/panel';
-import { useTranscriptStore, type Row, type TranscriptSource, type TurnActivity, type TurnId } from '../../../transcript';
-import { ipcSource } from '../../../transcript/source/ipc';
+import { ipcSource, useTranscriptStore, type Row, type TranscriptSource, type TurnActivity, type TurnId } from '../../../transcript';
 import { journalToEvents } from '../../../transcript/dev/journal';
 import { DETACHED_KEPT } from '../../../stores/transcript'; // board 951, sweep#5
 import { api, builder, parent, task, tool, uuid } from '../../../transcript/model/test-events';

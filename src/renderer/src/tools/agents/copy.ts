@@ -3,7 +3,6 @@
 // panels' headings and rows). `<session>` is the parent's record title and `<title>`
 // an agent row's title (`name ?? description`); elapsed and token values come from `model/elapsed.ts`'s formatters.
 
-import type { StandingWords } from '../../panel/session-standing';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -202,7 +201,7 @@ export const BACKGROUND_COPY = {
 export const TASKS_COPY = {
   title: 'Tasks',
   // the right sidebar's five states (2026-12-23): why the tab has no list to draw
-  standing: { subject: 'Tasks', open: 'Open a session to see its tasks', none: 'It keeps no tasks here.', unsent: 'tasks' } satisfies StandingWords,
+  standing: { subject: 'Tasks', open: 'Open a session to see its tasks', none: 'It keeps no tasks here.', unsent: 'tasks' }, // StandingWords
   reading: 'Reading the tasks of this session',
   failed: 'Could not read the tasks',
   progress: (completed: number, total: number) => `${completed}/${total}`, // the word cut (T232)

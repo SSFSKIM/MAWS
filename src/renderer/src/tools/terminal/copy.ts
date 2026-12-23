@@ -1,6 +1,5 @@
 // The Terminal tool's words (E10 execution document, §Design 5 "Terminals are lost on relaunch", §Design 11).
 import type { AttachRefusal } from '../../composer/attach-pasted';
-import type { StandingWords } from '../../panel/session-standing';
 export const TERMINAL = {
   lostAtQuit: 'Previous shell closed at quit', // a restored tab whose pty did not outlive the app (the word cut, T269)
   lostWhileArchived: 'Previous shell closed while the session was archived', // it had nothing running (`rest`)
@@ -10,7 +9,7 @@ export const TERMINAL = {
   // the right sidebar's five states: what fills the tab while it has no terminal, and where one could not be opened
   reconnecting: 'Looking for the shell this tab had', // a restored tab, on its session's machine
   opening: 'Opening the terminal',
-  standing: { subject: 'The terminal', open: 'Open a session to start a terminal', none: 'A terminal needs one to start in.' } satisfies StandingWords,
+  standing: { subject: 'The terminal', open: 'Open a session to start a terminal', none: 'A terminal needs one to start in.' }, // StandingWords
   failed: 'Could not open the terminal',
   lostAtQuitLabel: 'previous shell',
   dismiss: 'Dismiss',

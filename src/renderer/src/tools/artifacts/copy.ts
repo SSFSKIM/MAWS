@@ -1,7 +1,6 @@
 // Every sentence the panel's Artifacts tool shows (docs/doperpowers/plans/2026-10-12-p3-l-library.md, M5). The kinds'
 // names, the "Edited … by …" line and the record view's notices are the library's (`library/copy.ts`).
 
-import type { StandingWords } from '../../panel/session-standing';
 
 export const ARTIFACTS_TOOL_COPY = {
   title: 'Artifacts',
@@ -9,7 +8,7 @@ export const ARTIFACTS_TOOL_COPY = {
   scopes: { session: 'This session', all: 'All' },
   openLibrary: 'Open library',
   // why This session's list is not asked for (the right sidebar's five states), and the way to what the machine does list
-  standing: { subject: 'Artifacts', open: 'Open a session to see its artifacts', none: 'It keeps no artifacts here.', unsent: 'artifacts' } satisfies StandingWords,
+  standing: { subject: 'Artifacts', open: 'Open a session to see its artifacts', none: 'It keeps no artifacts here.', unsent: 'artifacts' }, // StandingWords
   showAll: 'Show all artifacts there',
   emptySession: 'Nothing made yet', // the word cut (T546)
   emptyAll: 'No artifacts yet.',

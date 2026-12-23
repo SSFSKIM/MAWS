@@ -4,7 +4,6 @@
 
 import type { PermissionMode } from '@shared/graph/enums';
 import { PERMISSION_MODE_LABELS } from '@shared/sessions/permission-mode-labels';
-import type { StandingWords } from '../../panel/session-standing';
 import type { ControlKey } from '../../session/controls/types'; // P5 O9 M5
 import { MAWS_TOOLS } from '../../settings-tab/copy'; // board ticket 421: the groups' and the question tools' words
 
@@ -24,7 +23,7 @@ export const LANE = {
 
 export const INFO = {
   title: 'Session info',
-  standing: { subject: 'Session info', open: 'Open a session to see its details', none: '', unsent: 'details' } satisfies StandingWords,
+  standing: { subject: 'Session info', open: 'Open a session to see its details', none: '', unsent: 'details' }, // StandingWords
   sections: { engine: 'Engine', model: 'Model', gateway: 'Gateway', permissions: 'Permissions', usage: 'Usage' /* T249 */, hooks: 'Hooks and MCP' },
   // Engine
   version: 'Version',

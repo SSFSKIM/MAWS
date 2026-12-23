@@ -15,7 +15,7 @@ import { useSessions } from '../stores/sessions';
 import type { StandingState } from '../ui/standing';
 
 /** What the surface is for, as its sentences name it. */
-export interface StandingWords {
+export interface StandingWords { // a tool's copy.ts gives it untyped: the node and e2e projects read those files, and not this one
   subject: string; // the surface's own name, heading its sentences: "Files", "Review", "The terminal"
   open: string; // no session open: "Open a session to review its changes"
   none: string; // the session has no folder: "It was started outside any folder, so there are no files to show."
