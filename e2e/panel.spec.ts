@@ -911,7 +911,7 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
         expect(last!.pendingRequests, 'no request listed yet: no end row').toBe(0);
         expect(await panel.child('raisePending'), 'the fixture’s one pending request, listed').toBe(1);
         await expect.poll(async () => (await panel.metrics()).pendingRequests, 'the child’s end row, for its agent’s request').toBe(1);
-        await expect(panel.region.getByText('Waiting for approval: pnpm test').first(), 'the call’s row, or its run’s line, says it waits').toBeVisible();
+        await expect(panel.region.getByText('Waiting for your approval: run the unit tests').first(), 'the call’s row, or its run’s line, says it waits').toBeVisible();
         // the end row is the view's own (the model's rows, which `lastRowInView` indexes, hold none): read its box
         // against its scroller's
         const endRowInView = () =>

@@ -766,9 +766,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const row = main(page).locator('.transcript-subagent', { hasText: 'Sleep a while' });
     await expect(main(page).getByText('It is working in the background.')).toBeVisible({ timeout: 15_000 });
     await expect(row, 'the turn ended while its agent works: the call stays in view').toBeVisible();
-    // the word cut (T86): a working agent's line is the running ring, named Working, and the description its parent gave
+    // an agent alone is one line: the running ring, named Working, and the description its parent gave, as its name
     await expect(row.getByRole('img', { name: 'Working', exact: true })).toBeVisible();
-    await expect(row.locator('.transcript-subagent-sentence')).toHaveText('Sleep a while');
+    await expect(row.locator('.transcript-list-name')).toHaveText('Sleep a while');
     await c.store.appendLines(c.transcript, [JSON.stringify(taskNotificationRecord(c.sid, c.repo.root, last, { taskId: agent.agentId, toolUseId: `toolu_${agent.agentId}`, status: 'completed', summary: 'Slept.', at: '2026-10-28T10:00:09.000Z' }))]);
     await expect(row, 'the agent ended: its row folds with the turn').toHaveCount(0, { timeout: 10_000 });
     expect(c.maws.consoleErrors()).toEqual([]);
@@ -915,8 +915,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       return done;
     };
     const terminal = await drive(c);
-    // the word cut (T86): the running ring, named Working, and the description alone
-    await expect(rowOf(first).locator('.transcript-subagent-sentence'), 'the turn ended while its agent works: the call stays in view').toHaveText(first.description, { timeout: 15_000 });
+    // the running ring, named Working, and the description its parent gave, as its name
+    await expect(rowOf(first).locator('.transcript-list-name'), 'the turn ended while its agent works: the call stays in view').toHaveText(first.description, { timeout: 15_000 });
     await expect(rowOf(first).getByRole('img', { name: 'Working', exact: true })).toBeVisible();
     await showSessionCards(page);
     await expect(onCard(first), 'the agent on the Agents card').toContainText(first.description, { timeout: 15_000 });
@@ -940,7 +940,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const turn = backgroundAgentRecords(c.sid, c.repo.root, ask, second);
     await backgroundAgentSidecars(c.store, c.sid, c.repo.root, second);
     await c.store.appendLines(c.transcript, [userRecord(c.sid, c.repo.root, ask, orphan.at(-1)!.uuid as string, 'Now tidy them in the background.', '2026-10-28T10:01:03.000Z'), ...turn, ...turnEndRecords(c.sid, c.repo.root, turn.at(-1)!.uuid as string, '2026-10-28T10:01:04.000Z')].map((r) => JSON.stringify(r)));
-    await expect(rowOf(second).locator('.transcript-subagent-sentence'), 'the resumed session’s agent works: its call stays in view').toHaveText(second.description, { timeout: 15_000 });
+    await expect(rowOf(second).locator('.transcript-list-name'), 'the resumed session’s agent works: its call stays in view').toHaveText(second.description, { timeout: 15_000 });
     await expect(rowOf(second).getByRole('img', { name: 'Working', exact: true })).toBeVisible();
     await expect(rowOf(first), 'the first stays ended').toHaveCount(0);
     await showSessionCards(page);
@@ -5358,9 +5358,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       .poll(async () => (await listed(again)).filter((r) => r.appId === c.appId || r.engineSessionId === move.x || r.engineSessionId === move.y).map((r) => ({ appId: r.appId, engineSessionId: r.engineSessionId, continuedFrom: r.continuedFrom ?? null })), { message: 'one row after the relaunch, naming the successor', timeout: 30_000 })
       .toEqual([{ appId: c.appId, engineSessionId: move.y, continuedFrom: [move.x] }]);
     await (await sidebarRow(again, { appSessionId: c.appId })).click();
-    // one agent on its line: the whole line is the button that opens it (transcript/view/rows/Subagent.tsx)
-    const open = main(again).locator('.transcript-subagent', { hasText: agent.description }).locator('button.transcript-subagent-line');
-    await expect(open, 'the agent’s line from before the move, its button').toHaveCount(1, { timeout: 20_000 });
+    // the agent's name on its line is the button that opens it (transcript/view/rows/Subagent.tsx)
+    const open = main(again).locator('.transcript-subagent', { hasText: agent.description }).locator('button.transcript-name-link');
+    await expect(open, 'the agent’s line from before the move, its name a button').toHaveCount(1, { timeout: 20_000 });
     await open.click();
     await expect(again.locator('[data-region="panel"] [data-view="agent"]'), 'its drill-in reads the agent’s transcript, in the old session’s folder').toContainText('Soundings taken at the north pier.', { timeout: 20_000 });
     expect(c.relaunched.consoleErrors()).toEqual([]);

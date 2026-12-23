@@ -2,7 +2,7 @@
 // docs/doperpowers/plans/2026-11-12-ux-wave-U12a-browser-computer-use-delivery.md, M5; the section's A6): sessions MAWS
 // runs, on C3's replay transport and C10's replay seam over journals e2e/support/computer-use-replay.ts writes from
 // recorded frames, in which the agent calls the computer-use plugin's `js` tool. The line at the top of the session's
-// pane reads "Computer use running" with Stop while a call runs; the call's row reads "Used computer use"; Stop writes
+// pane reads "Computer use running" with Stop while a call runs, and the call's row "Using computer use"; Stop writes
 // the composer's interrupt; after a Stop that withdrew the running call the line reads "Computer use may still be
 // finishing a step" with Dismiss and outlasts the call's `timeout_ms`, until a later call of the session settles or the
 // person dismisses it; a call waiting for a permission answer draws no line. Each scene attaches its lines' pictures.
@@ -97,7 +97,7 @@ const shot = async (pane: Locator, name: string) => {
 };
 const followedItsRecording = (c: ComputerUseCase, id: AppSessionId) => expect(metaEvents(c.journal(id)), `the journal of ${id}`).not.toContain('replay_mismatch');
 
-test('computer use in the session (A6): a running js call draws "Computer use running" with Stop and its row reads "Used computer use"; Stop writes the composer’s interrupt and the line lingers past the call’s timeout_ms; a later call’s ordinary result takes it away', async () => {
+test('computer use in the session (A6): a running js call draws "Computer use running" with Stop and its row reads "Using computer use"; Stop writes the composer’s interrupt and the line lingers past the call’s timeout_ms; a later call’s ordinary result takes it away', async () => {
   const c = await computerUseCase((cwd) => {
     const journal = new ComputerUseJournal(SESSIONS[0], cwd);
     const first = journal.prompt();
@@ -117,7 +117,7 @@ test('computer use in the session (A6): a running js call draws "Computer use ru
     await expect(line).toContainText('Computer use running');
     const stop = line.getByRole('button', { name: 'Stop', exact: true });
     await expect(stop).toBeEnabled();
-    await expect(c.pane.getByText('Used computer use', { exact: true })).toBeVisible();
+    await expect(c.pane.getByText('Using computer use', { exact: true })).toBeVisible();
     await shot(c.pane, 'u12a-computer-use-running');
 
     // Stop: the composer's interrupt, held at by the replay; the engine withdraws the call and the turn ends

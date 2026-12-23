@@ -575,8 +575,8 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
       await agents(`(a) => a.transcript.getState().expandAll(${JSON.stringify(appAddress)})`);
       await sleep(500);
       // The transcript is virtualised: the turn that dispatched the agents sits above the fold, so the list is walked
-      // from its top until this agent's control (its glyph, `Open <description>`) is mounted, and that is clicked as the
-      // owner would.
+      // from its top until this agent's control (its name, in the list of the agents started together, which is closed
+      // once all of them have ended) is mounted, and that is clicked as the owner would.
       const found = await page.evaluate(async (want) => {
         const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
         const main = document.querySelector('[data-region="main"]')!;
@@ -587,8 +587,13 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
         el.scrollTop = 0;
         for (let i = 0; i < 400; i += 1) {
           await frame();
-          const controls = Array.from(main.querySelectorAll<HTMLButtonElement>('button.transcript-subagent-line, button.transcript-glyph'));
-          const labels = controls.map((c) => c.getAttribute('aria-label') ?? c.textContent?.trim() ?? '');
+          const closed = main.querySelector<HTMLButtonElement>('.transcript-subagent > .transcript-run-line[aria-expanded="false"]');
+          if (closed) {
+            closed.click();
+            continue;
+          }
+          const controls = Array.from(main.querySelectorAll<HTMLButtonElement>('.transcript-subagent button.transcript-name-link'));
+          const labels = controls.map((c) => c.textContent?.trim() ?? '');
           const index = labels.indexOf(want);
           if (index >= 0) {
             controls[index].click();
@@ -598,10 +603,10 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
           el.scrollTop += Math.max(200, el.clientHeight / 2);
         }
         return { labels: [] as string[], clicked: false };
-      }, `Open ${description}`);
+      }, description);
       if (!found.clicked) {
         await page.screenshot({ path: join(scratch, 'ii-main.png') }).catch(() => undefined);
-        throw new Error(`no control "Open ${description}" in the main transcript, walked from its top`);
+        throw new Error(`no control "${description}" in the main transcript, walked from its top`);
       }
       const labels = found.labels;
       await expect(surface(page, 'subagents')).toBeVisible();

@@ -130,10 +130,10 @@ test('an Agent row in the center opens its agent in the column, opening the colu
   // row among them (the report keeps a working turn's calls inside its record).
   fm.playThrough(isRowNaming('"status":"async_launched","agentId":"' + BETA));
   await view.getByRole('group', { name: 'Session view' }).getByRole('button', { name: 'Transcript' }).click();
-  // A one-agent row is itself the button; a grouped row's glyph is (MAWS's `SubagentRow`).
-  const glyph = view.locator('button.transcript-subagent-line', { hasText: 'Alpha reply' }).or(view.getByRole('button', { name: 'Open Alpha reply' }));
-  await scrollUntil(page, view.locator('[data-transcript-scroller]').first(), glyph, -1);
-  await glyph.click();
+  // Agents started together are a list, open while any of them works, each agent's name its button (MAWS's `SubagentRow`).
+  const name = view.locator('.transcript-subagent').getByRole('button', { name: 'Alpha reply', exact: true });
+  await scrollUntil(page, view.locator('[data-transcript-scroller]').first(), name, -1);
+  await name.click();
   await expect(depth).toBeVisible();
   await expect(depth.getByTestId('depth-tab-subagents')).toHaveAttribute('aria-selected', 'true');
   await expect(depth.getByTestId('depth-subagent')).toHaveAttribute('data-agent', ALPHA);
