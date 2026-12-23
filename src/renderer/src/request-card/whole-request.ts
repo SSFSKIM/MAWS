@@ -32,8 +32,8 @@ export function wholeRequest(request: SessionEvent | null): WholeRequest | null 
   if (request.defaultToNo === true || request.requiresUserInteraction === true) return null;
   const command = request.toolName === 'Bash';
   if (!command && !isReadOnlyRequest(request)) return null;
-  const { input } = request;
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) return null;
+  if (request.input === null || typeof request.input !== 'object' || Array.isArray(request.input)) return null;
+  const input = request.input as Record<string, unknown>;
   const given = Object.entries(input).filter(([, value]) => value !== undefined && value !== null && value !== false && value !== '');
   const lead = PRIMARY.find((key) => given.some(([name]) => name === key));
   if (lead === undefined || (command && lead !== 'command')) return null;
@@ -54,7 +54,7 @@ export function wholeRequest(request: SessionEvent | null): WholeRequest | null 
   if (limit !== null && typeof limit !== 'number') return null;
   if (UNSEEN.test(text) || unsaid(why) || unsaid(request.decisionReason ?? null) || linesOf(text) > WHOLE_LINES) return null;
   const forAtMost = limit === null ? '' : ` for at most ${formatElapsed(limit).replace(/ 00[sm]$/, '')}`;
-  const background = command && 'run_in_background' in input && input.run_in_background === true;
+  const background = command && input.run_in_background === true;
   return { ask: `${askedLine(request)}${background ? ' in the background' : ''}${forAtMost}`, text, why };
 }
 
