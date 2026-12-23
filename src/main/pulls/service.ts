@@ -26,7 +26,7 @@ export interface Read<T> { value: T | null; readAt: string | null; trouble: Pull
 interface Kept<T> { value: T; at: number; trouble: PullTrouble | null; readAt: number; old: boolean } // `readAt`: when its oldest part was read; `old`: an act or a push came since
 type Node = Record<string, unknown>;
 type Compared = PullRef & { head: string; base: string; baseOid: string | null };
-interface FileSet { files: PullFile[]; patches: ReadonlyMap<string, string>; more: number }
+export interface FileSet { files: PullFile[]; patches: ReadonlyMap<string, string>; more: number }
 
 export interface ProjectRepositories { projects: PullList['projects']; asked: readonly string[] }
 export interface PullReadsDeps {
@@ -253,7 +253,7 @@ export class PullReads {
     return read.patches.get(ref.path) ?? null;
   }
 
-  private async fileSet(ref: Compared): Promise<FileSet & { moved: boolean } | { trouble: PullTrouble }> {
+  async fileSet(ref: Compared): Promise<FileSet & { moved: boolean } | { trouble: PullTrouble }> {
     const key = `${pullKey(ref)}@${ref.head}:${ref.base}@${ref.baseOid}`; // a base that moved on alone gives another comparison
     const kept = this.fileSets.get(key);
     return kept !== undefined ? { ...kept, moved: false } : this.join(`files:${key}`, () => this.readFiles(key, ref));

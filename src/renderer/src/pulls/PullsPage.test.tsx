@@ -31,7 +31,7 @@ let given: Record<string, unknown>;
 let queries: QueryClient;
 
 function start(answers: Record<string, unknown>) {
-  given = { 'pulls.tells': { tells: [] }, 'pulls.projects': { projects: [] }, 'pulls.ask': { token: '00000000-0000-4000-8000-000000000000', expiresAt: '' }, 'pulls.act': done, 'layout.openExternal': null, 'pulls.picture': { dataUrl: null }, ...answers };
+  given = { 'pulls.tells': { tells: [] }, 'pulls.projects': { projects: [] }, 'pulls.account': { account: null, writing: null, failed: null, missing: null }, 'pulls.ask': { token: '00000000-0000-4000-8000-000000000000', expiresAt: '' }, 'pulls.act': done, 'layout.openExternal': null, 'pulls.picture': { dataUrl: null }, ...answers };
   // each read as it is asked, so a test may change an answer
   const answer = (name: string) => (input: unknown) => (typeof given[name] === 'function' ? (given[name] as (i: unknown) => unknown)(input) : given[name]);
   fake = fakeClient(Object.fromEntries([...commands, 'layout.openExternal'].map((name) => [name, answer(name)])));

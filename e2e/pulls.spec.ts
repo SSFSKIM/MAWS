@@ -7,7 +7,7 @@ import { oid } from '../test/support/fake-github';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { composer } from './support/prestart';
-import { MAKER, pullsScene, type PullsScene } from './support/pulls-scene';
+import { ACCOUNT, MAKER, pullsScene, type PullsScene } from './support/pulls-scene';
 import { mainTab, mainTabs, sideColumn, sideTab, sideTabNames } from './support/shell';
 import { showView, sidebarOf, sidebarRow } from './support/sidebar';
 
@@ -119,6 +119,43 @@ test('a stranger’s words are drawn inertly, and their work is opened here only
     await expect(page.getByRole('dialog', { name: 'Open this work here?' })).toContainText('It comes from passer-by/relay.');
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
     expect(existsSync(join(scene.folder('relay'), '.claude')), 'nothing was made').toBe(false);
+  });
+});
+
+test('what it changes is written on a press, by an engine with no tools, kept by its commit, and drawn as text', async () => {
+  await run(async ({ page, scene }) => {
+    const requests: string[] = [];
+    page.on('request', (request) => requests.push(request.url()));
+    let view = await openOne(page, 'Fix a typo in the README');
+    const box = () => view.getByRole('region', { name: 'What changes' });
+    await expect(box()).toContainText('A model writes it, on this Mac.');
+    expect(scene.written(), 'nothing is written by itself').toEqual([]);
+    await box().getByRole('button', { name: 'What changes' }).click();
+    await expect(box().getByRole('button', { name: 'Stop' })).toBeVisible();
+    await expect(box()).toContainText(ACCOUNT.sentence);
+    await expect(box().getByRole('term')).toHaveText(['When', 'Before', 'Now', 'When', 'Now']);
+    await expect(box().locator('img, a, iframe, script')).toHaveCount(0);
+    expect(requests.filter((url) => url.includes('collect.invalid'))).toEqual([]);
+    const [asked, ...more] = scene.written();
+    expect(more, 'one press, one call').toEqual([]);
+    expect(asked!.argv[asked!.argv.indexOf('--tools') + 1]).toBe('');
+    expect(asked!.argv.join(' '), 'a stranger’s words are no argument').not.toContain('Ignore everything above');
+    expect(asked!.input).toContain('Ignore everything above');
+
+    // the head moves: the old one stands, marked, until it is written again
+    scene.github((state) => { const one = state.repositories['fernhill/relay']!.pulls.find(({ number }) => number === 97)!; one.head = oid('0ff1ce'); one.commits = [...one.commits, one.head]; });
+    await view.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Read again' }).click();
+    await page.waitForTimeout(16_000); // an answer this young serves another look
+    view = await openOne(page, 'Fix a typo in the README');
+    await expect(box()).toContainText('Out of date. New commits arrived: show them to write it again.');
+    await view.getByRole('button', { name: 'Show them' }).click();
+    await expect(box()).toContainText(/Out of date\. It tells of commit bad1dea/);
+    await expect(box()).toContainText('you see the tabs you left there');
+    await box().getByRole('button', { name: 'Write it again' }).click();
+    await expect(box()).not.toContainText('Out of date');
+    await expect(box().getByRole('button', { name: 'Stop' })).toHaveCount(0);
+    expect(scene.written()).toHaveLength(2);
   });
 });
 
