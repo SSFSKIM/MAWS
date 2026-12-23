@@ -7,6 +7,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../../ipc/client';
+import { useHeldRecord } from '../../../lane-a/terminal-records';
 import { useMachines } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
 import { useSessions } from '../../../stores/sessions';
@@ -14,7 +15,7 @@ import { useSessions } from '../../../stores/sessions';
 export interface NoticePlace {
   machine: string | null;
   mine: boolean | null;
-  terminal: boolean; // another machine's session a terminal runs, by its listing
+  terminal: boolean; // another machine's session a terminal runs, by its listing, whose machine gave no record of it
 }
 
 const elsewhere = (appSessionId: AppSessionId | null): appSessionId is AppSessionId =>
@@ -25,6 +26,7 @@ export function useNoticePlace(appSessionId: AppSessionId | null, artifactMachin
     elsewhere(appSessionId) ? machineName(s.machines, machineOf(appSessionId), ipc.localMachine) : artifactMachine !== null && artifactMachine !== ipc.localMachine ? machineName(s.machines, artifactMachine, ipc.localMachine) : null,
   );
   const mine = useSessions((s) => (appSessionId === null ? null : (s.listed.get(appSessionId)?.mine ?? null)));
-  const terminal = useSessions((s) => appSessionId !== null && s.listed.get(appSessionId)?.lane === 'A');
+  const held = useHeldRecord(appSessionId) !== null;
+  const terminal = useSessions((s) => appSessionId !== null && s.listed.get(appSessionId)?.lane === 'A') && !held;
   return { machine, mine, terminal };
 }

@@ -6,7 +6,7 @@
 // which run in `mawsd` alone; of the library it takes only the command budgets its `machine` host applies (lint rule B)
 import { COMMAND_BUDGETS_MS } from '../services/command-budgets';
 import type { AppSessionId } from '@shared/graph/ids';
-import { workingFolder } from '@shared/sessions/working-folder'; // UX wave U5: an export's fallback folder
+import { runFolder } from '@shared/sessions/working-folder'; // UX wave U5: an export's fallback folder
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { REGISTRY } from '@shared/ipc/registry'; // P5 O3-D M1: the bus's register reads each name's owner
 import { statSync } from 'node:fs'; // E11 F2b: the bundle on disk
@@ -1205,7 +1205,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     layout,
     sessionFolder: (appSessionId) => {
       const record = view.record(appSessionId);
-      return record ? workingFolder(record).path : null;
+      return record ? runFolder(record).path : null;
     },
   });
   // P3-E start (E2 M3; E's Decision Log 18): a dashboard source sheet's Download, the artifact's own asset saved through

@@ -44,10 +44,15 @@
 // once, and then it is the member's own); the changes waiting to be told count in the feed's backlog (past it, the feed
 // ends `behind`), and one whose feed closed or ended asks the machine nothing.
 //
+// 2026-12-23 (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md, Binding 5): a terminal session's
+// `checkout` feed, opened by the id the machine's index keeps its record under, carries the same, and the engine host's
+// `fs.tasksChanged` of the session's own list, which a session MAWS runs hears on its own stream.
+//
 // The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P6): so is the machine's
 // `sheet` feed, run by sheet-feed.ts (the sheets the member views, cut by the sheet's resolver), served only where both
 // sides listed `rl2.sheet`; and the `attention` feed's sheet items are admitted by the same resolver (§P7).
 import { randomBytes } from 'node:crypto';
+import { sanitiseListId } from '@shared/engine/task-list';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { ArtifactRanks } from './artifacts';
 import { ArtifactsFeeds, type ArtifactsFeedsContext } from './artifacts-feed';
@@ -214,9 +219,13 @@ export class PlaneFeeds implements Plane {
     this.#artifacts.event(owner, message);
     this.#channel.event(owner, message);
     this.#sheet.event(owner, message);
-    if (owner !== 'machine' || this.#open.size === 0) return;
+    if (this.#open.size === 0) return;
     const { name, payload } = message;
     if (!isObject(payload)) return;
+    if (owner === 'engine-host' && name === 'fs.tasksChanged') {
+      for (const open of this.#open.values()) if (open.sub.target?.lane === 'A' && sanitiseListId(open.sub.target.session) === payload.listId) this.#send(open, name, payload);
+    }
+    if (owner !== 'machine') return;
     if (name === 'files.changed' || name === 'scm.remote.output') {
       for (const open of this.#open.values()) {
         if (open.sub.session.id !== payload.appSessionId) continue;
@@ -246,6 +255,9 @@ export class PlaneFeeds implements Plane {
       let owners: OwnersRead | null = null;
       for (const open of this.#open.values()) {
         if (open.sub.session.id !== record.appId) continue;
+        // a terminal session's feed was granted on the engine session its record named: a record that names another is
+        // not told, and the device asks again whose it is
+        if (this.#moved(open, record)) continue;
         owners ??= this.#owners();
         this.#tell(open, { ...payload, record }, owners);
         void this.#readBounds(open, record);
@@ -344,7 +356,16 @@ export class PlaneFeeds implements Plane {
 
   async #record(open: Open, dispatch: EndpointServices['dispatch']): Promise<Record<string, unknown> | null> {
     const answer = await dispatch('machine', 'session.get', { appSessionId: open.sub.session.id });
-    return answer.ok && isObject(answer.value) ? answer.value : null;
+    const record = answer.ok && isObject(answer.value) ? answer.value : null;
+    return record === null || this.#moved(open, record) ? null : record;
+  }
+
+  /** Whether a terminal session's feed is over because `record` names another engine session now: the feed ends. */
+  #moved(open: Open, record: Record<string, unknown>): boolean {
+    const target = open.sub.target;
+    if (target?.lane !== 'A' || target.session === record.engineSessionId) return false;
+    open.sub.end('unavailable');
+    return true;
   }
 
   #send(open: Open, name: string, payload: unknown, stands?: () => boolean): void {

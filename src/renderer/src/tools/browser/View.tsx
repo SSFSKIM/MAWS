@@ -24,6 +24,8 @@ import { Chrome } from './chrome/Chrome';
 import { useForwards } from './forward';
 import { ForwardFailedPage } from './pages/ForwardFailed';
 import { BrowserPane } from './Pane';
+import { useRemoteLaneA } from '../../lane-a/remote-session';
+import { BROWSER_COPY } from './copy';
 import { listSession, sessionTabs, useBrowser } from './store';
 import type { Room } from './viewport'; // U12a
 import { TabStrip } from './chrome/TabStrip'; // P5 O17 M10
@@ -53,8 +55,7 @@ export function BrowserView({ appSessionId, surface, browserTabId, visible = tru
   const failure = refused !== null && refused.selected === selected ? refused : null;
   // P5 O17 M10: the agent's tabs on the session's machine
   const elsewhere = surface === 'panel' && isAddressElsewhere(appSessionId);
-  // MAWS gives a session a terminal runs no browser, so there is no view of one to ask for: the person's own tabs alone
-  const terminal = useRemoteLaneA(appSessionId);
+  const terminal = useRemoteLaneA(appSessionId); // a session a terminal holds there: its agent's browser is none of MAWS's
   const remote = useRemoteBrowser(appSessionId, elsewhere && visible && !terminal);
   const client = remote?.client ?? null;
   const machine = useMachineName(appSessionId);
@@ -94,6 +95,11 @@ export function BrowserView({ appSessionId, surface, browserTabId, visible = tru
           </div>
         ) : (
           <Chrome appSessionId={appSessionId} surface={surface} tab={tab} tabs={tabs} owns={owns} room={room} agent={agent ?? undefined} onLocal={elsewhere ? onLocal : undefined} />
+        )}
+        {elsewhere && terminal && (
+          <p role="status" className="shrink-0 border-b border-border px-3 py-1.5 text-ui-sm text-fg-muted">
+            {BROWSER_COPY.remote.terminal(machine)}
+          </p>
         )}
         {(!elsewhere || remote?.state.view.kind === 'unsupported') && <AgentBrowserNotice appSessionId={appSessionId} />}
       </TipsAbove>

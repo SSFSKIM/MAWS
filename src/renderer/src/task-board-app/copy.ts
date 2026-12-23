@@ -11,6 +11,7 @@ export const TASKS = {
   unsent: 'this Mac’s services were away; press it again once the task is read', // own: after B2's "Not sent: ", an act main never sent (Q5)
   // M3 (N9, N10): a task's line on a session's surfaces. "Open" is frame 6's; its accessible name is own
   openLine: 'Open',
+  doneWakes: 'Done also wakes this session', // own: the card's Done where the page would draw its wake box ticked
   openLineName: (task: string) => `Open ${task} on the task board`,
   // A session's open tasks on its cards (its heading as the "Waiting for you" card's), and a task's number in its messages
   sessionCard: 'Tasks for you',

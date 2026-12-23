@@ -18,13 +18,14 @@ export const SMALL_BUTTON = `h-[26px] shrink-0 rounded-md border border-border-s
 export interface CardFrameProps {
   title: string;
   right?: ReactNode; // what it holds, in a few words
-  fold?: { open: boolean; onToggle(): void } | null; // null: it does not fold
+  fold?: { open: boolean; onToggle(): void; onAll?(): void } | null; // null: it does not fold; `onAll`: the heading's ⌥-click
+  control?: ReactNode; // a button of the card's own, at the heading's end
   onInside?: (inside: boolean) => void; // the pointer is in the card
   children?: ReactNode; // drawn while it is open
   hidden?: boolean;
 }
 
-export function CardFrame({ title, right = null, fold = null, onInside, children, hidden }: CardFrameProps) {
+export function CardFrame({ title, right = null, fold = null, control = null, onInside, children, hidden }: CardFrameProps) {
   const contentId = useId();
   const open = fold === null || fold.open;
   const words = (
@@ -44,14 +45,15 @@ export function CardFrame({ title, right = null, fold = null, onInside, children
       })}
       className="shrink-0 border-b border-border px-1 pt-1 pb-1.5 text-ui text-fg last:border-b-0"
     >
-      <h3 className="m-0">
+      <h3 className="m-0 flex min-w-0 items-center">
         {fold === null ? (
           <span className={HEAD}>{words}</span>
         ) : (
-          <button type="button" aria-expanded={fold.open} aria-controls={fold.open ? contentId : undefined} onClick={fold.onToggle} className={`${HEAD} ${FOCUS} hover:bg-bg-hover hover:text-fg`}>
+          <button type="button" aria-expanded={fold.open} aria-controls={fold.open ? contentId : undefined} onClick={(event) => (event.altKey && fold.onAll ? fold.onAll() : fold.onToggle())} className={`${HEAD} ${FOCUS} hover:bg-bg-hover hover:text-fg`}>
             {words}
           </button>
         )}
+        {control}
       </h3>
       {open && children != null && (
         <div id={contentId} className="flex min-w-0 flex-col">

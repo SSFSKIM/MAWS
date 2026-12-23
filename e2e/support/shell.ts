@@ -170,7 +170,7 @@ export const sessionCard = (page: Page, name: CardName): Locator => sessionCards
 /** What a card's heading says at its right, folded too: "2 running · 1 done", "This Mac · main". */
 export const cardHeading = (card: Locator): Locator => card.locator(':scope > h3 [data-part="right"]');
 /** A folding card's own heading, the button whose `aria-expanded` is its fold. */
-export const cardFold = (card: Locator): Locator => card.locator(':scope > h3 > button');
+export const cardFold = (card: Locator): Locator => card.locator(':scope > h3 > button[aria-expanded]');
 
 export async function unfoldSessionCard(page: Page, name: 'Environment' | 'Context' | 'Agents' | 'Background'): Promise<Locator> {
   await showSessionCards(page);

@@ -35,6 +35,7 @@ import { useSlot } from '../app/slots';
 import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { useSessions } from '../stores/sessions';
 import { useRemoteLaneA } from '../lane-a/remote-session'; // P5 O9 M9
+import { useTerminalRecordOpening } from '../lane-a/terminal-records';
 import { retryRemoteSession, useRemotePaneOpening } from '../lane-b/remote-connect'; // P5 O7 M2
 import { useIsRemoteLaneB, useRemoteLaneBState } from '../lane-b/remote-session'; // P5 O7 M2
 import { useMachineMark } from '../app/machine-mark'; // P5 O7 M2
@@ -74,6 +75,7 @@ export function SessionPane({ appSessionId, paneIndex, compact = false }: { appS
   useRemotePaneOpening(appSessionId); // P5 O7 M2
   useReaderPane(appSessionId); // board 525
   const cantRead = useCantRead(appSessionId); // board 525
+  useTerminalRecordOpening(appSessionId, remote && !record && !cantRead); // 2026-12-23: the right sidebar's record of it
   const envelope = useRef<HTMLDivElement>(null);
   // Mod client repair, U6: a mod's scene lies under the pane's content, inside the pane's own layer; whose look it is, under it
   return <div ref={envelope} data-conversation={appSessionId} className="relative flex h-full min-h-0 min-w-0 flex-col has-[>[data-look-backdrop]]:isolate"><LookBackdrop appSessionId={appSessionId} /><div className="min-h-0 flex-1"><SurfaceViewportProvider element={envelope}>

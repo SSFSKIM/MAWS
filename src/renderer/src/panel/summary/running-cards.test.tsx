@@ -127,7 +127,7 @@ beforeEach(() => {
   fake = fakeAgentWorkClient();
   setAgentWorkClient(fake.client);
   useTaskGraph.setState({ entries: new Map() });
-  useOpenAgents.setState({ open: new Map() });
+  useOpenAgents.setState({ open: new Map(), folds: new Map() });
   useAttention.setState((s) => ({ bySession: new Map(), version: s.version + 1 }));
   bridge = fakeClient({
     'git.watch': GIT, 'git.unwatch': undefined, 'layout.get': { value: null }, 'layout.set': undefined, 'laneA.watch': { watch: 'w1' }, 'laneA.unwatch': null,
@@ -170,6 +170,20 @@ describe('the Agents card', () => {
     toggleUnder('p');
     expect(tree()).toEqual(['p +1▸', 'q']);
     expect(addTool).not.toHaveBeenCalled(); // no card opens a panel by itself, nor through its arrow
+  });
+
+  it('its heading’s control and ⌥-click open every branch or close them all, and what was left open is written', async () => {
+    await mount([started('p', 1), started('q', 2), ...nested('p', 'c', 3), ...nested('c', 'd', 5)]);
+    fireEvent.click(button('Agents', 'Open every branch'));
+    expect(tree()).toEqual(['p ▾', '  c ▾', '    d', 'q']);
+    fireEvent.click(within(within(card('Agents')!).getByRole('heading')).getByRole('button', { name: /^Agents/ }), { altKey: true });
+    expect(tree()).toEqual(['p +2▸', 'q']);
+    toggleUnder('p');
+    await waitFor(() => expect(bridge.invoked('layout.set').filter((one) => (one as { key: string }).key === 'agents.tree').at(-1)).toEqual({ key: 'agents.tree', value: { version: 1, sessions: [{ session: A, open: ['p'], card: null, earlier: null }] } }));
+    fireEvent.click(within(within(card('Agents')!).getByRole('heading')).getByRole('button', { name: /^Agents/ }));
+    expect(tree()).toEqual([]);
+    fireEvent.click(within(within(card('Agents')!).getByRole('heading')).getByRole('button', { name: /^Agents/ }), { altKey: true });
+    expect(tree(), 'a folded card opens with every branch').toEqual(['p ▾', '  c ▾', '    d', 'q']);
   });
 
   it('a press on a row opens that agent; the row and its arrow are two tab stops, the row first', async () => {

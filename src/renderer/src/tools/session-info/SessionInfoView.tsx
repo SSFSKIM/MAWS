@@ -22,7 +22,8 @@ import { listedModelsOf, openComposerWidget, useComposerStore } from '../../stor
 import { useSessions } from '../../stores/sessions';
 import { routeOf, useModelCatalogue } from '../../composer/list-models'; // UX wave U4a M5
 import { machineOf } from '@shared/machine/address';
-import { workingFolder } from '@shared/sessions/working-folder';
+import { runFolder } from '@shared/sessions/working-folder';
+import { GONE, useGone } from '../../sessions/gone-folder';
 import { useSettings } from '../../stores/settings';
 import { useTranscriptStore } from '../../stores/transcript';
 import { useSessionWindows, useUsage } from '../../stores/usage';
@@ -44,6 +45,7 @@ import { RouteSwitch } from './RouteSwitch';
 import { whyUnknown, withoutUnknown } from './unknown';
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M5
 import { remoteMachineName, useRemoteLaneA } from '../../lane-a/remote-session'; // P5 O9 M9
+import { useHeldRecord } from '../../lane-a/terminal-records';
 import { useBudget } from '../../budget/store'; // C12
 import { loadedTabs, useBrowser } from '../browser/store'; // E4a
 
@@ -119,10 +121,10 @@ const serverRow = (sections: { title: string; rows: { label?: string | null; val
 };
 
 function SessionInfo({ appSessionId, visible, fallback }: { appSessionId: AppSessionId; visible: boolean; fallback: PanelToolContext['session'] }) {
-  const record = useSessions((s) => s.records.get(appSessionId)) ?? fallback;
+  const record = useHeldRecord(appSessionId) ?? fallback;
   const remote = useRemoteLaneA(appSessionId); // P5 O9 M9
   const standing = useSessionStanding(appSessionId, record ?? null, INFO.standing); // why there is no record to read
-  if (!record && remote && standing?.kind === 'not-offered') return <RemoteSessionInfo appSessionId={appSessionId} standing={standing} />;
+  if (!record && remote && standing !== null && standing.kind !== 'away') return <RemoteSessionInfo appSessionId={appSessionId} standing={standing} />;
   if (!record) return standing && <Standing state={standing} />;
   return <SessionInfoBody appSessionId={appSessionId} visible={visible} record={record} />;
 }
@@ -167,7 +169,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   // UX wave U4a (decision 19): the catalogue the composer's chip names the model from before any menu has listed the
   // engine's models (C10's `engine.models` for the session's route and folder), so the Main row reads the chip's name
   const live = status?.process === 'ready';
-  const modelNames = useModelCatalogue(machineOf(appSessionId), routeOf(status, record), live, status?.cwd ?? workingFolder(record).cwd);
+  const modelNames = useModelCatalogue(machineOf(appSessionId), routeOf(status, record), live, status?.cwd ?? runFolder(record).cwd);
   const held = useModelRequests((s) => heldModel(s, appSessionId, status)) ?? null; // the request the chip and the selector read
   // the transcript's state only while it holds rows for the session (the reviews count is omitted otherwise)
   const transcript = useTranscriptStore((s) => (s.entries[appSessionId]?.rows.length ? s.entries[appSessionId].state : undefined));
@@ -179,6 +181,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   // P2-A (X17): with no live process the sections show what the engine last reported, labelled with when; a read, never
   // a start (the 30 s reads above stay enabled only while the process is ready)
   const controls = useSessionControls(appSessionId); // P5 O9 M5
+  const remote = useRemoteLaneA(appSessionId); // 2026-12-23: a terminal's on another machine, which no Refresh here starts
   const driven = controls !== null && controls.turn() !== null ? controls : null;
   const terminal = useTerminalFacts(appSessionId, visible && driven !== null);
   const observed = useObservedFacts(appSessionId, { enabled: visible && !live });
@@ -222,8 +225,9 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
 
   return (
     <div data-session-info={appSessionId} className="h-full overflow-auto p-3 text-ui text-fg">
+      <GoneFacts record={record} />
       {/* P2-A M3: not live, the owner's Refresh starts the session; the 30 s reads follow at ready */}
-      {!live && !firstLaunch && !driven && (
+      {!live && !firstLaunch && !driven && !remote && (
         <div className="mb-2">
           <DormantGesture appSessionId={appSessionId} label={FRAME.refresh} />
         </div>
@@ -236,6 +240,20 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
           {INFO.unknown[why](unknown.join(', '))}
         </p>
       )}
+    </div>
+  );
+}
+
+// The session's checkout where it is gone (Session info names a folder only then): which, its branch, and where it runs now.
+function GoneFacts({ record }: { record: SessionRecord }) {
+  const gone = useGone(record);
+  if (gone === null) return null;
+  return (
+    <div role="note" data-gone-folder={gone.path} className="mb-2 flex flex-col gap-0.5 text-ui-sm text-fg-muted">
+      <p className="m-0 text-ui text-fg">{GONE.title(gone)}</p>
+      <p className="m-0 font-mono break-all">{gone.path}</p>
+      {gone.branch !== null && <p className="m-0 break-all">{`⎇ ${gone.branch}`}</p>}
+      <p className="m-0 wrap-anywhere">{GONE.runs(gone)}</p>
     </div>
   );
 }

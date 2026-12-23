@@ -8,7 +8,7 @@ export const ARTIFACTS_TOOL_COPY = {
   scopes: { session: 'This session', all: 'All' },
   openLibrary: 'Open library',
   // why This session's list is not asked for (the right sidebar's five states), and the way to what the machine does list
-  standing: { subject: 'Artifacts', open: 'Open a session to see its artifacts', none: 'It keeps no artifacts here.', unsent: 'artifacts' }, // StandingWords
+  standing: { subject: 'Artifacts', open: 'Open a session to see its artifacts', none: 'It keeps no artifacts here.' }, // StandingWords
   showAll: 'Show all artifacts there',
   emptySession: 'Nothing made yet', // the word cut (T546)
   emptyAll: 'No artifacts yet.',

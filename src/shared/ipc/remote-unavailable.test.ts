@@ -4,7 +4,7 @@
 // wave (U4b, docs/doperpowers/plans/2026-11-15-ux-wave-U4b-composer-integrations.md, Interfaces C and D): Send now on a
 // waiting message is offered behind a capability of its own, and it and taking a message back have their words.
 import { describe, expect, it } from 'vitest';
-import { ACT_WORDS, disabledWords, failureWords, REMOTE_NEEDS, REMOTE_UNAVAILABLE, refusalReason, refusalWords, SEND_NOW_CAPABILITY, SESSION_ACTS_CAPABILITY, SHEET_CAPABILITY, type RemoteStanding } from './remote-unavailable';
+import { servedByTerminalRecord, ACT_WORDS, disabledWords, failureWords, REMOTE_NEEDS, REMOTE_UNAVAILABLE, refusalReason, refusalWords, SEND_NOW_CAPABILITY, SESSION_ACTS_CAPABILITY, SHEET_CAPABILITY, type RemoteStanding } from './remote-unavailable';
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
 import { GIT_READS_CAPABILITY } from './schema/git';
 
@@ -16,7 +16,15 @@ const GIT_READS = ['git.branchCommits', 'git.commitDiff', 'git.changesSince'] as
 /** The question sheet's C6.2: a session's sheet on another machine, behind `rl2.sheet` (below). */
 const SHEET_NAMES = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list'] as const;
 /** What other capabilities than the session acts' gate, each pinned in its own block below. */
-const OWN_CAPABILITY: readonly string[] = ['artifacts.undelete', ...GIT_READS, ...OUTSIDE_ACTS, ...SHEET_NAMES];
+const OWN_CAPABILITY: readonly string[] = ['artifacts.undelete', ...GIT_READS, ...OUTSIDE_ACTS, ...SHEET_NAMES, 'session.terminalRecord'];
+
+describe('the record of a session a terminal holds on another machine', () => {
+  it('is asked behind a capability of its own, and its id serves only the reads and acts the record answers', () => {
+    expect(REMOTE_NEEDS['session.terminalRecord']).toBe('rl2.terminal-records');
+    for (const name of ['files.read', 'git.status', 'scm.commit', 'fs.tasks', 'artifacts.get', 'pty.open']) expect([name, servedByTerminalRecord(name)]).toEqual([name, true]);
+    for (const name of ['session.send', 'session.acquire', 'session.archive', 'session.status', 'files.upload']) expect([name, servedByTerminalRecord(name)]).toEqual([name, false]);
+  });
+});
 
 describe('the acts the wave offers', () => {
   it('leave the declared set and each needs `rl2.session-acts`, Fork among them (M2)', () => {

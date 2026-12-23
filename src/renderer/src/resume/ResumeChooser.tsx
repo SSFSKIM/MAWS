@@ -8,6 +8,7 @@
 // Nothing here launches an engine or marks anything read: opening shows the transcript, and the first Send continues the
 // session (P2-A's acquisition once it lands). The host gives the box (X19's library size) and Esc.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { goneFolder } from '@shared/sessions/working-folder';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord } from '@shared/ipc/schema';
@@ -21,6 +22,7 @@ import { MachineChip } from '../app/MachineChip'; // P5 O7 M8
 import { ipc } from '../ipc/client';
 import { availabilityRefusal, useAvailability } from '../sessions/availability'; // P2-A's X16, read only
 import { remoteOpenerFor } from '../sessions/remote-openers'; // P5 O7 M8
+import { GONE } from '../sessions/gone-folder';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
@@ -476,7 +478,8 @@ function SessionPreview({ row, projects, now, immediate }: PreviewProps) {
   }, [ready]);
   const glyph = glyphFor(record, digest, pending, listing);
   const refusal = useRefusal(record);
-  const branch = sessionBranch(record);
+  const gone = goneFolder(record);
+  const branch = gone === null ? sessionBranch(record) : gone.branch;
   const machineLabel = useMachines((s) => machineName(s.machines, machineOf(record.appId), ipc.localMachine));
   const projectName = record.projectId === null ? machineLabel : (projects.get(record.projectId)?.name ?? null); // T3: no project, its machine's
   const title = displayTitle(record);
@@ -494,6 +497,11 @@ function SessionPreview({ row, projects, now, immediate }: PreviewProps) {
         {record.worktree !== null && record.worktree.path !== record.directory && (
           <Fact label={COPY.facts.worktree} wrap>
             {record.worktree.path}
+          </Fact>
+        )}
+        {gone !== null && (
+          <Fact label={gone.worktree ? COPY.facts.worktree : COPY.facts.last} wrap>
+            {`${gone.path} · ${GONE.mark(gone)}`}
           </Fact>
         )}
         {branch && (

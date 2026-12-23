@@ -99,7 +99,7 @@ import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
 import { answered, BUTTON, FIELD, startPages } from './support/headless-browser'; // P5 O17 M10
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine'; // P5 O17 M10
 import { unfoldInfoGroup } from './support/session-info';
-import { activeMainTab, backToTabs, hideSurface, mainTabById, mainTabs, moveSideTab, openSurface, sessionCard, showSessionCards, sideColumn, sideGroup, sideTab, surface } from './support/shell';
+import { activeMainTab, backToTabs, cardHeading, hideSurface, mainTabById, mainTabs, moveSideTab, openSurface, sessionCard, showSessionCards, sideColumn, sideGroup, sideTab, surface, unfoldSessionCard } from './support/shell';
 import { backgroundAgentRecords, backgroundBashRecords, turnEndRecords, userRecord } from './support/lane-a'; // UX wave U8b M9
 import { seedTranscript, SIDE_QUESTION, SideJournal, slugOf, transcript } from './support/side-replay';
 import { listHeading, newChatIn, openFolds, openProject, projectLine, projectRow, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
@@ -3231,6 +3231,111 @@ test('a subagent of B’s terminal session, where B’s endpoint lists no rl2.ag
     await page.waitForTimeout(2_000); // what a watch of the agent would have asked by now
     expect(plane.subscribes(agent), 'nothing asked of B for the agent').toEqual([]);
     expect(plane.subscribes(null), 'the session’s own transcript still read').toHaveLength(1);
+  } finally {
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// 2026-12-23 (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md): the right sidebar of a session a
+// terminal holds on B. B's index keeps a record of it, which A asks for by its engine session id behind
+// `rl2.terminal-records`, and B's services answer A's Files, Source control and Environment by it, live; the file is read
+// and saved on B. An endpoint of an earlier build is asked nothing of the kind, and A says B's MAWS is too old.
+const PANEL_TERMINAL = { engine: 'b0c0d0e0-0000-4000-8000-0000000000e1', title: 'B’s terminal session with files', launch: 'L-terminal-panel' };
+const PANEL_REPLY = 'The checkout has one changed file.';
+
+async function terminalPanel(opts: { root: string; aUserData: string; bEnv?: Record<string, string> }, held: TerminalHeld) {
+  const checkout = join(opts.root, 'b-terminal');
+  mkdirSync(checkout);
+  git(checkout, 'init', '-q', '-b', 'trunk');
+  writeFileSync(join(checkout, 'kept.txt'), 'as committed\n');
+  git(checkout, 'add', '.');
+  git(checkout, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '-m', 'first');
+  writeFileSync(join(checkout, 'kept.txt'), 'as committed\nand one more line\n');
+  const rows = [terminalRow(1, 'user', 'What changed here?', null, checkout), terminalRow(2, 'assistant', PANEL_REPLY, null, checkout)].map((row) => ({ ...row, sessionId: PANEL_TERMINAL.engine }));
+  const scene = (held.scene = await startRemoteScene({
+    scratch: join(opts.root, 'scene'),
+    aUserData: opts.aUserData,
+    b: { env: opts.bEnv ?? {}, prepare: ({ claudeConfigDir }) => void seedTranscript(claudeConfigDir, checkout, PANEL_TERMINAL.engine, rows) }, // B's index keeps its record from here
+  }));
+  scene.sminos.laneA(PROJECT, { engine: PANEL_TERMINAL.engine, title: PANEL_TERMINAL.title, cwd: checkout, owners: [scene.member], launch: PANEL_TERMINAL.launch, main: rows, agents: {}, subagents: [] });
+  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+  keepMainLines(a);
+  const { page } = a;
+  const { b } = scene;
+  const said = () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-3000)}`;
+  await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B comes up over the relay\n${mainSaid(page)}` }).toBe('up');
+  await expect
+    .poll(async () => (await rowsOf(page)).find((row) => row.machine === b.ref && row.session === PANEL_TERMINAL.engine) ?? null, { timeout: 60_000, message: `B's terminal session is a row of A's\n${said()}` })
+    .toMatchObject({ lane: 'A' });
+  await expandMachine(page, b.ref);
+  const row = sessionRow(page, addressOf(b.ref, PANEL_TERMINAL.engine));
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await row.click();
+  await quoting(expect(chatText(page, PANEL_REPLY).first(), 'the terminal session’s transcript in A’s pane').toBeVisible({ timeout: 60_000 }), said);
+  return { scene, page, checkout, said };
+}
+
+test('the right sidebar of B’s terminal session: its folder, branch, files and changes from B, live, and a file read and saved there', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-la-panel-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-la-panel-'));
+  const held: TerminalHeld = { scene: null, a: null };
+  try {
+    const { page, checkout, said } = await terminalPanel({ root, aUserData }, held);
+    const files = surface(page, 'files');
+    const treeRow = (path: string) => files.locator(`[role="treeitem"][data-kind][data-path="${path}"]`);
+
+    await test.step('the Environment card: the session’s folder on B and its branch', async () => {
+      const card = await unfoldSessionCard(page, 'Environment');
+      await quoting(expect(card.getByTestId('card-folder'), 'the card of the record B gave').toHaveText(checkout, { timeout: 60_000 }), said);
+      await quoting(expect(cardHeading(card), 'the branch, read on B, in the heading too').toHaveText(`${B_NAME} · trunk`, { timeout: 60_000 }), said);
+    });
+
+    await test.step('Files: B’s checkout, a file made there meanwhile, and one read and saved on B', async () => {
+      await openSurface(page, 'Files');
+      await quoting(expect(treeRow(checkout), 'B’s checkout').toBeVisible({ timeout: 60_000 }), said);
+      await expect(async () => {
+        if ((await treeRow(checkout).getAttribute('aria-expanded')) !== 'true') await treeRow(checkout).click();
+        await expect(treeRow(checkout)).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
+      }).toPass({ timeout: 30_000 });
+      await quoting(expect(treeRow(join(checkout, 'kept.txt'))).toBeVisible({ timeout: 60_000 }), said);
+      writeFileSync(join(checkout, 'later.txt'), 'made on B\n');
+      await quoting(expect(treeRow(join(checkout, 'later.txt')), 'a file made on B while the tool is open').toBeVisible({ timeout: 60_000 }), said);
+      await treeRow(join(checkout, 'later.txt')).click();
+      const viewer = page.locator(`[data-file-viewer][data-path="${join(checkout, 'later.txt')}"]`);
+      await quoting(expect(viewer.locator('.cm-content .cm-line').first(), 'the file, read on B').toHaveText('made on B', { timeout: 60_000 }), said);
+      await expect(viewer).toHaveAttribute('data-editable', 'true', { timeout: 60_000 });
+      await viewer.locator('.cm-content .cm-line').first().click({ position: { x: 3, y: 4 } });
+      await page.keyboard.type('saved from A, ');
+      await viewer.locator('[data-editor-controls]').getByRole('button', { name: 'Save', exact: true }).click();
+      await expect.poll(() => readFileSync(join(checkout, 'later.txt'), 'utf8'), { timeout: 60_000, message: `the file on B's disk\n${said()}` }).toBe('saved from A, made on B\n');
+    });
+
+    await test.step('Source control: B’s uncommitted files', async () => {
+      await openSurface(page, 'Source control');
+      await quoting(expect(surface(page, 'source-control').locator('[data-scm-part="uncommitted"] [data-scm-count]'), 'kept.txt and later.txt').toHaveText('2', { timeout: 60_000 }), said);
+    });
+  } finally {
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the right sidebar of B’s terminal session, where B’s endpoint lists no rl2.terminal-records: A says B’s MAWS is too old, and asks B nothing', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-la-panel-old-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-la-panel-old-'));
+  const held: TerminalHeld = { scene: null, a: null };
+  try {
+    const { page, said } = await terminalPanel({ root, aUserData, bEnv: { MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.terminal-records' } }, held); // an endpoint of an earlier build
+    const card = await unfoldSessionCard(page, 'Environment');
+    await quoting(expect(card, 'the reason, naming B').toContainText(`MAWS on ${B_NAME} is too old to send this session’s files`, { timeout: 60_000 }), said);
+    await expect(cardHeading(card), 'where it runs').toContainText(B_NAME);
+    await expect(card.getByTestId('card-folder'), 'and no folder').toHaveCount(0);
+    await expect(sessionCard(page, 'Now'), 'how it stands is said all the same').toBeVisible();
   } finally {
     await held.a?.cleanup();
     await held.scene?.stop();

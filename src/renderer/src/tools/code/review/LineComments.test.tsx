@@ -28,7 +28,7 @@ import { applyEvents, createState } from '../../../transcript/model/reduce';
 import { renderRow, rowOf, spyActions } from '../../../transcript/view/rows/test-support';
 import { useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
-import { deferred, fail, installFakeMain, ok } from '../../../test-support/code';
+import { deferred, fail, answeredAt, installFakeMain, ok } from '../../../test-support/code';
 import { A, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { commitLineAnchor, registerCommentComposer } from '../anchor/anchor';
 import { useViewer } from '../viewer/viewer-store';
@@ -115,7 +115,7 @@ function commentsMain() {
   const main = installFakeMain((name, input) => {
     switch (name) {
       case 'git.watch':
-        return state.status ? ok(state.status) : fail('fatal: not a git repository');
+        return state.status ? ok(answeredAt(state.status, input)) : fail('fatal: not a git repository');
       case 'git.diff':
         if (typeof input.path === 'string') return state.failing.has(input.path) ? fail('the disk is busy') : ok({ patch: state.perFile[input.path] ?? '', files: state.files.filter((file) => file.path === input.path) });
         if (state.pastCap) return ok({ patch: state.patch + PAST_THE_CAP, files: state.files });

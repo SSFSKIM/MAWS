@@ -5,6 +5,7 @@
 // `show_pane` bridge alike, a pinned tab on another session included. No edit control exists.
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { applyRemoteTerminal, resetTerminalRecords } from '../../../lane-a/terminal-records';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId, RequestId, SessionId } from '@shared/graph/ids';
 import type { EventPayload } from '@shared/ipc/schema';
@@ -147,18 +148,19 @@ describe('the Tasks tool', () => {
   });
 
   // the right sidebar's five states (2026-12-23): its tasks are on that machine's disk, so none is claimed here
-  it('says a session a terminal runs on another machine sends no tasks, never that it has none', () => {
+  it('says why a session a terminal runs on another machine has no tasks here, never that it has none', () => {
     seedEngine([]);
     useSessions.setState((s) => {
       const records = new Map(s.records);
       records.delete(A);
       return { records, listed: new Map([[A, { lane: 'A' } as never]]) };
     });
-    onTestFinished(() => useSessions.setState({ listed: new Map() }));
+    applyRemoteTerminal({ appSessionId: A, standing: 'too-old', record: null });
+    onTestFinished(() => (useSessions.setState({ listed: new Map() }), resetTerminalRecords()));
     render(<TestHost />);
     addTasks(A);
     expect(body()!.querySelector('[data-standing]')!.getAttribute('data-standing')).toBe('not-offered');
-    expect(body()!.textContent).toContain('sends no tasks');
+    expect(body()!.textContent).toContain('Tasks can’t be shown');
     expect(tasksCalls).toEqual([]);
   });
 

@@ -17,7 +17,7 @@ import { AttentionSymbol } from '../../ui/AttentionSymbol';
 import { Standing } from '../../ui/standing';
 import { CARDS_COPY } from '../copy';
 import { panelHost } from '../host';
-import { useSessionRecord } from '../session-record';
+import { useHeldRecord } from '../../lane-a/terminal-records';
 import type { Failure, Said } from './last-turn';
 import { FOCUS, MoreButton, RunMark, type RunState } from './parts';
 import { goToRow, retryTranscript, useSessionTranscript } from './session-transcript';
@@ -125,7 +125,7 @@ function Failures({ session, failures }: { session: AppSessionId; failures: read
 
 // The step it is at, when the session keeps steps, opening them. At rest with every step done it says nothing.
 function StepLine({ session, working }: { session: AppSessionId; working: boolean }) {
-  const record = useSessionRecord(session);
+  const record = useHeldRecord(session);
   const status = useSessions((s) => s.engine.get(session) ?? null);
   const { list } = useChecklist(status, record);
   if (list === null || list.total === 0 || (!working && list.open.length === 0)) return null;

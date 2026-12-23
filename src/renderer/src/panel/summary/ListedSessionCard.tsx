@@ -1,10 +1,12 @@
 // The Environment card of another machine's session that runs outside MAWS (the owner's decision of 2026-12-06): a session
-// started there by hand (`claude`, `claude --bg`) reaches this window as a listed lane A row and no record, so where the
-// record's Environment stands this says which machine it runs on, the project the sidebar files it under, and why there
-// is no folder or branch. How it stands is the Now card's.
+// started there by hand (`claude`, `claude --bg`) reaches this window as a listed lane A row, and while its machine gave
+// no record of it this says, where the record's Environment stands, which machine it runs on, the project the sidebar
+// files it under, and why there is no folder or branch. With one, the record's cards are drawn. How it stands is the Now
+// card's.
 import type { AppSessionId } from '@shared/graph/ids';
 import { useMachineMark } from '../../app/machine-mark';
 import { ipc } from '../../ipc/client';
+import { useTerminalStanding } from '../../lane-a/terminal-records';
 import { machineOfRow, rowOfListed, selectOrgIndex } from '../../stores/org-projects';
 import { useSessions, type ListedSession, type SessionsState } from '../../stores/sessions';
 import { SUMMARY_COPY } from '../copy';
@@ -17,11 +19,12 @@ export function ListedSessionCard({ appSessionId, fold }: { appSessionId: AppSes
     return held === undefined ? null : projectOf(s, held);
   });
   const machine = useMachineMark(appSessionId);
+  const standing = useTerminalStanding(appSessionId);
   if (listing?.lane !== 'A') return null;
   const where = machine.offline ? SUMMARY_COPY.machineOffline(machine.name) : machine.name;
   return (
     <FloatingCard title={SUMMARY_COPY.sections.environment} summary={[where, project].filter(Boolean).join(' · ')} {...fold}>
-      <p className="m-0 text-ui-sm text-fg-muted">{SUMMARY_COPY.runsOutside(machine.name)}</p>
+      <p className="m-0 text-ui-sm text-fg-muted">{standing === null || standing === 'held' ? SUMMARY_COPY.runsOutside(machine.name) : SUMMARY_COPY.noRecord[standing](machine.name)}</p>
     </FloatingCard>
   );
 }

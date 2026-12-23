@@ -1,5 +1,7 @@
 // Every sentence the panel host shows (C8a execution document, Interfaces *Copy*; the exact strings are decisions).
 // M2 adds the summary's section copy here.
+import type { TerminalStanding } from '@shared/ipc/schema/remote';
+
 export const COPY = {
   add: 'Add a tool',
   addNoSession: 'Open a session to add a tool',
@@ -96,6 +98,15 @@ export const SUMMARY_COPY = {
   listedState: 'State',
   machineOffline: (machine: string) => `${machine} · offline`, // the Environment card's machine row says it so too
   runsOutside: (machine: string) => `Runs outside MAWS on ${machine}, so this window holds no record of it.`,
+  // 2026-12-23: why its machine gave no record of it (`useTerminalStanding`); a held one draws the cards instead
+  noRecord: {
+    reading: (machine: string) => `Reading its details from ${machine}.`,
+    away: (machine: string) => `Its details come back when ${machine} does.`,
+    'too-old': (machine: string) => `MAWS on ${machine} is too old to send this session’s files, changes and tasks. Update it there to see them here.`,
+    'no-access': (machine: string) => `You can’t see this session’s files on ${machine}.`,
+    'not-known': (machine: string) => `MAWS on ${machine} has not found this session yet.`,
+    failed: (machine: string) => `${machine} could not say which files this session works in. Asking again.`,
+  } satisfies Record<Exclude<TerminalStanding, 'held'>, (machine: string) => string>,
   // Sources
   noSources: 'No sources yet',
   openSession: 'Open the session to list its sources',
@@ -140,6 +151,8 @@ export const CARDS_COPY = {
     moreDone: (n: number) => `${n} more done`,
     failedNow: 'Failed',
     under: (n: number) => `+${n}`,
+    openAll: 'Open every branch',
+    closeAll: 'Close every branch',
     couldNot: 'The agents could not be read',
   },
   made: {
