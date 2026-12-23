@@ -466,7 +466,7 @@ describe('the scroll carried across a card’s float and dock', () => {
       metrics.scrollTo(18_000);
       act(() => { fireEvent.wheel(scroller(), { deltaY: -1 }); });
       metrics.scrollTo(410);
-      const there = rowAt(410);
+      const there = rowAt(scroller().scrollTop); // as the rows there measured
       expect(there).not.toBe(ids[3]);
       swap('card');
       expect(inCard()).toBe(true);
@@ -474,7 +474,7 @@ describe('the scroll carried across a card’s float and dock', () => {
       await waitFor(() => expect(metrics.scrolls.at(-1)).toBe(shownAt(there)));
       expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
       metrics.scrollTo(810);
-      const back = rowAt(810);
+      const back = rowAt(scroller().scrollTop);
       expect(back).not.toBe(there);
       swap('pane');
       expect(inCard()).toBe(false);

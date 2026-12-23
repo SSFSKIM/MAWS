@@ -6,22 +6,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { callRelease, locateReleaseCli, type ReleaseAnswer } from '../services/sheet/release';
-import { releaseGate, type ReleaseTarget } from './release-gate';
+import { releaseGate, type ReleaseCause, type ReleaseTarget } from './release-gate';
 
 const ID = '3f1c2a90-5b7e-4d21-9c3a-6e8f0a1b2c3d';
 const target = (over: Partial<ReleaseTarget> = {}): ReleaseTarget => ({ appSessionId: 'app-1', engineSessionId: ID, sminosRoots: ['/plugins/sminos'], cwd: '/work/checkout', home: null, ...over });
 const CLI = { path: '/bin/sminos', env: {} };
 
 // `found`: the command the locator finds (null: none), or an error it throws
-function gate(answer: ReleaseAnswer, found: typeof CLI | null | Error = CLI) {
+function gate(answer: ReleaseAnswer, found: { path: string; env: Record<string, string> } | null | Error = CLI, cause: ReleaseCause = 'idle') {
   const calls: string[] = [];
-  const ask = releaseGate({
+  const asked = releaseGate({
     locate: async () => {
       if (found instanceof Error) throw found;
       return found;
     },
     call: async (_cli, session, end) => (calls.push(`${session}${end ? ' --end' : ''}`), answer),
   });
+  const ask = (t: ReleaseTarget) => asked(t, cause);
   return { mayStop: async (t: ReleaseTarget) => (await ask(t)).stop, ask, calls };
 }
 
@@ -75,6 +76,53 @@ describe('the release gate', () => {
     expect(await gate('done', null).ask(target({ sminosRoots: [] }))).toEqual({ stop: true, marked: false, answered: false, why: null });
     expect((await gate('done', new Error('unreadable')).ask(target())).answered).toBe(false);
     expect((await gate('done').ask(target({ engineSessionId: null }))).answered).toBe(false);
+  });
+});
+
+// MAWS #974: a session started for a message sminos holds, and not given it yet, is not stopped as idle under it
+describe('the release gate and what sminos still holds', () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'maws-release-held-'));
+    mkdirSync(join(home, 'released'));
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+  const list = (...sessions: string[]) =>
+    writeFileSync(join(home, 'released', 'held.json'), JSON.stringify({ v: 1, held: sessions.map((session, i) => ({ session, project: 'p-1', key: `peer:${i + 1}`, kind: 'say', owed: '2026-12-23T16:21:46.300Z' })) }));
+  const over = (cause: ReleaseCause = 'idle') => gate('done', { path: CLI.path, env: { SMINOS_HOME: home } }, cause);
+  const OTHER = '9a1c2a90-5b7e-4d21-9c3a-6e8f0a1b2c3d';
+
+  it('keeps a session sminos lists a message for, with no `release`, and says how many wait; its engine not having said what it loaded among them', async () => {
+    list(ID);
+    for (const sminosRoots of [['/plugins/sminos'], null]) {
+      const g = over();
+      expect(await g.ask(target({ sminosRoots }))).toEqual({ stop: false, marked: false, answered: false, why: 'sminos still holds 1 message for it', awaiting: true });
+      expect(g.calls).toEqual([]);
+    }
+    list(ID, OTHER, ID);
+    expect((await over().ask(target())).why).toBe('sminos still holds 2 messages for it');
+  });
+
+  it('asks as before where it lists none for the session, where the engine loaded no sminos, and where the listing is absent or cannot be read', async () => {
+    const asks = async (t = target()) => {
+      const g = over();
+      expect(await g.mayStop(t)).toBe(true);
+      expect(g.calls).toEqual([ID]);
+    };
+    await asks(); // no file
+    list(OTHER);
+    await asks();
+    list(ID);
+    await asks(target({ sminosRoots: [] }));
+    writeFileSync(join(home, 'released', 'held.json'), '{"v":1,');
+    await asks();
+  });
+
+  it('does not look for the budget, whose stop comes whatever the answer: it asks for the mark', async () => {
+    list(ID);
+    const g = over('budget');
+    expect(await g.ask(target())).toMatchObject({ stop: true, marked: true });
+    expect(g.calls).toEqual([ID]);
   });
 });
 

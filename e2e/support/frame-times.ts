@@ -26,7 +26,7 @@ export async function firstHeightAfterPick(card: Locator, label: string): Promis
       const frame = element.querySelector('[data-sheet-preview] iframe') as HTMLIFrameElement | null;
       const data = event.data as { sealedFrame?: unknown; height?: unknown } | null;
       if (mark.at === null || frame === null || event.source !== frame.contentWindow || frame.getAttribute('src') === before) return;
-      if (data === null || typeof data !== 'object' || typeof data.sealedFrame !== 'number' || typeof data.height !== 'number') return;
+      if (data === null || typeof data !== 'object' || typeof data.sealedFrame !== 'number' || typeof data.height !== 'number' || data.height === 0) return; // 0: not laid out yet
       mark.height = performance.now();
       removeEventListener('message', heard);
     };

@@ -127,6 +127,22 @@ describe('the frame it draws (§36, Y30)', () => {
     expect(place(first!)).toBe('16px');
     expect(place(second!)).toBe('16px');
   });
+
+  it('keeps its height where a frame says it is not laid out yet, and counts it as reported', async () => {
+    vi.useFakeTimers();
+    const host = hostOf();
+    const view = await draw(host);
+    const place = view.container.querySelector<HTMLElement>('[data-sealed-frame]')!;
+    const frame = frameIn(view.container)!;
+    post(frame.contentWindow, { sealedFrame: 1, height: 240 });
+    post(frame.contentWindow, { sealedFrame: 1, height: 0 });
+    expect(place.style.height).toBe('240px');
+    cleanup();
+    const late = await draw(host);
+    post(frameIn(late.container)!.contentWindow, { sealedFrame: 1, height: 0 });
+    await advance(FRAME_REPORT_MS * 3);
+    expect(host.minted, 'the frame runs: none is minted in its place').toHaveLength(2);
+  });
 });
 
 describe('a frame’s link (Y27)', () => {
