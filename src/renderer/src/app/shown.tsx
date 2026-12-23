@@ -86,6 +86,9 @@ const documentShown = () => !document.hidden;
 /** False while the document is hidden. */
 export const useDocumentShown = (): boolean => useSyncExternalStore(DOCUMENT.subscribe, documentShown, () => true);
 
+/** Whether its hosts have it on screen, whatever the document's window does. */
+export const usePlaced = (): boolean => useContext(Placed);
+
 /** Whether what calls it is on screen: its hosts have not covered or collapsed it, and the document is not hidden. */
 export function useShown(): boolean {
   const placed = useContext(Placed);

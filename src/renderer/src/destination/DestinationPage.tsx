@@ -106,7 +106,8 @@ function Page({ destination }: { destination: Destination }) {
   );
 }
 
-function PageBody({ destination }: { destination: Destination }) {
+/** The page itself, for either place it is drawn in (`pages/place.ts`). */
+export function PageBody({ destination }: { destination: Destination }) {
   const Library = useSlot('artifactsLibrary');
   switch (destination.kind) {
     case 'customize':

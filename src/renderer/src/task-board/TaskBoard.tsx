@@ -91,10 +91,16 @@ export interface OneBoardProps {
   // what the surface keeps under one pairing, moved on when it lets that go (the page's store's `pairing()`): an answer
   // that lands under another is written nowhere, since the memory it would change is no longer the one it was sent from
   pairing?(): number;
+  left?: LeftStore; // as `BoardPartsProps.left`
   // never given: it tells the union's two members apart, so a mount of one board, which names no `parts`, types its
   // callbacks (`onChoose`, `hrefOf`) as this member's without an annotation of its own
   parts?: never;
 }
+
+/** How the list was left: the tab picked, with the chosen task it was picked with, and the search. */
+export interface ListLeft { picked: { tab: BoardTab; chosen: string | null } | null; search: string }
+/** Where a surface that takes the board away and draws it again keeps that; none: each mount starts anew. */
+export interface LeftStore { getState(): ListLeft; setState(left: ListLeft): void }
 
 /** The board's props: one board, or several machines' parts (H7's S12). */
 export type TaskBoardProps = OneBoardProps | BoardPartsProps;
@@ -168,8 +174,10 @@ export function TaskBoard(props: TaskBoardProps) {
   // the tab as the person last picked it, and the chosen task it was picked with: a task chosen by an address and not
   // open is shown under the Closed tab (P17), and a task that closes while its card is open keeps the tab it was chosen
   // under
-  const [picked, setPicked] = useState<{ tab: BoardTab; chosen: string | null } | null>(null);
-  const [search, setSearch] = useState('');
+  const [picked, setPicked] = useState<ListLeft['picked']>(() => props.left?.getState().picked ?? null);
+  const [search, setSearch] = useState(() => props.left?.getState().search ?? '');
+  const { left } = props;
+  useEffect(() => left?.setState({ picked, search }), [left, picked, search]);
   // the seenSeq a viewing began from, by task key, where this viewing sent a `seen`: its new comments stay marked (K11)
   const [seenFrom, setSeenFrom] = useState<Readonly<Record<string, number>>>({});
   const viewed = useRef<string | null>(null); // the task whose viewing is the present one
