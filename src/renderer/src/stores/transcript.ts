@@ -10,7 +10,7 @@ import { turnActivity, type TurnActivity } from '../transcript/model/activity';
 import { expandedTurnRows, rowsOf, turnRows } from '../transcript/model/derive';
 import { aloneInRun, disclosureKeyOf, runOfOneId } from '../transcript/model/groups'; // board ticket 852
 import { marksOfText } from '../transcript/model/owner-marks';
-import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
+import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
 import { applyEvents, createState, RECEIPT_APPLIED, withAgents, withReaderState, withUi, type AgentLookup, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi } from '../transcript/model/reduce';
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
 import { attachSource, type Attachment } from '../transcript/source/hydrate';
@@ -355,6 +355,43 @@ interface Attached {
   // The last jump asked for while staging: it opened rows of the old state only, so it is resolved again on the
   // installed one, whether or not the view has handled it meanwhile.
   stagedJump: Pick<JumpRequest, 'focus' | 'align' | 'keepFocus' | 'gap'> | null;
+  // Since when (performance.now) the drawn rows are held for an older page (RETURN_HOLD_MS), over each page of one wait
+  holdingSince: number | null;
+  holding: (() => void) | null; // while they are held: looks again whether the wait is over
+}
+
+// Ticket 1247: a key shown again whose newest window is a resumed session’s few rows since its launch (ipc.ts’s seam): the rows drawn
+// before stay while the page before the launch is read, and both are installed as one. An idle session's wait at most
+// RETURN_HOLD_MS, over which nothing changes on screen but what happened while the reader was away; a session with a turn
+// running, at the return or from any moment of the wait, RUNNING_HOLD_MS, about as long as a page takes when the host has
+// the transcript at hand. Past either, or when the page fails, the window is installed alone and the page joins later.
+export const RETURN_HOLD_MS = 1_000;
+export const RUNNING_HOLD_MS = 200;
+// Drawn rows enough to fill any pane by themselves: a window of so many shows the same end with or without its older history
+const FILLS_A_PANE = 60;
+
+/**
+ * Whether the state's rows fill any pane as its view draws them: the store's own, or, while MAWS draws the to-human view,
+ * their mirror (`mirrorRows`), where a stretch of work is one line however long it is. False where a mod draws the view:
+ * its lines are the mod's to count. Read from the newest turn back, no further than it takes: a long window's older turns
+ * are derived once, as the state is installed, and not here as well.
+ */
+function fillsAPane(state: TranscriptState): boolean {
+  if (state.ui.modDraws === true && state.ui.noTurnFold === true) return false;
+  const mirrored = mirrorsView(state.ui);
+  const newest: Row[][] = []; // each turn's rows, the newest turn's first
+  let held = 0;
+  let enough = FILLS_A_PANE; // the store's rows at which the count is (next) taken; the mirror's is over all of them, so not at each turn
+  const filled = () => (mirrored ? mirrorRows([...newest].reverse().flat(), state.ui, liveMarkedRowIds(state)).length : held) >= FILLS_A_PANE;
+  for (const id of state.order.toReversed()) {
+    const rows = turnRows(state, id) ?? [];
+    newest.push(rows);
+    held += rows.length;
+    if (held < enough) continue;
+    if (filled()) return true;
+    enough = held * 2;
+  }
+  return filled();
 }
 
 export function createTranscriptStore() {
@@ -387,6 +424,7 @@ export function createTranscriptStore() {
       attached.offRebuild?.();
       attached.offRebuild = null;
       attached.offReset?.();
+      attached.holding?.();
     };
     // The hydration protocol (source/hydrate.ts) over the key's current state. Resolves either way; a failure is
     // recorded on the key (hydrate.ts has already unsubscribed and cleared its buffer) and `retry` starts over.
@@ -399,6 +437,7 @@ export function createTranscriptStore() {
           if (staged !== null) {
             staged = applyEvents(staged, events);
             stagedAt = Math.max(stagedAt, ...events.slice(-1).map((event) => Date.parse(event.at)));
+            attached.holding?.(); // a turn may run now
             return;
           }
           const current = entry(key)!;
@@ -409,30 +448,74 @@ export function createTranscriptStore() {
         has: (id) => (staged !== null ? staged.seen.has(id) : (entry(key)?.state.seen.has(id) ?? false)),
       });
       attached.attachment = attachment;
+      attached.holding?.(); // the wait of the hydration this one replaces is over
       const current = () => attachments.get(key) === attached && attached.attachment === attachment;
+      // Whether the staged state would take rows away that older history the source has not answered yet brings back: it
+      // starts after the oldest turn drawn (a turn's id is its prompt's, whichever form its events come in), and what it
+      // does hold leaves the pane short in the view the reader has now
+      const reachesLess = (next: TranscriptState): boolean => {
+        const drawn = entry(key);
+        if (drawn === undefined || drawn.rows.length === 0 || !(attached.source.older?.state.getState().more ?? false)) return false;
+        const oldest = drawn.state.order[0];
+        if (oldest !== undefined && next.order.includes(oldest)) return false;
+        return !fillsAPane({ ...next, ui: drawn.state.ui });
+      };
+      // Asks for the older page and settles when the wait is over: the page came (its rebuild hydrates the key again and
+      // this hydration is no longer the current one), it failed, or the bound is past.
+      const olderPage = (): Promise<void> => {
+        const older = attached.source.older!;
+        attached.holdingSince ??= performance.now();
+        const since = attached.holdingSince;
+        older.loadOlder();
+        return new Promise((resolve) => {
+          const look = (waited = performance.now() - since) => {
+            const bound = staged !== null && staged.current !== null ? RUNNING_HOLD_MS : RETURN_HOLD_MS;
+            if (current() && older.state.getState().loadingOlder && waited < bound) return;
+            for (const timer of timers) clearTimeout(timer);
+            off();
+            if (attached.holding === holding) attached.holding = null;
+            resolve();
+          };
+          const holding = () => look();
+          const off = older.state.subscribe(holding);
+          const timers = [RUNNING_HOLD_MS, RETURN_HOLD_MS].map((bound) => setTimeout(() => look(bound), Math.max(0, since + bound - performance.now())));
+          attached.holding = holding;
+          look();
+        });
+      };
+      const install = () => {
+        if (staged !== null) {
+          // Installed under what the reader chose up to now, not under the choices staging began with: a choice made
+          // while the read was out (the report/transcript toggle, a turn opened) went to the published entry
+          // (Landing 2 review, board 951, scalpel-2#2). A lookup set while staging applies too.
+          const chosen = entry(key)?.state.ui;
+          const state = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key));
+          staged = null; // later batches apply to the installed state
+          attached.restartUi = null;
+          attached.holdingSince = null;
+          // A jump asked for during the round trip (C5 remounting a kept session at an attention item's row) was
+          // resolved against the old state, and the view may already have handled it there; it is resolved again, by
+          // the id it targets, on the installed one, so installing never closes what the jump opened. So is a jump
+          // asked for before the restart that the view has not handled yet.
+          const pending = attached.stagedJump ?? entry(key)?.jump ?? null;
+          attached.stagedJump = null;
+          put(key, { state, phase: 'live', clock: stagedAt > 0 ? { at: stagedAt, wall: Date.now() } : null, jump: null, cronHistory: cronHistoryOf(attached) });
+          if (pending) jump(key, pending.focus, { align: pending.align, ...(pending.keepFocus && { focus: false as const }), ...(pending.gap !== undefined && { gap: pending.gap }) }, true);
+        } else put(key, { phase: 'live', cronHistory: cronHistoryOf(attached) });
+      };
       attached.settled = attachment.hydrated.then(
         () => {
           if (!current()) return;
-          if (staged !== null) {
-            // Installed under what the reader chose up to now, not under the choices staging began with: a choice made
-            // while the read was out (the report/transcript toggle, a turn opened) went to the published entry
-            // (Landing 2 review, board 951, scalpel-2#2). A lookup set while staging applies too.
-            const chosen = entry(key)?.state.ui;
-            const state = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key));
-            staged = null; // later batches apply to the installed state
-            attached.restartUi = null;
-            // A jump asked for during the round trip (C5 remounting a kept session at an attention item's row) was
-            // resolved against the old state, and the view may already have handled it there; it is resolved again, by
-            // the id it targets, on the installed one, so installing never closes what the jump opened. So is a jump
-            // asked for before the restart that the view has not handled yet.
-            const pending = attached.stagedJump ?? entry(key)?.jump ?? null;
-            attached.stagedJump = null;
-            put(key, { state, phase: 'live', clock: stagedAt > 0 ? { at: stagedAt, wall: Date.now() } : null, jump: null, cronHistory: cronHistoryOf(attached) });
-            if (pending) jump(key, pending.focus, { align: pending.align, ...(pending.keepFocus && { focus: false as const }), ...(pending.gap !== undefined && { gap: pending.gap }) }, true);
-          } else put(key, { phase: 'live', cronHistory: cronHistoryOf(attached) });
+          if (staged === null || !reachesLess(staged)) return install();
+          return olderPage().then(() => {
+            if (current()) return install();
+            // the page's rebuild hydrates the key now: what waits for this hydration waits for that one
+            return attachments.get(key) === attached && attached.attachment !== null ? attached.settled : undefined;
+          });
         },
         (reason: unknown) => {
           if (!current()) return;
+          attached.holdingSince = null;
           attached.attachment = null;
           put(key, { phase: 'failed', error: reason instanceof Error ? reason.message : String(reason) });
         },
@@ -596,7 +679,7 @@ export function createTranscriptStore() {
         // there waits for the hydration as the first holder does.
         let settle!: () => void;
         const settled = new Promise<void>((resolve) => (settle = resolve));
-        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, starting: true, settled, offReset: null, offRebuild: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null };
+        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, starting: true, settled, offReset: null, offRebuild: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null, holdingSince: null, holding: null };
         attachments.set(key, attached);
         if (!kept) {
           const state = fresh(key, options.agentId ?? null, chosen?.ui);
@@ -612,6 +695,7 @@ export function createTranscriptStore() {
           if (attachments.get(key) !== attached) return;
           attached.restartUi = null; // an explicit reset empties the key at once
           attached.stagedJump = null;
+          attached.holdingSince = null;
           const state = fresh(key, attached.agentId);
           put(key, { state, localAssistantInk: undefined, phase: 'hydrating', error: null, clock: null, jump: null });
           hydrate(key, attached);
