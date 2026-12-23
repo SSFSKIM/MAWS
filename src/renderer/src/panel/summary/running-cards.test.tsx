@@ -176,13 +176,13 @@ describe('the Agents card', () => {
     await mount([started('p', 1), started('q', 2), ...nested('p', 'c', 3), ...nested('c', 'd', 5)]);
     fireEvent.click(button('Agents', 'Open every branch'));
     expect(tree()).toEqual(['p ▾', '  c ▾', '    d', 'q']);
-    fireEvent.click(within(card('Agents')!).getByRole('button', { name: /^Agents/ }), { altKey: true });
+    fireEvent.click(within(within(card('Agents')!).getByRole('heading')).getByRole('button', { name: /^Agents/ }), { altKey: true });
     expect(tree()).toEqual(['p +2▸', 'q']);
     toggleUnder('p');
     await waitFor(() => expect(bridge.invoked('layout.set').filter((one) => (one as { key: string }).key === 'agents.tree').at(-1)).toEqual({ key: 'agents.tree', value: { version: 1, sessions: [{ session: A, open: ['p'], card: null, earlier: null }] } }));
-    fireEvent.click(within(card('Agents')!).getByRole('button', { name: /^Agents/ }));
+    fireEvent.click(within(within(card('Agents')!).getByRole('heading')).getByRole('button', { name: /^Agents/ }));
     expect(tree()).toEqual([]);
-    fireEvent.click(within(card('Agents')!).getByRole('button', { name: /^Agents/ }), { altKey: true });
+    fireEvent.click(within(within(card('Agents')!).getByRole('heading')).getByRole('button', { name: /^Agents/ }), { altKey: true });
     expect(tree(), 'a folded card opens with every branch').toEqual(['p ▾', '  c ▾', '    d', 'q']);
   });
 
