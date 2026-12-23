@@ -8,8 +8,10 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { enabledActions, runAction } from '../keymap/actions-runtime';
+import { useShellView } from '../app/shell-view';
 import { AddTabMenu } from '../main/AddTabMenu';
 import { panelHost, registerPanelTool, resetPanelHost } from '../panel/host';
+import { SurfaceRow } from '../panel/SurfaceRow';
 import { ToolBody } from '../panel/ToolBody';
 import { useLayout } from '../stores/layout';
 import { placeOfTab, toolRefs } from '../stores/spaces';
@@ -71,6 +73,52 @@ describe('the ways in', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open as a tab' }));
     expect(layout().destination, 'the page gives way to it').toBeNull();
     expect(paramsOf(A)).toEqual({ at: { kind: 'taskBoard', task: 't2' }, state: { view: { version: 1, ...view } } });
+  });
+
+  it('the control on the page takes what is searched for there with it, over what the tab was left at', () => {
+    const find = (words: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value: words } });
+    open('taskBoard');
+    const tab = render(<Tab />);
+    find('Task 1');
+    tab.unmount();
+    act(() => layout().openDestination({ kind: 'taskBoard', task: null }));
+    const page = render(<><TaskBoardPage task={null} /><PageAsTab destination={layout().destination!} /></>);
+    find('Task 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Open as a tab' }));
+    page.unmount();
+    render(<Tab />);
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('Task 2');
+    cleanup();
+    render(<TaskBoardPage task={null} />);
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value, 'the page starts again').toBe('');
+  });
+
+  it('closes the sidebar drawn over a narrow window, which would cover the tab', () => {
+    useShellView.setState({ sidebarOverlay: true });
+    open('taskBoard');
+    expect(useShellView.getState().sidebarOverlay).toBe(false);
+  });
+
+  it('is of one session, never shown in every one', () => {
+    expect(() => panelHost.addTool(TOOL, { appSessionId: A, pin: true })).toThrow();
+    expect(pageTools.filter(({ pinnable }) => pinnable)).toEqual([]);
+  });
+
+  it('“More surfaces” asks as it opens whether the board is on', async () => {
+    const user = userEvent.setup();
+    act(() => useTaskBoard.setState({ state: { on: false } }));
+    render(<SurfaceRow />);
+    const listed = async () => {
+      await user.click(screen.getByRole('button', { name: 'More surfaces' }));
+      const has = screen.queryByRole('menuitem', { name: 'Tasks for you' }) !== null;
+      await user.keyboard('{Escape}');
+      return has;
+    };
+    expect(await listed()).toBe(false);
+    board();
+    expect(await listed()).toBe(true);
+    act(() => useTaskBoard.setState({ state: { on: false } }));
+    expect(await listed()).toBe(false);
   });
 
   it('the “+” of either row lists it under the tools, apart, and not once the space has it', async () => {

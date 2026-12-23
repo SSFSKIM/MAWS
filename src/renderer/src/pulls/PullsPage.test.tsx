@@ -10,6 +10,7 @@ import type { PullAct, PullOutcome, PullQuestion, PullView as View } from '@shar
 import { record, project } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
+import { ShownProvider } from '../app/shown';
 import { useComposerStore } from '../stores/composer';
 import { tabOnScreen, useLayout } from '../stores/layout';
 import { useNotices } from '../stores/notices';
@@ -291,6 +292,17 @@ describe('the page', () => {
     await user.click(screen.getByRole('radio', { name: 'Finished' }));
     expect(await screen.findByRole('row', { name: /^Old one/ })).toBeTruthy();
     expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('asks GitHub for nothing while it is off screen, as in a hidden sidebar', async () => {
+    start({ 'pulls.list': read(list(rows)) });
+    const on = (shown: boolean) => <QueryClientProvider client={queries}><ShownProvider shown={shown}><PullsPage /></ShownProvider></QueryClientProvider>;
+    const drawn = render(on(false));
+    await act(async () => {});
+    expect(fake.invoked('pulls.list')).toEqual([]);
+    drawn.rerender(on(true));
+    expect(await screen.findByRole('row', { name: /^Ready one/ })).toBeTruthy();
+    expect(fake.invoked('pulls.list')).toHaveLength(1);
   });
 
   it('finds by title, number, repository and session', async () => {

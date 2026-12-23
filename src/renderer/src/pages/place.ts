@@ -29,10 +29,11 @@ export type PageState<T> = readonly [UseBoundStore<StoreApi<T>>, () => StoreApi<
 
 interface Tab { kind: PageKind; left: Map<string, unknown>; stores: Map<string, StoreApi<unknown>>; stored: Record<string, unknown>; write(stored: Record<string, unknown>): void }
 const tabs = new Map<string, Tab>();
+const beside = new Map<string, unknown>(); // what `useKept` holds on the page as it stands now, by its name
 const copies: { kind: PageKind; copy(tab: string): void }[] = [];
 
-/** `beside`: where the page beside the sidebar keeps this, when that is another store. */
-export function pageState<T extends object>(kind: PageKind, name: string, initial: T, { kept, beside }: { kept?: Kept<T>; beside?: () => T } = {}): PageState<T> {
+/** `page`: where the page beside the sidebar keeps this, when that is another store. */
+export function pageState<T extends object>(kind: PageKind, name: string, initial: T, { kept, page: pageOwn }: { kept?: Kept<T>; page?: () => T } = {}): PageState<T> {
   const page = create<T>()(() => initial);
   const of = (id: string | null): StoreApi<T> => {
     const tab = id === null ? undefined : tabs.get(id);
@@ -47,7 +48,7 @@ export function pageState<T extends object>(kind: PageKind, name: string, initia
     });
     return store;
   };
-  copies.push({ kind, copy: (id) => of(id).setState(beside?.() ?? page.getState(), true) });
+  copies.push({ kind, copy: (id) => of(id).setState(pageOwn?.() ?? page.getState(), true) });
   const usePageState = <U,>(selector: (state: T) => U): U => useStore(of(usePagePlace().tab), selector);
   const useWhole = ((selector?: (state: T) => unknown) => usePageState(selector ?? ((state) => state))) as UseBoundStore<StoreApi<T>>;
   const usePlaceStore = (): StoreApi<T> => of(usePagePlace().tab);
@@ -59,13 +60,20 @@ export function holdPage(id: string, kind: PageKind, stored: unknown, write: Tab
   tabs.set(id, { kind, left: new Map(), stores: new Map(), stored: typeof stored === 'object' && stored !== null ? { ...stored } : {}, write });
 }
 export const letPageGo = (id: string): void => void tabs.delete(id);
-/** The tab's page takes the filters and the search the page beside the sidebar has now. */
+/** The tab's page becomes as the page beside the sidebar, which is open, stands now: its filters, its search and what its parts hold. */
 export function likeThePage(id: string): void {
-  const kind = tabs.get(id)?.kind;
-  for (const each of copies) if (each.kind === kind) each.copy(id);
+  const tab = tabs.get(id);
+  if (tab === undefined) return;
+  for (const each of copies) if (each.kind === tab.kind) each.copy(id);
+  for (const [name, value] of beside) tab.left.set(name, value);
 }
 
-const leave = (tab: string | null, name: string, value: unknown): void => void (tab !== null && tabs.get(tab)?.left.set(name, value));
+// On the page a value is there while its component is: the page starts again each time it is opened.
+function leave(tab: string | null, name: string, value: unknown): (() => void) | undefined {
+  const left = tab === null ? beside : tabs.get(tab)?.left;
+  left?.set(name, value);
+  return tab === null ? () => void beside.delete(name) : undefined;
+}
 /** A component's own state, kept in a tab while the tab is behind another and has no body; on the page it goes with the page. */
 export function useKept<T>(name: string, initial: T): [T, Dispatch<SetStateAction<T>>] {
   const { tab } = usePagePlace();

@@ -20,6 +20,7 @@ import { resetLibrary } from '../library/store';
 import { resetLibraryView, useLibraryView } from '../library/view';
 import { registerPanelTool } from '../panel/host';
 import { ToolBody } from '../panel/ToolBody';
+import { ProjectsView } from '../projects/ProjectsView';
 import * as pullData from '../pulls/fixtures';
 import { PULL_TOOL } from '../pulls/open';
 import { PullsPage } from '../pulls/PullsPage';
@@ -32,6 +33,7 @@ import { A, resetPanelStores } from '../test-support/panel';
 import { openPageTab, pageToolId } from './open';
 import { pageTools } from './PageTab';
 import type { PageKind } from './place';
+import { PageAsTab } from './ways';
 
 const layout = () => useLayout.getState();
 const held = (toolId: string) => toolRefs(layout(), A).filter((tab) => tab.toolId === toolId);
@@ -77,6 +79,17 @@ describe('Projects', () => {
     first.unmount();
     tab('projects');
     expect(screen.getByRole<HTMLInputElement>('searchbox').value, 'from behind another tab too').toBe('orch');
+  });
+
+  it('takes the page’s search with it from the control on the page', async () => {
+    const user = userEvent.setup();
+    act(() => layout().openDestination({ kind: 'projects' }));
+    const page = drawn(<><ProjectsView /><PageAsTab destination={{ kind: 'projects' }} /></>);
+    await user.type(screen.getByRole('searchbox'), 'orch');
+    await user.click(screen.getByRole('button', { name: 'Open as a tab' }));
+    page.unmount();
+    tab('projects');
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('orch');
   });
 });
 

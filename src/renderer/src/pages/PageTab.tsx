@@ -44,7 +44,7 @@ function pageTool(kind: PageKind): PanelTool<PageTabState, PageParams | undefine
     id: pageToolId(kind),
     title: PAGES.names[kind],
     icon: ICONS[kind],
-    pinnable: true,
+    pinnable: false, // one shown in every session would stand beside a space's own, and what a page may have open once would be open twice
     multiInstance: false,
     page: true,
     offered: () => pageOffered(kind),

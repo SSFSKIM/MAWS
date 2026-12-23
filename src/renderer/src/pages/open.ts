@@ -1,6 +1,7 @@
 // A page of the sidebar as a tab of the session in front, beside its conversation: one tab for each page in a space, in the
 // right sidebar unless it is moved. With no session in front there is no space to put one in, and no way in is offered.
 import type { Destination } from '@shared/ipc/schema/layout';
+import { useShellView } from '../app/shell-view';
 import { panelHost, shownSession, usePanelHost } from '../panel/host';
 import { useLayout } from '../stores/layout';
 import { placeOfTab } from '../stores/spaces';
@@ -33,5 +34,6 @@ export function openPageTab(kind: PageKind, open?: PageOpen): boolean {
   const layout = useLayout.getState();
   if (placeOfTab(layout, session, tab) === 'main') layout.revealMain();
   layout.closeDestination();
+  useShellView.setState({ sidebarOverlay: false }); // in a narrow window the sidebar it was asked from stands over it
   return true;
 }
