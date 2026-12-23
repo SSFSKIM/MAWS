@@ -123,7 +123,42 @@ export function groupItems(items: WorkItem[], turn: TurnState, ui: TranscriptUi 
     if (item.kind === 'text' || item.kind === 'row') rows.push(item.row);
   }
   flush(turn.state === 'open');
-  return rows;
+  return withFilms(rows, turn.id, ui);
+}
+
+// Calls that followed each other and each gave back pictures share one row (spec 2026-12-23), a thought between two of
+// them being the row's, as a run's is. A picture on its own stays the call's line.
+function withFilms(rows: Row[], turnId: TurnId, ui: TranscriptUi | undefined): Row[] {
+  const isPicture = (row: Row | undefined): row is RowOf<'cell'> => row?.kind === 'cell' && row.detail.kind === 'image' && row.classification.denial === null;
+  if (rows.filter(isPicture).length < 2) return rows;
+  const out: Row[] = [];
+  for (let at = 0; at < rows.length; at += 1) {
+    const cells: Cell[] = [];
+    let end = at;
+    for (let i = at; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (!isPicture(row) && !(row.kind === 'thinking' && !row.live && i > at)) break;
+      if (!isPicture(row)) continue;
+      for (const between of rows.slice(end, i)) if (between.kind === 'thinking') cells.push(thinkingCell(`cell:${between.id}`, between.text, false, between.at, between.durationMs, between.recordedMs, ui?.expandedCells.has(`cell:${between.id}`) ?? false));
+      cells.push(row);
+      end = i + 1;
+    }
+    const first = cells[0];
+    if (first === undefined || cells.filter((cell) => cell.toolName !== 'thinking').length < 2) {
+      out.push(rows[at]!);
+      continue;
+    }
+    out.push(runRow(first.id, turnId, cells, false, ui?.expandedGroups.has(runKey(first.id, turnId)) ?? false));
+    at = end - 1;
+  }
+  return out;
+}
+
+/** The pictures of a run whose every call gave some back; null for any other run. */
+export function filmOf(cells: readonly Cell[]): { dataUrl: string; alt: string | null }[] | null {
+  const calls = cells.filter((cell) => cell.toolName !== 'thinking');
+  if (calls.length < 2 || !calls.every((cell) => cell.detail.kind === 'image')) return null;
+  return calls.flatMap((cell) => (cell.detail.kind === 'image' ? cell.detail.images : []));
 }
 
 // A standalone cell is a flat `cell` row keyed by its CellId (X3).

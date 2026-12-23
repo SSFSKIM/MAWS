@@ -82,7 +82,9 @@ export function runWords(all: readonly Cell[]): RunWords {
   if (cells.length === 1) return { pieces, facts: [...facts, ...factsOf(cells[0]!, LONG_LINE_MS)], ...(failure !== undefined && { failure: failure.id }) };
   const tests = cells.findLast((cell) => cell.outcome?.tests !== undefined)?.outcome!.tests;
   if (tests !== undefined && tests.failed === 0) facts.push(testsFact(tests));
-  if (cells.length > told) facts.push({ text: `${cells.length} steps` });
+  const pictures = cells.every((cell) => cell.detail.kind === 'image') ? cells.reduce((n, cell) => n + (cell.detail.kind === 'image' ? cell.detail.images.length : 0), 0) : 0;
+  if (pictures > 0) facts.push({ text: `${pictures} pictures` });
+  else if (cells.length > told) facts.push({ text: `${cells.length} steps` });
   return { pieces, facts, ...(failure !== undefined && { failure: failure.id }) };
 }
 

@@ -58,6 +58,7 @@ import { adoptTerminals, terminalTool } from './tools/terminal';
 import { ComposerAppKeys, connectComposer, connectInlineEdit, WidgetDialogHost } from './composer';
 import { connectRequestCard } from './request-card';
 import { connectStatusLine } from './statusline';
+import { newSessionOn, openKnownSession } from './known';
 import { DEFAULT_ACTIONS, registerTranscriptActions } from './transcript';
 import { setHostActions, turnFileLinks } from './transcript/view/context'; // P3-F wave S (F14 review 2); UX wave U6b-4b
 // C7 end
@@ -290,6 +291,7 @@ export function App() {
   useEffect(() => registerPeersTool(), []); // Peers M2 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6): after Agents
   useEffect(() => connectThreadStanding(), []); // Peers M3 (§9): the command client asks where a thread Peers showed stands before starting it
   useEffect(() => registerTranscriptActions(agentTranscriptActions), []);
+  useEffect(() => registerTranscriptActions({ known: { open: openKnownSession, newSessionOn } }), []); // the sessions and machines a row names
   useEffect(() => connectAgentWorkEvents(), []);
   useEffect(() => {
     if (import.meta.env.DEV) window.__maws_agents = agentsDevSurface();

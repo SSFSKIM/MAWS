@@ -48,6 +48,8 @@ function gutterOf(cell: Cell): GutterName | null {
   if (landed === 'task') return 'task';
   if (cell.detail.kind === 'image') return 'pictures';
   if (cell.detail.kind === 'web') return 'web';
+  if (cell.toolName === 'AgentRegistry' || cell.toolName === 'SearchThreads') return 'list';
+  if (cell.toolName === 'ListEnv') return 'machine';
   return /^(?:Cron|ScheduleWakeup|Monitor$)/.test(cell.toolName) ? 'clock' : null;
 }
 

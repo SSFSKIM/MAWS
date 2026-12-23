@@ -7,6 +7,8 @@
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { asTyped, NAME_LEFT_OUT, nameSlot, neutraliseGrant, quotesGrant } from '@shared/engine/grant'; // ticket 733a
+import { sendMessageOutcome } from '@shared/engine/peer-envelope';
+import { parseMessageAgent } from '../../../transcript/model/sminos';
 import { RELAY_CONTINUE } from '@shared/maws/relay-text'; // UX wave U6e: the one copy of the form's words the reader claims
 
 export type RelayState =
@@ -65,8 +67,9 @@ export function readRelay(text: string): { head: string } | null {
 export function matchesSendMessage(event: SessionEvent, agent: AgentTarget): boolean;
 export function matchesSendMessage(event: SessionEvent, peer: PeerTarget, text: string): boolean; // E7
 export function matchesSendMessage(event: SessionEvent, agent: RelayTarget, text?: string): boolean {
-  if (event.kind !== 'tool.use' || event.agentId !== null || event.toolName !== 'SendMessage') return false;
+  if (event.kind !== 'tool.use' || event.agentId !== null) return false;
   if (isPeerTarget(agent)) return matchesPeerSend(event, agent, text ?? ''); // E7
+  if (event.toolName !== 'SendMessage') return false;
   const to = (event.input as { to?: unknown } | null)?.to;
   return to === agent.agentId || (agent.name !== null && to === agent.name);
 }
@@ -135,12 +138,15 @@ export interface PeerRelay {
 
 export const isPeerPending = (state: PeerRelayState) => state.kind === 'asked' || state.kind === 'forwarded';
 
+// A session sminos listed is named by an address of its own (`@planner`), which only its MessageAgent reaches
+const sendingTool = (target: PeerTarget) => (target.address.startsWith('@') ? 'MessageAgent' : 'SendMessage');
+
 // M0 ran the reply wording verbatim on the first try (pass3/e7-peer-a seq 160 → 191).
 function peerRelayText(target: PeerTarget, text: string): string | null {
   if (quotesGrant(target.address)) return null; // ticket 733a: no relay to such an address
   const address = nameSlot(target.address);
   const name = slotted(target.name);
-  const tail = `with SendMessage, to: "${address}", sending exactly this text, ${RELAY_CONTINUE}${text}`;
+  const tail = `with ${sendingTool(target)}, to: "${address}", sending exactly this text, ${RELAY_CONTINUE}${text}`;
   if (target.mode === 'message') return neutraliseGrant(`Send a message to ${name ?? address} ${tail}`);
   return neutraliseGrant(`Reply to the cross-session message from ${name ? `${name} (${address})` : address} ${tail}`);
 }
@@ -156,8 +162,17 @@ function matchesPeerSend(event: Extract<SessionEvent, { kind: 'tool.use' }>, tar
 
 // E11 W-D: the parent's own SendMessage to the address (or the sender's name), whatever it carries.
 export function sendsToPeer(event: SessionEvent, target: PeerTarget): event is Extract<SessionEvent, { kind: 'tool.use' }> {
-  if (event.kind !== 'tool.use' || event.agentId !== null || event.toolName !== 'SendMessage') return false;
+  if (event.kind !== 'tool.use' || event.agentId !== null || event.toolName !== sendingTool(target)) return false;
   const to = (event.input as { to?: unknown } | null)?.to;
-  return to === target.address || (target.name !== null && to === target.name);
+  const reaches = (one: unknown) => one === target.address || (target.name !== null && one === target.name);
+  return Array.isArray(to) ? to.some(reaches) : reaches(to);
+}
+
+/** What a relayed message's own call says became of it, by the tool that sent it. */
+export function relayOutcome(target: PeerTarget, result: Extract<SessionEvent, { kind: 'tool.result' }>): { ok: true } | { ok: false; message: string } {
+  if (sendingTool(target) === 'SendMessage') return sendMessageOutcome(result);
+  const sent = parseMessageAgent({ to: target.address, message: '' }, { text: textOf(result.content), isError: result.isError })?.to[0];
+  if (sent === undefined || sent.delivery === 'sent' || sent.why === null) return { ok: true };
+  return { ok: false, message: sent.why };
 }
 // E7 end

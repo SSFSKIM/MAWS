@@ -3,6 +3,9 @@
 // question), then why it failed, then facts read from its result. Nothing here reads a store or a clock.
 import { isWebFetch } from '@shared/engine/web-fetch';
 import { baseName, hostOf, plural } from './copy';
+import { machinesNow } from './listing';
+import { nameOf } from './message';
+import { parseAddress } from './sminos';
 import { isCuaJsTool, MCP_TOOL } from './classify';
 import { shellToolOf } from './blocked';
 import { shortCommand } from './short-command';
@@ -110,10 +113,43 @@ function nativePieces(cell: Cell, input: Record<string, unknown>, form: Form): L
     case 'TodoWrite': return say('Update its steps');
     case 'TaskStop': case 'KillShell': return say('Stop a background task');
     case 'TaskOutput': case 'BashOutput': return say('Read what a background task printed');
+    case 'AgentRegistry': return registryPieces(cell, input, say);
+    case 'SearchThreads': return foundPieces(cell, input, say);
+    case 'ListEnv': {
+      const listing = cell.outcome?.listing;
+      return say(listing?.kind === 'machines' ? `Check ${plural(machinesNow(listing).length, 'machine')}` : 'Check the machines');
+    }
+    case 'StopThread': {
+      const listing = cell.outcome?.listing;
+      const stopped = listing?.kind === 'stopped' ? (listing.name ?? nameOf(listing.target)) : str(input.target) === null ? null : nameOf(parseAddress(str(input.target)!));
+      return say(listing?.kind === 'stopped' && listing.outcome === 'retired' ? 'Retire' : 'Stop', name(stopped ?? 'a session'), ...(listing?.kind === 'stopped' && listing.outcome === 'unknown' ? [{ text: 'not confirmed', as: 'faint' as const }] : []));
+    }
     case 'EnterWorktree': return str(input.name) ?? str(input.path) ? say('Move to the worktree', name(baseName(str(input.name) ?? str(input.path)!))) : say('Move to a new worktree');
     case 'ExitWorktree': return say('Leave the worktree');
     default: return null;
   }
+}
+
+type Say = (base: string, ...rest: LinePiece[]) => LinePiece[];
+const KEYWORD_SCOPES = new Set(['org', 'channels', 'subagents', 'self']);
+function registryPieces(cell: Cell, input: Record<string, unknown>, say: Say): LinePiece[] {
+  const scope = str(input.scope);
+  const listing = cell.outcome?.listing;
+  const one = scope?.startsWith('@') ? parseAddress(scope) : null;
+  if (scope === 'self') return say('Look up its own address');
+  if (one !== null) return say('Look up', name(listing?.kind === 'sessions' && listing.sessions.length === 1 ? listing.sessions[0]!.name : nameOf(one)));
+  if (listing?.kind !== 'sessions') return say(scope === 'subagents' ? 'Look up the agents' : 'Look up the sessions');
+  if (listing.sessions.length === 0) return say(`Look up ${plural(listing.agents.length, 'agent')}`);
+  const projects = new Set(listing.sessions.map((session) => session.project));
+  const project = projects.size === 1 ? [...projects][0]! : null;
+  const where = project ?? (scope !== null && !KEYWORD_SCOPES.has(scope) ? scope : null);
+  return say(`Look up ${plural(listing.sessions.length, 'session')}`, ...(where === null ? (scope === 'org' ? [plain('in every project')] : []) : [plain('in'), name(where)]));
+}
+function foundPieces(cell: Cell, input: Record<string, unknown>, say: Say): LinePiece[] {
+  const listing = cell.outcome?.listing;
+  const asked = str(input.query);
+  const about = asked === null ? [] : [plain('about'), quoted(asked)];
+  return listing?.kind === 'found' ? say(listing.found.length === 0 ? 'Find no sessions' : `Find ${plural(listing.found.length, 'session')}`, ...about) : say('Look for sessions', ...about);
 }
 
 function shellPieces(cell: Cell, command: string, description: string | null, form: Form): LinePiece[] {

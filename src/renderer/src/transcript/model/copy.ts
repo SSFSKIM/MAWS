@@ -259,10 +259,14 @@ export function subagentSentence(names: string[], status: SubagentStatus | 'exit
     case 'exited': return `${subject} ended with the session`;
   }
 }
-export const SUBAGENT_WORKING = 'Working'; // the spinner's name, where the sentence no longer says it
-
-// What a working agent is doing and for how long (T87): its line's tooltip, for the pointer and the keyboard
-export const subagentDetail = (name: string, lastTool: string | null, elapsedMs: number) => [name, lastTool, duration(elapsedMs)].filter((part) => part !== null).join(' · ');
+// Tool rows (spec 2026-12-23, binding 6): a row of agents
+export const AGENTS = {
+  started: (n: number) => `Started ${plural(n, 'agent')}`,
+  working: (n: number) => `${n} still working`, failed: (n: number) => `${n} failed`, stopped: (n: number) => `${n} stopped`,
+  state: { started: 'Working', working: 'Working', finished: 'Finished', finished_with_errors: 'Failed', stopped: 'Stopped' },
+  open: (name: string) => `Open ${name}`,
+  steps: (n: number) => plural(n, 'step'),
+} as const;
 
 // UX wave U3 (O-12; the U3a document, Interfaces D): every message between agents and sessions is one line, `<who>:
 // <preview>`, and a hand-back `Report from <agent>: <first line>`. The lead mark is the view's and never in the text; a
@@ -272,9 +276,8 @@ export const subagentDetail = (name: string, lastTool: string | null, elapsedMs:
 export const MESSAGE_LINE = { from: '←', to: '→', report: 'Report from', mark: '›', named: { from: 'Message from', to: 'Sent to' } } as const;
 const messageLine = (who: string, preview: string) => `${who}: ${preview}`;
 // A message's arrow and the words it stands for, by whether it comes in from the party its line names or goes out to it,
-// whatever its routing (a report has none: its words say it)
-export function messageArrow(row: { flow: 'in' | 'out'; report?: string }): '←' | '→' | null {
-  if (row.report !== undefined) return null;
+// whatever its routing
+export function messageArrow(row: { flow: 'in' | 'out' }): '←' | '→' {
   return row.flow === 'out' ? MESSAGE_LINE.to : MESSAGE_LINE.from;
 }
 export const messageArrowWords = (arrow: '←' | '→') => (arrow === MESSAGE_LINE.from ? MESSAGE_LINE.named.from : MESSAGE_LINE.named.to);
@@ -450,7 +453,11 @@ export const DETAIL = {
   showMore: 'Show more',
   showLess: 'Show less',
   openFullLog: 'Open full log',
-  raw: 'Raw',
+  raw: 'Raw data',
+  exit: (code: number) => `exit ${code}`,
+  linesAbove: (lines: number) => `… ${plural(lines, 'line')} above`,
+  allLines: (lines: number) => `Show all ${lines.toLocaleString('en-US')} lines`,
+  lastLines: 'Show the last lines',
   cwd: 'cwd',
   input: 'Input',
   result: 'Result',
@@ -458,6 +465,12 @@ export const DETAIL = {
   omitted: (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))} KB omitted`,
   linesOmitted: (lines: number) => `${plural(lines, 'line')} omitted`,
 } as const;
+
+/** A tool's field as words: "Team id" of `teamId` and `team_id`. */
+export function fieldName(key: string): string {
+  const words = key.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[_\-.]+/g, ' ').trim().toLowerCase();
+  return words === '' ? key : words[0]!.toUpperCase() + words.slice(1);
+}
 
 // A hook that got in the way (model/hooks.ts; Claude Desktop's words for the blocked prompt and the re-prompt). A reason
 // is the hook's own first line, when it gave one.
@@ -631,11 +644,31 @@ export const questionRefused = (text: string) => `The engine refused this questi
 // execution document, Design §4 and §10). A composer's `mode` is `reply` under a message from another session and
 // `message` from a listing row; the line under it walks the steer that asks the session to send it.
 type PeerMode = 'reply' | 'message';
+// Tool rows (spec 2026-12-23): how a session or a machine stands, in a word
+export const STANDING = { working: 'working', needs: 'needs you', idle: 'idle', off: 'stopped', unknown: 'state unknown' } as const;
+// What a listing row opens to (spec 2026-12-23, binding 6)
+export const LISTING = {
+  open: 'Open', openNamed: (name: string) => `Open ${name}`, message: 'Message', messageNamed: (name: string) => `Message ${name}`,
+  newSession: 'New session here', newSessionOn: (machine: string) => `New session on ${machine}`,
+  here: 'This Mac', hasProject: (project: string | null) => `${project ?? 'this project'} is here`,
+  sessions: (working: number, open: number) => `${plural(working, 'session')} working, ${open} open`,
+  offline: 'Offline', offlineSince: (when: string) => `Offline since ${when}`, retired: 'no longer in use',
+  listed: (when: string, today: boolean) => `Listed ${today ? 'at ' : ''}${when}. The marks show each session as it is now.`,
+  more: (n: number) => `${n} more`, fewer: 'Show fewer',
+  kept: (branch: string | null) => (branch === null ? 'Its work is kept.' : `Its work is kept on ${branch}.`), notKept: 'Its folder was removed.',
+} as const;
+// Whether a message got there, said only where it did not or cannot be told
+export const MESSAGE = {
+  sending: 'sending', failed: 'not delivered', notStarted: 'not started', unsure: 'not confirmed', held: 'held', unanswered: 'the call was never answered',
+  open: 'Show the whole message', both: 'both working', all: 'all working',
+  later: (minutes: number) => (minutes < 60 ? `${minutes} min later` : `${Math.floor(minutes / 60)} h later`),
+} as const;
+
 export const peerMessageCopy = {
   inbound: (sender: string, preview: string) => messageLine(peerMessageCopy.who(sender), preview),
   outbound: (recipient: string, preview: string) => messageLine(peerMessageCopy.who(recipient), preview),
   report: (title: string | null, firstLine: string) => `${MESSAGE_LINE.report} ${messageLine(title ?? 'agent', firstLine)}`, // a subagent's hand-back; the report opens under it
-  who: (name: string) => `@${name}`, // a peer on the line, the address as its tooltip
+  who: (name: string) => name,
   result: { pending: 'Sending', sent: 'Sent', failed: 'Not sent', unanswered: 'Never answered' /* E11 */ } as const, // an outbound send's state
   reply: 'Reply',
   send: 'Send',

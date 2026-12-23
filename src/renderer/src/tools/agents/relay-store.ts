@@ -12,8 +12,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { agentWorkClient } from './client';
 import { RELAY_COPY } from './copy';
 import { isPending, matchesReceipt, matchesSendMessage, parentRoundsBetween, RELAY_ADDRESS_REFUSED, relayText, type Relay } from './model/relay';
-import { sendMessageOutcome } from '@shared/engine/peer-envelope'; // E7
-import { isPeerPending, isPeerTarget, sendsToPeer, type AgentTarget, type PeerRelay, type PeerTarget } from './model/relay'; // E7
+import { isPeerPending, isPeerTarget, relayOutcome, sendsToPeer, type AgentTarget, type PeerRelay, type PeerTarget } from './model/relay'; // E7
 
 export interface RelayStore {
   relays: Map<string, Relay>; // key `appSessionId:agentId`; one relay per agent: a send is refused while it is `asked` (or its steer unanswered) and replaces a `forwarded` one
@@ -205,13 +204,13 @@ export function createRelayStore() {
         } else if (e.seq !== null && started.has(state.messageUuid) && sendsToPeer(e, relay.target)) {
           putPeer(key, { ...relay, state: { ...state, reworded: { toolUseId: e.toolUseId, outcome: null } } }); // the steer's turn, other words
         } else if (e.kind === 'tool.result' && e.agentId === null && state.reworded?.toolUseId === e.toolUseId) {
-          const outcome = sendMessageOutcome(e);
+          const outcome = relayOutcome(relay.target, e);
           putPeer(key, { ...relay, state: { ...state, reworded: { toolUseId: e.toolUseId, outcome: outcome.ok ? { ok: true, at: e.at } : { ok: false, message: outcome.message } } } });
         }
         return;
       }
       if (state.kind === 'forwarded' && e.kind === 'tool.result' && e.agentId === null && e.toolUseId === state.toolUseId) {
-        const outcome = sendMessageOutcome(e);
+        const outcome = relayOutcome(relay.target, e);
         putPeer(key, { ...relay, state: outcome.ok ? { kind: 'sent', sentAt: e.at } : { kind: 'failed', message: outcome.message } });
       }
     };

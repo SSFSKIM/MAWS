@@ -2,6 +2,7 @@
 // request, a commit, a push, a task on the person's board). Read leniently and never guessed: a line that is not
 // recognised gives nothing, and a result that says two things gives neither.
 import { stripAnsi } from '@shared/wire/ansi';
+import type { Listing } from './listing';
 import { answersNone, commandKind, exitIsItsOwn, printsExit, stepsOf, type Step } from './shell';
 
 export interface TestCount { passed: number; failed: number }
@@ -13,6 +14,7 @@ export interface Outcome {
   none?: string; // the call answered "nothing found" or "no", which is no failure, in the fact's words
   hidden?: true; // a later step took the place of its exit code, and its output does not say how it went
   found?: string; // how much it found, or what it made is called: "8 results", "ACM-88"
+  listing?: Listing; // what a call that lists something answered, as data
 }
 export interface Reading extends Outcome { reason?: string /* why it failed, whatever its exit code said */ }
 
@@ -69,7 +71,7 @@ export function testsOf(text: string): TestCount | null {
   const runs: TestCount[] = [];
   const add = (passed: number, failed: number) => { if (passed + failed > 0) runs.push({ passed, failed }); };
   let cargo: TestCount | null = null;
-  let playwright: { failed: number } | null = null;
+  let playwright = null as { failed: number } | null;
   let pass: number | null = null; // node's and bun's two lines
   let mocha: TestCount | null = null;
   for (const raw of text.split(/\r?\n/)) {

@@ -53,6 +53,24 @@ const SubagentRefSchema = z.strictObject({
   runId: z.string().optional(), // E7
 });
 
+// Tool rows: what a listing call answered (listing.ts)
+const listedSession = { address: z.string(), name: z.string(), id: nullable(z.string()), project: nullable(z.string()), state: z.enum(['working', 'needs', 'idle', 'stopped', 'unknown']), doing: nullable(z.string()), machine: nullable(z.string()), place: nullable(z.string()), model: nullable(z.string()), age: nullable(z.string()), held: nullable(z.string()), made: nullable(z.string()), next: nullable(z.string()) };
+const ListingSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('sessions'), sessions: z.array(z.strictObject(listedSession)), agentsOf: nullable(z.string()), self: nullable(z.strictObject({ name: z.string(), id: nullable(z.string()) })), rest: z.array(z.string()),
+    agents: z.array(z.strictObject({ id: z.string(), name: nullable(z.string()), type: nullable(z.string()), model: nullable(z.string()), task: nullable(z.string()), state: z.enum(['running', 'waiting', 'done', 'unknown']), doing: nullable(z.string()), time: nullable(z.string()) })),
+  }),
+  z.strictObject({
+    kind: z.literal('machines'), project: nullable(z.string()), rest: z.array(z.string()),
+    machines: z.array(z.strictObject({ name: z.string(), here: z.boolean(), online: nullable(z.boolean()), retired: z.boolean(), since: nullable(z.string()), canStart: nullable(z.boolean()), why: nullable(z.string()), hasProject: nullable(z.boolean()) })),
+  }),
+  z.strictObject({ kind: z.literal('found'), found: z.array(z.strictObject({ ...listedSession, why: nullable(z.string()) })), rest: z.array(z.string()) }),
+  z.strictObject({
+    kind: z.literal('stopped'), outcome: z.enum(['stopped', 'retired', 'failed', 'unknown']), name: nullable(z.string()), kept: nullable(z.boolean()), branch: nullable(z.string()), why: nullable(z.string()),
+    target: z.strictObject({ written: z.string(), kind: z.enum(['session', 'agent', 'broadcast']), project: nullable(z.string()), name: nullable(z.string()), id: nullable(z.string()), agent: nullable(z.string()) }),
+  }),
+  z.strictObject({ kind: z.literal('pages'), pages: z.array(z.strictObject({ title: z.string(), url: z.string() })), said: nullable(z.string()) }),
+]);
 const cellShape = {
   id: z.string(), toolUseId: nullable(z.string()), toolName: z.string(), category, classification: ToolClassificationSchema,
   status: z.enum(['running', 'done', 'error', 'denied', 'stopped']), label: z.string(), summary: z.string().optional(), moved: z.literal(true).optional(), paths: z.array(z.string()), startedAt: z.string(), endedAt: nullable(z.string()),
@@ -60,7 +78,7 @@ const cellShape = {
   background: z.boolean(), doneLabel: z.string().optional(), error: z.string().optional(), // UX wave U2
   blocked: z.strictObject({ kind: z.enum(['command', 'call']), subject: z.string() }).optional(), // UX wave U1c
   outcome: z.strictObject({
-    tests: z.strictObject({ passed: z.number(), failed: z.number() }).optional(), none: z.string().optional(), found: z.string().optional(), hidden: z.literal(true).optional(),
+    tests: z.strictObject({ passed: z.number(), failed: z.number() }).optional(), none: z.string().optional(), found: z.string().optional(), hidden: z.literal(true).optional(), listing: ListingSchema.optional(),
     landed: z.strictObject({ kind: z.enum(['pr', 'merge', 'auto_merge', 'task', 'push', 'commit']), label: z.string(), name: z.string(), rest: z.string().optional(), url: z.string().optional() }).optional(),
   }).optional(),
   away: z.literal(true).optional(), repaired: z.literal(true).optional(),
@@ -76,9 +94,12 @@ export const TurnSummarySchema = z.strictObject({
 
 const base = { id: z.string(), turnId: nullable(z.string()), at: z.string() };
 const LineCountsSchema = z.strictObject({ added: z.number().int().nonnegative(), removed: z.number().int().nonnegative() }); // UX wave U2
+const SubagentStatusSchema = z.enum(['started', 'working', 'finished', 'finished_with_errors', 'stopped']);
 const ARRIVAL_CLASSES = ['peer', 'subagent', 'task', 'schedule', 'answer', 'command', 'own', 'wake', 'consent'] as const; // U3: `Arrival['class']`
 // E7 start: a message between sessions (rows.ts's PeerMessage)
+const MessagePartySchema = z.strictObject({ name: z.string(), address: nullable(z.string()), agent: SubagentRefSchema.optional(), delivery: z.enum(['sent', 'held', 'failed', 'unknown']), why: nullable(z.string()) });
 const PeerMessageSchema = z.strictObject({
+  parties: z.array(MessagePartySchema).optional(), started: z.strictObject({ machine: nullable(z.string()), outcome: z.enum(['started', 'accepted', 'failed', 'unknown']) }).optional(),
   sender: nullable(z.strictObject({ name: nullable(z.string()), address: z.string(), session: nullable(z.string()), owners: nullable(z.array(z.string())) /* P5 O15 M2b */ })), recipient: nullable(z.strictObject({ name: nullable(z.string()), address: z.string() })), body: z.string(), preview: z.string(),
   replyTo: nullable(z.string()), toolUseId: nullable(z.string()), messageUuid: nullable(z.string()), result: nullable(z.enum(['pending', 'sent', 'failed', 'unanswered' /* E11 */])), resultText: nullable(z.string()), summary: nullable(z.string()),
 });
@@ -106,10 +127,10 @@ export const RowSchema = z.discriminatedUnion('kind', [
     ...base, kind: z.literal('receipt'), files: z.array(z.strictObject({ path: z.string(), change: z.enum(['create', 'update', 'delete']), added: z.number(), removed: z.number(), cellId: z.string() })),
     added: z.number(), removed: z.number(), state: z.enum(['applied', 'undoing', 'undone', 'reapplying']), canUndo: z.boolean(), canReapply: z.boolean(),
   }),
-  z.strictObject({ ...base, kind: z.literal('subagent'), agents: z.array(SubagentRefSchema), sentence: z.string(), status: z.enum(['started', 'working', 'finished', 'finished_with_errors', 'stopped']), phases: z.record(z.string(), z.string()).optional() /* the word cut, T87 */, exited: z.literal(true).optional() /* UX wave U3b */, overflow: z.number() }),
+  z.strictObject({ ...base, kind: z.literal('subagent'), agents: z.array(SubagentRefSchema), sentence: z.string(), status: SubagentStatusSchema, statuses: z.record(z.string(), SubagentStatusSchema), told: z.record(z.string(), z.strictObject({ said: nullable(z.string()), ms: nullable(z.number()) })).optional(), phases: z.record(z.string(), z.string()).optional() /* the word cut, T87 */, exited: z.literal(true).optional() /* UX wave U3b */ }),
   z.strictObject({
     ...base, kind: z.literal('agent_message'), direction: z.enum(['to_child', 'from_child', 'between']), from: nullable(SubagentRefSchema), to: nullable(SubagentRefSchema), text: z.string(), flow: z.enum(['in', 'out']) /* the word cut, T73 */,
-    peer: PeerMessageSchema.optional(), report: z.string().optional(), body: z.string().optional(), // E7
+    peer: PeerMessageSchema.optional(), report: z.string().optional(), who: z.string().optional(), body: z.string().optional(), // E7
   }),
   z.strictObject({ ...base, kind: z.literal('thinking'), messageUuid: nullable(z.string()), text: z.string(), live: z.boolean(), durationMs: nullable(z.number()), recordedMs: nullable(z.number()), clock: z.literal('wall').optional() }),
   z.strictObject({ ...base, kind: z.literal('plan'), toolUseId: z.string(), plan: z.string(), outcome: nullable(z.enum(PLAN_OUTCOMES)), feedback: nullable(z.string()), waiting: z.literal(true).optional() /* UX wave U1b */ }),

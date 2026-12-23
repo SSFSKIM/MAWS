@@ -9,6 +9,7 @@ import { CLOSE_MOTION, useDisclosureMotion } from '../../../ui/disclosure';
 import { truncationOf } from '../../model/cells';
 import { DETAIL, shellFooter } from '../../model/copy';
 import type { Cell, CellDetail } from '../../model/rows';
+import { duration } from '../../model/time';
 import { useActions, useDisclosure, useTranscriptContext } from '../context';
 import { CopyGlyph } from '../rows/parts';
 import { spilledOr, SpillLoader } from './Spill';
@@ -28,6 +29,25 @@ function folderLine(detail: Shell, directory: string | null, agentCwd: string | 
   if (!folder) return null;
   const ranThere = directory !== null && (sameFile(folder, directory) || (agentCwd !== null && sameFile(folder, agentCwd)));
   return ranThere ? null : { label: DETAIL.cwd, path: folder };
+}
+
+const TAIL = 10;
+function linesIn(text: string): number {
+  let lines = text === '' ? 0 : 1;
+  const end = text.endsWith('\n') ? text.length - 1 : text.length;
+  for (let at = text.indexOf('\n'); at !== -1 && at < end; at = text.indexOf('\n', at + 1)) lines += 1;
+  return lines;
+}
+const lastLines = (text: string, count: number): string => {
+  const whole = text.endsWith('\n') ? text.slice(0, -1) : text;
+  let at = whole.length;
+  for (let i = 0; i < count && at !== -1; i += 1) at = at === 0 ? -1 : whole.lastIndexOf('\n', at - 1);
+  return at === -1 ? whole : whole.slice(at + 1);
+};
+// The last lines of what was printed, the error stream's after the other's as they are drawn
+function tailOf(stdout: string, stderr: string): { stdout: string; stderr: string } {
+  const errors = Math.min(TAIL, linesIn(stderr));
+  return { stdout: errors === TAIL || stdout === '' ? '' : lastLines(stdout, TAIL - errors), stderr: errors === 0 ? '' : lastLines(stderr, errors) };
 }
 
 export function ShellDetail({ cell, detail }: { cell: Cell; detail: Shell }) {
@@ -53,12 +73,20 @@ export function ShellDetail({ cell, detail }: { cell: Cell; detail: Shell }) {
   const where = folderLine(detail, sessionDirectory ?? null, sessionCwd ?? null);
   const stdout = spilledOr(detail.spill, detail.stdout); // the whole result once the reader loaded the spill
   const output = [stdout, detail.stderr].filter((part) => part.length > 0).join('\n');
+  // What a command printed last is what came of it: its last lines first, the whole one press further
+  const [allLines, toggleLines] = useDisclosure(`lines:${cell.id}`);
+  const lines = linesIn(output);
+  const long = lines > TAIL + 2;
+  const folded = long && !allLines;
+  const tail = folded ? tailOf(stdout, detail.stderr) : { stdout, stderr: detail.stderr };
   const footer = cell.status === 'done' || cell.status === 'error' || cell.status === 'stopped' ? shellFooter(cell.status, detail.exitCode, durationOf(cell)) : null;
+  const foot = cell.status === 'error' && detail.exitCode !== null ? duration(durationOf(cell)) : footer; // the code is beside the command
   const all = [`$ ${detail.command}`, where ? `${where.label} ${where.path}` : null, output, footer].filter((part) => part !== null && part.length > 0).join('\n');
   return (
     <div className="transcript-shell">
       <div className="transcript-shell-heading">
         <code ref={command} className="transcript-shell-command" data-bounded={bounded ? '' : undefined}>$ {detail.command}</code>
+        {(cell.status === 'error' || cell.status === 'done') && detail.exitCode !== null && detail.exitCode !== 0 && <span className="transcript-shell-exit">{DETAIL.exit(detail.exitCode)}</span>}
         <CopyGlyph label={DETAIL.copyCommand} text={detail.command} onHover />
       </div>
       {longCommand && <button type="button" aria-expanded={fullCommand} onClick={toggleCommand}>{fullCommand ? DETAIL.showLess : DETAIL.showMore}</button>}
@@ -69,21 +97,33 @@ export function ShellDetail({ cell, detail }: { cell: Cell; detail: Shell }) {
       )}
       {output.length > 0 && (
         <div className="transcript-shell-output">
-          <pre className="transcript-output transcript-output-faded">
-            <Truncated text={stdout} />
-            {detail.stderr && (
-              <span className="transcript-stderr">
-                {stdout ? '\n' : ''}
-                <Truncated text={detail.stderr} />
-              </span>
+          <pre className={`transcript-output${folded ? '' : ' transcript-output-faded'}`} data-tail={folded ? '' : undefined}>
+            {folded ? (
+              <>
+                <span className="transcript-omitted">{DETAIL.linesAbove(lines - TAIL)}</span>
+                {'\n'}
+                <Truncated text={tail.stdout} />
+                {tail.stderr !== '' && <span className="transcript-stderr">{tail.stdout === '' ? '' : '\n'}<Truncated text={tail.stderr} /></span>}
+              </>
+            ) : (
+              <>
+                <Truncated text={stdout} />
+                {detail.stderr && (
+                  <span className="transcript-stderr">
+                    {stdout ? '\n' : ''}
+                    <Truncated text={detail.stderr} />
+                  </span>
+                )}
+              </>
             )}
           </pre>
           <CopyGlyph label={DETAIL.copyOutput} text={output} onHover />
         </div>
       )}
+      {long && <button type="button" className="transcript-shell-lines" aria-expanded={allLines} onClick={toggleLines}>{allLines ? DETAIL.lastLines : DETAIL.allLines(lines)}</button>}
       {detail.spill && <SpillLoader cell={cell} spill={detail.spill} />}
       <div className="transcript-shell-footer">
-        <span>{footer}</span>
+        <span>{foot}</span>
         <span>
           {(detail.truncated || truncationOf(detail.stderr) || detail.spill) && (
             <button type="button" onClick={() => actions.openFullLog(cell)}>

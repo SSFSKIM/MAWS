@@ -7,11 +7,13 @@
 import { isWebFetch } from '@shared/engine/web-fetch'; // UX wave U3b
 import { stoppedMember } from './classify';
 import { baseName } from './copy';
+import { partiesOf } from './message';
+import { textOf, wordsOfCall } from './told';
 import type { Cell, ChangedLines, Row, SubagentRef, SubagentStatus } from './rows';
 
 export type CaptionKind =
   | 'read' | 'create' | 'edit' | 'notebook' | 'command' | 'grep' | 'glob' | 'web_search' | 'web_fetch' | 'todos'
-  | 'worktree_enter' | 'worktree_exit' | 'agent' | 'peer_message' | 'agent_message';
+  | 'worktree_enter' | 'worktree_exit' | 'agent' | 'thread' | 'peer_message' | 'agent_message';
 export type StepOutcome = 'succeeded' | 'failed' | 'stopped' | 'running';
 
 // One thing a caption counts: a call, an agent, a sent message. `key` is what a part of a kind counts it by (a file's
@@ -52,6 +54,7 @@ const KIND_WORDS: Record<CaptionKind, (n: number) => string> = {
   worktree_enter: counted('moved to a worktree', (n) => `moved to ${n} worktrees`),
   worktree_exit: counted('left the worktree', (n) => `left ${n} worktrees`),
   agent: counted('ran an agent', (n) => `ran ${n} agents`),
+  thread: counted('started a session', (n) => `started ${n} sessions`),
   peer_message: counted('messaged another session', (n) => `messaged ${n} other sessions`),
   agent_message: counted('messaged a subagent', (n) => `messaged ${n} subagents`),
 };
@@ -123,7 +126,7 @@ function stepOf(cell: Cell, writes: ReadonlyMap<string, string>): CaptionStep {
   const kind = kindOf(cell, writes);
   const path = kind !== null && FILE_VERB[kind] !== undefined ? pathOf(cell) : null;
   const call = cell.toolUseId ?? cell.id;
-  return { kind, key: path ?? call, words: kind === null ? lowerFirst(cell.doneLabel ?? cell.label) : '', outcome: outcomeOf(cell.status), path };
+  return { kind, key: path ?? call, words: kind === null ? lowerFirst(cell.doneLabel ?? textOf(wordsOfCall(cell))) : '', outcome: outcomeOf(cell.status), path };
 }
 
 // A run's steps: its calls, in order; thoughts and refused calls that stand alone give none.
@@ -161,7 +164,8 @@ export function stepsOfTurn(rows: readonly Row[], restarts: ReadonlySet<string>,
       // a recipient this transcript does not know is counted by its message, its own recipient
       step('agent_message', row.to?.agentId ?? row.to?.taskId ?? row.id, sent(row));
     } else if (row.kind === 'agent_message' && row.direction === 'between' && row.peer?.recipient) {
-      step('peer_message', row.peer.recipient.address, sent(row));
+      if (row.peer.started !== undefined) step('thread', row.id, sent(row));
+      else for (const party of partiesOf(row)) step(party.agent === undefined ? 'peer_message' : 'agent_message', party.agent?.taskId ?? party.address ?? party.name, party.delivery === 'failed' ? 'failed' : row.peer.result === 'failed' ? 'succeeded' : sent(row));
     }
   }
   return steps;

@@ -401,12 +401,10 @@ function readResult(use: Event<'tool.use'>, result: Event<'tool.result'>): Readi
     const said = result.spillPath && typeof s.stdout === 'string' && s.stdout.length > text.length ? s.stdout : text;
     return readShell(str(input.command), result.isError ? toolErrorText(said) : said, result.isError);
   }
+  const listing = listingOf(use.toolName, use.input, { text, isError: result.isError, structured: result.structured });
+  if (listing !== null) return { listing, ...listingFact(listing), ...(listing.kind === 'stopped' && listing.outcome === 'failed' && { reason: listing.why ?? 'not stopped' }) };
   if (result.isError) return { reason: reasonOf(toolErrorText(text)) ?? 'failed with no output' };
   if (use.toolName === 'Grep' || use.toolName === 'Glob') return /^No (?:matches|files|content) found/.test(text) || (Array.isArray(s.filenames) && s.filenames.length === 0 && str(s.content) === '' && !s.numMatches) ? { none: 'no matches' } : {};
-  if (use.toolName === 'WebSearch') {
-    const found = Array.isArray(s.results) ? s.results.reduce((n: number, part) => n + (Array.isArray(record(part).content) ? (record(part).content as unknown[]).length : 0), 0) : 0;
-    return found > 0 ? { found: `${found} ${found === 1 ? 'result' : 'results'}` } : {};
-  }
   if (use.toolName === 'CronCreate') {
     const made = parseCronResult(text);
     return made === null ? {} : { found: made.humanSchedule };
@@ -532,7 +530,8 @@ export function cellOf(rec: ToolRecord, turn: TurnContext, expanded: boolean, di
   const sentAway = result !== null && !result.isError && result.denial === null && (rec.moved === true || use.toolName === 'Monitor' || input.run_in_background === true || typeof record(result.structured).backgroundTaskId === 'string');
   const ended = sentAway && rec.ended?.outcome === 'failed' ? endedBadly(rec.ended) : undefined;
   const error = !ran || use.toolName === MAWS_TOOL_USE.show_pane ? undefined : (status === 'error' ? errorOf(rec) : undefined) ?? reading.reason ?? ended;
-  const { reason: _reason, ...outcome } = reading;
+  const outcome: Reading = { ...reading };
+  delete outcome.reason;
   const away = displayStatus === undefined && sentAway && rec.moved !== true && !rec.backgroundDone && rec.ended === undefined && rec.exited !== true;
   const blocked = classification.denial?.kind === 'automode-blocked' ? blockedCallOf(use.toolName, use.input) : null; // UX wave U1c (Design 3)
   return {

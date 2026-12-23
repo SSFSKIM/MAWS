@@ -2,27 +2,50 @@
 // *Child traffic*): read from the turn that owns the row, whose `children` hold the child's own events (never rendered
 // in the parent) and whose events hold the `subagent.progress` and completion events of its task. And what each turn
 // did, whatever the reader disclosed (`turnActivity`, C8's summary).
+import type { SessionEvent } from '@shared/graph/events';
+import { cellOf } from './cells';
 import { turnWork } from './derive';
 import type { TranscriptState, TurnState, TurnWork } from './reduce';
 import type { SubagentRef, TurnId } from './rows';
 import { turnOrchestration, type TurnOrchestration } from './orchestration'; // E7
+import { textOf, wordsOfCall } from './told';
+
+type ToolUse = Extract<SessionEvent, { kind: 'tool.use' }>;
 
 export interface SubagentActivity {
   lastTool: string | null; // the child's latest tool call, else the latest progress report's
+  doing: string | null; // that call in its own line's words ("Reading table.test.tsx"), where the child's calls are heard
+  steps: number;
+  startedAt: string | null;
   finished: boolean;
 }
 
 export function subagentActivity(turn: TurnState, ref: SubagentRef): SubagentActivity {
   let lastTool: string | null = null;
   let finished = false;
+  let startedAt: string | null = null;
+  let steps = 0;
   for (const event of turn.events) {
     if ((event.kind === 'subagent.finished' || event.kind === 'task.notification') && event.taskId === ref.taskId) finished = true;
-    else if (event.kind === 'subagent.progress' && event.taskId === ref.taskId && event.lastToolName !== null) lastTool = event.lastToolName;
+    else if (event.kind === 'subagent.progress' && event.taskId === ref.taskId) {
+      lastTool = event.lastToolName ?? lastTool;
+      steps = event.usage.toolUses;
+    } else if (startedAt === null && ((event.kind === 'tool.use' && event.toolUseId === ref.toolUseId) || (event.kind === 'subagent.started' && event.taskId === ref.taskId))) startedAt = event.at;
   }
   const child = ref.toolUseId === null ? undefined : turn.children.get(ref.toolUseId);
   const use = child?.findLast((event) => event.kind === 'tool.use');
-  if (use?.kind === 'tool.use') lastTool = use.toolName;
-  return { lastTool, finished };
+  if (use?.kind !== 'tool.use') return { lastTool, doing: null, steps, startedAt, finished };
+  return { lastTool: use.toolName, doing: doingOf(use), steps: Math.max(steps, child!.reduce((n, event) => n + (event.kind === 'tool.use' ? 1 : 0), 0)), startedAt, finished };
+}
+
+const doings = new WeakMap<ToolUse, string>();
+function doingOf(use: ToolUse): string {
+  let doing = doings.get(use);
+  if (doing === undefined) {
+    const record = { use, result: null, safeguard: 'not_evaluated' as const, elapsedSeconds: 0, humanDecision: false, backgroundTaskId: null, backgroundDone: false };
+    doings.set(use, (doing = textOf(wordsOfCall(cellOf(record, { closed: false, stopped: false, continued: new Set(), lastAt: use.at }, false)))));
+  }
+  return doing;
 }
 
 // What a turn did, whatever the reader disclosed (C8's ask, Public surface; the shape of C8a's proposal under C6's

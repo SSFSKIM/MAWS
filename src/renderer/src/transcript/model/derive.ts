@@ -29,10 +29,11 @@ import { captionParts, finishedLines, stepsOfTurn, turnOrder, type SentOutcome }
 import { markRepaired } from './repair';
 import { turnOutcome, type OtherFailure } from './run-line';
 import { cellId, rowId, turnId as turnIdOf } from './keys';
-import type { LiveBlock, TranscriptState, TranscriptUi, TurnState, TurnWork } from './reduce';
+import type { LiveBlock, TaskEnd, TranscriptState, TranscriptUi, TurnState, TurnWork } from './reduce';
+import { reasonOf } from './outcome';
 import { isEngineOrigin, originOf, runningTurn, taskEndArrived, type ReceiptUndo } from './reduce';
 import { closedByUnseenExit } from './reduce'; // DC9
-import { TOOL_CATEGORIES, type Cell, type ChangedFile, type Row, type RowId, type SubagentRef, type SubagentStatus, type ToolCategory, type TurnId, type TurnSummary } from './rows';
+import { TOOL_CATEGORIES, type Cell, type ChangedFile, type MessageParty, type Row, type RowId, type SubagentRef, type SubagentStatus, type ToolCategory, type TurnId, type TurnSummary } from './rows';
 import { firstLineOf, previewHidesBody, previewOf } from './rows'; // E7; UX wave U3
 import { needsSeparator, separatorLabel } from './time';
 import { commandLineOf, confirmsSettingChange, isInterruptionMarker, isLocalCommand, localCommandOutput, slashCommandLine, userTextOf, type UserText } from './user-text';
@@ -51,7 +52,11 @@ import { isSheetRing, sheetDeliveriesOf } from '@shared/engine/arrival-schema'; 
 import { answeredWords } from './answered'; // UX wave U3
 import { INTERRUPT_CUT, parseInterruptCut } from '@shared/lane-a/interrupt-cut'; // P5 O9
 import { parseListing } from './agent-listing'; // E7
-import { peerMessageCopy } from './copy'; // E7
+import { MESSAGE, peerMessageCopy } from './copy'; // E7
+import { nameOf, partiesOf, unwrapped, whoOf } from './message';
+import { parseMessageAgent, parseSpawn } from './sminos';
+import type { ToolText } from './sminos/text';
+import { textOf } from './told';
 // E4c start
 import { BROWSER_TOOL_NAMES, browserCallOf, browserToolResultSchemaOf, type BrowserCallSummary, type BrowserToolName } from '@shared/maws/browser';
 import type { ContentBlock } from '@shared/graph/events';
@@ -339,7 +344,7 @@ type Item =
 // UX wave U3: the questions of an ask call, by its tool-use id, for the words of an answer's line
 type CallQuestions = (call: string) => ReadonlyArray<{ question: string; header?: string }> | null;
 
-interface SubagentGroup { id: RowId; at: string; apiMessageId: string | null; refs: SubagentRef[]; statuses: Map<TaskId, SubagentStatus>; lastTool: Map<TaskId, string | null>; phases: Map<TaskId, string> /* a workflow's phase, by its own task */; ended: boolean /* P5 O9: made before the session's process exited (TurnState.agentsEndedAt) */ }
+interface SubagentGroup { id: RowId; at: string; ends: Map<TaskId, Event<'subagent.finished'>> /* each one's end, heard in this turn */; refs: SubagentRef[]; statuses: Map<TaskId, SubagentStatus>; lastTool: Map<TaskId, string | null>; phases: Map<TaskId, string> /* a workflow's phase, by its own task */; ended: boolean /* P5 O9: made before the session's process exited (TurnState.agentsEndedAt) */ }
 interface Pending { kind: 'question' | 'plan'; use: Event<'tool.use'>; result?: Event<'tool.result'> /* a question's: what today's tool asked of a call in the sheet's form (questionsOfCall) */; answers: Record<string, string> | null; outcome: RowOf<'plan'>['outcome']; feedback: string | null; requestId: RequestId | null; error: string | null /* E1: the engine's refusal */ }
 
 // E1 start: what a turn's events say about one `ask` call (its capsule) and one `send_file` call (its delivery row). The
@@ -566,13 +571,14 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
     }
     return null;
   };
-  // Consecutive Agent calls from the same assistant message share one row: the immediately preceding item must be
-  // that group (a tool call or commentary between two calls makes two rows).
-  const subagentGroupFor = (apiMessageId: string | null, at: string, key: RowId): SubagentGroup => {
-    const previous = items.at(-1);
+  // Agents started one after another share one row (spec 2026-12-23), whichever messages started them, with nothing but
+  // thoughts between them; those a process's end took and those started after it are apart.
+  const subagentGroupFor = (at: string, key: RowId): SubagentGroup => {
+    const previous = items.findLast((item) => item.kind !== 'thinking');
     const last = previous?.kind === 'subagents' ? previous.group : null;
-    if (last && apiMessageId !== null && last.apiMessageId === apiMessageId) return last;
-    const group: SubagentGroup = { id: key, at, apiMessageId, refs: [], statuses: new Map(), lastTool: new Map(), phases: new Map(), ended: turn.agentsEndedAt !== undefined && position < turn.agentsEndedAt };
+    const ended = turn.agentsEndedAt !== undefined && position < turn.agentsEndedAt;
+    if (last !== null && last.ended === ended) return last;
+    const group: SubagentGroup = { id: key, at, refs: [], statuses: new Map(), lastTool: new Map(), phases: new Map(), ends: new Map(), ended };
     subagents.push(group);
     items.push({ kind: 'subagents', group });
     return group;
@@ -655,7 +661,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
           items.push({ kind: 'tool', toolUseId: event.toolUseId });
         } else if (presentation === 'subagent') {
           const input = record(event.input);
-          const group = subagentGroupFor(event.apiMessageId, event.at, rowId.subagent(event.toolUseId as string as TaskId));
+          const group = subagentGroupFor(event.at, rowId.subagent(event.toolUseId as string as TaskId));
           addRef(group, {
             taskId: event.toolUseId as string as TaskId, agentId: null, toolUseId: event.toolUseId, name: str(input.description, event.toolName), glyph: glyphFor(event.toolUseId),
             kind: event.toolName === 'Workflow' ? 'workflow' : 'agent', subagentType: typeof input.subagent_type === 'string' ? input.subagent_type : null,
@@ -681,6 +687,10 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
           items.push({ kind: 'browser_action', toolUseId: event.toolUseId });
         } else if (presentation === 'message') { // P4-R7: a cell's record too, for the call that turns out refused
           messageCalls.set(event.toolUseId, { use: event, result: null, safeguard: 'not_evaluated', elapsedSeconds: 0, humanDecision: false, backgroundTaskId: null, backgroundDone: false });
+          items.push({ kind: 'message', toolUseId: event.toolUseId });
+        } else if (presentation === 'sent') { // tool rows
+          messageCalls.set(event.toolUseId, { use: event, result: null, safeguard: 'not_evaluated', elapsedSeconds: 0, humanDecision: false, backgroundTaskId: null, backgroundDone: false });
+          sentCalls.set(rowId.agentMessage(event.id), event);
           items.push({ kind: 'message', toolUseId: event.toolUseId });
         } else {
           // the question sheet's C3 M5 (§I, S9): a call the sheet answers is no question row; its result settles which it is
@@ -758,7 +768,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
           break;
         }
         const existing = event.toolUseId ? byToolUse.get(event.toolUseId) : undefined;
-        const group = existing ?? subagentGroupFor(null, event.at, rowId.subagent(event.taskId));
+        const group = existing ?? subagentGroupFor(event.at, rowId.subagent(event.taskId));
         if (existing && event.toolUseId) {
           // The tool use's placeholder ref (keyed on the tool use id) becomes the task's ref.
           const at = group.refs.findIndex((ref) => ref.toolUseId === event.toolUseId);
@@ -793,7 +803,8 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         const group = byTask.get(event.taskId) ?? (event.kind === 'task.notification' && event.toolUseId !== null ? byToolUse.get(event.toolUseId) : undefined);
         if (group) {
           const taskId = event.kind === 'task.notification' ? group.refs.find((ref) => ref.toolUseId === event.toolUseId)?.taskId ?? event.taskId : event.taskId;
-          group.statuses.set(taskId, event.status === 'completed' ? 'finished' : event.status === 'failed' ? 'finished_with_errors' : 'stopped');
+          group.statuses.set(taskId, AGENT_ENDED_AS[event.status]);
+          if (event.kind === 'subagent.finished') group.ends.set(taskId, event);
           break;
         }
         for (const rec of tools.values()) {
@@ -819,7 +830,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         }
         const name = event.direction === 'to_child' ? event.toAgentId : event.fromAgentId;
         const preview = previewOf(event.text); // UX wave U3 (O-12): one line, the whole message opened under it
-        items.push({ kind: 'row', row: { id: rowId.agentMessage(event.id), turnId: turn.id, at: event.at, kind: 'agent_message', direction: event.direction, flow: event.direction === 'to_child' ? 'out' : 'in', from: null, to: null, text: agentMessageCopy(event.direction, name, preview), body: event.text } });
+        items.push({ kind: 'row', row: { id: rowId.agentMessage(event.id), turnId: turn.id, at: event.at, kind: 'agent_message', direction: event.direction, flow: event.direction === 'to_child' ? 'out' : 'in', from: null, to: null, ...(name !== null && { who: name }), text: agentMessageCopy(event.direction, name, preview), body: unwrapped(event.text) } });
         break;
       }
       case 'permission.requested':
@@ -1001,15 +1012,16 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         break;
       case 'message': { // P4-R7
         const rec = messageCalls.get(item.toolUseId)!;
-        const row = toHumanRow(rec, turn.id, context);
+        const row = presentationOf(rec.use.toolName) === 'sent' ? sentRow(rec, turn.id, agentOf, context) : toHumanRow(rec, turn.id, context);
         resolved.push(row !== null ? { kind: 'row', row } : { kind: 'cell', cell: cellOf(rec, context, ui?.expandedCells.has(cellId.tool(rec.use.toolUseId)) ?? false, undefined, titleOf) });
         break;
       }
       case 'subagents': {
         if (item.group.refs.length === 0) break;
         for (const ref of item.group.refs) if (ref.toolUseId && agentIds.has(ref.toolUseId)) ref.agentId = agentIds.get(ref.toolUseId)!;
+        const told = agentsTold(item.group, results, state?.index.ends);
         const exited = item.group.ended && endedByExit(item.group);
-        resolved.push({ kind: 'row', row: subagentRow(item.group, turn.id, exited) });
+        resolved.push({ kind: 'row', row: subagentRow(item.group, turn.id, exited, told) });
         break;
       }
       case 'row':
@@ -1118,6 +1130,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       if (use === undefined) return 'succeeded';
       const result = results.get(use.toolUseId);
       if (result === undefined) return context.closed ? 'stopped' : 'running';
+      if (row.peer?.parties !== undefined) return row.peer.result === 'failed' ? 'failed' : 'succeeded'; // tool rows
       if (result.denial !== null) return stoppedMember({ kind: result.denial, ...denialDisposition(result.denial, context, context.continued.has(use.toolUseId)) }) ? 'stopped' : null;
       return sendMessageOutcome(result).ok ? 'succeeded' : 'failed';
     };
@@ -1131,7 +1144,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         return failed.length === 0 ? [] : [{ cell: row.id, words: failed.length === 1 ? `${failed[0]!.name} failed` : `${failed.length} agents failed`, reason: null }];
       }
       if (row.kind !== 'agent_message' || row.flow !== 'out' || sent(row) !== 'failed') return [];
-      return [{ cell: row.id, words: `message to ${row.peer === undefined ? (row.to?.name ?? 'the parent') : peerLabel(row.peer.recipient?.address ?? '', row.peer.recipient?.name ?? null)} not delivered`, reason: row.peer?.resultText ?? null }];
+      return [{ cell: row.id, words: failedMessage(row), reason: row.peer?.resultText ?? null }];
     });
     line = {
       id: rowId.divider(turn.id), turnId: turn.id, at: user?.at ?? turn.startedAt, kind: 'divider', state: dividerState, ...(dividerState === 'stopped' && cause !== null && { cause }), origin: turn.origin, startedAt: turn.startedAt, endedAt: turn.endedAt,
@@ -1353,9 +1366,46 @@ function endedByExit(group: SubagentGroup): boolean {
   return every;
 }
 
+const AGENT_ENDED_AS = { completed: 'finished', failed: 'finished_with_errors', stopped: 'stopped' } as const satisfies Record<TaskEnd['outcome'], SubagentStatus>;
+
+// Tool rows (spec 2026-12-23, binding 6): how each agent of the row ended and the first line of its report, from its
+// call's own result where the call waited for it, else from the end a later message told, in whatever turn; its status
+// is settled by the same word where nothing in this turn said it. An agent still at work has no entry.
+function agentsTold(group: SubagentGroup, results: ReadonlyMap<ToolUseId, Event<'tool.result'>>, ends: ReadonlyMap<string, TaskEnd> | undefined): NonNullable<RowOf<'subagent'>['told']> {
+  const told: NonNullable<RowOf<'subagent'>['told']> = {};
+  for (const ref of group.refs) {
+    const result = ref.toolUseId === null ? undefined : results.get(ref.toolUseId);
+    const answer = record(result?.structured);
+    const text = result === undefined ? '' : resultText(result.content);
+    const launched = answer.isAsync === true || answer.status === 'async_launched' || /^Async agent launched/i.test(text.trimStart());
+    const heard = group.ends.get(ref.taskId);
+    const later = [ref.toolUseId, ref.agentId, ref.taskId].map((key) => (key === null ? undefined : ends?.get(key as string))).find((end) => end !== undefined && end.at >= group.at);
+    const waited = result !== undefined && !launched ? { outcome: result.isError ? ('failed' as const) : ('completed' as const), at: result.at } : undefined;
+    const status = group.statuses.get(ref.taskId) ?? 'started';
+    const own = AGENTS_ENDED.has(status) ? status : null;
+    const outcome = own ?? (waited === undefined ? (later === undefined ? null : AGENT_ENDED_AS[later.outcome]) : AGENT_ENDED_AS[waited.outcome]);
+    if (outcome === null) continue;
+    group.statuses.set(ref.taskId, outcome);
+    const report = waited !== undefined && !result!.isError ? text : (later?.detail ?? heard?.summary ?? '');
+    const said = outcome === 'finished' ? saidFirst(report) : ((waited !== undefined && result!.isError ? reasonOf(toolErrorText(text)) : null) ?? saidFirst(heard?.reason ?? later?.detail ?? ''));
+    const usage = heard?.usage;
+    const ms = typeof answer.totalDurationMs === 'number' ? answer.totalDurationMs : (usage?.durationMs ?? later?.durationMs ?? null);
+    told[ref.taskId] = { said, ms };
+  }
+  return told;
+}
+// A report's first line of words, without its markdown's marks
+function saidFirst(report: string): string | null {
+  for (const line of report.split('\n')) {
+    const words = line.replace(/^[\s#>*\-–•\d.)]+(?=\S)/, '').replace(/[*_`]{1,3}/g, '').trim();
+    if (/\p{L}/u.test(words) && !/^<\/?[a-z]/i.test(words) && !/:$/.test(words)) return firstLineOf(words);
+  }
+  return null;
+}
+
 // `exited`: every agent the row names ended with the session's process (endedByExit); the row is stopped, and its
 // sentence says how
-function subagentRow(group: SubagentGroup, turnId: TurnId, exited: boolean): RowOf<'subagent'> {
+function subagentRow(group: SubagentGroup, turnId: TurnId, exited: boolean, told: NonNullable<RowOf<'subagent'>['told']>): RowOf<'subagent'> {
   // Each child's own state; the row is terminal only when every child is (with errors when any failed, stopped when
   // any was stopped), and working while any child has progressed or ended and another still runs.
   const statuses = group.refs.map((ref) => group.statuses.get(ref.taskId) ?? 'started');
@@ -1372,7 +1422,7 @@ function subagentRow(group: SubagentGroup, turnId: TurnId, exited: boolean): Row
     return phase !== undefined && !terminal(statuses[i]!) ? [[ref.taskId, phase]] : [];
   }));
   const phases = Object.keys(working).length > 0 ? { phases: working } : {};
-  return { id: group.id, turnId, at: group.at, kind: 'subagent', agents: group.refs, sentence, status, ...phases, ...(exited && { exited: true as const }), overflow: Math.max(0, group.refs.length - 4) };
+  return { id: group.id, turnId, at: group.at, kind: 'subagent', agents: group.refs, sentence, status, statuses: Object.fromEntries(group.refs.map((ref, i) => [ref.taskId, statuses[i]!])), ...(Object.keys(told).length > 0 && { told }), ...phases, ...(exited && { exited: true as const }) };
 }
 
 const pendingOf = (kind: Pending['kind'], use: Event<'tool.use'>): Pending => ({ kind, use, answers: null, outcome: null, feedback: null, requestId: null, error: null });
@@ -1606,11 +1656,12 @@ function hasCompanion(event: Event<'user.message'>, companions: ReadonlySet<Mess
 }
 
 function inboundRow(event: Event<'peer.message'>, turnId: TurnId, owners: string[] | null): RowOf<'agent_message'> {
-  const preview = previewOf(event.text);
+  const body = unwrapped(event.text);
+  const preview = previewOf(body);
   return {
     id: rowId.agentMessage(event.id), turnId, at: event.at, kind: 'agent_message', direction: 'between', flow: 'in', from: null, to: null, text: peerMessageCopy.inbound(peerLabel(event.from, event.fromName), preview),
     peer: {
-      sender: { name: event.fromName, address: event.from, session: event.fromSession, owners }, recipient: null, body: event.text, preview, replyTo: event.replyable ? event.from : null,
+      sender: { name: event.fromName, address: event.from, session: event.fromSession, owners }, recipient: null, body, preview, replyTo: event.replyable ? event.from : null,
       toolUseId: null, messageUuid: event.messageUuid, result: null, resultText: null, summary: null,
     },
   };
@@ -1642,6 +1693,50 @@ function sendMessageRow(use: Event<'tool.use'>, result: Event<'tool.result'> | u
   };
 }
 
+// Tool rows (spec 2026-12-23, binding 4): what the sminos plugin's MessageAgent sent and its SpawnThread started, read
+// leniently from the call and its result's text (./sminos). Null for a call the engine or the person refused and for one
+// that is no message, which are the cell their record makes.
+function sentRow(rec: ToolRecord, turnId: TurnId, agentOf: (key: string) => SubagentRef | null, context: TurnContext): RowOf<'agent_message'> | null {
+  if (rec.result !== null && rec.result.denial !== null) return null;
+  const said = rec.result === null ? null : { text: resultText(rec.result.content), isError: rec.result.isError };
+  const read = rec.use.toolName === 'SpawnThread' ? spawnedBy(rec.use.input, said) : messagedBy(rec.use.input, said, agentOf);
+  if (read === null) return null;
+  const { parties, body, started } = read;
+  const failed = parties.filter((party) => party.delivery === 'failed');
+  const preview = previewOf(body);
+  const row: RowOf<'agent_message'> = {
+    id: rowId.agentMessage(rec.use.id), turnId, at: rec.use.at, kind: 'agent_message', flow: 'out', direction: 'between', from: null, to: null, text: '',
+    peer: {
+      sender: null, recipient: { name: parties[0]!.name, address: parties[0]!.address ?? parties[0]!.name }, body, preview, replyTo: null, toolUseId: rec.use.toolUseId, messageUuid: null,
+      result: said === null ? (context.closed ? 'unanswered' : 'pending') : failed.length > 0 ? 'failed' : 'sent', resultText: failed[0]?.why ?? null, summary: null, parties, ...(started !== undefined && { started }),
+    },
+  };
+  return { ...row, text: `${textOf(whoOf(row))}: ${preview}` };
+}
+// "message to planner not delivered", "2 messages not delivered", "planner not started"
+function failedMessage(row: RowOf<'agent_message'>): string {
+  const failed = partiesOf(row).filter((party) => party.delivery === 'failed');
+  if (row.peer?.started !== undefined) return `${failed[0]?.name ?? 'a session'} ${MESSAGE.notStarted}`;
+  if (failed.length > 1) return `${failed.length} messages ${MESSAGE.failed}`;
+  return `message to ${(failed[0] ?? partiesOf(row)[0]!).name} ${MESSAGE.failed}`;
+}
+function messagedBy(input: unknown, said: ToolText | null, agentOf: (key: string) => SubagentRef | null): { parties: MessageParty[]; body: string; started?: undefined } | null {
+  const sent = parseMessageAgent(input, said);
+  if (sent === null) return null;
+  const parties = sent.to.map(({ address, name, delivery, why }): MessageParty => {
+    const agent = address.kind === 'agent' && address.id === null ? agentOf(address.agent ?? address.name ?? '') : null;
+    return { name: agent?.name ?? nameOf(address, name), address: address.kind === 'session' ? address.written : null, ...(agent !== null && { agent }), delivery, why };
+  });
+  return { parties, body: unwrapped(sent.message) };
+}
+function spawnedBy(input: unknown, said: ToolText | null) {
+  const spawned = parseSpawn(input, said);
+  if (spawned === null) return null;
+  const { outcome, name, id, address, machine, why } = spawned;
+  const party: MessageParty = { name: name ?? id?.slice(0, 8) ?? 'a session', address: id === null ? address : `@${id}`, delivery: outcome === 'failed' ? 'failed' : outcome === 'unknown' ? 'unknown' : 'sent', why };
+  return { parties: [party], body: unwrapped(spawned.prompt), started: { machine, outcome } };
+}
+
 // An in-process agent's message to the main conversation (`<agent-message>`), the agent by its title and the message
 // by its first line, the whole of it kept as `body`, which the line opens to; its hand-back reads as its report
 // (Decision Log 28's interim row replaced).
@@ -1651,8 +1746,8 @@ function agentMessageRow(event: Event<'subagent.message'>, turnId: TurnId, agent
   const report = handbackReport(event.text);
   const base = { id: rowId.agentMessage(event.id), turnId, at: event.at, kind: 'agent_message' as const, direction: 'from_child' as const, flow: 'in' as const, from: agent, to: null };
   if (report !== null) return { ...base, text: peerMessageCopy.report(title, previewOf(report)), report }; // UX wave U3: the report's first line on the line
-  const preview = previewOf(event.text);
-  return { ...base, text: agentMessageCopy('from_child', title, preview), body: event.text };
+  const body = unwrapped(event.text);
+  return { ...base, ...(agent === null && event.fromAgentId !== null && { who: event.fromAgentId }), text: agentMessageCopy('from_child', title, previewOf(body)), body };
 }
 
 // UX wave U3 (UC-2, "The rows"; the U3a document, Interfaces D): one arrival a synthetic message carries, as its notice. A

@@ -14,7 +14,7 @@ import { useTranscriptStore } from '../../../stores/transcript';
 import { DisclosureBody } from '../../../ui/disclosure';
 import { waitingLabel } from '../../model/copy';
 import { wordsOfCall } from '../../model/told';
-import { heldByPermission, runLine, runSegments, type RunLine, type RunSegment } from '../../model/groups';
+import { filmOf, heldByPermission, runLine, runSegments, type RunLine, type RunSegment } from '../../model/groups';
 import type { Cell, Row } from '../../model/rows';
 import { callsOfTurn } from '../../surface/adapters';
 import { CellLine, FilePathsContext } from '../cells/CellLine';
@@ -23,7 +23,7 @@ import { useFoldOnClick } from '../fold-on-click';
 import { BrowserActivityRow } from './BrowserActivity';
 import { Chevron, CodeText, LineCounts } from './parts';
 import { Shimmer } from './ThinkingLabel';
-import { Facts, Pieces, RunningFor, useSteady } from './Told';
+import { Facts, GutterMark, Pieces, RunningFor, useSteady } from './Told';
 import { ThoughtLine } from './Thinking';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
@@ -62,6 +62,7 @@ export function GroupRow({ row, renderCell, followCell }: { row: GroupRowData; r
   const heading = line.kind === 'waiting' ? headingOf(line.item) : null;
   const toggle = () => useTranscriptStore.getState().toggleGroup(storeKey, row.id);
   const head = useRef<HTMLButtonElement>(null);
+  const film = filmOf(row.cells);
   const foldOnClick = useFoldOnClick(row.expanded, toggle, head); // the owner's ruling (obs4): an open run folds at a click on its blank space, a call's own first
   return (
     <FilePathsContext value={row.cells.flatMap((cell) => cell.paths)}>
@@ -75,9 +76,11 @@ export function GroupRow({ row, renderCell, followCell }: { row: GroupRowData; r
           }}
         >
           {heading && <span className="transcript-run-glyph" aria-hidden="true">{heading.char}</span>}
+          {film !== null && heading === null && <GutterMark name="pictures" />}
           <LineLabel line={line} row={row} />
           <Chevron />
         </button>
+        {film !== null && <Film pictures={row.expanded ? film : film.slice(0, FILM)} large={row.expanded} />}
         {/* board ticket 852: a run's blocks of calls hang 19 px in from its line's text, as everything opened under a line does */}
         <DisclosureBody open={row.expanded} id={bodyId} className="transcript-run-body" closed={live?.kind === 'thought' && <Thought segment={live} row={row} />}>
           <RunBody row={row} draw={draw} follow={followCell} />
@@ -85,6 +88,12 @@ export function GroupRow({ row, renderCell, followCell }: { row: GroupRowData; r
       </div>
     </FilePathsContext>
   );
+}
+
+// The pictures a row's calls gave back, side by side: the first four, small, while it is closed, and every one, larger, open
+const FILM = 4;
+function Film({ pictures, large }: { pictures: readonly { dataUrl: string; alt: string | null }[]; large: boolean }) {
+  return <div className="transcript-film" data-large={large ? '' : undefined} tabIndex={large ? 0 : undefined}>{pictures.map((picture, i) => <img key={i} src={picture.dataUrl} alt={large ? (picture.alt ?? '') : ''} />)}</div>;
 }
 
 // The words, then what they lead to: a standing failure's reason keeps its place when the column narrows, the words before
