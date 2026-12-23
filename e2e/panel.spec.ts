@@ -1253,7 +1253,7 @@ test.describe('the product host over a scenario derived from C5’s records', ()
 
       await (await sidebarRow(page, SIDEBAR_DRAG)).click(); // its own space, its own cards
       await unfoldSessionCard(page, 'Environment');
-      await expect(environment).toContainText(/Not a git repository|Git could not be read/); // its recorded folder, wherever this runs
+      await expect(environment).toContainText(/This folder is no longer there|Not a git repository|Git could not be read/); // its recorded folder, wherever this runs
       await expect(environment).not.toContainText('⎇');
       await expect(environment.getByRole('button', { name: '1 ahead of origin/main', exact: true })).toHaveCount(0);
 
