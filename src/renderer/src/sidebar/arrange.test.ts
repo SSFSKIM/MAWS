@@ -114,12 +114,12 @@ describe('the open project', () => {
   });
 
   it('sorts by recency inside each place, never a working session above a waiting one', () => {
-    expect(drawn(projectLists(rows, { ...arranging, sort: 'recency' }).top)).toEqual(['waits', 'runs', 'idle']);
+    expect(drawn(projectLists(rows, { ...arranging, sort: 'recency' }).top)).toEqual(['waits', 'idle', 'runs']);
   });
 
-  it('keeps the order of what runs while it is active, whatever the sort', () => {
+  it('keeps the order of what runs while it is active, unless the person sorts by recency', () => {
     const busy = (first: number, second: number) => [listing('asked-now', 'working', { running: true, askedAt: 9, activeAt: first }), listing('asked-before', 'working', { running: true, askedAt: 5, activeAt: second })];
-    for (const sort of ['priority', 'recency'] as const) for (const given of [busy(10, 20), busy(20, 10)]) expect(drawn(projectLists(given, { ...arranging, sort }).top)).toEqual(['asked-now', 'asked-before']);
+    for (const given of [busy(10, 20), busy(20, 10)]) expect(drawn(projectLists(given, arranging).top)).toEqual(['asked-now', 'asked-before']);
   });
 
   it('cuts the work and never the waits', () => {
