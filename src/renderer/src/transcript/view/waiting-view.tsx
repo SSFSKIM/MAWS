@@ -14,7 +14,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, AppSessionId, AttentionId, ToolUseId } from '@shared/graph/ids';
 import { placeWaiting, type Placed } from '@shared/attention/waiting';
 import { isAddress } from '@shared/machine/address';
-import { selectWaitingForms, selectWaitingRequests, useAttention, type Settling } from '../../stores/attention';
+import { selectWaitingForms, useAttention, type Settling } from '../../stores/attention';
 import { useTranscriptStore } from '../../stores/transcript';
 import { END_ROW, endRequestId } from '../model/keys';
 import type { Row, RowId } from '../model/rows';
@@ -100,7 +100,7 @@ export function useTranscriptWaiting({ storeKey, agent, rows, list, idPrefix }: 
   rows: Row[];
 } {
   const session = sessionOf(storeKey);
-  const requests = useWhileShown(attentionStore, (s) => (session === null ? NO_ITEMS : selectWaitingRequests(s, session)));
+  const requests = useWhileShown(attentionStore, (s) => (session === null ? NO_ITEMS : (s.bySession.get(session) ?? NO_ITEMS)));
   const forms = useWhileShown(attentionStore, (s) => (session === null ? NO_CALLS : selectWaitingForms(s, session)));
   const deliveries = useWhileShown(attentionStore, (s) => s.deliveries);
   const held = useWhileShown(attentionStore, (s) => (session === null ? undefined : s.settling.get(session)));

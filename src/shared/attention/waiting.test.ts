@@ -57,6 +57,37 @@ describe('a sheet question', () => {
     expect(ids(waitingRequests(WITH_SHEET)).slice(-2)).toEqual([sheetBare.id, sheetLifted.id]);
   });
 
+  // The bridge raises an asynchronous question as a request of its own, first seen when this app met it, and the terminal
+  // opens a dialog for it when the person presses answer there: one question, however many ways it comes
+  describe('that also waits as a request', () => {
+    const listed = { ...entry(`sheet:${SHEET_SESSION}:q3`, 'async_input', 1, { call: 'toolu_both', requestId: 'q3' }), summary: 'Which font for the code?' };
+    const second = { ...entry(`sheet:${SHEET_SESSION}:q4`, 'async_input', 1, { call: 'toolu_both', requestId: 'q4' }), summary: 'And its size?' };
+    const request = { ...entry('lane-a:eng:toolu_both', 'async_input', 30, { call: 'toolu_both' }), summary: 'Two came close. Which font for the code?' };
+    const opened = { ...entry('lane-a:eng:toolu_dialog', 'question', 40, { call: 'toolu_dialog' }), summary: request.summary };
+    const said = (items: AttentionItem[]) => waitingRequests(items).map((item) => [item.id, item.createdAt]);
+
+    it('is one block: the request, with the older age', () => {
+      expect(said([listed, request])).toEqual([[request.id, at(1)]]);
+      expect(said([request])).toEqual([[request.id, at(30)]]);
+    });
+
+    it('is the dialog once the terminal has opened one for it', () => {
+      expect(said([listed, request, opened])).toEqual([[opened.id, at(1)]]);
+    });
+
+    it('keeps the line of another question of the same call', () => {
+      expect(said([listed, second, request])).toEqual([[request.id, at(1)], [second.id, at(1)]]);
+    });
+
+    it('is never joined with one that differs: another call, other words, another asker', () => {
+      const both = (other: AttentionItem, one = request) => expect(waitingRequests([one, other])).toHaveLength(2);
+      both({ ...listed, request: { ...listed.request, toolUseId: 'toolu_else' as ToolUseId } });
+      both({ ...listed, summary: 'Which font for the headings?' });
+      both({ ...opened, summary: 'Which font for the code?' }); // the same sentence, and not the same question whole
+      both({ ...opened, request: { ...opened.request, agentId: 'agent-a' as AgentId } });
+    });
+  });
+
   it('marks no call as a waiting row', () => {
     expect(calls(waitingForms(WITH_SHEET))).toEqual(calls(waitingForms(ALL)));
   });

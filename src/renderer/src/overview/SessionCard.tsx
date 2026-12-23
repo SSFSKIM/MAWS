@@ -24,6 +24,7 @@ import { isActionable } from '@shared/attention/kinds'; // P5 O7 M6
 import { phaseWords, useMachineMark } from '../app/machine-mark'; // P5 O7 M6
 import { machineOf } from '@shared/machine/address';
 import { questionOfItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
+import { askedOnce } from '@shared/attention/waiting';
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
 import { selectSheetHeldKey, sheetKey, useSheets } from '../stores/sheet';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
@@ -72,6 +73,7 @@ export function SessionRow({ appSessionId, needs, selected, stop, onSelect, onKe
   const session = useOverviewSession(appSessionId);
   if (!session) return null;
   const { record, digest, project, held, machine, pending, glyph, activity, title, summary, facts } = session;
+  const waiting = askedOnce(pending).length;
   const answer = digest?.lastAssistantLine;
   const reason = needs ? summary ?? activity ?? glyph.label : null;
   const place = !machine.local ? machine.name : project;
@@ -91,7 +93,7 @@ export function SessionRow({ appSessionId, needs, selected, stop, onSelect, onKe
         <GlyphMark glyph={glyph} />
         <span className="truncate font-medium">{reason ?? title}</span>
         <span className="flex items-center gap-1.5 text-ui-sm text-fg-muted">
-          {pending.length > 1 && <span aria-label={`${pending.length} waiting`}>+{pending.length - 1}</span>}
+          {waiting > 1 && <span aria-label={`${waiting} waiting`}>+{waiting - 1}</span>}
           <ReleasedMark released={digest?.released} toldByRow />
           {record?.unread && <span role="img" aria-label="Unread" className="size-1.5 rounded-full bg-info" />}
         </span>
