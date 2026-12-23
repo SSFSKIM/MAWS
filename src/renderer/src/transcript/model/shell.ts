@@ -84,7 +84,7 @@ export function stepsOf(command: string): Step[] {
 }
 
 const name = (word: string) => word.slice(word.lastIndexOf('/') + 1).replace(/\.exe$/, '');
-const READERS = new Set('ls cat head tail wc find fd rg grep egrep fgrep zgrep awk jq yq tree du df stat file diff cmp sort uniq cut tr date which type pwd echo printf less more ps pgrep lsof env printenv uname whoami hostname id test [ true sleep cd pushd popd column nl od xxd strings md5 shasum base64 basename dirname realpath readlink seq comm paste'.split(' '));
+const READERS = new Set('ls cat head tail wc find fd rg grep egrep fgrep zgrep awk jq yq tree du df stat file diff cmp sort uniq cut tr date which type pwd echo printf less more ps pgrep lsof env printenv uname whoami hostname id test [ [[ true sleep cd pushd popd column nl od xxd strings md5 shasum base64 basename dirname realpath readlink seq comm paste'.split(' '));
 const CHECK_WORD = /^(?:test|tests|check|checks|lint|typecheck|type-check|types|tsc|vitest|jest|eslint|oxlint|pytest|mypy|ruff|clippy|playwright|mocha|rspec|ctest|verify|validate|build|audit|e2e|unit|gate|gates|ci-gate|ci|shellcheck|knip)(?:[:.-].*)?$/;
 const RUNNERS = new Set('npm pnpm yarn bun npx pnpx bunx uvx uv poetry cargo go make just node deno swift xcodebuild gradle mvn dotnet turbo python python3 sh bash zsh bazel'.split(' '));
 const SHELLS = new Set(['sh', 'bash', 'zsh']);
@@ -124,6 +124,23 @@ export function answersNone(command: string): 'search' | 'compare' | null {
   const program = name(steps.at(-1)!.words[0]!);
   if (/^(?:rg|[efz]?grep|pgrep|which)$/.test(program)) return 'search';
   return program === 'diff' || program === 'cmp' || program === 'test' || program === '[' ? 'compare' : null;
+}
+
+const KEYWORDS = new Set(['done', 'fi', 'esac', 'then', 'do', 'else', 'if', 'for', 'while', 'until', 'elif', '!', 'case']);
+const ASKS = /^(?:rg|[efz]?grep|pgrep|which|type|command|test|\[|\[\[|diff|cmp|ls|stat|find|lsof|ps)$/;
+const QUIET = /2>\s*\/dev\/null|&>\s*\/dev\/null/;
+/** Whether a command line's exit 1 may be no more than its last step's answer: it ends in a search, a comparison or a
+ *  look at what may not be there, and what stands before that step on its own would have gone on whatever it did. */
+export function endsAsking(command: string): boolean {
+  const steps = stepsOf(command).map((step) => ({ ...step, words: step.words.slice(step.words.findIndex((word) => !KEYWORDS.has(word))) })).filter((step) => !KEYWORDS.has(step.words[0]!));
+  if (steps.some((step) => name(step.words[0]!) === 'set' && /^-[a-z]*e/.test(step.words[1] ?? ''))) return false;
+  const last = steps.at(-1);
+  if (last === undefined) return false;
+  if (name(last.words[0]!) === 'ssh') return last.words.length > 2 && !/^-/.test(last.words.at(-1)!) && endsAsking(last.words.at(-1)!);
+  const from = steps.slice(0, -1).findLastIndex(({ next }) => next === ';' || next === '\n' || next === '||') + 1; // its own list
+  const list = steps.slice(from);
+  if (!list.every((step) => kindOfStep(step) === 'read')) return false;
+  return ASKS.test(name(last.words[0]!)) || QUIET.test(command.slice(-200));
 }
 
 // Flags that narrow what a check runs over keep their value; every other flag of a check says how, not what

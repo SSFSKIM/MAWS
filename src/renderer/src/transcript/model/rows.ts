@@ -2,7 +2,6 @@
 // cells and cell detail that C7's cards and C8's drill-in render; derived from X1 events and never crossing a process,
 // so these are TypeScript types (the snapshot suite's zod schemas join in M2).
 import type { Outcome, TestCount } from './outcome';
-import type { Fact, LinePiece } from './told';
 import type * as z from 'zod';
 import type { DenialKind, PLAN_OUTCOMES, SafeguardVerdict } from '@shared/graph/enums';
 import type { ContentBlock, Question, TokenUsage } from '@shared/graph/events';
@@ -19,6 +18,10 @@ import type { BrowserToolName, BrowserWaitReason } from '@shared/maws/browser'; 
 import type { BrowserActivity } from '@shared/browser/activity'; // E13
 import type { Arrival } from '@shared/engine/arrival-schema'; // UX wave U3
 import type { Range } from '@shared/engine/composed-content'; // ticket 733a
+
+// Tool rows (spec 2026-12-23): what a line is made of, its words by what they are and the facts after them
+export interface LinePiece { text: string; as: 'plain' | 'code' | 'verb' | 'target' | 'reason' | 'name' | 'faint' }
+export interface Fact { text: string; tone?: 'good' | 'bad' }
 
 /** UX wave U1c: what a grant names (the U1c document, Interfaces §B); here with the row types, so they need nothing of `blocked.ts`. */
 export interface BlockedCall { kind: 'command' | 'call'; subject: string }

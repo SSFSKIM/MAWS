@@ -16,6 +16,8 @@ import { shortCommand } from './short-command'; // UX wave U2
 import { blockedCallOf, classifierReason, readsApproved, shellToolOf, type BlockedState } from './blocked'; // UX wave U1c
 import { cellId } from './keys';
 import { parseCronResult } from './cron-result';
+import { listingFact, listingOf } from './listing';
+import { verbOf } from './inflect';
 import { makesSomething } from './told';
 import type { TaskEnd, TurnState } from './reduce';
 import { readShell, reasonOf, type Reading } from './outcome';
@@ -417,10 +419,17 @@ function readResult(use: Event<'tool.use'>, result: Event<'tool.result'>): Readi
   }
   return {};
 }
-const endedBadly = (end: TaskEnd): string => {
-  const code = /exit code (\d+)|code (\d+)/.exec(end.summary);
-  return code === null ? 'failed in the background' : `ended with code ${code[1] ?? code[2]}`;
-};
+// A command that ran in the background and did not end well: one its session killed was stopped, and one that only
+// watches or serves ends when what it watched does, which its code says plainly
+const KILLED = new Set(['130', '137', '143']);
+const STANDS_BY = /^(?:watch|wait|monitor|keep|poll|follow|tail|serve|hold)$/;
+function endedInBackground(use: Event<'tool.use'>, end: TaskEnd): { reason?: string; ended?: string } {
+  if (end.outcome !== 'failed') return {};
+  const found = /\bcode (\d+)/.exec(end.summary)?.[1];
+  if (found !== undefined && KILLED.has(found)) return { ended: 'stopped' };
+  const words = found === undefined ? 'failed in the background' : `ended with code ${found}`;
+  return use.toolName === 'Monitor' || STANDS_BY.test(verbOf(str(record(use.input).description)) ?? '') ? { ended: words } : { reason: words };
+}
 // UX wave U2 end
 
 // What a refused call's row names: a shell call's command, a file change's path, every other call's tool name (UX wave
@@ -442,7 +451,7 @@ function labelOf(rec: ToolRecord, detail: CellDetail, status: Cell['status'], ca
   if (classification.denial) return cellLabel({ kind: 'denied', subject: refusedSubject(detail, rec.use.toolName), disposition: classification.denial.disposition, denialKind: classification.denial.kind, reason: classification.denial.reason });
   if (rec.moved === true) { // UX wave U4a (decision 33): the same words while it runs, once its task ends and once its process exits
     const mcp = MCP_TOOL.exec(rec.use.toolName);
-    const name = detail.kind === 'shell' ? detail.command : mcp ? `${mcp[1]} · ${mcp[2]}` : rec.use.toolName;
+    const name = detail.kind === 'shell' ? movedName(detail.command, detail.description, rec.use.toolName) : mcp ? `${mcp[1]} · ${mcp[2]}` : rec.use.toolName;
     return cellLabel({ kind: 'moved', name, durationMs: elapsedMs(rec, turn) });
   }
   if (rec.use.toolName === MAWS_TOOL_USE.show_pane) return paneLabel(rec); // E1
@@ -471,6 +480,14 @@ function labelOf(rec: ToolRecord, detail: CellDetail, status: Cell['status'], ca
       return cellLabel({ kind: 'generic', toolName: rec.use.toolName, category, detail: detailText });
     }
   }
+}
+
+// The command where it is one short line, else what the model said of it: a script does not fit a line
+function movedName(command: string, description: string | null, toolName: string): string {
+  const line = command.trim();
+  if (!line.includes('\n') && line.length <= 60) return line;
+  const shell = shellToolOf(toolName);
+  return description?.trim() || (shell === null ? null : shortCommand(line, shell)) || 'a command';
 }
 
 // E1: a `show_pane` call reads what it opened (a panel tool's title, a main tab's file name) from its result, or the
@@ -528,9 +545,9 @@ export function cellOf(rec: ToolRecord, turn: TurnContext, expanded: boolean, di
   // sent to the background by the call itself or by the engine: its result says only that it started
   const input = record(use.input);
   const sentAway = result !== null && !result.isError && result.denial === null && (rec.moved === true || use.toolName === 'Monitor' || input.run_in_background === true || typeof record(result.structured).backgroundTaskId === 'string');
-  const ended = sentAway && rec.ended?.outcome === 'failed' ? endedBadly(rec.ended) : undefined;
-  const error = !ran || use.toolName === MAWS_TOOL_USE.show_pane ? undefined : (status === 'error' ? errorOf(rec) : undefined) ?? reading.reason ?? ended;
-  const outcome: Reading = { ...reading };
+  const later = sentAway && rec.ended !== undefined ? endedInBackground(use, rec.ended) : {};
+  const error = !ran || use.toolName === MAWS_TOOL_USE.show_pane ? undefined : (status === 'error' ? errorOf(rec) : undefined) ?? reading.reason ?? later.reason;
+  const outcome: Reading = { ...reading, ...(later.ended !== undefined && { ended: later.ended }) };
   delete outcome.reason;
   const away = displayStatus === undefined && sentAway && rec.moved !== true && !rec.backgroundDone && rec.ended === undefined && rec.exited !== true;
   const blocked = classification.denial?.kind === 'automode-blocked' ? blockedCallOf(use.toolName, use.input) : null; // UX wave U1c (Design 3)

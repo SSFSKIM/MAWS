@@ -165,7 +165,11 @@
     "src/renderer/src/transcript/model/agent-listing.ts",
     "src/renderer/src/transcript/model/classify.ts",
     "src/renderer/src/transcript/model/copy.ts",
+    "src/renderer/src/transcript/model/listing.ts",
+    "src/renderer/src/transcript/model/outcome.ts",
     "src/renderer/src/transcript/model/rows.ts",
+    "src/renderer/src/transcript/model/shell.ts",
+    "src/renderer/src/transcript/model/sminos/*.ts",
     "src/renderer/src/transcript/model/time.ts",
     "src/renderer/src/tools/agents/model/elapsed.ts",
     "src/renderer/src/tools/agents/model/relay.ts",
@@ -269,5 +273,5 @@
     // P3-E (E2 M6): e2e/dashboard-scale.spec.ts binds and draws the scale bench
     "src/artifacts/dashboard/fixtures/bench.ts"
   ],
-  "exclude": ["test/support/rw/*.test.ts", "src/shared/**/*.test.ts", "src/shared/**/*.test-d.ts", "src/artifacts/**/*.test.ts"]
+  "exclude": ["test/support/rw/*.test.ts", "src/shared/**/*.test.ts", "src/shared/**/*.test-d.ts", "src/artifacts/**/*.test.ts", "src/renderer/src/transcript/model/sminos/*.test.ts"]
 }

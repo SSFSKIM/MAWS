@@ -93,3 +93,7 @@ export function unwrapped(text: string): string {
   }
   return words === text ? text : words.replace(/^\s*\n/, '');
 }
+
+const ADDRESSED = /^\s*(?:@[\w./-]+[,:]?\s+)+(?=\S)/;
+/** Its words for the closed row, whose line has already said whom it went to. */
+export const withoutAddress = (text: string): string => text.replace(ADDRESSED, '');

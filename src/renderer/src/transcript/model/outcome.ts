@@ -3,7 +3,7 @@
 // recognised gives nothing, and a result that says two things gives neither.
 import { stripAnsi } from '@shared/wire/ansi';
 import type { Listing } from './listing';
-import { answersNone, commandKind, exitIsItsOwn, printsExit, stepsOf, type Step } from './shell';
+import { answersNone, commandKind, endsAsking, exitIsItsOwn, printsExit, stepsOf, type Step } from './shell';
 
 export interface TestCount { passed: number; failed: number }
 // `label` and `name` are the line's words ("Opened pull request", "#214"); `rest` what follows the name, faint
@@ -12,7 +12,9 @@ export interface Outcome {
   tests?: TestCount;
   landed?: Landed;
   none?: string; // the call answered "nothing found" or "no", which is no failure, in the fact's words
+  fine?: true; // its exit code is no failure: a pipe closed early, or the last step only asked and the answer was no
   hidden?: true; // a later step took the place of its exit code, and its output does not say how it went
+  ended?: string; // how a command left running in the background ended, where that is no failure: "stopped"
   found?: string; // how much it found, or what it made is called: "8 results", "ACM-88"
   listing?: Listing; // what a call that lists something answered, as data
 }
@@ -27,7 +29,14 @@ const NOISE = [
   /\b(?:0|no) (?:errors?|failures?|failed|problems?)\b/i, /^(?:stdout|stderr)\s*[|:]/i, /^file ".*", line \d+/i,
 ];
 const SAID = /^(?:\S+\s*)?(?:[A-Z]\w*(?:Error|Exception)|error|fatal(?: error)?|panic|thread '.*' panicked)(?:\s*[[(][\w-]+[\])])?(?:\s+[A-Z]{2,}\d+)?:\s*\S/i;
-const TELLS = /\b(?:errors?|fatal|cannot|can't|can not|could not|couldn't|unable|not found|no such|denied|refused|expired|timed? ?out|invalid|unexpected|unknown|missing|not allowed|must|conflict|rejected|undefined|does not|doesn't|did not|already exists|fail(?:ed|ure|s|ing)?|aborted|unauthorized|forbidden|too (?:large|long|many))\b/i;
+const TELLS = /\b(?:errors?|fatal|cannot|can't|can not|could not|couldn't|unable|not found|no such|denied|refused|timed? ?out|not allowed|rejected|already exists|failed|aborted|unauthorized|forbidden|too (?:large|long|many))\b/i;
+// Words a line of any log may hold: they tell a reason only near the output's end
+const HINTS = /\b(?:expired|invalid|unexpected|unknown|missing|must|conflict|undefined|does not|doesn't|did not|fail(?:ure|s|ing)?)\b/i;
+const NEAR_END = 10;
+// The one line a short output holds, where it is a sentence and not a value, a path or a hash
+const SENTENCE = /^\p{L}[\p{L}'’-]*(?:\s+\S+){2,}$/u;
+// The exception a trace ends in: the first unindented line after its frames
+const RAISED = /^[A-Za-z_][\w.]*(?::\s.*|)$/;
 
 // A line as a sentence: the marks, the place in a file and the code of a compiler's or a linter's line left out
 function sentence(line: string): string {
@@ -37,11 +46,13 @@ function sentence(line: string): string {
     .replace(/^\S+(?:\(\d+(?:,\d+)?\)|:\d+(?::\d+)?):?\s*(?:-\s*)?(?=(?:error|fatal)\b)/i, '')
     .replace(/^(?:uncaught |unhandled )?(?:error|fatal(?: error)?|err!?)(?:\s*[[(][\w-]+[\])])?(?:\s+[A-Z]{2,}\d+)?:\s*/i, '')
     .replace(/^(?:bash|zsh|sh)(?::\s*line \d+)?:\s*/i, '')
+    .replace(/^-\[[^\]]+\]\s*:\s*/, '') // XCTest's own name for the test
+    .replace(/^(?:[a-z_]\w*\.)+(?=[A-Z]\w*(?::|$))/, '') // the module a Python exception lives in
     .replace(/(?<!\.)\.$/, '')
     .trim();
 }
 
-/** The first line of a failed result that says why, null where it says nothing. */
+/** The line of a failed result that says why, null where none does: a line of plain output is no reason. */
 export function reasonOf(text: string): string | null {
   const plain = stripAnsi(text).trim();
   if (plain.startsWith('{')) {
@@ -55,11 +66,17 @@ export function reasonOf(text: string): string | null {
   const all = plain.split(/\r?\n/);
   const lines = (all.length > 1200 ? [...all.slice(0, 200), ...all.slice(-1000)] : all).map((line) => line.trim()).filter((line) => !EMPTY.test(line) && !NOISE.some((noise) => noise.test(line)));
   if (lines.length === 0) return null;
-  const said = lines.filter((line) => SAID.test(line));
-  const traced = /^Traceback\b/m.test(plain);
-  const line = (traced ? said.at(-1) : said[0]) ?? lines.find((candidate) => TELLS.test(candidate)) ?? (lines.length <= 3 ? lines[0]! : lines.at(-1)!);
+  const line = raised(plain) ?? lines.find((candidate) => SAID.test(candidate))
+    ?? lines.slice(-NEAR_END).find((candidate) => TELLS.test(candidate) || HINTS.test(candidate)) ?? lines.find((candidate) => TELLS.test(candidate))
+    ?? (lines.length === 1 && SENTENCE.test(lines[0]!) ? lines[0]! : null);
+  if (line === null) return null;
   const words = sentence(line);
   return cut(EMPTY.test(words) ? line : words);
+}
+function raised(text: string): string | null {
+  const from = text.lastIndexOf('Traceback (most recent call last)');
+  if (from < 0) return null;
+  return text.slice(from).split(/\r?\n/).slice(1).find((line) => RAISED.test(line)) ?? null;
 }
 
 const n = (text: string | undefined) => (text === undefined ? 0 : Number(text.replaceAll(',', '')));
@@ -70,10 +87,10 @@ const within = (text: string, words: string) => n(new RegExp(`${NUMBER} ${words}
 export function testsOf(text: string): TestCount | null {
   const runs: TestCount[] = [];
   const add = (passed: number, failed: number) => { if (passed + failed > 0) runs.push({ passed, failed }); };
-  let cargo: TestCount | null = null;
+  let cargo = null as TestCount | null; // cast: each is assigned in a loop the checker does not follow
   let playwright = null as { failed: number } | null;
   let pass: number | null = null; // node's and bun's two lines
-  let mocha: TestCount | null = null;
+  let mocha = null as TestCount | null;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (line === '' || line.length > 300 || !/\d/.test(line)) continue;
@@ -167,26 +184,31 @@ function printedExit(command: string, text: string): number | null {
 }
 
 const EXITED = /^Exit code (\d+)\s*\n?/;
+const PIPE_CLOSED = '141'; // `… | head -1` under pipefail: the reader had enough
+const unsaid = (body: string, code: string | undefined) => (body.trim() === '' || code === undefined ? 'failed with no output' : `ended with code ${code}`);
 /** What a shell call's result says. `failed`: the engine marked the result an error. */
 export function readShell(command: string, text: string, failed: boolean): Reading {
   const steps = stepsOf(command);
   const exit = EXITED.exec(text);
+  const code = exit?.[1];
   const body = exit === null ? text : text.slice(exit[0].length);
-  if (failed) {
-    const none = exit?.[1] === '1' ? answersNone(command) : null;
+  if (failed && code === '1') {
+    const none = answersNone(command);
     if (none === 'search' && body.trim() === '') return { none: 'no matches' };
     if (none === 'compare') return { none: body.trim() === '' ? 'no' : 'differs' };
   }
   const runs = steps.length > 0 && commandKind(command) !== 'read';
   const tests = runs ? testsOf(stripAnsi(body)) : null;
   if (tests !== null && tests.failed > 0) return { tests, reason: `${tests.failed} ${tests.failed === 1 ? 'test' : 'tests'} failed` };
-  if (failed) return { reason: reasonOf(body) ?? ('failed with no output') };
+  const fine = failed && (code === PIPE_CLOSED || (code === '1' && endsAsking(command) && !SAID.test(lastLine(body)) && !TELLS.test(lastLine(body))));
+  if (failed && !fine) return { reason: reasonOf(body) ?? unsaid(body, code) };
   const stopped = runs ? gitFailure(steps, body) : null;
   if (stopped !== null) return { reason: stopped };
-  const own = !runs || exitIsItsOwn(command);
+  const own = !runs || (!fine && exitIsItsOwn(command));
   const printed = own ? null : printedExit(command, body);
   const checks = commandKind(command) === 'check';
-  if (!own && tests === null && ((printed !== null && printed !== 0) || (printed === null && checks && CHECK_FAILED.test(stripAnsi(body))))) return { reason: reasonOf(body.replace(PRINTED_EXIT, '')) ?? 'failed with no output' };
+  if (!own && tests === null && ((printed !== null && printed !== 0) || (printed === null && checks && CHECK_FAILED.test(stripAnsi(body))))) return { reason: reasonOf(body.replace(PRINTED_EXIT, '')) ?? unsaid(body, printed === null ? undefined : String(printed)) };
   const landed = runs ? landedOf(steps, stripAnsi(body)) : null;
-  return { ...(tests !== null && { tests }), ...(landed !== null && { landed }), ...(!own && tests === null && landed === null && printed !== 0 && { hidden: true as const }) };
+  return { ...(fine && { fine }), ...(tests !== null && { tests }), ...(landed !== null && { landed }), ...(!own && tests === null && landed === null && printed !== 0 && { hidden: true as const }) };
 }
+const lastLine = (text: string) => text.trimEnd().split(/\r?\n/).at(-1) ?? '';

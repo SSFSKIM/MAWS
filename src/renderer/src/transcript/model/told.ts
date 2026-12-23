@@ -12,10 +12,9 @@ import { shortCommand } from './short-command';
 import { doing, past, verbOf } from './inflect';
 import { commandKind } from './shell';
 import { duration } from './time';
-import type { Cell } from './rows';
+import type { Cell, Fact, LinePiece } from './rows';
 
-export interface LinePiece { text: string; as: 'plain' | 'code' | 'verb' | 'target' | 'reason' | 'name' | 'faint' }
-export interface Fact { text: string; tone?: 'good' | 'bad' }
+export type { Fact, LinePiece } from './rows';
 
 const plain = (text: string): LinePiece => ({ text, as: 'plain' });
 const name = (text: string): LinePiece => ({ text, as: 'name' });
@@ -42,7 +41,7 @@ export function shortestFileSuffix(path: string, peers: readonly string[]): stri
 
 // Whether a call failed, by its status or by what its output says (a test run behind a pipe); a search that found
 // nothing did not. A failed call has its reason in `error`, where it gave one.
-export const failedCall = (cell: Cell): boolean => cell.error !== undefined || (cell.status === 'error' && cell.outcome?.none === undefined);
+export const failedCall = (cell: Cell): boolean => cell.error !== undefined || (cell.status === 'error' && cell.outcome?.none === undefined && cell.outcome?.fine === undefined);
 export const standingFailure = (cell: Cell): boolean => failedCall(cell) && cell.repaired !== true;
 
 // The model's own label: a refusal's diagnostic, a stopped call's one form, a call the engine moved to the background
@@ -169,6 +168,7 @@ function shellPieces(cell: Cell, command: string, description: string | null, fo
   const native = nativePieces(cell, {}, form);
   if (shell === null) return native ?? [plain(`${inForm('Run', form)} ${cell.toolName}`)];
   const short = shortCommand(command, shell);
+  if (short === null && form === 'base') return [plain('A command')]; // its reason follows: "A command ended with code 2"
   return [plain(inForm('Run', form)), SPACE, ...(short === null ? [plain('a command')] : [{ text: short, as: 'code' as const }]), ...away];
 }
 
@@ -226,6 +226,7 @@ export function factsOf(cell: Cell, longMs: number = LONG_STEP_MS): Fact[] {
   const facts: Fact[] = [];
   const { outcome } = cell;
   if (outcome?.none !== undefined) facts.push({ text: outcome.none });
+  if (outcome?.ended !== undefined) facts.push({ text: outcome.ended });
   if (outcome?.tests !== undefined && outcome.tests.failed === 0) facts.push(testsFact(outcome.tests));
   if (outcome?.found !== undefined) facts.push({ text: outcome.found });
   const ms = cell.endedAt === null || cell.away === true ? 0 : Date.parse(cell.endedAt) - Date.parse(cell.startedAt);

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { doing, past } from './inflect';
 import { readShell, reasonOf, testsOf } from './outcome';
-import { answersNone, commandKind, covers, exitIsItsOwn, subjectOf } from './shell';
+import { answersNone, commandKind, covers, endsAsking, exitIsItsOwn, subjectOf } from './shell';
 
 describe('a description in the past and in progress', () => {
   it.each([
@@ -11,6 +11,10 @@ describe('a description in the past and in progress', () => {
     ['Commit and push the fix', 'Committed and pushed the fix', 'Committing and pushing the fix'],
     ['Check the types, then run the tests', 'Checked the types, then ran the tests', 'Checking the types, then running the tests'],
     ['Copy the logs and build artifacts', 'Copied the logs and build artifacts', 'Copying the logs and build artifacts'], // "build" is a noun here
+    ['Record the counts and check test progress', 'Recorded the counts and checked test progress', 'Recording the counts and checking test progress'],
+    ['Fix the wording, commit, push, and open PR for the table', 'Fixed the wording, committed, pushed, and opened PR for the table', 'Fixing the wording, committing, pushing, and opening PR for the table'],
+    ['Read the import log and report header', 'Read the import log and report header', 'Reading the import log and report header'],
+    ['Fix the parser, then build and test', 'Fixed the parser, then built and tested', 'Fixing the parser, then building and testing'],
     ['Re-run the suite', 'Re-ran the suite', 'Re-running the suite'],
     ['Type-check the renderer', 'Type-checked the renderer', 'Type-checking the renderer'],
     ['Tie the ends', 'Tie the ends', 'Tie the ends'], // no known verb: as written
@@ -34,6 +38,15 @@ describe('what a command does', () => {
     expect(answersNone('git log --oneline | grep dates')).toBe('search');
     expect(answersNone('grep -q x a.txt && npm run build')).toBeNull();
     expect(answersNone('cd app && diff a.txt b.txt')).toBe('compare');
+  });
+
+  it('takes an exit 1 as an answer only where the last step asked', () => {
+    expect(endsAsking('npm run seed; grep -c dates out.txt')).toBe(true);
+    expect(endsAsking('for f in a b; do cat $f; done; [ -f old.txt ] && grep x old.txt')).toBe(true);
+    expect(endsAsking("ssh box 'uptime; pgrep -f importer'")).toBe(true);
+    expect(endsAsking('npm run seed && grep -c dates out.txt')).toBe(false);
+    expect(endsAsking('set -e; npm run seed; grep dates out.txt')).toBe(false);
+    expect(endsAsking('grep dates out.txt; npm run seed')).toBe(false);
   });
 
   it('answers a failed check with the same check, or one over more', () => {
@@ -66,9 +79,15 @@ describe('why a call failed', () => {
     ['String to replace not found in file.', 'String to replace not found in file'],
     ['Command timed out after 2m 0.0s', 'Command timed out after 2m 0.0s'],
     ['{"error":{"message":"The team does not exist."}}', 'The team does not exist'],
-    ['step one\nstep two\nstep three\nstep four gave up', 'step four gave up'],
+    ['Traceback (most recent call last):\n  File "a.py", line 3, in <module>\n    main()\nsubprocess.TimeoutExpired: Command [\'seed\'] timed out after 30 seconds\n', "TimeoutExpired: Command ['seed'] timed out after 30 seconds"],
+    ['RowTests.swift:12: error: -[AppTests.RowTests testDates] : XCTAssertEqual failed: ("1") is not equal to ("2")', 'XCTAssertEqual failed: ("1") is not equal to ("2")'],
+    ['The importer stopped at row 4', 'The importer stopped at row 4'],
   ])('%#', (text, reason) => expect(reasonOf(text)).toBe(reason));
-  it('says nothing for a text that says nothing', () => expect(reasonOf('Exit code 1\n\n---')).toBeNull());
+  it('says nothing for a text that says nothing', () => {
+    expect(reasonOf('Exit code 1\n\n---')).toBeNull();
+    expect(reasonOf('rows 1 to 40\nrows 41 to 80\nrows 81 to 120')).toBeNull();
+    expect(reasonOf('3f2a9c1 Keep rows')).toBeNull();
+  });
 });
 
 describe('a test run', () => {
@@ -92,6 +111,12 @@ describe('a shell call', () => {
     expect(readShell('rg dates src', 'Exit code 2\nrg: src: No such file or directory', true).reason).toContain('No such file');
     expect(readShell('npm run typecheck 2>&1 | tail -2', 'a.ts(1,2): error TS2322: Type "x" is not assignable.', false).reason).toBe('Type "x" is not assignable');
     expect(readShell('npm run build 2>&1 | tail -2; echo "exit ${PIPESTATUS[0]}"', 'nothing to show\nexit 2', false).reason).toBe('nothing to show');
+  });
+  it('does not fail by a pipe that closed early, or by a last step that only asked', () => {
+    expect(readShell('git log --format=%h | head -1', 'Exit code 141\n3f2a9c1', true)).toEqual({ fine: true });
+    expect(readShell('npm run seed; grep -c dates out.txt', 'Exit code 1\n0', true)).toEqual({ fine: true, hidden: true });
+    expect(readShell('npm run typecheck | tail -3; grep x out.txt', 'Exit code 1\na.ts(1,2): error TS2322: Type "x" is not assignable.', true).reason).toBe('Type "x" is not assignable');
+    expect(readShell('npm run seed', 'Exit code 3\nrow 1 of 40\nrow 2 of 40', true)).toEqual({ reason: 'ended with code 3' });
   });
   it('counts no tests of a log it only reads, and says where it cannot tell how a check went', () => {
     expect(readShell('tail -5 run.log', ' Tests  412 passed (412)', false)).toEqual({});

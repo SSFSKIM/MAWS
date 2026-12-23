@@ -4,7 +4,6 @@
 // count and how many steps there were. The view draws the lines changed itself, in the diff's colours.
 import { stoppedMember } from './classify';
 import { doing } from './inflect';
-
 import type { Cell, CellId, RowId, TurnOutcome } from './rows';
 import { factsOf, failedCall, LONG_LINE_MS, lowerFirst, rankOf, standingFailure, testsFact, textOf, wordsOfCall, type Fact, type LinePiece } from './told';
 
@@ -30,7 +29,9 @@ function unitsOf(cells: readonly Cell[], peers: readonly string[], tried: boolea
     const landed = cell.outcome?.landed;
     const rank = cell.status === 'stopped' ? 4 : landed !== undefined && landed.kind !== 'push' && landed.kind !== 'commit' ? -1 : rankOf(cell);
     const pieces = wordsOfCall(cell, peers, tried);
-    const kind = cell.status === 'stopped' ? null : fileKey(cell);
+    const key = cell.status === 'stopped' ? null : fileKey(cell);
+    const made = files.get('create');
+    const kind = key === 'update' && made !== undefined && cell.paths.every((path) => made.paths.has(path)) ? 'create' : key; // a file made here and written on is made, once
     if (kind !== null) {
       const known = files.get(kind);
       if (known === undefined) {

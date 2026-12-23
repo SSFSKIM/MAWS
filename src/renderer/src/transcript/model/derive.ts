@@ -1019,7 +1019,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       case 'subagents': {
         if (item.group.refs.length === 0) break;
         for (const ref of item.group.refs) if (ref.toolUseId && agentIds.has(ref.toolUseId)) ref.agentId = agentIds.get(ref.toolUseId)!;
-        const told = agentsTold(item.group, results, state?.index.ends);
+        const told = agentsTold(item.group, results, state?.index);
         const exited = item.group.ended && endedByExit(item.group);
         resolved.push({ kind: 'row', row: subagentRow(item.group, turn.id, exited, told) });
         break;
@@ -1371,7 +1371,7 @@ const AGENT_ENDED_AS = { completed: 'finished', failed: 'finished_with_errors', 
 // Tool rows (spec 2026-12-23, binding 6): how each agent of the row ended and the first line of its report, from its
 // call's own result where the call waited for it, else from the end a later message told, in whatever turn; its status
 // is settled by the same word where nothing in this turn said it. An agent still at work has no entry.
-function agentsTold(group: SubagentGroup, results: ReadonlyMap<ToolUseId, Event<'tool.result'>>, ends: ReadonlyMap<string, TaskEnd> | undefined): NonNullable<RowOf<'subagent'>['told']> {
+function agentsTold(group: SubagentGroup, results: ReadonlyMap<ToolUseId, Event<'tool.result'>>, heardOf: Pick<TranscriptState['index'], 'ends' | 'reports'> | undefined): NonNullable<RowOf<'subagent'>['told']> {
   const told: NonNullable<RowOf<'subagent'>['told']> = {};
   for (const ref of group.refs) {
     const result = ref.toolUseId === null ? undefined : results.get(ref.toolUseId);
@@ -1379,21 +1379,24 @@ function agentsTold(group: SubagentGroup, results: ReadonlyMap<ToolUseId, Event<
     const text = result === undefined ? '' : resultText(result.content);
     const launched = answer.isAsync === true || answer.status === 'async_launched' || /^Async agent launched/i.test(text.trimStart());
     const heard = group.ends.get(ref.taskId);
-    const later = [ref.toolUseId, ref.agentId, ref.taskId].map((key) => (key === null ? undefined : ends?.get(key as string))).find((end) => end !== undefined && end.at >= group.at);
+    const later = [ref.toolUseId, ref.agentId, ref.taskId].map((key) => (key === null ? undefined : heardOf?.ends.get(key as string))).find((end) => end !== undefined && end.at >= group.at);
+    const reported = [ref.agentId, ref.taskId].map((key) => (key === null ? undefined : heardOf?.reports.get(key as string))).find((report) => report !== undefined && report.at >= group.at);
     const waited = result !== undefined && !launched ? { outcome: result.isError ? ('failed' as const) : ('completed' as const), at: result.at } : undefined;
     const status = group.statuses.get(ref.taskId) ?? 'started';
     const own = AGENTS_ENDED.has(status) ? status : null;
-    const outcome = own ?? (waited === undefined ? (later === undefined ? null : AGENT_ENDED_AS[later.outcome]) : AGENT_ENDED_AS[waited.outcome]);
+    const outcome = own ?? (waited === undefined ? (later !== undefined ? AGENT_ENDED_AS[later.outcome] : reported !== undefined ? 'finished' : null) : AGENT_ENDED_AS[waited.outcome]);
     if (outcome === null) continue;
     group.statuses.set(ref.taskId, outcome);
-    const report = waited !== undefined && !result!.isError ? text : (later?.detail ?? heard?.summary ?? '');
+    const report = waited !== undefined && !result!.isError ? text : (reported?.text ?? [later?.detail, heard?.summary].find((words) => words && !REPORTED_APART.test(words)) ?? '');
     const said = outcome === 'finished' ? saidFirst(report) : ((waited !== undefined && result!.isError ? reasonOf(toolErrorText(text)) : null) ?? saidFirst(heard?.reason ?? later?.detail ?? ''));
     const usage = heard?.usage;
-    const ms = typeof answer.totalDurationMs === 'number' ? answer.totalDurationMs : (usage?.durationMs ?? later?.durationMs ?? null);
+    const ms = typeof answer.totalDurationMs === 'number' ? answer.totalDurationMs : (usage?.durationMs ?? later?.durationMs ?? (reported === undefined ? null : Date.parse(reported.at) - Date.parse(group.at)));
     told[ref.taskId] = { said, ms };
   }
   return told;
 }
+// The engine's words for an end whose report came as a message of its own
+const REPORTED_APART = /^This agent's report was delivered to you as a message/;
 // A report's first line of words, without its markdown's marks
 function saidFirst(report: string): string | null {
   for (const line of report.split('\n')) {

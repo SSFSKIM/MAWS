@@ -9,7 +9,7 @@
 // specs and the agents harness select by.
 import { peerLabel } from '@shared/engine/peer-envelope';
 import { MESSAGE, messageArrowWords, peerMessageCopy } from '../../model/copy';
-import { deliveryOf, partiesOf, whoOf } from '../../model/message';
+import { deliveryOf, partiesOf, whoOf, withoutAddress } from '../../model/message';
 import { askedAt, newestNaming } from '../../model/newest';
 import { messageWhole, type Row } from '../../model/rows';
 import { useSessions } from '../../../stores/sessions';
@@ -83,7 +83,7 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
       </div>
       {delivery?.tone === 'bad' && parties.length === 1 && delivery.why !== null && <p className="transcript-peer-error">{delivery.why}</p>}
       {/* UX wave U3b, landing 2 (decision 27): the one searched part of a message, its words */}
-      <p className="transcript-peer-body" onClick={more ? press : undefined} data-find-part={searched ? 'body' : undefined}>{words}</p>
+      <p className="transcript-peer-body" onClick={more ? press : undefined} data-find-part={searched ? 'body' : undefined}>{open || searched ? words : withoutAddress(words)}</p>
       {open && delivery !== null && parties.length > 1 && (
         <ul className="transcript-peer-parties" aria-label="Who got it">
           {parties.map((party, i) => (
