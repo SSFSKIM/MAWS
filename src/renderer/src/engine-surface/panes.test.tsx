@@ -269,8 +269,11 @@ describe('plugin panes as panel tabs (R2)', () => {
   });
 
   it('keeps the field a person types in, its words and the keyboard, as the engine goes and comes back', async () => {
-    let handle = 1;
-    const field = () => ({ tree: { type: 'Input', props: { key: 'name', label: 'Name', value: '' }, press: { plugin: 'mods-probe', handle: handle++ } }, props: {}, rewritten: false, hooked: true });
+    let handle = 0;
+    const field = () => {
+      handle += 1;
+      return { tree: { type: 'Input', props: { key: 'name', label: 'Name', value: '' }, press: { plugin: 'mods-probe', handle } }, props: {}, rewritten: false, hooked: true };
+    };
     connect({ 'session.ui.panes': roster([pane('mods-probe-pane', 'Probe pane')]), 'session.ui.render': field, 'session.ui.input': { handled: true, element: 'input', value: null } });
     render(<TestHost />);
     attach();
