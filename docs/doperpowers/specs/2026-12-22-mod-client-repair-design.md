@@ -74,6 +74,11 @@ An element or a property MAWS does not draw is reported once per session in the 
 - **Status line**: one quiet line in the foot under the message box, `<mod> <text>`, newest first, the rest behind `+N`, which opens a small list; at narrow widths only the count. It stays while the session rests. The places where status is drawn today keep it.
 - **A mod that failed says so**: a pane or band with nothing drawn says that the mod has drawn nothing yet, and, when the engine tells why (its load issue, its log line, a failed ask), gives that reason. Desktop shows no reason.
 
+Added on 2026-12-23, at the owner's word:
+
+- **A pane only a command opens stays too.** A woken session's mod does not open it again, yet the engine draws a pane for whoever asks, open or not: its elements act, and it names the pane when the drawing is stale (seen on the wire, 2.1.357; it refuses only the pane's scroll and focus, "no such site"). So MAWS asks for the pane whose tab rested (`held-panes.ts`), at once where it was pressed and else when the mods have had their 3 s, and the tab stays until the person closes it or the mod, having opened it, does. A pane its mod draws nothing in without its command goes as before, with the sentence where it was pressed.
+- **What rests survives a restart of the app.** The band, the places around the message box, the panes, the status lines and the look (its sound aside) of each session are saved a few seconds after they change and as the window goes, one file a session in `<userData>/mod-drawings/` (`saved-drawings.ts`, `src/main/layout/mod-drawings.ts`), and read back as resting drawings when the session is shown. What stood in a text field is never saved, so a submit of a field the mod had filled asks to be typed again. Marks on transcript rows are not saved, and a live drawing (`Client`) says it sleeps until the session wakes.
+
 As built (2026-12-23), what the whole-branch review settled:
 
 - Everything a mod draws beside one of MAWS's cards inside its drawing (a question, a blocked call's "Approve and retry") stands in its own paint box, whatever the element, so nothing beside a card can cover it.

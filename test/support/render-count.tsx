@@ -348,6 +348,8 @@ export function sceneMain(root: string): SceneMain {
     'layout.quitWait': () => ({ waiting: null }),
     'layout.zoom': () => ({ factor: 1 }),
     'layout.ground': () => ({}),
+    'layout.readDrawings': () => ({ text: null }),
+    'layout.keepDrawings': () => undefined,
     'session.setVisible': () => undefined,
     'attention.viewing': () => undefined,
     'attention.onScreen': () => undefined, // perf-under-load M12

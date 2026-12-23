@@ -21,6 +21,7 @@ import { BannerHost } from '../app/BannerHost';
 import { ToastHost } from '../app/ToastHost';
 import { A, panelOf, resetPanelStores, TestHost } from '../test-support/panel';
 import { connectPluginPanes, PANES_BACK_MS, resetPaneRosters } from './panes';
+import { HELD_ANSWER_MS } from './held-panes';
 import { PANE_COPY } from './copy';
 import { pluginPaneTool } from './PaneTool';
 import { requestCloseTab } from '../keymap/actions-runtime';
@@ -491,7 +492,7 @@ describe('a pane’s tab while its session rests', () => {
   // `one` stands in the main space, in front, and `two` in the sidebar
   async function inBothPlaces(): Promise<string[]> {
     held = TWO;
-    connect({ 'session.ui.panes': () => held, 'session.ui.render': PANE_ANSWER });
+    connect({ 'session.ui.panes': () => held, ...DRAWING });
     render(<TestHost />);
     attach();
     await waitFor(() => expect(paneTabs()).toHaveLength(2));
@@ -521,19 +522,52 @@ describe('a pane’s tab while its session rests', () => {
     expect(fake.invoked('session.ui.close')).toEqual([]);
   });
 
-  it('goes once the engine is awake without its pane, and a pane opened after all takes its spot and its front', async () => {
+  const NOTHING = { tree: { type: 'engine', ref: 0 }, props: {}, rewritten: false, hooked: true };
+  // what the woken engine's mods draw in a pane that none of them has opened: all but `two` nothing
+  let unopened: 'drawn' | 'not drawn' = 'drawn';
+  const nothingUnopened = () => void (unopened = 'not drawn');
+  const DRAWING = { 'session.ui.render': ({ instanceId }: { instanceId: string }) => (instanceId === 'two' || unopened === 'drawn' ? PANE_ANSWER : NOTHING) };
+  beforeEach(() => void (unopened = 'drawn'));
+
+  it('stays where its mod draws it, though none opens it again, and follows the engine’s word that it is stale', async () => {
     const [one, two] = await inBothPlaces();
     stop();
+    const scrolled = fake.invoked('session.ui.scroll').length;
+    held = roster([], null);
+    attach();
+    await act(() => new Promise((resolve) => setTimeout(resolve, PANES_BACK_MS + HELD_ANSWER_MS + 500)));
+    expect([mainIds()[0], paneTabs().map((tab) => tab.id)]).toEqual([one, [two]]);
+    const asked = fake.invoked('session.ui.render').length;
+    act(() => invalidateSession(A));
+    await quiet();
+    expect(fake.invoked('session.ui.render').length).toBeGreaterThan(asked);
+    expect(fake.invoked('session.ui.scroll')).toHaveLength(scrolled); // the engine has no such site to scroll
+    // the person's close asks nobody: the engine has no such pane
+    await act(async () => void (await panelHost.closeTab(two!)));
+    expect(paneTabs()).toEqual([]);
+    expect(fake.invoked('session.ui.close')).toEqual([]);
+    // a mod's own opening and closing of it count as ever
+    push(fake, roster([pane('one', 'One')], 'one'), 7);
+    await quiet();
+    expect(mainIds()[0]).toBe(one);
+    push(fake, roster([], null), 8);
+    await waitFor(() => expect(mainIds()).not.toContain(one));
+  }, 15_000);
+
+  it('goes where the woken engine neither has nor draws its pane, and a pane opened after all takes its spot and its front', async () => {
+    const [one, two] = await inBothPlaces();
+    stop();
+    nothingUnopened();
     held = roster([pane('two', 'Two')]);
     attach();
-    await waitFor(() => expect(mainIds()).not.toContain(one), { timeout: PANES_BACK_MS + 2_000 });
+    await waitFor(() => expect(mainIds()).not.toContain(one), { timeout: PANES_BACK_MS + HELD_ANSWER_MS + 2_000 });
     expect(paneTabs().map((tab) => tab.id)).toEqual([two]);
     push(fake, roster([pane('two', 'Two'), pane('one', 'One')], 'two'), 7);
     await waitFor(() => expect(mainIds()).toHaveLength(2));
     const [back] = mainIds();
     expect(usePanelHost.getState().names[back!]).toMatchObject({ title: 'One' });
     expect(useLayout.getState().main.panes[0].activeTabId).toBe(back);
-  });
+  }, 15_000);
 
   it('waits where it is while an engine just awake still opens its panes', async () => {
     const [one, two] = await inBothPlaces();
@@ -550,11 +584,12 @@ describe('a pane’s tab while its session rests', () => {
 
   it('keeps in front the pane pressed at rest, whatever the starting mods show; one opened later comes to the front', async () => {
     held = roster([pane('two', 'Two'), pane('one', 'One')], 'one');
-    connect({ 'session.ui.panes': () => held, 'session.ui.render': PANE_ANSWER, 'session.acquire': { status: 'ready' } });
+    connect({ 'session.ui.panes': () => held, ...DRAWING, 'session.acquire': { status: 'ready' } });
     render(<TestHost />);
     attach();
     await waitFor(() => expect(tabs()).toEqual([['Two', false], ['One', true]]));
     stop();
+    nothingUnopened();
     act(() => useWaking.setState(new Set([siteKey({ appSessionId: A, component: 'Pane', instanceId: 'one' })]), true)); // pressed
     start();
     push(fake, roster([], null), 5);
@@ -564,7 +599,7 @@ describe('a pane’s tab while its session rests', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, PANES_BACK_MS + 200)));
     expect(tabs()).toEqual([['Two', false], ['One', true]]);
     act(() => useWaking.setState(new Set(), true)); // given up: its mod did not open it again
-    await waitFor(() => expect(tabs()).toEqual([['Two', true]]));
+    await waitFor(() => expect(tabs()).toEqual([['Two', true]]), { timeout: HELD_ANSWER_MS + 2_000 });
     push(fake, roster([pane('two', 'Two'), pane('one', 'One')], 'one'), 7);
     await waitFor(() => expect(tabs().find(([title]) => title === 'One')).toEqual(['One', true]));
   }, 15_000);

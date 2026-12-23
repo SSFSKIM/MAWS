@@ -6,7 +6,8 @@
 // keyboard moving into its body or out of it says so (`session.ui.paneFocus`); the person's close asks the engine
 // (`session.ui.close`), which a plugin may refuse, and a pane the engine closed closes its tab without asking. While its
 // session has no engine the tab stays with the pane's last drawing, which wakes the session when it is pressed (mod client
-// repair, U3), or says that it rests where there is none; the person's close of it asks nobody.
+// repair, U3), or says that it rests where there is none; the person's close of it asks nobody. One its mod does not open
+// again in the woken session is asked for all the same (held-panes.ts).
 import { useEffect, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { Icon } from '../app/IconButton';
@@ -17,6 +18,9 @@ import { remoteUnavailableOf, useRemoteUnavailable } from '../lane-b/remote-unav
 import { PANE_COPY } from './copy';
 import { rememberPlace, type PaneName } from './pane-places';
 import { panesClient, usePaneRoster, usePaneRosters } from './pane-roster';
+import { useHeldPanes } from './held-panes';
+import { siteKey } from './registry';
+import { useSavedDrawings } from './saved-drawings';
 import { useCells } from './cells';
 import { PaneNothingDrawn } from './NothingDrawn';
 import { closeRestingPane, SurfaceSite } from './SurfaceSite';
@@ -53,6 +57,8 @@ function PaneBody({ state, ctx }: { state: PluginPaneState; ctx: PanelToolContex
   const { columns, rows } = useCells(ref, { columns: COLUMNS, rows: ROWS });
   const client = panesClient();
   const { appSessionId } = state;
+  useSavedDrawings(appSessionId);
+  const held = useHeldPanes((s) => (appSessionId === null || paneId === null ? undefined : s.get(siteKey({ appSessionId, component: 'Pane', instanceId: paneId }))));
   // P5 O7 M8: a session on another machine reached over RL2 is offered none of the pane commands (REMOTE_UNAVAILABLE's
   // `session.ui.*`): the tab says why in place of the plugin's drawing, and nothing is asked of the machine
   const unavailable = useRemoteUnavailable(appSessionId, 'session.ui.render', 'session.ui.paneShow', 'session.ui.paneFocus');
@@ -120,10 +126,10 @@ function PaneBody({ state, ctx }: { state: PluginPaneState; ctx: PanelToolContex
           appSessionId={appSessionId}
           component="Pane"
           instanceId={paneId}
-          asking={pane !== null}
+          asking={pane !== null || held !== undefined}
           viewport={{ columns, rows, isFullscreen: true }}
-          props={{ title: pane?.title ?? '', isFocused: focusedId === paneId, bodyColumns: columns, placement: 'dock', scroll: { offset: 0, bodyRows: rows }, view: {} }}
-          engine={(answer) => (pane === null ? <PaneLine>{PANE_COPY.resting}</PaneLine> : <PaneNothingDrawn appSessionId={appSessionId} plugin={pane.plugin} answer={answer} />)}
+          props={{ title: pane?.title ?? state.pane?.title ?? '', isFocused: focusedId === paneId, bodyColumns: columns, placement: 'dock', scroll: { offset: 0, bodyRows: rows }, view: {} }}
+          engine={(answer) => (pane === null && held !== 'stays' ? <PaneLine>{PANE_COPY.resting}</PaneLine> : <PaneNothingDrawn appSessionId={appSessionId} plugin={pane?.plugin ?? state.pane!.plugin} answer={answer} />)}
           frame={(tree) => <div className="flex min-h-0 flex-1 flex-col p-3 text-ui text-fg [&>*]:flex-1">{tree}</div>}
           client={client}
         />

@@ -567,6 +567,7 @@ describe('layout value shapes', () => {
       'layout.openInApps': 'main', // UX wave U6b-4a: the apps Open in lists
       'layout.openIn': 'main', // UX wave U6b-4a: the hand-off, after main's files.admit
       'layout.ground': 'main', // mod client repair, U6: the page colour of a mod's look
+      'layout.readDrawings': 'main', 'layout.keepDrawings': 'main', // what a session's mods had on screen
       'layout.zoom': 'main', // UX wave U6b-5b: the window's zoom, stepped, returned to 100 % or read
     });
   });

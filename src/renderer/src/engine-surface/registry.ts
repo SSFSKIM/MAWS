@@ -16,6 +16,7 @@
 // one goes by wake.ts, which finds it again in the new drawing.
 import { create } from 'zustand';
 import { DEFAULT_SURFACE_VIEWPORT, isRenderSiteOnly, placesRefused, type AskedSite, type RenderAnswer, type SurfaceGeometry, type SurfaceViewport } from '@shared/engine/surface';
+import { SAVED_PLACES, type SavedSite } from '@shared/engine/saved-drawings';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { remoteUnavailableOf } from '../lane-b/remote-unavailable'; // P5 O7 M8
@@ -95,8 +96,17 @@ function keep(key: string, component: AskedSite, drawing: Kept): void {
   if (gone.size > 0) useSurfaceAnswers.setState((s) => ({ resting: without(s.resting, (other) => gone.has(other)) }));
 }
 
-function answerOf(value: RenderAnswer): SiteAnswer {
-  return { tree: parseTree(value.tree), hooked: value.hooked, props: value.props, rewritten: value.rewritten, ...(value.drawnBy && { drawnBy: value.drawnBy }), ...(value.clientModules && { clientModules: value.clientModules }) };
+// Each drawing as the engine sent it, for the copy that outlasts the window: a drawing read back is parsed as the engine's.
+const isSaved = (component: string): component is SavedSite['component'] => (SAVED_PLACES as readonly string[]).includes(component);
+const rawTrees = new WeakMap<object, unknown>();
+function parsedTree(raw: unknown): SurfaceNode | null {
+  const tree = parseTree(raw);
+  if (tree !== null && typeof tree !== 'string') rawTrees.set(tree, raw);
+  return tree;
+}
+
+function answerOf(value: RenderAnswer, component: AskedSite): SiteAnswer {
+  return { tree: isSaved(component) ? parsedTree(value.tree) : parseTree(value.tree), hooked: value.hooked, props: value.props, rewritten: value.rewritten, ...(value.drawnBy && { drawnBy: value.drawnBy }), ...(value.clientModules && { clientModules: value.clientModules }) };
 }
 
 async function ask(key: string): Promise<void> {
@@ -142,7 +152,7 @@ async function ask(key: string): Promise<void> {
       if (!result.value.hooked) for (const [other] of kept.under(`${hook}\u0000`)) kept.forget(other);
       useSurfaceAnswers.setState((s) => ({ hooked: new Map(s.hooked).set(hook, result.value.hooked), resting: without(s.resting, unhooked) }));
       if (propsKey === entry.propsKey) {
-        const answer = answerOf(result.value);
+        const answer = answerOf(result.value, component);
         noteAsked(answer.tree, asked);
         store(key, { ...answer, asked: props });
       }
@@ -294,6 +304,7 @@ export function writeTyped(address: SiteAddress, typed: readonly { node: PressNo
     return 'children' in node ? { ...node, children: written(node.children) } : node;
   };
   const answer = { ...drawn, tree: written(drawn.tree) as SurfaceNode }; // `restedNodes` still holds what the mod drew
+  if (typeof drawn.tree === 'object' && drawn.tree !== null && typeof answer.tree === 'object') rawTrees.set(answer.tree, rawTrees.get(drawn.tree)); // and so does the saved copy
   keep(key, address.component, { ...held, answer });
   useSurfaceAnswers.setState((s) => ({ resting: new Map(s.resting).set(key, answer) }));
 }
@@ -306,6 +317,64 @@ export function askResting(client: MawsBridge, address: SiteAddress): (() => voi
   const release = retainSite(client, address);
   setSiteProps(address, held.answer.asked ?? held.answer.props, held.viewport);
   return release;
+}
+
+// A drawing as it is saved: no handle, which its engine alone knew, and nothing that stood in a text field, which may be
+// what the person typed (the journal leaves it out for the same reason, src/engine-host/withheld.ts).
+function forKeeping(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(forKeeping);
+  if (node === null || typeof node !== 'object') return node;
+  const { type } = node as { type?: unknown };
+  return Object.fromEntries(Object.entries(node).map(([name, value]) => {
+    if (name === 'press' && value !== null && typeof value === 'object') return [name, { ...value, handle: 0 }];
+    if (name === 'props') return [name, type === 'Input' && value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([prop]) => prop !== 'value')) : value];
+    return [name, forKeeping(value)];
+  }));
+}
+const SITES_SAVED = 24; // a session
+
+/** The session's drawings around the message box and in its panes, as they stand or as they last stood, the latest last. */
+export function savedSites(appSessionId: AppSessionId): SavedSite[] {
+  const prefix = `${appSessionId}\u0000`;
+  const found = new Map<string, Kept>(kept.under(prefix));
+  for (const [key, answer] of useSurfaceAnswers.getState().answers) {
+    if (!key.startsWith(prefix) || !worthKeeping(answer)) continue;
+    found.delete(key);
+    found.set(key, { answer, viewport: entries.get(key)?.viewport });
+  }
+  return [...found].flatMap(([key, { answer, viewport }]) => {
+    const [, component, instanceId] = key.split('\u0000') as [string, string, string];
+    if (!isSaved(component)) return [];
+    const { tree: drawn, props, asked, rewritten, drawnBy, clientModules } = answer;
+    const tree = typeof drawn === 'object' && drawn !== null ? rawTrees.get(drawn) : drawn;
+    return tree === undefined ? [] : [{ component, instanceId, tree: forKeeping(tree), props, rewritten, ...(asked && { asked }), ...(drawnBy && { drawnBy }), ...(clientModules && { clientModules }), ...(viewport && { viewport }) }];
+  }).slice(-SITES_SAVED);
+}
+
+/** Drawings read back: at rest where nothing newer stands; with the session's engine attached (`live`), kept aside for when it goes. */
+export function restoreSites(appSessionId: AppSessionId, sites: readonly SavedSite[], live: boolean): void {
+  const { answers, resting, hooked } = useSurfaceAnswers.getState();
+  const rest = new Map(resting);
+  for (const { component, instanceId, tree, viewport, ...said } of sites) {
+    const key = siteKey({ appSessionId, component, instanceId });
+    const answer: SiteAnswer = { ...said, tree: parsedTree(tree), hooked: true };
+    if (answers.has(key) || kept.get(key) !== undefined || (live && hooked.get(hookKey(appSessionId, component)) === false) || !worthKeeping(answer)) continue;
+    keep(key, component, { answer, viewport });
+    if (live) continue;
+    for (const node of pressNodes(answer.tree)) restedNodes.set(node.press!, node);
+    rest.set(key, answer);
+  }
+  if (live || rest.size === resting.size) return;
+  // no row's drawing is kept, so the calls of a turn stand as MAWS draws them, until an engine says who draws them
+  useSurfaceAnswers.setState((s) => ({ resting: rest, rested: new Set([...s.rested, appSessionId]), hooked: new Map(s.hooked).set(hookKey(appSessionId, 'ToolUse'), false) }));
+}
+
+/** A place retained with nothing on screen to ask for it: asked as it last was, or with these props. One that has asked asks by itself. */
+export function askUnmounted(address: SiteAddress, props: Record<string, unknown>): void {
+  const key = siteKey(address);
+  if (entries.get(key)?.propsKey !== '') return;
+  const held = kept.get(key);
+  setSiteProps(address, held ? (held.answer.asked ?? held.answer.props) : props, held?.viewport);
 }
 
 // UX wave U2b (panel finding 2): the session's surface went without a word of its own (its engine host left ready, which

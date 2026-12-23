@@ -86,6 +86,7 @@ import { tellWindowFocus } from './attention/window-focus'; // ticket 979
 import { openRemoteQuestions } from './attention/remote-questions'; // the question sheet's C6.2 (Z8)
 import { LayoutFileStore } from './layout/store';
 import { registerChatPanels } from './sessions/panel-lifetime';
+import { ModDrawings } from './layout/mod-drawings';
 import { askToQuit, installQuitGuard, type BusyReport } from './lifecycle/quit-guard';
 import { registerMenuHandlers, startMenu } from './menu';
 import { openForMachine, registerOpenExternal } from './open-external'; // P5 O7 M5c: openForMachine
@@ -867,9 +868,11 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       log: (line) => console.log(line),
     }),
   });
-  const stopChatPanels = registerChatPanels(layout, view, local); // P5 O6 M2: local; P5 O3-C (reader R4): the view
+  const modDrawings = new ModDrawings(join(app.getPath('userData'), 'mod-drawings'));
+  const stopChatPanels = registerChatPanels(layout, view, local, modDrawings); // P5 O6 M2: local; P5 O3-C (reader R4): the view
   shutdown.add('chat panels', stopChatPanels);
   shutdown.add('layout', () => layout.flush());
+  shutdown.add('mod drawings', () => modDrawings.settled());
   // P5 O2 M2; P5 O3-C (D11): the sessions this app holds open (its tabs and the sessions on screen), one memoized set the
   // interest report sends and the inactive sweep keeps
   const interest = appInterest(layout, view, local); // P5 O6: the local machine's

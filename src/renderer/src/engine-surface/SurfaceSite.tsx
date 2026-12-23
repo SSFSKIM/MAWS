@@ -14,6 +14,7 @@ import { scroll as sendScroll, type Site } from './actions';
 import { dropClients } from './client-instance';
 import { useSiteFocus } from './focus';
 import { WAKE_COPY } from './copy';
+import { letGo } from './held-panes';
 import { forgetResting, setSiteGeometry, siteKey, useSurfaceAnswers, type SiteAddress, type SiteAnswer } from './registry';
 import { useSurfaceSite } from './site';
 import { SurfaceBoundary } from './SurfaceBoundary';
@@ -86,6 +87,7 @@ export function closeRestingPane(appSessionId: AppSessionId, paneId: string): vo
   dropWaiting((other) => siteKey(other) === siteKey(address));
   dropClients((other) => siteKey(other) === siteKey(address));
   forgetResting(address);
+  letGo(address);
 }
 
 const lineHeight = (element: HTMLElement): number => {

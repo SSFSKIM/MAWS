@@ -15,13 +15,14 @@ import { useSessions } from '../stores/sessions';
 import { toast } from '../stores/notices';
 import { pressNodes, type PressNode } from './kept';
 import { usePaneRosters } from './pane-roster';
+import { heldPane, holdPane, useHeldPanes } from './held-panes';
 import { askResting, hookKey, siteKey, useSurfaceAnswers, writeTyped, type SiteAddress } from './registry';
 import { WAKE_COPY } from './copy';
 import type { Press } from './tree';
 
 export const WAKE_MS = 90_000;
 export const REDRAW_MS = 3_000; // a mod may draw once before it has read its own state, so the element may come a moment later
-export const PANE_BACK_MS = 10_000; // how long an attached engine may take to open the pane again
+export const PANE_BACK_MS = 10_000; // how long an attached engine may take to open the pane again, or to draw it unopened
 const MOUNT_MS = 300; // a place on screen asks by itself; past this, nothing shows it and it is asked for here
 
 export type Act = { kind: 'press'; href?: string } | { kind: 'submit'; value: string } | { kind: 'pick'; value: string };
@@ -154,18 +155,20 @@ function look(place: Place): void {
   const { answers, hooked } = useSurfaceAnswers.getState();
   const answer = answers.get(siteKey(address));
   const gone = act !== undefined && address.component === 'Pane' ? WAKE_COPY.paneGone(act.node.press!.plugin) : WAKE_COPY.gone;
+  if (address.component === 'Pane' && !paneThere(address)) {
+    // no mod has opened the pane: asked for at once where it was pressed (words alone wait until its tab asks, panes.ts)
+    if (act) {
+      setTimer(place, 'pane', PANE_BACK_MS, () => { clearTimer(place, 'pane'); if (!paneThere(address) && heldPane(address) !== 'stays') fail(place, gone); });
+      holdPane(client, address, address.instanceId);
+    }
+    if (heldPane(address) !== 'stays') return;
+  }
   if (hooked.get(hookKey(address.appSessionId, address.component)) === false) {
     const first = act ?? place.waiting[0];
     if (first) say(first, gone);
     return leave(place, place.waiting);
   }
-  if (answer === undefined) {
-    if (address.component === 'Pane' && !paneThere(address)) {
-      if (act) setTimer(place, 'pane', PANE_BACK_MS, () => { clearTimer(place, 'pane'); if (!paneThere(address)) fail(place, gone); });
-      return;
-    }
-    return setTimer(place, 'mount', MOUNT_MS, () => { clearTimer(place, 'mount'); if (isLive(address)) place.release ??= askResting(client, address); });
-  }
+  if (answer === undefined) return setTimer(place, 'mount', MOUNT_MS, () => { clearTimer(place, 'mount'); if (isLive(address)) place.release ??= askResting(client, address); });
   if (answer.failed !== undefined) return fail(place, answer.failed); // what was typed waits for a drawing still
   if (place.waiting.some((waiting) => again(place, waiting) === null)) return setTimer(place, 'redraw', REDRAW_MS, () => { clearTimer(place, 'redraw'); void send(place); });
   void send(place);
@@ -226,7 +229,7 @@ let follows: (() => void)[] = [];
 function follow(): void {
   if (follows.length > 0) return;
   const lookAll = () => { for (const place of [...places.values()]) look(place); };
-  follows = [useSurfaceAnswers.subscribe(lookAll), useSessions.subscribe((s, prev) => { if (s.engine !== prev.engine) lookAll(); }), usePaneRosters.subscribe(lookAll)];
+  follows = [useSurfaceAnswers.subscribe(lookAll), useSessions.subscribe((s, prev) => { if (s.engine !== prev.engine) lookAll(); }), usePaneRosters.subscribe(lookAll), useHeldPanes.subscribe(lookAll)];
 }
 function unfollow(): void {
   for (const off of follows) off();

@@ -7,6 +7,7 @@ import * as z from 'zod';
 import { AgentIdSchema, AppSessionIdSchema, ProjectIdSchema } from '../../graph/ids';
 import { ACTION_IDS, type ActionId } from '../../keymap/actions';
 import type { CommandSpec } from './common';
+import { SAVED_TEXT_MAX } from '../../engine/saved-drawings';
 import { CaptureAnswerSchema, CaptureRectSchema } from '../../markup/image'; // P3-G
 // E4a start
 import { BrowserTabIdSchema } from '../../browser/tab';
@@ -981,6 +982,9 @@ const u6b5bCommands = {
   // Mod client repair, U6: the page colour of the look the window wears, behind the page while it draws; null: MAWS's own.
   // Kept by nobody: a window opens in MAWS's own and is told again.
   'layout.ground': { input: z.strictObject({ color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable() }), output: z.strictObject({}), owner: 'main' },
+  // What a session's mods last had on screen (`@shared/engine/saved-drawings`), kept across a restart of the app; null: none.
+  'layout.readDrawings': { input: z.strictObject({ session: AppSessionIdSchema }), output: z.strictObject({ text: z.string().nullable() }), owner: 'main' },
+  'layout.keepDrawings': { input: z.strictObject({ session: AppSessionIdSchema, text: z.string().max(SAVED_TEXT_MAX).nullable() }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 // UX wave U6b-5b end
 
