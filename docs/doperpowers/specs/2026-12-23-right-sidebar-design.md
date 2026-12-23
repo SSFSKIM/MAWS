@@ -29,6 +29,14 @@ The owner's answer, 2026-12-23: written when the person presses, never by itself
 
 A button on the pull request's view writes a short account for someone who does not read code: one sentence, then at most a few entries of *when*, *before*, *now*. It is kept by the head commit. When the pull request has moved on it says so and offers to write it again. It names what it did not read in full, says it was written by a model, and shows an honest error with Try again. The pull request's text and code are a stranger's: they are data to the model, which has no tools, no session's context and no network of its own, and what it answers is drawn as text only.
 
+What was settled in building it (2026-12-23):
+
+- **The call is the engine's own.** Titles and side questions are asked of a session's running engine, and here there is no session, so main starts the same binary once (`src/main/pulls/account-engine.ts`), by the route this Mac's sessions take, for one answer. No route stands in for one that does not answer. It has no tools, servers, skills, hooks, plugins or instructions, an empty folder of its own, and leaves no transcript. The person's own settings file is the one thing still read, since their login and address are in it.
+- **This Mac writes it**, whichever machine the session is on: the pull request is read here, with this Mac's `gh`.
+- **The title, the description and the changed lines go in; comments do not.** They are others' opinions of the change, and the account is of the change.
+- **At most about 120,000 characters of changed lines**, the small files whole, then an even share, with tests, documents, locks and built files last. What was not given whole is counted by MAWS, never asked of the model.
+- **Nothing is written over commits not looked at.** While the bar says new commits arrived, the account is marked old and can be written again once they are shown.
+
 ## Provisional
 
 - The step line opens the session's steps with its latest plan above them.
